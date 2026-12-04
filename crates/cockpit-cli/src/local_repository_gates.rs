@@ -1,0 +1,2047 @@
+use crate::repository_gate_report::diagnostic::{
+    DiagnosticMetadata, persist_gate_diagnostic, persist_gate_evidence,
+};
+use anyhow::{Context, Result, bail};
+use cockpit_verification::{
+    CapturedOutputStream, MAX_TASK_OUTPUT_CAPTURE_BYTES, TaskOutputCaptureRecord,
+    documentation_reader::source_only_terminal_records_unavailable,
+    gate_plan::{GateDefinition, GateManifest, GatePlan},
+    incremental_impact::{DevelopmentImpactReceipt, SelectionMode},
+    task_output_capture_paths,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod hosted;
+
+#[derive(Clone)]
+pub struct Options {
+    pub repository: PathBuf,
+    pub manifest: PathBuf,
+    pub base: Option<String>,
+    pub stage: String,
+    pub risk: String,
+    pub profile: Option<String>,
+    pub contract: Option<PathBuf>,
+    pub route_receipt: Option<PathBuf>,
+    pub impact_receipt: Option<PathBuf>,
+    pub contract_gate_report: Option<PathBuf>,
+    pub expected_head: Option<String>,
+    pub final_candidate: bool,
+    pub report: PathBuf,
+    pub result: Option<PathBuf>,
+    pub timeout: Duration,
+}
+
+struct Prepared {
+    repository: PathBuf,
+    manifest_path: PathBuf,
+    manifest_bytes: Vec<u8>,
+    manifest: GateManifest,
+    route_path: PathBuf,
+    route: GatePlan,
+    development: Option<DevelopmentDispatch>,
+    route_binding: Value,
+    execution_order: Vec<String>,
+    report_path: PathBuf,
+    artifact_root: PathBuf,
+    binary: PathBuf,
+    execution: Execution,
+}
+
+enum Execution {
+    Local {
+        run_directory: PathBuf,
+        timeout: Duration,
+    },
+    #[cfg(any(target_os = "linux", windows))]
+    Hosted(hosted::HostedExecution),
+}
+
+impl Prepared {
+    fn is_hosted(&self) -> bool {
+        match &self.execution {
+            Execution::Local { .. } => false,
+            #[cfg(any(target_os = "linux", windows))]
+            Execution::Hosted(_) => true,
+        }
+    }
+
+    fn take_interruption(&self) -> bool {
+        #[cfg(any(target_os = "linux", windows))]
+        if self.is_hosted() {
+            return hosted::interrupted();
+        }
+        INTERRUPTED.swap(false, Ordering::SeqCst)
+    }
+}
+
+struct DevelopmentDispatch {
+    path: PathBuf,
+    receipt: DevelopmentImpactReceipt,
+}
+
+#[derive(Debug)]
+struct MissingLocalImpact(GatePlan);
+
+impl std::fmt::Display for MissingLocalImpact {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("read impact receipt")
+    }
+}
+
+#[derive(Debug)]
+struct EmptyLocalImpact(Value);
+
+impl std::fmt::Display for EmptyLocalImpact {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("impact selection is not a valid subset of the full route")
+    }
+}
+
+impl std::error::Error for EmptyLocalImpact {}
+
+struct GateExecution {
+    exit_code: Option<i32>,
+    timed_out: bool,
+    cleanup_uncertain: bool,
+    interrupted: bool,
+    stdout: String,
+    stderr: String,
+}
+
+pub fn run(options: Options) -> Result<i32> {
+    install_interrupt_handler()?;
+    INTERRUPTED.store(false, Ordering::SeqCst);
+    let repository = options
+        .repository
+        .canonicalize()
+        .context("resolve local gate repository")?;
+    if !repository.is_dir() {
+        bail!("local gate repository is not a directory")
+    }
+    let report_path = resolve_target_output(&repository, &options.report)?;
+    let result_path = options
+        .result
+        .as_ref()
+        .map(|path| resolve_target_output(&repository, path))
+        .transpose()?;
+    let mut summary = base_summary(&report_path);
+    let prepared = match prepare(&repository, &report_path, &options) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            summary["diagnostic"] = Value::String(format!("{error:#}"));
+            if let Some(head) = git_output(&repository, &["rev-parse", "HEAD"]) {
+                summary["headRevision"] = Value::String(head);
+            }
+            write_preflight_report(&repository, &report_path, &error)?;
+            write_summary(&summary, result_path.as_deref())?;
+            return Ok(1);
+        }
+    };
+    summary["baseRevision"] = Value::String(prepared.route.base_revision.clone());
+    summary["headRevision"] = Value::String(prepared.route.head_revision.clone());
+    summary["routeReceiptDigest"] = Value::String(prepared.route.receipt_digest.clone());
+    if let Some(development) = prepared.development.as_ref() {
+        summary["impactReceiptDigest"] = json!(development.receipt.receipt_digest);
+        summary["impactMode"] = json!(development.receipt.mode);
+    }
+    summary["selectedGateIds"] = prepared.route_binding["requiredGateIds"].clone();
+    summary["gateReport"] = Value::String(prepared.report_path.display().to_string());
+    let (report, interrupted) = execute(&prepared)?;
+    summary["gateReportState"] = report["state"].clone();
+    summary["passed"] = Value::Bool(matches!(
+        report["state"].as_str(),
+        Some("partial" | "passed")
+    ));
+    if interrupted {
+        summary["passed"] = Value::Bool(false);
+        summary["diagnostic"] = Value::String("local gate execution was interrupted".into());
+    } else if summary["passed"] != Value::Bool(true) {
+        summary["diagnostic"] = Value::String("local gate route failed".into());
+    }
+    write_summary(&summary, result_path.as_deref())?;
+    Ok(if interrupted {
+        130
+    } else if summary["passed"] == Value::Bool(true) {
+        0
+    } else {
+        1
+    })
+}
+
+fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<Prepared> {
+    if options.timeout.is_zero()
+        || options.timeout
+            > Duration::from_secs(cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS)
+    {
+        bail!("local gate timeout must be positive and at most 900 seconds")
+    }
+    let merge = options.stage == "merge";
+    if merge {
+        if options.route_receipt.is_none()
+            || options.impact_receipt.is_some()
+            || options.contract.is_some()
+            || options.contract_gate_report.is_some()
+        {
+            bail!(
+                "local merge requires an existing full merge route receipt without development impact or Contract bindings"
+            )
+        }
+    } else if !matches!(options.stage.as_str(), "task" | "pre_ci") {
+        bail!("local gates support task, pre_ci and source-only merge routes")
+    } else if options.route_receipt.is_some() != options.impact_receipt.is_some() {
+        bail!("route and impact receipts must be supplied together")
+    }
+    let manifest_path = resolve_repo_file(repository, &options.manifest, "gate manifest")?;
+    let manifest_bytes = fs::read(&manifest_path).context("read gate manifest")?;
+    let manifest: GateManifest =
+        serde_json::from_slice(&manifest_bytes).context("parse gate manifest")?;
+    cockpit_verification::gate_plan::validate_manifest(&manifest)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let head =
+        git_output(repository, &["rev-parse", "HEAD"]).context("cannot resolve current HEAD")?;
+    if let Some(expected) = options.expected_head.as_deref()
+        && expected != head
+    {
+        bail!("local gate checkout does not match the requested HEAD")
+    }
+    let status = run_git(
+        repository,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?;
+    if !status.stdout.is_empty() {
+        bail!(
+            "local impact planning requires a clean committed worktree: {}",
+            String::from_utf8_lossy(&status.stdout).replace('\0', " ")
+        )
+    }
+    let base = options.base.as_deref().unwrap_or("HEAD");
+    run_git(repository, &["merge-base", "--is-ancestor", base, "HEAD"])
+        .context("local gate base must be an ancestor of HEAD")?;
+    let run_directory = create_run_directory(repository)?;
+    let route_path = match options.route_receipt.as_deref() {
+        Some(path) => resolve_repo_file(repository, path, "route receipt")?,
+        None => run_directory.join("route.json"),
+    };
+    let binary = std::env::current_exe().context("resolve local Runtime executable")?;
+    let route_supplied = options.route_receipt.is_some();
+    let route = if route_supplied {
+        let route: GatePlan = read_json_regular(&route_path, "route receipt")?;
+        let validated = validate_route(&binary, repository, &manifest_path, &route_path, &route)?;
+        if read_json_regular::<GatePlan>(&route_path, "route receipt")? != validated {
+            bail!("route receipt changed during local route validation")
+        }
+        validated
+    } else {
+        let base = options
+            .base
+            .as_deref()
+            .context("local route planning requires --base")?;
+        let mut command = vec![
+            "gate-plan".to_owned(),
+            "--repo".into(),
+            repository.display().to_string(),
+            "--manifest".into(),
+            manifest_path.display().to_string(),
+            "--base".into(),
+            base.into(),
+            "--stage".into(),
+            options.stage.clone(),
+            "--risk".into(),
+            options.risk.clone(),
+            "--receipt".into(),
+            route_path.display().to_string(),
+        ];
+        if let Some(profile) = options.profile.as_deref() {
+            command.extend(["--profile".into(), profile.into()]);
+        }
+        if let Some(contract) = options.contract.as_ref() {
+            let contract = resolve_repo_file(repository, contract, "Contract")?;
+            command.extend(["--contract".into(), contract.display().to_string()]);
+        }
+        run_runtime(&binary, repository, &command, "create gate route")?;
+        read_json_regular(&route_path, "route receipt")?
+    };
+    if merge {
+        validate_source_merge_checkout(repository, &route)?;
+    } else if !matches!(route.stage.as_str(), "task" | "pre_ci") {
+        bail!("route receipt is not a local task or pre_ci route")
+    }
+    if let Some(contract) = options.contract.as_ref() {
+        let actual = resolve_repo_file(repository, contract, "Contract")?;
+        if route.contract_path.as_deref() != Some(repo_relative(repository, &actual)?.as_str()) {
+            bail!("route Contract does not match the requested Contract")
+        }
+    }
+    crate::first_party_script_policy::reject_new_scripts(
+        repository,
+        &route.base_revision,
+        &route.head_revision,
+    )?;
+    let mut route_binding = json!({
+        "manifestDigest": route.manifest_digest,
+        "receiptDigest": route.receipt_digest,
+        "requiredGateIds": route.required_gate_ids,
+        "executionOrder": route.execution_order,
+        "selectedProfile": route.selected_profile
+    });
+    let development = if merge {
+        None
+    } else {
+        let impact_path = if let Some(path) = options.impact_receipt.as_deref() {
+            match resolve_repo_file(repository, path, "impact receipt") {
+                Err(error)
+                    if route.contract_path.is_none()
+                        && options.contract_gate_report.is_none()
+                        && error
+                            .downcast_ref::<io::Error>()
+                            .is_some_and(|cause| cause.kind() == io::ErrorKind::NotFound) =>
+                {
+                    let cause = error.downcast::<io::Error>()?;
+                    return Err(
+                        anyhow::Error::new(cause).context(MissingLocalImpact(route.clone()))
+                    );
+                }
+                resolved => resolved?,
+            }
+        } else {
+            run_directory.join("impact.json")
+        };
+        if !route_supplied {
+            let mut command = vec![
+                "impact-plan".to_owned(),
+                "--repo".into(),
+                repository.display().to_string(),
+                "--manifest".into(),
+                manifest_path.display().to_string(),
+                "--route-receipt".into(),
+                route_path.display().to_string(),
+                "--receipt".into(),
+                impact_path.display().to_string(),
+            ];
+            if options.final_candidate {
+                command.push("--final-candidate".into());
+            }
+            run_runtime(&binary, repository, &command, "create impact selection")?;
+        }
+        let mut impact_validation = vec![
+            "impact-plan".into(),
+            "--repo".into(),
+            repository.display().to_string(),
+            "--manifest".into(),
+            manifest_path.display().to_string(),
+            "--route-receipt".into(),
+            route_path.display().to_string(),
+            "--receipt".into(),
+            impact_path.display().to_string(),
+            "--validate-receipt".into(),
+        ];
+        if options.final_candidate {
+            impact_validation.push("--final-candidate".into());
+        }
+        run_runtime(
+            &binary,
+            repository,
+            &impact_validation,
+            "validate impact selection",
+        )?;
+        let impact: DevelopmentImpactReceipt = read_json_regular(&impact_path, "impact receipt")?;
+        if impact.selected_gate_ids.is_empty() {
+            return Err(EmptyLocalImpact(route_binding).into());
+        }
+        validate_selection(&route, &impact, &manifest)?;
+        let dispatch = DevelopmentDispatch {
+            path: impact_path,
+            receipt: impact,
+        };
+        let impact = &dispatch.receipt;
+        route_binding["requiredGateIds"] = json!(impact.selected_gate_ids);
+        route_binding["fullRequiredGateIds"] = json!(route.required_gate_ids);
+        route_binding["executionOrder"] = json!(impact.execution_order);
+        route_binding["impactReceiptDigest"] = json!(impact.receipt_digest);
+        route_binding["impactMode"] = json!(impact.mode);
+        Some(dispatch)
+    };
+    if let Some(path) = options.contract_gate_report.as_ref() {
+        let contract_report = resolve_repo_file(repository, path, "Contract gate report")?;
+        run_runtime(
+            &binary,
+            repository,
+            &[
+                "gate-report".into(),
+                "--repo".into(),
+                repository.display().to_string(),
+                "--report".into(),
+                contract_report.display().to_string(),
+                "--route-receipt".into(),
+                route_path.display().to_string(),
+            ],
+            "validate Contract gate report",
+        )?;
+        let report: Value = read_json_regular(&contract_report, "Contract gate report")?;
+        route_binding["contractGateReportDigest"] = Value::String(file_digest(&contract_report)?);
+        route_binding["contractGateState"] = report["state"].clone();
+    } else if route.contract_path.is_some() {
+        bail!("Contract routes require --contract-gate-report")
+    }
+    let execution_order = development.as_ref().map_or_else(
+        || route.execution_order.clone(),
+        |dispatch| dispatch.receipt.execution_order.clone(),
+    );
+    Ok(Prepared {
+        repository: repository.to_path_buf(),
+        manifest_path,
+        manifest_bytes,
+        manifest,
+        route_path,
+        route,
+        development,
+        route_binding,
+        execution_order,
+        report_path: report_path.to_path_buf(),
+        artifact_root: report_path
+            .parent()
+            .context("gate report has no parent")?
+            .to_path_buf(),
+        binary,
+        execution: Execution::Local {
+            run_directory,
+            timeout: options.timeout,
+        },
+    })
+}
+
+pub(crate) fn validate_source_merge_checkout(repository: &Path, route: &GatePlan) -> Result<()> {
+    if route.stage != "merge" {
+        bail!("expected a merge route receipt")
+    }
+    if route.contract_path.is_some() || route.contract_digest.is_some() {
+        bail!("local merge requires a route without a Contract")
+    }
+    if !source_only_terminal_records_unavailable(repository) {
+        bail!("local merge requires an unattached source checkout")
+    }
+    if [
+        "AI_COCKPIT_VERIFICATION_RECEIPT",
+        "AI_COCKPIT_VERIFICATION_ORCHESTRATION",
+        "AI_COCKPIT_VERIFICATION_REPOSITORY",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    {
+        bail!("local merge does not accept hosted verification bindings")
+    }
+    let head =
+        git_output(repository, &["rev-parse", "HEAD"]).context("resolve merge checkout HEAD")?;
+    if head != route.head_revision {
+        bail!("merge route receipt does not match the current HEAD")
+    }
+    run_git(
+        repository,
+        &["merge-base", "--is-ancestor", &route.base_revision, &head],
+    )
+    .context("merge route base must be an ancestor of HEAD")?;
+    if !run_git(
+        repository,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?
+    .stdout
+    .is_empty()
+    {
+        bail!("local merge requires a clean committed checkout")
+    }
+    Ok(())
+}
+
+fn validate_route(
+    binary: &Path,
+    repository: &Path,
+    manifest: &Path,
+    route_path: &Path,
+    route: &GatePlan,
+) -> Result<GatePlan> {
+    let mut arguments = vec![
+        "gate-plan".to_owned(),
+        "--repo".into(),
+        repository.display().to_string(),
+        "--manifest".into(),
+        manifest.display().to_string(),
+        "--base".into(),
+        route.base_revision.clone(),
+        "--head".into(),
+        route.head_revision.clone(),
+        "--stage".into(),
+        route.stage.clone(),
+        "--risk".into(),
+        route.requested_risk.clone(),
+        "--receipt".into(),
+        route_path.display().to_string(),
+        "--validate-receipt".into(),
+    ];
+    if let Some(contract) = route.contract_path.as_deref() {
+        arguments.extend([
+            "--contract".into(),
+            repository.join(contract).display().to_string(),
+        ]);
+    }
+    if let Some(profile) = route.requested_profile.as_deref() {
+        arguments.extend(["--profile".into(), profile.into()]);
+    }
+    let stdout = run_runtime(binary, repository, &arguments, "validate gate route")?;
+    serde_json::from_slice(&stdout).context("parse validated gate route")
+}
+
+fn validate_selection(
+    route: &GatePlan,
+    impact: &DevelopmentImpactReceipt,
+    manifest: &GateManifest,
+) -> Result<()> {
+    if impact.route_receipt_digest != route.receipt_digest
+        || impact.manifest_digest != route.manifest_digest
+        || impact.base_revision != route.base_revision
+        || impact.head_revision != route.head_revision
+        || impact.execution_order.len() != impact.selected_gate_ids.len()
+    {
+        bail!("impact selection binding is invalid")
+    }
+    let full = route.required_gate_ids.iter().collect::<BTreeSet<_>>();
+    let selected = impact.selected_gate_ids.iter().collect::<BTreeSet<_>>();
+    let ordered = impact.execution_order.iter().collect::<BTreeSet<_>>();
+    if full.len() != route.required_gate_ids.len()
+        || selected.len() != impact.selected_gate_ids.len()
+        || selected != ordered
+        || !selected.is_subset(&full)
+        || (impact.mode == SelectionMode::Full
+            && impact.selected_gate_ids != route.required_gate_ids)
+    {
+        bail!("impact selection is not a valid subset of the full route")
+    }
+    let by_id = manifest
+        .gates
+        .iter()
+        .map(|gate| (gate.id.as_str(), gate))
+        .collect::<BTreeMap<_, _>>();
+    let positions = impact
+        .execution_order
+        .iter()
+        .enumerate()
+        .map(|(index, gate)| (gate.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
+    for id in &impact.execution_order {
+        let gate = by_id
+            .get(id.as_str())
+            .context("selected gate is absent from manifest")?;
+        for dependency in &gate.depends_on {
+            if selected.contains(dependency)
+                && positions[dependency.as_str()] >= positions[id.as_str()]
+            {
+                bail!("impact execution order violates selected gate dependencies")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
+    let gates_by_id = prepared
+        .manifest
+        .gates
+        .iter()
+        .map(|gate| (gate.id.as_str(), gate))
+        .collect::<BTreeMap<_, _>>();
+    let mut results = Vec::<Value>::new();
+    let mut results_by_id = BTreeMap::<String, Value>::new();
+    let mut launched = Vec::<String>::new();
+    let mut failures = Vec::<Value>::new();
+    let mut interrupted = false;
+    for gate_id in &prepared.execution_order {
+        if prepared.take_interruption() {
+            failures.push(json!({
+                "code": "gate_interrupted",
+                "gateId": "execution",
+                "remediation": "resume from the partial report after repairing the interruption"
+            }));
+            interrupted = true;
+            report_checkpoint(
+                prepared,
+                &results,
+                &launched,
+                &failures,
+                "interrupted",
+                None,
+            )?;
+            break;
+        }
+        let gate = gates_by_id
+            .get(gate_id.as_str())
+            .context("selected gate is absent from the current manifest")?;
+        let mut result = gate_result(gate);
+        let dependencies = dependencies_not_passed(gate, &results_by_id);
+        let post_merge_gate = is_post_merge_documentation_gate(&gate.id);
+        let hosted = prepared.is_hosted();
+        if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
+            result["state"] = json!("not_applicable");
+            result["notApplicableReason"] = json!("deferred_until_synchronized_main");
+        } else if post_merge_gate
+            && (hosted || prepared.route.stage == "merge" || dependencies.is_empty())
+            && source_only_terminal_records_unavailable(&prepared.repository)
+        {
+            result["state"] = json!("not_applicable");
+            result["notApplicableReason"] = json!("unattached_source_no_terminal_records");
+        } else if !dependencies.is_empty() {
+            result["blockedBy"] = json!(dependencies);
+            result["failureCode"] = json!("prerequisite_failed");
+            result["remediation"] =
+                json!("repair the prerequisite gate(s), then rerun this route once");
+            result["state"] = json!("blocked");
+        } else {
+            launched.push(gate.id.clone());
+            match execute_gate(prepared, gate) {
+                Ok(execution) if execution.interrupted => {
+                    result["state"] = json!("interrupted");
+                    result["exitCode"] = json!(130);
+                    result["failureCode"] = json!("gate_interrupted");
+                    result["remediation"] =
+                        json!("resume from the partial report after repairing the interruption");
+                    if prepared.is_hosted() || execution.cleanup_uncertain {
+                        persist_diagnostic(prepared, gate, &mut result, &execution.stderr)?;
+                    }
+                    interrupted = true;
+                    failures.push(json!({
+                        "code": "gate_interrupted",
+                        "gateId": gate.id,
+                        "remediation": "resume from the partial report after repairing the interruption"
+                    }));
+                }
+                Ok(execution) => apply_execution_result(prepared, gate, &mut result, execution)?,
+                Err(error) => {
+                    let detail = format!("{error:#}");
+                    result["launchError"] = if prepared.is_hosted()
+                        && matches!(
+                            gate.id.as_str(),
+                            "workspace_package_tests"
+                                | cockpit_verification::gate_plan::RUNTIME_SHADOW_GATE_ID
+                        ) {
+                        json!(&detail)
+                    } else {
+                        json!("gate command could not be started")
+                    };
+                    result["state"] = json!("failed");
+                    result["failureCode"] = json!(failure_code(&gate.id, true, &detail));
+                    result["remediation"] = json!(failure_remediation(
+                        result["failureCode"].as_str().unwrap_or_default(),
+                        &gate.id
+                    ));
+                }
+            }
+        }
+        let failed = matches!(result["state"].as_str(), Some("failed" | "blocked"));
+        let prior_failed = results
+            .iter()
+            .any(|prior| matches!(prior["state"].as_str(), Some("failed" | "blocked")));
+        let report_state = if interrupted {
+            "interrupted"
+        } else if prior_failed || failed {
+            "failed"
+        } else {
+            "running"
+        };
+        results.push(result.clone());
+        results_by_id.insert(gate.id.clone(), result.clone());
+        report_checkpoint(
+            prepared,
+            &results,
+            &launched,
+            &failures,
+            report_state,
+            Some((gate, &result)),
+        )?;
+        if interrupted {
+            break;
+        }
+    }
+    if !interrupted && prepared.is_hosted() && prepared.take_interruption() {
+        failures.push(json!({
+            "code": "gate_interrupted",
+            "gateId": "execution",
+            "remediation": "resume from the partial report after repairing the interruption"
+        }));
+        report_checkpoint(
+            prepared,
+            &results,
+            &launched,
+            &failures,
+            "interrupted",
+            None,
+        )?;
+        interrupted = true;
+    }
+    if interrupted {
+        let report: Value = read_json_regular(&prepared.report_path, "interrupted gate report")?;
+        return Ok((report, true));
+    }
+    if !prepared.is_hosted()
+        && let Err(error) = revalidate_dispatch(prepared)
+    {
+        let (code, remediation) = if prepared.development.is_some() {
+            (
+                "impact_snapshot_stale",
+                "restore a stable checkout and plan a new impact route before rerunning",
+            )
+        } else {
+            (
+                "merge_snapshot_stale",
+                "restore a stable checkout and plan a new merge route before rerunning",
+            )
+        };
+        failures.push(json!({
+            "code": code,
+            "gateId": "execution",
+            "remediation": remediation,
+            "detail": format!("{error:#}")
+        }));
+    }
+    let request = json!({
+        "operation": "final",
+        "reportPath": prepared.report_path,
+        "route": prepared.route_binding,
+        "executionOrder": prepared.execution_order,
+        "gates": results,
+        "launchedGateIds": launched,
+        "reusedGateIds": [],
+        "impactMode": prepared.development.as_ref().map(|dispatch| dispatch.receipt.mode),
+        "supplementalFailureRoots": failures
+    });
+    run_report_writer(prepared, &request)?;
+    let report: Value = read_json_regular(&prepared.report_path, "final gate report")?;
+    Ok((report, interrupted))
+}
+
+fn revalidate_dispatch(prepared: &Prepared) -> Result<()> {
+    let Some(development) = prepared.development.as_ref() else {
+        validate_source_merge_checkout(&prepared.repository, &prepared.route)?;
+        let validated = validate_route(
+            &prepared.binary,
+            &prepared.repository,
+            &prepared.manifest_path,
+            &prepared.route_path,
+            &prepared.route,
+        )?;
+        if validated != prepared.route {
+            bail!("merge route receipt changed during gate execution")
+        }
+        return Ok(());
+    };
+    let mut validation = vec![
+        "impact-plan".into(),
+        "--repo".into(),
+        prepared.repository.display().to_string(),
+        "--manifest".into(),
+        prepared.manifest_path.display().to_string(),
+        "--route-receipt".into(),
+        prepared.route_path.display().to_string(),
+        "--receipt".into(),
+        development.path.display().to_string(),
+        "--validate-receipt".into(),
+    ];
+    if development.receipt.final_candidate {
+        validation.push("--final-candidate".into());
+    }
+    run_runtime(
+        &prepared.binary,
+        &prepared.repository,
+        &validation,
+        "revalidate local impact",
+    )?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+fn with_hosted_gate_timing<T>(
+    id: &str,
+    mut record: impl FnMut(&str),
+    run: impl FnOnce() -> T,
+) -> T {
+    let start = std::time::Instant::now();
+    record(&format!("repository-gate {id:?} start"));
+    let result = run();
+    let elapsed = start.elapsed().as_millis();
+    record(&format!("repository-gate {id:?} end elapsed_ms={elapsed}"));
+    result
+}
+
+fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecution> {
+    let (run_directory, timeout) = match &prepared.execution {
+        Execution::Local {
+            run_directory,
+            timeout,
+        } => (run_directory, *timeout),
+        #[cfg(any(target_os = "linux", windows))]
+        Execution::Hosted(execution) => return hosted::execute_gate(prepared, gate, execution),
+    };
+    let capture_parent = prepared.repository.join("target/repository-gate-captures");
+    create_private_directory(&capture_parent)?;
+    let capture_directory = create_unique_directory(&capture_parent, &gate.id)?;
+    let log_directory = run_directory.join("executor-logs");
+    create_private_directory(&log_directory)?;
+    let log_path = log_directory.join(format!("{}.stderr", gate.id));
+    let log = private_file(&log_path)?;
+    let mut command = gate.command.clone();
+    if command.first().is_some_and(|value| value.ends_with(".sh")) {
+        command.insert(0, "bash".into());
+    }
+    let manifest_digest = format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(&prepared.manifest_bytes))
+    );
+    let mut process = Command::new(&prepared.binary);
+    process
+        .arg("__repository-gate-execute")
+        .args(["--repo", &prepared.repository.display().to_string()])
+        .args(["--manifest", &prepared.manifest_path.display().to_string()])
+        .args([
+            "--route-receipt",
+            &prepared.route_path.display().to_string(),
+        ])
+        .args([
+            "--capture-directory",
+            &capture_directory.display().to_string(),
+        ])
+        .args(["--gate-id", &gate.id])
+        .args([
+            "--timeout-seconds",
+            &crate::native_gate_execution::format_local_gate_timeout(timeout),
+        ]);
+    if gate.id == "docs_acceptance" {
+        process.arg("--artifact-root").arg(&prepared.artifact_root);
+    }
+    if let Some(development) = prepared.development.as_ref() {
+        process.arg("--impact-receipt").arg(&development.path);
+        if development.receipt.final_candidate {
+            process.arg("--final-candidate");
+        }
+    }
+    process.arg("--").args(&command);
+    process
+        .current_dir(&prepared.repository)
+        .env("AI_COCKPIT_GATE_ID", &gate.id)
+        .env("AI_COCKPIT_GATE_MANIFEST_DIGEST", &manifest_digest)
+        .env(
+            "AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST",
+            &prepared.route.receipt_digest,
+        )
+        .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
+        .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    #[cfg(unix)]
+    process.process_group(0);
+    #[cfg(not(windows))]
+    let mut child = process
+        .spawn()
+        .context("spawn native repository gate executor")?;
+    #[cfg(windows)]
+    let (mut child, job) = cockpit_verification::spawn_owned_windows_command(&mut process)
+        .context("spawn owned native repository gate executor")?;
+    #[cfg(windows)]
+    let mut job = Some(job);
+    let started = Instant::now();
+    let outer_limit = timeout + Duration::from_secs(15);
+    let mut outer_timeout = false;
+    loop {
+        if INTERRUPTED.load(Ordering::SeqCst) {
+            #[cfg(unix)]
+            let cleanup_uncertain = !wait_for_gate_cancellation(&mut child);
+            #[cfg(not(unix))]
+            let cleanup_uncertain = false;
+            #[cfg(windows)]
+            drop(job.take());
+            #[cfg(not(unix))]
+            terminate_process_group(&mut child);
+            let _ = child.wait();
+            remove_capture_directory(&capture_directory);
+            let _ = fs::remove_file(&log_path);
+            return Ok(GateExecution {
+                exit_code: Some(130),
+                timed_out: false,
+                cleanup_uncertain,
+                interrupted: true,
+                stdout: String::new(),
+                stderr: if cleanup_uncertain {
+                    "gate executor did not confirm cancellation before forced termination".into()
+                } else {
+                    String::new()
+                },
+            });
+        }
+        if started.elapsed() >= outer_limit {
+            outer_timeout = true;
+            #[cfg(windows)]
+            drop(job.take());
+            terminate_process_group(&mut child);
+            break;
+        }
+        if child
+            .try_wait()
+            .context("poll native gate executor")?
+            .is_some()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status = child.wait().context("wait for native gate executor")?;
+    let wrapper_stderr = read_utf8(&log_path).unwrap_or_default();
+    if outer_timeout {
+        remove_capture_directory(&capture_directory);
+        let _ = fs::remove_file(&log_path);
+        return Ok(GateExecution {
+            exit_code: Some(124),
+            timed_out: true,
+            cleanup_uncertain: false,
+            interrupted: false,
+            stdout: String::new(),
+            stderr: wrapper_stderr,
+        });
+    }
+    let result_path = capture_directory.join("native-result.json");
+    let native = read_json_regular::<Value>(&result_path, "native gate result");
+    let Ok(native) = native else {
+        remove_capture_directory(&capture_directory);
+        let _ = fs::remove_file(&log_path);
+        return Ok(GateExecution {
+            exit_code: status.code().or(Some(1)),
+            timed_out: false,
+            cleanup_uncertain: false,
+            interrupted: false,
+            stdout: String::new(),
+            stderr: wrapper_stderr,
+        });
+    };
+    if native["schemaVersion"] != 1 || native["gateId"] != gate.id {
+        remove_capture_directory(&capture_directory);
+        let _ = fs::remove_file(&log_path);
+        bail!("native gate result binding is invalid")
+    }
+    if native["spawned"] != true {
+        remove_capture_directory(&capture_directory);
+        let _ = fs::remove_file(&log_path);
+        return Err(anyhow::anyhow!(
+            "native gate command could not be started: {wrapper_stderr}"
+        ));
+    }
+    if native["captureComplete"] != true {
+        remove_capture_directory(&capture_directory);
+        let _ = fs::remove_file(&log_path);
+        bail!("native gate output capture is incomplete")
+    }
+    let capture: TaskOutputCaptureRecord = serde_json::from_value(native["capture"].clone())
+        .context("parse native gate capture record")?;
+    let (stdout_path, stderr_path) = task_output_capture_paths(&capture_directory, &gate.id);
+    let stdout = String::from_utf8(read_capture(
+        &stdout_path,
+        &capture.stdout,
+        capture.max_bytes,
+    )?)
+    .context("native gate stdout is not UTF-8")?;
+    let mut stderr = String::from_utf8(read_capture(
+        &stderr_path,
+        &capture.stderr,
+        capture.max_bytes,
+    )?)
+    .context("native gate stderr is not UTF-8")?;
+    let timed_out = native["timedOut"] == true;
+    let cleanup_uncertain = native["cleanupUncertain"] == true;
+    let exit_code = native["exitCode"].as_i64().map(|value| value as i32);
+    if cleanup_uncertain {
+        stderr.push_str("\nnative gate process cleanup is uncertain\n");
+    }
+    remove_capture_directory(&capture_directory);
+    let _ = fs::remove_file(&log_path);
+    Ok(GateExecution {
+        exit_code: Some(if cleanup_uncertain {
+            1
+        } else if timed_out {
+            124
+        } else {
+            exit_code.unwrap_or(1)
+        }),
+        timed_out,
+        cleanup_uncertain,
+        interrupted: false,
+        stdout,
+        stderr,
+    })
+}
+
+fn apply_execution_result(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    result: &mut Value,
+    execution: GateExecution,
+) -> Result<()> {
+    if execution.timed_out {
+        result["timedOut"] = json!(true);
+        result["state"] = json!("failed");
+        result["failureCode"] = json!("gate_timeout");
+        result["remediation"] = json!(format!(
+            "repair or split gate {}, then rerun this route",
+            gate.id
+        ));
+        let diagnostic = [&execution.stderr, &execution.stdout]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        persist_diagnostic(prepared, gate, result, &diagnostic)?;
+        return Ok(());
+    }
+    let stdout = execution.stdout;
+    let mut stderr = execution.stderr;
+    let mut exit_code = execution.exit_code.unwrap_or(1);
+    if exit_code == 0 {
+        print!("{stdout}");
+        io::stdout().flush().context("flush local gate stdout")?;
+        eprint!("{stderr}");
+        io::stderr().flush().context("flush local gate stderr")?;
+        let warnings = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
+        if !warnings.is_empty() || execution.cleanup_uncertain {
+            exit_code = 1;
+            stderr.push_str("\nquality gate rejected warning diagnostics or incomplete capture\n");
+        }
+    }
+    result["exitCode"] = json!(exit_code);
+    result["state"] = json!(if exit_code == 0 { "passed" } else { "failed" });
+    if let Some(unavailable) =
+        verify_historical_unavailable(&prepared.repository, gate, exit_code, &stdout, &stderr)
+    {
+        if let Some(object) = result.as_object_mut() {
+            object.extend(unavailable.as_object().cloned().unwrap_or_default());
+        }
+        return Ok(());
+    }
+    if exit_code == 0 && gate.id == "conformance_cross_wi_coordination_processes" {
+        match persist_acceptance_evidence(prepared, gate, result, &stdout)? {
+            None => {
+                result["state"] = json!("failed");
+                result["failureCode"] = json!("acceptance_evidence_missing");
+                result["remediation"] = json!(
+                    "restore complete coordination acceptance JSON output within the evidence size limit, then rerun this route"
+                );
+            }
+            Some(true) => {
+                result["state"] = json!("failed");
+                result["failureCode"] = json!("acceptance_evidence_truncated");
+                result["remediation"] = json!(
+                    "restore complete coordination acceptance JSON output within the evidence size limit, then rerun this route"
+                );
+            }
+            Some(false) => {}
+        }
+    }
+    if exit_code != 0 {
+        let detail = format!("{stderr}\n{stdout}").trim().to_owned();
+        let code = failure_code(&gate.id, false, &detail);
+        result["failureCode"] = json!(code);
+        result["remediation"] = json!(failure_remediation(
+            result["failureCode"].as_str().unwrap_or_default(),
+            &gate.id
+        ));
+        attach_workspace_package_failure(prepared, &gate.id, result);
+        persist_diagnostic(prepared, gate, result, &detail)?;
+        if let Some(diagnostic) = parse_gate_diagnostic(&detail) {
+            result["diagnostic"] = diagnostic;
+        }
+    }
+    Ok(())
+}
+
+fn persist_acceptance_evidence(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    result: &mut Value,
+    output: &str,
+) -> Result<Option<bool>> {
+    if output.trim().is_empty() {
+        return Ok(None);
+    }
+    let DiagnosticMetadata {
+        path,
+        digest,
+        truncated,
+    } = persist_gate_evidence(
+        &prepared.repository,
+        &prepared.artifact_root,
+        &gate.id,
+        output,
+    )?;
+    result["acceptanceEvidencePath"] = json!(path);
+    result["acceptanceEvidenceDigest"] = json!(digest);
+    result["acceptanceEvidenceTruncated"] = json!(truncated);
+    Ok(Some(truncated))
+}
+
+fn gate_result(gate: &GateDefinition) -> Value {
+    let mut result = json!({"category": gate.category, "command": gate.command, "id": gate.id});
+    if let Some(covers) = gate.covers.as_ref() {
+        result["covers"] = json!(covers);
+    }
+    if !gate.depends_on.is_empty() {
+        result["dependsOn"] = json!(gate.depends_on);
+    }
+    result
+}
+
+fn dependencies_not_passed(
+    gate: &GateDefinition,
+    previous: &BTreeMap<String, Value>,
+) -> Vec<String> {
+    gate.depends_on
+        .iter()
+        .filter(|dependency| {
+            let Some(result) = previous.get(*dependency) else {
+                return false;
+            };
+            if result["state"] == "passed" {
+                return false;
+            }
+            gate.id != "docs_acceptance"
+                || dependency.as_str() != "docs_closed_work_item_promotion"
+                || result["state"] != "not_applicable"
+                || !matches!(
+                    result["notApplicableReason"].as_str(),
+                    Some(
+                        "unattached_source_no_terminal_records"
+                            | "deferred_until_synchronized_main"
+                    )
+                )
+        })
+        .cloned()
+        .collect()
+}
+
+fn is_post_merge_documentation_gate(gate_id: &str) -> bool {
+    matches!(
+        gate_id,
+        "docs_closed_work_item_promotion" | "docs_work_item_status_consistency"
+    )
+}
+
+fn report_checkpoint(
+    prepared: &Prepared,
+    results: &[Value],
+    launched: &[String],
+    supplemental: &[Value],
+    state: &str,
+    receipt: Option<(&GateDefinition, &Value)>,
+) -> Result<()> {
+    let mut request = json!({
+        "operation": "checkpoint",
+        "reportPath": prepared.report_path,
+        "artifactRoot": prepared.artifact_root,
+        "route": prepared.route_binding,
+        "executionOrder": prepared.execution_order,
+        "gates": results,
+        "launchedGateIds": launched,
+        "reusedGateIds": [],
+        "checkpointState": state,
+        "failurePhase": "execution",
+        "supplementalFailureRoots": supplemental
+    });
+    if let Some((gate, result)) = receipt {
+        request["gateReceipt"] = json!({"gateId": gate.id, "result": result});
+    }
+    run_report_writer(prepared, &request)
+}
+
+fn run_report_writer(prepared: &Prepared, request: &Value) -> Result<()> {
+    #[cfg(any(target_os = "linux", windows))]
+    if prepared.is_hosted() {
+        return crate::repository_gate_report::write_route_report(request.clone());
+    }
+    let mut child = Command::new(&prepared.binary)
+        .arg("__repository-gate-report")
+        .current_dir(&prepared.repository)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start Rust repository gate report writer")?;
+    child
+        .stdin
+        .take()
+        .context("open Rust gate report input")?
+        .write_all(&serde_json::to_vec(request).context("encode gate report request")?)
+        .context("write Rust gate report request")?;
+    let output = child
+        .wait_with_output()
+        .context("wait for Rust repository gate report writer")?;
+    io::stdout()
+        .write_all(&output.stdout)
+        .context("relay gate report stdout")?;
+    io::stderr()
+        .write_all(&output.stderr)
+        .context("relay gate report stderr")?;
+    io::stdout().flush().context("flush gate report stdout")?;
+    io::stderr().flush().context("flush gate report stderr")?;
+    if !output.status.success() {
+        bail!("Rust repository gate report writer failed")
+    }
+    Ok(())
+}
+
+fn write_preflight_report(
+    repository: &Path,
+    report_path: &Path,
+    error: &anyhow::Error,
+) -> Result<()> {
+    let detail = format!("{error:#}");
+    let remediation = "repair the route, manifest, Contract, or bound evidence before rerunning";
+    let bound_route = if let Some(MissingLocalImpact(route)) = error.downcast_ref() {
+        Some(json!({
+            "manifestDigest": route.manifest_digest,
+            "receiptDigest": route.receipt_digest,
+            "requiredGateIds": route.required_gate_ids,
+            "executionOrder": route.execution_order,
+            "selectedProfile": route.selected_profile
+        }))
+    } else {
+        error
+            .downcast_ref::<EmptyLocalImpact>()
+            .map(|error| error.0.clone())
+    };
+    if let Some(route) = bound_route {
+        let report = json!({
+            "schemaVersion": 2,
+            "state": "failed",
+            "failurePhase": "preflight",
+            "failureMessage": detail,
+            "failureRoots": [{
+                "code": "gate_runner_preflight_failed",
+                "gateId": "preflight",
+                "remediation": remediation,
+                "stage": "preflight"
+            }],
+            "route": route,
+            "gates": [],
+            "launchedGateIds": []
+        });
+        write_json_atomically(report_path, &report)?;
+        eprintln!(
+            "{}",
+            json!({"state":"failed", "failureCode":"gate_runner_preflight_failed", "remediation":remediation})
+        );
+        return Ok(());
+    }
+    let binary = std::env::current_exe().context("resolve local Runtime executable")?;
+    let request = json!({
+        "operation": "checkpoint",
+        "reportPath": report_path,
+        "artifactRoot": report_path.parent().context("report path has no parent")?,
+        "route": {},
+        "executionOrder": [],
+        "gates": [],
+        "launchedGateIds": [],
+        "reusedGateIds": [],
+        "checkpointState": "failed",
+        "failurePhase": "preflight",
+        "supplementalFailureRoots": [{
+            "code": "gate_runner_preflight_failed",
+            "gateId": "preflight",
+            "remediation": remediation,
+            "detail": detail
+        }]
+    });
+    let mut child = Command::new(binary)
+        .arg("__repository-gate-report")
+        .current_dir(repository)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start Rust preflight report writer")?;
+    child
+        .stdin
+        .take()
+        .context("open preflight report input")?
+        .write_all(&serde_json::to_vec(&request)?)
+        .context("write preflight report request")?;
+    let output = child
+        .wait_with_output()
+        .context("wait for preflight report writer")?;
+    io::stdout()
+        .write_all(&output.stdout)
+        .context("relay preflight report stdout")?;
+    io::stderr()
+        .write_all(&output.stderr)
+        .context("relay preflight report stderr")?;
+    if !output.status.success() {
+        bail!("Rust preflight report writer failed")
+    }
+    Ok(())
+}
+
+fn write_summary(summary: &Value, result_path: Option<&Path>) -> Result<()> {
+    if let Some(path) = result_path {
+        write_json_atomically(path, summary)?;
+    }
+    println!(
+        "{}",
+        serde_json::to_string(summary).context("encode local gate summary")?
+    );
+    Ok(())
+}
+
+fn base_summary(report_path: &Path) -> Value {
+    json!({
+        "schemaVersion": 1,
+        "coverage": "development_partial",
+        "complete": false,
+        "headRevision": null,
+        "passed": false,
+        "gateReport": report_path.display().to_string(),
+        "omittedScope": ["other platforms", "final pull request and main CI", "release validation"]
+    })
+}
+
+fn run_runtime(
+    binary: &Path,
+    repository: &Path,
+    arguments: &[String],
+    operation: &str,
+) -> Result<Vec<u8>> {
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        bail!("local gate planning was interrupted")
+    }
+    let output = Command::new(binary)
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .with_context(|| format!("start Rust Runtime to {operation}"))?;
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        bail!("local gate planning was interrupted")
+    }
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if detail.trim().is_empty() {
+            stdout.trim()
+        } else {
+            detail.trim()
+        };
+        bail!("{operation} failed: {detail}")
+    }
+    Ok(output.stdout)
+}
+
+fn run_git(repository: &Path, arguments: &[&str]) -> Result<Output> {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .context("start Git for local gate planning")?;
+    if !output.status.success() {
+        bail!(
+            "Git {:?} failed: {}",
+            arguments,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+    }
+    Ok(output)
+}
+
+fn git_output(repository: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+pub(crate) fn resolve_repo_file(repository: &Path, path: &Path, label: &str) -> Result<PathBuf> {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        repository.join(path)
+    };
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        bail!("{label} path cannot contain parent traversal")
+    }
+    let metadata = fs::symlink_metadata(&path).with_context(|| format!("resolve {label}"))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        bail!("{label} must be a regular non-symlink file")
+    }
+    let canonical = path
+        .canonicalize()
+        .with_context(|| format!("canonicalize {label}"))?;
+    if !canonical.starts_with(repository) {
+        bail!("{label} must be inside the repository")
+    }
+    Ok(canonical)
+}
+
+#[cfg(windows)]
+fn resolve_windows_hosted_output(repository: &Path, path: &Path) -> Result<PathBuf> {
+    use std::path::Prefix;
+
+    let mut parts = path.components();
+    if path.is_absolute() {
+        let mut base = repository.components();
+        let (Some(Component::Prefix(input)), Some(Component::Prefix(root))) =
+            (parts.next(), base.next())
+        else {
+            bail!("local gate report has an invalid absolute path")
+        };
+        let same_volume = match (input.kind(), root.kind()) {
+            (
+                Prefix::Disk(a) | Prefix::VerbatimDisk(a),
+                Prefix::Disk(b) | Prefix::VerbatimDisk(b),
+            ) => a.eq_ignore_ascii_case(&b),
+            (
+                Prefix::UNC(a, b) | Prefix::VerbatimUNC(a, b),
+                Prefix::UNC(c, d) | Prefix::VerbatimUNC(c, d),
+            ) => a == c && b == d,
+            _ => false,
+        };
+        if !same_volume || !base.all(|component| parts.next() == Some(component)) {
+            bail!("local gate report must remain inside the repository")
+        }
+    }
+    let target = repository.join("target");
+    if parts.next() != Some(Component::Normal(std::ffi::OsStr::new("target"))) {
+        bail!("local gate reports must remain under the repository target directory")
+    }
+    check_windows_output_component(&target)?;
+    let mut current = target.clone();
+    for component in parts {
+        let Component::Normal(name) = component else {
+            bail!("local gate output path is invalid")
+        };
+        if name.to_string_lossy().contains([':', '/', '\\']) {
+            bail!("invalid Windows output path component")
+        }
+        current.push(name);
+        check_windows_output_component(&current)?;
+    }
+    if current == target {
+        bail!("local gate report must name an output under target")
+    }
+    let parent = current
+        .parent()
+        .context("local gate output has no parent")?;
+    for directory in ["repository-gate-receipts", "repository-gate-diagnostics"] {
+        check_windows_output_component(&parent.join(directory))?;
+    }
+    Ok(current)
+}
+
+#[cfg(windows)]
+fn pin_windows_hosted_output(repository: &Path, report: &Path) -> Result<Vec<fs::File>> {
+    let parent = report.parent().context("hosted report has no parent")?;
+    let mut path = PathBuf::new();
+    let mut directories = Vec::new();
+    for component in parent.components() {
+        path.push(component.as_os_str());
+        if matches!(component, Component::Normal(_)) {
+            directories.push(pin_windows_report_directory(
+                &path,
+                path.starts_with(repository) && path != repository,
+            )?);
+        }
+    }
+    for name in ["repository-gate-receipts", "repository-gate-diagnostics"] {
+        directories.push(pin_windows_report_directory(&parent.join(name), true)?);
+    }
+    Ok(directories)
+}
+
+#[cfg(windows)]
+fn pin_windows_report_directory(path: &Path, create: bool) -> Result<fs::File> {
+    let open = || cockpit_repository::open_windows_output_directory(path);
+    let opened = match open() {
+        Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+            match fs::create_dir(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error).context("create hosted report directory"),
+            }
+            open()
+        }
+        result => result,
+    };
+    opened.with_context(|| format!("protect hosted report directory {}", path.display()))
+}
+
+#[cfg(windows)]
+fn check_windows_output_component(path: &Path) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_attributes() & 0x400 != 0 => {
+            bail!("local gate output cannot traverse a Windows reparse point")
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("inspect local gate output path"),
+    }
+}
+
+pub(crate) fn resolve_target_output(repository: &Path, path: &Path) -> Result<PathBuf> {
+    let target_path = repository.join("target");
+    if let Ok(metadata) = fs::symlink_metadata(&target_path)
+        && metadata.file_type().is_symlink()
+    {
+        bail!("local gate output target cannot be a symlink")
+    }
+    fs::create_dir_all(&target_path).context("create local gate target directory")?;
+    let target = target_path
+        .canonicalize()
+        .context("resolve local gate target directory")?;
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        repository.join(path)
+    };
+    if !path.starts_with(&target)
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        bail!("local gate reports must remain under the repository target directory")
+    }
+    let relative = path
+        .strip_prefix(&target)
+        .context("resolve target output path")?;
+    let mut current = target.clone();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            bail!("local gate output path is invalid")
+        };
+        current.push(name);
+        if let Ok(metadata) = fs::symlink_metadata(&current)
+            && metadata.file_type().is_symlink()
+        {
+            bail!("local gate output paths cannot traverse symlinks")
+        }
+    }
+    Ok(current)
+}
+
+fn create_run_directory(repository: &Path) -> Result<PathBuf> {
+    let parent = repository.join("target/local-gates/runs");
+    create_private_directory(&parent)?;
+    create_unique_directory(&parent, "run")
+}
+
+fn create_private_directory(path: &Path) -> Result<()> {
+    fs::create_dir_all(path)
+        .with_context(|| format!("create local task directory {}", path.display()))?;
+    let metadata = fs::symlink_metadata(path).context("inspect local task directory")?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        bail!("local task directory must be a non-symlink directory")
+    }
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .context("protect local task directory")?;
+    Ok(())
+}
+
+fn create_unique_directory(parent: &Path, prefix: &str) -> Result<PathBuf> {
+    for _ in 0..32 {
+        let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!("{prefix}-{}-{sequence}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => {
+                #[cfg(unix)]
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).context("create local task directory"),
+        }
+    }
+    bail!("could not allocate a unique local task directory")
+}
+
+fn private_file(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
+        .open(path)
+        .with_context(|| format!("create local executor log {}", path.display()))
+}
+
+pub(crate) fn read_json_regular<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    label: &str,
+) -> Result<T> {
+    let metadata = fs::symlink_metadata(path).with_context(|| format!("read {label}"))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        bail!("{label} must be a regular non-symlink file")
+    }
+    serde_json::from_slice(&fs::read(path).with_context(|| format!("read {label} bytes"))?)
+        .with_context(|| format!("parse {label}"))
+}
+
+fn read_capture(path: &Path, record: &CapturedOutputStream, maximum: u64) -> Result<Vec<u8>> {
+    if !record.complete
+        || record.failure.is_some()
+        || record.bytes_written > maximum
+        || maximum > MAX_TASK_OUTPUT_CAPTURE_BYTES
+    {
+        bail!("native gate output capture record is incomplete or invalid")
+    }
+    let metadata = fs::symlink_metadata(path).context("inspect native gate output capture")?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() != record.bytes_written
+    {
+        bail!("native gate output capture file does not match its receipt")
+    }
+    let bytes = fs::read(path).context("read native gate output capture")?;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if digest != record.sha256 {
+        bail!("native gate output capture digest does not match its receipt")
+    }
+    Ok(bytes)
+}
+
+fn remove_capture_directory(path: &Path) {
+    let _ = fs::remove_dir_all(path);
+}
+
+#[cfg(unix)]
+fn wait_for_gate_cancellation(child: &mut std::process::Child) -> bool {
+    use rustix::process::{Pid, Signal, kill_process};
+
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    if pid.is_some_and(|pid| kill_process(pid, Signal::TERM).is_ok()) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    } else if child.try_wait().is_ok_and(|status| status.is_some()) {
+        return true;
+    }
+    terminate_process_group(child);
+    false
+}
+
+fn terminate_process_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let _ = unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    }
+    let _ = child.kill();
+}
+
+fn persist_diagnostic(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    result: &mut Value,
+    output: &str,
+) -> Result<()> {
+    if output.trim().is_empty() {
+        return Ok(());
+    }
+    let DiagnosticMetadata {
+        path,
+        digest,
+        truncated,
+    } = persist_gate_diagnostic(
+        &prepared.repository,
+        &prepared.artifact_root,
+        &gate.id,
+        output,
+    )?;
+    result["diagnosticPath"] = json!(path);
+    result["diagnosticDigest"] = json!(digest);
+    result["diagnosticTruncated"] = json!(truncated);
+    Ok(())
+}
+
+fn attach_workspace_package_failure(prepared: &Prepared, gate_id: &str, result: &mut Value) {
+    if gate_id != "workspace_package_tests" {
+        return;
+    }
+    let path = prepared
+        .repository
+        .join("target/workspace-package-coverage.json");
+    let Ok(report) = read_json_regular::<Value>(&path, "workspace package coverage") else {
+        return;
+    };
+    for key in ["failedPackage", "failedExitCode", "failureDiagnosticTail"] {
+        if let Some(value) = report.get(key) {
+            result[key] = value.clone();
+        }
+    }
+}
+
+fn parse_gate_diagnostic(output: &str) -> Option<Value> {
+    output.lines().find_map(|line| {
+        let value: Value = serde_json::from_str(line).ok()?;
+        value
+            .get("diagnostic")
+            .filter(|diagnostic| diagnostic.is_object())
+            .cloned()
+    })
+}
+
+fn failure_code(gate_id: &str, launch_error: bool, detail: &str) -> String {
+    let normalized = detail.to_ascii_lowercase();
+    if normalized.contains("invalid_premerge_finalize") {
+        "invalid_premerge_finalize".into()
+    } else if normalized.contains("required_evidence_missing") {
+        "required_evidence_missing".into()
+    } else if gate_id == "conformance_reference_file_inventory"
+        && normalized.contains("reference")
+        && normalized.contains("inventory")
+    {
+        "reference_inventory_mismatch".into()
+    } else if normalized.contains("lifecycle_transition_stale") {
+        "lifecycle_transition_stale".into()
+    } else if normalized.contains("lifecycle_transition_invalid") {
+        "lifecycle_transition_invalid".into()
+    } else if launch_error {
+        format!("gate_launch_failed:{gate_id}")
+    } else {
+        format!("quality_gate_failed:{gate_id}")
+    }
+}
+
+fn failure_remediation(code: &str, gate_id: &str) -> String {
+    match code {
+        "invalid_premerge_finalize" => {
+            "repair the finalization binding and rerun the current Work Item checks".into()
+        }
+        "required_evidence_missing" => {
+            "collect the Contract-required evidence and rerun the declared verification".into()
+        }
+        "reference_inventory_mismatch" => {
+            "refresh the pinned reference inventory and rerun the conformance check".into()
+        }
+        "lifecycle_transition_stale" => {
+            "use the Runtime recovery path, refresh evidence, and push only the repaired state"
+                .into()
+        }
+        "lifecycle_transition_invalid" => {
+            "restore the declared lifecycle order and checkpoint/preflight bindings before pushing"
+                .into()
+        }
+        _ if code.starts_with("gate_launch_failed:") => {
+            format!("restore the executable command for gate {gate_id} and rerun this route")
+        }
+        _ => format!("run gate {gate_id} locally and repair its declared failing check"),
+    }
+}
+
+pub(crate) fn verify_historical_unavailable(
+    repository: &Path,
+    gate: &GateDefinition,
+    exit_code: i32,
+    stdout: &str,
+    stderr: &str,
+) -> Option<Value> {
+    crate::reference_inventory_gate::accept_unavailable(repository, gate, exit_code, stdout, stderr)
+        .or_else(|| accept_historical_unavailable(repository, gate, exit_code, stdout, stderr))
+}
+
+fn accept_historical_unavailable(
+    repository: &Path,
+    gate: &GateDefinition,
+    exit_code: i32,
+    stdout: &str,
+    stderr: &str,
+) -> Option<Value> {
+    let (evaluation, inputs): (&str, &[&str]) = match gate.id.as_str() {
+        "evaluation_cognitive_benefit" => ("cognitive-benefit", &[]),
+        "conformance_historical_coordination_compatibility" => (
+            "coordination-compatibility",
+            &["target/legacy-runtime/release/ai-cockpit"],
+        ),
+        "conformance_evidence_stage_runtime_compatibility" => (
+            "evidence-stage-compatibility",
+            &[
+                "target/evidence-stage-predecessor/ai-cockpit",
+                "target/evidence-stage-predecessor/provenance.json",
+            ],
+        ),
+        _ => return None,
+    };
+    let expected_command = [
+        "python3",
+        "tests/ci/historical_evaluation.py",
+        "--evaluation",
+        evaluation,
+        "--mode",
+        "optional",
+    ];
+    let native = crate::historical_applicability::registered_arguments(&gate.id, &gate.command)
+        .is_some()
+        || crate::historical_applicability::matches_frozen_optional_command(
+            evaluation,
+            &gate.command,
+        );
+    if exit_code != 3
+        || !stderr.trim().is_empty()
+        || (!native && gate.command.iter().map(String::as_str).ne(expected_command))
+    {
+        return None;
+    }
+    let configured_inputs;
+    let missing_candidates = if gate.id == "evaluation_cognitive_benefit" {
+        let config = crate::cognitive_benefit::CASE_CONFIGURATION;
+        if historical_input_absent(repository, config) {
+            vec![config]
+        } else {
+            configured_inputs =
+                crate::cognitive_benefit::applicability_archive_inputs(repository).ok()?;
+            configured_inputs.iter().map(String::as_str).collect()
+        }
+    } else {
+        inputs.to_vec()
+    };
+    if !missing_candidates
+        .iter()
+        .all(|input| historical_input_absent(repository, input))
+    {
+        return None;
+    }
+    let expected = json!({
+        "schemaVersion": 1,
+        "evaluation": evaluation,
+        "mode": "optional",
+        "coverageClaimed": false,
+        "state": "unavailable",
+        "reason": "optional_historical_corpus_not_configured",
+        "missingInputs": missing_candidates
+    });
+    let actual: Value = crate::historical_gate_receipt::parse(stdout.trim()).ok()?;
+    (actual == expected).then(|| {
+        json!({
+            "state": "not_applicable",
+            "notApplicableReason": "optional_historical_corpus_not_configured",
+            "coverageClaimed": false,
+            "historicalEvaluation": expected
+        })
+    })
+}
+
+#[cfg(test)]
+mod ordinary_pr_tests {
+    use super::*;
+
+    #[test]
+    fn document_acceptance_runs_after_deferred_promotion_but_not_failed_prerequisites() {
+        let gate: GateDefinition = serde_json::from_value(json!({
+            "id": "docs_acceptance",
+            "category": "docs",
+            "minimumProfile": "light",
+            "command": ["cargo", "run"],
+            "dependsOn": ["docs_closed_work_item_promotion", "ci_repository_prechecks"]
+        }))
+        .expect("ordinary documentation gate");
+        let mut results = BTreeMap::from([
+            (
+                "docs_closed_work_item_promotion".into(),
+                json!({
+                    "state": "not_applicable",
+                    "notApplicableReason": "deferred_until_synchronized_main"
+                }),
+            ),
+            ("ci_repository_prechecks".into(), json!({"state": "failed"})),
+        ]);
+        assert_eq!(
+            dependencies_not_passed(&gate, &results),
+            ["ci_repository_prechecks"],
+            "only the explicit post-merge promotion is deferred"
+        );
+        results.insert("ci_repository_prechecks".into(), json!({"state": "passed"}));
+        assert!(
+            dependencies_not_passed(&gate, &results).is_empty(),
+            "ordinary document acceptance still runs after prechecks pass"
+        );
+    }
+}
+
+#[cfg(test)]
+mod historical_applicability_tests {
+    use super::*;
+
+    #[test]
+    fn hosted_gate_timing_keeps_the_original_failure_and_omits_output() {
+        let mut lines = Vec::new();
+        let result = with_hosted_gate_timing(
+            "fixture\n::error::",
+            |line| lines.push(line.to_owned()),
+            || Err::<(), _>("captured gate output"),
+        );
+        assert_eq!(result, Err("captured gate output"));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], r#"repository-gate "fixture\n::error::" start"#);
+        assert!(
+            lines[1]
+                .strip_prefix(r#"repository-gate "fixture\n::error::" end elapsed_ms="#)
+                .is_some_and(|elapsed| elapsed.parse::<u128>().is_ok())
+        );
+    }
+
+    #[test]
+    fn historical_gate_applicability_never_accepts_corrupt_selectors_as_absence() {
+        let root = tempfile::tempdir().expect("isolated test directory");
+        let config = crate::cognitive_benefit::CASE_CONFIGURATION;
+        let gate = serde_json::from_value(json!({
+            "id": "evaluation_cognitive_benefit",
+            "category": "evaluation",
+            "minimumProfile": "light",
+            "command": ["python3", "tests/ci/historical_evaluation.py",
+                "--evaluation", "cognitive-benefit", "--mode", "optional"]
+        }))
+        .expect("historical evaluation gate");
+        let receipt = json!({
+            "schemaVersion": 1,
+            "evaluation": "cognitive-benefit",
+            "mode": "optional",
+            "coverageClaimed": false,
+            "state": "unavailable",
+            "reason": "optional_historical_corpus_not_configured",
+            "missingInputs": [config],
+        })
+        .to_string();
+        let result = accept_historical_unavailable(root.path(), &gate, 3, &receipt, "")
+            .expect("independently verified absence");
+        assert_eq!(result["state"], "not_applicable");
+        assert_eq!(result["coverageClaimed"], false);
+
+        let path = root.path().join(config);
+        fs::create_dir_all(path.parent().expect("configuration parent")).unwrap();
+        for malformed in ["not-json", r#"{"schemaVersion":true,"cases":[]}"#] {
+            fs::write(&path, malformed).unwrap();
+            assert!(accept_historical_unavailable(root.path(), &gate, 3, &receipt, "").is_none());
+        }
+    }
+}
+
+fn historical_input_absent(repository: &Path, relative: &str) -> bool {
+    let mut path = repository.to_path_buf();
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => return error.kind() == io::ErrorKind::NotFound,
+        };
+        if parts.peek().is_none() || !metadata.is_dir() {
+            return false;
+        }
+    }
+    false
+}
+
+fn repo_relative(repository: &Path, path: &Path) -> Result<String> {
+    Ok(path
+        .strip_prefix(repository)
+        .context("path is outside repository")?
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
+fn file_digest(path: &Path) -> Result<String> {
+    Ok(format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(fs::read(path)?))
+    ))
+}
+
+fn read_utf8(path: &Path) -> Result<String> {
+    String::from_utf8(fs::read(path).context("read local executor output")?)
+        .context("local executor output is not UTF-8")
+}
+
+fn write_json_atomically(path: &Path, value: &Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    write_output_atomically(path, &bytes)
+}
+
+fn write_output_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("output file has no parent")?;
+    fs::create_dir_all(parent).context("create local output parent")?;
+    let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(
+        ".local-output-{}-{sequence}.tmp",
+        std::process::id()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&temporary)
+        .context("create local atomic output")?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes).context("write local output")?;
+        file.flush().context("flush local output")?;
+        file.sync_all().context("sync local output")?;
+        fs::rename(&temporary, path).context("replace local output")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(unix)]
+extern "C" fn record_interrupt(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn install_interrupt_handler() -> Result<()> {
+    #[cfg(unix)]
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            if libc::signal(signal, record_interrupt as *const () as libc::sighandler_t)
+                == libc::SIG_ERR
+            {
+                return Err(io::Error::last_os_error())
+                    .context("install gate cancellation handler");
+            }
+        }
+    }
+    #[cfg(windows)]
+    ctrlc::try_set_handler(|| INTERRUPTED.store(true, Ordering::SeqCst))
+        .context("install Windows gate cancellation handler")?;
+    Ok(())
+}

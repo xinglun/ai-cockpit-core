@@ -1,0 +1,349 @@
+use crate::zip_directory::verify_directory_count;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+use zip::read::ZipArchive;
+
+const SUITES: [&str; 2] = ["boundaries", "repository-library"];
+const MEMBERS: [&str; 2] = ["ci-revision-binding.json", "windows-suite-result.json"];
+const MEMBER_LIMIT: u64 = 16_384;
+const SUCCESS: &str = "both Windows suites passed for this exact run, source and tested revision";
+
+#[derive(Debug)]
+struct AggregationFailure(String);
+
+impl std::fmt::Display for AggregationFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+fn required_environment(name: &str) -> Result<String, AggregationFailure> {
+    env::var(name).map_err(|_| AggregationFailure(format!("missing environment variable {name}")))
+}
+
+fn is_full_revision(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn require(condition: bool, message: &str) -> Result<(), AggregationFailure> {
+    if condition {
+        Ok(())
+    } else {
+        Err(AggregationFailure(message.to_owned()))
+    }
+}
+
+fn json_member<T: Read + std::io::Seek>(
+    archive: &mut ZipArchive<T>,
+    index: usize,
+) -> Result<(String, Value), AggregationFailure> {
+    let mut member = archive
+        .by_index(index)
+        .map_err(|_| AggregationFailure("Windows suite archive checksum failed".to_owned()))?;
+    let name = member
+        .name()
+        .map_err(|_| AggregationFailure("unsafe Windows suite archive".to_owned()))?
+        .into_owned();
+    require(!member.is_dir(), "unsafe Windows suite archive")?;
+    require(
+        !member
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000),
+        "unsafe Windows suite archive",
+    )?;
+    require(
+        member.size() <= MEMBER_LIMIT,
+        "unsafe Windows suite archive",
+    )?;
+    let expected_size = member.size();
+    let mut bytes = Vec::new();
+    let mut bounded = (&mut member).take(MEMBER_LIMIT + 1);
+    bounded
+        .read_to_end(&mut bytes)
+        .map_err(|_| AggregationFailure("Windows suite archive checksum failed".to_owned()))?;
+    require(
+        bytes.len() as u64 <= MEMBER_LIMIT && bytes.len() as u64 == expected_size,
+        "unsafe Windows suite archive",
+    )?;
+    let json_bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let value = serde_json::from_slice(json_bytes)
+        .map_err(|_| AggregationFailure("invalid Windows suite records".to_owned()))?;
+    Ok((name, value))
+}
+
+fn archive_records(path: &Path) -> Result<(Value, Value), AggregationFailure> {
+    let file = File::open(path)
+        .map_err(|_| AggregationFailure("invalid Windows suite archive".to_owned()))?;
+    let mut file = file;
+    let mut archive = ZipArchive::new(&mut file)
+        .map_err(|_| AggregationFailure("invalid Windows suite archive".to_owned()))?;
+    let count = archive.len();
+    let central_start = archive.central_directory_start();
+    require(
+        count == MEMBERS.len(),
+        "Windows suite archive identities differ",
+    )?;
+    let mut records = BTreeMap::new();
+    for index in 0..count {
+        let (name, value) = json_member(&mut archive, index)?;
+        records.insert(name, value);
+    }
+    require(
+        records.len() == MEMBERS.len() && MEMBERS.iter().all(|name| records.contains_key(*name)),
+        "Windows suite archive identities differ",
+    )?;
+    verify_directory_count(archive.into_inner(), central_start, count)
+        .map_err(|_| AggregationFailure("Windows suite archive identities differ".to_owned()))?;
+    let binding = records
+        .remove("ci-revision-binding.json")
+        .ok_or_else(|| AggregationFailure("invalid Windows suite records".to_owned()))?;
+    let result = records
+        .remove("windows-suite-result.json")
+        .ok_or_else(|| AggregationFailure("invalid Windows suite records".to_owned()))?;
+    Ok((binding, result))
+}
+
+fn only_archive(directory: &Path) -> Result<PathBuf, AggregationFailure> {
+    let metadata = fs::symlink_metadata(directory)
+        .map_err(|_| AggregationFailure("missing Windows suite artifacts".to_owned()))?;
+    require(
+        metadata.is_dir() && !metadata.file_type().is_symlink(),
+        "missing Windows suite artifacts",
+    )?;
+    let mut entries = fs::read_dir(directory)
+        .map_err(|_| AggregationFailure("missing Windows suite artifacts".to_owned()))?;
+    let first = entries.next().transpose().map_err(|_| {
+        AggregationFailure("one regular Windows suite archive is required".to_owned())
+    })?;
+    let Some(first) = first else {
+        return Err(AggregationFailure(
+            "one regular Windows suite archive is required".to_owned(),
+        ));
+    };
+    let extra = entries.next().transpose().map_err(|_| {
+        AggregationFailure("one regular Windows suite archive is required".to_owned())
+    })?;
+    let file_type = first.file_type().map_err(|_| {
+        AggregationFailure("one regular Windows suite archive is required".to_owned())
+    })?;
+    require(
+        extra.is_none() && file_type.is_file() && !file_type.is_symlink(),
+        "one regular Windows suite archive is required",
+    )?;
+    Ok(first.path())
+}
+
+fn record_field<'a>(record: &'a Value, field: &str) -> Option<&'a Value> {
+    record.as_object()?.get(field)
+}
+
+fn text_field<'a>(record: &'a Value, field: &str) -> Option<&'a str> {
+    record_field(record, field)?.as_str()
+}
+
+fn validate_binding(
+    binding: &Value,
+    event: &str,
+    tested: &str,
+    source: &str,
+    event_base: &str,
+) -> Result<(), AggregationFailure> {
+    require(
+        record_field(binding, "schemaVersion") == Some(&Value::from(1))
+            && text_field(binding, "kind") == Some("ci_revision_binding")
+            && text_field(binding, "eventName") == Some(event)
+            && text_field(binding, "testedRevision") == Some(tested)
+            && text_field(binding, "sourceHeadRevision") == Some(source)
+            && text_field(binding, "routeHeadRevision") == Some(source)
+            && text_field(binding, "eventBaseRevision") == Some(event_base),
+        "Windows source/tested/event binding differs",
+    )?;
+    let parents = record_field(binding, "testedParents")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AggregationFailure("invalid Windows parent lineage".to_owned()))?;
+    require(
+        parents
+            .iter()
+            .all(|parent| parent.as_str().is_some_and(is_full_revision)),
+        "invalid Windows parent lineage",
+    )?;
+    let expected_base = parents.first().and_then(Value::as_str).unwrap_or("");
+    require(
+        text_field(binding, "testedBaseRevision") == Some(expected_base),
+        "Windows tested base does not match its parent",
+    )?;
+    if event == "pull_request" {
+        require(
+            parents.len() == 2 && parents.get(1).and_then(Value::as_str) == Some(source),
+            "Windows PR merge lineage differs",
+        )?;
+    }
+    Ok(())
+}
+
+struct RevisionContext {
+    event: String,
+    tested: String,
+    source: String,
+    event_base: String,
+}
+
+impl RevisionContext {
+    fn read() -> Result<Self, AggregationFailure> {
+        let tested = required_environment("GITHUB_SHA")?;
+        let event = required_environment("EVENT_NAME")?;
+        require(
+            event == "push" || event == "pull_request",
+            "unsupported Windows event",
+        )?;
+        let (source, event_base) = if event == "pull_request" {
+            (
+                required_environment("PR_HEAD_SHA")?,
+                required_environment("PR_BASE_SHA")?,
+            )
+        } else {
+            (tested.clone(), String::new())
+        };
+        require(
+            is_full_revision(&tested) && is_full_revision(&source),
+            "invalid trusted Windows revision context",
+        )?;
+        if event == "pull_request" {
+            require(is_full_revision(&event_base), "invalid trusted PR base")?;
+        }
+        Ok(Self {
+            event,
+            tested,
+            source,
+            event_base,
+        })
+    }
+
+    fn validate(&self, binding: &Value) -> Result<(), AggregationFailure> {
+        validate_binding(
+            binding,
+            &self.event,
+            &self.tested,
+            &self.source,
+            &self.event_base,
+        )
+    }
+}
+
+fn aggregate() -> Result<(), AggregationFailure> {
+    require(
+        required_environment("SUITES_RESULT")?.as_str() == "success",
+        "Windows matrix did not complete successfully",
+    )?;
+    let revision = RevisionContext::read()?;
+    let repository = required_environment("GITHUB_REPOSITORY")?;
+    let run_id = required_environment("GITHUB_RUN_ID")?;
+    let run_attempt = required_environment("GITHUB_RUN_ATTEMPT")?;
+    let root = env::current_dir()
+        .map_err(|_| AggregationFailure("cannot inspect Windows suite artifacts".to_owned()))?;
+    let mut previous_binding: Option<Value> = None;
+    for suite in SUITES {
+        let directory = root.join("target/windows-results").join(suite);
+        let path = only_archive(&directory)?;
+        let (binding, result) = archive_records(&path)?;
+        require(
+            result.is_object() && binding.is_object(),
+            "invalid Windows suite records",
+        )?;
+        require(
+            record_field(&result, "schemaVersion") == Some(&Value::from(1))
+                && text_field(&result, "state") == Some("passed")
+                && text_field(&result, "suite") == Some(suite)
+                && record_field(&result, "binding") == Some(&binding),
+            "Windows suite completion or binding differs",
+        )?;
+        require(
+            text_field(&result, "repository") == Some(&repository)
+                && text_field(&result, "runId") == Some(&run_id)
+                && text_field(&result, "runAttempt") == Some(&run_attempt),
+            "Windows suite is from another repository, run or attempt",
+        )?;
+        revision.validate(&binding)?;
+        require(
+            previous_binding
+                .as_ref()
+                .is_none_or(|previous| previous == &binding),
+            "Windows suites tested different revisions",
+        )?;
+        previous_binding = Some(binding);
+    }
+    Ok(())
+}
+
+fn record_success() -> Result<(), AggregationFailure> {
+    let fail = |error: &dyn std::fmt::Display| AggregationFailure(error.to_string());
+    let suite = required_environment("SUITE")?;
+    require(SUITES.contains(&suite.as_str()), "unknown Windows suite")?;
+    let target = Path::new("target");
+    let input = target.join(MEMBERS[0]);
+    require(
+        fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir())
+            && fs::symlink_metadata(&input).is_ok_and(|metadata| metadata.is_file()),
+        "regular Windows suite revision binding is required",
+    )?;
+    let mut bytes = Vec::new();
+    File::open(input)
+        .map_err(|error| fail(&error))?
+        .take(MEMBER_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| fail(&error))?;
+    require(
+        bytes.len() as u64 <= MEMBER_LIMIT,
+        "Windows suite revision binding exceeds its size limit",
+    )?;
+    let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+        .map_err(|error| fail(&error))?;
+    RevisionContext::read()?.validate(&binding)?;
+    let receipt = json!({
+        "schemaVersion": 1,
+        "state": "passed",
+        "suite": suite,
+        "repository": required_environment("GITHUB_REPOSITORY")?,
+        "runId": required_environment("GITHUB_RUN_ID")?,
+        "runAttempt": required_environment("GITHUB_RUN_ATTEMPT")?,
+        "binding": binding,
+    });
+    let mut output = File::create_new(target.join(MEMBERS[1])).map_err(|error| fail(&error))?;
+    serde_json::to_writer_pretty(&mut output, &receipt).map_err(|error| fail(&error))?;
+    writeln!(output).map_err(|error| fail(&error))?;
+    Ok(())
+}
+
+pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
+    let arguments = arguments.collect::<Vec<_>>();
+    let (result, success) = match arguments.as_slice() {
+        [] => (aggregate(), Some(SUCCESS)),
+        [argument] if argument == "--record-success" => (record_success(), None),
+        _ => {
+            eprintln!("Windows suite aggregation accepts only --record-success or no arguments");
+            return 2;
+        }
+    };
+    match result {
+        Ok(()) => {
+            if let Some(success) = success {
+                println!("{success}");
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}

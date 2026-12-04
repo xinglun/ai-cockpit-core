@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cockpit-core",
+    "crates/cockpit-interface",
+    "crates/cockpit-protocol",
+    "crates/cockpit-agent",
+    "crates/cockpit-git",
+    "crates/cockpit-repository",
+    "crates/cockpit-evidence",
+    "crates/cockpit-verification",
+    "crates/cockpit-knowledge",
+    "crates/cockpit-mcp",
+    "crates/cockpit-cli",
+    "crates/cockpit-release",
+    "crates/cockpit-isolation",
+    "crates/cockpit-review-receipt",
+]
+
+# Keep release startup and hot paths optimized as a single binary while
+# retaining normal unwind behavior for user-facing error handling.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100.1"
+
+[workspace.dependencies]
+anyhow = "1.0"
+cap-std = "4.0"
+cap-fs-ext = "4.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10.4"
+clap = { version = "4.5", features = ["derive"] }
+hex = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+semver = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tempfile = "3.23"
+toml = "0.9"
+windows-sys = "0.60"
+
+[profile.dev.package.sha2]
+opt-level = 3

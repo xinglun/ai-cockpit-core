@@ -1,0 +1,1907 @@
+use cockpit_core::Digest;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+
+pub const GATE_PLAN_SCHEMA_VERSION: u32 = 1;
+pub const GATE_PLAN_FAILURE_EXIT_CODE: i32 = 2;
+pub const PROFILES: [&str; 3] = ["light", "standard", "strict"];
+pub const STAGES: [&str; 5] = ["task", "pre_ci", "pull_request", "merge", "release"];
+pub const GATE_EVIDENCE_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub fn read_bounded_gate_evidence(reader: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    reader
+        .take(GATE_EVIDENCE_CAPTURE_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > GATE_EVIDENCE_CAPTURE_LIMIT {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "hosted evidence exceeds capture budget",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+pub fn read_hosted_evidence(
+    root: &std::path::Path,
+    relative: &std::path::Path,
+) -> std::io::Result<Vec<u8>> {
+    use std::ffi::CString;
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Component;
+    let invalid = || Error::new(ErrorKind::InvalidInput, "unsafe hosted evidence path");
+    let components = relative
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => Ok(name),
+            _ => Err(invalid()),
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    if components.is_empty() {
+        return Err(invalid());
+    }
+    let root_name = CString::new(root.as_os_str().as_bytes()).map_err(|_| invalid())?;
+    let descriptor = unsafe {
+        libc::open(
+            root_name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+        )
+    };
+    if descriptor < 0 {
+        return Err(Error::last_os_error());
+    }
+    let mut parent = unsafe { std::fs::File::from_raw_fd(descriptor) };
+    for (index, component) in components.iter().enumerate() {
+        let name = CString::new(component.as_bytes()).map_err(|_| invalid())?;
+        let final_component = index + 1 == components.len();
+        let flags = libc::O_RDONLY
+            | libc::O_CLOEXEC
+            | libc::O_NOFOLLOW
+            | libc::O_NONBLOCK
+            | if final_component {
+                0
+            } else {
+                libc::O_DIRECTORY
+            };
+        let child = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+        if child < 0 {
+            return Err(Error::last_os_error());
+        }
+        let file = unsafe { std::fs::File::from_raw_fd(child) };
+        let metadata = file.metadata()?;
+        if final_component {
+            if !metadata.is_file() {
+                return Err(invalid());
+            }
+            return read_bounded_gate_evidence(file);
+        }
+        if !metadata.is_dir() {
+            return Err(invalid());
+        }
+        parent = file;
+    }
+    Err(invalid())
+}
+
+#[cfg(not(unix))]
+pub fn read_hosted_evidence(
+    _root: &std::path::Path,
+    _relative: &std::path::Path,
+) -> std::io::Result<Vec<u8>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "hosted evidence validation requires Unix no-follow descriptors",
+    ))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GateManifest {
+    pub gates: Vec<GateDefinition>,
+    pub path_profiles: ProfilePatterns,
+    pub profile_order: Vec<String>,
+    pub release_owned_patterns: Vec<String>,
+    pub schema_version: u32,
+    pub stage_floors: BTreeMap<String, String>,
+    pub unknown_profile: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfilePatterns {
+    pub light: Vec<String>,
+    pub standard: Vec<String>,
+    pub strict: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GateDefinition {
+    pub category: String,
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub covers: Option<Vec<String>>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    pub id: String,
+    pub minimum_profile: String,
+    #[serde(default)]
+    pub impact_inputs: Option<Vec<String>>,
+    #[serde(default)]
+    pub impact_always: bool,
+}
+
+pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "--manifest-path",
+    "tests/ci/repository-prechecks/Cargo.toml",
+];
+
+pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
+pub const MANIFEST_REGRESSION_COMMAND: &[&str] = &[
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "ai-cockpit",
+    "--test",
+    "native_local_gate_dispatch",
+    "--test",
+    "no_warnings_runner",
+    "--test",
+    "repository_manifest_source_facts",
+    "--test",
+    "promotion_gate_receipt",
+    "-p",
+    "cockpit-verification",
+    "--test",
+    "promotion_receipt_validator",
+    "--test",
+    "legacy_preflight_regression",
+    "--",
+    "repository_gate_inventory::",
+    "prebuilt_runtime_checks_manifest_source_facts_in_original_order",
+    "prebuilt_runtime_checks_coordination_listing_without_interpreters",
+    "prebuilt_runtime_checks_discovered_manifest_coverage",
+    "prebuilt_runtime_writes_bound_list_report",
+    "prebuilt_runtime_checks_production_registration_without_interpreters",
+    "local_workspace_package_gate_uses_internal_runner_without_shell_or_python",
+    "rust_local_entry_rejects_missing_route_receipt_before_launch",
+    "rust_local_entry_escalates_profile_for_failed_prerequisite",
+    "rust_local_entry_orders_dependencies_before_listed_dependents",
+    "rust_local_entry_preserves_manifest_acceptance_evidence_and_rejects_truncation",
+    "rust_local_entry_reports_missing_executable_and_blocks_its_dependent",
+    "rust_local_entry_bounds_diagnostics_and_deduplicates_shared_failure_roots",
+    "native_local_subsecond_timeout_blocks_dependents_and_cleans_up",
+    "source_only_governance_integrity_uses_native_gate_execution",
+    "hosted_pr_and_push_governance_read_archive_timing_per_work_item",
+    "rust_local_entry_reaps_manifest_timeout_child",
+    "rust_local_entry_reports_sigterm_interruption_without_python",
+    "development_impact_relay_preserves_interruption_and_cleanup",
+    "rust_local_entry_preserves_manifest_structured_diagnostic",
+    "portable_native_manifest_retry_reruns_gates_and_preserves_route",
+    "portable_native_manifest_bounds_diagnostics_and_deduplicates_failure_roots",
+    "portable_native_manifest_attributes_launch_failure_without_running_dependent",
+    "portable_native_manifest_timeout_bounds_child_and_reports_failure",
+    "attached_ordinary_gate_reruns_promotion_receipt_producer_before_consumer",
+    "warning_child_is_forwarded_and_fails_quality_gate",
+    "warning_after_large_stream_is_forwarded_and_fails",
+    "child_failure_status_takes_priority_over_warning_failure",
+    "legacy_preflight_binds_routes_and_blocks_invalid_inputs_before_launch",
+    "gate_plan_runner_binds_generated_contract_reports_and_rejects_missing_evidence",
+    "legacy_documentation_applicability_executes_only_selected_gates",
+    "registered_trilingual_parity_gate_runs_on_native_routes",
+    "registered_gate_diagnostics_preserve_launch_and_warning_behavior",
+    "unavailable_quality_command_is_reported_as_launch_failure",
+    "legacy_structured_diagnostics_are_persisted_and_failure_roots_are_deduplicated",
+    "legacy_manifest_process::",
+    "hosted_gate_arguments_only_expose_registered_dispatch_inputs",
+    "hosted_gate_route_validation_keeps_existing_bindings_and_diagnostics",
+    "missing_evidence_report_requires_a_failed_result_and_the_expected_finding",
+    "registered_source_policy_observes_candidate_metadata_without_dispatch",
+    "legacy_acceptance_output_",
+    "legacy_portable_dependency_",
+    "legacy_initialized_merge_",
+    "registered_profile_escalation_orders_and_blocks_dependents",
+    "registered_hosted_runner_validates_manifest_and_preserves_diagnostics",
+    "legacy_shared_manifest_source_assertions",
+    "legacy_manifest_runner_reruns_gates_and_keeps_promotion_receipt",
+    "legacy_manifest_retry_reruns_all_gates_with_portable_commands",
+    "registered_runner_preserves_unicode_route_and_manifest_bytes",
+    "registered_runner_rejects_an_external_copy_of_the_manifest",
+    "registered_inventory_reports_exact_commands_without_launching_them",
+    "registered_source_policy_allows_documentation_and_declarative_files",
+    "registered_source_policy_rejects_ordinary_script_additions_before_launch",
+    "registered_parity_gate_reports_missing_evidence_on_native_routes",
+    "governance_integrity_report_finalizer_sorts_deduplicates_and_writes_consumer_json",
+    "registered_hosted_workspace_gate_binds_the_configured_current_runtime",
+    "current_gate_plan_binds_active_and_archived_contract_facts",
+    "gate_plan_distinguishes_missing_summary_from_failed_lookup",
+    "canonical_receipt_with_bound_or_unrequested_route_is_silent_and_read_only",
+    "wrong_gate_command_result_and_route_cannot_certify_promotion",
+    "missing_nonregular_or_malformed_receipts_fail",
+    "symlink_to_valid_regular_receipt_is_not_accepted",
+    "--test-threads=1",
+];
+
+pub const REPOSITORY_PRECHECKS_REGRESSION_ID: &str = "ci_repository_prechecks_regression";
+pub const REPOSITORY_PRECHECKS_REGRESSION_COMMAND: [&str; 12] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "ai-cockpit",
+    "--test",
+    "repository_prechecks_regression",
+    "--",
+    "--test-threads=1",
+];
+
+pub const WORKFLOW_CONVERGENCE_ID: &str = "ci_workflow_convergence";
+pub const WORKFLOW_CONVERGENCE_COMMAND: [&str; 13] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--quiet",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "ai-cockpit",
+    "--",
+    "__workflow-source-facts",
+    "--repo",
+    ".",
+    "full-shared-convergence",
+];
+
+pub const RUNTIME_SHADOW_GATE_ID: &str = "ci_runtime_shadow_regression";
+pub const RUNTIME_SHADOW_POLICY_BIN: &str = "cockpit-runtime-shadow-policy";
+pub const RUNTIME_SHADOW_GATE_COMMAND: [&str; 11] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "-p",
+    "cockpit-verification",
+    "--bin",
+    RUNTIME_SHADOW_POLICY_BIN,
+    "--",
+    ".",
+];
+
+pub const CANDIDATE_PREFLIGHT_REGRESSION_ID: &str = "release_candidate_preflight";
+pub const CANDIDATE_PREFLIGHT_REGRESSION_COMMAND: [&str; 11] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-cli",
+    "--test",
+    "gate_plan",
+    "--",
+    "candidate_",
+    "--test-threads=1",
+];
+
+pub const PENDING_PARITY_REGRESSION_ID: &str = "docs_pending_parity_registry_regression";
+pub const PENDING_PARITY_REGRESSION_COMMAND: [&str; 11] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "-p",
+    "cockpit-cli",
+    "--test",
+    "governance_integrity_fixture_tool",
+    "--",
+    "--pending-parity-regression",
+];
+
+pub const QUALITY_ROUTE_REGRESSION_ID: &str = "ci_quality_route_regression";
+pub const QUALITY_ROUTE_REGRESSION_PHASE: &str = "quality-route-regression";
+pub const QUALITY_ROUTE_REGRESSION_COMMAND: [&str; 14] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "ai-cockpit",
+    "--",
+    "__workflow-source-facts",
+    "--repo",
+    ".",
+    QUALITY_ROUTE_REGRESSION_PHASE,
+];
+
+pub const WORK_ITEM_RESOLUTION_REGRESSION_ID: &str = "ci_work_item_resolution_regression";
+pub const WORK_ITEM_RESOLUTION_REGRESSION_COMMAND: [&str; 10] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-cli",
+    "--test",
+    "resolve_work_item_regression",
+    "--",
+    "--test-threads=1",
+];
+
+pub const DOCUMENTATION_ACCEPTANCE_ID: &str = "docs_acceptance";
+pub const DOCUMENTATION_ACCEPTANCE_COMMAND: [&str; 13] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "ai-cockpit",
+    "--",
+    "__documentation-acceptance",
+    "--promotion-receipt",
+    "target/repository-gate-receipts/docs_closed_work_item_promotion.json",
+];
+
+pub const PROMOTION_REGRESSION_ID: &str = "docs_closed_work_item_promotion_regression";
+const PROMOTION_REGRESSION_COMMAND: [&str; 13] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-repository",
+    "--test",
+    "promotion_document_cli",
+    "--test",
+    "promotion_evidence_input",
+    "--",
+    "--test-threads=1",
+    "--nocapture",
+];
+
+pub const DOCUMENTATION_STATUS_REGRESSION_ID: &str = "docs_work_item_status_consistency";
+const DOCUMENTATION_STATUS_REGRESSION_COMMAND: [&str; 14] = [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cockpit-cli",
+    "-p",
+    "cockpit-repository",
+    "--test",
+    "work_item_status_acceptance",
+    "--test",
+    "work_item_status_cli",
+    "--",
+    "--test-threads=1",
+];
+
+impl GateDefinition {
+    pub fn candidate_deferral(&self) -> Option<&'static str> {
+        let command = &self.command;
+        if self.id == DOCUMENTATION_ACCEPTANCE_ID
+            && command
+                .iter()
+                .map(String::as_str)
+                .eq(DOCUMENTATION_ACCEPTANCE_COMMAND)
+        {
+            return Some("consumes the receipt that only the gate runner's promotion gate writes");
+        }
+        let fits_candidate = match self.id.as_str() {
+            "ci_repository_prechecks" => command
+                .iter()
+                .map(String::as_str)
+                .eq(REPOSITORY_PRECHECK_COMMAND),
+            MANIFEST_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(MANIFEST_REGRESSION_COMMAND.iter().copied()),
+            DOCUMENTATION_STATUS_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(DOCUMENTATION_STATUS_REGRESSION_COMMAND),
+            PROMOTION_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(PROMOTION_REGRESSION_COMMAND),
+            REPOSITORY_PRECHECKS_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(REPOSITORY_PRECHECKS_REGRESSION_COMMAND),
+            CANDIDATE_PREFLIGHT_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(CANDIDATE_PREFLIGHT_REGRESSION_COMMAND),
+            WORKFLOW_CONVERGENCE_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(WORKFLOW_CONVERGENCE_COMMAND),
+            "ci_historical_gate_applicability" => {
+                command
+                    == &[
+                        "cargo",
+                        "test",
+                        "--locked",
+                        "--offline",
+                        "-p",
+                        "cockpit-cli",
+                        "--bin",
+                        "ai-cockpit",
+                        "--test",
+                        "native_local_gate_dispatch",
+                        "--",
+                        "historical_gate_applicability",
+                        "historical_applicability_shared_",
+                        "--test-threads=1",
+                    ]
+            }
+            PENDING_PARITY_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(PENDING_PARITY_REGRESSION_COMMAND),
+            QUALITY_ROUTE_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(QUALITY_ROUTE_REGRESSION_COMMAND),
+            WORK_ITEM_RESOLUTION_REGRESSION_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(WORK_ITEM_RESOLUTION_REGRESSION_COMMAND),
+            "release_action_runtime" => true,
+            "release_annotated_tag" => {
+                command
+                    == &[
+                        "cargo",
+                        "test",
+                        "--locked",
+                        "-p",
+                        "cockpit-release",
+                        "--test",
+                        "annotated_tag_identity",
+                    ]
+            }
+            "ci_release_plan_resolution_regression" => {
+                command
+                    == &[
+                        "cargo",
+                        "test",
+                        "--locked",
+                        "-p",
+                        "cockpit-cli",
+                        "--test",
+                        "release_plan",
+                        "release_plan_resolution_",
+                    ]
+            }
+            "docs_parity_regression" => {
+                command
+                    == &[
+                        "cargo",
+                        "run",
+                        "--locked",
+                        "--offline",
+                        "--quiet",
+                        "-p",
+                        "cockpit-cli",
+                        "--bin",
+                        "ai-cockpit",
+                        "--",
+                        "__parity-status-regression",
+                    ]
+            }
+            RUNTIME_SHADOW_GATE_ID => command == &RUNTIME_SHADOW_GATE_COMMAND,
+            _ => false,
+        };
+        if fits_candidate {
+            return None;
+        }
+        if [
+            "performance_",
+            "release_adopter",
+            "conformance_",
+            "evaluation_",
+            "ci_workspace_coverage",
+            "ci_no_warnings",
+            "ci_process_observer",
+            "ci_hosted_runtime",
+            "workspace_clippy",
+            "workspace_package_tests",
+            "docs_interface_reference_generation",
+        ]
+        .iter()
+        .any(|prefix| self.id.starts_with(prefix))
+        {
+            return Some("needs a built Runtime or a long-running build");
+        }
+        if command.first().is_some_and(|program| program == "cargo")
+            && !command.get(1).is_some_and(|subcommand| subcommand == "fmt")
+        {
+            return Some("runs Cargo build or test");
+        }
+        if command.iter().any(|part| part.contains("target/release")) {
+            return Some("needs a built Runtime");
+        }
+        if command.iter().any(|part| part == "--promotion-receipt") {
+            return Some("consumes the receipt that only the gate runner's promotion gate writes");
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GatePlanInput {
+    pub base_revision: String,
+    pub head_revision: String,
+    pub stage: String,
+    pub risk: String,
+    pub requested_profile: Option<String>,
+    pub changed_paths: Vec<String>,
+    pub manifest_digest: String,
+    pub contract_path: Option<String>,
+    pub contract_digest: Option<String>,
+    pub contract_risk: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathDecision {
+    pub path: String,
+    pub profile: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GatePlan {
+    pub schema_version: u32,
+    pub kind: String,
+    pub base_revision: String,
+    pub head_revision: String,
+    pub stage: String,
+    pub risk: String,
+    pub requested_risk: String,
+    pub requested_profile: Option<String>,
+    pub manifest_digest: String,
+    pub changed_paths: Vec<String>,
+    pub contract_path: Option<String>,
+    pub contract_digest: Option<String>,
+    pub automatic_profile: String,
+    pub path_decisions: Vec<PathDecision>,
+    pub reasons: Vec<String>,
+    pub required_gate_ids: Vec<String>,
+    pub execution_order: Vec<String>,
+    pub selected_profile: String,
+    pub receipt_digest: String,
+}
+
+impl GatePlan {
+    pub fn validate_legacy_python_receipt_digest(&self) -> Result<(), GatePlanError> {
+        if self.schema_version != GATE_PLAN_SCHEMA_VERSION
+            || self.kind != "repository_quality_route"
+            || self.receipt_digest != legacy_python_digest(&receipt_payload(self)?)
+        {
+            return Err(GatePlanError::PlanMismatch);
+        }
+        Ok(())
+    }
+
+    pub fn validate_receipt_digest(&self) -> Result<(), GatePlanError> {
+        if self.receipt_digest != canonical_digest_without_receipt(self)? {
+            return Err(GatePlanError::PlanMismatch);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GatePlanFailure {
+    pub state: String,
+    pub failure_code: String,
+    pub remediation: String,
+}
+
+pub fn failure_metadata(detail: &str) -> GatePlanFailure {
+    let normalized = detail.to_ascii_lowercase();
+    let (failure_code, remediation) = if normalized.contains("lifecycle_transition_stale")
+        || (normalized.contains("lifecycle transition") && normalized.contains("stale"))
+    {
+        (
+            "lifecycle_transition_stale",
+            "use the Runtime recovery path, refresh evidence, and push only the repaired state",
+        )
+    } else if normalized.contains("lifecycle_transition_invalid")
+        || (normalized.contains("lifecycle transition") && normalized.contains("invalid"))
+    {
+        (
+            "lifecycle_transition_invalid",
+            "restore the declared lifecycle order and checkpoint/preflight bindings before pushing",
+        )
+    } else if normalized.contains("required_evidence_missing") {
+        (
+            "required_evidence_missing",
+            "collect the Contract-required evidence and rerun the declared verification",
+        )
+    } else if normalized.contains("reference") && normalized.contains("inventory") {
+        (
+            "reference_inventory_mismatch",
+            "refresh the pinned reference inventory and rerun the conformance check",
+        )
+    } else {
+        (
+            "quality_route_failed",
+            "inspect the bound route receipt and rerun the declared repository gate locally",
+        )
+    };
+    GatePlanFailure {
+        state: "failed".into(),
+        failure_code: failure_code.into(),
+        remediation: remediation.into(),
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum GatePlanError {
+    #[error("gate manifest JSON is invalid: {0}")]
+    ManifestJson(String),
+    #[error("gate manifest schema is invalid: {0}")]
+    Manifest(String),
+    #[error("unsupported verification stage: {0}")]
+    Stage(String),
+    #[error("unsupported profile: {0}")]
+    Profile(String),
+    #[error("unsafe changed path: {0}")]
+    UnsafePath(String),
+    #[error("gate plan contract risk is missing")]
+    ContractRiskMissing,
+    #[error("gate plan lifecycle transition is invalid: {0}")]
+    LifecycleInvalid(String),
+    #[error("gate plan lifecycle transition is stale: {0}")]
+    LifecycleStale(String),
+    #[error("gate plan JSON is invalid: {0}")]
+    PlanJson(String),
+    #[error("gate plan receipt does not match current repository facts")]
+    PlanMismatch,
+}
+
+pub fn load_manifest(bytes: &[u8]) -> Result<GateManifest, GatePlanError> {
+    let manifest: GateManifest = serde_json::from_slice(bytes)
+        .map_err(|error| GatePlanError::ManifestJson(error.to_string()))?;
+    validate_manifest(&manifest)?;
+    Ok(manifest)
+}
+
+pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
+    if manifest.schema_version != 2 {
+        return Err(GatePlanError::Manifest("schemaVersion must be 2".into()));
+    }
+    if manifest.profile_order != PROFILES {
+        return Err(GatePlanError::Manifest(
+            "profileOrder must be [light, standard, strict]".into(),
+        ));
+    }
+    if !PROFILES.contains(&manifest.unknown_profile.as_str()) {
+        return Err(GatePlanError::Manifest("unknownProfile is invalid".into()));
+    }
+    if manifest.gates.is_empty() {
+        return Err(GatePlanError::Manifest("gates must not be empty".into()));
+    }
+    let mut ids = BTreeSet::new();
+    for gate in &manifest.gates {
+        if gate.id.trim().is_empty() || !ids.insert(gate.id.clone()) {
+            return Err(GatePlanError::Manifest(
+                "gate IDs must be sorted and unique".into(),
+            ));
+        }
+        if gate.command.is_empty() || gate.command.iter().any(|value| value.trim().is_empty()) {
+            return Err(GatePlanError::Manifest(format!(
+                "gate {} command must be a non-empty list",
+                gate.id
+            )));
+        }
+        if !PROFILES.contains(&gate.minimum_profile.as_str()) {
+            return Err(GatePlanError::Manifest(format!(
+                "gate {} minimumProfile is invalid",
+                gate.id
+            )));
+        }
+        if let Some(covers) = &gate.covers {
+            if covers.is_empty() {
+                return Err(GatePlanError::Manifest(format!(
+                    "gate {} covers must be a non-empty list",
+                    gate.id
+                )));
+            }
+            if covers.iter().any(|value| value.trim().is_empty()) {
+                return Err(GatePlanError::Manifest(format!(
+                    "gate {} covers contains an empty value",
+                    gate.id
+                )));
+            }
+        }
+        let mut dependencies = BTreeSet::new();
+        for dependency in &gate.depends_on {
+            if dependency.trim().is_empty() || !dependencies.insert(dependency) {
+                return Err(GatePlanError::Manifest(format!(
+                    "gate {} dependsOn must contain unique non-empty IDs",
+                    gate.id
+                )));
+            }
+        }
+    }
+    if manifest
+        .gates
+        .windows(2)
+        .any(|window| window[0].id >= window[1].id)
+    {
+        return Err(GatePlanError::Manifest(
+            "gate IDs must be sorted and unique".into(),
+        ));
+    }
+    let mut commands = BTreeSet::new();
+    if manifest
+        .gates
+        .iter()
+        .any(|gate| !commands.insert(gate.command.as_slice()))
+    {
+        return Err(GatePlanError::Manifest(
+            "gate commands must be unique".into(),
+        ));
+    }
+    let gate_positions: BTreeMap<&str, usize> = manifest
+        .gates
+        .iter()
+        .enumerate()
+        .map(|(index, gate)| (gate.id.as_str(), index))
+        .collect();
+    for gate in &manifest.gates {
+        for dependency in &gate.depends_on {
+            let Some(_dependency_index) = gate_positions.get(dependency.as_str()) else {
+                return Err(GatePlanError::Manifest(format!(
+                    "gate {} dependsOn unknown gate {}",
+                    gate.id, dependency
+                )));
+            };
+        }
+    }
+    let mut indegree = vec![0usize; manifest.gates.len()];
+    let mut dependents = vec![Vec::<usize>::new(); manifest.gates.len()];
+    for (index, gate) in manifest.gates.iter().enumerate() {
+        for dependency in &gate.depends_on {
+            let dependency_index = *gate_positions
+                .get(dependency.as_str())
+                .expect("dependency existence validated above");
+            indegree[index] += 1;
+            dependents[dependency_index].push(index);
+        }
+    }
+    let mut ready: BTreeSet<usize> = indegree
+        .iter()
+        .enumerate()
+        .filter_map(|(index, count)| (*count == 0).then_some(index))
+        .collect();
+    let mut visited = 0usize;
+    while let Some(index) = ready.pop_first() {
+        visited += 1;
+        for dependent in &dependents[index] {
+            indegree[*dependent] -= 1;
+            if indegree[*dependent] == 0 {
+                ready.insert(*dependent);
+            }
+        }
+    }
+    if visited != manifest.gates.len() {
+        return Err(GatePlanError::Manifest(
+            "gate dependencies must be acyclic".into(),
+        ));
+    }
+    for profile in [
+        &manifest.path_profiles.light,
+        &manifest.path_profiles.standard,
+        &manifest.path_profiles.strict,
+    ] {
+        if profile.is_empty() || profile.iter().any(|value| value.trim().is_empty()) {
+            return Err(GatePlanError::Manifest(
+                "pathProfiles must contain non-empty pattern lists".into(),
+            ));
+        }
+    }
+    if manifest.release_owned_patterns.is_empty()
+        || manifest
+            .release_owned_patterns
+            .iter()
+            .any(|value| value.trim().is_empty())
+    {
+        return Err(GatePlanError::Manifest(
+            "releaseOwnedPatterns must contain non-empty patterns".into(),
+        ));
+    }
+    if manifest.stage_floors.len() != STAGES.len()
+        || STAGES.iter().any(|stage| {
+            manifest
+                .stage_floors
+                .get(*stage)
+                .is_none_or(|profile| !PROFILES.contains(&profile.as_str()))
+        })
+    {
+        return Err(GatePlanError::Manifest(
+            "stageFloors must define every verification stage".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn plan_gate_route(
+    manifest: &GateManifest,
+    input: &GatePlanInput,
+) -> Result<GatePlan, GatePlanError> {
+    validate_manifest(manifest)?;
+    if !STAGES.contains(&input.stage.as_str()) {
+        return Err(GatePlanError::Stage(input.stage.clone()));
+    }
+    let changed_paths = normalize_paths(&input.changed_paths)?;
+    let effective_risk = effective_route_risk(input, |risk| is_high_risk(risk.trim()));
+    let mut path_decisions = Vec::with_capacity(changed_paths.len());
+    for path in &changed_paths {
+        let (profile, reason) = classify_path(manifest, path, wildcard_match);
+        path_decisions.push(PathDecision {
+            path: path.clone(),
+            profile,
+            reason,
+        });
+    }
+    let mut plan = assemble_gate_route(
+        manifest,
+        input,
+        changed_paths,
+        effective_risk,
+        path_decisions,
+    )?;
+    plan.receipt_digest = canonical_digest_without_receipt(&plan)?;
+    Ok(plan)
+}
+
+pub fn plan_legacy_gate_route(
+    manifest: &GateManifest,
+    input: &GatePlanInput,
+) -> Result<Option<GatePlan>, GatePlanError> {
+    validate_manifest(manifest)?;
+    if !STAGES.contains(&input.stage.as_str()) {
+        return Ok(None);
+    }
+    match (
+        input.contract_path.as_deref(),
+        input.contract_digest.as_deref(),
+        input.contract_risk.as_deref(),
+    ) {
+        (None, None, None) => {}
+        (Some(_), Some(_), Some(risk)) if !trim_legacy_risk(risk).is_empty() => {}
+        _ => return Ok(None),
+    }
+    let effective_risk = effective_route_risk(input, |risk| is_high_risk(trim_legacy_risk(risk)));
+    let Some(patterns) = [
+        &manifest.path_profiles.light,
+        &manifest.path_profiles.standard,
+        &manifest.path_profiles.strict,
+        &manifest.release_owned_patterns,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|pattern| compile_legacy_glob(pattern).map(|compiled| (pattern.as_str(), compiled)))
+    .collect::<Option<BTreeMap<_, _>>>() else {
+        return Ok(None);
+    };
+    let matches_pattern =
+        |pattern: &str, path: &str| legacy_wildcard_match(&patterns[pattern], path);
+    let changed_paths = normalize_paths(&input.changed_paths)?;
+    let documentation_matches_light = |path: &str| {
+        manifest
+            .path_profiles
+            .light
+            .iter()
+            .any(|pattern| matches_pattern(pattern, path))
+    };
+    let mut saw_documentation = false;
+    let mut non_generated_count = 0;
+    let mut all_non_generated_match_light = true;
+    for path in changed_paths
+        .iter()
+        .filter(|path| !legacy_generated_lifecycle_path(path))
+    {
+        let light = documentation_matches_light(path);
+        let documentation = light || path.starts_with("docs/") || path.starts_with("\"docs/");
+        if input.contract_path.is_some()
+            && !documentation
+            && input.contract_path.as_deref() != Some(path.as_str())
+        {
+            return Ok(None);
+        }
+        non_generated_count += 1;
+        saw_documentation |= documentation;
+        all_non_generated_match_light &= light;
+    }
+    if input.contract_path.is_some() && !saw_documentation {
+        return Ok(None);
+    }
+    let documentation_only = non_generated_count > 0 && all_non_generated_match_light;
+    let path_decisions = changed_paths
+        .iter()
+        .map(|path| {
+            let (profile, reason) = if documentation_only && legacy_generated_lifecycle_path(path) {
+                (
+                    "light".into(),
+                    format!("generated lifecycle record follows documentation-only route: {path}"),
+                )
+            } else {
+                classify_path(manifest, path, matches_pattern)
+            };
+            PathDecision {
+                path: path.clone(),
+                profile,
+                reason,
+            }
+        })
+        .collect();
+    let mut plan = assemble_gate_route(
+        manifest,
+        input,
+        changed_paths,
+        effective_risk,
+        path_decisions,
+    )?;
+    plan.receipt_digest = legacy_python_digest(&receipt_payload(&plan)?);
+    Ok(Some(plan))
+}
+
+fn trim_legacy_risk(risk: &str) -> &str {
+    risk.trim_matches(|character: char| {
+        character.is_whitespace() || matches!(character, '\u{001c}'..='\u{001f}')
+    })
+}
+
+fn is_high_risk(risk: &str) -> bool {
+    ["high", "critical", "destructive"]
+        .iter()
+        .any(|label| risk.eq_ignore_ascii_case(label))
+}
+
+fn effective_route_risk(input: &GatePlanInput, is_high: impl Fn(&str) -> bool) -> (&str, bool) {
+    if is_high(&input.risk) {
+        return (&input.risk, true);
+    }
+    let risk = input.contract_risk.as_deref().unwrap_or(&input.risk);
+    (risk, is_high(risk))
+}
+
+fn legacy_generated_lifecycle_path(path: &str) -> bool {
+    path.starts_with(".ai/work-items/active/")
+        || path == ".ai/decisions/observer-snapshot.json"
+        || path
+            .strip_prefix(".ai/evidence/")
+            .is_some_and(|name| !name.contains('/'))
+}
+
+fn assemble_gate_route(
+    manifest: &GateManifest,
+    input: &GatePlanInput,
+    changed_paths: Vec<String>,
+    (effective_risk, high_risk): (&str, bool),
+    path_decisions: Vec<PathDecision>,
+) -> Result<GatePlan, GatePlanError> {
+    let mut automatic = path_decisions
+        .iter()
+        .map(|decision| decision.profile.as_str())
+        .max_by_key(|profile| profile_rank(profile))
+        .unwrap_or(manifest.unknown_profile.as_str())
+        .to_owned();
+    let mut reasons = path_decisions
+        .iter()
+        .filter(|decision| decision.profile == automatic)
+        .map(|decision| decision.reason.clone())
+        .collect::<Vec<_>>();
+    let stage_floor = manifest
+        .stage_floors
+        .get(&input.stage)
+        .expect("validated stage floor");
+    if profile_rank(stage_floor) > profile_rank(&automatic) {
+        automatic = stage_floor.clone();
+        reasons.push(format!(
+            "stage {} requires at least {}",
+            input.stage, stage_floor
+        ));
+    }
+    if high_risk && automatic != "strict" {
+        automatic = "strict".into();
+        reasons.push(format!("risk {} requires strict", effective_risk));
+    }
+    let mut selected = match &input.requested_profile {
+        None => automatic.clone(),
+        Some(profile) => {
+            validate_profile(profile)?;
+            if profile_rank(profile) < profile_rank(&automatic) {
+                return Err(GatePlanError::Profile(format!(
+                    "explicit profile {} cannot lower automatic profile {}",
+                    profile, automatic
+                )));
+            }
+            if profile_rank(profile) > profile_rank(&automatic) {
+                reasons.push(format!("explicit escalation to {}", profile));
+            }
+            profile.clone()
+        }
+    };
+    selected = profile_dependency_closure(manifest, selected, |profile| {
+        reasons.push(format!("dependency closure requires at least {profile}"));
+    });
+    reasons.sort();
+    reasons.dedup();
+    if reasons.is_empty() {
+        reasons.push(format!("empty diff defaults to {}", automatic));
+    }
+    let required_gate_ids = gates_for_profile(manifest, &selected);
+    let execution_order = canonical_execution_order(manifest, &required_gate_ids);
+    Ok(GatePlan {
+        schema_version: GATE_PLAN_SCHEMA_VERSION,
+        kind: "repository_quality_route".into(),
+        base_revision: input.base_revision.clone(),
+        head_revision: input.head_revision.clone(),
+        stage: input.stage.clone(),
+        risk: effective_risk.to_owned(),
+        requested_risk: input.risk.clone(),
+        requested_profile: input.requested_profile.clone(),
+        manifest_digest: input.manifest_digest.clone(),
+        changed_paths,
+        contract_path: input.contract_path.clone(),
+        contract_digest: input.contract_digest.clone(),
+        automatic_profile: automatic,
+        path_decisions,
+        reasons,
+        required_gate_ids,
+        execution_order,
+        selected_profile: selected,
+        receipt_digest: String::new(),
+    })
+}
+
+fn profile_dependency_closure(
+    manifest: &GateManifest,
+    mut selected: String,
+    mut increased: impl FnMut(&str),
+) -> String {
+    loop {
+        let mut dependency_profile = selected.clone();
+        for gate in manifest
+            .gates
+            .iter()
+            .filter(|gate| profile_rank(&selected) >= profile_rank(&gate.minimum_profile))
+        {
+            for dependency in &gate.depends_on {
+                let dependency_gate = manifest
+                    .gates
+                    .iter()
+                    .find(|candidate| candidate.id == *dependency)
+                    .expect("dependency existence validated above");
+                if profile_rank(&dependency_gate.minimum_profile)
+                    > profile_rank(&dependency_profile)
+                {
+                    dependency_profile = dependency_gate.minimum_profile.clone();
+                }
+            }
+        }
+        if dependency_profile == selected {
+            break;
+        }
+        increased(&dependency_profile);
+        selected = dependency_profile;
+    }
+    selected
+}
+
+fn gates_for_profile(manifest: &GateManifest, selected: &str) -> Vec<String> {
+    manifest
+        .gates
+        .iter()
+        .filter(|gate| profile_rank(selected) >= profile_rank(&gate.minimum_profile))
+        .map(|gate| gate.id.clone())
+        .collect()
+}
+
+pub fn list_gate_profile(
+    manifest: &GateManifest,
+    profile: &str,
+) -> Result<(String, Vec<String>, Vec<String>), GatePlanError> {
+    validate_manifest(manifest)?;
+    validate_profile(profile)?;
+    let selected = profile_dependency_closure(manifest, profile.into(), |_| {});
+    let ids = gates_for_profile(manifest, &selected);
+    let order = canonical_execution_order(manifest, &ids);
+    Ok((selected, ids, order))
+}
+
+pub(crate) fn canonical_execution_order(
+    manifest: &GateManifest,
+    selected_ids: &[String],
+) -> Vec<String> {
+    let selected = selected_ids.iter().cloned().collect::<BTreeSet<_>>();
+    let mut indegree = selected
+        .iter()
+        .map(|id| {
+            let gate = manifest
+                .gates
+                .iter()
+                .find(|candidate| candidate.id == *id)
+                .expect("selected gate exists in validated manifest");
+            (
+                id.clone(),
+                gate.depends_on
+                    .iter()
+                    .filter(|dependency| selected.contains(*dependency))
+                    .count(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut dependents = BTreeMap::<String, Vec<String>>::new();
+    for id in &selected {
+        let gate = manifest
+            .gates
+            .iter()
+            .find(|candidate| candidate.id == *id)
+            .expect("selected gate exists in validated manifest");
+        for dependency in &gate.depends_on {
+            if selected.contains(dependency) {
+                dependents
+                    .entry(dependency.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+    }
+    let mut ready = selected
+        .iter()
+        .filter(|id| indegree.get(*id) == Some(&0))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut ordered = Vec::with_capacity(selected.len());
+    while !ready.is_empty() {
+        let next = ready
+            .iter()
+            .min_by_key(|id| {
+                let gate = manifest
+                    .gates
+                    .iter()
+                    .find(|candidate| candidate.id == **id)
+                    .expect("selected gate exists in validated manifest");
+                (gate_execution_priority(&gate.category), id.as_str())
+            })
+            .cloned()
+            .expect("ready gate exists");
+        ready.remove(&next);
+        ordered.push(next.clone());
+        for dependent in dependents.get(&next).into_iter().flatten() {
+            let count = indegree
+                .get_mut(dependent)
+                .expect("dependent gate exists in validated manifest");
+            *count -= 1;
+            if *count == 0 {
+                ready.insert(dependent.clone());
+            }
+        }
+    }
+    debug_assert_eq!(ordered.len(), selected.len());
+    ordered
+}
+
+fn gate_execution_priority(category: &str) -> u8 {
+    match category {
+        "docs" => 0,
+        "release" => 1,
+        "workflow" => 2,
+        "ci" => 3,
+        "conformance" => 4,
+        "evaluation" => 5,
+        "performance" => 6,
+        "workspace" => 7,
+        _ => 8,
+    }
+}
+
+pub fn validate_gate_plan(
+    manifest: &GateManifest,
+    input: &GatePlanInput,
+    plan: &GatePlan,
+) -> Result<(), GatePlanError> {
+    plan.validate_receipt_digest()?;
+    let expected = plan_gate_route(manifest, input)?;
+    if &expected != plan {
+        return Err(GatePlanError::PlanMismatch);
+    }
+    Ok(())
+}
+
+pub fn normalize_paths(paths: &[String]) -> Result<Vec<String>, GatePlanError> {
+    let mut normalized = BTreeSet::new();
+    for raw in paths {
+        let value = raw.replace('\\', "/");
+        if value.is_empty() || value.starts_with('/') || value.starts_with("./") {
+            return Err(GatePlanError::UnsafePath(raw.clone()));
+        }
+        let mut parts = Vec::new();
+        for part in value.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => return Err(GatePlanError::UnsafePath(raw.clone())),
+                part => parts.push(part),
+            }
+        }
+        if parts.is_empty() {
+            return Err(GatePlanError::UnsafePath(raw.clone()));
+        }
+        normalized.insert(parts.join("/"));
+    }
+    Ok(normalized.into_iter().collect())
+}
+
+pub fn validate_lifecycle_summary(summary: &Value) -> Result<(), GatePlanError> {
+    let object = summary
+        .as_object()
+        .ok_or_else(|| GatePlanError::LifecycleInvalid("Summary must be an object".into()))?;
+    let state = object.get("state").and_then(Value::as_str);
+    if !matches!(
+        state,
+        Some("implementation_active" | "checkpointed" | "finish_ready")
+    ) {
+        return Err(GatePlanError::LifecycleInvalid(format!(
+            "active lifecycle state {:?} cannot enter the CI route",
+            state
+        )));
+    }
+    if matches!(state, Some("checkpointed" | "finish_ready"))
+        && object.get("checkpointCount").and_then(Value::as_u64) != Some(1)
+    {
+        return Err(GatePlanError::LifecycleInvalid(
+            "checkpointed lifecycle does not contain exactly one checkpoint".into(),
+        ));
+    }
+    if state == Some("finish_ready")
+        && object.get("preflightState").and_then(Value::as_str) != Some("green")
+    {
+        return Err(GatePlanError::LifecycleInvalid(
+            "finish_ready lifecycle is not backed by a green preflight".into(),
+        ));
+    }
+    if object
+        .get("failedGate")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(GatePlanError::LifecycleStale(
+            "active lifecycle contains a failed transition marker".into(),
+        ));
+    }
+    if object
+        .get("finalizationState")
+        .and_then(Value::as_str)
+        .is_some_and(|value| matches!(value, "stale" | "invalid" | "blocked"))
+    {
+        return Err(GatePlanError::LifecycleStale(
+            "active lifecycle contains a stale transition marker".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn classify_path(
+    manifest: &GateManifest,
+    path: &str,
+    matches_pattern: impl Fn(&str, &str) -> bool,
+) -> (String, String) {
+    if manifest
+        .release_owned_patterns
+        .iter()
+        .any(|pattern| matches_pattern(pattern, path))
+    {
+        return (
+            "strict".into(),
+            format!("release-owned path requires strict: {path}"),
+        );
+    }
+    let matches = [
+        ("light", &manifest.path_profiles.light),
+        ("standard", &manifest.path_profiles.standard),
+        ("strict", &manifest.path_profiles.strict),
+    ]
+    .into_iter()
+    .filter(|(_, patterns)| {
+        patterns
+            .iter()
+            .any(|pattern| matches_pattern(pattern, path))
+    })
+    .map(|(profile, _)| profile)
+    .collect::<Vec<_>>();
+    if let Some(profile) = matches
+        .into_iter()
+        .max_by_key(|profile| profile_rank(profile))
+    {
+        return (profile.into(), format!("{profile} path policy: {path}"));
+    }
+    (
+        manifest.unknown_profile.clone(),
+        format!(
+            "unknown path defaults to {}: {path}",
+            manifest.unknown_profile
+        ),
+    )
+}
+
+fn validate_profile(profile: &str) -> Result<(), GatePlanError> {
+    if PROFILES.contains(&profile) {
+        Ok(())
+    } else {
+        Err(GatePlanError::Profile(profile.into()))
+    }
+}
+
+fn profile_rank(profile: &str) -> usize {
+    PROFILES
+        .iter()
+        .position(|candidate| *candidate == profile)
+        .unwrap_or(usize::MAX)
+}
+
+pub(crate) fn wildcard_match(pattern: &str, value: &str) -> bool {
+    wildcard_match_units(
+        pattern.as_bytes(),
+        value.as_bytes(),
+        |&token| token == b'*',
+        |&token, &byte| token == b'?' || token == byte,
+    )
+}
+
+enum LegacyGlobPart {
+    Star,
+    Single,
+    Literal(char),
+    Class {
+        negated: bool,
+        ranges: Vec<(char, char)>,
+    },
+}
+
+fn compile_legacy_glob(pattern: &str) -> Option<Vec<LegacyGlobPart>> {
+    let mut characters = pattern.chars().peekable();
+    let mut parts = Vec::new();
+    while let Some(character) = characters.next() {
+        parts.push(match character {
+            '*' => LegacyGlobPart::Star,
+            '?' => LegacyGlobPart::Single,
+            '[' => compile_legacy_glob_class(&mut characters)?,
+            literal => LegacyGlobPart::Literal(literal),
+        });
+    }
+    Some(parts)
+}
+
+fn compile_legacy_glob_class(
+    characters: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+) -> Option<LegacyGlobPart> {
+    let negated = characters.next_if_eq(&'!').is_some();
+    let mut ranges = Vec::new();
+    loop {
+        let first = characters.next()?;
+        if first == ']' {
+            return (!ranges.is_empty()).then_some(LegacyGlobPart::Class { negated, ranges });
+        }
+        if !first.is_alphanumeric() {
+            return None;
+        }
+        let last = if characters.next_if_eq(&'-').is_some() {
+            characters
+                .next()
+                .filter(|last| last.is_alphanumeric() && *last >= first)?
+        } else {
+            first
+        };
+        ranges.push((first, last));
+    }
+}
+
+fn legacy_wildcard_match(pattern: &[LegacyGlobPart], value: &str) -> bool {
+    let value: Vec<_> = value.chars().collect();
+    wildcard_match_units(
+        pattern,
+        &value,
+        |token| matches!(token, LegacyGlobPart::Star),
+        |token, &character| match token {
+            LegacyGlobPart::Star => false,
+            LegacyGlobPart::Single => true,
+            LegacyGlobPart::Literal(literal) => *literal == character,
+            LegacyGlobPart::Class { negated, ranges } => {
+                ranges
+                    .iter()
+                    .any(|&(first, last)| (first..=last).contains(&character))
+                    != *negated
+            }
+        },
+    )
+}
+
+fn wildcard_match_units<P, V>(
+    pattern: &[P],
+    value: &[V],
+    is_star: impl Fn(&P) -> bool,
+    matches_one: impl Fn(&P, &V) -> bool,
+) -> bool {
+    let mut table = vec![vec![false; value.len() + 1]; pattern.len() + 1];
+    table[0][0] = true;
+    for index in 1..=pattern.len() {
+        if is_star(&pattern[index - 1]) {
+            table[index][0] = table[index - 1][0];
+        }
+    }
+    for pattern_index in 1..=pattern.len() {
+        for value_index in 1..=value.len() {
+            let token = &pattern[pattern_index - 1];
+            table[pattern_index][value_index] = if is_star(token) {
+                table[pattern_index - 1][value_index] || table[pattern_index][value_index - 1]
+            } else {
+                matches_one(token, &value[value_index - 1])
+                    && table[pattern_index - 1][value_index - 1]
+            };
+        }
+    }
+    table[pattern.len()][value.len()]
+}
+
+fn canonical_digest_without_receipt(plan: &GatePlan) -> Result<String, GatePlanError> {
+    Ok(Digest::sha256_bytes(&canonical_json(&receipt_payload(plan)?)).to_string())
+}
+
+fn receipt_payload(plan: &GatePlan) -> Result<Value, GatePlanError> {
+    let mut value =
+        serde_json::to_value(plan).map_err(|error| GatePlanError::PlanJson(error.to_string()))?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| GatePlanError::PlanJson("gate plan must serialize to an object".into()))?;
+    object.remove("receiptDigest");
+    Ok(value)
+}
+
+fn legacy_python_digest(value: &Value) -> String {
+    use std::fmt::Write;
+
+    let canonical = canonical_json(value);
+    let canonical = std::str::from_utf8(&canonical).expect("canonical JSON is UTF-8");
+    let mut ascii = String::with_capacity(canonical.len());
+    for character in canonical.chars() {
+        if character < '\u{007f}' {
+            ascii.push(character);
+        } else {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                write!(ascii, "\\u{unit:04x}").expect("writing to a String cannot fail");
+            }
+        }
+    }
+    Digest::sha256_bytes(ascii.as_bytes()).to_string()
+}
+
+fn canonical_json(value: &Value) -> Vec<u8> {
+    match value {
+        Value::Object(object) => {
+            let mut sorted = BTreeMap::new();
+            for (key, value) in object {
+                sorted.insert(key, canonical_json(value));
+            }
+            let mut bytes = Vec::from(b"{".as_slice());
+            for (index, (key, value)) in sorted.into_iter().enumerate() {
+                if index > 0 {
+                    bytes.push(b',');
+                }
+                bytes.extend(serde_json::to_vec(key).expect("JSON string cannot fail"));
+                bytes.push(b':');
+                bytes.extend(value);
+            }
+            bytes.push(b'}');
+            bytes
+        }
+        Value::Array(values) => {
+            let mut bytes = Vec::from(b"[".as_slice());
+            for (index, value) in values.iter().enumerate() {
+                if index > 0 {
+                    bytes.push(b',');
+                }
+                bytes.extend(canonical_json(value));
+            }
+            bytes.push(b']');
+            bytes
+        }
+        _ => serde_json::to_vec(value).expect("JSON scalar serialization cannot fail"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_python_digest_matches_fixed_ascii_encoding() {
+        for (path, expected) in [
+            (
+                "docs/例.md",
+                "sha256:6fe673724a0ac5c123ce15b1dedbabbb24f9b5b349a2d0ec4991d10dbc32295f",
+            ),
+            (
+                "docs/𠮷.md",
+                "sha256:45e7060fedabca4d183b0ab9c37fe04eb1974ed17e9bcc57787184171c144ea9",
+            ),
+        ] {
+            let payload = serde_json::json!({"z": [path, "x\u{007f}"], "a": {"例": true}});
+            assert_eq!(legacy_python_digest(&payload), expected);
+        }
+    }
+
+    #[test]
+    fn historical_question_mark_matches_one_unicode_scalar() {
+        let matches =
+            |pattern, path| legacy_wildcard_match(&compile_legacy_glob(pattern).unwrap(), path);
+        assert!(matches("docs/?.md", "docs/𠮷.md"));
+        assert!(!wildcard_match("docs/?.md", "docs/𠮷.md"));
+        assert!(!matches("docs/?.md", "docs/e\u{301}.md"));
+        assert!(matches("docs/e?.md", "docs/e\u{301}.md"));
+        assert!(matches("docs/日本語-*.md", "docs/日本語-案内.md"));
+    }
+
+    #[test]
+    fn historical_globs_accept_ordinary_classes_and_defer_ambiguous_classes() {
+        for (pattern, path, expected) in [
+            ("docs/[例𠮷].md", "docs/𠮷.md", true),
+            ("docs/[a-z]?.md", "docs/e\u{301}.md", true),
+            ("docs/日本語-[!x]*.md", "docs/日本語-案内.md", true),
+            ("docs/日本語-[!x]*.md", "docs/日本語-x.md", false),
+            ("docs/[ぁ-ん].md", "docs/い.md", true),
+        ] {
+            let glob = compile_legacy_glob(pattern).expect("compile ordinary character class");
+            assert_eq!(
+                legacy_wildcard_match(&glob, path),
+                expected,
+                "{pattern} {path}"
+            );
+        }
+        for pattern in ["docs/[[]notes.md", "docs/[z-a].md", "docs/[a.md"] {
+            assert!(compile_legacy_glob(pattern).is_none(), "{pattern}");
+        }
+    }
+
+    fn manifest() -> GateManifest {
+        GateManifest {
+            gates: vec![
+                GateDefinition {
+                    category: "ci".into(),
+                    command: vec!["true".into()],
+                    covers: None,
+                    depends_on: Vec::new(),
+                    id: "ci_light".into(),
+                    minimum_profile: "light".into(),
+                    impact_inputs: None,
+                    impact_always: false,
+                },
+                GateDefinition {
+                    category: "workspace".into(),
+                    command: vec!["cargo".into(), "test".into()],
+                    covers: None,
+                    depends_on: vec!["ci_light".into()],
+                    id: "workspace_standard".into(),
+                    minimum_profile: "standard".into(),
+                    impact_inputs: None,
+                    impact_always: false,
+                },
+            ],
+            path_profiles: ProfilePatterns {
+                light: vec!["docs/**".into()],
+                standard: vec!["src/**".into()],
+                strict: vec![".github/**".into()],
+            },
+            profile_order: PROFILES.iter().map(|value| (*value).into()).collect(),
+            release_owned_patterns: vec!["release/**".into()],
+            schema_version: 2,
+            stage_floors: STAGES
+                .iter()
+                .map(|stage| ((*stage).into(), "light".into()))
+                .collect(),
+            unknown_profile: "strict".into(),
+        }
+    }
+
+    #[test]
+    fn canonical_candidate_checks_keep_their_local_coverage() {
+        let manifest = load_manifest(include_bytes!(
+            "../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .expect("load the shipped manifest");
+        for id in [
+            WORKFLOW_CONVERGENCE_ID,
+            MANIFEST_REGRESSION_ID,
+            CANDIDATE_PREFLIGHT_REGRESSION_ID,
+            "release_action_runtime",
+            "release_annotated_tag",
+            "ci_release_plan_resolution_regression",
+            "docs_parity_regression",
+            "ci_runtime_shadow_regression",
+        ] {
+            let mut gate = manifest
+                .gates
+                .iter()
+                .find(|gate| gate.id == id)
+                .unwrap_or_else(|| panic!("missing canonical gate {id}"))
+                .clone();
+            assert_eq!(gate.candidate_deferral(), None, "{id}");
+            if id != "release_action_runtime" {
+                gate.command.push("different-argument".into());
+                assert_eq!(
+                    gate.candidate_deferral(),
+                    Some("runs Cargo build or test"),
+                    "{id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn candidate_deferral_preserves_existing_reason_precedence() {
+        let mut gate = manifest().gates.remove(0);
+        for (id, command, expected) in [
+            ("ordinary", &["git", "--version"][..], None),
+            ("ordinary", &["cargo", "fmt"][..], None),
+            (
+                "performance_example",
+                &["cargo", "test", "target/release", "--promotion-receipt"][..],
+                Some("needs a built Runtime or a long-running build"),
+            ),
+            (
+                "ordinary",
+                &["cargo", "test", "target/release", "--promotion-receipt"][..],
+                Some("runs Cargo build or test"),
+            ),
+            (
+                "ordinary",
+                &["tool", "target/release", "--promotion-receipt"][..],
+                Some("needs a built Runtime"),
+            ),
+            (
+                "ordinary",
+                &["tool", "--promotion-receipt"][..],
+                Some("consumes the receipt that only the gate runner's promotion gate writes"),
+            ),
+        ] {
+            gate.id = id.into();
+            gate.command = command.iter().map(|part| (*part).into()).collect();
+            assert_eq!(gate.candidate_deferral(), expected, "{id} {command:?}");
+        }
+    }
+
+    fn input(paths: &[&str]) -> GatePlanInput {
+        GatePlanInput {
+            base_revision: "a".repeat(40),
+            head_revision: "b".repeat(40),
+            stage: "pull_request".into(),
+            risk: "normal".into(),
+            changed_paths: paths.iter().map(|path| (*path).into()).collect(),
+            manifest_digest: "sha256:manifest".into(),
+            ..GatePlanInput::default()
+        }
+    }
+
+    #[test]
+    fn mixed_documentation_and_generated_records_keep_the_historical_light_policy() {
+        let mut manifest = manifest();
+        manifest.path_profiles.strict.push(".ai/**".into());
+        let input = input(&["docs/readme.md", ".ai/decisions/observer-snapshot.json"]);
+        let historical = plan_legacy_gate_route(&manifest, &input)
+            .expect("plan historical route")
+            .expect("documentation and generated records are in scope");
+        assert_eq!(historical.selected_profile, "light");
+        assert_eq!(historical.required_gate_ids, ["ci_light"]);
+        assert_eq!(
+            historical.path_decisions[0].reason,
+            "generated lifecycle record follows documentation-only route: .ai/decisions/observer-snapshot.json"
+        );
+        historical.validate_legacy_python_receipt_digest().unwrap();
+        assert_eq!(
+            plan_gate_route(&manifest, &input).unwrap().selected_profile,
+            "strict"
+        );
+    }
+
+    #[test]
+    fn historical_routes_preserve_risk_precedence_profiles_and_stage_floors() {
+        let mut manifest = manifest();
+        manifest
+            .stage_floors
+            .insert("merge".into(), "strict".into());
+        manifest
+            .stage_floors
+            .insert("release".into(), "strict".into());
+        let cases = [
+            ("low", None, "low", "light"),
+            ("routine maintenance", None, "routine maintenance", "light"),
+            ("normal", Some("low"), "low", "light"),
+            ("low", Some("HIGH"), "HIGH", "strict"),
+            ("normal", Some("destructive"), "destructive", "strict"),
+            (" Critical ", Some("low"), " Critical ", "strict"),
+            (" Destructive ", Some("normal"), " Destructive ", "strict"),
+            ("high", Some("critical"), "high", "strict"),
+        ];
+        for (requested, contract, effective, automatic_profile) in cases {
+            let mut facts = input(&["docs/readme.md"]);
+            facts.risk = requested.into();
+            if let Some(contract) = contract {
+                facts.contract_path = Some(".ai/work-items/active/example.contract.json".into());
+                facts.contract_digest = Some("sha256:contract".into());
+                facts.contract_risk = Some(contract.into());
+            }
+            let plan = plan_legacy_gate_route(&manifest, &facts).unwrap().unwrap();
+            assert_eq!(plan.requested_risk, requested);
+            assert_eq!(plan.risk, effective);
+            assert_eq!(plan.automatic_profile, automatic_profile);
+            assert_eq!(plan.selected_profile, automatic_profile);
+        }
+
+        for (stage, automatic) in [
+            ("task", "light"),
+            ("pre_ci", "light"),
+            ("pull_request", "light"),
+            ("merge", "strict"),
+            ("release", "strict"),
+        ] {
+            let mut facts = input(&["docs/readme.md"]);
+            facts.risk = "low".into();
+            facts.stage = stage.into();
+            for requested in ["light", "standard", "strict"] {
+                facts.requested_profile = Some(requested.into());
+                let observed = plan_legacy_gate_route(&manifest, &facts);
+                if automatic == "strict" && requested != "strict" {
+                    assert!(matches!(
+                        observed,
+                        Err(GatePlanError::Profile(message))
+                            if message == format!(
+                                "explicit profile {requested} cannot lower automatic profile strict"
+                            )
+                    ));
+                    continue;
+                }
+                let plan = observed.unwrap().unwrap();
+                assert_eq!(plan.stage, stage);
+                assert_eq!(plan.automatic_profile, automatic);
+                assert_eq!(plan.selected_profile, requested);
+                assert_eq!(plan.requested_profile.as_deref(), Some(requested));
+                let gates = if requested == "light" {
+                    &["ci_light"][..]
+                } else {
+                    &["ci_light", "workspace_standard"][..]
+                };
+                assert_eq!(plan.required_gate_ids, gates);
+                assert_eq!(plan.execution_order, gates);
+            }
+        }
+    }
+
+    #[test]
+    fn selects_highest_path_profile_and_gate_ids_in_manifest_order() {
+        let plan =
+            plan_gate_route(&manifest(), &input(&["docs/readme.md", "src/lib.rs"])).expect("plan");
+        assert_eq!(plan.selected_profile, "standard");
+        assert_eq!(
+            plan.required_gate_ids,
+            vec!["ci_light", "workspace_standard"]
+        );
+        assert_eq!(plan.execution_order, vec!["ci_light", "workspace_standard"]);
+        assert_eq!(plan.changed_paths, vec!["docs/readme.md", "src/lib.rs"]);
+    }
+
+    #[test]
+    fn dependency_closure_escalates_a_route_before_execution() {
+        let mut manifest = manifest();
+        manifest.gates[0].minimum_profile = "strict".into();
+        manifest.gates[1].minimum_profile = "standard".into();
+        let plan = plan_gate_route(&manifest, &input(&["src/lib.rs"])).expect("plan");
+        assert_eq!(plan.automatic_profile, "standard");
+        assert_eq!(plan.selected_profile, "strict");
+        assert_eq!(
+            plan.required_gate_ids,
+            vec!["ci_light", "workspace_standard"]
+        );
+        assert!(
+            plan.reasons
+                .iter()
+                .any(|reason| reason.contains("dependency closure"))
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_paths_before_rule_selection() {
+        let error = plan_gate_route(&manifest(), &input(&["../outside.txt"]))
+            .expect_err("path must be rejected");
+        assert!(matches!(error, GatePlanError::UnsafePath(_)));
+    }
+
+    #[test]
+    fn receipt_digest_is_stable_and_validation_reuses_same_facts() {
+        let manifest = manifest();
+        let input = input(&["docs/readme.md"]);
+        let plan = plan_gate_route(&manifest, &input).expect("plan");
+        validate_gate_plan(&manifest, &input, &plan).expect("same facts validate");
+        let mut changed = input.clone();
+        changed.changed_paths = vec!["src/lib.rs".into()];
+        assert_eq!(
+            validate_gate_plan(&manifest, &changed, &plan),
+            Err(GatePlanError::PlanMismatch)
+        );
+    }
+
+    #[test]
+    fn manifest_dependencies_are_known_unique_and_acyclic() {
+        let mut unknown = manifest();
+        unknown.gates[1].depends_on = vec!["missing_gate".into()];
+        assert!(matches!(
+            validate_manifest(&unknown),
+            Err(GatePlanError::Manifest(detail)) if detail.contains("unknown gate")
+        ));
+
+        let mut later = manifest();
+        later.gates[1].depends_on = Vec::new();
+        later.gates[0].depends_on = vec!["workspace_standard".into()];
+        assert!(validate_manifest(&later).is_ok());
+
+        let mut cycle = manifest();
+        cycle.gates[0].depends_on = vec!["workspace_standard".into()];
+        cycle.gates[1].depends_on = vec!["ci_light".into()];
+        assert!(matches!(
+            validate_manifest(&cycle),
+            Err(GatePlanError::Manifest(detail)) if detail.contains("acyclic")
+        ));
+
+        let mut profile_conditional = manifest();
+        profile_conditional.gates[0].minimum_profile = "light".into();
+        profile_conditional.gates[1].minimum_profile = "standard".into();
+        profile_conditional.gates[1].depends_on = vec!["ci_light".into()];
+        assert!(validate_manifest(&profile_conditional).is_ok());
+    }
+
+    #[test]
+    fn lifecycle_boundary_rejects_future_or_stale_states() {
+        let invalid = serde_json::json!({"state":"closed"});
+        assert!(matches!(
+            validate_lifecycle_summary(&invalid),
+            Err(GatePlanError::LifecycleInvalid(_))
+        ));
+        let stale = serde_json::json!({"state":"implementation_active","failedGate":"x"});
+        assert!(matches!(
+            validate_lifecycle_summary(&stale),
+            Err(GatePlanError::LifecycleStale(_))
+        ));
+    }
+}

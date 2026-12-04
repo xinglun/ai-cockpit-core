@@ -1,0 +1,1131 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+fn project_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn fixture() -> (TempDir, PathBuf) {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().to_path_buf();
+    let source = project_root();
+    for relative in [
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "tests/ci/development-check/src/main.rs",
+        ".github/workflows/release.yml",
+        "crates/cockpit-cli/src/work_item_selection.rs",
+        "crates/cockpit-cli/src/work_item_selection/release.rs",
+        "crates/cockpit-cli/src/local_repository_gates.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/repository_gate_report.rs",
+        "tests/ci/repository_gate_manifest.json",
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/main.rs",
+        "crates/cockpit-cli/src/ci_quality_route.rs",
+        "crates/cockpit-cli/src/hosted_runtime_orchestrator.rs",
+        "crates/cockpit-cli/src/hosted_runtime_artifacts.rs",
+        "crates/cockpit-cli/src/hosted_runtime_command.rs",
+        "crates/cockpit-cli/tests/hosted_runtime_artifacts.rs",
+        "crates/cockpit-cli/tests/hosted_worktree_cleanup.rs",
+        "crates/cockpit-cli/src/hosted_worktree_cleanup.rs",
+        "tests/conformance/fixtures/repository-prompt-injection/repository/material.txt",
+    ] {
+        let from = source.join(relative);
+        let to = root.join(relative);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from, to).unwrap();
+    }
+    (temporary, root)
+}
+
+fn run_policy(root: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .arg("__workflow-static-policy")
+        .arg("--repo")
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+fn replace_job_dependency(workflow: &str, name: &str, dependency: &str) -> String {
+    let marker = format!("  {name}:\n");
+    let start = workflow.find(&marker).unwrap();
+    let body_start = start + marker.len();
+    let body = &workflow[body_start..];
+    let mut body_offset = 0;
+    let mut end = workflow.len();
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("  ") && !line.starts_with("    ") && line.trim_end().ends_with(':') {
+            end = body_start + body_offset;
+            break;
+        }
+        body_offset += line.len();
+    }
+    let block = &workflow[start..end];
+    assert!(block.contains("    needs: route\n"));
+    let replacement = block.replacen(
+        "    needs: route\n",
+        &format!("    needs: {dependency}\n"),
+        1,
+    );
+    format!("{}{}{}", &workflow[..start], replacement, &workflow[end..])
+}
+
+fn policy_rejects_source_mutation(relative: &str, from: &str, to: &str, expected: &str) {
+    let (_temporary, root) = fixture();
+    let path = root.join(relative);
+    let original = fs::read_to_string(&path).unwrap();
+    assert!(original.contains(from), "missing fixture fragment: {from}");
+    let changed = original.replace(from, to);
+    assert_ne!(changed, original);
+    fs::write(path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(
+        !output.status.success(),
+        "policy accepted {relative} mutation: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "expected diagnostic {expected:?}, got: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn workflow_step_bounds(workflow: &str, name: &str) -> (usize, usize) {
+    let marker = format!("      - name: {name}\n");
+    let start = workflow.find(&marker).unwrap();
+    let rest_start = start + marker.len();
+    let next_step = workflow[rest_start..]
+        .find("\n      - name: ")
+        .map(|offset| rest_start + offset + 1)
+        .unwrap_or(workflow.len());
+    let mut next_job = workflow.len();
+    let mut offset = rest_start;
+    for line in workflow[rest_start..].split_inclusive('\n') {
+        if line.starts_with("  ") && !line.starts_with("    ") && line.trim_end().ends_with(':') {
+            next_job = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    let end = next_step.min(next_job);
+    (start, end)
+}
+
+fn swap_adjacent_workflow_steps(workflow: &str, first: &str, second: &str) -> String {
+    let (first_start, first_end) = workflow_step_bounds(workflow, first);
+    let (second_start, second_end) = workflow_step_bounds(workflow, second);
+    assert_eq!(first_end, second_start);
+    format!(
+        "{}{}{}{}",
+        &workflow[..first_start],
+        &workflow[second_start..second_end],
+        &workflow[first_start..first_end],
+        &workflow[second_end..]
+    )
+}
+
+fn move_workflow_step_before(workflow: &str, moving: &str, destination: &str) -> String {
+    let (moving_start, moving_end) = workflow_step_bounds(workflow, moving);
+    let moving_block = &workflow[moving_start..moving_end];
+    let without_moving = format!("{}{}", &workflow[..moving_start], &workflow[moving_end..]);
+    let destination_start = workflow_step_bounds(&without_moving, destination).0;
+    format!(
+        "{}{}{}",
+        &without_moving[..destination_start],
+        moving_block,
+        &without_moving[destination_start..]
+    )
+}
+
+#[test]
+fn workflow_static_policy_rejects_hosted_report_and_artifact_contract_mutations() {
+    for (relative, from, to, expected) in [
+        (
+            ".github/workflows/ci.yml",
+            "name: ci-quality-revision-binding",
+            "name: ci-quality-revision-binding-altered",
+            "quality revision-binding artifact contract changed",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "target/hosted-runtime-*.json",
+            "target/other-runtime-*.json",
+            "hosted verification evidence artifact contract changed",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "AI_COCKPIT_VERIFICATION_RECEIPT: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-verification.json' || '' }}",
+            "AI_COCKPIT_VERIFICATION_RECEIPT: ''",
+            "repository gates must receive the active hosted verification receipt paths",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_runtime_orchestrator.rs",
+            "hosted-runtime-verification.json",
+            "other-runtime-verification.json",
+            "quality source declaration is missing: hosted-runtime-verification.json",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_runtime_artifacts.rs",
+            "formalReceiptDigest",
+            "formalReceiptHash",
+            "quality source declaration is missing: formalReceiptDigest",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_worktree_cleanup.rs",
+            "source_common != worktree_common",
+            "source_common == worktree_common",
+            "hosted worktree cleanup binding contract changed",
+        ),
+        (
+            "crates/cockpit-cli/src/workspace_package_runner.rs",
+            "hosted_verification_receipt",
+            "unbound_verification_receipt",
+            "workspace package runner hosted receipt contract changed",
+        ),
+        (
+            "crates/cockpit-cli/src/repository_gate_report.rs",
+            "failureRoots",
+            "failureRootRemoved",
+            "repository gate failure report contract changed",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_runtime_orchestrator.rs",
+            "hosted-runtime-validation-{name}.json",
+            "hosted-runtime-changed-validation-{name}.json",
+            "quality source declaration is missing: hosted-runtime-validation-{name}.json",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_runtime_artifacts.rs",
+            "executionRepository",
+            "executionRoot",
+            "quality source declaration is missing: executionRepository",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "target/governance-integrity-report.json",
+            "target/changed-governance-report.json",
+            "deterministic gate receipt artifact contract changed",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "if: always() && hashFiles('target/repository-gate-diagnostics/*.log') != ''",
+            "if: always()",
+            "repository gate diagnostic artifact contract changed",
+        ),
+        (
+            "crates/cockpit-cli/src/ci_quality_route.rs",
+            "target/repository-gates.json",
+            "target/changed-repository-gates.json",
+            "repository gate report output contract changed",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "      - name: Upload Rust Contract gate receipt",
+            "      - name: Upload Rust Contract gate receipt changed",
+            "hosted artifact step missing or duplicated: Upload Rust Contract gate receipt",
+        ),
+        (
+            "crates/cockpit-cli/tests/hosted_runtime_artifacts.rs",
+            "synthetic_hosted_runner_defers_worktree_for_receipt_consumer",
+            "synthetic_hosted_runner_defers_worktree_for_another_consumer",
+            "hosted verification deferred-cleanup regression changed",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "CARGO_INCREMENTAL: '0'",
+            "CARGO_INCREMENTAL: '0'\n      TASK_CALLER_PY: false",
+            "workflow contains an untrusted caller bootstrap field",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "CARGO_PROFILE_TEST_DEBUG: '0'",
+            "CARGO_PROFILE_TEST_DEBUG: '0'\n      id-token: write",
+            "quality workflow must not request an OIDC token",
+        ),
+        (
+            "crates/cockpit-cli/src/hosted_runtime_orchestrator.rs",
+            "Self::status_allows(&status_after, \"run_verification\")",
+            "Self::status_allows(&status_before, \"run_verification\")",
+            "quality source declaration is missing: Self::status_allows(&status_after, \"run_verification\")",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "        run: target/release/ai-cockpit __ci-quality-route evaluate-contract",
+            "          verification_repository: fixture-directory\n        run: target/release/ai-cockpit __ci-quality-route evaluate-contract",
+            "Contract quality gate must not resolve hosted execution state",
+        ),
+    ] {
+        policy_rejects_source_mutation(relative, from, to, expected);
+    }
+}
+
+#[test]
+fn workflow_static_policy_rejects_native_hosted_receipt_gate_mutations() {
+    let (_temporary, root) = fixture();
+    let manifest_path = root.join("tests/ci/repository_gate_manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).expect("read gate manifest"))
+            .expect("parse gate manifest");
+    let gates = manifest["gates"].as_array_mut().expect("gate list");
+    let gate = gates
+        .iter_mut()
+        .find(|gate| gate["id"] == "ci_workspace_coverage_receipt_regression")
+        .expect("hosted receipt regression gate");
+    let command = gate["command"].as_array_mut().expect("gate command");
+    let filter = command
+        .iter_mut()
+        .find(|argument| {
+            argument
+                .as_str()
+                .is_some_and(|value| value.starts_with("workspace_package_runner::"))
+        })
+        .expect("native hosted receipt test filter");
+    *filter = serde_json::Value::String("workspace_package_runner::retired_filter".into());
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).expect("serialize mutated gate manifest"),
+    )
+    .expect("write mutated gate manifest");
+
+    let output = run_policy(&root);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("hosted verification native receipt regression command changed"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn hosted_runtime_regression_manifest_runs_native_rust_integration_tests() {
+    let root = project_root();
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.join("tests/ci/repository_gate_manifest.json")).unwrap(),
+    )
+    .unwrap();
+    let gate = manifest["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["id"] == "ci_hosted_runtime_verification_regression")
+        .expect("hosted Runtime regression gate");
+    assert_eq!(
+        gate["command"],
+        serde_json::json!([
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "hosted_runtime_artifacts",
+            "--test",
+            "hosted_worktree_cleanup"
+        ])
+    );
+    assert!(
+        !root
+            .join("tests/ci/hosted_runtime_verification_test.sh")
+            .exists(),
+        "the retired Shell regression remains in the source tree"
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_quality_permission_expansion() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let quality_start = workflow.find("\n  quality:\n").unwrap();
+    let permissions = "    permissions:\n      contents: read\n";
+    let start = workflow[quality_start..]
+        .find(permissions)
+        .map(|offset| quality_start + offset)
+        .unwrap();
+    let changed = format!(
+        "{}{}{}",
+        &workflow[..start],
+        permissions.replace("contents: read", "contents: write"),
+        &workflow[start + permissions.len()..]
+    );
+    fs::write(&workflow_path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("quality workflow token must remain read-only"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_reordered_hosted_evidence_steps() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let changed = swap_adjacent_workflow_steps(
+        &workflow,
+        "Cleanup hosted Runtime verification worktree",
+        "Upload hosted Work Item verification evidence",
+    );
+    fs::write(&workflow_path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("hosted report and artifact steps are out of order"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_uploads_before_their_report_producers() {
+    for (moving, destination, expected) in [
+        (
+            "Upload quality revision binding",
+            "Bind source and tested revisions; validate the shared typed quality route",
+            "hosted report and artifact steps are out of order",
+        ),
+        (
+            "upload deterministic gate receipts",
+            "run repository gates exactly once",
+            "hosted report and artifact steps are out of order",
+        ),
+        (
+            "Upload Rust Contract gate receipt",
+            "Evaluate Rust Contract-aware quality gate",
+            "hosted report and artifact steps are out of order",
+        ),
+        (
+            "upload workspace package coverage",
+            "verify workspace package coverage receipt",
+            "hosted report and artifact steps are out of order",
+        ),
+    ] {
+        let (_temporary, root) = fixture();
+        let workflow_path = root.join(".github/workflows/ci.yml");
+        let workflow = fs::read_to_string(&workflow_path).unwrap();
+        let changed = move_workflow_step_before(&workflow, moving, destination);
+        fs::write(&workflow_path, changed).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success(), "{moving}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{moving}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn workflow_static_policy_rejects_non_upload_action_for_quality_receipt() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let (start, end) = workflow_step_bounds(&workflow, "Upload quality revision binding");
+    let step = &workflow[start..end];
+    let changed_step = step.replace(
+        "uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+        "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    );
+    assert_ne!(changed_step, step);
+    let changed = format!("{}{}{}", &workflow[..start], changed_step, &workflow[end..]);
+    fs::write(&workflow_path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("artifact upload action changed"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_unconditional_hosted_cleanup() {
+    policy_rejects_source_mutation(
+        ".github/workflows/ci.yml",
+        "if: always() && steps.quality_route.outputs.lane == 'active'\n        shell: bash\n        run: |\n          set -euo pipefail\n          target/release/ai-cockpit __hosted-worktree-cleanup",
+        "if: always()\n        shell: bash\n        run: |\n          set -euo pipefail\n          target/release/ai-cockpit __hosted-worktree-cleanup",
+        "hosted worktree cleanup must stay active-lane scoped",
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_cancelling_non_pull_request_runs() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    fs::write(
+        &workflow_path,
+        workflow.replace(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            "cancel-in-progress: true",
+        ),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("cancel-in-progress must be pull-request-only"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn workflow_static_policy_accepts_the_current_read_only_source_contract() {
+    let (_temporary, root) = fixture();
+    let output = run_policy(&root);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "workflow static policy checks passed\n"
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_prechecks_after_build() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    fs::write(
+        &workflow_path,
+        workflow.replace(
+            "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo \"$GITHUB_WORKSPACE\"",
+            "echo precheck-missing-from-route",
+        ),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("canonical cheap prechecks must precede cargo build")
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_windows_command_coverage_changes() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    fs::write(
+        &workflow_path,
+        workflow.replace(
+            r".\target\release\ai-cockpit.exe __no-warnings -- cargo test -p cockpit-agent --all-targets",
+            "echo omitted Windows command",
+        ),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Windows command coverage changed")
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_fixed_corpus_byte_changes() {
+    let (_temporary, root) = fixture();
+    let corpus =
+        root.join("tests/conformance/fixtures/repository-prompt-injection/repository/material.txt");
+    let mut bytes = fs::read(&corpus).unwrap();
+    bytes[0] ^= 1;
+    fs::write(corpus, bytes).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("fixed corpus SHA256 mismatch")
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_shell_based_development_execution() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let mut workflow = fs::read_to_string(&workflow_path).unwrap();
+    let development_start = workflow.find("  development-check:\n").unwrap();
+    let route_start = workflow[development_start..]
+        .find("  route:\n")
+        .map(|offset| development_start + offset)
+        .unwrap();
+    let development = &workflow[development_start..route_start];
+    let run_offset = development.find("        run: |\n").unwrap() + "        run: |\n".len();
+    workflow.insert_str(development_start + run_offset, "          shell=True\n");
+    fs::write(&workflow_path, workflow).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("shell=True is forbidden in the development route")
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_retired_fixed_runtime_comparison() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    fs::write(
+        &workflow_path,
+        format!("{workflow}\n  historical-compatibility:\n    runs-on: ubuntu-24.04\n"),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("retired historical Runtime comparison must not be scheduled")
+    );
+}
+
+#[test]
+fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let validation_jobs = [
+        "quality",
+        "windows-runtime-suites",
+        "macos-workspace",
+        "v1-behavioral-oracle",
+    ];
+
+    for name in validation_jobs {
+        for dependency in ["quality", "[route, quality]"] {
+            let changed = replace_job_dependency(&workflow, name, dependency);
+            fs::write(&workflow_path, changed).unwrap();
+            let output = run_policy(&root);
+            assert!(
+                !output.status.success(),
+                "{name} with needs {dependency} must be rejected"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("validation job must depend only on route"),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn workflow_static_policy_rejects_any_job_waiting_for_quality() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let changed = workflow.replacen(
+        "  dependency_audit:\n",
+        "  dependency_audit:\n    needs: quality\n",
+        1,
+    );
+    assert_ne!(changed, workflow);
+    fs::write(&workflow_path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("validation jobs must not wait for quality")
+    );
+}
+
+fn replace_in_mac_job(workflow: &str, from: &str, to: &str) -> String {
+    let start = workflow.find("  macos-workspace:\n").unwrap();
+    let end = workflow[start..]
+        .find("  v1-behavioral-oracle:\n")
+        .map(|offset| start + offset)
+        .unwrap();
+    let mut mac_job = workflow[start..end].to_string();
+    assert!(
+        mac_job.contains(from),
+        "missing Mac workflow fixture fragment: {from}"
+    );
+    mac_job = mac_job.replacen(from, to, 1);
+    format!("{}{}{}", &workflow[..start], mac_job, &workflow[end..])
+}
+
+#[test]
+fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let output = run_policy(&root);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let mutations = [
+        ("runs-on: macos-15", "runs-on: self-hosted"),
+        ("runs-on: macos-15", "runs-on: macos-14"),
+        (
+            "run: '\"$CI_MAC_REVISION_BINDER\" --mac-workspace'",
+            "run: '\"$CI_MAC_REVISION_BINDER\"'",
+        ),
+        (
+            "--bin cockpit-ci-revision-binding",
+            "--bin cockpit-gate-plan-artifact",
+        ),
+        (
+            "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
+            "PR_BASE_SHA: ${{ github.event.pull_request.head.sha }}",
+        ),
+        ("timeout-minutes: 75", "timeout-minutes: 76"),
+        ("persist-credentials: false", "persist-credentials: true"),
+        (
+            "cargo test --locked --workspace --no-run",
+            "cargo test --locked --workspace",
+        ),
+        (
+            "cargo test --locked -p cockpit-isolation --test scanner -- --test-threads=1",
+            "cargo test --locked -p cockpit-isolation --test scanner",
+        ),
+        (
+            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
+            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 46\n",
+        ),
+        (
+            "cargo test --locked --workspace\n",
+            "cargo test --locked --workspace --no-run\n",
+        ),
+        (
+            "retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner",
+            "retained_owner_cleanup_tests::missing_test",
+        ),
+        (
+            "AI_COCKPIT_TEST_CLI=\"$GITHUB_WORKSPACE/target/debug/ai-cockpit\"",
+            "AI_COCKPIT_TEST_CLI=\"target/debug/ai-cockpit\"",
+        ),
+        (
+            "name: ci-revision-binding-macos-workspace",
+            "name: ci-revision-binding-macos",
+        ),
+        ("id: mac_revision_binding", "id: mac_revision"),
+        (
+            "if: always() && steps.mac_revision_binding.outcome == 'success'",
+            "if: always() && steps.mac_revision_binding.outcome == 'failure'",
+        ),
+        ("timeout-minutes: 15", "timeout-minutes: 14"),
+    ];
+
+    for (from, to) in mutations {
+        let changed = replace_in_mac_job(&workflow, from, to);
+        fs::write(&workflow_path, changed).unwrap();
+        let output = run_policy(&root);
+        assert!(
+            !output.status.success(),
+            "workflow policy accepted mutation: {from}"
+        );
+        fs::write(&workflow_path, &workflow).unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn workflow_step_run_body(workflow: &str, name: &str) -> String {
+    let lines = workflow.lines().collect::<Vec<_>>();
+    let marker = format!("- name: {name}");
+    let start = lines
+        .iter()
+        .position(|line| line.trim() == marker)
+        .expect("workflow step");
+    let indentation = lines[start].len() - lines[start].trim_start().len();
+    let end = (start + 1..lines.len())
+        .find(|index| {
+            let line = lines[*index];
+            line.len() - line.trim_start().len() == indentation
+                && line.trim_start().starts_with("- name:")
+        })
+        .unwrap_or(lines.len());
+    let step = &lines[start..end];
+    let run_index = step
+        .iter()
+        .position(|line| line.trim() == "run: |")
+        .expect("step run block");
+    let run_indentation = step[run_index].len() - step[run_index].trim_start().len();
+    let body = step[run_index + 1..]
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                ""
+            } else {
+                line.get(run_indentation..).expect("run indentation")
+            }
+        })
+        .collect::<Vec<_>>();
+    body.join("\n")
+}
+
+#[cfg(unix)]
+#[test]
+fn hosted_bootstrap_without_trusted_configuration_rejects_before_protected_launch() {
+    let (_temporary, root) = fixture();
+    let workflow =
+        fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("CI workflow fixture");
+    let bootstrap = workflow_step_run_body(
+        &workflow,
+        "Block hosted Work Item verification pending trusted bootstrap",
+    );
+    assert_eq!(
+        bootstrap.trim(),
+        r#"exec target/release/ai-cockpit __hosted-task-authorization-bootstrap "$GITHUB_WORKSPACE" "$ROUTE_CONTRACT_PATH""#
+    );
+    let temporary = tempfile::tempdir().expect("bootstrap fixture");
+    fs::create_dir_all(temporary.path().join("target/release")).unwrap();
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_ai-cockpit"),
+        temporary.path().join("target/release/ai-cockpit"),
+    )
+    .unwrap();
+    let contract_path = temporary.path().join("contract.json");
+    let marker = temporary.path().join("protected-command-started");
+    let cases = [
+        (
+            r#"{"schemaVersion":1,"governanceProfile":{"taskAuthorization":{}}}"#,
+            "Contract does not require bounded task authorization",
+        ),
+        (
+            r#"{"schemaVersion":1}"#,
+            "Contract has no taskAuthorization policy",
+        ),
+        (
+            r#"{"schemaVersion":1,"requiredRuntimeCapabilities":["bounded-task-authorization"],"governanceProfile":{"taskAuthorization":{"allowedActions":["run_verification"]}}}"#,
+            "this source distribution has no trusted hosted caller provider",
+        ),
+    ];
+    for (contract, diagnostic) in cases {
+        fs::write(&contract_path, contract).expect("synthetic Contract");
+        let command = format!("( {bootstrap} ) || exit $?\nprintf spawned > \"$SPAWN_MARKER\"\n");
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg(command)
+            .current_dir(temporary.path())
+            .env("GITHUB_WORKSPACE", temporary.path())
+            .env("ROUTE_CONTRACT_PATH", &contract_path)
+            .env("SPAWN_MARKER", &marker)
+            .output()
+            .expect("run isolated bootstrap step");
+        assert!(!output.status.success());
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(combined.contains("task_authorization_bootstrap_blocked"));
+        assert!(combined.contains(diagnostic), "{combined}");
+        assert!(!marker.exists(), "protected command must not launch");
+    }
+}
+
+#[test]
+fn workflow_static_policy_rejects_missing_windows_clippy_component() {
+    let (_temporary, root) = fixture();
+    let workflow_path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&workflow_path).unwrap();
+    let changed = workflow.replacen(
+        "          components: clippy\n",
+        "          components: rustfmt\n",
+        1,
+    );
+    assert_ne!(changed, workflow);
+    fs::write(&workflow_path, changed).unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Windows suite must install the Clippy component"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> String {
+    let marker = format!("  {name}:\n");
+    let start = workflow.find(&marker).unwrap();
+    let body_start = start + marker.len();
+    let mut end = workflow.len();
+    let mut offset = body_start;
+    for line in workflow[body_start..].split_inclusive('\n') {
+        if line.starts_with("  ") && !line.starts_with("    ") && line.trim_end().ends_with(':') {
+            end = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    let block = &workflow[start..end];
+    assert!(block.contains(from), "missing {name} fragment: {from}");
+    let changed = block.replacen(from, to, 1);
+    format!("{}{}{}", &workflow[..start], changed, &workflow[end..])
+}
+
+#[test]
+fn workflow_static_policy_rejects_heavy_jobs_without_light_route_guard() {
+    for (name, label) in [
+        ("windows-runtime-suites", "Windows suite light-route guard"),
+        (
+            "v1-behavioral-oracle",
+            "behavioral oracle light-route guard",
+        ),
+    ] {
+        let (_temporary, root) = fixture();
+        let workflow_path = root.join(".github/workflows/ci.yml");
+        let workflow = fs::read_to_string(&workflow_path).unwrap();
+        let changed = replace_job_fragment(
+            &workflow,
+            name,
+            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'",
+            "if: needs.route.result == 'success'",
+        );
+        fs::write(&workflow_path, changed).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success(), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(label),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn hosted_ordinary_workflow_keeps_retired_modes_unavailable_and_quality_steps_unique() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let orchestrator =
+        std::fs::read_to_string(root.join("crates/cockpit-cli/src/hosted_runtime_orchestrator.rs"))
+            .unwrap();
+    assert!(orchestrator.contains("__hosted-runtime-verification"));
+    assert!(
+        !root
+            .join("tests/ci/run_hosted_runtime_verification.sh")
+            .exists()
+    );
+
+    let workflow = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+    let jobs = workflow.split_once("\njobs:\n").unwrap().1;
+    let job = |name: &str| {
+        let marker = format!("  {name}:");
+        let mut lines = jobs.lines().skip_while(move |line| *line != marker);
+        lines.next().unwrap_or_else(|| panic!("missing job {name}"));
+        lines
+            .take_while(|line| !line.starts_with("  ") || line.starts_with("   "))
+            .collect::<Vec<_>>()
+    };
+    assert!(!jobs.lines().any(|line| line == "  native-source:"));
+    for retired in [
+        "AI_COCKPIT_NATIVE_SOURCE_ENABLED",
+        "--native-source",
+        "--bind-native-source",
+        "native_evidence_upload",
+        "native_portable_path",
+        "native_record_hex",
+    ] {
+        assert!(!workflow.contains(retired), "{retired}");
+    }
+    let quality = job("quality");
+    let header = quality
+        .iter()
+        .copied()
+        .take_while(|line| *line != "    steps:")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        header
+            .iter()
+            .filter_map(|line| line.strip_prefix("    needs: "))
+            .collect::<Vec<_>>(),
+        ["route"]
+    );
+    assert!(
+        header.contains(&"    if: always() && !cancelled() && needs.route.result == 'success'")
+    );
+    for step in [
+        "Run admitted hosted Work Item verification with the candidate Runtime",
+        "run repository gates exactly once",
+        "verify workspace package coverage receipt",
+    ] {
+        assert_eq!(
+            quality
+                .iter()
+                .filter(|line| line.strip_prefix("      - name: ") == Some(step))
+                .count(),
+            1,
+            "{step}"
+        );
+    }
+    assert!(job("windows-runtime-suites").contains(&"    runs-on: windows-2025"));
+    assert!(workflow.contains("target/release/ai-cockpit __hosted-runtime-verification"));
+}
+
+#[test]
+fn release_matrix_checks_the_existing_supported_targets() {
+    let directory = tempfile::tempdir().unwrap();
+    let workflow = directory.path().join(".github/workflows/release.yml");
+    fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    let original =
+        fs::read_to_string(project_root().join(".github/workflows/release.yml")).unwrap();
+    let (before_smoke, smoke) = original.split_once("\n  smoke_homebrew:\n").unwrap();
+    let missing_smoke_target = format!(
+        "{before_smoke}\n  smoke_homebrew:\n{}",
+        smoke.replacen(
+            "target: aarch64-apple-darwin",
+            "target: test-placeholder",
+            1
+        )
+    );
+    assert_ne!(missing_smoke_target, original);
+    let wrong_default = original.replacen("default: x86_64-unknown-linux-gnu", "default: all", 1);
+    let wrong_binding = original.replacen(
+        "TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}",
+        "TARGET: ${{ github.event.inputs.target || 'aarch64-unknown-linux-gnu' }}",
+        1,
+    );
+    assert_ne!(wrong_default, original);
+    assert_ne!(wrong_binding, original);
+    let duplicate_binding = original.replacen(
+        "          TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}",
+        "          TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}\n          TARGET: aarch64-unknown-linux-gnu",
+        1,
+    );
+    assert_ne!(duplicate_binding, original);
+    for (text, status, diagnostic) in [
+        (
+            wrong_default,
+            1,
+            "release gate policy failure: manual upgrade target must default to x86_64-unknown-linux-gnu",
+        ),
+        (
+            wrong_binding,
+            1,
+            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+        ),
+        (
+            duplicate_binding,
+            1,
+            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+        ),
+        (
+            missing_smoke_target,
+            1,
+            "release gate policy failure: smoke_homebrew must bind one aarch64-apple-darwin lane to macos-15 and macos-arm64",
+        ),
+        (original.clone(), 0, ""),
+        (
+            original.replace("target: aarch64-apple-darwin", "target: test-placeholder"),
+            1,
+            "release gate policy failure: official release matrix must include exactly one target: aarch64-apple-darwin",
+        ),
+        (
+            original.replace(
+                "os: ubuntu-24.04-arm\n            target: aarch64-unknown-linux-gnu",
+                "os: ubuntu-24.04\n            target: aarch64-unknown-linux-gnu",
+            ),
+            1,
+            "release gate policy failure: official release matrix must bind aarch64-unknown-linux-gnu to ubuntu-24.04-arm and tar.gz",
+        ),
+        (
+            original.replace(
+                "target: x86_64-pc-windows-msvc\n            archive: zip",
+                "target: x86_64-pc-windows-msvc\n            archive: tar.gz",
+            ),
+            1,
+            "release gate policy failure: official release matrix must bind x86_64-pc-windows-msvc to windows-2025 and zip",
+        ),
+        (
+            original.replace(
+                "helper_artifact: macos-x86_64",
+                "helper_artifact: macos-arm64",
+            ),
+            1,
+            "release gate policy failure: build must bind one aarch64-apple-darwin lane to macos-15 and macos-arm64",
+        ),
+    ] {
+        fs::write(&workflow, text).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args(["__workflow-source-facts", "--repo"])
+            .arg(directory.path())
+            .arg("release-matrix")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim_end(),
+            diagnostic
+        );
+    }
+}
+
+#[test]
+fn current_gate_precheck_accepts_source_without_a_legacy_runner_file() {
+    let (_temporary, root) = fixture();
+    assert!(!root.join("tests/ci/run_repository_gates.py").exists());
+    let output = run_policy(&root);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn rust_route_diagnostics_are_required_before_source_policy() {
+    let (_temporary, root) = fixture();
+    let output = run_policy(&root);
+    assert!(output.status.success(), "{output:?}");
+    let path = root.join("crates/cockpit-cli/src/local_repository_gates/hosted.rs");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replacen("match prepare(", "match prepare_other(", 1);
+    assert_ne!(original, changed);
+    fs::write(path, changed).unwrap();
+    let output = run_policy(&root);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("validate the route before source policy")
+    );
+}
+
+#[test]
+fn hosted_runner_declaration_belongs_to_the_protected_step() {
+    let (_temporary, root) = fixture();
+    let path = root.join(".github/workflows/ci.yml");
+    let original = fs::read_to_string(&path).unwrap();
+    let (start, end) = workflow_step_bounds(
+        &original,
+        "Run admitted hosted Work Item verification with the candidate Runtime",
+    );
+    let protected = &original[start..end];
+    let declaration = "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:";
+    assert!(protected.contains(declaration));
+    assert!(original[end..].contains(declaration));
+    let changed = protected.replace(declaration, "UNUSED_CARGO_RUNNER:");
+    fs::write(
+        path,
+        format!("{}{}{}", &original[..start], changed, &original[end..]),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("hosted verifier Cargo runner declaration changed")
+    );
+}
