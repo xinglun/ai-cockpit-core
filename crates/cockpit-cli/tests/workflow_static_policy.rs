@@ -590,7 +590,7 @@ fn workflow_static_policy_rejects_retired_fixed_runtime_comparison() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     fs::write(
         &workflow_path,
-        format!("{workflow}\n  historical-compatibility:\n    runs-on: ubuntu-24.04\n"),
+        format!("{workflow}\n  historical-compatibility:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 20\n"),
     )
     .unwrap();
     let output = run_policy(&root);
