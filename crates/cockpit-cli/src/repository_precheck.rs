@@ -1,6 +1,6 @@
 use crate::local_process_diagnostics::{PerformanceOperation, ProcessBudget};
 use crate::no_warnings::child_exit_code;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use cockpit_verification::{
     action_runtime_policy, documentation_budget::BudgetMode,
@@ -18,7 +18,7 @@ const CORPUS_PATH: &str =
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
 #[path = "windows_workflow_commands.rs"]
 mod windows_workflow_commands;
-use windows_workflow_commands::WINDOWS_WORKFLOW_COMMANDS;
+use windows_workflow_commands::{WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command};
 
 const SOURCE_WORKFLOW_INPUT: &str = ".github/workflows/ci.yml";
 
@@ -2278,7 +2278,7 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
     )?;
     require_contains(
         ci,
-        r"run: .\target\release\ai-cockpit.exe __no-warnings -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
+        r#"run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'"#,
         "Windows native Clippy command",
     )?;
     if ci.contains("tests/ci/run_no_warnings.py") {
@@ -2292,18 +2292,43 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
     if package_runner.contains("from run_no_warnings import warning_diagnostics") {
         bail!("workspace package runner must not duplicate warning diagnostics");
     }
-    for job in ["route", "macos-workspace", "v1-behavioral-oracle"] {
+    for job in ["route", "v1-behavioral-oracle"] {
         require_contains(
             job_block(ci, job)?,
             r#""$tool_root/build/debug/cockpit-ci-build-warning-runner""#,
             "native Unix warning-log build and check",
         )?;
     }
+    let mac = job_block(ci, "macos-workspace")?;
+    let mac_runner = r#""$CI_MAC_WARNING_RUNNER" check-command -- cargo "#;
     require_contains(
-        job_block(ci, "windows-runtime-suites")?,
-        "windows-ci-build/debug/cockpit-ci-build-warning-runner.exe",
-        "native Windows warning-log build and check",
+        mac,
+        r#"printf 'CI_MAC_WARNING_RUNNER=%s\n' "$tool_root/build/debug/cockpit-ci-build-warning-runner" >> "$GITHUB_ENV""#,
+        "macOS warning scanner must come from immutable workflow tools",
     )?;
+    let windows = job_block(ci, "windows-runtime-suites")?;
+    let windows_runner = r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo "#;
+    require_contains(
+        windows,
+        r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success"#,
+        "Windows suite records must use the standalone receipt writer",
+    )?;
+    for (job, runner) in [(mac, mac_runner), (windows, windows_runner)] {
+        for line in job
+            .lines()
+            .filter(|line| line.contains("cargo test ") || line.contains("cargo clippy "))
+        {
+            ensure!(
+                line.contains(runner) || line.contains("--test revision_binding"),
+                "native test commands must use the standalone warning scanner"
+            );
+        }
+        ensure!(
+            !job.contains("target/release/ai-cockpit")
+                && !job.contains(r"target\release\ai-cockpit"),
+            "native test jobs must not build a separate release Runtime for warning scans"
+        );
+    }
     let source_quality = workflow_step(
         job_block(release, "source_quality")?,
         "Run source quality gates",
@@ -2792,7 +2817,7 @@ const WINDOWS_REPOSITORY_LIBRARY_GIT_ISOLATION: &str = concat!(
     "        env:\n",
     "          GIT_CONFIG_NOSYSTEM: \"1\"\n",
     "          GIT_CONFIG_GLOBAL: NUL\n",
-    r"        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-repository --lib",
+    r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'"#,
     "\n",
 );
 
@@ -2997,7 +3022,7 @@ fn check_mac_suite_configuration(ci: &str) -> Result<()> {
             "Mac workspace test Git configuration isolation",
         ),
         (
-            "cargo test --locked --workspace\n",
+            "cargo test --locked --workspace'\n",
             "Mac exact workspace suite command",
         ),
         (MAC_CLEANUP_TEST, "Mac independent owner cleanup test"),
@@ -3054,13 +3079,13 @@ fn check_macos_workspace_policy(ci: &str) -> Result<()> {
         (MAC_JOB_TIMEOUT, "Mac job timeout"),
         (MAC_PRECOMPILE_TIMEOUT, "Mac workspace precompile timeout"),
         (
-            "run: target/release/ai-cockpit __no-warnings -- cargo test --locked --workspace --no-run",
+            r#"run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace --no-run'"#,
             "Mac workspace precompile command",
         ),
         (MAC_TEMP_CANONICALIZE, "Mac canonical temporary directory"),
         (MAC_TEMP_EXPORT, "Mac canonical temporary directory export"),
         (
-            "run: target/release/ai-cockpit __no-warnings -- cargo test --locked -p cockpit-isolation --test scanner -- --test-threads=1",
+            r#"run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked -p cockpit-isolation --test scanner -- --test-threads=1'"#,
             "Mac Unix socket scanner test",
         ),
         (MAC_SUITE_TIMEOUT, "Mac workspace suite timeout"),
@@ -3069,7 +3094,7 @@ fn check_macos_workspace_policy(ci: &str) -> Result<()> {
             "Mac workspace test Git configuration isolation",
         ),
         (
-            "run: target/release/ai-cockpit __no-warnings -- cargo test --locked --workspace\n",
+            r#"run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'"#,
             "Mac exact workspace suite command",
         ),
         (MAC_CLEANUP_TEST, "Mac independent owner cleanup test"),
@@ -3115,10 +3140,13 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
     else {
         return Ok(());
     };
-    if !command.contains(" __no-warnings -- cargo ") {
+    if !command.contains(" check-command -- cargo ") {
         return Ok(());
     }
-    let suite = if command.ends_with("cockpit-repository --lib") {
+    let normalized = windows_workflow_cargo_command(command).ok_or_else(|| {
+        anyhow::anyhow!("Windows gate command must use the native warning runner")
+    })?;
+    let suite = if normalized.ends_with("cockpit-repository --lib") {
         "repository-library"
     } else {
         "boundaries"
@@ -3128,10 +3156,6 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
         &format!("if: matrix.suite == '{suite}'"),
         "Windows command suite assignment",
     )?;
-    let prefix = r".\target\release\ai-cockpit.exe __no-warnings -- ";
-    let normalized = command.strip_prefix(prefix).ok_or_else(|| {
-        anyhow::anyhow!("Windows gate command must use the native warning runner")
-    })?;
     actual.push(normalized.to_owned());
     Ok(())
 }

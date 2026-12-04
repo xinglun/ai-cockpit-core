@@ -90,7 +90,7 @@ pub(super) fn check(repo: &Path) -> Result<()> {
         &[concat!(
             "- name: verify Windows process and composition lifecycle boundaries\n",
             "        if: matrix.suite == 'boundaries'\n",
-            r"        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-verification --lib --test execution --test composition"
+            r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-verification --lib --test execution --test composition"#
         )],
     )?;
     let dispatcher = fs::read_to_string(repo.join("tests/ci/development-check/src/main.rs"))

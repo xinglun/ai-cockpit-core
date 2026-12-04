@@ -24,6 +24,11 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+[profile.release-helper]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 [workspace.package]
 version = "2.0.0"
 edition = "2024"
