@@ -1,0 +1,59 @@
+{
+  "adapter": {
+    "required": false
+  },
+  "adapterState": "unconfigured",
+  "capabilities": [
+    "attach",
+    "inspect",
+    "observe",
+    "status",
+    "compatibility",
+    "migrate-plan",
+    "migrate-apply",
+    "profile-confirm",
+    "profile-propose",
+    "preflight",
+    "gate",
+    "verify",
+    "work-item-scaffold",
+    "work-item-lifecycle",
+    "work-item-outcome",
+    "work-item-recovery",
+    "work-item-retirement",
+    "work-item-finalization",
+    "work-item-coordination",
+    "work-item-parallel",
+    "work-item-contract-amendment",
+    "work-item-environment-drift",
+    "material-inspection-review",
+    "delegated-development-review",
+    "bounded-task-authorization",
+    "evidence-class-stages",
+    "evidence",
+    "audit",
+    "capability-show",
+    "knowledge",
+    "agent-adapter",
+    "mcp",
+    "doctor"
+  ],
+  "interfaceVersion": 1,
+  "interfaces": {
+    "cli": {
+      "available": true,
+      "transport": null
+    },
+    "mcp": {
+      "available": true,
+      "transport": "stdio"
+    }
+  },
+  "protocolVersion": 1,
+  "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+  "repositorySchemaVersion": 2,
+  "rootBinding": {
+    "type": "manifest-parent"
+  },
+  "schemaVersion": 1
+}
