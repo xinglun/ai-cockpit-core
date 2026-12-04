@@ -548,12 +548,12 @@ jobs:
         if: matrix.suite == 'boundaries'
         run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-mcp --test rpc mcp_staged_start_preserves_the_complete_plan_without_checkpointing -- --exact --test-threads=1
       - name: verify Windows directory-handle containment regressions
-        timeout-minutes: 35
         if: matrix.suite == 'repository-library'
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: NUL
         run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-repository --lib
+        timeout-minutes: 35
       - name: verify Windows preflight lifecycle-lock admission
         if: matrix.suite == 'boundaries'
         run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-mcp --test rpc runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission -- --exact
