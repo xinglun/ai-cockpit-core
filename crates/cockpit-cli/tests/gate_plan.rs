@@ -1324,6 +1324,17 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
 }
 
 #[test]
+fn ci_route_verifies_work_item_counterparts_in_the_source_checkout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(["__ci-quality-route", "verify-work-item-counterparts"])
+        .env("GITHUB_WORKSPACE", &root)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
     let fixture = candidate_format_fixture("pub fn healthy() {}\n", false);
     let checkout = fixture.path().join("checkout");
@@ -1378,8 +1389,6 @@ fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("quality profile changed"));
 
     let docs = checkout.join("docs/work-items");
-    fs::create_dir_all(&docs).unwrap();
-    fs::write(docs.join("WI-CI-example.md"), "fixture").unwrap();
     let verify_counterparts = || {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
             .args(["__ci-quality-route", "verify-work-item-counterparts"])
@@ -1387,6 +1396,11 @@ fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
             .output()
             .unwrap()
     };
+    let result = verify_counterparts();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("docs/work-items"));
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("WI-CI-example.md"), "fixture").unwrap();
     let result = verify_counterparts();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("WI-CI-example.zh-CN.md"));

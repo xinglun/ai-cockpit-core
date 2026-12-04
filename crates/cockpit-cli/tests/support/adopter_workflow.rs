@@ -87,10 +87,10 @@ pub fn assert_release_source_routes(workflow: &str) {
 
     let dispatch = PUBLIC_DRIVER
         .split_once("fn dispatch_public(")
-        .unwrap()
+        .expect("missing public acceptance dispatch")
         .1
-        .split_once("fn verify(")
-        .unwrap()
+        .split_once("\n}\n")
+        .expect("missing end of public acceptance dispatch")
         .0;
     ordered(
         dispatch,

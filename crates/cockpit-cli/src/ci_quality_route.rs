@@ -152,7 +152,9 @@ fn verify_shared_profile(repo: &Path) -> Result<()> {
 fn verify_work_item_counterparts(repo: &Path) -> Result<()> {
     let directory = repo.join("docs/work-items");
     let mut english = Vec::new();
-    for entry in fs::read_dir(&directory)? {
+    let entries = fs::read_dir(&directory)
+        .context("read Work Item documentation directory docs/work-items")?;
+    for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
         let path = Path::new(&name);
