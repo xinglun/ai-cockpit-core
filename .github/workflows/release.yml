@@ -331,20 +331,20 @@ jobs:
           toolchain: 1.100.1
       - name: Build the platform release helper once
         timeout-minutes: 45
-        run: cargo build --locked --release --package cockpit-cli --bin cockpit-release
+        run: cargo build --locked --profile release-helper --package cockpit-cli --bin cockpit-release
       - name: Seal the exact platform release helper with Rust
         shell: bash
         env:
           HELPER_BINARY: ${{ matrix.binary }}
           HELPER_ARTIFACT: ${{ matrix.artifact }}
-        run: '"target/release/$HELPER_BINARY" seal-platform-helper --lane "$HELPER_ARTIFACT"'
+        run: '"target/release-helper/$HELPER_BINARY" seal-platform-helper --lane "$HELPER_ARTIFACT"'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         continue-on-error: ${{ github.run_attempt > 1 }}
         with:
           name: cockpit-release-tool-${{ matrix.artifact }}
           path: |
-            target/release/${{ matrix.binary }}
-            target/release/cockpit-release.sha256
+            target/release-helper/${{ matrix.binary }}
+            target/release-helper/cockpit-release.sha256
           if-no-files-found: error
           retention-days: 7
 

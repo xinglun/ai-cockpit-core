@@ -529,8 +529,8 @@ fn workflow_static_policy_rejects_windows_command_coverage_changes() {
     fs::write(
         &workflow_path,
         workflow.replace(
-            r".\target\release\ai-cockpit.exe __no-warnings -- cargo test -p cockpit-agent --all-targets",
-            "echo omitted Windows command",
+            "cargo test -p cockpit-agent --all-targets",
+            "cargo test -p cockpit-agent --lib",
         ),
     )
     .unwrap();
@@ -710,8 +710,8 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "      - name: Run exact Mac workspace suite\n        timeout-minutes: 46\n",
         ),
         (
-            "cargo test --locked --workspace\n",
-            "cargo test --locked --workspace --no-run\n",
+            "cargo test --locked --workspace'\n",
+            "cargo test --locked --workspace --no-run'\n",
         ),
         (
             "retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner",
@@ -1032,6 +1032,14 @@ fn release_matrix_checks_the_existing_supported_targets() {
             "release gate policy failure: smoke_homebrew must bind one aarch64-apple-darwin lane to macos-15 and macos-arm64",
         ),
         (original.clone(), 0, ""),
+        (
+            original.replace(
+                "target/release-helper/cockpit-release.sha256",
+                "target/release/cockpit-release.sha256",
+            ),
+            1,
+            "release gate policy failure: release_tools must upload the fast-profile helper and its own checksum",
+        ),
         (
             original.replace("target: aarch64-apple-darwin", "target: test-placeholder"),
             1,

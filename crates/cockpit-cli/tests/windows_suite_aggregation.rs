@@ -15,7 +15,7 @@ const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 #[path = "../src/windows_workflow_commands.rs"]
 mod windows_workflow_commands;
-use windows_workflow_commands::WINDOWS_WORKFLOW_COMMANDS;
+use windows_workflow_commands::{WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command};
 
 fn check_windows_workflow(workflow: &str) -> Result<(), String> {
     let workflow = workflow.replace("\r\n", "\n").replace('\r', "\n");
@@ -52,11 +52,11 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
     for step in suites.split("\n      - ") {
         let mut matches = step.lines().filter_map(|line| {
             let command = line.strip_prefix("        run: ")?;
-            let (runner, args) = command.split_once(" __no-warnings -- cargo ")?;
+            let (runner, args) = command.split_once(" check-command -- cargo ")?;
             (!runner.is_empty() && !args.is_empty()).then_some(command)
         });
         if let Some(command) = matches.next() {
-            let suite = if command.ends_with("cockpit-repository --lib") {
+            let suite = if command.ends_with("cockpit-repository --lib'") {
                 "repository-library"
             } else {
                 "boundaries"
@@ -66,10 +66,8 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
                     "Windows command is outside suite {suite}: {command}"
                 ));
             }
-            let prefix = r".\target\release\ai-cockpit.exe __no-warnings -- ";
             for command in std::iter::once(command).chain(matches) {
-                let cargo = command
-                    .strip_prefix(prefix)
+                let cargo = windows_workflow_cargo_command(command)
                     .ok_or("expected native warning runner")?;
                 commands.push(cargo);
             }
@@ -126,9 +124,7 @@ fn windows_workflow_keeps_the_bounded_sibling_matrix() {
 fn windows_workflow_rejects_command_and_result_contract_drift() {
     let line = CI_WORKFLOW
         .split_inclusive('\n')
-        .find(|line| {
-            line.contains(".exe __no-warnings -- cargo test -p cockpit-agent --all-targets")
-        })
+        .find(|line| line.contains("check-command -- cargo test -p cockpit-agent --all-targets"))
         .expect("Windows agent command");
     let cases = [
         (

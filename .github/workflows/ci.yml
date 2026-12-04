@@ -518,64 +518,65 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-revision-binding.exe"'
       - name: Build Rust warning runner
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe"'
+        working-directory: ${{ runner.temp }}
+        run: cargo build --locked --manifest-path "$env:GITHUB_WORKSPACE/target/windows-ci-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --bin cockpit-ci-build-warning-runner --bin cockpit-windows-suite-aggregate
       - name: verify Windows zero-warning workspace Clippy
         timeout-minutes: 35
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'
       - name: verify Windows agent adapter boundaries
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test -p cockpit-agent --all-targets
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test -p cockpit-agent --all-targets'
       - name: verify Windows process and composition lifecycle boundaries
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1'
       - name: verify Windows process cleanup cold read after direct child reap
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test verify wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item -- --exact --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test verify wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item -- --exact --test-threads=1'
       - name: verify Windows process cleanup keeps unowned child unknown
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test usage process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged -- --exact --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test usage process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged -- --exact --test-threads=1'
       - name: verify Windows repository boundaries
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test -p cockpit-repository --test receipt_store --test verification_context --test verification_service
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test -p cockpit-repository --test receipt_store --test verification_context --test verification_service'
       - name: verify Windows bounded task authorization
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
       - name: verify Windows task caller CLI and MCP parity
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test contract_amendment_processes explicit_task_caller_and_resumption_assessment_match_cli_and_mcp -- --exact --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes explicit_task_caller_and_resumption_assessment_match_cli_and_mcp -- --exact --test-threads=1'
       - name: verify Windows complete staged MCP start
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-mcp --test rpc mcp_staged_start_preserves_the_complete_plan_without_checkpointing -- --exact --test-threads=1
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc mcp_staged_start_preserves_the_complete_plan_without_checkpointing -- --exact --test-threads=1'
       - name: verify Windows directory-handle containment regressions
         if: matrix.suite == 'repository-library'
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: NUL
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-repository --lib
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'
         timeout-minutes: 35
       - name: verify Windows preflight lifecycle-lock admission
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-mcp --test rpc runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission -- --exact
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission -- --exact'
       - name: verify Windows governance-controls lifecycle-lock admission
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-mcp --test rpc runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write -- --exact
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write -- --exact'
       - name: verify Windows explicit cognitive evaluator binary failure modes
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test cognitive_benefit explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes -- --exact
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes -- --exact'
       - name: verify Windows cognitive evaluator native report generation
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test cognitive_benefit evaluation_writes_generic_report_paths_and_configured_selectors -- --exact
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit evaluation_writes_generic_report_paths_and_configured_selectors -- --exact'
       - name: verify Windows cognitive evaluator read-only evidence
         if: matrix.suite == 'boundaries'
-        run: .\target\release\ai-cockpit.exe __no-warnings -- cargo test --locked -p cockpit-cli --test cognitive_benefit check_mode_preserves_existing_evidence_for_synthetic_archive_selectors -- --exact
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit check_mode_preserves_existing_evidence_for_synthetic_archive_selectors -- --exact'
       - name: Record successful Windows suite
         env:
           SUITE: ${{ matrix.suite }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: .\target\release\ai-cockpit.exe __windows-suite-aggregate --record-success
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success'
       - name: upload Windows revision binding
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -662,7 +663,7 @@ jobs:
           tool_root="$(mktemp -d "$RUNNER_TEMP/ci-warning-build.XXXXXXXX")"
           git -C "$GITHUB_WORKSPACE" archive "$GITHUB_WORKFLOW_SHA" tests/ci/gate-plan-artifact crates/cockpit-cli/src/zip_directory.rs crates/cockpit-cli/src/windows_suite_aggregation.rs crates/cockpit-cli/src/no_warnings.rs | tar -x -C "$tool_root"
           cargo build --quiet --locked --manifest-path "$tool_root/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-build-warning-runner --bin cockpit-ci-revision-binding --target-dir "$tool_root/build"
-          "$tool_root/build/debug/cockpit-ci-build-warning-runner"
+          printf 'CI_MAC_WARNING_RUNNER=%s\n' "$tool_root/build/debug/cockpit-ci-build-warning-runner" >> "$GITHUB_ENV"
           printf 'CI_MAC_REVISION_BINDER=%s\n' "$tool_root/build/debug/cockpit-ci-revision-binding" >> "$GITHUB_ENV"
       - name: Bind Mac source and tested revisions
         id: mac_revision_binding
@@ -674,7 +675,7 @@ jobs:
         run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
       - name: Precompile Mac workspace tests
         timeout-minutes: 15
-        run: target/release/ai-cockpit __no-warnings -- cargo test --locked --workspace --no-run
+        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace --no-run'
       - name: Use canonical Mac test temp
         shell: bash
         run: |
@@ -684,21 +685,21 @@ jobs:
           printf 'TMPDIR=%s/\n' "$resolved_temp" >> "$GITHUB_ENV"
       - name: Verify Mac Unix socket scanner fixture
         timeout-minutes: 5
-        run: target/release/ai-cockpit __no-warnings -- cargo test --locked -p cockpit-isolation --test scanner -- --test-threads=1
+        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked -p cockpit-isolation --test scanner -- --test-threads=1'
       - name: Run exact Mac workspace suite
         timeout-minutes: 45
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
-        run: target/release/ai-cockpit __no-warnings -- cargo test --locked --workspace
+        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
       - name: Verify independent Mac CLI cleanup through a live owner
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
-          target/release/ai-cockpit __no-warnings -- cargo build --locked -p cockpit-cli --bin ai-cockpit
+          "$CI_MAC_WARNING_RUNNER" check-command -- cargo build --locked -p cockpit-cli --bin ai-cockpit
           AI_COCKPIT_TEST_CLI="$GITHUB_WORKSPACE/target/debug/ai-cockpit" \
-            target/release/ai-cockpit __no-warnings -- cargo test --locked -p cockpit-verification --lib retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner -- --ignored --exact --test-threads=1
+            "$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked -p cockpit-verification --lib retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner -- --ignored --exact --test-threads=1
       - name: Upload Mac revision binding
         if: always() && steps.mac_revision_binding.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

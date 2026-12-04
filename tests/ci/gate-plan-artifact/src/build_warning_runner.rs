@@ -13,6 +13,14 @@ use std::{
 };
 
 fn main() {
+    let mut args = env::args_os().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|argument| argument == "check-command")
+    {
+        args.next();
+        std::process::exit(no_warnings::run(args));
+    }
     match run() {
         Ok(code) => std::process::exit(code),
         Err(error) => {

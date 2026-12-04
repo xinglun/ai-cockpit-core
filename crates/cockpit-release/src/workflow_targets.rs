@@ -191,9 +191,9 @@ fn check_macos(workflow: &str, job: &str) -> Result<(), String> {
     if job == "release_tools" {
         let build = body.iter().position(|line| {
             line.trim()
-                == "run: cargo build --locked --release --package cockpit-cli --bin cockpit-release"
+                == "run: cargo build --locked --profile release-helper --package cockpit-cli --bin cockpit-release"
         });
-        let seal = body.iter().position(|line| line.trim() == r#"run: '"target/release/$HELPER_BINARY" seal-platform-helper --lane "$HELPER_ARTIFACT"'"#);
+        let seal = body.iter().position(|line| line.trim() == r#"run: '"target/release-helper/$HELPER_BINARY" seal-platform-helper --lane "$HELPER_ARTIFACT"'"#);
         let upload = body
             .iter()
             .position(|line| line.trim() == "name: cockpit-release-tool-${{ matrix.artifact }}");
@@ -201,6 +201,20 @@ fn check_macos(workflow: &str, job: &str) -> Result<(), String> {
         {
             return Err(
                 "release_tools must seal the native platform helper before upload".to_owned(),
+            );
+        }
+        if ![
+            "target/release-helper/${{ matrix.binary }}",
+            "target/release-helper/cockpit-release.sha256",
+        ]
+        .iter()
+        .all(|expected| {
+            body[upload.expect("validated helper upload")..]
+                .iter()
+                .any(|line| line.trim() == *expected)
+        }) {
+            return Err(
+                "release_tools must upload the fast-profile helper and its own checksum".into(),
             );
         }
         return Ok(());
@@ -222,7 +236,8 @@ pub fn check_homebrew_smoke(workflow: &str) -> Result<(), String> {
 }
 
 pub fn check_official_targets(workflow: &str) -> Result<(), String> {
-    let build = rows(&job_body(workflow, "build"), "build")?;
+    let build_job = job_body(workflow, "build");
+    let build = rows(&build_job, "build")?;
     for platform in &RELEASE_PLATFORMS {
         let target = platform.target;
         let mut matching = build
@@ -244,6 +259,11 @@ pub fn check_official_targets(workflow: &str) -> Result<(), String> {
     }
     if build.len() != official_release_targets().count() {
         return Err("official release matrix contains an unexpected build lane".to_owned());
+    }
+    if !build_job.iter().any(|line| {
+        line.trim() == "run: cargo build --locked --release --package cockpit-cli --bin ai-cockpit --target ${{ matrix.target }}"
+    }) {
+        return Err("shipping binaries must keep the release profile for every target".into());
     }
     check_macos(workflow, "release_tools")?;
     check_macos(workflow, "build")?;
