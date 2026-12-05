@@ -371,6 +371,7 @@ fn run_development(
 enum DevelopmentMode {
     Default,
     Hosted,
+    HostedDraft,
 }
 
 fn run_development_with_path(
@@ -414,6 +415,11 @@ fn run_development_with_path(
         DevelopmentMode::Default => {}
         DevelopmentMode::Hosted => {
             command.env("GITHUB_ACTIONS", "true");
+        }
+        DevelopmentMode::HostedDraft => {
+            command
+                .env("GITHUB_ACTIONS", "true")
+                .env("GITHUB_EVENT_NAME", "pull_request");
         }
     }
     let fixture_tools = root.path().join("target/local-tools");
@@ -5910,6 +5916,92 @@ fn missing_impact_reports_the_validated_local_route_without_launching() {
 
 #[path = "common/coverage/two_packages.rs"]
 mod development_packages;
+
+#[test]
+fn hosted_draft_full_workspace_covers_all_shards_and_rejects_failed_shard() {
+    let root = workspace_package_fixture("assert_eq!(2 + 2, 4);");
+    let repository = root.path();
+    development_packages::create(repository);
+    git(repository, &["add", "."]);
+    git(
+        repository,
+        &["commit", "-qm", "bind the complete workspace fixture"],
+    );
+    let read = |relative: &str| -> Value {
+        serde_json::from_slice(&fs::read(repository.join(relative)).unwrap()).unwrap()
+    };
+    let (output, result, _) = run_development_with_path(
+        &root,
+        "draft-shards",
+        DevelopmentMode::HostedDraft,
+        Some(120),
+        None,
+    );
+    assert!(output.status.success(), "{output:?}: {result}");
+    assert_eq!(result["impactMode"], "full");
+    assert_eq!(result["complete"], false);
+    let combined = read("target/draft-shards/workspace-shards.json");
+    assert_eq!(combined["state"], "passed");
+    assert_eq!(combined["complete"], false);
+    assert_eq!(combined["headRevision"], result["headRevision"]);
+    assert_eq!(
+        combined["impactReceiptDigest"],
+        result["impactReceiptDigest"]
+    );
+    let shards = combined["shards"].as_array().unwrap();
+    assert_eq!(shards.len(), 2);
+    assert_eq!(shards[0]["packages"], json!(["alpha"]));
+    assert_eq!(shards[1]["packages"], json!(["beta"]));
+    for (index, package) in ["alpha", "beta"].into_iter().enumerate() {
+        let report = read(&format!("target/draft-shards/workspace-shard-{index}.json"));
+        let groups = report["groups"].as_array().unwrap();
+        assert!(!groups.is_empty());
+        assert!(
+            groups
+                .iter()
+                .all(|group| group["package"] == package && group["state"] == "passed")
+        );
+        assert_eq!(report["groupTimeoutSeconds"], 900);
+        assert_eq!(report["timing"]["schedule"], "independent");
+    }
+
+    fs::write(
+        repository.join("beta/src/lib.rs"),
+        "#[test] fn failure() { panic!(\"fixture fails\"); }",
+    )
+    .unwrap();
+    git(repository, &["add", "beta/src/lib.rs"]);
+    git(
+        repository,
+        &[
+            "commit",
+            "-qm",
+            "introduce a fixture failure in the second shard",
+        ],
+    );
+    let (output, result, _) = run_development_with_path(
+        &root,
+        "draft-shard-failure",
+        DevelopmentMode::HostedDraft,
+        Some(120),
+        None,
+    );
+    assert!(!output.status.success(), "{output:?}: {result}");
+    assert_eq!(result["passed"], false);
+    assert!(
+        !repository
+            .join("target/draft-shard-failure/workspace-shards.json")
+            .exists()
+    );
+    assert_eq!(
+        read("target/draft-shard-failure/workspace-shard-0.json")["state"],
+        "passed"
+    );
+    assert_eq!(
+        read("target/draft-shard-failure/workspace-shard-1.json")["state"],
+        "failed"
+    );
+}
 
 #[test]
 fn development_package_route_uses_rust_for_subset_and_unmapped_full_inventory() {

@@ -319,17 +319,10 @@ impl Route {
         let command = if subset.is_some() {
             development_subset_command(&binary.to_string_lossy(), &repository, &outputs)
         } else {
-            vec![
-                binary.display().to_string(),
-                "__workspace-package-tests".into(),
-                "--repo".into(),
-                repository.display().to_string(),
-                "--report".into(),
-                repository
-                    .join("target/workspace-package-coverage.json")
-                    .display()
-                    .to_string(),
-            ]
+            crate::workspace_package_runner::full_development_package_command(
+                &binary.to_string_lossy(),
+                &repository,
+            )
         };
         let gates = source
             .get_mut("gates")

@@ -31,6 +31,7 @@ struct Request {
     gate_id: String,
     timeout: Duration,
     final_candidate: bool,
+    workspace_shard: Option<usize>,
     expected_command: Vec<String>,
 }
 
@@ -156,6 +157,9 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     }
     if declared != request.expected_command {
         bail!("native gate command does not match the current manifest")
+    }
+    if request.workspace_shard.is_some() && request.gate_id != "workspace_package_tests" {
+        bail!("bounded package shard requires the workspace package gate");
     }
     let capture_directory = validate_capture_directory(&repository, &request.capture_directory)?;
     if fs::read_dir(&capture_directory)
@@ -446,6 +450,10 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             .into_string()
             .map_err(|_| anyhow::anyhow!("workspace package runner path must be valid UTF-8"))?;
         if registered_package_gate {
+            ensure!(
+                request.workspace_shard.is_none(),
+                "bounded package shard requires the canonical draft command"
+            );
             vec![
                 executable,
                 "__workspace-package-tests".into(),
@@ -455,18 +463,67 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                 package_report_path.into(),
             ]
         } else {
-            let rust_command = vec![
-                executable.clone(),
-                "__workspace-package-tests".into(),
-                "--repo".into(),
-                repository.display().to_string(),
-                "--report".into(),
-                repository
-                    .join("target/workspace-package-coverage.json")
-                    .display()
-                    .to_string(),
-            ];
-            if gate.command == rust_command {
+            let rust_command = crate::workspace_package_runner::full_development_package_command(
+                &executable,
+                &repository,
+            );
+            if let Some(shard_index) = request.workspace_shard {
+                let root = crate::workspace_package_runner::hosted_draft_package_root(
+                    &repository,
+                    &executable,
+                    &route.stage,
+                    [
+                        &manifest_path,
+                        &route_path,
+                        impact_path
+                            .as_deref()
+                            .context("bounded package shard requires an impact receipt")?,
+                    ],
+                    request.final_candidate,
+                    gate,
+                )
+                .context("bounded package shard is not bound to the current hosted draft route")?;
+                let shards = crate::workspace_package_runner::bounded_development_package_shards(
+                    &repository,
+                )?;
+                let shard = shards
+                    .get(shard_index)
+                    .context("bounded package shard index is outside the current inventory")?;
+                let metadata = crate::local_repository_gates::resolve_target_output(
+                    &repository,
+                    &root.join(format!("workspace-shard-{shard_index}.metadata.json")),
+                )?;
+                let report = crate::local_repository_gates::resolve_target_output(
+                    &repository,
+                    &root.join(format!("workspace-shard-{shard_index}.json")),
+                )?;
+                ensure!(
+                    !report.exists(),
+                    "bounded package shard report already exists"
+                );
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&metadata)?
+                    .write_all(&shard.metadata)?;
+                let mut command = rust_command;
+                *command
+                    .last_mut()
+                    .context("bounded package report argument is missing")? = report
+                    .to_str()
+                    .context("package shard report path must be UTF-8")?
+                    .to_owned();
+                command.extend([
+                    "--metadata".into(),
+                    metadata
+                        .to_str()
+                        .context("package shard metadata path must be UTF-8")?
+                        .into(),
+                    "--workers".into(),
+                    "3".into(),
+                ]);
+                command
+            } else if gate.command == rust_command {
                 rust_command
             } else {
                 let invalid = "workspace package gate does not match a canonical local command";
@@ -513,6 +570,14 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .with_current_dir(&repository)
         .with_nonreusable_timeout(timeout)
         .map_err(anyhow::Error::msg)?;
+        let command = if request.workspace_shard.is_some() {
+            command.with_environment(vec![(
+                "WORKSPACE_TEST_SCHEDULE".into(),
+                "independent".into(),
+            )])
+        } else {
+            command
+        };
         run_supervised_command(command, &capture_directory)
     };
     let receipt = execute_command(execution_command, request.timeout)?;
@@ -635,6 +700,7 @@ fn parse_request(arguments: impl IntoIterator<Item = OsString>) -> Result<Reques
     let mut gate_id = None;
     let mut timeout = None;
     let mut final_candidate = false;
+    let mut workspace_shard = None;
     let mut expected_command = Vec::new();
     while let Some(argument) = arguments.next() {
         if argument == "--" {
@@ -667,6 +733,11 @@ fn parse_request(arguments: impl IntoIterator<Item = OsString>) -> Result<Reques
             "--artifact-root" => artifact_root = Some(PathBuf::from(value)),
             "--capture-directory" => capture_directory = Some(PathBuf::from(value)),
             "--gate-id" => gate_id = Some(value),
+            "--workspace-shard" => {
+                ensure!(workspace_shard.is_none(), "duplicate workspace shard");
+                workspace_shard = Some(value.parse().context("invalid workspace shard index")?);
+            }
+
             "--timeout-seconds" => {
                 timeout = Some(parse_local_gate_timeout(&value).map_err(anyhow::Error::msg)?)
             }
@@ -688,6 +759,7 @@ fn parse_request(arguments: impl IntoIterator<Item = OsString>) -> Result<Reques
         gate_id: gate_id.context("native gate ID is required")?,
         timeout,
         final_candidate,
+        workspace_shard,
         expected_command,
     })
 }

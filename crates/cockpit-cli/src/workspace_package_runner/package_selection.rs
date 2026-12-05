@@ -428,3 +428,63 @@ mod workspace_impact_selection_tests {
         }
     }
 }
+
+pub(super) fn bounded_development_package_shards(
+    package_group_counts: BTreeMap<String, usize>,
+) -> Vec<Vec<String>> {
+    const MAX_SHARDS: usize = 3;
+    let mut packages = package_group_counts.into_iter().collect::<Vec<_>>();
+    packages.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    let mut shards = vec![(0_usize, Vec::new()); packages.len().min(MAX_SHARDS)];
+    for (name, group_count) in packages {
+        let Some((_, (weight, members))) = shards
+            .iter_mut()
+            .enumerate()
+            .min_by_key(|(index, (weight, members))| (*weight, members.len(), *index))
+        else {
+            break;
+        };
+        *weight = weight.saturating_add(group_count);
+        members.push(name);
+    }
+    shards
+        .into_iter()
+        .map(|(_, mut members)| {
+            members.sort_unstable();
+            members
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_development_package_shards_preserve_exact_members() {
+    let input = BTreeMap::from([
+        ("alpha".to_owned(), 109),
+        ("beta".to_owned(), 66),
+        ("delta".to_owned(), 32),
+        ("epsilon".to_owned(), 11),
+        ("gamma".to_owned(), 42),
+        ("zeta".to_owned(), 0),
+    ]);
+    let shards = bounded_development_package_shards(input.clone());
+    assert_eq!(
+        shards,
+        [
+            vec!["alpha"],
+            vec!["beta", "epsilon"],
+            vec!["delta", "gamma", "zeta"]
+        ]
+    );
+    let flattened = shards.iter().flatten().collect::<Vec<_>>();
+    assert_eq!(flattened.len(), input.len());
+    assert_eq!(
+        flattened.into_iter().collect::<BTreeSet<_>>(),
+        input.keys().collect()
+    );
+    assert_eq!(
+        bounded_development_package_shards(BTreeMap::from([("one".into(), 1)])),
+        [vec!["one"]]
+    );
+    assert!(bounded_development_package_shards(BTreeMap::new()).is_empty());
+}

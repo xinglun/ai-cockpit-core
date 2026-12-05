@@ -787,6 +787,122 @@ fn with_hosted_gate_timing<T>(
 }
 
 fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecution> {
+    if let (Execution::Local { .. }, Some(development)) =
+        (&prepared.execution, &prepared.development)
+        && let Some(root) = crate::workspace_package_runner::hosted_draft_package_root(
+            &prepared.repository,
+            prepared
+                .binary
+                .to_str()
+                .context("Runtime path must be UTF-8")?,
+            &prepared.route.stage,
+            [
+                &prepared.manifest_path,
+                &prepared.route_path,
+                &development.path,
+            ],
+            development.receipt.final_candidate,
+            gate,
+        )
+    {
+        return execute_bounded_draft_workspace(prepared, gate, &root);
+    }
+    execute_gate_node(prepared, gate, None)
+}
+
+fn execute_bounded_draft_workspace(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    root: &Path,
+) -> Result<GateExecution> {
+    let shards =
+        crate::workspace_package_runner::bounded_development_package_shards(&prepared.repository)?;
+    anyhow::ensure!(
+        !shards.is_empty(),
+        "bounded workspace coverage has no planned shards"
+    );
+    let mut receipts = Vec::with_capacity(shards.len());
+    for (index, shard) in shards.into_iter().enumerate() {
+        let mut execution = execute_gate_node(prepared, gate, Some(index))?;
+        if execution.exit_code != Some(0)
+            || execution.timed_out
+            || execution.cleanup_uncertain
+            || execution.interrupted
+        {
+            execution.stderr = format!(
+                "workspace package shard {index} did not complete\n{}",
+                execution.stderr
+            );
+            return Ok(execution);
+        }
+        let path = resolve_target_output(
+            &prepared.repository,
+            &root.join(format!("workspace-shard-{index}.json")),
+        )?;
+        let report: Value = read_json_regular(&path, "bounded workspace shard coverage report")?;
+        let expected_digest = format!("sha256:{}", hex::encode(Sha256::digest(&shard.metadata)));
+        let groups = report["groups"]
+            .as_array()
+            .context("bounded workspace shard has no group results")?;
+        let group_ids = groups
+            .iter()
+            .map(|group| group["id"].as_str())
+            .collect::<Option<Vec<_>>>()
+            .context("bounded workspace group lacks an identity")?;
+        anyhow::ensure!(
+            report["schemaVersion"] == 1
+                && report["state"] == "passed"
+                && report["metadataDigest"] == expected_digest
+                && report["planned"] == json!(shard.packages)
+                && report["executed"] == json!(shard.packages)
+                && report["processesSpawned"] == json!(shard.group_ids.len())
+                && group_ids == shard.group_ids
+                && groups
+                    .iter()
+                    .all(|r| r["state"] == "passed" && r["timedOut"] == false),
+            "bounded workspace shard {index} coverage is incomplete or mismatched"
+        );
+        receipts.push(json!({
+            "shard": index,
+            "packages": shard.packages,
+            "groupIds": shard.group_ids,
+            "reportDigest": format!("sha256:{}", hex::encode(Sha256::digest(fs::read(&path)?))),
+            "timing": report["timing"],
+        }));
+    }
+    let summary = json!({
+        "schemaVersion": 1,
+        "state": "passed",
+        "complete": false,
+        "coverage": "development_partial",
+        "baseRevision": prepared.route.base_revision,
+        "headRevision": prepared.route.head_revision,
+        "routeReceiptDigest": prepared.route.receipt_digest,
+        "impactReceiptDigest": prepared.development.as_ref()
+            .context("bounded workspace coverage lacks the impact receipt")?.receipt.receipt_digest,
+        "shards": receipts,
+    });
+    let output = resolve_target_output(&prepared.repository, &root.join("workspace-shards.json"))?;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?
+        .write_all(&serde_json::to_vec_pretty(&summary)?)?;
+    Ok(GateExecution {
+        exit_code: Some(0),
+        timed_out: false,
+        cleanup_uncertain: false,
+        interrupted: false,
+        stdout: serde_json::to_string(&summary)?,
+        stderr: String::new(),
+    })
+}
+
+fn execute_gate_node(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    workspace_shard: Option<usize>,
+) -> Result<GateExecution> {
     let (run_directory, timeout) = match &prepared.execution {
         Execution::Local {
             run_directory,
@@ -836,6 +952,9 @@ fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecut
         if development.receipt.final_candidate {
             process.arg("--final-candidate");
         }
+    }
+    if let Some(shard) = workspace_shard {
+        process.arg("--workspace-shard").arg(shard.to_string());
     }
     process.arg("--").args(&command);
     process
