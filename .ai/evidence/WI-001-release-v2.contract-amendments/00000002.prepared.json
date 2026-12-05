@@ -1,0 +1,197 @@
+{
+  "prepared": {
+    "schemaVersion": 1,
+    "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+    "workItemId": "WI-001-release-v2",
+    "sequence": 2,
+    "request": {
+      "schemaVersion": 1,
+      "changeId": "owner-directed-first-release-preparation",
+      "expectedContractDigest": "sha256:ea764ae50e2eb5cc8c5a8b86b953431285cd304ebab5dba6c8917776dd8dd545",
+      "reason": "リポジトリ所有者の指示に基づいて、正式リリースの準備を開始する。個別のレビュー、ホスト認証、公開証跡は代替しない。",
+      "changes": [
+        {
+          "path": "/authority",
+          "operation": "set",
+          "value": "authorized"
+        }
+      ]
+    },
+    "requestDigest": "sha256:4abbd4e0cf965f7d21d723917c8446f28fa858687aa79cc0dbc58941528a8644",
+    "previousContract": {
+      "acceptance": null,
+      "acceptanceCriteria": [
+        "macOS Intel と Apple Silicon、Linux x86_64 と ARM64、Windows x86_64 を各対象環境で検証する。",
+        "配布物と SPDX、SHA-256、インストール検証を変更しない。既存リポジトリの履歴を持ち込まない。"
+      ],
+      "adoptionBootstrapPaths": [],
+      "agentCapability": null,
+      "archiveSequence": null,
+      "authority": "missing",
+      "authorityEvidence": null,
+      "baseCommit": null,
+      "baseRevision": "e4faea15507534feef75b3faf77b3a74bde6c931",
+      "baselineDirtyPaths": [],
+      "checkpointPolicy": null,
+      "concurrencyBoundary": null,
+      "contractVersion": null,
+      "createdAt": "2026-12-05T03:57:12Z",
+      "destructiveChangePolicy": null,
+      "documentationImpact": null,
+      "executionDecision": null,
+      "goal": "公開前のネイティブ検証と公開後のインストール検証を通し、5 ターゲットの配布物と SPDX SBOM を公開する。",
+      "governancePolicy": null,
+      "governanceProfile": null,
+      "guidelines": [],
+      "humanDecisionPoints": null,
+      "implementationSurface": null,
+      "intent": "最初の全環境版 v2.0.0 を正式リリースする。",
+      "mode": "implementation",
+      "notCodable": null,
+      "operation": null,
+      "outOfScope": [
+        "crates/**",
+        ".github/**",
+        "Cargo.toml",
+        "Cargo.lock"
+      ],
+      "performanceImpact": null,
+      "preReviewWarnings": [],
+      "problemStatement": null,
+      "projectProfileDigest": "sha256:2be1b6ba53355f4256253b590c5606691b7ee915013773faf09ae233c1297855",
+      "protocolVersion": 1,
+      "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+      "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+      "requestedOperation": null,
+      "requiredEvidenceClasses": [
+        "verification"
+      ],
+      "requiredRuntimeCapabilities": [
+        "work-item-contract-amendment",
+        "work-item-environment-drift"
+      ],
+      "residualRiskExpectation": null,
+      "restrictedWriteApproval": null,
+      "resumeHistory": [],
+      "risk": "normal",
+      "riskAssessment": null,
+      "rollbackNote": null,
+      "rollbackPlan": null,
+      "scenarioCoverage": null,
+      "scope": [
+        ".ai/work-items/**",
+        ".ai/evidence/**",
+        ".ai/decisions/**"
+      ],
+      "sources": [
+        "https://github.com/xinglun/ai-cockpit-core/pull/3"
+      ],
+      "state": "implementation_active",
+      "synchronizationCheckpoint": null,
+      "synchronizationHistory": [],
+      "title": null,
+      "unknowns": [],
+      "verification": [
+        "cargo fmt --all -- --check"
+      ],
+      "workItemId": "WI-001-release-v2"
+    },
+    "previousContractDigest": "sha256:ea764ae50e2eb5cc8c5a8b86b953431285cd304ebab5dba6c8917776dd8dd545",
+    "newContract": {
+      "acceptance": null,
+      "acceptanceCriteria": [
+        "macOS Intel と Apple Silicon、Linux x86_64 と ARM64、Windows x86_64 を各対象環境で検証する。",
+        "配布物と SPDX、SHA-256、インストール検証を変更しない。既存リポジトリの履歴を持ち込まない。"
+      ],
+      "adoptionBootstrapPaths": [],
+      "agentCapability": null,
+      "archiveSequence": null,
+      "authority": "authorized",
+      "authorityEvidence": null,
+      "baseCommit": null,
+      "baseRevision": "e4faea15507534feef75b3faf77b3a74bde6c931",
+      "baselineDirtyPaths": [],
+      "checkpointPolicy": null,
+      "concurrencyBoundary": null,
+      "contractVersion": null,
+      "createdAt": "2026-12-05T03:57:12Z",
+      "destructiveChangePolicy": null,
+      "documentationImpact": null,
+      "executionDecision": null,
+      "goal": "公開前のネイティブ検証と公開後のインストール検証を通し、5 ターゲットの配布物と SPDX SBOM を公開する。",
+      "governancePolicy": null,
+      "governanceProfile": null,
+      "guidelines": [],
+      "humanDecisionPoints": null,
+      "implementationSurface": null,
+      "intent": "最初の全環境版 v2.0.0 を正式リリースする。",
+      "mode": "implementation",
+      "notCodable": null,
+      "operation": null,
+      "outOfScope": [
+        "crates/**",
+        ".github/**",
+        "Cargo.toml",
+        "Cargo.lock"
+      ],
+      "performanceImpact": null,
+      "preReviewWarnings": [],
+      "problemStatement": null,
+      "projectProfileDigest": "sha256:2be1b6ba53355f4256253b590c5606691b7ee915013773faf09ae233c1297855",
+      "protocolVersion": 1,
+      "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+      "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+      "requestedOperation": null,
+      "requiredEvidenceClasses": [
+        "verification"
+      ],
+      "requiredRuntimeCapabilities": [
+        "work-item-contract-amendment",
+        "work-item-environment-drift"
+      ],
+      "residualRiskExpectation": null,
+      "restrictedWriteApproval": null,
+      "resumeHistory": [],
+      "risk": "normal",
+      "riskAssessment": null,
+      "rollbackNote": null,
+      "rollbackPlan": null,
+      "scenarioCoverage": null,
+      "scope": [
+        ".ai/work-items/**",
+        ".ai/evidence/**",
+        ".ai/decisions/**"
+      ],
+      "sources": [
+        "https://github.com/xinglun/ai-cockpit-core/pull/3"
+      ],
+      "state": "implementation_active",
+      "synchronizationCheckpoint": null,
+      "synchronizationHistory": [],
+      "title": null,
+      "unknowns": [],
+      "verification": [
+        "cargo fmt --all -- --check"
+      ],
+      "workItemId": "WI-001-release-v2"
+    },
+    "newContractDigest": "sha256:63da38e18d54f2632be08200b144a4b383ff94481b1b8aebc014daaf87436bc6",
+    "previousSummaryDigest": "sha256:6299c55ab03212aa69d8de9d6c5ae03c25caeead23fc9778ee2826a7ca9c39fe",
+    "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+    "environmentObservationDigest": "sha256:b70f21e2ee7dcdbe61cf340d22df3a617b4064c2458715f5b4778ffa9b2e455b",
+    "runtime": {
+      "runtimeVersion": "2.0.0",
+      "protocolVersion": 1,
+      "runtimeDigest": "sha256:0cc75094782af8730893c41427104cb23c918d138edd228078b4cae4757df392"
+    },
+    "verificationStarted": false,
+    "checkpointed": false,
+    "previousJournalDigest": "sha256:52122cdc6c82beb4c8e81a05c14b7958a8613a6265c3373a789ee84c1903d3bc",
+    "policyReviewRequirements": [
+      "/authority"
+    ],
+    "legacyInputDigest": null,
+    "preparedAt": "2026-12-05T04:21:39Z"
+  },
+  "preparedDigest": "sha256:d59dfa461de42192c401778d21f69912fcb98a1c84010dce35a8fdca1dbbe9be"
+}

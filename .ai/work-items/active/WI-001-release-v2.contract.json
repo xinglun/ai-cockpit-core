@@ -1,0 +1,78 @@
+{
+  "acceptance": null,
+  "acceptanceCriteria": [
+    "macOS Intel と Apple Silicon、Linux x86_64 と ARM64、Windows x86_64 を各対象環境で検証する。",
+    "配布物と SPDX、SHA-256、インストール検証を変更しない。既存リポジトリの履歴を持ち込まない。"
+  ],
+  "adoptionBootstrapPaths": [],
+  "agentCapability": null,
+  "archiveSequence": null,
+  "authority": "authorized",
+  "authorityEvidence": null,
+  "baseCommit": null,
+  "baseRevision": "e4faea15507534feef75b3faf77b3a74bde6c931",
+  "baselineDirtyPaths": [],
+  "checkpointPolicy": null,
+  "concurrencyBoundary": null,
+  "contractVersion": null,
+  "createdAt": "2026-12-05T03:57:12Z",
+  "destructiveChangePolicy": null,
+  "documentationImpact": null,
+  "executionDecision": null,
+  "goal": "公開前のネイティブ検証と公開後のインストール検証を通し、5 ターゲットの配布物と SPDX SBOM を公開する。",
+  "governancePolicy": null,
+  "governanceProfile": null,
+  "guidelines": [],
+  "humanDecisionPoints": null,
+  "implementationSurface": null,
+  "intent": "最初の全環境版 v2.0.0 を正式リリースする。",
+  "mode": "implementation",
+  "notCodable": null,
+  "operation": null,
+  "outOfScope": [
+    "crates/**",
+    ".github/**",
+    "Cargo.toml",
+    "Cargo.lock"
+  ],
+  "performanceImpact": null,
+  "preReviewWarnings": [],
+  "problemStatement": null,
+  "projectProfileDigest": "sha256:2be1b6ba53355f4256253b590c5606691b7ee915013773faf09ae233c1297855",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+  "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+  "requestedOperation": null,
+  "requiredEvidenceClasses": [
+    "verification"
+  ],
+  "requiredRuntimeCapabilities": [
+    "work-item-contract-amendment",
+    "work-item-environment-drift"
+  ],
+  "residualRiskExpectation": null,
+  "restrictedWriteApproval": null,
+  "resumeHistory": [],
+  "risk": "normal",
+  "riskAssessment": null,
+  "rollbackNote": null,
+  "rollbackPlan": null,
+  "scenarioCoverage": null,
+  "scope": [
+    ".ai/work-items/**",
+    ".ai/evidence/**",
+    ".ai/decisions/**"
+  ],
+  "sources": [
+    "https://github.com/xinglun/ai-cockpit-core/pull/3"
+  ],
+  "state": "implementation_active",
+  "synchronizationCheckpoint": null,
+  "synchronizationHistory": [],
+  "title": null,
+  "unknowns": [],
+  "verification": [
+    "cargo fmt --all -- --check"
+  ],
+  "workItemId": "WI-001-release-v2"
+}
