@@ -29,7 +29,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const WORKSPACE_PACKAGE_GATE_COMMAND: [&str; 15] = [
     "cargo",
@@ -276,6 +276,7 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
+    let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
     }
@@ -390,6 +391,8 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         task_output_directory.path.clone(),
         MAX_TASK_OUTPUT_CAPTURE_BYTES,
     );
+    let planning_elapsed_ms = planning_started.elapsed().as_millis();
+    let execution_started = Instant::now();
     let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
         commands,
         workers,
@@ -398,6 +401,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         supervisor,
     )
     .context("execute bounded workspace test groups")?;
+    let execution_elapsed_ms = execution_started.elapsed().as_millis();
     let records = receipt
         .execution_records
         .iter()
@@ -411,6 +415,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let mut failed = None;
     let mut executed_groups = BTreeSet::new();
     let mut group_reports = Vec::with_capacity(target_plan.groups.len());
+    let mut test_group_timings = Vec::with_capacity(records.len());
     for group in &target_plan.groups {
         if covered_groups.contains(group.id.as_str()) {
             continue;
@@ -423,6 +428,12 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         let mut diagnostic = None;
         if let Some(record) = record {
             executed_groups.insert(group.id.clone());
+            if record.spawned {
+                test_group_timings.push(json!({
+                    "id": group.id,
+                    "elapsedMs": record.elapsed_ms,
+                }));
+            }
             exit_code = record.exit_code;
             timed_out = record.timed_out;
             let warning_result = warning_diagnostics(record, &task_output_directory.path);
@@ -530,6 +541,11 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         "verificationReceiptState": coverage.as_ref().map_or("not_provided", |value| value.verification_state.as_str()),
         "processesSpawned": receipt.processes_spawned,
         "maxConcurrentProcesses": receipt.max_concurrent_processes,
+        "timing": {
+            "planningElapsedMs": planning_elapsed_ms,
+            "executionElapsedMs": execution_elapsed_ms,
+            "groups": test_group_timings,
+        },
         "complete": complete,
         "coverage": if complete { "workspace_complete" } else { "development_partial" },
         "reportPath": arguments.report.display().to_string(),
