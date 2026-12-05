@@ -453,14 +453,13 @@ fn execute_registered_gate(
     gate: &GateDefinition,
     execution: &HostedExecution,
 ) -> Result<GateExecution> {
-    let timeout = if gate.id == "workspace_package_tests"
-        && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
-    {
-        None
-    } else {
-        Some(VERIFICATION_NODE_TIMEOUT)
-    };
     let capture_gate = |mut command: Command| {
+        let workspace_gate = crate::workspace_package_runner::scope_hosted_gate_schedule(
+            &mut command,
+            &gate.id,
+            &gate.command,
+        );
+        let timeout = (!workspace_gate).then_some(VERIFICATION_NODE_TIMEOUT);
         session::capture(
             command
                 .current_dir(&prepared.repository)

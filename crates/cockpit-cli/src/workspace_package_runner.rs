@@ -29,7 +29,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const WORKSPACE_PACKAGE_GATE_COMMAND: [&str; 15] = [
     "cargo",
@@ -94,6 +94,72 @@ struct Arguments {
     test_threads: Option<usize>,
     #[arg(long)]
     timeout_seconds: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum TestGroupSchedule {
+    FixedBatches,
+    Independent,
+}
+
+impl TestGroupSchedule {
+    const ENVIRONMENT_KEY: &str = "WORKSPACE_TEST_SCHEDULE";
+
+    fn configured() -> Result<Self> {
+        match std::env::var(Self::ENVIRONMENT_KEY) {
+            Err(std::env::VarError::NotPresent) => Ok(Self::FixedBatches),
+            Ok(value) if value == "fixed_batches" => Ok(Self::FixedBatches),
+            Ok(value) if value == "independent" => Ok(Self::Independent),
+            _ => bail!(
+                "{} must be fixed_batches or independent",
+                Self::ENVIRONMENT_KEY
+            ),
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::FixedBatches => "fixed_batches",
+            Self::Independent => "independent",
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn scope_hosted_gate_schedule(
+    command: &mut Command,
+    gate_id: &str,
+    gate_command: &[String],
+) -> bool {
+    let workspace_gate =
+        gate_id == "workspace_package_tests" && gate_command == WORKSPACE_PACKAGE_GATE_COMMAND;
+    if !workspace_gate {
+        command.env_remove(TestGroupSchedule::ENVIRONMENT_KEY);
+    }
+    workspace_gate
+}
+
+#[cfg(test)]
+#[test]
+fn hosted_schedule_is_visible_only_to_the_exact_workspace_gate() {
+    let canonical = WORKSPACE_PACKAGE_GATE_COMMAND.map(str::to_owned);
+    let other = ["cargo".into(), "test".into()];
+    for (gate, args, expected) in [
+        ("workspace_package_tests", canonical.as_slice(), true),
+        ("ci_workspace_coverage_ordinary", other.as_slice(), false),
+        ("workspace_package_tests", other.as_slice(), false),
+        ("other", canonical.as_slice(), false),
+    ] {
+        let key = TestGroupSchedule::ENVIRONMENT_KEY;
+        let mut child = Command::new("unused");
+        child.env(key, "independent");
+        assert_eq!(scope_hosted_gate_schedule(&mut child, gate, args), expected);
+        let scoped = child.get_envs().find(|(name, _)| *name == key).unwrap().1;
+        assert_eq!(
+            scoped,
+            expected.then(|| std::ffi::OsStr::new("independent"))
+        );
+    }
 }
 
 struct ExecutionContext<'a> {
@@ -276,6 +342,7 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
+    let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
     }
@@ -289,6 +356,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let workers = configured_positive(arguments.workers, "WORKSPACE_TEST_WORKERS", 2)?;
     let test_threads = configured_positive(arguments.test_threads, "WORKSPACE_TEST_THREADS", 1)?;
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
+    let schedule = TestGroupSchedule::configured()?;
     let (current_metadata, current_metadata_bytes) =
         current_workspace_metadata(&arguments.cargo, &repository)?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
@@ -377,7 +445,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         })
         .map(|group| group.id.as_str())
         .collect::<BTreeSet<_>>();
-    let commands = execution_commands(&execution_context, &covered_groups);
+    let commands = execution_commands(&execution_context, &covered_groups, schedule);
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );
@@ -390,6 +458,8 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         task_output_directory.path.clone(),
         MAX_TASK_OUTPUT_CAPTURE_BYTES,
     );
+    let planning_elapsed_ms = planning_started.elapsed().as_millis();
+    let execution_started = Instant::now();
     let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
         commands,
         workers,
@@ -398,6 +468,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         supervisor,
     )
     .context("execute bounded workspace test groups")?;
+    let execution_elapsed_ms = execution_started.elapsed().as_millis();
     let records = receipt
         .execution_records
         .iter()
@@ -411,6 +482,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let mut failed = None;
     let mut executed_groups = BTreeSet::new();
     let mut group_reports = Vec::with_capacity(target_plan.groups.len());
+    let mut test_group_timings = Vec::with_capacity(records.len());
     for group in &target_plan.groups {
         if covered_groups.contains(group.id.as_str()) {
             continue;
@@ -423,6 +495,12 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         let mut diagnostic = None;
         if let Some(record) = record {
             executed_groups.insert(group.id.clone());
+            if record.spawned {
+                test_group_timings.push(json!({
+                    "id": group.id,
+                    "elapsedMs": record.elapsed_ms,
+                }));
+            }
             exit_code = record.exit_code;
             timed_out = record.timed_out;
             let warning_result = warning_diagnostics(record, &task_output_directory.path);
@@ -530,6 +608,12 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         "verificationReceiptState": coverage.as_ref().map_or("not_provided", |value| value.verification_state.as_str()),
         "processesSpawned": receipt.processes_spawned,
         "maxConcurrentProcesses": receipt.max_concurrent_processes,
+        "timing": {
+            "schedule": schedule.name(),
+            "planningElapsedMs": planning_elapsed_ms,
+            "executionElapsedMs": execution_elapsed_ms,
+            "groups": test_group_timings,
+        },
         "complete": complete,
         "coverage": if complete { "workspace_complete" } else { "development_partial" },
         "reportPath": arguments.report.display().to_string(),
@@ -1125,6 +1209,7 @@ fn matches_cfg_expression(expression: &CfgExpression, facts: &CfgFacts) -> bool 
 fn execution_commands(
     context: &ExecutionContext<'_>,
     covered_group_ids: &BTreeSet<&str>,
+    schedule: TestGroupSchedule,
 ) -> Vec<VerificationCommand> {
     let pending = context
         .groups
@@ -1162,8 +1247,14 @@ fn execution_commands(
             )
             .with_current_dir(context.repository)
             .with_timeout_seconds(context.timeout_seconds);
-            if batch_index > 0 {
+            if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
+            }
+            if matches!(schedule, TestGroupSchedule::Independent) {
+                command = command.with_environment(vec![(
+                    TestGroupSchedule::ENVIRONMENT_KEY.into(),
+                    TestGroupSchedule::FixedBatches.name().into(),
+                )]);
             }
             commands.push(command);
         }
@@ -1997,7 +2088,16 @@ mod hosted_package_coverage_tests {
             test_threads: 1,
             timeout_seconds: 15,
         };
-        let commands = execution_commands(&context, &BTreeSet::from(["a", "d"]));
+        let covered = BTreeSet::from(["a", "d"]);
+        let commands = execution_commands(&context, &covered, TestGroupSchedule::FixedBatches);
+        let independent = execution_commands(&context, &covered, TestGroupSchedule::Independent);
+        assert_eq!(independent.len(), commands.len());
+        for (independent, fixed) in independent.iter().zip(&commands) {
+            assert_eq!(independent.id, fixed.id);
+            assert_eq!(independent.args, fixed.args);
+            assert_eq!(independent.timeout_seconds(), fixed.timeout_seconds());
+            assert!(independent.dependencies.is_empty());
+        }
         assert_eq!(commands.len(), 3);
         for (command, expected) in commands.iter().zip(["b", "c", "e"]) {
             assert_eq!(command.id, expected);

@@ -626,6 +626,12 @@ fn native_package_runner_scans_complete_captured_output_and_preserves_exit_statu
 }
 
 fn full_runner(repository: &Path, report: &Path, cargo: Option<&Path>) -> Output {
+    full_runner_command(repository, report, cargo)
+        .output()
+        .expect("run full Rust package runner")
+}
+
+fn full_runner_command(repository: &Path, report: &Path, cargo: Option<&Path>) -> Command {
     let mut command = fixture_runtime();
     command.args([
         "__workspace-package-tests",
@@ -637,7 +643,7 @@ fn full_runner(repository: &Path, report: &Path, cargo: Option<&Path>) -> Output
     if let Some(cargo) = cargo {
         command.arg("--cargo").arg(cargo);
     }
-    command.output().expect("run full Rust package runner")
+    command
 }
 
 #[cfg(target_os = "linux")]
@@ -1179,7 +1185,12 @@ fn full_runner_executes_current_mixed_target_inventory_without_external_metadata
 fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
     let (_temporary, repository) = mixed_target_workspace();
     let report = repository.join("target/native-inventory.json");
-    let output = full_runner(&repository, &report, None);
+    let output = full_runner_command(&repository, &report, None)
+        .env("WORKSPACE_TEST_WORKERS", "3")
+        .env("WORKSPACE_TEST_SCHEDULE", "independent")
+        .env("WORKSPACE_TEST_THREADS", "1")
+        .output()
+        .expect("run full Rust package runner with three workers");
     assert!(output.status.success(), "{output:?}");
     let result: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(result["state"], "passed");
@@ -1187,6 +1198,8 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
     assert_eq!(result["executed"], json!(["alpha"]));
     assert_eq!(result["executedByHostedRuntime"], json!([]));
     assert_eq!(result["omitted"], json!([]));
+    assert_eq!(result["workers"], 3);
+    assert_eq!(result["testThreads"], 1);
     assert_eq!(result["processesSpawned"], 3);
     let expected = [
         ("alpha/lib/alpha", "lib", "alpha", json!(["--lib"])),
@@ -1208,6 +1221,16 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
         assert_eq!(group["args"], args);
         assert_eq!(group["state"], "passed");
         assert_eq!(group["exitCode"], 0);
+    }
+    let timing = &result["timing"];
+    assert_eq!(timing["schedule"], "independent");
+    assert!(timing["planningElapsedMs"].is_u64());
+    assert!(timing["executionElapsedMs"].is_u64());
+    let group_timings = timing["groups"].as_array().unwrap();
+    assert_eq!(group_timings.len(), groups.len());
+    for (measurement, group) in group_timings.iter().zip(groups) {
+        assert_eq!(measurement["id"], group["id"]);
+        assert!(measurement["elapsedMs"].is_u64());
     }
     let inventory = result["targetInventory"].as_array().unwrap();
     assert_eq!(inventory.len(), 3);
@@ -1234,6 +1257,65 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
     let expected_digest = format!("sha256:{:x}", Sha256::digest(raw.stdout));
     assert_eq!(result["metadataDigest"], expected_digest);
     assert_eq!(result["groupMetadataDigest"], expected_digest);
+}
+
+#[test]
+fn independent_workspace_sets_fixed_batches_in_nested_cargo_tests() {
+    let (temporary, repository, _) = cargo_workspace(
+        r#"#[test]
+fn nested_workspace_keeps_fixed_batches() {
+    assert_eq!(std::env::var("WORKSPACE_TEST_SCHEDULE").as_deref(), Ok("fixed_batches"));
+}
+"#,
+        None,
+    );
+    let report = temporary.path().join("scope.json");
+    let output = full_runner_command(&repository, &report, None)
+        .env("CARGO_TARGET_DIR", temporary.path().join("target"))
+        .env("WORKSPACE_TEST_WORKERS", "3")
+        .env("WORKSPACE_TEST_SCHEDULE", "independent")
+        .output()
+        .expect("run independent workspace with a nested Rust test");
+    assert!(output.status.success(), "{output:?}");
+    let coverage: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(coverage["timing"]["schedule"], "independent");
+    assert_eq!(coverage["state"], "passed");
+    assert_eq!(coverage["processesSpawned"], 1);
+}
+
+#[test]
+fn independent_groups_record_later_passes_without_masking_failure() {
+    let (_temporary, repository) = mixed_target_workspace();
+    fs::write(
+        repository.join("alpha/src/lib.rs"),
+        "pub fn marker() -> u8 { 7 }\n#[test] fn intentionally_fails() { assert_eq!(marker(), 6); }\n",
+    )
+    .expect("make only the library test fail");
+    for (schedule, integration_state, spawned) in [
+        ("fixed_batches", "blocked", 2),
+        ("independent", "passed", 3),
+    ] {
+        let report = repository.join(format!("target/{schedule}.json"));
+        let output = full_runner_command(&repository, &report, None)
+            .env("WORKSPACE_TEST_WORKERS", "2")
+            .env("WORKSPACE_TEST_SCHEDULE", schedule)
+            .output()
+            .expect("run both schedules through the native package runner");
+        assert!(!output.status.success(), "{schedule}: {output:?}");
+        let result: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        assert_eq!(result["state"], "failed", "{schedule}: {result}");
+        assert_eq!(result["timing"]["schedule"], schedule);
+        assert_eq!(result["processesSpawned"], spawned);
+        assert!(
+            result["maxConcurrentProcesses"]
+                .as_u64()
+                .is_some_and(|n| n <= 2)
+        );
+        assert_eq!(result["groups"][0]["id"], "alpha/lib/alpha");
+        assert_eq!(result["groups"][0]["state"], "failed");
+        assert_eq!(result["groups"][2]["id"], "alpha/test/integration");
+        assert_eq!(result["groups"][2]["state"], integration_state);
+    }
 }
 
 #[cfg(target_os = "linux")]

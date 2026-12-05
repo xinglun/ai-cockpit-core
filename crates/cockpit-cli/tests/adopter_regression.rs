@@ -44,7 +44,7 @@ fn check_checksums(root: &Path) {
     }
 }
 
-fn adopter_offline_failure_reports_and_cleanup() {
+fn adopter_offline_failure_reports_and_cleanup(scanner: &Path) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -73,26 +73,7 @@ fn adopter_offline_failure_reports_and_cleanup() {
             .unwrap();
         assert!(git.status.success(), "{git:?}");
     }
-    let mut runtime = if let Some(binary) =
-        std::env::var_os("AI_COCKPIT_ISOLATION_BIN").filter(|value| !value.is_empty())
-    {
-        Command::new(binary)
-    } else {
-        let mut cargo = Command::new(env!("CARGO"));
-        cargo.args([
-            "run",
-            "--locked",
-            "--offline",
-            "--quiet",
-            "-p",
-            "cockpit-cli",
-            "--bin",
-            "ai-cockpit",
-            "--",
-        ]);
-        cargo
-    };
-    let attach = runtime
+    let attach = Command::new(scanner)
         .current_dir(&root)
         .args(["attach", "--repo"])
         .arg(&source)
@@ -334,42 +315,13 @@ fn adopter_source_contract_and_order() {
     );
 }
 
-fn scanner(root: &Path) -> PathBuf {
-    if let Some(path) = std::env::var_os("AI_COCKPIT_ISOLATION_BIN").filter(|path| !path.is_empty())
-    {
-        return path.into();
-    }
-    let output = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--locked",
-            "--offline",
-            "-p",
-            "cockpit-cli",
-            "--bin",
-            "ai-cockpit",
-            "--message-format=json-render-diagnostics",
-        ])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "could not build fixture scanner: {output:?}"
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find_map(|message| {
-            if message["reason"] == "compiler-artifact" && message["target"]["name"] == "ai-cockpit"
-            {
-                message["executable"].as_str().map(PathBuf::from)
-            } else {
-                None
-            }
-        })
-        .expect("Cargo did not identify the built fixture scanner")
+fn scanner() -> PathBuf {
+    std::env::var_os("AI_COCKPIT_ISOLATION_BIN")
+        .filter(|path| !path.is_empty())
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_BIN_EXE_ai-cockpit")),
+            PathBuf::from,
+        )
 }
 
 fn public_target(explicit: Option<String>, os: &str, arch: &str) -> Result<String, &'static str> {
@@ -473,7 +425,7 @@ fn registered_adopter_regression() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let scanner = scanner(&root);
+    let scanner = scanner();
     let legacy_available = std::env::var_os("AI_COCKPIT_ISOLATION_LEGACY_HELPER").is_some();
     for legacy_comparison in [false].into_iter().chain(legacy_available.then_some(true)) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_cockpit-release"));
@@ -494,7 +446,7 @@ fn registered_adopter_regression() {
         );
     }
     adopter_source_contract_and_order();
-    adopter_offline_failure_reports_and_cleanup();
+    adopter_offline_failure_reports_and_cleanup(&scanner);
     if std::env::var("AI_COCKPIT_RUN_PUBLIC_ACCEPTANCE").as_deref() == Ok("1") {
         public_acceptance(&root);
     }
