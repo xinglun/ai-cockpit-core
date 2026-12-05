@@ -219,6 +219,41 @@ fn record_human_preflight_review(root: &Path, work_item_id: &str) {
     .expect("record identity-bound human review");
 }
 
+fn anchor_resource_binding(root: &Path, id: &str) {
+    git(
+        root,
+        &[
+            "add",
+            "-f",
+            "--",
+            &format!(".ai/work-items/active/{id}.contract.json"),
+            &format!(".ai/evidence/{id}.contract-amendments"),
+        ],
+    );
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "anchor the native resource binding",
+        ],
+    );
+}
+
+fn review_bound_resource(root: &Path, id: &str) {
+    let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    let preflight = preflight_work_item(root, &contract).expect("preflight bound resource");
+    assert_eq!(
+        preflight.review_state.as_deref(),
+        Some("needs_human_confirmation")
+    );
+    record_human_preflight_review(root, id);
+}
+
 fn git(root: &Path, args: &[&str]) {
     assert!(
         Command::new("git")
@@ -1612,6 +1647,8 @@ fn pending_retry_survives_finalize_plan_but_rejects_unbound_contract_mutation() 
         },
     )
     .expect("finalize-plan should preserve the authorized retry");
+    anchor_resource_binding(directory.path(), id);
+    review_bound_resource(directory.path(), id);
 
     assert_action_admitted(directory.path(), id, "run_verification", &runtime);
 
@@ -1628,18 +1665,23 @@ fn pending_retry_survives_finalize_plan_but_rejects_unbound_contract_mutation() 
     .expect("tamper contract");
     let error = preflight_work_item_with_runtime(directory.path(), &contract_path, &runtime)
         .expect_err("unbound Contract mutation must invalidate the pending retry");
+    let broken_chain = "amendment Contract transition chain is discontinuous";
     assert!(
-        error.to_string().contains("recovery_decision_invalid"),
+        error.to_string().contains(broken_chain),
         "unexpected error: {error}"
     );
-    let status = work_item_status_snapshot_with_runtime(directory.path(), id, &runtime)
-        .expect("status after unbound Contract mutation");
-    assert!(status.blockers.contains(&"governance_red".into()));
+    let status_error = work_item_status_snapshot_with_runtime(directory.path(), id, &runtime)
+        .expect_err("status must not project the tampered Contract as an admissible retry");
     assert!(
-        !status
-            .safe_actions
-            .iter()
-            .any(|action| action == "run_verification")
+        status_error
+            .to_string()
+            .contains("exact start/checkpoint/history bindings"),
+        "{status_error}"
+    );
+    assert!(
+        require_current_action_admission(directory.path(), id, "run_verification", &runtime)
+            .is_err(),
+        "an unbound Contract must not be verified under the old retry"
     );
 }
 
@@ -1673,6 +1715,7 @@ fn pending_retry_survives_a_bounded_contract_amendment() {
         },
     )
     .expect("finalize-plan");
+    anchor_resource_binding(directory.path(), id);
     amend_work_item_contract(
         directory.path(),
         id,
@@ -2253,6 +2296,8 @@ fn retry_verify_preflight_finish_keeps_recovery_receipt_bound_to_the_attempt() {
         },
     )
     .expect("finalization plan");
+    anchor_resource_binding(directory.path(), id);
+    review_bound_resource(directory.path(), id);
 
     let mut retry = receipt(&directory, "retry the failed lifecycle attempt");
     retry["decision"] = json!("retry");
@@ -2540,6 +2585,10 @@ fn contract_amendment_allows_fresh_verification_to_reconcile_stale_evidence() {
     retry["decidedAt"] = json!("2026-08-28T05:04:00Z");
     record_recovery_decision(directory.path(), id, &retry, &runtime).expect("retry recovery");
 
+    let contract = directory
+        .path()
+        .join(format!(".ai/work-items/active/{id}.contract.json"));
+    preflight_work_item(directory.path(), &contract).expect("refresh preflight before binding");
     plan_resource_finalization(
         directory.path(),
         id,
@@ -2553,12 +2602,15 @@ fn contract_amendment_allows_fresh_verification_to_reconcile_stale_evidence() {
         },
     )
     .expect("finalization plan");
-    revalidate_contract_amendment(
-        directory.path(),
-        id,
-        "bind the reviewed resource context after the initial verification",
-    )
-    .expect("contract amendment");
+    anchor_resource_binding(directory.path(), id);
+    let history = cockpit_repository::read_work_item_contract_amendments(directory.path(), id)
+        .expect("native resource binding journal");
+    assert_eq!(history.len(), 1);
+    assert_ne!(
+        history[0].previous_contract_digest,
+        history[0].new_contract_digest
+    );
+    review_bound_resource(directory.path(), id);
 
     let stale_status = work_item_status_snapshot_with_runtime(directory.path(), id, &runtime)
         .expect("stale predecessor evidence should remain recoverable");

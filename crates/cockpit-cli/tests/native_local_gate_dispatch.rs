@@ -5940,6 +5940,14 @@ fn hosted_draft_full_workspace_covers_all_shards_and_rejects_failed_shard() {
     assert!(output.status.success(), "{output:?}: {result}");
     assert_eq!(result["impactMode"], "full");
     assert_eq!(result["complete"], false);
+    let timings =
+        fs::read_to_string(repository.join("target/draft-shards/gate-timings.jsonl")).unwrap();
+    let timing: Value = serde_json::from_str(timings.trim()).unwrap();
+    assert_eq!(timing["gateId"], "workspace_package_tests");
+    assert_eq!(timing["state"], "passed");
+    assert_eq!(timing["headRevision"], result["headRevision"]);
+    assert_eq!(timing["routeReceiptDigest"], result["routeReceiptDigest"]);
+    assert!(timing["elapsedMs"].as_u64().is_some());
     let combined = read("target/draft-shards/workspace-shards.json");
     assert_eq!(combined["state"], "passed");
     assert_eq!(combined["complete"], false);

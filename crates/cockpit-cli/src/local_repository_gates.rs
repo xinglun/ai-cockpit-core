@@ -570,6 +570,23 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     let mut launched = Vec::<String>::new();
     let mut failures = Vec::<Value>::new();
     let mut interrupted = false;
+    let mut timing = if prepared.route.stage == "pre_ci" && prepared.development.is_some() {
+        let path = resolve_target_output(
+            &prepared.repository,
+            &prepared.artifact_root.join("gate-timings.jsonl"),
+        )?;
+        fs::create_dir_all(&prepared.artifact_root)
+            .context("create development timing directory")?;
+        Some(
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(path)?,
+        )
+    } else {
+        None
+    };
     for gate_id in &prepared.execution_order {
         if prepared.take_interruption() {
             failures.push(json!({
@@ -612,6 +629,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             result["state"] = json!("blocked");
         } else {
             launched.push(gate.id.clone());
+            let started = Instant::now();
             match execute_gate(prepared, gate) {
                 Ok(execution) if execution.interrupted => {
                     result["state"] = json!("interrupted");
@@ -649,6 +667,20 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                         &gate.id
                     ));
                 }
+            }
+            if let Some(timing) = timing.as_mut() {
+                serde_json::to_writer(
+                    &mut *timing,
+                    &json!({
+                        "gateId": gate.id,
+                        "state": result["state"],
+                        "elapsedMs": started.elapsed().as_millis(),
+                        "routeReceiptDigest": prepared.route.receipt_digest,
+                        "headRevision": prepared.route.head_revision,
+                    }),
+                )?;
+                timing.write_all(b"\n")?;
+                timing.flush()?;
             }
         }
         let failed = matches!(result["state"].as_str(), Some("failed" | "blocked"));
