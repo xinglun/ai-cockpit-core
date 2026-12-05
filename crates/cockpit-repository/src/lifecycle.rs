@@ -45,6 +45,7 @@ pub struct PreflightResult {
     #[serde(flatten)]
     pub decision: GovernanceDecision,
     pub changed_paths: Vec<String>,
+    pub execution_checklist: super::ExecutionChecklist,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_admission: Option<WorkItemStatusSnapshot>,
 }
@@ -127,7 +128,7 @@ fn start_work_item_with_options_internal(
         }
     })?;
     let recovery_continuation = recovery_scaffold_exists(root, work_item_id);
-    let start_advisory =
+    let mut start_advisory =
         work_item_start_advisory_with_mode(root, work_item_id, recovery_continuation)?;
     let development_base = validate_start_entry(
         root,
@@ -147,13 +148,22 @@ fn start_work_item_with_options_internal(
         development_base: development_base.as_ref(),
         runtime,
     };
-    if let Some(receipt) = activate_not_ready_scaffold(root, &scaffold)? {
+    let activation = activate_not_ready_scaffold(root, &scaffold)?;
+    if activation.is_none() {
+        create_work_item_scaffold(root, &scaffold)?;
+    }
+    let contract_path = root.join(format!(
+        ".ai/work-items/active/{work_item_id}.contract.json"
+    ));
+    start_advisory.execution_checklist = Some(
+        super::execution_checklist::read_execution_checklist(root, &contract_path),
+    );
+    if let Some(receipt) = activation {
         return Ok(LifecycleReceipt {
             start_advisory: Some(start_advisory),
             ..receipt
         });
     }
-    create_work_item_scaffold(root, &scaffold)?;
     let timestamp = now();
     Ok(LifecycleReceipt {
         work_item_id: work_item_id.into(),
@@ -468,6 +478,7 @@ fn work_item_start_advisory_with_mode(
         schema_version: 1,
         repository_id: repository_id(&root).to_string(),
         work_item_id: work_item_id.into(),
+        execution_checklist: None,
         current_work_item_state: if recovery_continuation {
             "not_ready_recovery".into()
         } else {
@@ -2172,6 +2183,9 @@ fn preflight_work_item_internal_unlocked(
             return Ok(PreflightResult {
                 decision,
                 changed_paths,
+                execution_checklist: super::execution_checklist::execution_checklist(
+                    root, &contract,
+                ),
                 action_admission: current_runtime
                     .map(|runtime| {
                         super::work_item_status_snapshot_with_runtime(
@@ -2211,6 +2225,7 @@ fn preflight_work_item_internal_unlocked(
     Ok(PreflightResult {
         decision,
         changed_paths,
+        execution_checklist: super::execution_checklist::execution_checklist(root, &contract),
         action_admission: if active_contract.is_file() && summary_path.is_file() {
             current_runtime
                 .map(|runtime| {

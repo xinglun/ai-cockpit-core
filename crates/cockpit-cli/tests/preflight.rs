@@ -608,3 +608,88 @@ fn preflight_rejects_a_repository_with_an_unsupported_future_schema() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("INCOMPATIBLE"));
     fs::remove_dir_all(directory).expect("cleanup");
 }
+
+#[test]
+fn start_and_preflight_expose_the_same_gate_derived_checklist() {
+    let directory = tempfile::tempdir().expect("fixture repository");
+    let root = directory.path();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_baseline(root);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(
+        Command::new(binary)
+            .args(["attach", "--repo"])
+            .arg(root)
+            .output()
+            .expect("attach")
+            .status
+            .success()
+    );
+    let id = "WI-993-checklist";
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(root)
+        .args([
+            "--id",
+            id,
+            "--intent",
+            "verify an execution checklist",
+            "--goal",
+            "discover requirements before writing",
+            "--scope",
+            "docs/work-items/**,docs/reference/reference-parity*",
+            "--acceptance",
+            "list documentation requirements",
+            "--authority",
+            "authorized",
+            "--required-evidence",
+            "verification",
+        ])
+        .output()
+        .expect("start");
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+    let start: serde_json::Value = serde_json::from_slice(&start.stdout).expect("start JSON");
+    let checklist = &start["startAdvisory"]["executionChecklist"];
+    assert_eq!(checklist["documentation"], "required");
+    assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
+    assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
+    assert_eq!(
+        checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
+        id
+    );
+
+    let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    let before = fs::read(&contract).expect("Contract bytes");
+    let preflight = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(root)
+        .args(["--contract"])
+        .arg(&contract)
+        .output()
+        .expect("preflight");
+    assert!(
+        preflight.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preflight.stderr)
+    );
+    let preflight: serde_json::Value =
+        serde_json::from_slice(&preflight.stdout).expect("preflight JSON");
+    assert_eq!(&preflight["executionChecklist"], checklist);
+    assert_eq!(before, fs::read(contract).expect("unchanged Contract"));
+    assert!(
+        !root
+            .join(format!(".ai/evidence/{id}.verification.json"))
+            .exists()
+    );
+}

@@ -461,3 +461,5 @@ checkpoint 前に完全な typed plan を保存します。受入 ID は `S01` �
 ### 明示的な用量ソースとcoverage
 
 `work-item usage import`／`work_item_usage_import` は明示された `openai-response-json-v1` の単一completed response JSONのみを既存の書込lock内で一度読み、digestを照合します。計数はsource報告で、来歴は `caller_claim` のままです。信頼済みadapterや完全なtask合計ではありません。再実行は元response IDと原バイトに束縛します。累積session合計を一回の呼出しとせず、host session directoryやproviderへアクセスせず、欠損数を推定しません。取得不能の実用量は `unknown`、理由、coverage、cutoffをMarkdown／summary／full Outcomeで表示します。凍結native reportの原バイトとcutoffは維持し、過去の欠損fieldは `historical_usage_not_recorded` と表示して現在の記録で補完しません。
+
+`start` の `startAdvisory.executionChecklist`（`--prepare` の場合は `start` 内）と `preflight` の `executionChecklist` は、現在の Contract に必要な準備を示します。該当する文書のパス、frontmatter、クリーンな parity テンプレートを使い、候補を進める前に指摘を解消してください。範囲を変更したら preflight をやり直します。`outside_declared_scope` は編集の許可ではなく、準備上の指摘がないことは検証の証拠ではありません。後続の証跡は指定の段階で取得します。

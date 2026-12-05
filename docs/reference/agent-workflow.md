@@ -704,3 +704,5 @@ Unavailable actual task usage remains `unknown`, with its reason, coverage and
 cutoff shown consistently in Markdown, summary and full Outcome. Frozen native
 reports retain their original bytes and cutoff; a historical missing field is
 shown as `historical_usage_not_recorded`, not zero-filled from current usage.
+
+`startAdvisory.executionChecklist` on `start` (under `start` with `--prepare`) and `executionChecklist` on `preflight` describe the current Contract's preparation. Use the listed document paths, frontmatter, and clean parity template when applicable, and resolve findings before forwarding a candidate. Re-run preflight after changing scope. `outside_declared_scope` is not permission to edit, and an item with no preparation issue found is not evidence of verification. Later receipts must be produced at their indicated stage.

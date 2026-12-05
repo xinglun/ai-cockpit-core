@@ -62,6 +62,23 @@ impl HistoricalParityPolicy {
             .is_some_and(|heading| text.contains(heading))
     }
 
+    pub fn pending_work_item_row(&self, document: &Path, id: &str) -> Option<(String, String)> {
+        if !work_item_id_is_valid(id) {
+            return None;
+        }
+        let locale = self.locale(document);
+        let references = self
+            .required_references
+            .iter()
+            .chain(std::iter::once(&self.active_reference))
+            .map(|reference| format!("\x60{}\x60", reference.replace("{workItemId}", id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let status = locale.active.first()?;
+        let table = format!("{}\n{}\n", locale.header, self.table_divider);
+        Some((table, format!("| {id} | {status} | {references} |")))
+    }
+
     pub fn is_omission(&self, document: &Path, text: &str) -> bool {
         let locale = self.locale(document);
         let text = text.trim();
