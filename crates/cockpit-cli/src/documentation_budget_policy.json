@@ -1,0 +1,66 @@
+{
+  "baselineBytes": 22081,
+  "maximumBytes": 13248,
+  "readSet": [
+    "AGENTS.md",
+    ".ai/README.md",
+    ".ai/agent-interface.json",
+    "agents/skills/README.md",
+    "agents/skills/ordinary-work-item.md"
+  ],
+  "optionalGeneratedFile": ".ai/agent-interface.json",
+  "guideIds": [
+    "ordinary-work-item",
+    "verification-failure-recovery",
+    "provider-resource-finalization",
+    "release-upgrade-acceptance"
+  ],
+  "ordinaryForbidden": [
+    "provider",
+    "release",
+    "upgrade"
+  ],
+  "ordinaryVerification": {
+    "heading": "## before verification",
+    "required": [
+      "before launching a declared check",
+      "`work-item status`",
+      "`work-item validate`",
+      "inventory its formal receipt",
+      "reuse only fresh, complete evidence",
+      "runtime's admitted next action",
+      "../../docs/reference/agent-workflow.md#verification-evidence-reuse"
+    ]
+  },
+  "workflowReuse": {
+    "heading": "### verification evidence reuse",
+    "required": [
+      "`evidencefreshness.state=fresh`",
+      "contract digest",
+      "source snapshot",
+      "runtime executable digest",
+      "verification plan and target",
+      "complete required check/scenario set",
+      "same formal receipt bytes",
+      "without spawning those checks again",
+      "preserve the old receipt",
+      "exact current pr head",
+      "local receipt never substitutes for hosted evidence",
+      "must not launch those package tests a second time"
+    ]
+  },
+  "protectedRegressions": [
+    {
+      "gateId": "docs_acceptance",
+      "entryPoint": "__documentation-acceptance"
+    },
+    {
+      "gateId": "ci_workspace_coverage_regression",
+      "entryPoint": "native_hosted_workspace_reuses_two_targeted_packages_without_reexecution"
+    },
+    {
+      "gateId": "ci_hosted_runtime_verification_regression",
+      "entryPoint": "synthetic_hosted_runner_syncs_and_archives_a_regular_passed_receipt"
+    }
+  ]
+}

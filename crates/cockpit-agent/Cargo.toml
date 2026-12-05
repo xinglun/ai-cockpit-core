@@ -1,0 +1,21 @@
+[package]
+name = "cockpit-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+cockpit-git = { path = "../cockpit-git" }
+cockpit-protocol = { path = "../cockpit-protocol" }
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }

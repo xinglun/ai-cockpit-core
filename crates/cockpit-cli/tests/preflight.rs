@@ -1,0 +1,610 @@
+use std::{
+    fs,
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+static NEXT_REPOSITORY_ID: AtomicU64 = AtomicU64::new(0);
+
+fn commit_baseline(root: &std::path::Path) {
+    for (key, value) in [
+        ("user.email", "test@example.invalid"),
+        ("user.name", "Test"),
+    ] {
+        assert!(
+            Command::new("git")
+                .args(["config", key, value])
+                .current_dir(root)
+                .status()
+                .expect("git config")
+                .success()
+        );
+    }
+    fs::write(root.join("README.md"), "fixture baseline\n").expect("baseline README");
+    assert!(
+        Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(root)
+            .status()
+            .expect("git add baseline")
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["commit", "-qm", "fixture baseline"])
+            .current_dir(root)
+            .status()
+            .expect("git commit baseline")
+            .success()
+    );
+}
+
+fn downgrade_to_schema_one(root: &std::path::Path) {
+    for name in ["project.json", "agent-interface.json"] {
+        let path = root.join(".ai").join(name);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("protocol JSON")).expect("JSON");
+        value
+            .as_object_mut()
+            .expect("object")
+            .remove("repositorySchemaVersion");
+        fs::write(&path, serde_json::to_vec_pretty(&value).expect("JSON")).expect("write JSON");
+    }
+    let config = root.join(".ai/cockpit.toml");
+    let text = fs::read_to_string(&config).expect("config");
+    fs::write(
+        config,
+        text.lines()
+            .filter(|line| !line.starts_with("repository_schema_version"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .expect("write config");
+}
+
+fn set_schema_version(root: &std::path::Path, version: u64) {
+    for name in ["project.json", "agent-interface.json"] {
+        let path = root.join(".ai").join(name);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("protocol JSON")).expect("JSON");
+        value
+            .as_object_mut()
+            .expect("object")
+            .insert("repositorySchemaVersion".into(), version.into());
+        fs::write(&path, serde_json::to_vec_pretty(&value).expect("JSON")).expect("write JSON");
+    }
+    let config = root.join(".ai/cockpit.toml");
+    let text = fs::read_to_string(&config).expect("config");
+    fs::write(
+        config,
+        text.lines()
+            .map(|line| {
+                if line.starts_with("repository_schema_version") {
+                    format!("repository_schema_version = {version}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .expect("write config");
+}
+
+#[test]
+fn preflight_reports_yellow_when_required_evidence_is_missing() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&directory)
+        .status()
+        .expect("git init");
+    let contract_path = directory.join("contract.json");
+    fs::write(&contract_path, r#"{
+      "protocolVersion": 1,
+      "repositoryId": "fixture",
+      "intent": "verify a bounded change",
+      "goal": "exercise preflight",
+      "scope": ["contract.json"],
+      "outOfScope": [".git/**"],
+      "risk": "normal",
+      "authority": "authorized",
+      "acceptanceCriteria": ["verification"],
+      "requiredEvidenceClasses": ["verification"],
+      "baseRevision": "0123456",
+      "projectProfileDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "repositorySnapshotDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }"#).expect("contract");
+    let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract"])
+        .arg(&contract_path)
+        .output()
+        .expect("run preflight");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(json["state"], "yellow");
+    let unknowns = json["unknowns"].as_array().expect("unknowns");
+    assert!(
+        unknowns
+            .iter()
+            .any(|value| value == "material_review_projection_unavailable")
+    );
+    assert!(
+        unknowns
+            .iter()
+            .any(|value| value == "required_evidence_missing")
+    );
+    let actions = json["safe_actions"].as_array().expect("safe actions");
+    assert!(
+        actions
+            .iter()
+            .any(|value| value == "collect_required_evidence")
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("repeat the same preflight invocation"),
+        "{output:?}"
+    );
+    let recheck = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract"])
+        .arg(&contract_path)
+        .output()
+        .expect("rerun the same preflight");
+    assert!(recheck.status.success(), "{recheck:?}");
+    let recheck: serde_json::Value = serde_json::from_slice(&recheck.stdout).expect("recheck");
+    assert_eq!(recheck["state"], "yellow");
+    assert!(
+        recheck["unknowns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "required_evidence_missing")
+    );
+    fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn repeated_preflight_is_idempotent_and_reports_written_paths() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-idempotent-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&directory)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_baseline(&directory);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let attach = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&directory)
+        .output()
+        .expect("attach");
+    assert!(
+        attach.status.success(),
+        "{}",
+        String::from_utf8_lossy(&attach.stderr)
+    );
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(&directory)
+        .args([
+            "--id",
+            "WI-PREFLIGHT-IDEMPOTENT",
+            "--intent",
+            "verify preflight writes",
+            "--goal",
+            "repeat preflight without incidental writes",
+            "--scope",
+            "src/**",
+            "--out-of-scope",
+            "target/**",
+            "--acceptance",
+            "preflight is idempotent",
+            "--authority",
+            "authorized",
+            "--required-evidence",
+            "verification",
+        ])
+        .output()
+        .expect("start");
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+
+    let observer_cache = directory.join(".ai/decisions/observer-snapshot.json");
+    let observer_cache_before = fs::read(&observer_cache).ok();
+    let summary = directory.join(".ai/work-items/active/WI-PREFLIGHT-IDEMPOTENT.summary.json");
+    let contract = ".ai/work-items/active/WI-PREFLIGHT-IDEMPOTENT.contract.json";
+    let first = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract", contract])
+        .output()
+        .expect("first preflight");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first_json: serde_json::Value = serde_json::from_slice(&first.stdout).expect("first JSON");
+    assert!(
+        first_json["changedPaths"]
+            .as_array()
+            .expect("first changedPaths")
+            .iter()
+            .any(|path| path == ".ai/work-items/active/WI-PREFLIGHT-IDEMPOTENT.summary.json")
+    );
+    let summary_after_first = fs::read(&summary).expect("first summary");
+    let observer_cache_after_first = fs::read(&observer_cache).ok();
+    assert_eq!(observer_cache_after_first, observer_cache_before);
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let second = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract", contract])
+        .output()
+        .expect("second preflight");
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second_json: serde_json::Value =
+        serde_json::from_slice(&second.stdout).expect("second JSON");
+    assert_eq!(second_json["changedPaths"], serde_json::json!([]));
+    assert_eq!(
+        fs::read(&summary).expect("second summary"),
+        summary_after_first
+    );
+    assert_eq!(fs::read(&observer_cache).ok(), observer_cache_after_first);
+    fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn preflight_and_status_share_versioned_action_admission() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-admission-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&directory)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_baseline(&directory);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let attach = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&directory)
+        .output()
+        .expect("attach");
+    assert!(
+        attach.status.success(),
+        "{}",
+        String::from_utf8_lossy(&attach.stderr)
+    );
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(&directory)
+        .args([
+            "--id",
+            "WI-PREFLIGHT-ADMISSION",
+            "--intent",
+            "verify shared action admission",
+            "--goal",
+            "keep preflight, status, and rejection aligned",
+            "--scope",
+            "src/**",
+            "--out-of-scope",
+            "target/**",
+            "--acceptance",
+            "action admission is shared",
+            "--authority",
+            "authorized",
+            "--required-evidence",
+            "verification",
+        ])
+        .output()
+        .expect("start");
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+
+    let preflight = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args([
+            "--contract",
+            ".ai/work-items/active/WI-PREFLIGHT-ADMISSION.contract.json",
+        ])
+        .output()
+        .expect("preflight");
+    assert!(
+        preflight.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preflight.stderr)
+    );
+    let preflight_json: serde_json::Value =
+        serde_json::from_slice(&preflight.stdout).expect("preflight JSON");
+    let status = Command::new(binary)
+        .args(["work-item", "status", "--repo"])
+        .arg(&directory)
+        .args(["--id", "WI-PREFLIGHT-ADMISSION", "--json"])
+        .output()
+        .expect("status");
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status_json: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status JSON");
+
+    assert_eq!(
+        preflight_json["actionAdmission"], status_json,
+        "preflight must return the same versioned blockers, safe actions, and next-action projection as status"
+    );
+    assert!(status_json["actionExplanation"]["admissionDigest"].is_string());
+    assert!(status_json["actionExplanation"]["recommendedAction"].is_string());
+    fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn preflight_turns_green_after_matching_verification_evidence() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-green-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&directory)
+        .status()
+        .expect("git init");
+    commit_baseline(&directory);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let attach = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&directory)
+        .output()
+        .expect("attach");
+    assert!(attach.status.success());
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(&directory)
+        .args([
+            "--id",
+            "WI-PREFLIGHT",
+            "--intent",
+            "verify",
+            "--goal",
+            "green after evidence",
+            "--scope",
+            "src/**",
+            "--out-of-scope",
+            "target/**",
+            "--acceptance",
+            "verification passes",
+            "--authority",
+            "authorized",
+            "--required-evidence",
+            "verification",
+        ])
+        .output()
+        .expect("start");
+    assert!(
+        start.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+    let initial_preflight = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args([
+            "--contract",
+            ".ai/work-items/active/WI-PREFLIGHT.contract.json",
+        ])
+        .output()
+        .expect("initial preflight");
+    assert!(initial_preflight.status.success());
+    let checkpoint = Command::new(binary)
+        .args(["checkpoint", "--repo"])
+        .arg(&directory)
+        .args(["--id", "WI-PREFLIGHT"])
+        .output()
+        .expect("checkpoint");
+    assert!(
+        checkpoint.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&checkpoint.stderr)
+    );
+    let verify = Command::new(binary)
+        .args(["verify", "--repo"])
+        .arg(&directory)
+        .args(["--work-item", "WI-PREFLIGHT", "--command", "true"])
+        .output()
+        .expect("verify");
+    assert!(verify.status.success());
+    let output = Command::new(binary)
+        .args(["work-item", "status", "--repo"])
+        .arg(&directory)
+        .args(["--id", "WI-PREFLIGHT", "--json"])
+        .output()
+        .expect("status after verification");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(json["governanceState"], "green");
+    assert_eq!(json["verification"], "verified");
+    assert_eq!(json["evidenceFreshness"]["state"], "fresh");
+    assert!(!json["blocking"].as_bool().unwrap());
+    assert!(json["blockers"].as_array().expect("blockers").is_empty());
+    assert!(
+        !json["unknowns"]
+            .as_array()
+            .expect("unknowns")
+            .iter()
+            .any(|value| value == "evidence_stale"),
+        "current verification evidence must not remain stale: {json:#?}"
+    );
+    assert!(
+        json["safeActions"]
+            .as_array()
+            .expect("safe actions")
+            .iter()
+            .any(|action| action == "finish")
+    );
+    assert!(
+        !json["safeActions"]
+            .as_array()
+            .expect("safe actions")
+            .iter()
+            .any(|action| action == "run_preflight")
+    );
+    assert_eq!(json["actionExplanation"]["admissionState"], "allowed");
+    fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn preflight_rejects_a_repository_that_requires_migration() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-migration-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&directory)
+        .status()
+        .expect("git init");
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let attach = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&directory)
+        .output()
+        .expect("attach");
+    assert!(attach.status.success());
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(&directory)
+        .args([
+            "--id",
+            "WI-MIGRATION-PREFLIGHT",
+            "--intent",
+            "verify",
+            "--goal",
+            "migration gate",
+            "--scope",
+            "src/**",
+            "--authority",
+            "authorized",
+        ])
+        .output()
+        .expect("start");
+    assert!(start.status.success());
+    downgrade_to_schema_one(&directory);
+    let contract = directory.join(".ai/work-items/active/WI-MIGRATION-PREFLIGHT.contract.json");
+    let output = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract"])
+        .arg(&contract)
+        .output()
+        .expect("preflight");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MIGRATION_REQUIRED"));
+    fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn preflight_rejects_a_repository_with_an_unsupported_future_schema() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "cockpit-preflight-incompatible-{}-{suffix}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&directory).expect("directory");
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&directory)
+        .status()
+        .expect("git init");
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let attach = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&directory)
+        .output()
+        .expect("attach");
+    assert!(attach.status.success());
+    set_schema_version(&directory, 999);
+    let output = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(&directory)
+        .args(["--contract", ".ai/work-items/active/missing.contract.json"])
+        .output()
+        .expect("preflight");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("INCOMPATIBLE"));
+    fs::remove_dir_all(directory).expect("cleanup");
+}

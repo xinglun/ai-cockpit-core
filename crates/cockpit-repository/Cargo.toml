@@ -1,0 +1,43 @@
+[package]
+name = "cockpit-repository"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cap-std.workspace = true
+cap-fs-ext.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+cockpit-git = { path = "../cockpit-git" }
+cockpit-protocol = { path = "../cockpit-protocol" }
+cockpit-verification = { path = "../cockpit-verification" }
+cockpit-core = { path = "../cockpit-core" }
+cockpit-evidence = { path = "../cockpit-evidence" }
+cockpit-knowledge = { path = "../cockpit-knowledge" }
+hex.workspace = true
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+proc-macro2 = { version = "1.0", features = ["span-locations"] }
+syn = { version = "2.0.119", features = ["full", "visit", "parsing"] }
+toml.workspace = true
+thiserror.workspace = true
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Wdk_Storage_FileSystem",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_WindowsProgramming",
+] }

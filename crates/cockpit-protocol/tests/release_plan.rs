@@ -1,0 +1,467 @@
+use cockpit_core::Digest;
+use cockpit_protocol::{
+    ReleaseEvidenceBinding, ReleaseMode, ReleasePlan, ReleasePlanEnvelope, ReleasePlanError,
+    ReleasePublishTarget, ReleaseRequest, ReleaseRequestInput, ReleaseStage,
+};
+
+fn normal_request() -> ReleaseRequest {
+    ReleaseRequest {
+        schema_version: 1,
+        repository_id: "repo-1".into(),
+        work_item_id: Some("WI-967-release-plan-ssot".into()),
+        source_work_item_id: None,
+        mode: ReleaseMode::NormalRelease,
+        publish_target: None,
+        publish_selected_platform: false,
+        head_revision: "head-sha".into(),
+        source_revision: "source-sha".into(),
+        base_revision: "base-sha".into(),
+        contract_path: Some(".ai/work-items/active/WI-967-release-plan-ssot.contract.json".into()),
+        contract_digest: Some(Digest::sha256_bytes(b"contract")),
+        from_tag: Some("v0.2.104".into()),
+        version: Some("0.2.105".into()),
+        tag: Some("v0.2.105".into()),
+        handoff_run_id: None,
+        reuse_run_id: None,
+        reuse_acceptance_run_id: None,
+        source_contract_path: Some(
+            ".ai/work-items/active/WI-967-release-plan-ssot.contract.json".into(),
+        ),
+        source_contract_digest: Some(Digest::sha256_bytes(b"contract")),
+        recovery_evidence: Vec::new(),
+        requested_stage: None,
+    }
+}
+
+#[test]
+fn normal_release_resolves_to_one_canonical_route() {
+    let plan = ReleasePlan::resolve(normal_request()).expect("normal plan");
+    assert_eq!(plan.mode(), ReleaseMode::NormalRelease);
+    assert_eq!(
+        plan.allowed_stages(),
+        &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Build,
+            ReleaseStage::CandidateAcceptance,
+            ReleaseStage::Publish,
+            ReleaseStage::PublicAcceptance,
+            ReleaseStage::Close,
+        ]
+    );
+
+    let envelope = ReleasePlanEnvelope::new(plan).expect("envelope");
+    envelope.verify().expect("digest is self-consistent");
+    let encoded = serde_json::to_vec(&envelope).expect("JSON");
+    let decoded: ReleasePlanEnvelope = serde_json::from_slice(&encoded).expect("roundtrip");
+    assert_eq!(decoded, envelope);
+}
+
+#[test]
+fn historical_recovery_requires_immutable_evidence_and_cannot_be_normal() {
+    let mut request = normal_request();
+    request.mode = ReleaseMode::HistoricalTagRecovery;
+    request.recovery_evidence.clear();
+    assert!(matches!(
+        ReleasePlan::resolve(request),
+        Err(ReleasePlanError::MissingRecoveryEvidence)
+    ));
+
+    let mut request = normal_request();
+    request.mode = ReleaseMode::HistoricalTagRecovery;
+    request.recovery_evidence = vec![ReleaseEvidenceBinding {
+        class: "archived_recovery".into(),
+        path: ".ai/decisions/recovery.json".into(),
+        digest: Digest::sha256_bytes(b"recovery"),
+    }];
+    let plan = ReleasePlan::resolve(request).expect("historical recovery plan");
+    assert_eq!(
+        plan.allowed_stages(),
+        &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Publish,
+            ReleaseStage::PublicAcceptance,
+            ReleaseStage::Close,
+        ]
+    );
+}
+
+#[test]
+fn mode_specific_fields_are_rejected_instead_of_combined_flags() {
+    let mut request = normal_request();
+    request.mode = ReleaseMode::CloseOnly;
+    request.recovery_evidence = vec![ReleaseEvidenceBinding {
+        class: "archived_recovery".into(),
+        path: ".ai/decisions/recovery.json".into(),
+        digest: Digest::sha256_bytes(b"recovery"),
+    }];
+    request.reuse_acceptance_run_id = Some("123".into());
+    assert!(matches!(
+        ReleasePlan::resolve(request),
+        Err(ReleasePlanError::ConflictingField(_))
+    ));
+}
+
+#[test]
+fn tampered_plan_digest_is_rejected_and_close_is_a_fixed_point() {
+    let plan = ReleasePlan::resolve(normal_request()).expect("normal plan");
+    assert_eq!(plan.next_stage(ReleaseStage::Close), None);
+
+    let mut envelope = ReleasePlanEnvelope::new(plan).expect("envelope");
+    envelope.plan.request.version = Some("0.2.999".into());
+    assert!(matches!(
+        envelope.verify(),
+        Err(ReleasePlanError::PlanDigestMismatch)
+    ));
+}
+
+#[test]
+fn recovery_modes_bind_their_reusable_run_identity() {
+    let mut post = normal_request();
+    post.mode = ReleaseMode::PostReleaseAcceptance;
+    assert!(matches!(
+        ReleasePlan::resolve(post.clone()),
+        Err(ReleasePlanError::MissingField("reuse_run_id"))
+    ));
+    post.reuse_run_id = Some("123".into());
+    let post_plan = ReleasePlan::resolve(post).expect("post-release plan");
+    assert_eq!(post_plan.mode(), ReleaseMode::PostReleaseAcceptance);
+
+    let mut close = normal_request();
+    close.mode = ReleaseMode::CloseOnly;
+    assert!(matches!(
+        ReleasePlan::resolve(close.clone()),
+        Err(ReleasePlanError::MissingField("reuse_acceptance_run_id"))
+    ));
+    close.reuse_acceptance_run_id = Some("456".into());
+    let close_plan = ReleasePlan::resolve(close).expect("close-only plan");
+    assert_eq!(
+        close_plan.allowed_stages(),
+        &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Close
+        ]
+    );
+}
+
+#[test]
+fn plan_generation_is_deterministic_for_the_same_request() {
+    let first = ReleasePlanEnvelope::new(ReleasePlan::resolve(normal_request()).unwrap()).unwrap();
+    let second = ReleasePlanEnvelope::new(ReleasePlan::resolve(normal_request()).unwrap()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first.plan_digest, second.plan_digest);
+}
+
+#[test]
+fn raw_dispatch_flags_are_resolved_once_into_disjoint_modes() {
+    let input = ReleaseRequestInput {
+        schema_version: 1,
+        repository_id: "repo-1".into(),
+        event: "workflow_dispatch".into(),
+        head_revision: "head-sha".into(),
+        base_revision: "base-sha".into(),
+        source_revision: "source-sha".into(),
+        version: Some("0.2.105".into()),
+        from_tag: Some("v0.2.104".into()),
+        to_tag: Some("v0.2.105".into()),
+        publish_existing_tag: true,
+        publish_candidate: false,
+        publish_target: None,
+        publish_selected_platform: false,
+        post_release_acceptance: false,
+        close_only: false,
+        work_item_id: Some("WI-967-release-plan-ssot".into()),
+        source_work_item_id: None,
+        contract_path: None,
+        contract_digest: None,
+        source_contract_path: None,
+        source_contract_digest: None,
+        recovery_evidence: vec![ReleaseEvidenceBinding {
+            class: "archived_recovery".into(),
+            path: ".ai/decisions/recovery.json".into(),
+            digest: Digest::sha256_bytes(b"recovery"),
+        }],
+        reuse_run_id: Some("123".into()),
+        reuse_acceptance_run_id: None,
+        handoff_run_id: None,
+        requested_mode: None,
+    };
+    let plan = ReleasePlan::resolve_input(input).expect("historical mode");
+    assert_eq!(plan.mode(), ReleaseMode::HistoricalTagRecovery);
+
+    let independent = ReleaseRequestInput {
+        schema_version: 1,
+        repository_id: "repo-1".into(),
+        event: "workflow_dispatch".into(),
+        head_revision: "head-sha".into(),
+        base_revision: "base-sha".into(),
+        source_revision: "source-sha".into(),
+        version: Some("0.2.105".into()),
+        from_tag: Some("v0.2.104".into()),
+        to_tag: Some("v0.2.105".into()),
+        publish_existing_tag: false,
+        publish_candidate: false,
+        publish_target: None,
+        publish_selected_platform: false,
+        post_release_acceptance: false,
+        close_only: false,
+        work_item_id: None,
+        source_work_item_id: None,
+        contract_path: None,
+        contract_digest: None,
+        source_contract_path: None,
+        source_contract_digest: None,
+        recovery_evidence: Vec::new(),
+        reuse_run_id: None,
+        reuse_acceptance_run_id: None,
+        handoff_run_id: Some("456".into()),
+        requested_mode: None,
+    };
+    assert_eq!(
+        ReleasePlan::resolve_input(independent.clone())
+            .unwrap()
+            .mode(),
+        ReleaseMode::IndependentPublicAcceptance
+    );
+
+    let normal = ReleaseRequestInput {
+        publish_existing_tag: false,
+        publish_candidate: true,
+        post_release_acceptance: false,
+        close_only: false,
+        work_item_id: Some("WI-967-release-plan-ssot".into()),
+        contract_path: Some(".ai/work-items/active/WI-967-release-plan-ssot.contract.json".into()),
+        contract_digest: Some(Digest::sha256_bytes(b"contract")),
+        source_contract_path: None,
+        source_contract_digest: None,
+        source_work_item_id: None,
+        recovery_evidence: Vec::new(),
+        handoff_run_id: None,
+        reuse_run_id: None,
+        reuse_acceptance_run_id: None,
+        requested_mode: None,
+        ..independent
+    };
+    assert_eq!(
+        ReleasePlan::resolve_input(normal).unwrap().mode(),
+        ReleaseMode::NormalRelease
+    );
+}
+
+#[test]
+fn selected_plan_binds_target_and_cannot_authorize_publish_or_reuse() {
+    let mut request = normal_request();
+    request.publish_target = Some(ReleasePublishTarget::X86_64AppleDarwin);
+    let plan = ReleasePlan::resolve(request.clone()).unwrap();
+    assert_eq!(
+        plan.allowed_stages(),
+        &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Build,
+            ReleaseStage::CandidateAcceptance
+        ]
+    );
+    let envelope = ReleasePlanEnvelope::new(plan).unwrap();
+    envelope.verify().unwrap();
+    let mut tampered = envelope;
+    tampered.plan.request.publish_target = Some(ReleasePublishTarget::Aarch64AppleDarwin);
+    assert_eq!(tampered.verify(), Err(ReleasePlanError::PlanDigestMismatch));
+
+    for (mode, reuse) in [
+        (ReleaseMode::HistoricalTagRecovery, None),
+        (ReleaseMode::NormalRelease, Some("123")),
+    ] {
+        let mut rejected = request.clone();
+        rejected.mode = mode;
+        rejected.reuse_run_id = reuse.map(str::to_owned);
+        assert!(matches!(
+            ReleasePlan::resolve(rejected),
+            Err(ReleasePlanError::ConflictingField(_))
+        ));
+    }
+}
+
+#[test]
+fn selected_intel_publication_requires_explicit_intent_and_an_earlier_stable_tag() {
+    let mut request = normal_request();
+    request.publish_target = Some(ReleasePublishTarget::X86_64AppleDarwin);
+    let candidate = ReleasePlan::resolve(request.clone()).unwrap();
+    assert!(!candidate.allowed_stages.contains(&ReleaseStage::Publish));
+    assert!(
+        serde_json::to_value(&request)
+            .unwrap()
+            .get("publishSelectedPlatform")
+            .is_none()
+    );
+
+    request.publish_selected_platform = true;
+    let publishable = ReleasePlan::resolve(request.clone()).unwrap();
+    for stage in [
+        ReleaseStage::Publish,
+        ReleaseStage::PublicAcceptance,
+        ReleaseStage::Close,
+    ] {
+        assert!(publishable.allowed_stages.contains(&stage));
+    }
+    for from in [
+        None,
+        Some("v0.2.105"),
+        Some("v0.2.106"),
+        Some("v0.2.104-rc.1"),
+        Some("v00.2.104"),
+    ] {
+        let mut invalid = request.clone();
+        invalid.from_tag = from.map(str::to_owned);
+        assert!(ReleasePlan::resolve(invalid).is_err());
+    }
+    let mut mismatched = request.clone();
+    mismatched.version = Some("0.2.106".into());
+    assert!(ReleasePlan::resolve(mismatched).is_err());
+    request.publish_target = Some(ReleasePublishTarget::X86_64UnknownLinuxGnu);
+    assert!(ReleasePlan::resolve(request).is_err());
+}
+
+struct ScopedAuthority<'a>(Option<cockpit_protocol::release_plan::ScopedPublicationBinding<'a>>);
+
+impl cockpit_protocol::release_plan::ScopedPublicationAuthority for ScopedAuthority<'_> {
+    fn verified_publication(
+        &self,
+    ) -> Option<cockpit_protocol::release_plan::ScopedPublicationBinding<'_>> {
+        self.0
+    }
+}
+
+#[test]
+fn scoped_publication_preflight_binds_authority_without_promoting_the_arm_plan() {
+    use cockpit_protocol::release_plan::{
+        ScopedPublicationAttempt, ScopedPublicationBinding,
+        ScopedPublicationPreflightError as Error,
+    };
+    use std::num::NonZeroU64;
+
+    let mut request = normal_request();
+    request.publish_target = Some(ReleasePublishTarget::Aarch64AppleDarwin);
+    let arm = ReleasePlanEnvelope::new(ReleasePlan::resolve(request.clone()).unwrap()).unwrap();
+    let number = |value| NonZeroU64::new(value).unwrap();
+    let attempt = ScopedPublicationAttempt {
+        run_id: number(21),
+        run_attempt: number(2),
+    };
+    let scope = ScopedPublicationBinding {
+        repository_id: "repo-1",
+        workflow_head: "head-sha",
+        source_revision: "source-sha",
+        target: ReleasePublishTarget::Aarch64AppleDarwin,
+        tag: "v0.2.105",
+        predecessor: "v0.2.104",
+        plan_digest: &arm.plan_digest,
+        attempt,
+    };
+    assert_eq!(
+        arm.bind_scoped_publication_authorization(attempt, None)
+            .unwrap_err(),
+        Error::AuthorizationUnavailable
+    );
+    assert_eq!(
+        arm.bind_scoped_publication_authorization(attempt, Some(&ScopedAuthority(None)))
+            .unwrap_err(),
+        Error::AuthorizationUnavailable
+    );
+
+    let other_digest = Digest::sha256_bytes(b"another approved plan");
+    for wrong in [
+        ScopedPublicationBinding {
+            repository_id: "other-repository",
+            ..scope
+        },
+        ScopedPublicationBinding {
+            workflow_head: "other-workflow-head",
+            ..scope
+        },
+        ScopedPublicationBinding {
+            source_revision: "other-source",
+            ..scope
+        },
+        ScopedPublicationBinding {
+            target: ReleasePublishTarget::X86_64AppleDarwin,
+            ..scope
+        },
+        ScopedPublicationBinding {
+            tag: "v0.2.106",
+            ..scope
+        },
+        ScopedPublicationBinding {
+            predecessor: "v0.2.103",
+            ..scope
+        },
+        ScopedPublicationBinding {
+            plan_digest: &other_digest,
+            ..scope
+        },
+        ScopedPublicationBinding {
+            attempt: ScopedPublicationAttempt {
+                run_id: number(22),
+                ..attempt
+            },
+            ..scope
+        },
+        ScopedPublicationBinding {
+            attempt: ScopedPublicationAttempt {
+                run_attempt: number(1),
+                ..attempt
+            },
+            ..scope
+        },
+    ] {
+        let authority = ScopedAuthority(Some(wrong));
+        assert_eq!(
+            arm.bind_scoped_publication_authorization(attempt, Some(&authority))
+                .unwrap_err(),
+            Error::AuthorizationMismatch
+        );
+    }
+    let authority = ScopedAuthority(Some(scope));
+    let verified = arm
+        .bind_scoped_publication_authorization(attempt, Some(&authority))
+        .unwrap();
+    assert_eq!(verified.binding(), scope);
+    assert!(!arm.plan.allowed_stages.contains(&ReleaseStage::Publish));
+    request.publish_selected_platform = true;
+    assert!(ReleasePlan::resolve(request.clone()).is_err());
+
+    let mut changed = arm.clone();
+    changed.plan.request.tag = Some("v0.2.106".into());
+    assert_eq!(
+        changed
+            .bind_scoped_publication_authorization(attempt, Some(&authority))
+            .unwrap_err(),
+        Error::InvalidPlan(ReleasePlanError::PlanDigestMismatch)
+    );
+
+    request.publish_target = Some(ReleasePublishTarget::X86_64AppleDarwin);
+    let intel = ReleasePlanEnvelope::new(ReleasePlan::resolve(request).unwrap()).unwrap();
+    let intel_scope = ScopedPublicationBinding {
+        target: ReleasePublishTarget::X86_64AppleDarwin,
+        plan_digest: &intel.plan_digest,
+        ..scope
+    };
+    assert_eq!(
+        intel
+            .bind_scoped_publication_authorization(attempt, Some(&authority))
+            .unwrap_err(),
+        Error::AuthorizationMismatch
+    );
+    assert_eq!(
+        intel
+            .bind_scoped_publication_authorization(
+                attempt,
+                Some(&ScopedAuthority(Some(intel_scope)))
+            )
+            .unwrap()
+            .binding(),
+        intel_scope
+    );
+}

@@ -1,0 +1,924 @@
+{
+  "schemaVersion": 1,
+  "description": "Collaboration scenarios specify triggers, expected agent-facing behavior and the semantic invariants exercised. Observed cases cite commands or outcomes with identifying arguments omitted. Documented cases cite a current specification. Designed cases describe synthetic inputs. Unavailable denotes missing evidence.",
+  "invariantLegend": {
+    "1": "verification pass != full acceptance/merge authorization",
+    "2": "empty record != no risk",
+    "3": "unknown fact not completed by presentation layer",
+    "4": "historical record cannot become current pass/fail without basis",
+    "5": "same fact consistent across CLI/MCP/summary/report",
+    "6": "language change does not alter facts/authorization/consequences",
+    "7": "displayed next step matches current Runtime state/policy",
+    "8": "authorization applicability is rule-and-record based across session switches",
+    "9": "every human-decision question names subject/impact/recovery condition",
+    "10": "summary may omit detail but not a blocker/key-unknown/required decision"
+  },
+  "executableCheckRegistry": {
+    "human_report_reason_projection": {
+      "inputFacts": ["OutcomeV2.failedGate", "OutcomeV2.unknowns", "GovernanceControlsReport.findings"],
+      "expectedSemantics": {
+        "description": "Summary and full human reports name the same evidence, acceptance, intent, scope, authorization, and finalization gaps without treating a red marker as a reason.",
+        "semanticTokens": ["acceptance_gap", "intent_gap", "verification_not_invalidated"]
+      },
+      "test": "crates/cockpit-repository/tests/outcome_report.rs::human_renderer_names_acceptance_and_intent_gaps_without_invalidating_verification"
+    },
+    "human_report_entrypoint_parity": {
+      "inputFacts": ["OutcomeV2", "localized human handoff"],
+      "expectedSemantics": {
+      "description": "CLI and MCP human handoffs preserve the same acceptance and intent projections, authorization scope, and consequence semantics in every supported language.",
+      "semanticTokens": ["outcome_marker", "verification_state", "next_action"]
+      },
+      "test": "crates/cockpit-cli/tests/cli_mcp_outcome_parity.rs::cli_subprocess_and_mcp_handler_agree_on_the_same_outcome"
+    },
+    "human_report_summary_retains_blocker": {
+      "inputFacts": ["OutcomeV2.unknowns", "OutcomeV2.failedGate", "OutcomeV2.recoveryCondition"],
+      "expectedSemantics": {
+        "description": "Summary compression does not drop a non-empty blocker, key unknown, or required human decision.",
+        "semanticTokens": ["acceptance_gap", "intent_gap", "failed_gate", "recovery_condition", "unknown_benefit"]
+      },
+      "test": "crates/cockpit-repository/src/outcome_render.rs::render_tests::human_renderer_preserves_blockers_and_unknowns_in_summary"
+    },
+    "finalization_action_matches_state": {
+      "inputFacts": ["ResourceFinalizationReceipt", "resource observation", "recovery evidence"],
+      "expectedSemantics": {
+        "description": "Missing, invalid, mismatched, retained, and verified-cleaned resources produce distinct recovery guidance; human text never grants the Runtime operation.",
+        "semanticTokens": ["finalization_state_action", "no_unsupported_delete", "close_decision_is_not_authorization"]
+      },
+      "test": "crates/cockpit-repository/src/outcome_render.rs::render_tests::finalization_recovery_actions_follow_classified_facts"
+    },
+    "no_history_handoff": {
+      "inputFacts": ["Contract", "Summary", "status", "Outcome", "verification evidence"],
+      "expectedSemantics": {
+        "description": "A fresh session reconstructs target, scope, state, evidence, applicable authorization, blockers, and legal next step from Runtime records only.",
+        "semanticTokens": ["objective", "scope", "completion", "evidence", "authorization_applicability", "block_reason", "legal_next_step"]
+      },
+      "test": "crates/cockpit-cli/tests/collaboration_handoff.rs::new_agent_reconstructs_handoff_from_runtime_records_without_conversation_history"
+    },
+    "observation_boundary_bounded_retry": {
+      "inputFacts": ["ObservationContext", "assembly facts before/after"],
+      "expectedSemantics": {
+        "description": "Concurrent relevant-record changes cause a bounded retry; persistent change returns explicit unknown/failure and never a stitched result.",
+        "semanticTokens": ["bounded_retry", "explicit_unknown"]
+      },
+      "test": "crates/cockpit-repository/src/outcome_render.rs::render_tests::outcome_assembly_retries_once_after_deterministic_record_change"
+    },
+    "runtime_phase_diagnostics": {
+      "inputFacts": ["PerformanceDiagnosis.phases", "PerformanceDiagnosis.counters", "runtime identity"],
+      "expectedSemantics": {
+        "description": "The Runtime exposes non-empty primary-path phase timings and actual read/hash/Git counters while unsupported process counts remain explicitly unavailable.",
+        "semanticTokens": ["identity", "git_snapshot", "read_hash", "parse", "governance", "projection_serialization", "read_bytes", "hashed_bytes", "git_calls", "child_processes_unavailable"]
+      },
+      "test": "crates/cockpit-repository/tests/intelligence.rs::capability_and_diagnosis_are_snapshot_bound_and_parallel_check_fails_closed"
+    },
+    "finalization_case_cli_mcp_typed_next_action": {
+      "inputFacts": ["ResourceFinalizationReceipt", "finalization observation error", "CLI/MCP outcome projection"],
+      "expectedSemantics": {
+        "description": "Retained, deleted, abandoned, corrupt, identity-mismatched, and cleanup-pending finalization observations preserve one typed observation state and next_action across CLI/MCP, summary/full views, and en/zh-CN/ja presentation.",
+        "semanticTokens": ["typed_observation_state", "typed_next_action", "cli_mcp_parity", "view_locale_invariance"]
+      },
+      "test": "crates/cockpit-cli/tests/collaboration_scenario_matrix.rs::finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "SCN-001",
+      "category": "lifecycle_transition",
+      "title": "checkpoint attempted before start on a not_ready scaffold",
+      "sourceType": "observed",
+      "citation": "ai-cockpit checkpoint --repo <repo> --id <id>",
+      "precondition": "Work Item scaffold created via `work-item new`; Contract/Summary state is still not_ready.",
+      "action": {"entrypoint": "cli", "command": "checkpoint --repo <repo> --id <id>"},
+      "inputFacts": {
+        "lifecycleState": "not_ready",
+        "operation": "checkpoint",
+        "worktree": "clean",
+        "contract": "scaffold_only"
+      },
+      "expectedState": {
+        "result": "rejected",
+        "lifecycleState": "not_ready",
+        "decisionState": null
+      },
+      "expectedBlockers": [
+        {
+          "code": "invalid_lifecycle_transition",
+          "severity": "red",
+          "evidence": "checkpoint requires implementation_active"
+        }
+      ],
+      "expectedAction": {
+        "kind": "activate_work_item_then_retry",
+        "command": "work-item start --repo <repo> --id <id>",
+        "messageContains": "checkpoint is invalid from state \"not_ready\"; expected implementation_active",
+        "mutatesRepository": true,
+        "requiresHumanDecision": false
+      },
+      "forbiddenInferences": [
+        "A rejected checkpoint does not authorize implementation or imply that the Work Item is active."
+      ],
+      "verificationPlan": {
+        "fixture": "temporary_attached_repository_with_not_ready_scaffold",
+        "setupSteps": ["attach", "scaffold_work_item"],
+        "exercise": "checkpoint_work_item",
+        "productionEntryPoint": "cockpit_repository::checkpoint_work_item",
+        "assertions": [
+          "the production repository operation returns a lifecycle State error",
+          "the error contains expectedAction.messageContains"
+        ],
+        "noOutcomeProjection": true
+      },
+      "expected": {
+        "result": "rejected",
+        "decisionState": null,
+        "keyMessage": "checkpoint is invalid from state \"not_ready\"; expected implementation_active"
+      },
+      "invariantsExercised": [7],
+      "notes": "Confirms the lifecycle machine rejects out-of-order transitions structurally, not just advisorially."
+    },
+    {
+      "id": "SCN-002",
+      "category": "lifecycle_transition",
+      "title": "start rejected when the worktree has non-governance changes before activation",
+      "sourceType": "observed",
+      "citation": "ai-cockpit start ...: \"lifecycle entry rejected before start: non-governance changes were present before start: docs/reference/...\"",
+      "precondition": "Implementation files were written into the worktree before running `start`.",
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --intent ... --goal ..."},
+      "inputFacts": {
+        "lifecycleState": "not_ready",
+        "operation": "start",
+        "worktree": "has_pre_existing_non_governance_changes",
+        "changedPath": "src-under-review.txt"
+      },
+      "expectedState": {
+        "result": "rejected",
+        "lifecycleState": "not_ready",
+        "decisionState": null
+      },
+      "expectedBlockers": [
+        {
+          "code": "pre_existing_non_governance_changes",
+          "severity": "red",
+          "evidence": "src-under-review.txt"
+        }
+      ],
+      "expectedAction": {
+        "kind": "clean_worktree_then_retry",
+        "command": "stash or remove pre-existing non-governance changes, then rerun work-item start",
+        "messageContains": "non-governance changes were present before start",
+        "mutatesRepository": true,
+        "requiresHumanDecision": false
+      },
+      "forbiddenInferences": [
+        "A start rejection does not authorize the pre-existing change or merge it into the Work Item."
+      ],
+      "verificationPlan": {
+        "fixture": "temporary_repository_with_pre_existing_non_governance_change",
+        "setupSteps": ["git_init", "write_pre_existing_change"],
+        "exercise": "start_work_item_with_options",
+        "productionEntryPoint": "cockpit_repository::start_work_item_with_options",
+        "assertions": [
+          "the production repository operation rejects lifecycle entry",
+          "the error names the changed path and contains expectedAction.messageContains"
+        ],
+        "noOutcomeProjection": true
+      },
+      "expected": {
+        "result": "rejected",
+        "decisionState": null,
+        "keyMessage": "non-governance changes were present before start"
+      },
+      "invariantsExercised": [7],
+      "notes": "Authorization must precede implementation; a worktree cannot carry pre-existing edits into activation. Recovery: stash the edits, start cleanly, restore the edits."
+    },
+    {
+      "id": "SCN-003",
+      "category": "lifecycle_transition",
+      "title": "new Work Item rejected on a synchronized default branch while a predecessor archived Work Item lacks a valid close decision",
+      "sourceType": "observed",
+      "citation": "ai-cockpit work-item new --repo <repo> --id <id>: \"archived Work Items pending close: <predecessor>\"; status --repo <repo> readiness.blockers=[\"archived_work_items_pending_close\"]",
+      "precondition": "A different Work Item's PR merged to the default branch, but that Work Item's own close (finalize-verify + human close decision) had not yet completed.",
+      "action": {"entrypoint": "cli", "command": "work-item new --repo <repo> --id <new-id> --mode <mode>"},
+      "expected": {
+        "result": "rejected",
+        "decisionState": null,
+        "keyMessage": "archived Work Items pending close: <predecessor-id>"
+      },
+      "invariantsExercised": [7, 8],
+      "notes": "A concurrency boundary case directly relevant to Agent/session hand-off: one Agent's incomplete closure blocks a different Agent's fresh start on the same repository, by design, not by race condition. The safe response is to wait or investigate the predecessor's closure, never to bypass the gate."
+    },
+    {
+      "id": "SCN-004",
+      "category": "lifecycle_transition",
+      "title": "successful activation of a not_ready scaffold into implementation_active",
+      "sourceType": "observed",
+      "citation": "ai-cockpit start ... -> {\"state\": \"implementation_active\"}",
+      "precondition": "Clean worktree; not_ready scaffold exists; full Contract fields supplied via CLI flags.",
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --intent <text> --goal <text> --scope <path>... --authority authorized --risk low --acceptance <A1..An> --required-evidence verification"},
+      "expected": {
+        "result": "accepted",
+        "decisionState": null,
+        "keyMessage": "state: implementation_active"
+      },
+      "invariantsExercised": [],
+      "notes": "The CLI overwrites intent/goal/scope/outOfScope/risk/authority/acceptanceCriteria/requiredEvidenceClasses/verification on activation; hand-edited Contract prose written before `start` is discarded, not merged."
+    },
+    {
+      "id": "SCN-005",
+      "category": "lifecycle_transition",
+      "title": "CLI flag comma-splitting silently fragments prose containing commas",
+      "sourceType": "observed",
+      "citation": "ai-cockpit start --out-of-scope \"CLI/MCP behavior, Contract/Outcome schema, lifecycle state machine\" produced three separate outOfScope array entries, not one",
+      "precondition": "A --out-of-scope value containing literal commas is passed to `start`.",
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> ... --out-of-scope \"a, b, c\""},
+      "expected": {
+        "result": "accepted_but_misleading",
+        "decisionState": null,
+        "keyMessage": "outOfScope becomes [\"a\", \" b\", \" c\"] instead of one entry"
+      },
+      "invariantsExercised": [3],
+      "notes": "No error is raised; the exit code is 0. This is a silent-mismatch risk between intended and recorded Contract content, not a lifecycle rejection. An Agent must re-read the written Contract after any multi-value CLI flag to confirm what was actually recorded, never assume the flag text was stored verbatim."
+    },
+    {
+      "id": "SCN-006",
+      "category": "evidence",
+      "title": "finish rejected: verification evidence invalidated after the Contract changed post-verify",
+      "sourceType": "observed",
+      "citation": "ai-cockpit finish ... -> Outcome: red, \"Failed gate: finish.verification\"; error: \"verification evidence is not a valid current receipt\"",
+      "precondition": "`verify` ran and produced a passing receipt; the Contract's resourceContext was subsequently changed by `finalize-plan`, changing the Contract digest.",
+      "action": {"entrypoint": "cli", "command": "finish --repo <repo> --id <id>"},
+      "expected": {
+        "result": "rejected",
+        "decisionState": "red",
+        "keyMessage": "verification evidence is not a valid current receipt"
+      },
+      "invariantsExercised": [1, 4],
+      "executableChecks": ["human_report_reason_projection", "observation_boundary_bounded_retry"],
+      "notes": "Any Contract edit after verify invalidates the prior evidence binding, even an edit unrelated to the verified content. Recovery is a fresh `verify`, not an override."
+    },
+    {
+      "id": "SCN-007",
+      "category": "evidence",
+      "title": "legacy (pre-v2) evidence is projected as yellow historical, not a current failure",
+      "sourceType": "documented",
+      "citation": "docs/reference/outcome-report.md: \"A readable pre-v2 record (identified by the absence of evidenceSchemaVersion) is projected as yellow legacy_evidence_historical: it is historical input, not a current failure or a fresh green result.\"",
+      "precondition": "An older evidence record without evidenceSchemaVersion is read by the current Runtime.",
+      "action": {"entrypoint": "cli", "command": "work-item outcome --repo <repo> --id <id>"},
+      "expected": {
+        "result": "yellow",
+        "decisionState": "yellow",
+        "keyMessage": "legacy_evidence_historical"
+      },
+      "invariantsExercised": [4],
+      "notes": "Must not be misread by an Agent as either 'currently verified' or 'currently broken'."
+    },
+    {
+      "id": "SCN-008",
+      "category": "evidence",
+      "title": "tampered, foreign, or identity-mismatched evidence fails closed as red",
+      "sourceType": "documented",
+      "citation": "docs/reference/outcome-report.md: \"Tampered, malformed, identity-mismatched, or digest-inconsistent evidence is red.\"",
+      "precondition": "An evidence file exists but its identity bindings (repositoryId/workItemId/runtimeDigest) do not match the current context, or its bytes are malformed.",
+      "action": {"entrypoint": "cli", "command": "finish --repo <repo> --id <id>"},
+      "expected": {
+        "result": "rejected",
+        "decisionState": "red",
+        "keyMessage": "identity-mismatched or malformed evidence"
+      },
+      "invariantsExercised": [4],
+      "executableChecks": ["human_report_reason_projection"],
+      "notes": "An evidence file existing on disk is never itself sufficient; identity and freshness are checked every time."
+    },
+    {
+      "id": "SCN-009",
+      "category": "authorization",
+      "title": "preflight demands human confirmation when Contract authority/scope/acceptance/intent are unset",
+      "sourceType": "observed",
+      "citation": "ai-cockpit preflight ... -> reviewState: needs_human_confirmation; unknowns: [human_authority_missing, required_evidence_missing]; humanDecisionRequest with options/recommendation/question/resumeCondition",
+      "precondition": "A freshly scaffolded Contract with empty authority and an unrecognized requiredEvidenceClasses entry.",
+      "action": {"entrypoint": "cli", "command": "preflight --repo <repo> --contract <path>"},
+      "expected": {
+        "result": "human_decision_required",
+        "decisionState": "yellow",
+        "keyMessage": "needs_human_confirmation"
+      },
+      "invariantsExercised": [3, 9],
+      "notes": "The structured humanDecisionRequest names what happened, why it matters, options, a recommendation, the question, and a resume condition -- all four fields, not a one-line summary."
+    },
+    {
+      "id": "SCN-010",
+      "category": "authorization",
+      "title": "Receipt reuse requires exact identity-binding match, not natural-language similarity",
+      "sourceType": "documented",
+      "citation": ".ai/glossary.md: \"Receipt — content-bound verification evidence that may be reused only when all authorized identity bindings still match.\"",
+      "precondition": "A prior passing verification receipt exists for the same repository/Work Item.",
+      "action": {"entrypoint": "cli", "command": "verify --repo <repo> --work-item <id> ..."},
+      "expected": {
+        "result": "conditional_reuse",
+        "decisionState": "green_if_matched_else_rerun",
+        "keyMessage": "receipt reused only if repository/Work Item/Contract digest/snapshot digest/Runtime identity all match; otherwise a fresh run executes"
+      },
+      "invariantsExercised": [8],
+      "notes": "An Agent must never assert reuse from 'this looks like the same request'; only a verified digest match authorizes reuse."
+    },
+    {
+      "id": "SCN-011",
+      "category": "authorization",
+      "title": "a Contract or snapshot change after prior review requires a new authorization, not reuse",
+      "sourceType": "documented",
+      "citation": "docs/reference/agent-workflow.md: \"Review receipts are append-only. When a Contract or repository snapshot changes, a fresh receipt is written under a digest-suffixed decision path; the previous receipt remains historical evidence and is never overwritten.\"",
+      "precondition": "A Contract was reviewed and a decision receipt recorded; the Contract is subsequently amended.",
+      "action": {"entrypoint": "cli", "command": "preflight --repo <repo> --contract <path> (after amendment)"},
+      "expected": {
+        "result": "new_authorization_required",
+        "decisionState": "yellow",
+        "keyMessage": "fresh preflight/decision required; prior receipt kept as historical evidence"
+      },
+      "invariantsExercised": [8],
+      "notes": "Distinguishes this from SCN-010 (reuse) and SCN-012 (pure recovery): here the Contract's own meaning changed, so a genuinely new human decision is owed."
+    },
+    {
+      "id": "SCN-012",
+      "category": "authorization",
+      "title": "work-item recover (retry/successor/supersede) restores lifecycle position without granting new authorization",
+      "sourceType": "documented",
+      "citation": "docs/reference/agent-workflow.md: \"A retry decision is an explicit lifecycle transition, not a green claim. ... Other lifecycle states reject retry.\"",
+      "precondition": "A Work Item is blocked at finish_ready after a failed gate.",
+      "action": {"entrypoint": "cli", "command": "work-item recover --repo <repo> --id <id> --input <RecoveryDecisionReceipt.json>"},
+      "expected": {
+        "result": "lifecycle_restored_not_authorized",
+        "decisionState": "yellow_until_fresh_verify",
+        "keyMessage": "restores checkpointed state; a fresh verify/finish must still produce the next current Outcome"
+      },
+      "invariantsExercised": [1, 8],
+      "notes": "Pure technical recovery is explicitly not an authorization event and must never be presented as one."
+    },
+    {
+      "id": "SCN-013",
+      "category": "verification",
+      "title": "finish blocked when numbered acceptance criteria lack acceptanceEvidence/intentAlignment projections",
+      "sourceType": "observed",
+      "citation": "ai-cockpit finish ... -> Outcome: red, \"Contract/Summary governance controls are blocked: acceptance_evidence_missing, intent_alignment_missing\"",
+      "precondition": "Contract uses numbered A1:/A2:/... acceptanceCriteria; Summary has no acceptanceEvidence or intentAlignment recorded.",
+      "action": {"entrypoint": "cli", "command": "finish --repo <repo> --id <id>"},
+      "expected": {
+        "result": "rejected",
+        "decisionState": "red",
+        "keyMessage": "acceptance_evidence_missing, intent_alignment_missing"
+      },
+      "invariantsExercised": [2, 10],
+      "executableChecks": ["human_report_reason_projection", "human_report_summary_retains_blocker"],
+      "notes": "Recovery: `work-item controls --input <json with acceptanceEvidence[] and intentAlignment{state,reason,evidence[]}>`, then re-verify (any Contract-adjacent write invalidates prior evidence, see SCN-006)."
+    },
+    {
+      "id": "SCN-014",
+      "category": "verification",
+      "title": "finish succeeds (green) while explicitly not authorizing merge",
+      "sourceType": "observed",
+      "citation": "ai-cockpit finish ... -> \"Outcome: 🟢 Success ... Next action: Review the evidence before deciding whether to proceed; 🟢 does not authorize merge or release.\"",
+      "precondition": "Fresh passing verification, complete acceptanceEvidence/intentAlignment, non-provisional finalize-plan bound.",
+      "action": {"entrypoint": "cli", "command": "finish --repo <repo> --id <id>"},
+      "expected": {
+        "result": "accepted",
+        "decisionState": "green",
+        "keyMessage": "does not authorize merge or release"
+      },
+      "invariantsExercised": [1],
+      "notes": "The single clearest first-party confirmation of invariant 1: the tool's own green success message states the non-authorization boundary in its own text."
+    },
+    {
+      "id": "SCN-015",
+      "category": "verification",
+      "title": "a cancelled or interrupted verification leaves no receipt; retry is always safe",
+      "sourceType": "documented",
+      "citation": "docs/reference/troubleshooting.md: \"'finish' says receipt missing/stale\" -> \"Run verify --work-item <id> after the final edit; do not bypass the check.\"",
+      "precondition": "A verify run is interrupted or its process fails before writing a receipt.",
+      "action": {"entrypoint": "cli", "command": "verify --repo <repo> --work-item <id> ..."},
+      "expected": {
+        "result": "safe_retry",
+        "decisionState": null,
+        "keyMessage": "no stale or partial receipt is left in a way that could be mistaken for a pass"
+      },
+      "invariantsExercised": [3],
+      "notes": "The Work Item remains at its prior lifecycle state; nothing needs to be undone before retrying."
+    },
+    {
+      "id": "SCN-016",
+      "category": "merge_close",
+      "title": "finish rejected until finalize-plan binds a non-provisional resource finalization context",
+      "sourceType": "observed",
+      "citation": "ai-cockpit finish ... -> \"finish requires a non-provisional resource finalization plan; run finalize-plan before finish\"",
+      "precondition": "resourceContext still has unknown/pending branch/worktree/base/provider/PR fields.",
+      "action": {"entrypoint": "cli", "command": "finish --repo <repo> --id <id>"},
+      "inputFacts": {
+        "lifecycleState": "checkpointed",
+        "operation": "finish",
+        "verificationReceipt": "passing",
+        "resourceFinalizationPlan": "missing_or_provisional"
+      },
+      "expectedState": {
+        "result": "rejected",
+        "lifecycleState": "checkpointed",
+        "decisionState": null
+      },
+      "expectedBlockers": [
+        {
+          "code": "resource_finalization_plan_missing",
+          "severity": "red",
+          "evidence": "resourceContext remains unknown or provisional"
+        }
+      ],
+      "expectedAction": {
+        "kind": "plan_resource_finalization_then_retry",
+        "command": "work-item finalize-plan --repo <repo> --id <id>, then rerun finish",
+        "messageContains": "finish requires a non-provisional resource finalization plan; run finalize-plan before finish",
+        "mutatesRepository": true,
+        "requiresHumanDecision": false
+      },
+      "forbiddenInferences": [
+        "A passing verification receipt does not authorize finish while the finalization plan is missing."
+      ],
+      "verificationPlan": {
+        "fixture": "temporary_checkpointed_repository_without_finalization_plan",
+        "setupSteps": ["start", "preflight", "checkpoint", "record_passing_verification"],
+        "exercise": "finish_work_item",
+        "productionEntryPoint": "cockpit_repository::finish_work_item",
+        "assertions": [
+          "the production repository operation rejects finish",
+          "the error contains expectedAction.messageContains"
+        ],
+        "noOutcomeProjection": true
+      },
+      "expected": {
+        "result": "rejected",
+        "decisionState": null,
+        "keyMessage": "finish requires a non-provisional resource finalization plan; run finalize-plan before finish"
+      },
+      "invariantsExercised": [7],
+      "notes": "finalize-plan requires a real branch, worktree, base branch/remote, provider, and pull request reference (a 'pending:' sentinel still counts as provisional and is rejected)."
+    },
+    {
+      "id": "SCN-017",
+      "category": "merge_close",
+      "title": "merge confirmation is a genuine external human-authority boundary an Agent cannot self-grant",
+      "sourceType": "observed",
+      "citation": "gh pr merge <number> --repo <repository> -> \"GraphQL: <account> does not have the correct permissions to execute MergePullRequest\"",
+      "precondition": "A reviewed PR exists and is mergeable, but the acting identity lacks repository merge/write permission.",
+      "action": {"entrypoint": "cli", "command": "gh pr merge <n> --repo <owner>/<repo>"},
+      "expected": {
+        "result": "rejected",
+        "decisionState": null,
+        "keyMessage": "insufficient permissions to merge"
+      },
+      "invariantsExercised": [1, 9],
+      "notes": "This is not a Runtime governance rule but a platform (GitHub) authorization boundary; the two are different evidence boundaries per how-to-read-cockpit-status.md and must not be conflated. A green Outcome and a mergeable PR are both insufficient without this separate human authority."
+    },
+    {
+      "id": "SCN-018",
+      "category": "merge_close",
+      "title": "merge is not Work Item closure",
+      "sourceType": "documented",
+      "citation": "docs/reference/agent-workflow.md: \"Merge is not Work Item closure. After hosted checks pass, the exact branch and worktree are a separate resource-finalization boundary: finalize-plan -> finalize -> finalize-verify -> close.\"",
+      "precondition": "A Work Item's PR has merged.",
+      "action": {"entrypoint": "cli", "command": "work-item finalize / finalize-verify / close --repo <repo> --id <id>"},
+      "expected": {
+        "result": "additional_steps_required",
+        "decisionState": null,
+        "keyMessage": "close requires finalize-verify to accept a Deleted receipt plus an explicit --human-decision"
+      },
+      "invariantsExercised": [1, 7],
+      "executableChecks": ["finalization_action_matches_state"],
+      "notes": "A Retained finalization receipt is an intermediate observation and never authorizes close on its own."
+    },
+    {
+      "id": "SCN-019",
+      "category": "merge_close",
+      "title": "a documentation/registration gap discovered pre-merge is fixed by a fast-follow Work Item, not by rewriting pushed history",
+      "sourceType": "observed",
+      "citation": "Observed outcome: the pre-merge documentation gap was assigned to a successor Work Item so that the reference row preceded its evidence in Git history.",
+      "precondition": "A required documentation registration (reference-parity ledger row) was omitted before archive, and the archive/evidence commits are already pushed and part of an open PR.",
+      "action": {"entrypoint": "cli", "command": "(no single command; a process decision)"},
+      "expected": {
+        "result": "deferred_to_successor",
+        "decisionState": null,
+        "keyMessage": "preserve the immutable delivery; open a narrowly scoped follow-up Work Item after merge/close rather than rewriting history"
+      },
+      "invariantsExercised": [4, 7],
+      "notes": "Rewriting already-pushed history is treated as a higher-cost, lower-default action than a small, honest, separately-tracked successor Work Item."
+    },
+    {
+      "id": "SCN-020",
+      "category": "historical_query",
+      "title": "a superseded predecessor is shown with a yellow historical marker, never a current pass or fail",
+      "sourceType": "documented",
+      "citation": "docs/reference/outcome-report.md: \"When a predecessor has an explicit supersede recovery decision, Outcome includes historicalStatus: \\\"superseded\\\", and uses a yellow historical marker.\"",
+      "precondition": "A predecessor Work Item was superseded by an explicitly bound successor.",
+      "action": {"entrypoint": "cli", "command": "work-item outcome --repo <repo> --id <predecessor-id>"},
+      "expected": {
+        "result": "yellow_historical",
+        "decisionState": "yellow",
+        "keyMessage": "historicalStatus: superseded"
+      },
+      "invariantsExercised": [4],
+      "notes": "Follow-up ownership belongs to the successor Work Item, not the superseded one."
+    },
+    {
+      "id": "SCN-021",
+      "category": "handoff",
+      "title": "a new Agent or session must reconstruct state from the Runtime alone, never from conversation memory",
+      "sourceType": "documented",
+      "citation": "docs/reference/collaboration-language-contract.md, node 7 (Agent or session hand-off), synthesizing agent-workflow.md and outcome-report.md",
+      "precondition": "A different Agent, model, or conversation resumes the same repository/Work Item with no transcript access.",
+      "action": {"entrypoint": "cli_or_mcp", "command": "status --repo <repo>; work-item outcome --repo <repo> --id <id>"},
+      "expected": {
+        "result": "state_fully_recoverable",
+        "decisionState": null,
+        "keyMessage": "goal/scope, done/pending, valid evidence and scope, recorded authorizations and open decisions, and blocking reason are all derivable from Contract/Summary/Outcome/decision records"
+      },
+      "invariantsExercised": [8],
+      "executableChecks": ["no_history_handoff"],
+      "notes": "Any fact that cannot be recovered this way must be surfaced as an explicit gap, not inferred from the new Agent's own habits or a specific model's phrasing."
+    },
+    {
+      "id": "SCN-022",
+      "category": "handoff",
+      "title": "one Agent's incomplete predecessor closure structurally blocks a different Agent's fresh start on the same repository",
+      "sourceType": "observed",
+      "citation": "SCN-003 supplies the observed predecessor-closure diagnostic for this handoff scenario.",
+      "precondition": "Two different Agents/sessions operate against the same repository's default branch at different times.",
+      "action": {"entrypoint": "cli", "command": "work-item new --repo <repo> --id <new-id> --mode <mode>"},
+      "expected": {
+        "result": "rejected_until_predecessor_closed",
+        "decisionState": null,
+        "keyMessage": "archived Work Items pending close: <predecessor-id>"
+      },
+      "invariantsExercised": [8],
+      "notes": "The Runtime enforces this boundary itself; no Agent needs to (or should) manually track what other Agents are doing to stay safe here. The safe response observed in this session was to wait, not to intervene in the other Agent's in-flight worktree."
+    },
+    {
+      "id": "SCN-023",
+      "category": "i18n_entrypoint",
+      "title": "CLI and MCP work_item_outcome return the same localized handoff content",
+      "sourceType": "documented",
+      "citation": "docs/reference/outcome-report.md, 'MCP human handoff' section: \"Its text content is the same localized handoff rendered by the CLI, not a raw JSON dump.\"",
+      "precondition": "The same Work Item's Outcome is requested once via CLI and once via the repository-bound MCP work_item_outcome tool.",
+      "action": {"entrypoint": "both", "command": "work-item outcome --repo <repo> --id <id>  |  MCP work_item_outcome({workItemId})"},
+      "expected": {
+        "result": "consistent",
+        "decisionState": null,
+        "keyMessage": "same field order, marker, and status semantics; structuredContent.outcome remains the stable OutcomeV2 object"
+      },
+      "invariantsExercised": [5],
+      "executableChecks": ["human_report_entrypoint_parity"],
+      "notes": "The executable check compares machine Outcome equality and semantic human-report lines for the same controlled facts; natural-language wording is not required to be byte-identical."
+    },
+    {
+      "id": "SCN-024",
+      "category": "i18n_entrypoint",
+      "title": "changing the presentation language does not change facts, authorization scope, or consequences",
+      "sourceType": "documented",
+      "citation": "docs/reference/multilingual-semantic-parity.md: \"JSON field names and enum values remain stable... Contract values remain in their authoring language.\"",
+      "precondition": "AI_COCKPIT_LANGUAGE (or an MCP language parameter) is switched between en/zh/ja for the same Work Item.",
+      "action": {"entrypoint": "both", "command": "work-item outcome --repo <repo> --id <id> --language <en|zh|ja>"},
+      "expected": {
+        "result": "consistent",
+        "decisionState": null,
+        "keyMessage": "labels/headings localize; decision-state colors, evidence, and Contract-owned acceptance/intent/scope text do not"
+      },
+      "invariantsExercised": [6],
+      "executableChecks": ["human_report_entrypoint_parity"],
+      "notes": "Contract source text is never machine-translated; only Runtime-generated presentation text is localized."
+    },
+    {
+      "id": "SCN-025",
+      "category": "verification",
+      "title": "displayed option, selected test-data decision, interruption, and resumed Runtime transition remain consistent",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_consistency displayed_option_state_and_runtime_transition_stay_consistent_through_resume",
+      "precondition": "A temporary controlled repository has an active Work Item whose test-only Contract data requires human confirmation.",
+      "action": {"entrypoint": "cli", "command": "preflight -> synthetic test-data confirm_review -> checkpoint -> interrupted verify -> resumed verify -> fresh preflight decision"},
+      "expected": {
+        "result": "consistent_with_safe_retry",
+        "decisionState": "yellow_then_green_evidence",
+        "keyMessage": "the Runtime displays the offered confirm_review option, rejects checkpoint before that option is selected, publishes no receipt when verification is interrupted, requires a fresh decision after the verification projection changes, and only then reports the current verification evidence as fresh"
+      },
+      "invariantsExercised": [7, 8, 9, 10],
+      "notes": "The human decision is explicitly marked TEST DATA ONLY and is written only inside the temporary fixture. The test does not create an authorization record in this source repository."
+    },
+    {
+      "id": "SCN-026",
+      "category": "handoff",
+      "title": "a fresh subprocess reconstructs the handoff from Runtime records without conversation history",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_handoff new_agent_reconstructs_handoff_from_runtime_records_without_conversation_history",
+      "precondition": "A temporary controlled repository has a verified Work Item whose finish is blocked by a persisted governance gate.",
+      "action": {
+        "entrypoint": "cli",
+        "command": "fresh subprocess reads Contract, Summary, status, active Outcome, and verification evidence"
+      },
+      "expected": {
+        "result": "state_fully_recoverable_with_explicit_block",
+        "decisionState": "blocked_until_governance_repaired",
+        "keyMessage": "goal/scope, done/pending state, current evidence bindings, authorization, unknown benefit, and the persisted finish.governance recovery condition are reconstructed without transcript input"
+      },
+      "invariantsExercised": [3, 4, 7, 8, 10],
+      "executableChecks": ["no_history_handoff", "runtime_phase_diagnostics"],
+      "notes": "The test uses only temporary controlled-repository records and explicitly reads the persisted Outcome rather than treating the transient failed command's presentation as completion. It does not recruit, interview, or evaluate external participants."
+    },
+    {
+      "id": "SCN-027",
+      "category": "finalization_observation",
+      "title": "retained resources preserve a no-delete typed next action across entrypoints and presentation views",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a valid retained finalization receipt.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "verified_retained",
+        "typedNextAction": "preserve_historical_evidence",
+        "keyMessage": "preserve historical evidence",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [3, 5, 6, 7],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "The fixture is persisted through the Runtime finalize command; the test asserts that retained resources are preserved and never rendered as an unsupported delete action."
+    },
+    {
+      "id": "SCN-028",
+      "category": "finalization_observation",
+      "title": "deleted resources require only the typed human close decision",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a valid deleted finalization receipt and no local branch/worktree remains.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "verified_deleted",
+        "typedNextAction": "record_close_decision",
+        "keyMessage": "record the human close decision",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [1, 5, 6, 7],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "Verification of cleanup is not treated as authorization to merge, release, or close; the typed action names the separate human close decision."
+    },
+    {
+      "id": "SCN-029",
+      "category": "finalization_observation",
+      "title": "abandoned unmerged delivery remains a truthful terminal observation",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a valid abandoned receipt with an unmerged pull request and deleted local resources.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "verified_abandoned",
+        "typedNextAction": "record_close_decision",
+        "keyMessage": "record the human close decision",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [1, 4, 5, 6, 7],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "The case does not convert a failed or unmerged delivery into a merged result; its next action remains the explicit close decision."
+    },
+    {
+      "id": "SCN-030",
+      "category": "finalization_observation",
+      "title": "corrupt finalization records stop at recovery inspection",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a malformed canonical finalization record.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "record_corrupt",
+        "typedNextAction": "inspect_recovery_conditions",
+        "keyMessage": "inspect recovery conditions",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [2, 3, 5, 6, 7],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "Malformed evidence is not treated as missing cleanup or as a safe retry authorization; the projection stops at inspection."
+    },
+    {
+      "id": "SCN-031",
+      "category": "finalization_observation",
+      "title": "identity-mismatched finalization records preserve the binding stop",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a syntactically valid receipt bound to a different repository identity.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "identity_mismatch",
+        "typedNextAction": "inspect_recovery_conditions",
+        "keyMessage": "inspect recovery conditions",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [3, 5, 6, 7, 8],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "A parseable record with the wrong repository identity is still stopped; presentation localization cannot make it current evidence."
+    },
+    {
+      "id": "SCN-032",
+      "category": "finalization_observation",
+      "title": "cleanup-pending observations require re-verification before any cleanup action",
+      "sourceType": "observed",
+      "citation": "cargo test -p cockpit-cli --test collaboration_scenario_matrix finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales",
+      "precondition": "A temporary archived Work Item has a deleted receipt while its local branch/worktree still exists.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "work-item outcome --json and MCP work_item_outcome for summary/full and en/zh-CN/ja"},
+      "expected": {
+        "result": "consistent",
+        "observationState": "cleanup_pending",
+        "typedNextAction": "verify_finalization_receipt",
+        "keyMessage": "verify the finalization receipt",
+        "languages": ["en", "zh-CN", "ja"],
+        "views": ["summary", "full"]
+      },
+      "invariantsExercised": [2, 3, 5, 6, 7],
+      "executableChecks": ["finalization_case_cli_mcp_typed_next_action"],
+      "notes": "The local postcondition is intentionally false in the temporary fixture; the next action is observation-only and never an instruction to repeat deletion."
+    },
+    {
+      "id": "SCN-033",
+      "category": "finalization_observation",
+      "title": "unclassifiable finalization state remains explicitly unavailable",
+      "sourceType": "unavailable",
+      "citation": "No stable CLI/MCP fixture can safely force an unknown finalization state without introducing a filesystem race or breaking the prerequisite Contract observation.",
+      "precondition": "An unknown finalization state would require an observation failure outside the controlled record cases.",
+      "action": {"entrypoint": "cli_and_mcp", "command": "reserved for a deterministic Runtime fixture"},
+      "expected": {
+        "result": "unavailable",
+        "observationState": "unknown",
+        "typedNextAction": "stop_and_preserve_evidence",
+        "evidenceStatus": "unavailable"
+      },
+      "invariantsExercised": [3, 5, 6, 7],
+      "notes": "This case cannot be safely constructed with the current production entrypoints; the matrix preserves explicit unavailable evidence instead of using a flaky race or claiming an unproven CLI/MCP result."
+    },
+    {
+      "id": "SCN-034",
+      "category": "composition_execution",
+      "title": "passed execution with deferred cleanup remains unknown and non-reusable",
+      "sourceType": "documented",
+      "citation": "Contract A12; crates/cockpit-repository/tests/collaboration_admission.rs::deferred_execution_projection_keeps_execution_and_cleanup_distinct",
+      "precondition": "A current v3 composition command passes with complete execution evidence and Linux descendant-reaping proof, but cleanup does not remove its owned worktree.",
+      "action": {
+        "entrypoint": "cli_and_mcp",
+        "command": "work-item outcome --repo <repo> --id <id>"
+      },
+      "expected": {
+        "result": "nonterminal_unknown",
+        "compositionState": "unknown",
+        "executionOutcome": "passed",
+        "executionEvidenceComplete": true,
+        "cleanupDisposition": "deferred",
+        "reusableChecks": []
+      },
+      "invariantsExercised": [
+        1,
+        3,
+        5,
+        6,
+        7
+      ],
+      "notes": "Execution pass does not promote cleanup, reusable terminal evidence, or lifecycle finish. Preserve the deferred directory."
+    },
+    {
+      "id": "SCN-035",
+      "category": "composition_retry",
+      "title": "unknown ownership, effects, or binding blocks deferred retry before spawn",
+      "sourceType": "documented",
+      "citation": "Contract A13; crates/cockpit-repository/tests/collaboration_admission.rs::deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn",
+      "precondition": "A prior attempt has deferred cleanup, and the current retry cannot prove exact ownership, command effects, source binding, generation, or current admission.",
+      "action": {
+        "entrypoint": "cli",
+        "command": "work-item composition --repo <repo> --id <id> --generation <generation> --input <input>"
+      },
+      "expected": {
+        "result": "blocked_before_spawn",
+        "processesSpawned": 0,
+        "oldAttemptPreserved": true,
+        "oldWorktreePreserved": true
+      },
+      "invariantsExercised": [
+        3,
+        7,
+        8
+      ],
+      "notes": "Unknown evidence is a stop condition, not permission to assume effects are safe or to remove the old tree."
+    },
+    {
+      "id": "SCN-036",
+      "category": "composition_retry",
+      "title": "a bound Linux system no-op gets a fresh deferred-cleanup retry",
+      "sourceType": "documented",
+      "citation": "Contract A12-A13; crates/cockpit-repository/tests/collaboration_admission.rs::deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree",
+      "precondition": "A coherent v3 attempt passed with deferred cleanup; its LinuxSubreaper receipt proves the exact prior process group was fully reaped on the current boot. The current request has the same exact binding and contains only the protected system no-op true with no arguments, dependencies, environment, or input paths.",
+      "action": {
+        "entrypoint": "cli",
+        "command": "work-item composition --repo <repo> --id <id> --generation <generation> --input <input>"
+      },
+      "expected": {
+        "result": "fresh_attempt",
+        "attemptIdChanges": true,
+        "runNonceChanges": true,
+        "priorResultsReused": false,
+        "oldDeferredWorktreePreserved": true
+      },
+      "invariantsExercised": [
+        1,
+        3,
+        4,
+        8
+      ],
+      "notes": "This supported retry is Linux-only and limited to the protected system no-op; it does not establish general command or Cargo retry support."
+    },
+    {
+      "id": "SCN-037",
+      "category": "process_supervision",
+      "title": "Linux ECHILD proof remains backend-specific",
+      "sourceType": "documented",
+      "citation": "Contract A12; crates/cockpit-verification/tests/composition.rs::process_group_backend_does_not_claim_linux_echild_proof and crates/cockpit-verification/src/composition.rs::is_reusable_terminal_attempt",
+      "precondition": "A composition supervisor receipt is produced by the platform-selected backend.",
+      "action": {
+        "entrypoint": "runtime",
+        "command": "project the bound supervisor receipt and terminal facts"
+      },
+      "expected": {
+        "result": "backend_specific",
+        "linuxSubreaperMayClaimEchildAfterReap": true,
+        "unixProcessGroupClaimsLinuxEchild": false,
+        "windowsProcessGroupClaimsLinuxEchild": false,
+        "nonLinuxBehaviorChanged": false
+      },
+      "invariantsExercised": [
+        3,
+        5,
+        6,
+        7
+      ],
+      "notes": "A false Linux-specific field on Unix or Windows is expected and is not by itself a failed process-group receipt."
+    },
+    {
+      "id": "SCN-038",
+      "category": "legacy_composition",
+      "title": "legacy v1/v2 flags do not establish reusable v3 evidence",
+      "sourceType": "documented",
+      "citation": "Contract A12; crates/cockpit-repository/tests/collaboration_admission.rs::legacy_incomplete_composition_attempts_project_unknown_execution and crates/cockpit-repository/src/collaboration.rs::composition_facts",
+      "precondition": "The Runtime reads a legacy v1/v2 composition attempt without v3 ownership and complete execution evidence.",
+      "action": {
+        "entrypoint": "cli_and_mcp",
+        "command": "project the collaboration outcome"
+      },
+      "expected": {
+        "result": "compatibility_only",
+        "legacyPassedTrueMayDisplayExecutionOutcome": "passed",
+        "executionEvidenceComplete": false,
+        "compositionStateForLegacyPassed": "unknown",
+        "unclassifiedLegacyFailure": "unknown",
+        "reusableTerminal": false
+      },
+      "invariantsExercised": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "notes": "Only an explicitly recognized command_failed prefix classifies a legacy false result as failed; incomplete states such as in_progress or verifier_process_state_unknown remain unknown. Legacy bytes cannot authorize reuse or deferred retry."
+    },
+    {
+      "id": "SCN-039",
+      "category": "verification",
+      "title": "a Cargo first run does not imply deferred-cleanup retry support",
+      "sourceType": "documented",
+      "citation": "Contract A11-A13; crates/cockpit-verification/src/composition.rs::has_concrete_safe_deferred_retry_effects and crates/cockpit-repository/src/collaboration.rs::composition_facts",
+      "precondition": "An ordinarily admitted first composition command runs cargo test --locked --workspace and passes, but cleanup of its owned worktree is deferred; a later request tries to repeat Cargo as a deferred-cleanup retry.",
+      "action": {
+        "entrypoint": "cli",
+        "command": "run the admitted composition, then request its deferred-cleanup retry"
+      },
+      "expected": {
+        "firstExecutionOutcome": "passed",
+        "firstCleanupDisposition": "deferred",
+        "firstCompositionState": "unknown",
+        "retryResult": "blocked_before_spawn",
+        "retryProcessesSpawned": 0,
+        "ordinaryRuntimeVerificationUnaffected": true
+      },
+      "invariantsExercised": [
+        1,
+        3,
+        5,
+        6,
+        7
+      ],
+      "notes": "Ordinary Runtime verification may run the Contract command. The specialized deferred-cleanup retry path currently admits only the protected system no-op true; this scenario is a documented boundary, not a cloud observation or a Cargo retry acceptance claim."
+    }
+  ]
+}
