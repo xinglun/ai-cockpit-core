@@ -1260,6 +1260,30 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
 }
 
 #[test]
+fn independent_workspace_sets_fixed_batches_in_nested_cargo_tests() {
+    let (temporary, repository, _) = cargo_workspace(
+        r#"#[test]
+fn nested_workspace_keeps_fixed_batches() {
+    assert_eq!(std::env::var("WORKSPACE_TEST_SCHEDULE").as_deref(), Ok("fixed_batches"));
+}
+"#,
+        None,
+    );
+    let report = temporary.path().join("scope.json");
+    let output = full_runner_command(&repository, &report, None)
+        .env("CARGO_TARGET_DIR", temporary.path().join("target"))
+        .env("WORKSPACE_TEST_WORKERS", "3")
+        .env("WORKSPACE_TEST_SCHEDULE", "independent")
+        .output()
+        .expect("run independent workspace with a nested Rust test");
+    assert!(output.status.success(), "{output:?}");
+    let coverage: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(coverage["timing"]["schedule"], "independent");
+    assert_eq!(coverage["state"], "passed");
+    assert_eq!(coverage["processesSpawned"], 1);
+}
+
+#[test]
 fn independent_groups_record_later_passes_without_masking_failure() {
     let (_temporary, repository) = mixed_target_workspace();
     fs::write(

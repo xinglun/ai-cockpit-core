@@ -103,13 +103,17 @@ enum TestGroupSchedule {
 }
 
 impl TestGroupSchedule {
+    const ENVIRONMENT_KEY: &str = "WORKSPACE_TEST_SCHEDULE";
+
     fn configured() -> Result<Self> {
-        const KEY: &str = "WORKSPACE_TEST_SCHEDULE";
-        match std::env::var(KEY) {
+        match std::env::var(Self::ENVIRONMENT_KEY) {
             Err(std::env::VarError::NotPresent) => Ok(Self::FixedBatches),
             Ok(value) if value == "fixed_batches" => Ok(Self::FixedBatches),
             Ok(value) if value == "independent" => Ok(Self::Independent),
-            _ => bail!("{KEY} must be fixed_batches or independent"),
+            _ => bail!(
+                "{} must be fixed_batches or independent",
+                Self::ENVIRONMENT_KEY
+            ),
         }
     }
 
@@ -1208,6 +1212,12 @@ fn execution_commands(
             .with_timeout_seconds(context.timeout_seconds);
             if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
+            }
+            if matches!(schedule, TestGroupSchedule::Independent) {
+                command = command.with_environment(vec![(
+                    TestGroupSchedule::ENVIRONMENT_KEY.into(),
+                    TestGroupSchedule::FixedBatches.name().into(),
+                )]);
             }
             commands.push(command);
         }
