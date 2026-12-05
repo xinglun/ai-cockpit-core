@@ -1,6 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
 };
 
 mod common;
@@ -71,7 +72,61 @@ fn write_case_configuration(repo: &Path, ids: &[&str]) {
     .expect("write synthetic selectors");
 }
 
+enum SyntheticEntry {
+    Directory(PathBuf),
+    File(PathBuf, Vec<u8>, std::fs::Permissions),
+}
+
+impl SyntheticEntry {
+    fn capture(root: &Path, relative: &Path, entries: &mut Vec<Self>) {
+        let children = std::fs::read_dir(root.join(relative)).expect("read synthetic fixture");
+        for child in children {
+            let child = child.expect("synthetic fixture entry");
+            let child_relative = relative.join(child.file_name());
+            let kind = child.file_type().expect("synthetic fixture file type");
+            if kind.is_dir() {
+                entries.push(Self::Directory(child_relative.clone()));
+                Self::capture(root, &child_relative, entries);
+            } else {
+                assert!(kind.is_file(), "fixture paths must be local regular files");
+                let bytes = std::fs::read(child.path()).expect("read synthetic fixture bytes");
+                let permissions = child.metadata().expect("fixture metadata").permissions();
+                entries.push(Self::File(child_relative, bytes, permissions));
+            }
+        }
+    }
+
+    fn restore(&self, root: &Path) {
+        match self {
+            Self::Directory(relative) => {
+                std::fs::create_dir(root.join(relative)).expect("restore fixture directory");
+            }
+            Self::File(relative, bytes, permissions) => {
+                let path = root.join(relative);
+                std::fs::write(&path, bytes).expect("restore fixture bytes");
+                std::fs::set_permissions(path, permissions.clone())
+                    .expect("restore fixture permissions");
+            }
+        }
+    }
+}
+
 fn synthetic_evaluation_repository() -> tempfile::TempDir {
+    static SNAPSHOT: OnceLock<Vec<SyntheticEntry>> = OnceLock::new();
+    let entries = SNAPSHOT.get_or_init(|| {
+        let original = build_synthetic_evaluation_repository();
+        let mut entries = Vec::new();
+        SyntheticEntry::capture(original.path(), Path::new(""), &mut entries);
+        entries
+    });
+    let isolated = tempfile::tempdir().expect("independent synthetic evaluator repository");
+    for entry in entries {
+        entry.restore(isolated.path());
+    }
+    isolated
+}
+
+fn build_synthetic_evaluation_repository() -> tempfile::TempDir {
     let repo = tempfile::tempdir().expect("synthetic evaluator repository");
     checked(Command::new("git").args(["init", "-q"]).arg(repo.path()));
     for (key, value) in [
@@ -254,6 +309,32 @@ fn all_configured_archives_missing_fails_without_writing_evidence() {
             .contains("missing selected archived Outcome structure")
     );
     assert!(!repo.path().join(".ai/evidence").exists());
+}
+
+#[test]
+fn synthetic_archive_restores_are_independent_and_missing_evidence_still_fails() {
+    let first = synthetic_evaluation_repository();
+    let relative = format!(
+        ".ai/work-items/archive/{}.outcome.json",
+        SYNTHETIC_CASE_IDS[0]
+    );
+    let before = std::fs::read(first.path().join(&relative)).expect("real generated outcome");
+    std::fs::remove_file(first.path().join(&relative))
+        .expect("remove outcome in one isolated fixture");
+    let failure = run_evaluation(first.path(), &["--check"]);
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr)
+            .contains("missing selected archived Outcome structure")
+    );
+    let restored = synthetic_evaluation_repository();
+    assert_ne!(first.path(), restored.path());
+    assert_eq!(
+        std::fs::read(restored.path().join(relative)).expect("restored outcome"),
+        before
+    );
+    let success = run_evaluation(restored.path(), &["--check"]);
+    assert!(success.status.success(), "{success:?}");
 }
 
 #[test]

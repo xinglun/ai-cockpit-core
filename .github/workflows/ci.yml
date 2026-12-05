@@ -563,15 +563,9 @@ jobs:
       - name: verify Windows governance-controls lifecycle-lock admission
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write -- --exact'
-      - name: verify Windows explicit cognitive evaluator binary failure modes
+      - name: verify Windows cognitive evaluator failure, writing and read-only behavior
         if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes -- --exact'
-      - name: verify Windows cognitive evaluator native report generation
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit evaluation_writes_generic_report_paths_and_configured_selectors -- --exact'
-      - name: verify Windows cognitive evaluator read-only evidence
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit check_mode_preserves_existing_evidence_for_synthetic_archive_selectors -- --exact'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit -- --exact --test-threads=1 explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes evaluation_writes_generic_report_paths_and_configured_selectors check_mode_preserves_existing_evidence_for_synthetic_archive_selectors'
       - name: Record successful Windows suite
         env:
           SUITE: ${{ matrix.suite }}
