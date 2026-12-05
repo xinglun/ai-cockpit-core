@@ -1,0 +1,48 @@
+{
+  "changedPaths": [],
+  "checkpointAt": "2026-12-05T04:24:17Z",
+  "checkpointContractDigest": "sha256:63da38e18d54f2632be08200b144a4b383ff94481b1b8aebc014daaf87436bc6",
+  "checkpointCount": 1,
+  "checkpointRepositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+  "createdAt": "2026-12-05T03:57:12Z",
+  "decisionEvidence": {
+    "contractDigest": "sha256:63da38e18d54f2632be08200b144a4b383ff94481b1b8aebc014daaf87436bc6",
+    "decision": "confirm_review",
+    "decisionId": "contract-preflight-review",
+    "preflightDecisionDigest": "sha256:59ca2cce06c52bd0078fbbcc102662f3e51bd02653f1a8671538205c8f103048",
+    "reason": "リポジトリ所有者 Ray はプライベートチャットで提示したリリース作業計画を「确认计划」と明示承認した。対象は e4faea1 を基準とするガバナンス記録、ローカルの書式確認、および既存の全 5 ターゲットのリリースゲートのみ。アーティファクトや外部プロバイダーの承認ではない。",
+    "recordedAt": "2026-12-05T04:24:06Z",
+    "recordedBy": "human:Ray",
+    "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+    "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+    "schemaVersion": 1,
+    "workItemId": "WI-001-release-v2"
+  },
+  "lifecycleFacts": {
+    "start": {
+      "actorProvenance": "unknown",
+      "eventType": "work_item_started",
+      "occurredAt": "2026-12-05T03:57:12.119372000Z",
+      "recordedAt": "2026-12-05T03:57:12.119372000Z",
+      "runtimeDigest": "sha256:0cc75094782af8730893c41427104cb23c918d138edd228078b4cae4757df392",
+      "runtimeVersion": "2.0.0",
+      "trackedDevelopmentBase": {
+        "remote": "origin",
+        "remoteBranchRef": "refs/heads/main",
+        "revision": "e4faea15507534feef75b3faf77b3a74bde6c931",
+        "trackingRef": "refs/remotes/origin/main"
+      }
+    }
+  },
+  "mode": "implementation",
+  "preflightAt": "2026-12-05T04:21:41Z",
+  "preflightContractDigest": "sha256:63da38e18d54f2632be08200b144a4b383ff94481b1b8aebc014daaf87436bc6",
+  "preflightDecisionDigest": "sha256:59ca2cce06c52bd0078fbbcc102662f3e51bd02653f1a8671538205c8f103048",
+  "preflightRepositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+  "preflightState": "yellow",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+  "state": "checkpointed",
+  "updatedAt": "2026-12-05T04:24:17Z",
+  "workItemId": "WI-001-release-v2"
+}

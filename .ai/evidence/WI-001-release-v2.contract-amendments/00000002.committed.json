@@ -1,0 +1,38 @@
+{
+  "sequence": 2,
+  "preparedDigest": "sha256:d59dfa461de42192c401778d21f69912fcb98a1c84010dce35a8fdca1dbbe9be",
+  "receipt": {
+    "schemaVersion": 1,
+    "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+    "workItemId": "WI-001-release-v2",
+    "sequence": 2,
+    "changeId": "owner-directed-first-release-preparation",
+    "requestDigest": "sha256:4abbd4e0cf965f7d21d723917c8446f28fa858687aa79cc0dbc58941528a8644",
+    "reason": "リポジトリ所有者の指示に基づいて、正式リリースの準備を開始する。個別のレビュー、ホスト認証、公開証跡は代替しない。",
+    "changedValues": [
+      {
+        "path": "/authority",
+        "operation": "set",
+        "oldValue": "missing",
+        "newValue": "authorized"
+      }
+    ],
+    "previousContractDigest": "sha256:ea764ae50e2eb5cc8c5a8b86b953431285cd304ebab5dba6c8917776dd8dd545",
+    "newContractDigest": "sha256:63da38e18d54f2632be08200b144a4b383ff94481b1b8aebc014daaf87436bc6",
+    "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+    "environmentObservationDigest": "sha256:b70f21e2ee7dcdbe61cf340d22df3a617b4064c2458715f5b4778ffa9b2e455b",
+    "runtimeVersion": "2.0.0",
+    "runtimeDigest": "sha256:0cc75094782af8730893c41427104cb23c918d138edd228078b4cae4757df392",
+    "verificationStarted": false,
+    "checkpointed": false,
+    "invalidatedRequiredChecks": [],
+    "invalidatedEvidence": [],
+    "policyReviewRequired": true,
+    "policyReviewRequirements": [
+      "/authority"
+    ],
+    "previousJournalDigest": "sha256:52122cdc6c82beb4c8e81a05c14b7958a8613a6265c3373a789ee84c1903d3bc",
+    "journalDigest": "sha256:12c05c1e55f3837f94d2b812a4eb194cc16d537f1849e5f0199d26279b73ede8",
+    "recordedAt": "2026-12-05T04:21:39Z"
+  }
+}

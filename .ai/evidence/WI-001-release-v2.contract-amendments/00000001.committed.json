@@ -1,0 +1,47 @@
+{
+  "sequence": 1,
+  "preparedDigest": "sha256:244efbba0512fd824c27e032b7e9044ae1cae346491f88ed4c63b104549e128a",
+  "receipt": {
+    "schemaVersion": 1,
+    "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+    "workItemId": "WI-001-release-v2",
+    "sequence": 1,
+    "changeId": "legacy-67113d1e0809881f3affc7a13ddbf74bd760715dc177f6e83b09a81a7b178f65",
+    "requestDigest": "sha256:72008c655ce0b6ad777cef54cdc5cce45d923b6c025f238d28999f13e3321a45",
+    "reason": "record source references supplied with the prepared Work Item start",
+    "legacyInputDigest": "sha256:67113d1e0809881f3affc7a13ddbf74bd760715dc177f6e83b09a81a7b178f65",
+    "changedValues": [
+      {
+        "path": "/sources",
+        "operation": "add",
+        "oldValue": [],
+        "newValue": [
+          "https://github.com/xinglun/ai-cockpit-core/pull/3"
+        ]
+      },
+      {
+        "path": "/requiredRuntimeCapabilities",
+        "operation": "set",
+        "newValue": [
+          "work-item-contract-amendment",
+          "work-item-environment-drift"
+        ]
+      }
+    ],
+    "previousContractDigest": "sha256:27f7fe3bccb46f9ee71b5ba93251692437902012d03a7ebfaf38065c98032ac4",
+    "newContractDigest": "sha256:ea764ae50e2eb5cc8c5a8b86b953431285cd304ebab5dba6c8917776dd8dd545",
+    "repositorySnapshotDigest": "sha256:2fe6f5bdce7e253d78254a70760412d503baa02c9b8c06da73ef0d1c8490d586",
+    "environmentObservationDigest": "sha256:1ab69447b0281086eb12ad308d3d7597dffdee05e08ef7c100058b4363b25f0b",
+    "runtimeVersion": "2.0.0",
+    "runtimeDigest": "sha256:0cc75094782af8730893c41427104cb23c918d138edd228078b4cae4757df392",
+    "verificationStarted": false,
+    "checkpointed": false,
+    "invalidatedRequiredChecks": [],
+    "invalidatedEvidence": [],
+    "policyReviewRequired": false,
+    "policyReviewRequirements": [],
+    "previousJournalDigest": "sha256:46c7c558a1114c0a33ebc03079f0b88587e32e5fae8d2592de175141b0aa96dc",
+    "journalDigest": "sha256:52122cdc6c82beb4c8e81a05c14b7958a8613a6265c3373a789ee84c1903d3bc",
+    "recordedAt": "2026-12-05T03:57:12Z"
+  }
+}
