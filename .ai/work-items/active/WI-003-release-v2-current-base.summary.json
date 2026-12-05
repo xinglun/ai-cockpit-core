@@ -1,0 +1,28 @@
+{
+  "changedPaths": [],
+  "checkpointCount": 0,
+  "createdAt": "2026-12-05T09:19:58Z",
+  "lifecycleFacts": {
+    "start": {
+      "actorProvenance": "unknown",
+      "eventType": "work_item_started",
+      "occurredAt": "2026-12-05T09:19:58.209479000Z",
+      "recordedAt": "2026-12-05T09:19:58.209479000Z",
+      "runtimeDigest": "sha256:3c90435cdb579e78a1182e3a47448e1aa463b20350c97585a551260feaf7aebc",
+      "runtimeVersion": "2.0.0",
+      "trackedDevelopmentBase": {
+        "remote": "origin",
+        "remoteBranchRef": "refs/heads/main",
+        "revision": "1e75cf7162c31add479d03acd309987360878f25",
+        "trackingRef": "refs/remotes/origin/main"
+      }
+    }
+  },
+  "mode": "implementation",
+  "preflightState": "not_run",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+  "state": "implementation_active",
+  "updatedAt": "2026-12-05T09:19:58Z",
+  "workItemId": "WI-003-release-v2-current-base"
+}

@@ -1,0 +1,38 @@
+{
+  "acceptanceCriteria": [
+    "基準はレビュー済みの main 1e75cf7。製品コード、CI、権限を変更せず、作業項目の検証・アーカイブを完了する。",
+    "ローカルの書式確認は正式リリースの検証に代えない。"
+  ],
+  "authority": "missing",
+  "baseRevision": "1e75cf7162c31add479d03acd309987360878f25",
+  "createdAt": "2026-12-05T09:19:58Z",
+  "goal": "現行の main を基準とし、この作業項目の公開前記録だけを検証・アーカイブする。5 ターゲットの配布、SPDX、SHA-256 とインストール検証は既存の正式リリースゲートが判定する。",
+  "intent": "最初の全環境版 v2.0.0 を正式リリースする。",
+  "mode": "implementation",
+  "outOfScope": [
+    "crates/**",
+    ".github/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "docs/**"
+  ],
+  "projectProfileDigest": "sha256:2be1b6ba53355f4256253b590c5606691b7ee915013773faf09ae233c1297855",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:3ae5dac96fff61aa52594a033133c417cd73e46ce26d9a528e058f8472561a88",
+  "repositorySnapshotDigest": "sha256:98b5ca569ae33a4a8ca197d0d66bb77fdc0dfe353cc823de3dd481d50d9cf793",
+  "requiredEvidenceClasses": [
+    "verification"
+  ],
+  "risk": "normal",
+  "scope": [
+    ".ai/work-items/**",
+    ".ai/evidence/**",
+    ".ai/decisions/**"
+  ],
+  "sources": [],
+  "state": "implementation_active",
+  "verification": [
+    "cargo fmt --all -- --check"
+  ],
+  "workItemId": "WI-003-release-v2-current-base"
+}
