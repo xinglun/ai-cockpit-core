@@ -371,6 +371,7 @@ fn run_development(
 enum DevelopmentMode {
     Default,
     Hosted,
+    HostedDraft,
 }
 
 fn run_development_with_path(
@@ -414,6 +415,11 @@ fn run_development_with_path(
         DevelopmentMode::Default => {}
         DevelopmentMode::Hosted => {
             command.env("GITHUB_ACTIONS", "true");
+        }
+        DevelopmentMode::HostedDraft => {
+            command
+                .env("GITHUB_ACTIONS", "true")
+                .env("GITHUB_EVENT_NAME", "pull_request");
         }
     }
     let fixture_tools = root.path().join("target/local-tools");
@@ -2059,6 +2065,163 @@ fn governance_integrity_report_finalizer_sorts_deduplicates_and_writes_consumer_
         Some("missing_evidence"),
         Some(&tools),
     );
+}
+
+#[test]
+fn draft_development_governance_binds_actual_tested_merge() {
+    let root = fixture("true", "true", "docs/seed.md");
+    let repo = root.path();
+    let manifest = repo.join("tests/ci/repository_gate_manifest.json");
+    let mut registration: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    registration["gates"] = json!([{
+        "id": "docs_governance_integrity",
+        "category": "docs",
+        "minimumProfile": "light",
+        "command": ["ai-cockpit", "__governance-integrity-source-only", "--repo", ".",
+                    "--report", "target/governance-integrity-report.json"],
+        "impactInputs": ["**"]
+    }]);
+    fs::write(&manifest, serde_json::to_vec(&registration).unwrap()).unwrap();
+    let write = |relative: &str, value: Value| {
+        let path = repo.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    };
+    let repository_id = "ordinary-hosted-governance-fixture";
+    write(
+        "cargo-metadata.json",
+        json!({"packages": [{"source": null, "version": "1.1.4"}]}),
+    );
+    write(".ai/project.json", json!({"repositoryId": repository_id}));
+    write(
+        ".ai/project/documentation-policy.json",
+        json!({
+            "schemaVersion": 1, "repositoryId": repository_id, "defaultProjection": "derived",
+            "requiredModes": ["docs"], "requiredOperations": ["documentation.modify"],
+            "preserveExistingRegistrations": true
+        }),
+    );
+    write(
+        ".ai/project/capabilities.json",
+        json!({
+            "repositoryId": repository_id, "operationMappings": {"documentation.modify": ["docs"]}
+        }),
+    );
+    for relative in cockpit_verification::parity_inputs::PARITY_PAGES {
+        let path = repo.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "# Parity\n").unwrap();
+    }
+    git(repo, &["branch", "-M", "main"]);
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "configure ordinary governance"]);
+    let head = || {
+        let output = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let active = "WI-TEST-draft-source";
+    let base = head();
+    let branch = "fixture/draft";
+    let tools = local_gate_tool_path(&root, &[]);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    git(repo, &["checkout", "-qb", branch]);
+    write(
+        &format!(".ai/work-items/active/{active}.contract.json"),
+        json!({"workItemId": active, "repositoryId": repository_id,
+               "mode":"code", "scope":["src/lib.rs"], "createdAt":"2026-03-02T00:00:00Z"}),
+    );
+    write(
+        &format!(".ai/work-items/active/{active}.summary.json"),
+        json!({"changedPaths":["src/lib.rs"]}),
+    );
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "prepare active draft record"]);
+    let source = head();
+    git(repo, &["checkout", "-q", "main"]);
+    git(
+        repo,
+        &["merge", "--no-ff", "-qm", "make tested merge", branch],
+    );
+    let tested = head();
+    for (name, draft, event_source, code) in [
+        ("draft", true, source.as_str(), 0),
+        ("ready", false, source.as_str(), 1),
+        ("foreign", true, base.as_str(), 1),
+    ] {
+        let event = format!("target/development-{name}-event.json");
+        write(
+            &event,
+            json!({
+                "number": 42,
+                "repository": {"default_branch": "main", "full_name": "fixture/project"},
+                "pull_request": {
+                    "draft": draft, "number": 42,
+                    "base": {"ref": "main", "sha": base},
+                    "head": {"ref": branch, "sha": event_source}
+                }
+            }),
+        );
+        let output_directory = repo.join(format!("target/development-{name}"));
+        let result = repo.join(format!("target/development-{name}.json"));
+        let output = Command::new(binary)
+            .args(["__development-impact", "--repo"])
+            .arg(repo)
+            .args(["--base", &base, "--manifest"])
+            .arg(&manifest)
+            .args([
+                "--binary",
+                binary,
+                "--expected-head",
+                &tested,
+                "--output-dir",
+            ])
+            .arg(&output_directory)
+            .arg("--result")
+            .arg(&result)
+            .env("PATH", &tools)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_EVENT_NAME", "pull_request")
+            .env("GITHUB_EVENT_PATH", repo.join(event))
+            .env("GITHUB_REF", "refs/pull/42/merge")
+            .env("GITHUB_REPOSITORY", "fixture/project")
+            .env("GITHUB_BASE_REF", "main")
+            .env("GITHUB_HEAD_REF", branch)
+            .env("GITHUB_SHA", &tested)
+            .env_remove("AI_COCKPIT_GOVERNANCE_TESTED_REVISION")
+            .env_remove("AI_COCKPIT_VERIFICATION_ORCHESTRATION")
+            .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{name}: {output:?}");
+        let result: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["passed"], code == 0);
+        if code == 0 {
+            let report: Value = serde_json::from_slice(
+                &fs::read(repo.join("target/governance-integrity-report.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(report["inventory"][0]["workItemId"], active);
+            assert_eq!(
+                report["inventory"][0]["lifecycleState"],
+                "active_non_parity"
+            );
+        } else {
+            let diagnostic = fs::read_to_string(
+                output_directory.join("repository-gate-diagnostics/docs_governance_integrity.log"),
+            )
+            .unwrap();
+            assert!(
+                diagnostic.contains("hosted archive event and tested commits are inconsistent"),
+                "{diagnostic}"
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -5753,6 +5916,100 @@ fn missing_impact_reports_the_validated_local_route_without_launching() {
 
 #[path = "common/coverage/two_packages.rs"]
 mod development_packages;
+
+#[test]
+fn hosted_draft_full_workspace_covers_all_shards_and_rejects_failed_shard() {
+    let root = workspace_package_fixture("assert_eq!(2 + 2, 4);");
+    let repository = root.path();
+    development_packages::create(repository);
+    git(repository, &["add", "."]);
+    git(
+        repository,
+        &["commit", "-qm", "bind the complete workspace fixture"],
+    );
+    let read = |relative: &str| -> Value {
+        serde_json::from_slice(&fs::read(repository.join(relative)).unwrap()).unwrap()
+    };
+    let (output, result, _) = run_development_with_path(
+        &root,
+        "draft-shards",
+        DevelopmentMode::HostedDraft,
+        Some(120),
+        None,
+    );
+    assert!(output.status.success(), "{output:?}: {result}");
+    assert_eq!(result["impactMode"], "full");
+    assert_eq!(result["complete"], false);
+    let timings =
+        fs::read_to_string(repository.join("target/draft-shards/gate-timings.jsonl")).unwrap();
+    let timing: Value = serde_json::from_str(timings.trim()).unwrap();
+    assert_eq!(timing["gateId"], "workspace_package_tests");
+    assert_eq!(timing["state"], "passed");
+    assert_eq!(timing["headRevision"], result["headRevision"]);
+    assert_eq!(timing["routeReceiptDigest"], result["routeReceiptDigest"]);
+    assert!(timing["elapsedMs"].as_u64().is_some());
+    let combined = read("target/draft-shards/workspace-shards.json");
+    assert_eq!(combined["state"], "passed");
+    assert_eq!(combined["complete"], false);
+    assert_eq!(combined["headRevision"], result["headRevision"]);
+    assert_eq!(
+        combined["impactReceiptDigest"],
+        result["impactReceiptDigest"]
+    );
+    let shards = combined["shards"].as_array().unwrap();
+    assert_eq!(shards.len(), 2);
+    assert_eq!(shards[0]["packages"], json!(["alpha"]));
+    assert_eq!(shards[1]["packages"], json!(["beta"]));
+    for (index, package) in ["alpha", "beta"].into_iter().enumerate() {
+        let report = read(&format!("target/draft-shards/workspace-shard-{index}.json"));
+        let groups = report["groups"].as_array().unwrap();
+        assert!(!groups.is_empty());
+        assert!(
+            groups
+                .iter()
+                .all(|group| group["package"] == package && group["state"] == "passed")
+        );
+        assert_eq!(report["groupTimeoutSeconds"], 900);
+        assert_eq!(report["timing"]["schedule"], "independent");
+    }
+
+    fs::write(
+        repository.join("beta/src/lib.rs"),
+        "#[test] fn failure() { panic!(\"fixture fails\"); }",
+    )
+    .unwrap();
+    git(repository, &["add", "beta/src/lib.rs"]);
+    git(
+        repository,
+        &[
+            "commit",
+            "-qm",
+            "introduce a fixture failure in the second shard",
+        ],
+    );
+    let (output, result, _) = run_development_with_path(
+        &root,
+        "draft-shard-failure",
+        DevelopmentMode::HostedDraft,
+        Some(120),
+        None,
+    );
+    assert!(!output.status.success(), "{output:?}: {result}");
+    assert_eq!(result["passed"], false);
+    assert!(
+        !repository
+            .join("target/draft-shard-failure/workspace-shards.json")
+            .exists()
+    );
+    assert_eq!(
+        read("target/draft-shard-failure/workspace-shard-0.json")["state"],
+        "passed"
+    );
+    assert_eq!(
+        read("target/draft-shard-failure/workspace-shard-1.json")["state"],
+        "failed"
+    );
+}
 
 #[test]
 fn development_package_route_uses_rust_for_subset_and_unmapped_full_inventory() {

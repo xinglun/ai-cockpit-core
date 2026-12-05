@@ -33,6 +33,9 @@ pub(crate) fn validate_hosted_registration(manifest: &GateManifest) -> Result<()
     Ok(())
 }
 mod coordination_listing;
+pub(crate) use coordination_listing::{
+    COMMAND as COORDINATION_PROCESS_GATE_COMMAND, GATE_ID as COORDINATION_PROCESS_GATE_ID,
+};
 pub(crate) mod preflight;
 mod production_registration;
 mod workflow_registration;

@@ -35,6 +35,8 @@ struct EventRepository {
 
 #[derive(Deserialize)]
 struct PullRequest {
+    #[serde(default)]
+    draft: bool,
     number: u64,
     html_url: Option<String>,
     base: EventRevision,
@@ -127,22 +129,29 @@ impl HostedArchiveHistory {
         {
             return Ok(None);
         }
+        let development = route.stage == "pre_ci";
         let event = match (
             route.stage.as_str(),
             env::var("GITHUB_EVENT_NAME").as_deref(),
         ) {
-            ("pull_request", Ok("pull_request")) => HostedEvent::PullRequest(read_event()?),
+            ("pre_ci" | "pull_request", Ok("pull_request")) => {
+                HostedEvent::PullRequest(read_event()?)
+            }
             ("merge", Ok("push")) => HostedEvent::Push(read_event()?),
             _ => return Ok(None),
         };
-        let tested = match verified_active_receipt {
-            Some(_) => env::var("GITHUB_SHA"),
-            None => env::var("AI_COCKPIT_GOVERNANCE_TESTED_REVISION"),
+        let tested = match (development, verified_active_receipt) {
+            (true, None) | (false, Some(_)) => env::var("GITHUB_SHA"),
+            (false, None) => env::var("AI_COCKPIT_GOVERNANCE_TESTED_REVISION"),
+            (true, Some(_)) => return Err(invalid_event()),
         }
         .ok()
         .filter(|revision| !revision.is_empty())
         .ok_or("hosted governance is missing the tested revision bound to this job")?;
-        if !revision_id(&tested) || env::var("GITHUB_SHA").as_deref() != Ok(tested.as_str()) {
+        if !revision_id(&tested)
+            || env::var("GITHUB_SHA").as_deref() != Ok(tested.as_str())
+            || (development && route.head_revision != tested)
+        {
             return Err(invalid_event());
         }
         let git = GitRepository::discover(root).map_err(|error| error.to_string())?;
@@ -1142,7 +1151,15 @@ fn pull_request_history(
         || env::var("GITHUB_HEAD_REF").as_deref() != Ok(pr.head.branch.as_str())
         || !revision_id(&pr.base.sha)
         || !revision_id(&pr.head.sha)
-        || route.head_revision != pr.head.sha
+        || if route.stage == "pre_ci" {
+            !pr.draft
+                || non_default_pull_request
+                || route.contract_path.is_some()
+                || route.base_revision != pr.base.sha
+                || parents != [pr.base.sha.as_str(), pr.head.sha.as_str()]
+        } else {
+            route.head_revision != pr.head.sha
+        }
     {
         return Err(invalid_event());
     }

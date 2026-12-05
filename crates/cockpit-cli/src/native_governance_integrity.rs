@@ -46,6 +46,7 @@ pub(crate) enum Scope {
     #[value(alias = "closed-attached")]
     ArchivedAttached,
     HostedOrdinary,
+    HostedDevelopment,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +76,7 @@ pub(crate) fn registered_arguments(scope: Scope) -> [&'static str; 7] {
         Scope::ActiveProblemCatalog => "active-problem-catalog",
         Scope::ArchivedAttached => "archived-attached",
         Scope::HostedOrdinary => "hosted-ordinary",
+        Scope::HostedDevelopment => "hosted-development",
     };
     [COMMAND, "--repo", ".", "--report", REPORT, "--scope", scope]
 }
@@ -192,7 +194,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .canonicalize()
         .context("resolve governance integrity repository")?;
     let hosted_route = match (options.scope, options.route_receipt.as_deref()) {
-        (Scope::HostedOrdinary, Some(path)) => {
+        (Scope::HostedOrdinary | Scope::HostedDevelopment, Some(path)) => {
             let path = crate::local_repository_gates::resolve_repo_file(
                 &repository,
                 path,
@@ -208,6 +210,10 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             {
                 bail!("hosted governance requires the executor's validated route binding");
             }
+            ensure!(
+                matches!(options.scope, Scope::HostedDevelopment) == (route.stage == "pre_ci"),
+                "governance scope does not match the validated route stage"
+            );
             match (
                 route.contract_path.as_deref(),
                 options.contract_gate_report.as_deref(),
@@ -241,7 +247,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             }
             Some(route)
         }
-        (Scope::HostedOrdinary, None) | (_, Some(_)) => {
+        (Scope::HostedOrdinary | Scope::HostedDevelopment, None) | (_, Some(_)) => {
             bail!("hosted governance requires its bound route receipt")
         }
         (_, None) => None,
@@ -295,7 +301,8 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         Scope::ActiveAttached
         | Scope::ActiveProblemCatalog
         | Scope::ArchivedAttached
-        | Scope::HostedOrdinary => None,
+        | Scope::HostedOrdinary
+        | Scope::HostedDevelopment => None,
     };
     let report_path =
         crate::local_repository_gates::resolve_target_output(&repository, &options.report)?;

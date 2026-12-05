@@ -52,6 +52,90 @@ pub(crate) const WORKSPACE_PACKAGE_GATE_COMMAND: [&str; 15] = [
 pub(crate) const DEVELOPMENT_PACKAGE_PLAN: &str = "package-plan.json";
 pub(crate) const DEVELOPMENT_PACKAGE_REPORT: &str = "package-report.json";
 
+pub(crate) fn full_development_package_command(executable: &str, repository: &Path) -> Vec<String> {
+    vec![
+        executable.into(),
+        "__workspace-package-tests".into(),
+        "--repo".into(),
+        repository.display().to_string(),
+        "--report".into(),
+        repository
+            .join("target/workspace-package-coverage.json")
+            .display()
+            .to_string(),
+    ]
+}
+
+pub(crate) fn hosted_draft_package_root(
+    repository: &Path,
+    executable: &str,
+    stage: &str,
+    paths: [&Path; 3],
+    final_candidate: bool,
+    gate: &cockpit_verification::gate_plan::GateDefinition,
+) -> Option<PathBuf> {
+    let [manifest, route, impact] = paths;
+    let parent = impact.parent()?;
+    (std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var("GITHUB_EVENT_NAME").as_deref() == Ok("pull_request")
+        && stage == "pre_ci"
+        && !final_candidate
+        && gate.id == "workspace_package_tests"
+        && gate.command == full_development_package_command(executable, repository)
+        && impact == parent.join("impact.json")
+        && manifest == parent.join("package-manifest.json")
+        && route == parent.join("route.json"))
+    .then(|| parent.to_path_buf())
+}
+
+pub(crate) struct DevelopmentPackageShard {
+    pub(crate) metadata: Vec<u8>,
+    pub(crate) packages: Vec<String>,
+    pub(crate) group_ids: Vec<String>,
+}
+
+pub(crate) fn bounded_development_package_shards(
+    repository: &Path,
+) -> Result<Vec<DevelopmentPackageShard>> {
+    let (metadata, bytes) = current_workspace_metadata(Path::new("cargo"), repository)?;
+    let plan = plan_targets(repository, &metadata, &metadata, &bytes)?;
+    if !plan.complete {
+        bail!("bounded development coverage requires a complete workspace inventory");
+    }
+    let mut counts = plan
+        .packages
+        .iter()
+        .map(|package| (package.clone(), 0))
+        .collect::<BTreeMap<_, _>>();
+    for group in &plan.groups {
+        *counts
+            .get_mut(&group.package)
+            .context("planned group has no workspace package")? += 1;
+    }
+    package_selection::bounded_development_package_shards(counts)
+        .into_iter()
+        .map(|packages| {
+            let selected = packages
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect::<Vec<_>>();
+            let metadata = development_json::selected_metadata(&bytes, &selected)?;
+            let group_ids = plan
+                .groups
+                .iter()
+                .filter(|group| packages.binary_search(&group.package).is_ok())
+                .map(|group| group.id.clone())
+                .collect();
+            Ok(DevelopmentPackageShard {
+                metadata,
+                packages,
+                group_ids,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn development_subset_command(
     executable: &str,
     repository: &Path,
