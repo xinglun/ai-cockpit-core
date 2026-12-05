@@ -1187,6 +1187,7 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
     let report = repository.join("target/native-inventory.json");
     let output = full_runner_command(&repository, &report, None)
         .env("WORKSPACE_TEST_WORKERS", "3")
+        .env("WORKSPACE_TEST_SCHEDULE", "independent")
         .env("WORKSPACE_TEST_THREADS", "1")
         .output()
         .expect("run full Rust package runner with three workers");
@@ -1222,6 +1223,7 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
         assert_eq!(group["exitCode"], 0);
     }
     let timing = &result["timing"];
+    assert_eq!(timing["schedule"], "independent");
     assert!(timing["planningElapsedMs"].is_u64());
     assert!(timing["executionElapsedMs"].is_u64());
     let group_timings = timing["groups"].as_array().unwrap();
@@ -1255,6 +1257,41 @@ fn full_runner_reports_each_expected_group_and_exact_target_inventory() {
     let expected_digest = format!("sha256:{:x}", Sha256::digest(raw.stdout));
     assert_eq!(result["metadataDigest"], expected_digest);
     assert_eq!(result["groupMetadataDigest"], expected_digest);
+}
+
+#[test]
+fn independent_groups_record_later_passes_without_masking_failure() {
+    let (_temporary, repository) = mixed_target_workspace();
+    fs::write(
+        repository.join("alpha/src/lib.rs"),
+        "pub fn marker() -> u8 { 7 }\n#[test] fn intentionally_fails() { assert_eq!(marker(), 6); }\n",
+    )
+    .expect("make only the library test fail");
+    for (schedule, integration_state, spawned) in [
+        ("fixed_batches", "blocked", 2),
+        ("independent", "passed", 3),
+    ] {
+        let report = repository.join(format!("target/{schedule}.json"));
+        let output = full_runner_command(&repository, &report, None)
+            .env("WORKSPACE_TEST_WORKERS", "2")
+            .env("WORKSPACE_TEST_SCHEDULE", schedule)
+            .output()
+            .expect("run both schedules through the native package runner");
+        assert!(!output.status.success(), "{schedule}: {output:?}");
+        let result: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        assert_eq!(result["state"], "failed", "{schedule}: {result}");
+        assert_eq!(result["timing"]["schedule"], schedule);
+        assert_eq!(result["processesSpawned"], spawned);
+        assert!(
+            result["maxConcurrentProcesses"]
+                .as_u64()
+                .is_some_and(|n| n <= 2)
+        );
+        assert_eq!(result["groups"][0]["id"], "alpha/lib/alpha");
+        assert_eq!(result["groups"][0]["state"], "failed");
+        assert_eq!(result["groups"][2]["id"], "alpha/test/integration");
+        assert_eq!(result["groups"][2]["state"], integration_state);
+    }
 }
 
 #[cfg(target_os = "linux")]

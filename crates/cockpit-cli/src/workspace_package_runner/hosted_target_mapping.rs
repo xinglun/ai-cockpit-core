@@ -427,7 +427,11 @@ mod tests {
                 test_threads: 1,
                 timeout_seconds: 15,
             };
-            let commands = super::super::execution_commands(&context, &covered_ids);
+            let commands = super::super::execution_commands(
+                &context,
+                &covered_ids,
+                super::super::TestGroupSchedule::FixedBatches,
+            );
             let executed = cockpit_verification::execute_bounded(commands, 2).unwrap();
             assert!(executed.passed);
             assert_eq!(executed.nodes_reused, 0);

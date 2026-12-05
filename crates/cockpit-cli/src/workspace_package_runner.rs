@@ -96,6 +96,31 @@ struct Arguments {
     timeout_seconds: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+enum TestGroupSchedule {
+    FixedBatches,
+    Independent,
+}
+
+impl TestGroupSchedule {
+    fn configured() -> Result<Self> {
+        const KEY: &str = "WORKSPACE_TEST_SCHEDULE";
+        match std::env::var(KEY) {
+            Err(std::env::VarError::NotPresent) => Ok(Self::FixedBatches),
+            Ok(value) if value == "fixed_batches" => Ok(Self::FixedBatches),
+            Ok(value) if value == "independent" => Ok(Self::Independent),
+            _ => bail!("{KEY} must be fixed_batches or independent"),
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::FixedBatches => "fixed_batches",
+            Self::Independent => "independent",
+        }
+    }
+}
+
 struct ExecutionContext<'a> {
     cargo: &'a Path,
     repository: &'a Path,
@@ -290,6 +315,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let workers = configured_positive(arguments.workers, "WORKSPACE_TEST_WORKERS", 2)?;
     let test_threads = configured_positive(arguments.test_threads, "WORKSPACE_TEST_THREADS", 1)?;
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
+    let schedule = TestGroupSchedule::configured()?;
     let (current_metadata, current_metadata_bytes) =
         current_workspace_metadata(&arguments.cargo, &repository)?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
@@ -378,7 +404,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         })
         .map(|group| group.id.as_str())
         .collect::<BTreeSet<_>>();
-    let commands = execution_commands(&execution_context, &covered_groups);
+    let commands = execution_commands(&execution_context, &covered_groups, schedule);
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );
@@ -542,6 +568,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         "processesSpawned": receipt.processes_spawned,
         "maxConcurrentProcesses": receipt.max_concurrent_processes,
         "timing": {
+            "schedule": schedule.name(),
             "planningElapsedMs": planning_elapsed_ms,
             "executionElapsedMs": execution_elapsed_ms,
             "groups": test_group_timings,
@@ -1141,6 +1168,7 @@ fn matches_cfg_expression(expression: &CfgExpression, facts: &CfgFacts) -> bool 
 fn execution_commands(
     context: &ExecutionContext<'_>,
     covered_group_ids: &BTreeSet<&str>,
+    schedule: TestGroupSchedule,
 ) -> Vec<VerificationCommand> {
     let pending = context
         .groups
@@ -1178,7 +1206,7 @@ fn execution_commands(
             )
             .with_current_dir(context.repository)
             .with_timeout_seconds(context.timeout_seconds);
-            if batch_index > 0 {
+            if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
             }
             commands.push(command);
@@ -2013,7 +2041,16 @@ mod hosted_package_coverage_tests {
             test_threads: 1,
             timeout_seconds: 15,
         };
-        let commands = execution_commands(&context, &BTreeSet::from(["a", "d"]));
+        let covered = BTreeSet::from(["a", "d"]);
+        let commands = execution_commands(&context, &covered, TestGroupSchedule::FixedBatches);
+        let independent = execution_commands(&context, &covered, TestGroupSchedule::Independent);
+        assert_eq!(independent.len(), commands.len());
+        for (independent, fixed) in independent.iter().zip(&commands) {
+            assert_eq!(independent.id, fixed.id);
+            assert_eq!(independent.args, fixed.args);
+            assert_eq!(independent.timeout_seconds(), fixed.timeout_seconds());
+            assert!(independent.dependencies.is_empty());
+        }
         assert_eq!(commands.len(), 3);
         for (command, expected) in commands.iter().zip(["b", "c", "e"]) {
             assert_eq!(command.id, expected);

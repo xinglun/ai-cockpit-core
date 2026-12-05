@@ -403,6 +403,7 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
           WORKSPACE_TEST_WORKERS: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && '3' || '2' }}
+          WORKSPACE_TEST_SCHEDULE: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && 'independent' || 'fixed_batches' }}
           ROUTE_LANE: ${{ steps.quality_route.outputs.lane }}
           ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
           ROUTE_PROFILE: ${{ steps.quality_route.outputs.profile }}
@@ -646,16 +647,6 @@ jobs:
     if: needs.route.result == 'success' && needs.route.outputs.profile != 'light' && github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 75
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
-      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
-      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'true'
-      CARGO_PROFILE_TEST_DEBUG_ASSERTIONS: 'true'
-      CARGO_PROFILE_DEV_OVERFLOW_CHECKS: 'true'
-      CARGO_PROFILE_TEST_OVERFLOW_CHECKS: 'true'
     permissions:
       contents: read
     steps:
