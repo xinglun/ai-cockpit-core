@@ -646,17 +646,71 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
         seed_sync_projection_docs(&worktree_path, id, &active_contract_digest);
     }
 
-    assert_success(
-        &run(
-            binary,
-            &[
-                "preflight",
-                "--contract",
-                &format!(".ai/work-items/active/{id}.contract.json"),
-            ],
-            &worktree_path,
-        ),
-        "preflight source PR head",
+    let contract_path = format!(".ai/work-items/active/{id}.contract.json");
+    git(
+        &worktree_path,
+        &[
+            "add",
+            "-f",
+            "--",
+            &contract_path,
+            &format!(".ai/evidence/{id}.contract-amendments"),
+        ],
+    );
+    commit_staged(&worktree_path, "anchor the bound resource transition");
+    let preflight = run_json(
+        binary,
+        &["preflight", "--contract", &contract_path],
+        &worktree_path,
+    );
+    assert_eq!(preflight["reviewState"], "needs_human_confirmation");
+    let before_review = run(
+        binary,
+        &["verify", "--work-item", id, "--command", "true"],
+        &worktree_path,
+    );
+    assert!(!before_review.status.success());
+    assert!(String::from_utf8_lossy(&before_review.stderr).contains("NeedsHumanDecision"));
+    let summary: serde_json::Value = serde_json::from_slice(
+        &fs::read(worktree_path.join(format!(".ai/work-items/active/{id}.summary.json"))).unwrap(),
+    )
+    .unwrap();
+    let review = tempfile::NamedTempFile::new().expect("synthetic review input");
+    fs::write(review.path(), serde_json::to_vec(&serde_json::json!({
+        "decisionEvidence": {
+            "schemaVersion": 1,
+            "decisionId": "contract-preflight-review",
+            "decision": "confirm_review",
+            "workItemId": id,
+            "repositoryId": cockpit_repository::repository_id(&worktree_path),
+            "contractDigest": active_contract_digest,
+            "preflightDecisionDigest": summary["preflightDecisionDigest"],
+            "repositorySnapshotDigest": summary["preflightRepositorySnapshotDigest"],
+            "recordedAt": current_timestamp_rfc3339(),
+            "recordedBy": "test-data:synthetic-human",
+            "reason": "isolated post-merge lifecycle fixture selects the offered confirm_review option"
+        }
+    })).unwrap()).unwrap();
+    let reviewed = run_json(
+        binary,
+        &[
+            "work-item",
+            "controls",
+            "--id",
+            id,
+            "--input",
+            review.path().to_str().unwrap(),
+        ],
+        &worktree_path,
+    );
+    assert_eq!(reviewed["decisionEvidence"]["decision"], "confirm_review");
+    assert_eq!(
+        reviewed["decisionEvidence"]["contractDigest"],
+        active_contract_digest
+    );
+    assert_eq!(
+        reviewed["decisionEvidence"]["repositorySnapshotDigest"],
+        summary["preflightRepositorySnapshotDigest"]
     );
     let initial_failure = run(
         binary,
@@ -667,6 +721,7 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
         !initial_failure.status.success(),
         "the source PR fixture should preserve one real failed verification attempt"
     );
+    assert!(!String::from_utf8_lossy(&initial_failure.stderr).contains("NeedsHumanDecision"));
     if combined {
         assert_success(
             &run(

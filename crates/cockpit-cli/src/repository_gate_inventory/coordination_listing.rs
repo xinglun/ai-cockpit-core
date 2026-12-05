@@ -5,8 +5,8 @@ use std::path::Path;
 
 use super::{Options, write_inventory};
 
-const GATE_ID: &str = "conformance_cross_wi_coordination_processes";
-const COMMAND: [&str; 11] = [
+pub(crate) const GATE_ID: &str = "conformance_cross_wi_coordination_processes";
+pub(crate) const COMMAND: [&str; 11] = [
     "cargo",
     "run",
     "--locked",

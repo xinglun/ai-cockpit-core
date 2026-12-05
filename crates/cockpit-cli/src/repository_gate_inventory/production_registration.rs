@@ -48,20 +48,8 @@ fn check_commands(gates: &Gates<'_>) -> Result<()> {
             ],
         ),
         (
-            "conformance_cross_wi_coordination_processes",
-            &[
-                "cargo",
-                "run",
-                "--locked",
-                "--quiet",
-                "-p",
-                "cockpit-cli",
-                "--example",
-                "coordination_worktree_processes",
-                "--",
-                "--binary",
-                "target/release/ai-cockpit",
-            ],
+            super::COORDINATION_PROCESS_GATE_ID,
+            &super::COORDINATION_PROCESS_GATE_COMMAND,
         ),
         (
             "release_annotated_tag",

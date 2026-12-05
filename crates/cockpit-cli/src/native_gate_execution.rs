@@ -261,6 +261,26 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             "--repo".into(),
             repository.display().to_string(),
         ]
+    } else if route.stage == "pre_ci"
+        && impact.is_some()
+        && !request.final_candidate
+        && request.gate_id == crate::repository_gate_inventory::COORDINATION_PROCESS_GATE_ID
+        && gate
+            .command
+            .iter()
+            .map(String::as_str)
+            .eq(crate::repository_gate_inventory::COORDINATION_PROCESS_GATE_COMMAND)
+    {
+        let runtime = std::env::current_exe()
+            .context("resolve development coordination Runtime")?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("development coordination Runtime path must be UTF-8"))?;
+        let mut command = declared;
+        *command
+            .last_mut()
+            .context("coordination Runtime argument is missing")? = runtime;
+        command
     } else if request.gate_id == cockpit_verification::gate_plan::WORKFLOW_CONVERGENCE_ID
         && gate
             .command
