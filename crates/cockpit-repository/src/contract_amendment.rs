@@ -2374,16 +2374,6 @@ fn load_history_with_predecessor(
             resource_transition_resource_request(&prepared.prepared.request),
         ) {
             (review, baseline, true) if review.is_some() != baseline.is_some() => {
-                if !resource_transition_is_one_time_scope(
-                    &repository_identity,
-                    work_item_id,
-                    &prepared.prepared.previous_contract_digest,
-                ) {
-                    return Err(state_error(
-                        &directory,
-                        "resource transition outside the reviewed v1.1.1 exception",
-                    ));
-                }
                 let (transaction_owner, expected_decision) = if let Some(review) = review {
                     resource_transition_validate_owner(
                         root,
@@ -3138,80 +3128,6 @@ fn resource_transition_capture_owner(
     Ok(review)
 }
 
-#[cfg(test)]
-thread_local! {
-    static RESOURCE_FIXTURE_REPOS: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
-    static RESOURCE_FIXTURE_SCOPES: std::cell::RefCell<std::collections::BTreeMap<(String, String), Digest>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
-}
-
-#[cfg(test)]
-fn enable_resource_fixture(root: &Path) {
-    RESOURCE_FIXTURE_REPOS.with(|v| {
-        v.borrow_mut()
-            .insert(super::repository_id(root).to_string());
-    });
-}
-
-#[cfg(test)]
-fn disable_resource_fixture(root: &Path) {
-    let repo = super::repository_id(root).to_string();
-    RESOURCE_FIXTURE_REPOS.with(|v| {
-        v.borrow_mut().remove(&repo);
-    });
-    RESOURCE_FIXTURE_SCOPES.with(|v| {
-        v.borrow_mut().retain(|(r, _), _| r != &repo);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn pin_resource_fixture(root: &Path, id: &str, predecessor: &Digest) {
-    let repo = super::repository_id(root).to_string();
-    if RESOURCE_FIXTURE_REPOS.with(|v| v.borrow().contains(&repo)) {
-        RESOURCE_FIXTURE_SCOPES.with(|v| {
-            v.borrow_mut()
-                .entry((repo, id.to_owned()))
-                .or_insert_with(|| predecessor.clone());
-        });
-    }
-}
-
-pub(crate) fn resource_transition_is_one_time_subject(repository: &str, id: &str) -> bool {
-    let production = repository
-        == "sha256:ee02a04ca242d830086432bd4d3f81602505371269852721ee83e117e35da22b"
-        && id == "WI-1131-runtime-admission-repair";
-    #[cfg(test)]
-    {
-        production
-            || RESOURCE_FIXTURE_SCOPES.with(|v| {
-                v.borrow()
-                    .contains_key(&(repository.to_owned(), id.to_owned()))
-            })
-    }
-    #[cfg(not(test))]
-    {
-        production
-    }
-}
-
-fn resource_transition_is_one_time_scope(repository: &str, id: &str, predecessor: &Digest) -> bool {
-    let production = repository
-        == "sha256:ee02a04ca242d830086432bd4d3f81602505371269852721ee83e117e35da22b"
-        && id == "WI-1131-runtime-admission-repair"
-        && predecessor.to_string()
-            == "sha256:40c74bc584d5fbd071b08d8dbaa4e18c0c379cc5de813fea00041058e8929615";
-    #[cfg(test)]
-    {
-        production
-            || RESOURCE_FIXTURE_SCOPES.with(|v| {
-                v.borrow().get(&(repository.to_owned(), id.to_owned())) == Some(predecessor)
-            })
-    }
-    #[cfg(not(test))]
-    {
-        production
-    }
-}
-
 fn resource_transition_resource_request(request: &ContractAmendmentRequest) -> bool {
     request.change_id.starts_with("native-resource-binding-")
         && request.development_review.is_none()
@@ -3227,37 +3143,34 @@ fn resource_transition_apply_resource(
     if !resource_transition_resource_request(request)
         || record_digest(previous, Path::new("Contract"))? != request.expected_contract_digest
     {
-        return Err(state_error(
-            "resource-prototype",
-            "request identity mismatch",
-        ));
+        return Err(state_error("resource-binding", "request identity mismatch"));
     }
     let context: cockpit_protocol::ResourceFinalizationContext = serde_json::from_value(
         request.changes[0]
             .value
             .clone()
-            .ok_or_else(|| state_error("resource-prototype", "missing context"))?,
+            .ok_or_else(|| state_error("resource-binding", "missing context"))?,
     )
-    .map_err(|e| state_error("resource-prototype", e.to_string()))?;
+    .map_err(|e| state_error("resource-binding", e.to_string()))?;
     cockpit_protocol::validate_resource_finalization_context(&context)
-        .map_err(|e| state_error("resource-prototype", e.to_string()))?;
+        .map_err(|e| state_error("resource-binding", e.to_string()))?;
     let old: Contract = serde_json::from_value(previous.clone())
-        .map_err(|e| state_error("resource-prototype", e.to_string()))?;
+        .map_err(|e| state_error("resource-binding", e.to_string()))?;
     if old
         .resource_context
         .as_ref()
         .is_some_and(|v| v != &context && !v.is_provisional())
     {
-        return Err(state_error("resource-prototype", "existing binding"));
+        return Err(state_error("resource-binding", "existing binding"));
     }
     let mut next = previous.clone();
     next["resourceContext"] = serde_json::to_value(context)
-        .map_err(|e| state_error("resource-prototype", e.to_string()))?;
+        .map_err(|e| state_error("resource-binding", e.to_string()))?;
     let typed: Contract = serde_json::from_value(next.clone())
-        .map_err(|e| state_error("resource-prototype", e.to_string()))?;
+        .map_err(|e| state_error("resource-binding", e.to_string()))?;
     typed
         .validate()
-        .map_err(|e| state_error("resource-prototype", e.join("; ")))?;
+        .map_err(|e| state_error("resource-binding", e.join("; ")))?;
     Ok(next)
 }
 
@@ -3335,7 +3248,7 @@ pub(crate) fn resource_transition_bind_resource_locked(
         {
             return Err(state_error(
                 root,
-                "pending prototype transaction identity mismatch",
+                "pending resource binding transaction identity mismatch",
             ));
         }
         validate_transition_chain(root, id, &history, Some(&data.previous_contract_digest))?;
@@ -3367,13 +3280,6 @@ pub(crate) fn resource_transition_bind_resource_locked(
         return Err(state_error(
             root,
             "resource binding requires current reviewed Contract or exact initial checkpoint",
-        ));
-    }
-    if !resource_transition_is_one_time_scope(&super::repository_id(root).to_string(), id, &digest)
-    {
-        return Err(state_error(
-            root,
-            "resource transition outside the reviewed v1.1.1 exception",
         ));
     }
     let request = ContractAmendmentRequest {
@@ -3422,7 +3328,7 @@ fn changed_values(
 ) -> Result<Vec<ContractAmendmentChangedValue>, ObserverError> {
     if resource_transition_resource_request(request) {
         if resource_transition_apply_resource(previous, request)? != *next {
-            return Err(state_error("resource-prototype", "result mismatch"));
+            return Err(state_error("resource-binding", "result mismatch"));
         }
         return Ok(vec![ContractAmendmentChangedValue {
             path: "/resourceContext".into(),
@@ -4496,32 +4402,6 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    #[test]
-    fn resource_transition_exception_is_scoped_to_exact_reviewed_binding() {
-        let repo = "sha256:ee02a04ca242d830086432bd4d3f81602505371269852721ee83e117e35da22b";
-        let id = "WI-1131-runtime-admission-repair";
-        let digest: cockpit_core::Digest =
-            "sha256:40c74bc584d5fbd071b08d8dbaa4e18c0c379cc5de813fea00041058e8929615"
-                .parse()
-                .unwrap();
-        assert!(super::resource_transition_is_one_time_scope(
-            repo, id, &digest
-        ));
-        assert!(!super::resource_transition_is_one_time_scope(
-            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            id,
-            &digest
-        ));
-        assert!(!super::resource_transition_is_one_time_scope(
-            repo, "WI-OTHER", &digest
-        ));
-        assert!(!super::resource_transition_is_one_time_scope(
-            repo,
-            id,
-            &cockpit_core::Digest::sha256_bytes(b"other")
-        ));
-    }
-
     mod real_retry_fixture {
         use crate::{
             WorkItemStartOptions, amend_work_item_contract, attach, checkpoint_work_item,
@@ -4572,7 +4452,6 @@ mod tests {
             );
             commit_empty_baseline(directory.path());
             attach(directory.path()).expect("attach");
-            super::super::enable_resource_fixture(directory.path());
             start_work_item_with_options(
                 directory.path(),
                 "WI-BLOCKED",
@@ -5096,7 +4975,6 @@ mod tests {
             &["config", "--local", "core.autocrlf", "false"],
         );
         attach(directory.path()).expect("attach repository");
-        super::enable_resource_fixture(directory.path());
         directory
     }
 
@@ -6182,7 +6060,6 @@ mod tests {
     fn request_binding_accepts_native_resource_binding_before_first_amendment() {
         let directory = repository();
         let root = directory.path();
-        super::disable_resource_fixture(root);
         let id = "WI-RESOURCE-BIND-AMEND";
         let contract_path = start_checkpointed(root, id);
         let initial = read_json(root.join(format!(".ai/work-items/active/{id}.summary.json")));
@@ -6203,7 +6080,8 @@ mod tests {
             provider: "github".into(),
             pull_request: "https://github.com/example/fixture/pull/1".into(),
         };
-        crate::plan_resource_finalization(root, id, &context).expect("native PR binding");
+        crate::set_resource_context_on_active_contract(root, id, &context)
+            .expect("construct a legacy unjournaled binding fixture");
         preflight_work_item(root, &contract_path).expect("bound preflight");
         let approved = read_json(root.join(format!(".ai/work-items/active/{id}.summary.json")));
         let bound_digest = crate::contract_digest(&contract_path).unwrap();
@@ -8056,7 +7934,6 @@ mod tests {
         for extra_change in [false, true] {
             let directory = repository();
             let root = directory.path();
-            super::disable_resource_fixture(root);
             let id = "WI-RESOURCE-BIND-NEGATIVE";
             let contract_path = start_checkpointed(root, id);
             if extra_change {
@@ -8076,7 +7953,8 @@ mod tests {
                 provider: "github".into(),
                 pull_request: "https://github.com/example/fixture/pull/1".into(),
             };
-            crate::plan_resource_finalization(root, id, &context).expect("native PR binding");
+            crate::set_resource_context_on_active_contract(root, id, &context)
+                .expect("construct a legacy unjournaled binding fixture");
             if extra_change {
                 preflight_work_item(root, &contract_path).expect("bound preflight");
                 let approved =
@@ -8184,7 +8062,6 @@ mod tests {
     fn request_binding_rejects_a_rehashed_discontinuous_contract_chain() {
         let directory = repository();
         let root = directory.path();
-        super::disable_resource_fixture(root);
         let id = "WI-REVIEW-CONTRACT-CHAIN";
         let contract = start_checkpointed(root, id);
         for path in ["first/**", "second/**"] {

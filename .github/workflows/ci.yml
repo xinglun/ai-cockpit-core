@@ -104,6 +104,8 @@ jobs:
         if: github.event_name == 'pull_request' || inputs.development_check == 'impact'
         shell: bash
         env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: ${{ runner.os == 'Windows' && 'NUL' || '/dev/null' }}
           IMPACT_RUNTIME: ${{ runner.os == 'Windows' && 'target/debug/ai-cockpit.exe' || 'target/debug/ai-cockpit' }}
           DEVELOPMENT_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}
           EXPECTED_SHA: ${{ github.sha }}

@@ -2061,6 +2061,163 @@ fn governance_integrity_report_finalizer_sorts_deduplicates_and_writes_consumer_
     );
 }
 
+#[test]
+fn draft_development_governance_binds_actual_tested_merge() {
+    let root = fixture("true", "true", "docs/seed.md");
+    let repo = root.path();
+    let manifest = repo.join("tests/ci/repository_gate_manifest.json");
+    let mut registration: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    registration["gates"] = json!([{
+        "id": "docs_governance_integrity",
+        "category": "docs",
+        "minimumProfile": "light",
+        "command": ["ai-cockpit", "__governance-integrity-source-only", "--repo", ".",
+                    "--report", "target/governance-integrity-report.json"],
+        "impactInputs": ["**"]
+    }]);
+    fs::write(&manifest, serde_json::to_vec(&registration).unwrap()).unwrap();
+    let write = |relative: &str, value: Value| {
+        let path = repo.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    };
+    let repository_id = "ordinary-hosted-governance-fixture";
+    write(
+        "cargo-metadata.json",
+        json!({"packages": [{"source": null, "version": "1.1.4"}]}),
+    );
+    write(".ai/project.json", json!({"repositoryId": repository_id}));
+    write(
+        ".ai/project/documentation-policy.json",
+        json!({
+            "schemaVersion": 1, "repositoryId": repository_id, "defaultProjection": "derived",
+            "requiredModes": ["docs"], "requiredOperations": ["documentation.modify"],
+            "preserveExistingRegistrations": true
+        }),
+    );
+    write(
+        ".ai/project/capabilities.json",
+        json!({
+            "repositoryId": repository_id, "operationMappings": {"documentation.modify": ["docs"]}
+        }),
+    );
+    for relative in cockpit_verification::parity_inputs::PARITY_PAGES {
+        let path = repo.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "# Parity\n").unwrap();
+    }
+    git(repo, &["branch", "-M", "main"]);
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "configure ordinary governance"]);
+    let head = || {
+        let output = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let active = "WI-TEST-draft-source";
+    let base = head();
+    let branch = "fixture/draft";
+    let tools = local_gate_tool_path(&root, &[]);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    git(repo, &["checkout", "-qb", branch]);
+    write(
+        &format!(".ai/work-items/active/{active}.contract.json"),
+        json!({"workItemId": active, "repositoryId": repository_id,
+               "mode":"code", "scope":["src/lib.rs"], "createdAt":"2026-03-02T00:00:00Z"}),
+    );
+    write(
+        &format!(".ai/work-items/active/{active}.summary.json"),
+        json!({"changedPaths":["src/lib.rs"]}),
+    );
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "prepare active draft record"]);
+    let source = head();
+    git(repo, &["checkout", "-q", "main"]);
+    git(
+        repo,
+        &["merge", "--no-ff", "-qm", "make tested merge", branch],
+    );
+    let tested = head();
+    for (name, draft, event_source, code) in [
+        ("draft", true, source.as_str(), 0),
+        ("ready", false, source.as_str(), 1),
+        ("foreign", true, base.as_str(), 1),
+    ] {
+        let event = format!("target/development-{name}-event.json");
+        write(
+            &event,
+            json!({
+                "number": 42,
+                "repository": {"default_branch": "main", "full_name": "fixture/project"},
+                "pull_request": {
+                    "draft": draft, "number": 42,
+                    "base": {"ref": "main", "sha": base},
+                    "head": {"ref": branch, "sha": event_source}
+                }
+            }),
+        );
+        let output_directory = repo.join(format!("target/development-{name}"));
+        let result = repo.join(format!("target/development-{name}.json"));
+        let output = Command::new(binary)
+            .args(["__development-impact", "--repo"])
+            .arg(repo)
+            .args(["--base", &base, "--manifest"])
+            .arg(&manifest)
+            .args([
+                "--binary",
+                binary,
+                "--expected-head",
+                &tested,
+                "--output-dir",
+            ])
+            .arg(&output_directory)
+            .arg("--result")
+            .arg(&result)
+            .env("PATH", &tools)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_EVENT_NAME", "pull_request")
+            .env("GITHUB_EVENT_PATH", repo.join(event))
+            .env("GITHUB_REF", "refs/pull/42/merge")
+            .env("GITHUB_REPOSITORY", "fixture/project")
+            .env("GITHUB_BASE_REF", "main")
+            .env("GITHUB_HEAD_REF", branch)
+            .env("GITHUB_SHA", &tested)
+            .env_remove("AI_COCKPIT_GOVERNANCE_TESTED_REVISION")
+            .env_remove("AI_COCKPIT_VERIFICATION_ORCHESTRATION")
+            .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{name}: {output:?}");
+        let result: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["passed"], code == 0);
+        if code == 0 {
+            let report: Value = serde_json::from_slice(
+                &fs::read(repo.join("target/governance-integrity-report.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(report["inventory"][0]["workItemId"], active);
+            assert_eq!(
+                report["inventory"][0]["lifecycleState"],
+                "active_non_parity"
+            );
+        } else {
+            let diagnostic = fs::read_to_string(
+                output_directory.join("repository-gate-diagnostics/docs_governance_integrity.log"),
+            )
+            .unwrap();
+            assert!(
+                diagnostic.contains("hosted archive event and tested commits are inconsistent"),
+                "{diagnostic}"
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {

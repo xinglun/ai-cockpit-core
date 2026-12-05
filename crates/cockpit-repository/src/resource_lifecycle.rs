@@ -172,90 +172,77 @@ fn plan_resource_finalization_internal(
             message: "finalize-plan must run before verification evidence is recorded; re-run verify after changing the context".into(),
         });
     }
-    #[cfg(test)]
-    super::contract_amendment::pin_resource_fixture(
-        &root,
-        work_item_id,
-        &contract_digest(&contract_path)?,
-    );
-    if !super::contract_amendment::resource_transition_is_one_time_subject(
-        &repository_id(&root).to_string(),
-        work_item_id,
-    ) {
-        set_resource_context_on_active_contract(&root, work_item_id, context)?;
-    } else {
-        let checkpoint_count =
-            summary["checkpointCount"]
-                .as_u64()
-                .ok_or_else(|| ObserverError::State {
-                    path: summary_path.clone(),
-                    message: "resource binding requires a valid checkpoint count".into(),
-                })?;
-        let has_before_edit = summary["checkpointEvidence"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|v| v["stage"] == "before_edit"));
-        let has_legacy_checkpoint = summary["checkpointEvidence"].is_null()
-            && summary["checkpointContractDigest"]
-                .as_str()
-                .is_some_and(|v| !v.is_empty())
-            && summary["checkpointRepositorySnapshotDigest"]
-                .as_str()
-                .is_some_and(|v| !v.is_empty())
-            && summary["checkpointAt"]
-                .as_str()
-                .is_some_and(|v| !v.is_empty());
-        if (summary["state"] == "checkpointed"
-            && (checkpoint_count != 1 || (!has_before_edit && !has_legacy_checkpoint)))
-            || (summary["state"] == "implementation_active"
-                && (checkpoint_count != 0 || has_before_edit))
-        {
-            return Err(ObserverError::State {
+    let checkpoint_count =
+        summary["checkpointCount"]
+            .as_u64()
+            .ok_or_else(|| ObserverError::State {
                 path: summary_path.clone(),
-                message: "resource binding checkpoint projection is inconsistent".into(),
-            });
-        }
-        if checkpoint_count == 0 {
-            let history =
-                super::contract_amendment::read_work_item_contract_amendments(&root, work_item_id)?;
-            if !history.is_empty() {
-                if changes_identity {
-                    return Err(ObserverError::State {path: summary_path.clone(),message:"uncheckpointed resource binding after amendment requires supported continuity".into()});
-                }
-                super::contract_amendment::validate_transition_chain(
-                    &root,
-                    work_item_id,
-                    &history,
-                    Some(&contract_digest(&contract_path)?),
-                )?;
+                message: "resource binding requires a valid checkpoint count".into(),
+            })?;
+    let has_before_edit = summary["checkpointEvidence"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|v| v["stage"] == "before_edit"));
+    let has_legacy_checkpoint = summary["checkpointEvidence"].is_null()
+        && summary["checkpointContractDigest"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+        && summary["checkpointRepositorySnapshotDigest"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+        && summary["checkpointAt"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty());
+    if (summary["state"] == "checkpointed"
+        && (checkpoint_count != 1 || (!has_before_edit && !has_legacy_checkpoint)))
+        || (summary["state"] == "implementation_active"
+            && (checkpoint_count != 0 || has_before_edit))
+    {
+        return Err(ObserverError::State {
+            path: summary_path.clone(),
+            message: "resource binding checkpoint projection is inconsistent".into(),
+        });
+    }
+    if checkpoint_count == 0 {
+        let history =
+            super::contract_amendment::read_work_item_contract_amendments(&root, work_item_id)?;
+        if !history.is_empty() {
+            if changes_identity {
+                return Err(ObserverError::State {path: summary_path.clone(),message:"uncheckpointed resource binding after amendment requires supported continuity".into()});
             }
-        }
-        if checkpoint_count > 0 {
-            let fallback;
-            let runtime = if let Some(runtime) = runtime {
-                runtime
-            } else {
-                let exe = std::env::current_exe().map_err(|source| ObserverError::Read {
-                    path: "current-executable".into(),
-                    source,
-                })?;
-                let bytes = super::read_governance_bytes(&exe)
-                    .map_err(|source| ObserverError::Read { path: exe, source })?;
-                fallback = RuntimeContext {
-                    runtime_version: env!("CARGO_PKG_VERSION").into(),
-                    protocol_version: cockpit_protocol::PROTOCOL_VERSION,
-                    runtime_digest: Digest::sha256_bytes(&bytes),
-                };
-                &fallback
-            };
-            super::contract_amendment::resource_transition_bind_resource_locked(
+            super::contract_amendment::validate_transition_chain(
                 &root,
                 work_item_id,
-                context,
-                runtime,
+                &history,
+                Some(&contract_digest(&contract_path)?),
             )?;
-        } else {
-            set_resource_context_on_active_contract(&root, work_item_id, context)?;
         }
+    }
+    if checkpoint_count > 0 {
+        let fallback;
+        let runtime = if let Some(runtime) = runtime {
+            runtime
+        } else {
+            let exe = std::env::current_exe().map_err(|source| ObserverError::Read {
+                path: "current-executable".into(),
+                source,
+            })?;
+            let bytes = super::read_governance_bytes(&exe)
+                .map_err(|source| ObserverError::Read { path: exe, source })?;
+            fallback = RuntimeContext {
+                runtime_version: env!("CARGO_PKG_VERSION").into(),
+                protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+                runtime_digest: Digest::sha256_bytes(&bytes),
+            };
+            &fallback
+        };
+        super::contract_amendment::resource_transition_bind_resource_locked(
+            &root,
+            work_item_id,
+            context,
+            runtime,
+        )?;
+    } else {
+        set_resource_context_on_active_contract(&root, work_item_id, context)?;
     }
     let contract_path = root
         .join(".ai/work-items/active")

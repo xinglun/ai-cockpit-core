@@ -316,9 +316,20 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         &request.gate_id,
         &gate.command,
     ) {
-        use crate::native_governance_integrity::{local_scope, registered_arguments};
+        use crate::native_governance_integrity::{
+            Scope, local_scope, registered_arguments, unattached_scope,
+        };
 
-        let scope = local_scope(&repository)?;
+        let hosted_development = route.stage == "pre_ci"
+            && impact.is_some()
+            && !request.final_candidate
+            && std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+            && std::env::var("GITHUB_EVENT_NAME").as_deref() == Ok("pull_request");
+        let scope = if hosted_development {
+            unattached_scope(&repository).unwrap_or(Scope::HostedDevelopment)
+        } else {
+            local_scope(&repository)?
+        };
         let executable = std::env::current_exe()
             .context("resolve native governance integrity Runtime")?
             .into_os_string()
@@ -328,6 +339,15 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             })?;
         let mut command = vec![executable];
         command.extend(registered_arguments(scope).map(str::to_owned));
+        if matches!(scope, Scope::HostedDevelopment) {
+            command.push("--route-receipt".into());
+            command.push(
+                route_path
+                    .to_str()
+                    .context("governance route path must be UTF-8")?
+                    .into(),
+            );
+        }
         command
     } else if registered_docs_acceptance {
         let executable = std::env::current_exe()
