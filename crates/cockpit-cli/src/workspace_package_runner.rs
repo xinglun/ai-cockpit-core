@@ -125,6 +125,43 @@ impl TestGroupSchedule {
     }
 }
 
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn scope_hosted_gate_schedule(
+    command: &mut Command,
+    gate_id: &str,
+    gate_command: &[String],
+) -> bool {
+    let workspace_gate =
+        gate_id == "workspace_package_tests" && gate_command == WORKSPACE_PACKAGE_GATE_COMMAND;
+    if !workspace_gate {
+        command.env_remove(TestGroupSchedule::ENVIRONMENT_KEY);
+    }
+    workspace_gate
+}
+
+#[cfg(test)]
+#[test]
+fn hosted_schedule_is_visible_only_to_the_exact_workspace_gate() {
+    let canonical = WORKSPACE_PACKAGE_GATE_COMMAND.map(str::to_owned);
+    let other = ["cargo".into(), "test".into()];
+    for (gate, args, expected) in [
+        ("workspace_package_tests", canonical.as_slice(), true),
+        ("ci_workspace_coverage_ordinary", other.as_slice(), false),
+        ("workspace_package_tests", other.as_slice(), false),
+        ("other", canonical.as_slice(), false),
+    ] {
+        let key = TestGroupSchedule::ENVIRONMENT_KEY;
+        let mut child = Command::new("unused");
+        child.env(key, "independent");
+        assert_eq!(scope_hosted_gate_schedule(&mut child, gate, args), expected);
+        let scoped = child.get_envs().find(|(name, _)| *name == key).unwrap().1;
+        assert_eq!(
+            scoped,
+            expected.then(|| std::ffi::OsStr::new("independent"))
+        );
+    }
+}
+
 struct ExecutionContext<'a> {
     cargo: &'a Path,
     repository: &'a Path,
