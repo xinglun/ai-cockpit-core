@@ -4,7 +4,7 @@ pub(crate) fn windows_workflow_cargo_command(command: &str) -> Option<&str> {
         .strip_suffix('\'')
 }
 
-pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 15] = [
+pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 13] = [
     "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
     "cargo test -p cockpit-agent --all-targets",
     "cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
@@ -17,7 +17,5 @@ pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 15] = [
     "cargo test --locked -p cockpit-repository --lib",
     "cargo test --locked -p cockpit-mcp --test rpc runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission -- --exact",
     "cargo test --locked -p cockpit-mcp --test rpc runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write -- --exact",
-    "cargo test --locked -p cockpit-cli --test cognitive_benefit explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes -- --exact",
-    "cargo test --locked -p cockpit-cli --test cognitive_benefit evaluation_writes_generic_report_paths_and_configured_selectors -- --exact",
-    "cargo test --locked -p cockpit-cli --test cognitive_benefit check_mode_preserves_existing_evidence_for_synthetic_archive_selectors -- --exact",
+    "cargo test --locked -p cockpit-cli --test cognitive_benefit -- --exact --test-threads=1 explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes evaluation_writes_generic_report_paths_and_configured_selectors check_mode_preserves_existing_evidence_for_synthetic_archive_selectors",
 ];

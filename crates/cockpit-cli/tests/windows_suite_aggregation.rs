@@ -96,23 +96,31 @@ const CI_WORKFLOW: &str = include_str!("../../../.github/workflows/ci.yml");
 #[test]
 fn windows_cognitive_evaluator_selects_existing_exact_tests() {
     let source = include_str!("cognitive_benefit.rs");
-    let mut count = 0;
-    for command in WINDOWS_WORKFLOW_COMMANDS {
-        let Some(arguments) = command
-            .split_once(" --test cognitive_benefit ")
+    let mut scheduled = WINDOWS_WORKFLOW_COMMANDS.into_iter().filter_map(|command| {
+        command
+            .split_once(" --test cognitive_benefit -- --exact --test-threads=1 ")
             .map(|pair| pair.1)
-        else {
-            continue;
-        };
-        let (selector, flags) = arguments.split_once(" -- ").expect("Windows test selector");
-        assert_eq!(flags, "--exact");
+    });
+    let selectors = scheduled
+        .next()
+        .expect("Windows cognitive evaluator command");
+    assert!(scheduled.next().is_none());
+    let selected: std::collections::BTreeSet<_> = selectors.split_whitespace().collect();
+    assert_eq!(selectors.split_whitespace().count(), 3);
+    assert_eq!(
+        selected,
+        std::collections::BTreeSet::from([
+            "explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes",
+            "evaluation_writes_generic_report_paths_and_configured_selectors",
+            "check_mode_preserves_existing_evidence_for_synthetic_archive_selectors",
+        ])
+    );
+    for selector in selected {
         assert!(
             source.contains(&format!("\n#[test]\nfn {selector}()")),
             "Windows cognitive evaluator target does not exist: {selector}"
         );
-        count += 1;
     }
-    assert_eq!(count, 3);
 }
 
 #[test]
@@ -127,6 +135,14 @@ fn windows_workflow_rejects_command_and_result_contract_drift() {
         .find(|line| line.contains("check-command -- cargo test -p cockpit-agent --all-targets"))
         .expect("Windows agent command");
     let cases = [
+        (
+            CI_WORKFLOW.replacen(
+                " explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes",
+                "",
+                1,
+            ),
+            "Windows command coverage changed",
+        ),
         (
             CI_WORKFLOW.replacen(line, "", 1),
             "Windows command coverage changed",
