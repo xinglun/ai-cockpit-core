@@ -169,7 +169,37 @@ fn run_route(options: Options) -> Result<i32> {
     })
 }
 
+fn source_policy_head(repository: &Path, route: &GatePlan) -> Result<String> {
+    if route.stage != "pull_request" {
+        return Ok(route.head_revision.clone());
+    }
+    let checkout = super::git_output(repository, &["--no-replace-objects", "rev-parse", "HEAD"])
+        .context("resolve hosted checkout for source policy")?;
+    if checkout == route.head_revision {
+        return Ok(checkout);
+    }
+    super::source_policy_revision::verify_tested_merge(
+        repository,
+        &checkout,
+        &route.base_revision,
+        &route.head_revision,
+    )?;
+    Ok(checkout)
+}
+
 fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
+    let policy_head = match source_policy_head(&prepared.repository, &prepared.route) {
+        Ok(head) => head,
+        Err(error) => {
+            return preflight_failure(
+                &prepared.report_path,
+                &prepared.route_binding,
+                "rust_only_source_policy_revision_mismatch",
+                &error,
+            )
+            .map(Some);
+        }
+    };
     let comparison_base = if prepared.route.stage == "release" {
         &prepared.route.head_revision
     } else {
@@ -180,12 +210,7 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
             .arg("__first-party-script-policy")
             .arg("--repo")
             .arg(&prepared.repository)
-            .args([
-                "--base",
-                comparison_base,
-                "--head",
-                &prepared.route.head_revision,
-            ])
+            .args(["--base", comparison_base, "--head", &policy_head])
             .current_dir(&prepared.repository)
             .stdin(Stdio::null()),
         Some(VERIFICATION_NODE_TIMEOUT),
@@ -754,6 +779,69 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn hosted_gate_route_source_policy_binds_the_exact_tested_merge() {
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                ])
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{:?}: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "common"]);
+        git(&["branch", "source"]);
+        git(&["commit", "--allow-empty", "-qm", "base advanced"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["switch", "source"]);
+        std::fs::write(repo.path().join("fixture.sh"), "exit 0\n").unwrap();
+        git(&["add", "fixture.sh"]);
+        git(&["commit", "-qm", "source change"]);
+        let source = git(&["rev-parse", "HEAD"]);
+        assert!(
+            crate::first_party_script_policy::reject_new_scripts(repo.path(), &base, &source)
+                .unwrap_err()
+                .to_string()
+                .contains("ancestor")
+        );
+        git(&["switch", "main"]);
+        git(&["merge", "--no-ff", "source", "-m", "tested merge"]);
+        let tested = git(&["rev-parse", "HEAD"]);
+        let mut route = ordinary_route_fixture();
+        route.base_revision = base;
+        route.head_revision = source;
+        assert_eq!(source_policy_head(repo.path(), &route).unwrap(), tested);
+        let rejection = crate::first_party_script_policy::reject_new_scripts(
+            repo.path(),
+            &route.base_revision,
+            &tested,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(rejection.contains("fixture.sh"), "{rejection}");
+        std::mem::swap(&mut route.base_revision, &mut route.head_revision);
+        assert!(source_policy_head(repo.path(), &route).is_err());
+        route.stage = "release".into();
+        assert_eq!(
+            source_policy_head(repo.path(), &route).unwrap(),
+            route.head_revision
+        );
     }
 
     #[test]

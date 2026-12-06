@@ -28,6 +28,8 @@ static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
+#[cfg(any(test, target_os = "linux", windows))]
+mod source_policy_revision;
 
 #[derive(Clone)]
 pub struct Options {
