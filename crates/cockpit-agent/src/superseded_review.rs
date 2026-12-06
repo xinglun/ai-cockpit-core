@@ -47,8 +47,32 @@ pub fn close_exact_superseded_review(
     approved_head: &str,
     claim: impl FnOnce() -> CloseClaim,
 ) -> CloseOnlyResult {
+    close_exact_review(
+        host,
+        old,
+        ReviewCloseBasis::ReplacedBy(successor),
+        approved_head,
+        claim,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub enum ReviewCloseBasis<'a> {
+    ReplacedBy(&'a HostedReview),
+    Withdrawn,
+}
+
+fn close_exact_review(
+    host: &dyn CloseOnlyHost,
+    old: &HostedReview,
+    basis: ReviewCloseBasis<'_>,
+    approved_head: &str,
+    claim: impl FnOnce() -> CloseClaim,
+) -> CloseOnlyResult {
     use CloseOnlyResult::*;
-    if !old.same_project(successor) || old.number() == successor.number() {
+    if let ReviewCloseBasis::ReplacedBy(successor) = basis
+        && (!old.same_project(successor) || old.number() == successor.number())
+    {
         return ScopeMismatch;
     }
     let exact = |target: &HostedReview| {
@@ -75,8 +99,9 @@ pub fn close_exact_superseded_review(
     {
         return ReviewedHeadChanged;
     }
-    if !exact(successor)
-        .is_some_and(|result| matches!(result.state, ReviewState::Open | ReviewState::Merged))
+    if let ReviewCloseBasis::ReplacedBy(successor) = basis
+        && !exact(successor)
+            .is_some_and(|result| matches!(result.state, ReviewState::Open | ReviewState::Merged))
     {
         return ReplacementUnavailable;
     }
@@ -101,6 +126,78 @@ pub fn close_exact_superseded_review(
     } else {
         CloseUnconfirmed
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationRecord {
+    NotRecorded,
+    Recorded,
+    JournalUnavailable,
+}
+
+pub fn execute_closeout<Grant, E>(
+    host: &dyn CloseOnlyHost,
+    old: &HostedReview,
+    successor: &HostedReview,
+    authorize: impl Fn() -> Result<Option<Grant>, E>,
+    claim: impl FnOnce(&Grant, &str) -> Result<CloseClaim, E>,
+    record: impl FnOnce(&ReviewObservation) -> Result<bool, E>,
+) -> (CloseOnlyResult, ObservationRecord) {
+    execute_review_closeout(
+        host,
+        old,
+        ReviewCloseBasis::ReplacedBy(successor),
+        authorize,
+        claim,
+        record,
+    )
+}
+
+pub fn execute_review_closeout<Grant, E>(
+    host: &dyn CloseOnlyHost,
+    old: &HostedReview,
+    basis: ReviewCloseBasis<'_>,
+    authorize: impl Fn() -> Result<Option<Grant>, E>,
+    claim: impl FnOnce(&Grant, &str) -> Result<CloseClaim, E>,
+    record: impl FnOnce(&ReviewObservation) -> Result<bool, E>,
+) -> (CloseOnlyResult, ObservationRecord) {
+    use CloseOnlyResult::*;
+    match authorize() {
+        Ok(Some(_)) => {}
+        Ok(None) => return (AuthorizationDenied, ObservationRecord::NotRecorded),
+        Err(_) => return (AuthorizationUnavailable, ObservationRecord::NotRecorded),
+    }
+    let Some(initial) = host
+        .observe(old)
+        .filter(|observation| &observation.target == old)
+    else {
+        return (CheckProviderState, ObservationRecord::NotRecorded);
+    };
+    let result = close_exact_review(host, old, basis, &initial.head, || {
+        let grant = match authorize() {
+            Ok(Some(grant)) => grant,
+            Ok(None) => return CloseClaim::AuthorizationDenied,
+            Err(_) => return CloseClaim::AuthorizationUnavailable,
+        };
+        claim(&grant, &initial.head).unwrap_or(CloseClaim::JournalUnavailable)
+    });
+    let terminal = match result {
+        ClosedNow | AlreadyClosed => Some(ReviewState::Closed),
+        AlreadyMerged => Some(ReviewState::Merged),
+        _ => None,
+    };
+    let observation = terminal.and_then(|state| {
+        host.observe(old).filter(|value| {
+            &value.target == old && value.state == state && value.head == initial.head
+        })
+    });
+    let recorded = match observation.as_ref().map(record) {
+        Some(Ok(true)) => ObservationRecord::Recorded,
+        Some(Err(_)) => ObservationRecord::JournalUnavailable,
+        _ => ObservationRecord::NotRecorded,
+    };
+    (result, recorded)
 }
 
 #[cfg(test)]
@@ -136,6 +233,58 @@ mod tests {
     fn targets(provider: &str, base: &str, marker: &str) -> (HostedReview, HostedReview) {
         let build = |id| HostedReview::parse(provider, &format!("{base}/{marker}/{id}")).unwrap();
         (build(1), build(2))
+    }
+
+    #[test]
+    fn explicitly_withdrawn_review_requires_authority_but_not_a_fake_successor() {
+        use ReviewState::*;
+        let (old, _) = targets("github", "https://github.com/example/core", "pull");
+        let fixture = Fixture {
+            states: RefCell::new(
+                [
+                    (1, Open, HEAD),
+                    (1, Open, HEAD),
+                    (1, Open, HEAD),
+                    (1, Closed, HEAD),
+                    (1, Closed, HEAD),
+                ]
+                .into(),
+            ),
+            requests: RefCell::new(vec![]),
+        };
+        let denied = execute_review_closeout(
+            &fixture,
+            &old,
+            ReviewCloseBasis::Withdrawn,
+            || Ok::<Option<()>, ()>(None),
+            |(), _| panic!("no authorization"),
+            |_| panic!("no effect"),
+        );
+        assert_eq!(
+            denied,
+            (
+                CloseOnlyResult::AuthorizationDenied,
+                ObservationRecord::NotRecorded
+            )
+        );
+        assert!(fixture.requests.borrow().is_empty());
+        let approved = execute_review_closeout(
+            &fixture,
+            &old,
+            ReviewCloseBasis::Withdrawn,
+            || Ok::<Option<()>, ()>(Some(())),
+            |(), _| Ok(CloseClaim::Acquired),
+            |value| {
+                assert_eq!(value.state, Closed);
+                assert_eq!(value.target, old);
+                Ok(true)
+            },
+        );
+        assert_eq!(
+            approved,
+            (CloseOnlyResult::ClosedNow, ObservationRecord::Recorded)
+        );
+        assert_eq!(*fixture.requests.borrow(), [(1, HEAD.to_owned())]);
     }
 
     #[test]
@@ -353,58 +502,4 @@ mod attempt_tests {
         );
         assert_eq!(host.calls.get(), 1);
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ObservationRecord {
-    NotRecorded,
-    Recorded,
-    JournalUnavailable,
-}
-
-pub fn execute_closeout<Grant, E>(
-    host: &dyn CloseOnlyHost,
-    old: &HostedReview,
-    successor: &HostedReview,
-    authorize: impl Fn() -> Result<Option<Grant>, E>,
-    claim: impl FnOnce(&Grant, &str) -> Result<CloseClaim, E>,
-    record: impl FnOnce(&ReviewObservation) -> Result<bool, E>,
-) -> (CloseOnlyResult, ObservationRecord) {
-    use CloseOnlyResult::*;
-    match authorize() {
-        Ok(Some(_)) => {}
-        Ok(None) => return (AuthorizationDenied, ObservationRecord::NotRecorded),
-        Err(_) => return (AuthorizationUnavailable, ObservationRecord::NotRecorded),
-    }
-    let Some(initial) = host
-        .observe(old)
-        .filter(|observation| &observation.target == old)
-    else {
-        return (CheckProviderState, ObservationRecord::NotRecorded);
-    };
-    let result = close_exact_superseded_review(host, old, successor, &initial.head, || {
-        let grant = match authorize() {
-            Ok(Some(grant)) => grant,
-            Ok(None) => return CloseClaim::AuthorizationDenied,
-            Err(_) => return CloseClaim::AuthorizationUnavailable,
-        };
-        claim(&grant, &initial.head).unwrap_or(CloseClaim::JournalUnavailable)
-    });
-    let terminal = match result {
-        ClosedNow | AlreadyClosed => Some(ReviewState::Closed),
-        AlreadyMerged => Some(ReviewState::Merged),
-        _ => None,
-    };
-    let observation = terminal.and_then(|state| {
-        host.observe(old).filter(|value| {
-            &value.target == old && value.state == state && value.head == initial.head
-        })
-    });
-    let recorded = match observation.as_ref().map(record) {
-        Some(Ok(true)) => ObservationRecord::Recorded,
-        Some(Err(_)) => ObservationRecord::JournalUnavailable,
-        _ => ObservationRecord::NotRecorded,
-    };
-    (result, recorded)
 }

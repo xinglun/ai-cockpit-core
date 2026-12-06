@@ -1199,6 +1199,35 @@ enum WorkItemCommand {
         )]
         close: bool,
     },
+    #[command(
+        about = "Inspect or close an expressly withdrawn archived review without a replacement"
+    )]
+    WithdrawnReview {
+        #[arg(long, help = "Repository checkout containing the verified archive")]
+        repo: PathBuf,
+        #[arg(long, help = "Archived Work Item identifier")]
+        id: String,
+        #[arg(long, requires_all = ["confirm_url", "expected_head", "reason"], help = "Close only the explicitly withdrawn review as its authenticated provider author")]
+        apply: bool,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Exact review URL shown by the read-only plan"
+        )]
+        confirm_url: Option<String>,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Exact provider review head shown by the read-only plan"
+        )]
+        expected_head: Option<String>,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Reason for withdrawing this review without a replacement"
+        )]
+        reason: Option<String>,
+    },
     #[command(about = "Bind branch/worktree/provider/PR context before archive")]
     FinalizePlan {
         #[arg(help = "Repository checkout to inspect or operate on")]
@@ -5417,6 +5446,25 @@ fn run_with_gitlab_host(
                     retire_active_work_item_with_runtime(&repo, &id, &request, &runtime_context)
                         .context("retire active Work Item")?;
                 println!("{}", serde_json::to_string_pretty(&receipt)?);
+            }
+            WorkItemCommand::WithdrawnReview {
+                repo,
+                id,
+                apply,
+                confirm_url,
+                expected_head,
+                reason,
+            } => {
+                require_compatible(&repo, &runtime_context)?;
+                let output = superseded_review::withdraw(
+                    &repo,
+                    &id,
+                    apply,
+                    confirm_url.as_deref(),
+                    expected_head.as_deref(),
+                    reason.as_deref(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&output)?);
             }
             WorkItemCommand::SupersededReviewPlan {
                 repo,

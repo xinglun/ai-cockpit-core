@@ -103,58 +103,6 @@ pub fn observe_review_response(target: &HostedReview, value: &Value) -> Option<R
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn platform_requests_close_without_merge_reopen_or_delete_options() {
-        let gh = HostedReview::parse("github", "https://github.com/example/core/pull/3").unwrap();
-        let gl = HostedReview::parse(
-            "gitlab",
-            "https://git.example.test/group/sub/core/-/merge_requests/3",
-        )
-        .unwrap();
-        let req = review_request(&gh, true);
-        assert_eq!(req.path, "repos/example/core/pulls/3");
-        assert_eq!(req.method, ReviewMethod::Patch);
-        assert_eq!(req.body, Some(json!({"state":"closed"})));
-        let req = review_request(&gl, true);
-        assert_eq!(req.host, "git.example.test");
-        assert_eq!(req.path, "projects/group%2Fsub%2Fcore/merge_requests/3");
-        assert_eq!(req.method, ReviewMethod::Put);
-        assert_eq!(req.body, Some(json!({"state_event":"close"})));
-        assert_eq!(review_request(&gl, false).body, None);
-    }
-
-    #[test]
-    fn same_iid_from_a_different_gitlab_host_or_project_cannot_satisfy_observation() {
-        let target = HostedReview::parse(
-            "gitlab",
-            "https://git.example.test/group/core/-/merge_requests/3",
-        )
-        .unwrap();
-        let mut record =
-            json!({"iid":3,"web_url":target.url(),"state":"closed","sha":"a".repeat(40)});
-        assert_eq!(
-            observe_review_response(&target, &record).unwrap().state,
-            ReviewState::Closed
-        );
-        record["state"] = "merged".into();
-        assert_eq!(
-            observe_review_response(&target, &record).unwrap().state,
-            ReviewState::Merged
-        );
-        for url in [
-            "https://other.example.test/group/core/-/merge_requests/3",
-            "https://git.example.test/group/other/-/merge_requests/3",
-        ] {
-            record["web_url"] = url.into();
-            assert!(observe_review_response(&target, &record).is_none());
-        }
-    }
-}
-
 pub struct HostedReviewCli<'a> {
     checkout: &'a std::path::Path,
     trusted_project: &'a HostedReview,
@@ -179,18 +127,40 @@ impl<'a> HostedReviewCli<'a> {
     }
 
     fn execute(&self, target: &HostedReview, close: bool) -> Option<Value> {
-        use std::{
-            io::{Read, Seek},
-            process::{Command, Stdio},
-            time::{Duration, Instant},
-        };
         if !target.same_project(self.trusted_project)
             || (close && (!self.allow_close || target != self.trusted_project))
         {
             return None;
         }
-        let request = review_request(target, close);
-        let binary = match target.provider() {
+        self.execute_request(target.provider(), review_request(target, close))
+    }
+
+    pub fn withdrawal_actor(&self, expected_head: &str, base_branch: &str) -> Option<u64> {
+        let target = self.trusted_project;
+        let review = self.execute(target, false)?;
+        let user = self.execute_request(
+            target.provider(),
+            ReviewApiRequest {
+                host: target.origin().trim_start_matches("https://").into(),
+                path: "user".into(),
+                method: ReviewMethod::Get,
+                body: None,
+            },
+        )?;
+        verify_withdrawal_actor(target, expected_head, base_branch, &review, &user)
+    }
+
+    fn execute_request(
+        &self,
+        provider: ReviewProvider,
+        request: ReviewApiRequest,
+    ) -> Option<Value> {
+        use std::{
+            io::{Read, Seek},
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let binary = match provider {
             ReviewProvider::Github => "gh",
             ReviewProvider::Gitlab => "glab",
         };
@@ -262,5 +232,118 @@ impl crate::superseded_review::CloseOnlyHost for HostedReviewCli<'_> {
 
     fn request_close(&self, target: &HostedReview, _: &str) {
         let _ = self.execute(target, true);
+    }
+}
+
+fn verify_withdrawal_actor(
+    target: &HostedReview,
+    expected_head: &str,
+    base_branch: &str,
+    review: &Value,
+    authenticated_user: &Value,
+) -> Option<u64> {
+    let observed = observe_review_response(target, review)?;
+    if observed.head != expected_head || observed.state == ReviewState::Merged {
+        return None;
+    }
+    let (author, base) = match target.provider() {
+        ReviewProvider::Github => {
+            let repository = review.pointer("/base/repo/full_name")?.as_str()?;
+            if !repository.eq_ignore_ascii_case(target.project()) {
+                return None;
+            }
+            (review.pointer("/user/id")?, review.pointer("/base/ref")?)
+        }
+        ReviewProvider::Gitlab => (review.pointer("/author/id")?, &review["target_branch"]),
+    };
+    let actor = authenticated_user["id"].as_u64()?;
+    (actor != 0 && author.as_u64() == Some(actor) && base.as_str() == Some(base_branch))
+        .then_some(actor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_requests_close_without_merge_reopen_or_delete_options() {
+        let gh = HostedReview::parse("github", "https://github.com/example/core/pull/3").unwrap();
+        let gl = HostedReview::parse(
+            "gitlab",
+            "https://git.example.test/group/sub/core/-/merge_requests/3",
+        )
+        .unwrap();
+        let req = review_request(&gh, true);
+        assert_eq!(req.path, "repos/example/core/pulls/3");
+        assert_eq!(req.method, ReviewMethod::Patch);
+        assert_eq!(req.body, Some(json!({"state":"closed"})));
+        let req = review_request(&gl, true);
+        assert_eq!(req.host, "git.example.test");
+        assert_eq!(req.path, "projects/group%2Fsub%2Fcore/merge_requests/3");
+        assert_eq!(req.method, ReviewMethod::Put);
+        assert_eq!(req.body, Some(json!({"state_event":"close"})));
+        assert_eq!(review_request(&gl, false).body, None);
+    }
+
+    #[test]
+    fn same_iid_from_a_different_gitlab_host_or_project_cannot_satisfy_observation() {
+        let target = HostedReview::parse(
+            "gitlab",
+            "https://git.example.test/group/core/-/merge_requests/3",
+        )
+        .unwrap();
+        let mut record =
+            json!({"iid":3,"web_url":target.url(),"state":"closed","sha":"a".repeat(40)});
+        assert_eq!(
+            observe_review_response(&target, &record).unwrap().state,
+            ReviewState::Closed
+        );
+        record["state"] = "merged".into();
+        assert_eq!(
+            observe_review_response(&target, &record).unwrap().state,
+            ReviewState::Merged
+        );
+        for url in [
+            "https://other.example.test/group/core/-/merge_requests/3",
+            "https://git.example.test/group/other/-/merge_requests/3",
+        ] {
+            record["web_url"] = url.into();
+            assert!(observe_review_response(&target, &record).is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod withdrawal_authentication_tests {
+    use super::*;
+
+    #[test]
+    fn withdrawal_rejects_different_authenticated_author_head_base_or_project() {
+        let target =
+            HostedReview::parse("github", "https://github.com/demo/cockpit/pull/7").unwrap();
+        let head = "a".repeat(40);
+        let review = json!({
+            "number":7, "html_url":target.url(), "state":"open", "merged":false,
+            "head":{"sha":head}, "base":{"ref":"develop","repo":{"full_name":"demo/cockpit"}},
+            "user":{"id":42}
+        });
+        let actor = json!({"id":42});
+        let verify =
+            |value: &Value| verify_withdrawal_actor(&target, &head, "develop", value, &actor);
+        assert_eq!(verify(&review), Some(42));
+        assert_eq!(
+            verify_withdrawal_actor(&target, &head, "develop", &review, &json!({"id":7})),
+            None
+        );
+        for (path, replacement) in [
+            ("/head/sha", json!("b".repeat(40))),
+            ("/base/ref", json!("main")),
+            ("/base/repo/full_name", json!("demo/foreign")),
+            ("/state", json!("invalid")),
+        ] {
+            let mut changed = review.clone();
+            *changed.pointer_mut(path).unwrap() = replacement;
+            assert_eq!(verify(&changed), None, "{path}");
+        }
     }
 }

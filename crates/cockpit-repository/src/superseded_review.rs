@@ -190,7 +190,6 @@ pub fn claim_superseded_review_attempt(
     grant: &SupersededReviewGrant,
     observed_head: &str,
 ) -> Result<SupersededReviewClaim, ObserverError> {
-    use std::io::Write;
     let expected = &grant.verified_plan;
     let planned = superseded_review_plan(root, &expected.work_item_id)?;
     let Some((old, successor)) = planned.targets() else {
@@ -201,6 +200,24 @@ pub fn claim_superseded_review_attempt(
     {
         return Ok(SupersededReviewClaim::ExistingOrUncertain);
     }
+    let data = serde_json::json!({
+        "state": "pending_observation",
+        "workItemId": planned.work_item_id,
+        "successorWorkItemId": planned.successor_work_item_id,
+        "repositoryId": planned.repository_id,
+        "predecessor": old,
+        "successor": successor,
+        "observedHead": observed_head,
+    });
+    claim_review_attempt(root, old, &data)
+}
+
+fn claim_review_attempt(
+    root: &Path,
+    old: &HostedReview,
+    data: &serde_json::Value,
+) -> Result<SupersededReviewClaim, ObserverError> {
+    use std::io::Write;
     let directory = review_attempt_directory(root)?;
     match std::fs::create_dir(&directory) {
         Ok(()) => {}
@@ -231,15 +248,6 @@ pub fn claim_superseded_review_attempt(
         }
         Err(source) => return Err(ObserverError::Read { path, source }),
     };
-    let data = serde_json::json!({
-        "state": "pending_observation",
-        "workItemId": planned.work_item_id,
-        "successorWorkItemId": planned.successor_work_item_id,
-        "repositoryId": planned.repository_id,
-        "predecessor": old,
-        "successor": successor,
-        "observedHead": observed_head,
-    });
     file.write_all(data.to_string().as_bytes())
         .and_then(|()| file.sync_all())
         .map_err(|source| ObserverError::Read { path, source })?;
@@ -325,25 +333,6 @@ pub fn visible_superseded_review_plan(
     Ok((plan.reason() != ReviewPlanReason::ReplacementNotRecorded).then_some(plan))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_archive_is_a_safe_no_action_plan() {
-        let checkout = tempfile::tempdir().unwrap();
-        let plan = superseded_review_plan(checkout.path(), "WI-001-example").unwrap();
-        assert_eq!(plan.reason(), ReviewPlanReason::ReplacementNotRecorded);
-        assert!(plan.targets().is_none());
-        assert!(
-            visible_superseded_review_plan(checkout.path(), "WI-001-example")
-                .unwrap()
-                .is_none()
-        );
-        assert!(superseded_review_plan(checkout.path(), "../external").is_err());
-    }
-}
-
 fn review_attempt_directory(root: &Path) -> Result<std::path::PathBuf, ObserverError> {
     let common = super::git_text(
         root,
@@ -391,7 +380,6 @@ pub fn record_superseded_review_observation(
     head: &str,
 ) -> Result<bool, ObserverError> {
     use cockpit_protocol::superseded_review::ReviewState;
-    use std::io::Write;
     if !matches!(state, ReviewState::Closed | ReviewState::Merged) || !valid_observed_head(head) {
         return Ok(false);
     }
@@ -405,6 +393,25 @@ pub fn record_superseded_review_observation(
     {
         return Ok(false);
     }
+    record_review_attempt(root, subject, state, head, |pending| {
+        pending["state"] == "pending_observation"
+            && pending["workItemId"] == current.work_item_id
+            && pending["repositoryId"] == current.repository_id
+            && pending["predecessor"] == serde_json::json!(old)
+            && pending["successor"] == serde_json::json!(successor)
+            && pending["observedHead"] == head
+    })
+}
+
+fn record_review_attempt(
+    root: &Path,
+    subject: &HostedReview,
+    state: cockpit_protocol::superseded_review::ReviewState,
+    head: &str,
+    matches_attempt: impl FnOnce(&serde_json::Value) -> bool,
+) -> Result<bool, ObserverError> {
+    use std::io::Write;
+    let old = subject;
     let directory = review_attempt_directory(root)?;
     let metadata = match std::fs::symlink_metadata(&directory) {
         Ok(metadata) => metadata,
@@ -424,13 +431,7 @@ pub fn record_superseded_review_observation(
         return Ok(false);
     }
     let pending = read_json(&pending_path)?;
-    if pending["state"] != "pending_observation"
-        || pending["workItemId"] != current.work_item_id
-        || pending["repositoryId"] != current.repository_id
-        || pending["predecessor"] != serde_json::json!(old)
-        || pending["successor"] != serde_json::json!(successor)
-        || pending["observedHead"] != head
-    {
+    if !matches_attempt(&pending) {
         return Ok(false);
     }
     let path = pending_path.with_extension("observed.json");
@@ -454,4 +455,178 @@ pub fn record_superseded_review_observation(
         .and_then(|()| file.sync_all())
         .map_err(|source| ObserverError::Read { path, source })?;
     Ok(true)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedReviewWithdrawalPlan {
+    pub(crate) work_item_id: String,
+    pub(crate) repository_id: String,
+    pub(crate) contract_digest: Digest,
+    pub(crate) archive_manifest_digest: Digest,
+    pub(crate) target: HostedReview,
+    pub(crate) base_branch: String,
+}
+
+impl ArchivedReviewWithdrawalPlan {
+    pub fn target(&self) -> &HostedReview {
+        &self.target
+    }
+
+    pub fn base_branch(&self) -> &str {
+        &self.base_branch
+    }
+}
+
+pub fn plan_archived_review_withdrawal(
+    root: &Path,
+    work_item_id: &str,
+) -> Result<Option<ArchivedReviewWithdrawalPlan>, ObserverError> {
+    validate_work_item_id(work_item_id)?;
+    let root = root.canonicalize().map_err(|source| ObserverError::Read {
+        path: root.into(),
+        source,
+    })?;
+    let replacement = superseded_review_plan(&root, work_item_id)?;
+    if replacement.reason() != ReviewPlanReason::ReplacementNotRecorded {
+        return Ok(None);
+    }
+    let archive = root.join(".ai/work-items/archive");
+    let contract_path = archive.join(format!("{work_item_id}.contract.json"));
+    let manifest_path = archive.join(format!("{work_item_id}.archive.json"));
+    let close_path = root
+        .join(".ai/decisions")
+        .join(format!("{work_item_id}.close.json"));
+    if !is_existing_regular(&contract_path)?
+        || !is_existing_regular(&manifest_path)?
+        || is_existing_regular(&close_path)?
+    {
+        return Ok(None);
+    }
+    let manifest = read_json(&manifest_path)?;
+    if manifest["state"] != "archived"
+        || manifest["closeRequired"] != true
+        || verify_archive_manifest_with_options(&root, work_item_id, &manifest, None).is_err()
+    {
+        return Ok(None);
+    }
+    let contract = read_contract(&contract_path)?;
+    let repository_id = repository_id(&root).to_string();
+    if contract.repository_id != repository_id || contract.work_item_id != work_item_id {
+        return Ok(None);
+    }
+    let Some(context) = effective_resource_context(&root, work_item_id, &contract)? else {
+        return Ok(None);
+    };
+    let Some(target) = HostedReview::parse(&context.provider, &context.pull_request) else {
+        return Ok(None);
+    };
+    let configured = cockpit_git::GitRepository::discover(&root)
+        .ok()
+        .and_then(|git| git.unique_fetch_remote_url(&context.base_remote));
+    if !configured
+        .as_deref()
+        .is_some_and(|url| target.matches_configured_fetch_url(url))
+    {
+        return Ok(None);
+    }
+    Ok(Some(ArchivedReviewWithdrawalPlan {
+        work_item_id: work_item_id.into(),
+        repository_id,
+        contract_digest: contract_digest(&contract_path)?,
+        archive_manifest_digest: cockpit_protocol::digest_json(&manifest).map_err(|error| {
+            ObserverError::State {
+                path: manifest_path,
+                message: error.to_string(),
+            }
+        })?,
+        target,
+        base_branch: context.base_branch,
+    }))
+}
+
+pub fn claim_archived_review_withdrawal(
+    root: &Path,
+    plan: &ArchivedReviewWithdrawalPlan,
+    expected_head: &str,
+    provider_actor: u64,
+    reason: &str,
+) -> Result<SupersededReviewClaim, ObserverError> {
+    if !valid_observed_head(expected_head)
+        || provider_actor == 0
+        || reason.trim().is_empty()
+        || reason.len() > 512
+        || plan_archived_review_withdrawal(root, &plan.work_item_id)?.as_ref() != Some(plan)
+    {
+        return Ok(SupersededReviewClaim::ExistingOrUncertain);
+    }
+    claim_review_attempt(
+        root,
+        &plan.target,
+        &serde_json::json!({
+            "state": "pending_observation",
+            "basis": "explicit_withdrawal",
+            "workItemId": plan.work_item_id,
+            "repositoryId": plan.repository_id,
+            "predecessor": plan.target,
+            "archiveManifestDigest": plan.archive_manifest_digest,
+            "contractDigest": plan.contract_digest,
+            "observedHead": expected_head,
+            "providerActorId": provider_actor,
+            "reason": reason.trim(),
+        }),
+    )
+}
+
+pub fn record_archived_review_withdrawal_observation(
+    root: &Path,
+    plan: &ArchivedReviewWithdrawalPlan,
+    subject: &HostedReview,
+    state: cockpit_protocol::superseded_review::ReviewState,
+    head: &str,
+) -> Result<bool, ObserverError> {
+    use cockpit_protocol::superseded_review::ReviewState;
+    if subject != &plan.target || state != ReviewState::Closed || !valid_observed_head(head) {
+        return Ok(false);
+    }
+    if plan_archived_review_withdrawal(root, &plan.work_item_id)?.as_ref() != Some(plan) {
+        return Ok(false);
+    }
+    record_review_attempt(root, subject, state, head, |pending| {
+        pending["state"] == "pending_observation"
+            && pending["basis"] == "explicit_withdrawal"
+            && pending["workItemId"] == plan.work_item_id
+            && pending["repositoryId"] == plan.repository_id
+            && pending["predecessor"] == serde_json::json!(subject)
+            && pending["archiveManifestDigest"] == plan.archive_manifest_digest.to_string()
+            && pending["contractDigest"] == plan.contract_digest.to_string()
+            && pending["observedHead"] == head
+            && pending["providerActorId"]
+                .as_u64()
+                .is_some_and(|actor| actor > 0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_archive_is_a_safe_no_action_plan() {
+        let checkout = tempfile::tempdir().unwrap();
+        let plan = superseded_review_plan(checkout.path(), "WI-001-example").unwrap();
+        assert_eq!(plan.reason(), ReviewPlanReason::ReplacementNotRecorded);
+        assert!(
+            plan_archived_review_withdrawal(checkout.path(), "WI-001-example")
+                .unwrap()
+                .is_none()
+        );
+        assert!(plan.targets().is_none());
+        assert!(
+            visible_superseded_review_plan(checkout.path(), "WI-001-example")
+                .unwrap()
+                .is_none()
+        );
+        assert!(superseded_review_plan(checkout.path(), "../external").is_err());
+    }
 }

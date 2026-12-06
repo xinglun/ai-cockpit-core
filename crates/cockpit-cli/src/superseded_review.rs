@@ -138,3 +138,111 @@ pub fn run(
         "providerGuarantee": "The host does not support an atomic head precondition for closing. The active grant covers the exact review; fresh observations do not make the close conditional on a commit.",
     }))
 }
+
+pub fn withdraw(
+    repo: &Path,
+    id: &str,
+    apply: bool,
+    confirm_url: Option<&str>,
+    expected_head: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Value> {
+    use cockpit_agent::superseded_review::{ReviewCloseBasis, execute_review_closeout};
+    use cockpit_repository::superseded_review::{
+        claim_archived_review_withdrawal, plan_archived_review_withdrawal,
+        record_archived_review_withdrawal_observation,
+    };
+    let Some(plan) = plan_archived_review_withdrawal(repo, id)? else {
+        return Ok(json!({
+            "outcome": "no_remote_operation",
+            "nextAction": "Review the archive, existing replacement or closure, and the configured Git fetch target. No hosted review was changed."
+        }));
+    };
+    let target = plan.target();
+    let observer = HostedReviewCli::read_only(repo, target);
+    if !apply {
+        let observation = observer.observe(target);
+        let recorded = if let Some(value) = &observation {
+            record_archived_review_withdrawal_observation(
+                repo,
+                &plan,
+                &value.target,
+                value.state,
+                &value.head,
+            )?
+        } else {
+            false
+        };
+        return Ok(json!({
+            "plan": plan,
+            "outcome": "plan_only",
+            "providerState": observation.as_ref().map(|value| value.state).unwrap_or(ReviewState::Unknown),
+            "providerHead": observation.as_ref().map(|value| value.head.as_str()),
+            "terminalObservationRecorded": recorded,
+            "nextAction": "Confirm the exact URL and current head before applying withdrawal. If a prior request is uncertain, use this read-only plan again and do not resend."
+        }));
+    }
+    let head = expected_head.context("The exact provider head is required.")?;
+    let reason = reason.context("An explicit withdrawal reason is required.")?;
+    if confirm_url != Some(target.url()) || reason.trim().is_empty() || reason.len() > 512 {
+        return Ok(json!({
+            "outcome": "scope_mismatch",
+            "nextAction": "Use the exact review URL from the plan and give a brief withdrawal reason. No close was requested."
+        }));
+    }
+    let writer = HostedReviewCli::close_only(repo, target);
+    let (result, journal) = execute_review_closeout(
+        &writer,
+        target,
+        ReviewCloseBasis::Withdrawn,
+        || {
+            Ok::<_, cockpit_repository::ObserverError>(
+                observer.withdrawal_actor(head, plan.base_branch()),
+            )
+        },
+        |actor, observed| {
+            if head != observed {
+                return Ok(CloseClaim::AuthorizationDenied);
+            }
+            claim_archived_review_withdrawal(repo, &plan, head, *actor, reason).map(|claim| {
+                match claim {
+                    SupersededReviewClaim::Acquired => CloseClaim::Acquired,
+                    SupersededReviewClaim::ExistingOrUncertain => CloseClaim::ExistingOrUncertain,
+                }
+            })
+        },
+        |observed| {
+            record_archived_review_withdrawal_observation(
+                repo,
+                &plan,
+                &observed.target,
+                observed.state,
+                &observed.head,
+            )
+        },
+    );
+    use CloseOnlyResult::*;
+    let next_action = match result {
+        ClosedNow | AlreadyClosed if journal == ObservationRecord::JournalUnavailable => {
+            "The host confirmed closure but the local record could not be saved. Refresh the plan to recover the observation without reissuing the close."
+        }
+        ClosedNow | AlreadyClosed => {
+            "The host reports the review closed. The archive and branch are unchanged."
+        }
+        AlreadyMerged => {
+            "The review is already merged. Continue its normal merged-review workflow."
+        }
+        AuthorizationDenied | AuthorizationUnavailable => {
+            "No close was requested. Verify the authenticated provider author and refresh the exact project, base and head."
+        }
+        JournalUnavailable => {
+            "No close was requested. Restore access to the local Git record before checking again."
+        }
+        _ => {
+            "Refresh the same read-only plan. Never resend a close merely because its first result is unknown."
+        }
+    };
+    Ok(
+        json!({"plan":plan,"outcome":result,"terminalObservationRecordStatus":journal,"nextAction":next_action}),
+    )
+}
