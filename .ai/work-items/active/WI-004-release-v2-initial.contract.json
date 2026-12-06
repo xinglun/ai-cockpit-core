@@ -1,0 +1,48 @@
+{
+  "acceptanceCriteria": [
+    "主幹 CI、候補の厳格な事前検証、正式 PR と原生アーカイブを確認する。",
+    "5対象のパッケージと SPDX、チェックサム、実際の公開インストール、適用される更新検証を確認する。"
+  ],
+  "authority": "authorized",
+  "baseRevision": "e35f9ed2fbc2ce4a4249bd2dbcd091a87b35b66b",
+  "createdAt": "2026-12-06T01:23:59Z",
+  "goal": "現行 main から、五つの配布対象について正式な候補、リリース、公開後受入を検証する",
+  "intent": "作業開始チェックリストを含む v2.0.0 の初回公開",
+  "mode": "implementation",
+  "outOfScope": [
+    "crates/**",
+    ".github/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "LICENSE",
+    "rust-toolchain.toml"
+  ],
+  "projectProfileDigest": "sha256:771ae1a0af4ea3765a0fe36049f5ed236075d231494f9927e90d2a1c0fc7953c",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:39811e65651738ba60efcadba38917d2b064d0467d2ae30734e62637daef354c",
+  "repositorySnapshotDigest": "sha256:3297483e6b1a0f842bedfbd959df776bccc1fb24f0c3fb2731c4eedcf4bba733",
+  "requiredEvidenceClasses": [
+    "verification"
+  ],
+  "risk": "normal",
+  "scope": [
+    ".ai/work-items/**",
+    ".ai/evidence/**",
+    ".ai/decisions/**",
+    ".ai/project.json",
+    ".ai/cockpit.toml",
+    ".ai/agent-interface.json",
+    "docs/work-items/WI-004-release-v2-initial.md",
+    "docs/work-items/WI-004-release-v2-initial.ja.md",
+    "docs/work-items/WI-004-release-v2-initial.zh-CN.md",
+    "docs/reference/reference-parity.md",
+    "docs/reference/reference-parity.ja.md",
+    "docs/reference/reference-parity.zh-CN.md"
+  ],
+  "sources": [],
+  "state": "implementation_active",
+  "verification": [
+    "cargo fmt --all -- --check"
+  ],
+  "workItemId": "WI-004-release-v2-initial"
+}

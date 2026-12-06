@@ -1,0 +1,7 @@
+protocol_version = 1
+repository_schema_version = 2
+repository_id = "sha256:39811e65651738ba60efcadba38917d2b064d0467d2ae30734e62637daef354c"
+
+[development_base]
+remote = "origin"
+branch = "main"
