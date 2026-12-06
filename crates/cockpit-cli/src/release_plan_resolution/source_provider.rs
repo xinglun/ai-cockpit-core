@@ -6,6 +6,22 @@ use cockpit_protocol::source_release::{
 use serde::Deserialize;
 use std::num::NonZeroU64;
 
+#[derive(Debug, thiserror::Error)]
+enum ProviderBindingError {
+    #[error("provider run identity does not match the required CI workflow")]
+    RequiredCiIdentity,
+    #[error("previous release must be the requested published stable release")]
+    PredecessorNotPublished,
+    #[error("the authenticated release run does not bind the repository and default-branch source")]
+    DispatchIdentity,
+    #[error("source-only publication requires an authenticated authorized release initiator")]
+    DispatchAuthority,
+    #[error(
+        "source-only release requires an explicit full-publication dispatch without managed or recovery inputs"
+    )]
+    ModeConflict,
+}
+
 const CI_PATH: &str = ".github/workflows/ci.yml";
 const REQUIRED_CI_JOBS: &[&str] = &[
     "route",
@@ -163,14 +179,14 @@ pub(super) fn verify_provider_source(
             && pull.state == "closed",
         "provider default branch or pull request binding does not match"
     );
-    ensure!(
-        workflow.id == target.required_workflow
-            && workflow.path == CI_PATH
-            && run.path == CI_PATH
-            && run.id == run_id
-            && run.head_sha == pull.head.sha,
-        "provider run identity does not match the required CI workflow"
-    );
+    let workflow_matches = workflow.id == target.required_workflow
+        && workflow.path == CI_PATH
+        && run.path == CI_PATH
+        && run.id == run_id
+        && run.head_sha == pull.head.sha;
+    if !workflow_matches {
+        return Err(ProviderBindingError::RequiredCiIdentity.into());
+    }
     ensure!(
         merge.sha == pull.merge_commit_sha
             && merge
@@ -485,10 +501,9 @@ fn verify_predecessor(
             prerelease: bool,
         }
         let release: PublishedRelease = github_json(root, &format!("{prefix}/tags/{previous}"))?;
-        ensure!(
-            release.tag_name == previous && !release.draft && !release.prerelease,
-            "previous release must be the requested published stable release"
-        );
+        if release.tag_name != previous || release.draft || release.prerelease {
+            return Err(ProviderBindingError::PredecessorNotPublished.into());
+        }
     } else {
         let result = std::process::Command::new("gh")
             .current_dir(root)
@@ -678,126 +693,7 @@ pub(crate) fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn proof() -> (SourceReleaseTarget, NonZeroU64, ObservedSource) {
-        let base = "a".repeat(40);
-        let head = "b".repeat(40);
-        let merge = "c".repeat(40);
-        let test = "d".repeat(40);
-        let tree = "e".repeat(40);
-        let from = |value| serde_json::from_value(value);
-        let repository = from(json!({ "id": 11, "default_branch": "main" })).unwrap();
-        let facts = ObservedSource {
-            repository,
-            pull: serde_json::from_value(json!({
-                "number": 12, "merged": true, "state": "closed", "merge_commit_sha": merge,
-                "base": { "ref": "main", "sha": base, "repo": { "id": 11 } },
-                "head": { "ref": "change", "sha": head, "repo": { "id": 11 } },
-            })).unwrap(),
-            merge: serde_json::from_value(json!({
-                "sha": merge, "tree": { "sha": tree },
-                "parents": [{ "sha": base }, { "sha": head }],
-            })).unwrap(),
-            workflow: serde_json::from_value(json!({ "id": 13, "path": CI_PATH })).unwrap(),
-            run: serde_json::from_value(json!({
-                "id": 14, "workflow_id": 13, "run_attempt": 1, "path": CI_PATH, "repository": { "id": 11 },
-                "head_sha": head, "event": "pull_request", "status": "completed",
-                "conclusion": "success", "pull_requests": []
-            })).unwrap(),
-            binding: serde_json::from_value(json!({
-                "schemaVersion": 1, "kind": "ci_revision_binding", "eventName": "pull_request",
-                "sourceHeadRevision": head, "routeHeadRevision": head, "testedRevision": test,
-                "eventBaseRevision": base, "testedBaseRevision": base, "testedParents": [base, head],
-            })).unwrap(),
-            tested: serde_json::from_value(json!({
-                "sha": test, "tree": { "sha": tree },
-                "parents": [{ "sha": base }, { "sha": head }],
-            })).unwrap(),
-        };
-        (
-            SourceReleaseTarget {
-                repository_id: facts.repository.id,
-                default_branch: "main".into(),
-                source_revision: merge,
-                source_tree: tree,
-                pull_request: facts.pull.number,
-                required_workflow: facts.workflow.id,
-            },
-            facts.run.id,
-            facts,
-        )
-    }
-
-    #[test]
-    fn dispatch_authority_is_independent_of_the_green_ci_evidence() {
-        let (target, run, _) = proof();
-        let attempt = NonZeroU64::new(1).unwrap();
-        let mut facts: ReleaseRun = serde_json::from_value(json!({
-            "id": run, "run_attempt": attempt, "event": "workflow_dispatch",
-            "path": ".github/workflows/release.yml", "head_branch": "main",
-            "head_sha": target.source_revision, "repository": { "id": target.repository_id },
-            "actor": { "login": "maintainer", "type": "User" },
-            "triggering_actor": { "login": "maintainer", "type": "User" },
-        }))
-        .unwrap();
-        validate_dispatch(&facts, &target, run, attempt, "maintainer", "admin").unwrap();
-        assert!(validate_dispatch(&facts, &target, run, attempt, "maintainer", "write").is_err());
-        assert!(validate_dispatch(&facts, &target, run, attempt, "unrelated", "admin").is_err());
-        facts.triggering_actor.login = "different-actor".into();
-        assert!(validate_dispatch(&facts, &target, run, attempt, "maintainer", "admin").is_err());
-    }
-
-    #[test]
-    fn accepts_realistic_shape_without_run_pull_request_list() {
-        let (target, run, facts) = proof();
-        verify_provider_source(&target, run, facts).unwrap();
-    }
-
-    #[test]
-    fn refuses_artifact_or_independent_tested_tree_substitution() {
-        let (target, run, mut facts) = proof();
-        facts.binding.tested_revision = "f".repeat(40);
-        assert!(verify_provider_source(&target, run, facts).is_err());
-
-        let (target, run, mut facts) = proof();
-        facts.tested.tree.sha = "f".repeat(40);
-        assert!(verify_provider_source(&target, run, facts).is_err());
-    }
-
-    #[test]
-    fn refuses_a_green_run_with_an_omitted_or_skipped_required_job() {
-        let mut result = Jobs {
-            total_count: REQUIRED_CI_JOBS.len(),
-            jobs: REQUIRED_CI_JOBS
-                .iter()
-                .map(|name| Job {
-                    name: (*name).to_owned(),
-                    status: "completed".into(),
-                    conclusion: Some("success".into()),
-                })
-                .collect(),
-        };
-        verify_required_jobs(&result).unwrap();
-        result.jobs[0].conclusion = Some("skipped".into());
-        assert!(verify_required_jobs(&result).is_err());
-        result.jobs.remove(0);
-        result.total_count -= 1;
-        assert!(verify_required_jobs(&result).is_err());
-    }
-
-    #[test]
-    fn refuses_same_repository_wrong_workflow_and_wrong_run() {
-        let (target, run, mut facts) = proof();
-        facts.run.path = ".github/workflows/release.yml".into();
-        assert!(verify_provider_source(&target, run, facts).is_err());
-
-        let (target, _, facts) = proof();
-        assert!(verify_provider_source(&target, NonZeroU64::new(99).unwrap(), facts).is_err());
-    }
-}
+mod tests;
 
 #[derive(Deserialize)]
 struct DispatchActor {
@@ -833,24 +729,24 @@ fn validate_dispatch(
     actor: &str,
     permission: &str,
 ) -> Result<()> {
-    ensure!(
-        facts.id == run_id
-            && facts.run_attempt == attempt
-            && facts.event == "workflow_dispatch"
-            && facts.path == ".github/workflows/release.yml"
-            && facts.repository.id == target.repository_id
-            && facts.head_branch == target.default_branch
-            && facts.head_sha == target.source_revision,
-        "the authenticated release run does not bind the repository and default-branch source"
-    );
-    ensure!(
-        facts.actor.kind == "User"
-            && facts.triggering_actor.kind == "User"
-            && facts.actor.login == actor
-            && facts.triggering_actor.login == actor
-            && matches!(permission, "admin" | "maintain"),
-        "source-only publication requires an authenticated authorized release initiator"
-    );
+    let same_dispatch = facts.id == run_id
+        && facts.run_attempt == attempt
+        && facts.event == "workflow_dispatch"
+        && facts.path == ".github/workflows/release.yml"
+        && facts.repository.id == target.repository_id
+        && facts.head_branch == target.default_branch
+        && facts.head_sha == target.source_revision;
+    if !same_dispatch {
+        return Err(ProviderBindingError::DispatchIdentity.into());
+    }
+    let authorized_human_actor = facts.actor.kind == "User"
+        && facts.triggering_actor.kind == "User"
+        && facts.actor.login == actor
+        && facts.triggering_actor.login == actor
+        && matches!(permission, "admin" | "maintain");
+    if !authorized_human_actor {
+        return Err(ProviderBindingError::DispatchAuthority.into());
+    }
     Ok(())
 }
 
@@ -904,30 +800,31 @@ pub(super) fn resolve_authenticated_dispatch(
     pull_request: NonZeroU64,
     ci_run: NonZeroU64,
 ) -> Result<cockpit_protocol::ReleasePlanEnvelope> {
-    ensure!(
-        options.event == "workflow_dispatch"
-            && options.publish_candidate
-                == if options.source_only_preview {
-                    "false"
-                } else {
-                    "true"
-                }
-            && options.publish_existing_tag == "false"
-            && options.post_release_acceptance == "false"
-            && options.close_only == "false"
-            && options.publish_target.is_none()
-            && options.publish_selected_platform == "false"
-            && options.work_item_id.is_none()
-            && options.contract_path.is_none()
-            && options.source_work_item_id.is_none()
-            && options.source_contract_path.is_none()
-            && options.handoff_run_id.is_none()
-            && options.reuse_run_id.is_none()
-            && options.reuse_acceptance_run_id.is_none()
-            && options.recovery_evidence.is_empty()
-            && options.release_source_revision.is_none(),
-        "source-only release requires an explicit full-publication dispatch without managed or recovery inputs"
-    );
+    let explicit_source_only_mode = options.event == "workflow_dispatch"
+        && options.publish_candidate
+            == if options.source_only_preview {
+                "false"
+            } else {
+                "true"
+            }
+        && options.publish_existing_tag == "false"
+        && options.post_release_acceptance == "false"
+        && options.close_only == "false"
+        && options.publish_target.is_none()
+        && options.publish_selected_platform == "false"
+        && options.work_item_id.is_none()
+        && options.contract_path.is_none()
+        && options.source_work_item_id.is_none()
+        && options.source_contract_path.is_none()
+        && options.handoff_run_id.is_none()
+        && options.reuse_run_id.is_none()
+        && options.reuse_acceptance_run_id.is_none()
+        && options.recovery_evidence.is_empty()
+        && options.release_source_revision.is_none();
+    if !explicit_source_only_mode {
+        return Err(ProviderBindingError::ModeConflict.into());
+    }
+
     let repository = std::env::var("GITHUB_REPOSITORY")?;
     let repository = repository_path(&repository)?;
     let tag = &options.to_tag;
