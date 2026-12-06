@@ -14,6 +14,7 @@ use cockpit_protocol::{
 use serde_json::{Value, json};
 
 mod preflight;
+pub(crate) mod source_provider;
 
 #[derive(Parser)]
 #[command(name = "ai-cockpit __resolve-release-plan")]
@@ -60,6 +61,12 @@ struct Options {
     recovery_evidence: Vec<PathBuf>,
     #[arg(long)]
     release_source_revision: Option<String>,
+    #[arg(long, requires = "source_only_ci_run")]
+    source_only_pull_request: Option<std::num::NonZeroU64>,
+    #[arg(long, requires = "source_only_pull_request")]
+    source_only_ci_run: Option<std::num::NonZeroU64>,
+    #[arg(long, requires_all = ["source_only_pull_request", "source_only_ci_run"])]
+    source_only_preview: bool,
 }
 
 #[derive(Debug)]
@@ -265,8 +272,10 @@ fn dispatch_current_source(workflow: &Path, source: &Path, revision: &str) -> an
     );
     let envelope = read_workflow_release_plan(workflow)?;
     ensure!(
-        envelope.plan.request.mode == ReleaseMode::NormalRelease
-            && envelope.plan.request.source_revision == revision
+        matches!(
+            envelope.plan.request.mode,
+            ReleaseMode::NormalRelease | ReleaseMode::SourceOnlyRelease
+        ) && envelope.plan.request.source_revision == revision
             && std::env::var("GITHUB_SHA").as_deref()
                 == Ok(envelope.plan.request.head_revision.as_str())
             && std::env::var("AI_COCKPIT_GOVERNANCE_RELEASE_PLAN_DIGEST").as_deref()
@@ -949,6 +958,18 @@ fn verify_fresh_repository_release_inventory(root: &Path) -> Resolution<()> {
 }
 
 fn resolve(root: &Path, options: &Options) -> Resolution<ReleasePlanEnvelope> {
+    if let (Some(pull_request), Some(ci_run)) =
+        (options.source_only_pull_request, options.source_only_ci_run)
+    {
+        return source_provider::resolve_authenticated_dispatch(
+            root,
+            options,
+            pull_request,
+            ci_run,
+        )
+        .map_err(|error| reject("source_only_release_preflight_failed", format!("{error:#}")));
+    }
+
     if !revision(&options.head) {
         return Err(reject(
             "invalid_head_revision",
@@ -1121,6 +1142,7 @@ fn resolve(root: &Path, options: &Options) -> Resolution<ReleasePlanEnvelope> {
         })
         .collect::<Resolution<Vec<_>>>()?;
     let request = ReleaseRequestInput {
+        source_release_evidence: None,
         schema_version: 1,
         repository_id: repository_id.to_owned(),
         event: options.event.clone(),

@@ -151,7 +151,10 @@ pub(super) fn identity_policy(root: &Path) -> Result<()> {
         )?;
         report.unwrap_or_else(|| provider_receipt(state, &tag, commit))
     } else {
-        let state = if env::var("PLAN_MODE")? == "normal_release" {
+        let state = if matches!(
+            env::var("PLAN_MODE")?.as_str(),
+            "normal_release" | "source_only_release"
+        ) {
             ProviderState::New
         } else {
             ProviderState::NotApplicable

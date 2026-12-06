@@ -2512,6 +2512,7 @@ impl ReleasePlanFields {
             .collect::<Result<Vec<_>>>()?;
         write_release_plan(
             ReleaseRequestInput {
+                source_release_evidence: None,
                 schema_version: 1,
                 version: Some(version),
                 repository_id: self.repository_id,
@@ -3651,6 +3652,9 @@ fn dispatch_entry(
             std::process::exit(1);
         }
         return;
+    }
+    if first.as_deref() == Some(std::ffi::OsStr::new("__release-source-provider-preflight")) {
+        std::process::exit(release_plan_resolution::source_provider::run(arguments));
     }
     if first.as_deref() == Some(std::ffi::OsStr::new("__resolve-release-plan")) {
         std::process::exit(release_plan_resolution::run(arguments));

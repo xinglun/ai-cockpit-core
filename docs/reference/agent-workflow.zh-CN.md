@@ -286,7 +286,13 @@ repository workflow 命令，不是 Runtime Core 自动修改 Markdown。
 
 这里有一个有界的终态例外：如果文档晋级 Work Item 的 archived Contract 使用精确的 docs-only scope，且包含它自己的三语页面和三份 parity ledger，它本身就是投影边界。关闭后，它的预归档条件行仍然是有意保留的；`--check-all` 会验证终态证据，但不会为了重写同一个 Work Item 而递归创建 successor。混合、通配符或格式错误的 scope 仍按正常规则 fail closed。
 
-## Release tag 的 transition 顺序
+## 干净源码发布
+
+公开的干净源码用专门的源码发布模式，不把私有工作项或回执提交到仓库。常规 PR CI 通过并合并后，用确切的源码提交、已合并的 PR、常规 CI 运行号及计划标签执行只读预演。有上一正式版本时传入上一标签；省略只允许用于 GitHub 已核实的首次发布。预演汇报源码、版本、正式平台、标签冲突和类型化计划，不创建标签，也不授予发布权。要在正式 Actions 工作流核对同一套条件，只选 `source_only_preview=true`，不要选择 `publish_candidate`；预演不构建或上传发行包。
+
+预演成功后，有发布权的仓库维护者或管理员创建不可变的附注标签，再从默认分支通过 `publish_candidate=true`、`source_only_pull_request` 和 `source_only_ci_run` 触发正式发布。入口重新核对实际标签、发起者的托管权限、CI 和检出的源码。严格质量检查、五平台构建、SBOM、哈希、安装和公开验收不变。此路径不关闭私有工作项。
+
+## Work Item 受管发布的标签顺序
 
 只有 PR 已合并且有效的 pre-merge finalization receipt 已提交后，才能创建 Release tag。
 Source quality 只在该不可变 tag 的 receipt 已绑定身份，并且 Git 证明 receipt 中记录的

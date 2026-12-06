@@ -68,7 +68,7 @@ fn uses_execution_head_for_product(aggregate: Job<'_>) -> bool {
         .any(|line| contains(line, r#"commit="$GITHUB_SHA""#))
 }
 
-const RECOVERY_SOURCE: &str = "ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}";
+const RECOVERY_SOURCE: &str = "ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}";
 const EXECUTION_SOURCE: &str = "ref: ${{ github.sha }}";
 const PUBLIC_SOURCE: &str = "ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}";
 const ACCEPTANCE_JOBS: [&str; 4] = [

@@ -326,7 +326,13 @@ conditional row は意図的に残り、`--check-all` は terminal evidence を�
 同じ Work Item を書き換えるための再帰的 successor は作成しません。混在、wildcard、または
 不正な scope は通常どおり fail closed です。
 
-## Release tag の transition 順序
+## クリーンな公開ソースのリリース
+
+公開ソースに非公開の作業項目や証跡をコミットせず、ソース専用リリース経路を使います。通常の PR CI の成功とマージ後に、ソースコミット、マージ済み PR、通常 CI の実行 ID、予定タグを指定して読み取り専用の事前確認を実行します。前回の正式タグは、GitHub で初回公開だと確認できた場合にだけ省略できます。事前確認ではソース、バージョン、正式対象、タグの衝突、型付き計画を明示し、タグの作成や公開権限の付与は行いません。Actions では `publish_candidate` の代わりに `source_only_preview=true` を選ぶと、正式ワークフローで同じ条件を確認し、パッケージは作成しません。
+
+事前確認の成功後、権限を持つメンテナーまたは管理者が不変の注釈付きタグを作り、デフォルトブランチから `publish_candidate=true`、`source_only_pull_request`、`source_only_ci_run` で正式ワークフローを起動します。実際のタグ、起動者の権限、CI、チェックアウトしたソースは実行時に再確認します。厳格な品質ゲート、五対象のビルド、SBOM、ハッシュ、インストール、公開後受入は変わりません。非公開の作業項目はこの経路ではクローズしません。
+
+## Work Item 管理経路のリリースタグ順序
 
 PR の merge と有効な pre-merge finalization receipt の commit が完了してから Release
 tag を作成します。Source quality は、不変の tag 上で receipt が identity-bound であり、

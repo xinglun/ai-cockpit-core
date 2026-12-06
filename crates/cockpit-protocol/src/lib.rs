@@ -11,6 +11,7 @@ mod contract_amendment;
 pub mod gitlab_finalization;
 pub mod release_plan;
 pub mod review_authority;
+pub mod source_release;
 pub mod superseded_review;
 pub mod task_authorization;
 pub mod usage;

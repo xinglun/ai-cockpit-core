@@ -67,19 +67,19 @@ fn source_commit(
     resolve_commit: impl FnOnce(&str) -> Result<String>,
 ) -> Result<String> {
     match mode {
-        "historical_tag_recovery" | "normal_release" => {
+        "historical_tag_recovery" | "normal_release" | "source_only_release" => {
             ensure!(
                 input_tag == tag,
                 "requested release tag does not match workspace version"
             );
-            if mode == "normal_release" {
+            if matches!(mode, "normal_release" | "source_only_release") {
                 ensure!(
                     full_commit(release_source),
                     "typed ReleasePlan source must be a full immutable commit SHA"
                 );
             }
             let observed = resolve_tag(tag)?;
-            if mode == "normal_release" {
+            if matches!(mode, "normal_release" | "source_only_release") {
                 ensure!(
                     observed == release_source,
                     "immutable tag does not match typed ReleasePlan source"
@@ -126,6 +126,7 @@ mod tests {
         for (mode, expected) in [
             ("historical_tag_recovery", &source),
             ("normal_release", &source),
+            ("source_only_release", &source),
             ("workflow_snapshot", &head),
         ] {
             let result = source_commit(
