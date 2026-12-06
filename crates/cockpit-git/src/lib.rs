@@ -2267,6 +2267,22 @@ impl GitRepository {
         )
     }
 
+    pub fn unique_fetch_remote_url(&self, remote: &str) -> Option<String> {
+        if remote.is_empty() || remote.starts_with("-") || remote.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let output = with_read_only_observation(|| {
+            self.output_bounded(["remote", "get-url", "--all", "--", remote], 16 * 1024)
+        })
+        .ok()?;
+        if !output.success {
+            return None;
+        }
+        let mut urls = std::str::from_utf8(&output.stdout).ok()?.lines();
+        let first = urls.next()?;
+        (!first.is_empty() && urls.next().is_none()).then(|| first.to_owned())
+    }
+
     pub fn exact_commit_ref_bounded(
         &self,
         reference: &str,

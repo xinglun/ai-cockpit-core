@@ -1,0 +1,457 @@
+use super::{
+    ObserverError, contract_digest, is_regular_non_symlink, load_recovery_decision, read_contract,
+    read_json, repository_id, validate_work_item_id, verify_archive_manifest_with_options,
+    work_item_artifact_path,
+};
+use crate::resource_lifecycle::effective_resource_context;
+use crate::retirement_archive::{RetirementDisposition, validated_retirement_manifest_digest};
+use cockpit_core::Digest;
+use cockpit_protocol::superseded_review::{HostedReview, SupersessionEvidence};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewPlanReason {
+    ReplacementNotRecorded,
+    ReplacementRecordInvalid,
+    ReplacementObservationUnavailable,
+    ProviderContextMissing,
+    HostNotSupported,
+    DifferentOrIdenticalTarget,
+    RemoteBindingUnavailable,
+    CheckProviderStatus,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupersededReviewPlan {
+    pub(super) work_item_id: String,
+    pub(super) repository_id: String,
+    pub(super) successor_work_item_id: Option<String>,
+    pub(super) predecessor: Option<HostedReview>,
+    pub(super) successor: Option<HostedReview>,
+    pub(super) predecessor_contract_digest: Option<Digest>,
+    pub(super) successor_contract_digest: Option<Digest>,
+    pub(super) evidence: SupersessionEvidence,
+    pub(super) reason: ReviewPlanReason,
+}
+
+impl SupersededReviewPlan {
+    pub fn targets(&self) -> Option<(&HostedReview, &HostedReview)> {
+        match (&self.predecessor, &self.successor, self.reason) {
+            (Some(old), Some(new), ReviewPlanReason::CheckProviderStatus) => Some((old, new)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn successor_work_item_id(&self) -> Option<&str> {
+        self.successor_work_item_id.as_deref()
+    }
+
+    pub fn reason(&self) -> ReviewPlanReason {
+        self.reason
+    }
+}
+
+pub fn superseded_review_plan(
+    root: &Path,
+    work_item_id: &str,
+) -> Result<SupersededReviewPlan, ObserverError> {
+    validate_work_item_id(work_item_id)?;
+    let root = root.canonicalize().map_err(|source| ObserverError::Read {
+        path: root.into(),
+        source,
+    })?;
+    let archive = root.join(".ai/work-items/archive");
+    let old_path = archive.join(format!("{work_item_id}.contract.json"));
+    let manifest_path = archive.join(format!("{work_item_id}.archive.json"));
+    let mut plan = SupersededReviewPlan {
+        work_item_id: work_item_id.into(),
+        repository_id: repository_id(&root).to_string(),
+        successor_work_item_id: None,
+        predecessor: None,
+        successor: None,
+        predecessor_contract_digest: None,
+        successor_contract_digest: None,
+        evidence: SupersessionEvidence::Missing,
+        reason: ReviewPlanReason::ReplacementNotRecorded,
+    };
+    if !is_existing_regular(&old_path)? || !is_existing_regular(&manifest_path)? {
+        return Ok(plan);
+    }
+    let manifest = read_json(&manifest_path)?;
+    let recovery = match load_recovery_decision(&root, work_item_id, None) {
+        Ok(recovery) => recovery,
+        Err(_) => {
+            plan.evidence = SupersessionEvidence::Conflicting;
+            plan.reason = ReviewPlanReason::ReplacementRecordInvalid;
+            return Ok(plan);
+        }
+    };
+    let recorded = recovery
+        .as_ref()
+        .filter(|receipt| matches!(receipt.decision.as_str(), "successor" | "supersede"));
+    let replacement = recorded
+        .and_then(|receipt| receipt.successor_work_item_id.as_deref())
+        .or_else(|| {
+            (manifest["retirementDisposition"] == "replaced")
+                .then(|| manifest["successorWorkItemId"].as_str())
+                .flatten()
+        });
+    let Some(replacement) = replacement else {
+        return Ok(plan);
+    };
+    validate_work_item_id(replacement)?;
+    plan.successor_work_item_id = Some(replacement.into());
+    let predecessor_digest = contract_digest(&old_path)?;
+    let verified_archive = if manifest["retirementDisposition"] == "replaced" {
+        recorded.is_none_or(|receipt| {
+            receipt.decision == "successor"
+                && manifest["successorWorkItemId"].as_str() == Some(replacement)
+        }) && validated_retirement_manifest_digest(
+            &root,
+            work_item_id,
+            RetirementDisposition::Replaced(replacement),
+            &predecessor_digest,
+            &manifest,
+        )
+        .is_some()
+    } else {
+        verify_archive_manifest_with_options(&root, work_item_id, &manifest, recorded).is_ok()
+    };
+    if !verified_archive || replacement == work_item_id {
+        plan.evidence = SupersessionEvidence::Conflicting;
+        plan.reason = ReviewPlanReason::ReplacementRecordInvalid;
+        return Ok(plan);
+    }
+    let new_path = work_item_artifact_path(&root, replacement, "contract.json")?;
+    let predecessor = read_contract(&old_path)?;
+    let successor = read_contract(&new_path)?;
+    if predecessor.repository_id != plan.repository_id
+        || successor.repository_id != plan.repository_id
+        || predecessor.work_item_id != work_item_id
+        || successor.work_item_id != replacement
+        || successor.predecessor_work_item_id.as_deref() != Some(work_item_id)
+    {
+        plan.evidence = SupersessionEvidence::Conflicting;
+        plan.reason = ReviewPlanReason::ReplacementRecordInvalid;
+        return Ok(plan);
+    }
+    plan.evidence = SupersessionEvidence::Verified;
+    plan.predecessor_contract_digest = Some(predecessor_digest);
+    plan.successor_contract_digest = Some(contract_digest(&new_path)?);
+    let old_context = effective_resource_context(&root, work_item_id, &predecessor)?;
+    let new_context = effective_resource_context(&root, replacement, &successor)?;
+    let (Some(old_context), Some(new_context)) = (old_context, new_context) else {
+        plan.reason = ReviewPlanReason::ProviderContextMissing;
+        return Ok(plan);
+    };
+    if old_context.base_remote != new_context.base_remote
+        || old_context.base_branch != new_context.base_branch
+    {
+        plan.reason = ReviewPlanReason::DifferentOrIdenticalTarget;
+        return Ok(plan);
+    }
+    plan.predecessor = HostedReview::parse(&old_context.provider, &old_context.pull_request);
+    plan.successor = HostedReview::parse(&new_context.provider, &new_context.pull_request);
+    plan.reason = match (&plan.predecessor, &plan.successor) {
+        (Some(old), Some(new)) if old.same_project(new) && old.number() != new.number() => {
+            let configured = cockpit_git::GitRepository::discover(&root)
+                .ok()
+                .and_then(|git| git.unique_fetch_remote_url(&old_context.base_remote));
+            if configured
+                .as_deref()
+                .is_some_and(|url| old.matches_configured_fetch_url(url))
+            {
+                ReviewPlanReason::CheckProviderStatus
+            } else {
+                ReviewPlanReason::RemoteBindingUnavailable
+            }
+        }
+        (Some(_), Some(_)) => ReviewPlanReason::DifferentOrIdenticalTarget,
+        _ => ReviewPlanReason::HostNotSupported,
+    };
+    Ok(plan)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupersededReviewClaim {
+    Acquired,
+    ExistingOrUncertain,
+}
+
+pub struct SupersededReviewGrant {
+    verified_plan: SupersededReviewPlan,
+}
+
+pub fn claim_superseded_review_attempt(
+    root: &Path,
+    grant: &SupersededReviewGrant,
+    observed_head: &str,
+) -> Result<SupersededReviewClaim, ObserverError> {
+    use std::io::Write;
+    let expected = &grant.verified_plan;
+    let planned = superseded_review_plan(root, &expected.work_item_id)?;
+    let Some((old, successor)) = planned.targets() else {
+        return Ok(SupersededReviewClaim::ExistingOrUncertain);
+    };
+    if cockpit_protocol::digest_json(&planned).ok() != cockpit_protocol::digest_json(expected).ok()
+        || !valid_observed_head(observed_head)
+    {
+        return Ok(SupersededReviewClaim::ExistingOrUncertain);
+    }
+    let directory = review_attempt_directory(root)?;
+    match std::fs::create_dir(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(source) => {
+            return Err(ObserverError::Read {
+                path: directory,
+                source,
+            });
+        }
+    }
+    let metadata = std::fs::symlink_metadata(&directory).map_err(|source| ObserverError::Read {
+        path: directory.clone(),
+        source,
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(SupersededReviewClaim::ExistingOrUncertain);
+    }
+    let path = review_attempt_path(&directory, old)?;
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok(SupersededReviewClaim::ExistingOrUncertain);
+        }
+        Err(source) => return Err(ObserverError::Read { path, source }),
+    };
+    let data = serde_json::json!({
+        "state": "pending_observation",
+        "workItemId": planned.work_item_id,
+        "successorWorkItemId": planned.successor_work_item_id,
+        "repositoryId": planned.repository_id,
+        "predecessor": old,
+        "successor": successor,
+        "observedHead": observed_head,
+    });
+    file.write_all(data.to_string().as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|source| ObserverError::Read { path, source })?;
+    Ok(SupersededReviewClaim::Acquired)
+}
+
+fn valid_observed_head(head: &str) -> bool {
+    matches!(head.len(), 40 | 64) && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub fn authorize_superseded_review_close(
+    root: &Path,
+    plan: &SupersededReviewPlan,
+    runtime: &cockpit_protocol::RuntimeContext,
+    caller: &cockpit_protocol::TaskAuthorizationCaller,
+) -> Result<Option<SupersededReviewGrant>, ObserverError> {
+    let error = |message: &str| ObserverError::State {
+        path: root.into(),
+        message: message.into(),
+    };
+    let current = superseded_review_plan(root, &plan.work_item_id)?;
+    let Some((expected_old, expected_new)) = plan.targets() else {
+        return Err(error("No exact replacement review is ready for closure."));
+    };
+    let Some((old, new)) = current.targets() else {
+        return Err(error(
+            "The replacement binding is no longer ready. Refresh the closeout plan.",
+        ));
+    };
+    if old != expected_old
+        || new != expected_new
+        || current.predecessor_contract_digest != plan.predecessor_contract_digest
+        || current.successor_contract_digest != plan.successor_contract_digest
+        || current.repository_id != plan.repository_id
+        || current.successor_work_item_id != plan.successor_work_item_id
+    {
+        return Err(error(
+            "The closeout plan changed. Review the new exact targets before closing.",
+        ));
+    }
+    let next_id = current
+        .successor_work_item_id
+        .as_deref()
+        .ok_or_else(|| error("Replacement Work Item is missing."))?;
+    let contract_path = work_item_artifact_path(root, next_id, "contract.json")?;
+    let contract = read_contract(&contract_path)?;
+    let context = effective_resource_context(root, next_id, &contract)?
+        .ok_or_else(|| error("Replacement host and base are not bound."))?;
+    let (provider, repository) = old.authorization_destination();
+    let request = cockpit_protocol::TaskAuthorizationRequest {
+        schema_version: 1,
+        caller: caller.clone(),
+        action: "close_superseded_review".into(),
+        paths: vec![],
+        public_target: Some(cockpit_protocol::TaskAuthorizationTarget {
+            provider: provider.into(),
+            repository,
+            base_branch: context.base_branch,
+        }),
+    };
+    let assessment = super::assess_task_authorization(root, next_id, &request, runtime)?;
+    Ok(assessment.authorized.then_some(SupersededReviewGrant {
+        verified_plan: current,
+    }))
+}
+
+fn is_existing_regular(path: &Path) -> Result<bool, ObserverError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => is_regular_non_symlink(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(ObserverError::Read {
+            path: path.into(),
+            source,
+        }),
+    }
+}
+
+pub fn visible_superseded_review_plan(
+    root: &Path,
+    work_item_id: &str,
+) -> Result<Option<SupersededReviewPlan>, ObserverError> {
+    let plan = superseded_review_plan(root, work_item_id)?;
+    Ok((plan.reason() != ReviewPlanReason::ReplacementNotRecorded).then_some(plan))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_archive_is_a_safe_no_action_plan() {
+        let checkout = tempfile::tempdir().unwrap();
+        let plan = superseded_review_plan(checkout.path(), "WI-001-example").unwrap();
+        assert_eq!(plan.reason(), ReviewPlanReason::ReplacementNotRecorded);
+        assert!(plan.targets().is_none());
+        assert!(
+            visible_superseded_review_plan(checkout.path(), "WI-001-example")
+                .unwrap()
+                .is_none()
+        );
+        assert!(superseded_review_plan(checkout.path(), "../external").is_err());
+    }
+}
+
+fn review_attempt_directory(root: &Path) -> Result<std::path::PathBuf, ObserverError> {
+    let common = super::git_text(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(std::path::PathBuf::from)
+    .filter(|path| path.is_absolute())
+    .ok_or_else(|| ObserverError::State {
+        path: root.into(),
+        message: "could not locate a shared Git directory to retain the close attempt".into(),
+    })?;
+    Ok(common.join("cockpit-review-close-attempts"))
+}
+
+fn review_attempt_path(
+    directory: &Path,
+    old: &HostedReview,
+) -> Result<std::path::PathBuf, ObserverError> {
+    use cockpit_protocol::superseded_review::ReviewProvider;
+    let project = match old.provider() {
+        ReviewProvider::Github => old.project().to_ascii_lowercase(),
+        ReviewProvider::Gitlab => old.project().into(),
+    };
+    let key = cockpit_protocol::digest_json(&serde_json::json!([
+        old.provider(),
+        old.origin().to_ascii_lowercase(),
+        project,
+        old.number()
+    ]))
+    .map_err(|error| ObserverError::State {
+        path: directory.into(),
+        message: error.to_string(),
+    })?;
+    Ok(directory.join(format!(
+        "{}.json",
+        key.to_string().trim_start_matches("sha256:")
+    )))
+}
+
+pub fn record_superseded_review_observation(
+    root: &Path,
+    plan: &SupersededReviewPlan,
+    subject: &HostedReview,
+    state: cockpit_protocol::superseded_review::ReviewState,
+    head: &str,
+) -> Result<bool, ObserverError> {
+    use cockpit_protocol::superseded_review::ReviewState;
+    use std::io::Write;
+    if !matches!(state, ReviewState::Closed | ReviewState::Merged) || !valid_observed_head(head) {
+        return Ok(false);
+    }
+    let current = superseded_review_plan(root, &plan.work_item_id)?;
+    let Some((old, successor)) = current.targets() else {
+        return Ok(false);
+    };
+    if plan.targets() != Some((old, successor))
+        || old != subject
+        || plan.repository_id != current.repository_id
+    {
+        return Ok(false);
+    }
+    let directory = review_attempt_directory(root)?;
+    let metadata = match std::fs::symlink_metadata(&directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(ObserverError::Read {
+                path: directory,
+                source,
+            });
+        }
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(false);
+    }
+    let pending_path = review_attempt_path(&directory, old)?;
+    if !is_existing_regular(&pending_path)? {
+        return Ok(false);
+    }
+    let pending = read_json(&pending_path)?;
+    if pending["state"] != "pending_observation"
+        || pending["workItemId"] != current.work_item_id
+        || pending["repositoryId"] != current.repository_id
+        || pending["predecessor"] != serde_json::json!(old)
+        || pending["successor"] != serde_json::json!(successor)
+        || pending["observedHead"] != head
+    {
+        return Ok(false);
+    }
+    let path = pending_path.with_extension("observed.json");
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(source) => return Err(ObserverError::Read { path, source }),
+    };
+    let value = serde_json::json!({
+        "state": state,
+        "review": subject,
+        "observedHead": head,
+        "source": "hosted_provider_observation",
+        "observedAt": super::now(),
+    });
+    file.write_all(value.to_string().as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|source| ObserverError::Read { path, source })?;
+    Ok(true)
+}

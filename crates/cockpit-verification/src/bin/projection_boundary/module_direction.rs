@@ -19,6 +19,90 @@ const EXTERNAL: &[&str] = &[
     "tempfile",
 ];
 
+const COORDINATION_STORAGE: &[&str] = &["coordination_store"];
+const COLLABORATION_APPLICATION: &[&str] = &["collaboration"];
+const CLOSEOUT_RULES: &[&str] = &["closeout_rules"];
+const CLOSEOUT_USE_CASE: &[&str] = &["closeout_use_case"];
+const CLOSEOUT_STORAGE: &[&str] = &["closeout_storage"];
+
+fn hardened_boundary(boundary: &[&str]) -> bool {
+    matches!(
+        boundary,
+        COORDINATION_STORAGE
+            | COLLABORATION_APPLICATION
+            | CLOSEOUT_RULES
+            | CLOSEOUT_USE_CASE
+            | CLOSEOUT_STORAGE
+    )
+}
+
+fn forbidden_hardened_path(boundary: &[&str], path: &[String]) -> bool {
+    let has = |part: &str| path.iter().any(|segment| segment == part);
+    let starts = |prefix: &[&str]| {
+        path.iter()
+            .map(String::as_str)
+            .zip(prefix.iter().copied())
+            .all(|(part, expected)| part == expected)
+            && path.len() >= prefix.len()
+    };
+    let concrete_effect = starts(&["std", "process"]) || starts(&["std", "net"]);
+    let concrete_storage = starts(&["std", "fs"]);
+    let host_adapter = has("hosted_review_api") || has("gitlab_observation");
+    let outer_service = has("cockpit_repository") || has("cockpit_cli") || has("cockpit_mcp");
+    let parent_glob = starts(&["crate", "*"]);
+    match boundary {
+        COORDINATION_STORAGE => {
+            parent_glob
+                || has("collaboration")
+                || has("refresh_and_admit_collaboration_action")
+                || has("admit_collaboration_action")
+                || has("run_admitted_composition")
+        }
+        CLOSEOUT_RULES | CLOSEOUT_USE_CASE => {
+            concrete_effect || concrete_storage || host_adapter || outer_service || parent_glob
+        }
+        CLOSEOUT_STORAGE => concrete_effect || host_adapter || has("cockpit_agent"),
+        _ => false,
+    }
+}
+
+const HARDENED_MODULES: [(&str, &str, &[&str]); 5] = [
+    (
+        "cockpit-repository",
+        "collaboration",
+        COLLABORATION_APPLICATION,
+    ),
+    (
+        "cockpit-repository",
+        "coordination_store",
+        COORDINATION_STORAGE,
+    ),
+    ("cockpit-protocol", "superseded_review", CLOSEOUT_RULES),
+    ("cockpit-agent", "superseded_review", CLOSEOUT_USE_CASE),
+    ("cockpit-repository", "superseded_review", CLOSEOUT_STORAGE),
+];
+
+fn validate_hardened(repo: &Path) -> Result<(), String> {
+    for (krate, module, boundary) in HARDENED_MODULES {
+        let root = repo.join("crates").join(krate).join("src");
+        let scope = [module];
+        check_file(&root.join(format!("{module}.rs")), boundary, &scope)?;
+        let children = root.join(module);
+        match fs::symlink_metadata(&children) {
+            Ok(meta) if meta.is_dir() => check_directory(&children, boundary, &scope)?,
+            Ok(_) => {
+                return Err(format!(
+                    "{}: expected a module directory",
+                    children.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", children.display())),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(repo: &Path) -> Result<(), String> {
     for boundary in [
         REPORT,
@@ -48,7 +132,7 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
             Err(error) => return Err(format!("{}: {error}", children.display())),
         }
     }
-    Ok(())
+    validate_hardened(repo)
 }
 
 fn check_directory(path: &Path, boundary: &[&str], module: &[&str]) -> Result<(), String> {
@@ -125,6 +209,12 @@ impl Check<'_> {
         let Some(first) = path.first().map(String::as_str) else {
             return;
         };
+        if hardened_boundary(self.boundary) {
+            if forbidden_hardened_path(self.boundary, path) {
+                self.violations.insert(path.join("::"));
+            }
+            return;
+        }
         let candidate_data = matches!(self.boundary, CANDIDATE_REGISTRATION | CANDIDATE_ASSESSMENT);
         let second = path.get(1).map(String::as_str);
         if candidate_data
@@ -261,10 +351,31 @@ impl<'ast> Visit<'ast> for Check<'_> {
         syn::visit::visit_path(self, path);
     }
 
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if self.boundary == COLLABORATION_APPLICATION
+            && item.trait_.is_none()
+            && matches!(item.self_ty.as_ref(), syn::Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "CoordinationStore"))
+        {
+            self.violations
+                .insert("inherent Collaboration methods on CoordinationStore".into());
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        if item.attrs.iter().any(|attribute| {
-            attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
-        }) {
+        let known_test_module = self.boundary == COORDINATION_STORAGE
+            && item.ident == "lock_recovery_tests"
+            && item.attrs.iter().any(|attribute| {
+                attribute.path().is_ident("cfg")
+                    && attribute
+                        .parse_args::<syn::Ident>()
+                        .is_ok_and(|name| name == "test")
+            });
+        if !known_test_module
+            && item.attrs.iter().any(|attribute| {
+                attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
+            })
+        {
             self.violations.insert(format!(
                 "nonstandard source location for module {}",
                 item.ident
@@ -276,7 +387,12 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
-        if !EXTERNAL.contains(&item.ident.to_string().as_str()) {
+        let name = item.ident.to_string();
+        if if hardened_boundary(self.boundary) {
+            forbidden_hardened_path(self.boundary, &[name.clone()])
+        } else {
+            !EXTERNAL.contains(&name.as_str())
+        } {
             self.violations
                 .insert(format!("extern crate {}", item.ident));
         }
@@ -383,5 +499,91 @@ mod tests {
             )
             .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod hardened_tests {
+    use super::*;
+
+    #[test]
+    fn protected_roles_reject_reverse_dependencies_and_concrete_effects() {
+        let extension = "impl crate::CoordinationStore { fn authorize(&self) {} }";
+        let error = check_source(
+            extension,
+            COLLABORATION_APPLICATION,
+            COLLABORATION_APPLICATION,
+        )
+        .unwrap_err();
+        assert!(error.contains("inherent Collaboration methods"));
+        for (rule, source, edge) in [
+            (
+                COORDINATION_STORAGE,
+                "use crate::collaboration as admission;",
+                "crate::collaboration",
+            ),
+            (
+                COORDINATION_STORAGE,
+                "fn write() { crate::refresh_and_admit_collaboration_action(); }",
+                "crate::refresh_and_admit_collaboration_action",
+            ),
+            (
+                CLOSEOUT_RULES,
+                "use std::{process::Command as Runner};",
+                "std::process::Command",
+            ),
+            (
+                CLOSEOUT_USE_CASE,
+                "fn run() { crate::hosted_review_api::run(); }",
+                "crate::hosted_review_api::run",
+            ),
+            (CLOSEOUT_USE_CASE, "use std::fs as journal;", "std::fs"),
+            (
+                CLOSEOUT_STORAGE,
+                "use cockpit_agent::hosted_review_api as client;",
+                "cockpit_agent::hosted_review_api",
+            ),
+        ] {
+            let error = check_source(source, rule, rule).unwrap_err();
+            assert!(error.contains(edge), "{error}");
+        }
+        assert!(
+            check_source(
+                "use std::fs::File;",
+                COORDINATION_STORAGE,
+                COORDINATION_STORAGE
+            )
+            .is_ok()
+        );
+        assert!(
+            check_source(
+                "use cockpit_protocol::superseded_review::ReviewState;",
+                CLOSEOUT_USE_CASE,
+                CLOSEOUT_USE_CASE
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn gate_selection_includes_every_protected_module() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .unwrap();
+        let impact = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == "ci_dependency_direction")
+            .unwrap()["impactInputs"]
+            .as_array()
+            .unwrap();
+        for (krate, module, _) in HARDENED_MODULES {
+            for suffix in [".rs", "/**"] {
+                let path = format!("crates/{krate}/src/{module}{suffix}");
+                assert!(impact.iter().any(|value| value == &path), "{path}");
+            }
+        }
     }
 }

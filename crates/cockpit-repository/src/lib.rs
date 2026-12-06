@@ -97,6 +97,7 @@ mod retirement_archive;
 mod review_ledger;
 mod rust_material;
 mod rust_source_comments;
+pub mod superseded_review;
 pub use rust_source_comments::{CommentScanError, rust_source_comment_and_doc_ranges};
 mod status_projection;
 mod task_authorization;
@@ -155,10 +156,11 @@ pub use collaboration::{
     CompositionLaunchOptions, acknowledge_pause, admit_collaboration_action,
     collaboration_outcome_projection, collaboration_projection, pause_unknown_composition,
     publish_outcome, recover_impact, refresh_and_admit_collaboration_action,
-    refresh_dependency_state, report_impact, request_safe_pause, resume_and_re_evaluate,
-    run_admitted_composition, run_admitted_composition_supervisor,
-    run_admitted_composition_with_retry, run_admitted_composition_with_supervisor_executable,
-    run_composition_supervisor_stdio, track_unknown_composition,
+    refresh_dependency_state, release_resources, report_impact, request_safe_pause,
+    reserve_resources, resume_and_re_evaluate, run_admitted_composition,
+    run_admitted_composition_supervisor, run_admitted_composition_with_retry,
+    run_admitted_composition_with_supervisor_executable, run_composition_supervisor_stdio,
+    track_unknown_composition,
 };
 pub use contract_amendment::{
     ContractAmendmentChangedValue, ContractAmendmentReceipt, plan_activation_recovery,

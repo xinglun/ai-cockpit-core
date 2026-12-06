@@ -230,3 +230,51 @@ fn declared_manifest_inputs_can_select_a_subset() {
     assert_eq!(selected.mode, SelectionMode::Incremental);
     assert_eq!(selected.gate_ids, vec!["policy", "cli_tests"]);
 }
+
+#[test]
+fn one_protected_source_change_selects_its_architecture_or_help_gate() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    for (path, expected) in [
+        (
+            "crates/cockpit-repository/src/coordination_store.rs",
+            "ci_dependency_direction",
+        ),
+        (
+            "crates/cockpit-repository/src/collaboration.rs",
+            "ci_dependency_direction",
+        ),
+        (
+            "crates/cockpit-repository/src/superseded_review.rs",
+            "ci_dependency_direction",
+        ),
+        (
+            "crates/cockpit-protocol/src/superseded_review.rs",
+            "ci_dependency_direction",
+        ),
+        (
+            "crates/cockpit-agent/src/superseded_review.rs",
+            "ci_dependency_direction",
+        ),
+        (
+            "crates/cockpit-cli/src/superseded_review.rs",
+            "ci_public_help",
+        ),
+        ("crates/cockpit-cli/src/main.rs", "ci_public_help"),
+    ] {
+        let selected =
+            select_manifest_development_gates(&manifest, &required, &[modified(path)], false);
+        assert_eq!(selected.mode, SelectionMode::Incremental, "{path}");
+        assert!(
+            selected.gate_ids.iter().any(|id| id == expected),
+            "{path}: missing {expected}"
+        );
+    }
+}

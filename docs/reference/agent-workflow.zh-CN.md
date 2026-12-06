@@ -409,6 +409,14 @@ checkpoint 前先保存完整 typed 计划。验收编号使用 `S01` 等规范�
 
 `work-item usage import`／`work_item_usage_import` 只导入显式提供的 `openai-response-json-v1` 单个已完成 response JSON，在既有写锁内一次读取并校验摘要。计数来自来源记录，来源真实性仍为 `caller_claim`，不是受信适配器或完整任务总量；重放绑定原 response 身份与原字节。不把累计会话总数当单次调用，不读宿主会话目录、不调用 provider、不估算缺失计数。实际用量无法取得时显示 `unknown`、原因、覆盖及截止时间；Markdown、简短与完整 Outcome 一致。冻结原生报告不改字节或截止时间，历史缺字段显示 `historical_usage_not_recorded`，不从当前记录补零或补值。
 
-`start` 的 `startAdvisory.executionChecklist`（使用 `--prepare` 时位于 `start` 内）和 `preflight` 的 `executionChecklist` 会列出当前 Contract 所需的准备工作。按需使用文档路径、frontmatter 和干净 parity 模板，在推进候选前处理提示。范围变更后重跑 preflight。`outside_declared_scope` 不是编辑许可，没有准备问题也不等于验证通过；后续回执必须在对应阶段实际取得。
+`start` 的 `startAdvisory.executionChecklist`（使用 `--prepare` 时位于 `start` 内）和 `preflight` 的 `executionChecklist` 会列出当前 Contract 所需的准备工作。按需使用文档路径、frontmatter 和干净 parity 模板，在推进候选前处理提示。范围变更后重跑 preflight。`outside_declared_scope` 不是编辑许可，没有准备问题也不等于验证通过；后续回执必须在对应阶段实际取得。 范围涉及公开 CLI 帮助时，`publicHelpPreparation` 提前列出三语命令目录和已注册的 `ci_public_help` 命令。修改公开命令后先更新目录并在本机运行这项检查，再交给 CI。CI 门禁仍独立执行。
 
 验证回执的 `status` 只作准备提示。`pending_generation` 表示还没有可用回执，不代表某个任务正在运行。只有原有验证器接受与当前 Contract、源码快照及 Runtime 绑定的回执，才显示 `ready`；`stale`、`contradictory`、`unknown` 都不算就绪。实际验证后，如果下一步已是 `finish`，直接看 `work-item status --json` 的 `verification` 和 `evidenceFreshness`，不用重跑 preflight。最终门禁仍独立检查。
+
+## 旧 PR／MR 被替代后的收尾
+
+目标仓库不限定 GitHub 或 main 分支。用真实替代记录和两份合同确认仓库、旧／新评审及已配置的开发基线。GitHub PR 和 GitLab MR 分别向各自的托管平台取证；平台或绑定不明时说明下一步，不写远端。
+
+先用 `ai-cockpit work-item superseded-review-plan --repo . --id <旧工作项>` 看清单。后继工作项的开工和预检清单会提前显示同一份收尾计划，包括托管绑定或 Git 拉取远端未就绪的原因。CLI 和 MCP 也可从旧工作项的单项状态查看。加 `--observe` 只查看托管状态；`--close` 要求新工作项有本人绑定的 `close_superseded_review` 授权，并且仓库及基线准确匹配。只关闭旧 PR／MR，不合并、不重新打开、不删分支、不改历史记录。
+
+关闭接口没有原子的提交校验。授权针对具体 PR／MR；运行前和运行后分别核对提交及状态。结果不明时，对同一对象用 `--observe` 复查；有试行记录就不重发。平台未适配或连接失败，不等于关闭成功。

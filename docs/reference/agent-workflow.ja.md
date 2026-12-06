@@ -462,6 +462,14 @@ checkpoint 前に完全な typed plan を保存します。受入 ID は `S01` �
 
 `work-item usage import`／`work_item_usage_import` は明示された `openai-response-json-v1` の単一completed response JSONのみを既存の書込lock内で一度読み、digestを照合します。計数はsource報告で、来歴は `caller_claim` のままです。信頼済みadapterや完全なtask合計ではありません。再実行は元response IDと原バイトに束縛します。累積session合計を一回の呼出しとせず、host session directoryやproviderへアクセスせず、欠損数を推定しません。取得不能の実用量は `unknown`、理由、coverage、cutoffをMarkdown／summary／full Outcomeで表示します。凍結native reportの原バイトとcutoffは維持し、過去の欠損fieldは `historical_usage_not_recorded` と表示して現在の記録で補完しません。
 
-`start` の `startAdvisory.executionChecklist`（`--prepare` の場合は `start` 内）と `preflight` の `executionChecklist` は、現在の Contract に必要な準備を示します。該当する文書のパス、frontmatter、クリーンな parity テンプレートを使い、候補を進める前に指摘を解消してください。範囲を変更したら preflight をやり直します。`outside_declared_scope` は編集の許可ではなく、準備上の指摘がないことは検証の証拠ではありません。後続の証跡は指定の段階で取得します。
+`start` の `startAdvisory.executionChecklist`（`--prepare` の場合は `start` 内）と `preflight` の `executionChecklist` は、現在の Contract に必要な準備を示します。該当する文書のパス、frontmatter、クリーンな parity テンプレートを使い、候補を進める前に指摘を解消してください。範囲を変更したら preflight をやり直します。`outside_declared_scope` は編集の許可ではなく、準備上の指摘がないことは検証の証拠ではありません。後続の証跡は指定の段階で取得します。 公開 CLI のヘルプに影響する範囲では、`publicHelpPreparation` に生成対象の三言語のコマンド一覧と、登録済みの `ci_public_help` コマンドを表示します。公開コマンドを変更したら一覧を更新し、CI に送る前にローカルでこのチェックを実行します。CI のゲートも従来どおり独立して実行します。
 
 検証証跡の `status` は準備の案内です。`pending_generation` は使用できる検証証跡がまだないことを示し、実行中であるとの断定ではありません。`ready` は現在の Contract、ソース状態と Runtime に対する既存の検証証跡チェックを通った場合にのみ表示します。`stale`、`contradictory`、`unknown` は証跡を利用できない状態です。検証後に次の安全な操作が `finish` なら、preflight をやり直すのではなく、`work-item status --json` の `verification` と `evidenceFreshness` を確認します。最終ゲートは別に判定します。
+
+## 置換された PR・MR の後処理
+
+対象リポジトリーを GitHub や main ブランチに限定しません。置換記録と双方の Contract で、リポジトリー、旧・新のレビュー、設定済みの開発基線を特定します。GitHub の PR と GitLab の MR はそれぞれのホストで確認します。ホストや紐付けが未確認の場合は、確認すべき項目を提示し、リモートを変更しません。
+
+実行前に `ai-cockpit work-item superseded-review-plan --repo . --id <置換前のID>` で対象を確認します。後継作業項目の開始時と事前確認のチェックリストに、同じ計画と、ホストまたは Git の取得先が未確定の場合の理由を表示します。置換前の単一作業項目の状態からも CLI／MCP で確認できます。`--observe` は状態確認のみです。`--close` は後継作業項目について、本人が承認した `close_superseded_review` と明示したリポジトリー・基線が必要です。旧 PR／MR のクローズだけを行い、マージ・再開・ブランチ削除・過去の記録の変更は行いません。
+
+クローズ API に、ヘッドを条件とする原子的な更新はありません。権限は対象レビューに対して付与され、実行前後にヘッドと状態を観測します。結果が不明な場合は同じ対象を `--observe` で確認してください。試行記録によりクローズを再送しません。接続できない状態をクローズ済みとは扱いません。

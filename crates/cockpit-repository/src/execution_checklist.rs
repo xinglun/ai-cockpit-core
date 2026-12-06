@@ -1,3 +1,4 @@
+use super::superseded_review::{ReviewPlanReason, superseded_review_plan};
 use super::{
     Contract, EvidenceState, ObserverError, PROJECTION_LOCALE_SUFFIXES, RepositorySnapshot,
     RuntimeContext, declared_scope_allows_path, documentation_projection_findings_for_phase,
@@ -23,6 +24,64 @@ pub struct ExecutionChecklist {
     documents: Vec<ChecklistDocument>,
     evidence: Vec<ChecklistEvidence>,
     verification_commands: Vec<cockpit_protocol::VerificationDeclaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    superseded_review_closeout: Option<ChecklistReviewCloseout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_help_preparation: Option<ChecklistPublicHelp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistPublicHelp {
+    gate_id: String,
+    command_references: Vec<String>,
+    command: Vec<String>,
+}
+
+fn planned_public_help_check(root: &Path, scope: &[String]) -> Option<ChecklistPublicHelp> {
+    const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+    const GATE_ID: &str = "ci_public_help";
+    static GATE: std::sync::OnceLock<Option<cockpit_verification::gate_plan::GateDefinition>> =
+        std::sync::OnceLock::new();
+    if !fs::symlink_metadata(root.join(MANIFEST)).ok()?.is_file() {
+        return None;
+    }
+    let gate = GATE
+        .get_or_init(|| {
+            let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+                "../../../tests/ci/repository_gate_manifest.json"
+            ))
+            .ok()?;
+            manifest.gates.into_iter().find(|gate| gate.id == GATE_ID)
+        })
+        .as_ref()?;
+    let inputs = gate.impact_inputs.as_ref()?;
+    let touches_help = scope.iter().any(|pattern| {
+        inputs.iter().any(|input| {
+            super::scope_pattern_relation_for_recovery(pattern, input)
+                != super::ScopeRelation::Disjoint
+        })
+    });
+    touches_help.then(|| ChecklistPublicHelp {
+        gate_id: gate.id.clone(),
+        command_references: inputs
+            .iter()
+            .filter(|path| path.ends_with(".md"))
+            .cloned()
+            .collect(),
+        command: gate.command.clone(),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistReviewCloseout {
+    predecessor_work_item_id: String,
+    reason: ReviewPlanReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_review_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement_review_url: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +186,8 @@ impl ExecutionChecklist {
             documents: vec![],
             evidence: vec![],
             verification_commands: vec![],
+            superseded_review_closeout: None,
+            public_help_preparation: None,
         }
     }
 }
@@ -163,6 +224,34 @@ pub(super) fn observed_execution_checklist(
 
 pub(super) fn execution_checklist(root: &Path, contract: &Contract) -> ExecutionChecklist {
     let mut checklist = ExecutionChecklist::unavailable();
+    checklist.public_help_preparation = planned_public_help_check(root, &contract.scope);
+    checklist.superseded_review_closeout =
+        contract
+            .predecessor_work_item_id
+            .as_deref()
+            .map(|predecessor| {
+                let mut item = ChecklistReviewCloseout {
+                    predecessor_work_item_id: predecessor.into(),
+                    reason: ReviewPlanReason::ReplacementObservationUnavailable,
+                    old_review_url: None,
+                    replacement_review_url: None,
+                };
+                if let Ok(plan) = superseded_review_plan(root, predecessor) {
+                    match plan.successor_work_item_id() {
+                        Some(successor) if successor != contract.work_item_id => {
+                            item.reason = ReviewPlanReason::ReplacementRecordInvalid;
+                        }
+                        _ => {
+                            item.reason = plan.reason();
+                            if let Some((old, new)) = plan.targets() {
+                                item.old_review_url = Some(old.url().into());
+                                item.replacement_review_url = Some(new.url().into());
+                            }
+                        }
+                    }
+                }
+                item
+            });
     checklist
         .verification_commands
         .clone_from(&contract.verification);
@@ -390,6 +479,50 @@ mod tests {
             "repositorySnapshotDigest":format!("sha256:{}", "2".repeat(64)),
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn public_help_preparation_appears_from_scope_before_any_command_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let cli = contract(&["crates/cockpit-cli/src/main.rs"]);
+        assert!(
+            execution_checklist(root, &cli)
+                .public_help_preparation
+                .is_none()
+        );
+        fs::create_dir_all(root.join("tests/ci")).unwrap();
+        fs::write(
+            root.join("tests/ci/repository_gate_manifest.json"),
+            include_bytes!("../../../tests/ci/repository_gate_manifest.json"),
+        )
+        .unwrap();
+        let item = execution_checklist(root, &cli)
+            .public_help_preparation
+            .unwrap();
+        assert_eq!(item.gate_id, "ci_public_help");
+        assert_eq!(
+            item.command_references,
+            [
+                "docs/reference/commands.md",
+                "docs/reference/commands.ja.md",
+                "docs/reference/commands.zh-CN.md"
+            ]
+        );
+        assert_eq!(item.command.first().map(String::as_str), Some("cargo"));
+        assert_eq!(item.command.last().map(String::as_str), Some("public_help"));
+        let unrelated = contract(&["crates/cockpit-core/src/**"]);
+        assert!(
+            execution_checklist(root, &unrelated)
+                .public_help_preparation
+                .is_none()
+        );
+        let inherited = contract(&["crates/cockpit-cli/**"]);
+        assert!(
+            execution_checklist(root, &inherited)
+                .public_help_preparation
+                .is_some()
+        );
     }
 
     #[test]

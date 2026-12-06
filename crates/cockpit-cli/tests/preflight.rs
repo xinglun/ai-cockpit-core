@@ -662,6 +662,20 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             .expect("git init")
             .success()
     );
+    fs::create_dir_all(root.join("tests/ci")).expect("gate manifest directory");
+    fs::write(
+        root.join("tests/ci/repository_gate_manifest.json"),
+        include_bytes!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .expect("registered manifest fixture");
+    assert!(
+        Command::new("git")
+            .args(["add", "tests/ci/repository_gate_manifest.json"])
+            .current_dir(root)
+            .status()
+            .expect("stage manifest fixture")
+            .success()
+    );
     commit_baseline(root);
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     assert!(
@@ -685,7 +699,7 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             "--goal",
             "discover requirements before writing",
             "--scope",
-            "docs/work-items/**,docs/reference/reference-parity*",
+            "docs/work-items/**,docs/reference/reference-parity*,crates/cockpit-cli/src/**",
             "--acceptance",
             "list documentation requirements",
             "--authority",
@@ -702,6 +716,32 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
     );
     let start: serde_json::Value = serde_json::from_slice(&start.stdout).expect("start JSON");
     let checklist = &start["startAdvisory"]["executionChecklist"];
+    let public_help = &checklist["publicHelpPreparation"];
+    assert_eq!(public_help["gateId"], "ci_public_help");
+    assert_eq!(
+        public_help["commandReferences"],
+        serde_json::json!([
+            "docs/reference/commands.md",
+            "docs/reference/commands.ja.md",
+            "docs/reference/commands.zh-CN.md"
+        ])
+    );
+    assert_eq!(
+        public_help["command"],
+        serde_json::json!([
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+            "--test",
+            "public_help",
+            "--",
+            "public_help"
+        ])
+    );
     assert_eq!(checklist["documentation"], "required");
     assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
     assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
