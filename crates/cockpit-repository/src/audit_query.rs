@@ -384,10 +384,10 @@ fn page_usage_totals(
 ) -> Result<UsageTokenCounts, ObserverError> {
     let mut totals = UsageTokenCounts::default();
     let mut first = true;
-    for item in items
-        .iter()
-        .filter(|item| item.event_type == "usage_recorded")
-    {
+    for item in items.iter().filter(|item| {
+        item.event_type == "usage_recorded"
+            && item.source_kind != Some(cockpit_protocol::UsageSourceKind::AgentEstimate)
+    }) {
         if first {
             totals = item.token_counts.clone();
             first = false;
@@ -414,10 +414,10 @@ fn page_usage_subtotals(
     items: &[AuditQueryItem],
 ) -> Result<Vec<UsageSubtotal>, ObserverError> {
     let mut groups = std::collections::BTreeMap::new();
-    for item in items
-        .iter()
-        .filter(|item| item.event_type == "usage_recorded")
-    {
+    for item in items.iter().filter(|item| {
+        item.event_type == "usage_recorded"
+            && item.source_kind != Some(cockpit_protocol::UsageSourceKind::AgentEstimate)
+    }) {
         let key = (
             item.reported_model.clone(),
             item.role

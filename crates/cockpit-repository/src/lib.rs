@@ -16482,16 +16482,24 @@ fn task_outcome_report(
     };
 
     if let Some(summary) = summary {
-        if let Some(paths) = summary
-            .get("changedPaths")
-            .and_then(serde_json::Value::as_array)
-        {
+        let source_paths = summary
+            .get("verifiedSourceChangedPaths")
+            .and_then(serde_json::Value::as_array);
+        if let Some(paths) = source_paths.or_else(|| {
+            summary
+                .get("changedPaths")
+                .and_then(serde_json::Value::as_array)
+        }) {
             sections
                 .delivered_changes
                 .extend(paths.iter().filter_map(|path| {
                     path.as_str().map(|path| {
                         report_claim(
-                            format!("Changed path: {path}"),
+                            if source_paths.is_some() {
+                                format!("Observed source path: {path}")
+                            } else {
+                                format!("Changed path: {path}")
+                            },
                             std::slice::from_ref(&summary_ref),
                         )
                     })

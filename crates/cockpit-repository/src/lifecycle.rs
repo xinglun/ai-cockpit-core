@@ -674,9 +674,18 @@ pub fn start_work_item_with_preparation(
             runtime,
         )?)
     };
+    let usage_tracking = serde_json::json!({
+        "workItemId": work_item_id,
+        "recordingRequired": false,
+        "recordVia": ["work-item usage record", "work_item_usage_record"],
+        "preferredSourceKind": "host-reported",
+        "fallbackSourceKind": "agent-estimate",
+        "instruction": "Track usage only for this Work Item. Discover whether the current host exposes usage through its documented tools or capability listing. Check how to call it, whether counters are per-event or cumulative, and whether they can be assigned to this Work Item. Prefer attributable host or provider counters; do not use an unassigned session total. If unavailable, give an optional Agent estimate near finish and describe which turns or inputs it covers in the evidence. Leave unavailable counts null."
+    });
     if !*prepare {
         return Ok(serde_json::json!({
             "state":"implementation_active", "start":start,
+            "usageTracking":usage_tracking,
             "sourceAmendment":source_amendment, "preflight":null, "checkpoint":null,
         }));
     }
@@ -732,6 +741,7 @@ pub fn start_work_item_with_preparation(
         "preflight": preflight_value,
         "checkpoint": checkpoint,
         "checkpointError": checkpoint_error,
+        "usageTracking": if state == "checkpointed" { Some(usage_tracking) } else { None },
         "nextActions": if state == "checkpointed" {
             vec!["implement_within_contract_scope".to_owned(), "verify".to_owned()]
         } else if requires_human_confirmation {
@@ -11864,6 +11874,41 @@ fn record_verification_internal(
             })?;
         let mut summary: serde_json::Value = read_json(&summary_path)?;
         summary["changedPaths"] = serde_json::json!(snapshot.changed_paths);
+        let observed = snapshot.head.as_deref().and_then(|head| {
+            if refreshed_snapshot.head.as_deref() != Some(head)
+                || !git
+                    .is_ancestor_bounded(&contract.base_revision, head, 1024)
+                    .ok()?
+            {
+                return None;
+            }
+            let comparison = git
+                .source_snapshot_against_bounded(&contract.base_revision, 4 * 1024 * 1024)
+                .ok()?;
+            if comparison.head.as_deref() != Some(head) {
+                return None;
+            }
+            let paths = comparison
+                .changed_paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| {
+                    !path.is_empty()
+                        && *path != ".ai"
+                        && !path.starts_with(".ai/")
+                        && !path.chars().any(char::is_control)
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            Some(paths.into_iter().map(str::to_owned).collect::<Vec<_>>())
+        });
+        if let Some(observed) = observed {
+            summary["verifiedSourceChangedPaths"] = serde_json::json!(observed);
+        } else {
+            summary
+                .as_object_mut()
+                .expect("Work Item Summary is an object")
+                .remove("verifiedSourceChangedPaths");
+        }
         summary
             .as_object_mut()
             .expect("Work Item Summary is an object")
