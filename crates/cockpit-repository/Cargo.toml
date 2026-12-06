@@ -26,13 +26,10 @@ syn = { version = "2.0.119", features = ["full", "visit", "parsing"] }
 toml.workspace = true
 thiserror.workspace = true
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["alloc"] }
-
-[dev-dependencies]
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

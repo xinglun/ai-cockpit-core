@@ -2826,14 +2826,8 @@ fn git_json(root: &Path, revision: &str, path: &str) -> Result<serde_json::Value
 }
 
 struct HistoricalGitCheckout {
-    directory: PathBuf,
+    _directory: tempfile::TempDir,
     repository: PathBuf,
-}
-
-impl Drop for HistoricalGitCheckout {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
-    }
 }
 
 fn historical_clone_location(source: &Path) -> Result<(PathBuf, PathBuf), ObserverError> {
@@ -2917,26 +2911,23 @@ fn materialize_git_revision(
     } else {
         historical_clone_location(&source)?
     };
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let directory = std::env::temp_dir().join(format!(
-        "cockpit-finalization-history-{}-{nonce}",
-        std::process::id()
-    ));
-    fs::create_dir(&directory).map_err(|source| ObserverError::Read {
-        path: directory.clone(),
-        source,
-    })?;
-    let mut checkout = HistoricalGitCheckout {
-        repository: directory.join("repository"),
-        directory,
-    };
+    let temp_root = std::env::temp_dir();
+    let directory = tempfile::Builder::new()
+        .prefix("cockpit-finalization-history-")
+        .tempdir_in(&temp_root)
+        .map_err(|source| ObserverError::Read {
+            path: temp_root,
+            source,
+        })?;
     #[cfg(windows)]
     let (clone_cwd, clone_source) = if use_bundle {
-        prepare_windows_source_bundle(&source, revision, &checkout.directory)?
+        prepare_windows_source_bundle(&source, revision, directory.path())?
     } else {
         (clone_cwd, clone_source)
+    };
+    let mut checkout = HistoricalGitCheckout {
+        repository: directory.path().join("repository"),
+        _directory: directory,
     };
     let mut clone_command = Command::new("git");
     clone_command
@@ -10993,8 +10984,8 @@ mod post_merge_sync_tests {
         let root = fixture.path();
         let revision = git(root, &["rev-parse", "HEAD"]);
         let first = super::materialize_git_revision(root, &revision).unwrap();
-        let long_parent = std::fs::canonicalize(&first.directory)
-            .unwrap()
+        let checkout_parent = first.repository.parent().expect("checkout parent");
+        let long_parent = checkout_parent
             .join("long local path ".repeat(6).trim_end())
             .join("nested path ".repeat(8).trim_end());
         std::fs::create_dir_all(&long_parent).unwrap();
@@ -11017,7 +11008,7 @@ mod post_merge_sync_tests {
                 &cwd,
                 &source_argument,
                 &canonical,
-                &first.directory,
+                checkout_parent,
                 &revision,
             );
         }
@@ -11915,6 +11906,49 @@ mod tests { fn fixture() {} }
         std::fs::write(root.join("source.txt"), "synthetic source\n").unwrap();
         commit(root, "source head");
         fixture
+    }
+
+    #[test]
+    fn parallel_historical_checkouts_own_distinct_directories() {
+        let fixture = post_merge_history_fixture();
+        let revision = git(fixture.path(), &["rev-parse", "HEAD"]);
+        let barrier = std::sync::Barrier::new(8);
+        let checkouts = std::thread::scope(|scope| {
+            let handles = (0..8)
+                .map(|_| {
+                    let root = fixture.path();
+                    let revision = &revision;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        super::materialize_git_revision(root, revision)
+                            .expect("each observer owns an isolated checkout")
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("observer completed"))
+                .collect::<Vec<_>>()
+        });
+        let distinct = checkouts
+            .iter()
+            .map(|checkout| checkout.repository.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(distinct.len(), checkouts.len());
+        let mut checkouts = checkouts.into_iter();
+        let first = checkouts.next().expect("first checkout");
+        let removed = first
+            .repository
+            .parent()
+            .expect("checkout parent")
+            .to_owned();
+        assert_eq!(git(&first.repository, &["rev-parse", "HEAD"]), revision);
+        drop(first);
+        assert!(!removed.exists());
+        for other in checkouts {
+            assert_eq!(git(&other.repository, &["rev-parse", "HEAD"]), revision);
+        }
     }
 
     fn cutoff_report_archive_stage_fixture(
