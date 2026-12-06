@@ -2572,7 +2572,10 @@ fn first_checkpoint_defers_missing_own_projection_but_subsequent_preflight_rejec
         work_item_id,
         "require a reader projection before expensive verification",
         "reject missing projection at the cheap preflight boundary",
-        &["docs/**".into()],
+        &[
+            "docs/**".into(),
+            format!("docs/work-items/{work_item_id}.md"),
+        ],
         &start_options(),
     )
     .expect("start");
@@ -2601,7 +2604,10 @@ fn first_checkpoint_defers_missing_own_projection_but_verification_still_rejects
         work_item_id,
         "defer the current Work Item reader projection until after its first checkpoint",
         "allow entry without weakening the verification projection gate",
-        &["docs/**".into()],
+        &[
+            "docs/**".into(),
+            format!("docs/work-items/{work_item_id}.md"),
+        ],
         &start_options(),
     )
     .expect("start");
@@ -2643,6 +2649,44 @@ fn first_checkpoint_defers_missing_own_projection_but_verification_still_rejects
         error
             .to_string()
             .contains("documentation_projection_missing")
+    );
+}
+
+#[test]
+fn broad_document_scope_does_not_require_an_unstarted_projection_after_checkpoint() {
+    let directory = repository();
+    let work_item_id = "WI-DOCUMENT-PERMISSION-ONLY";
+    start_work_item_with_options(
+        directory.path(),
+        work_item_id,
+        "edit ordinary documentation",
+        "keep broad document permission separate from ledger registration",
+        &["docs/**".into()],
+        &start_options(),
+    )
+    .expect("start");
+    enable_tri_language_projection_convention(directory.path());
+
+    let contract = directory.path().join(format!(
+        ".ai/work-items/active/{work_item_id}.contract.json"
+    ));
+    let initial = preflight_work_item(directory.path(), &contract).expect("initial preflight");
+    assert_ne!(initial.state, DecisionState::Red, "{initial:#?}");
+    checkpoint_work_item(directory.path(), work_item_id).expect("first checkpoint");
+    let subsequent =
+        preflight_work_item(directory.path(), &contract).expect("subsequent preflight");
+    assert_ne!(subsequent.state, DecisionState::Red, "{subsequent:#?}");
+    assert!(
+        !subsequent
+            .blockers
+            .iter()
+            .any(|blocker| blocker.starts_with("documentation_projection_"))
+    );
+    assert!(
+        !directory
+            .path()
+            .join(format!("docs/work-items/{work_item_id}.md"))
+            .exists()
     );
 }
 
