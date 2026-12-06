@@ -487,6 +487,23 @@ fn frontmatter_scalars(head: &str, mode: ReaderMode) -> impl Iterator<Item = (&s
     })
 }
 
+pub const DOCUMENTATION_FRONTMATTER_KEYS: [&str; 7] = [
+    "author",
+    "title",
+    "description",
+    "audience",
+    "status",
+    "authority",
+    "lastVerifiedBy",
+];
+
+pub fn work_item_frontmatter_findings(path: &Path, text: &str) -> Vec<String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut findings = Vec::new();
+    read_frontmatter(path, &normalized, &mut findings, ReaderMode::Runtime);
+    findings
+}
+
 fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: ReaderMode) -> bool {
     let id = name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id));
     let head = match markdown_frontmatter(text) {
@@ -506,15 +523,7 @@ fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: Re
         }
         MarkdownFrontmatter::Scalars(head) => head,
     };
-    for key in [
-        "author",
-        "title",
-        "description",
-        "audience",
-        "status",
-        "authority",
-        "lastVerifiedBy",
-    ] {
+    for key in DOCUMENTATION_FRONTMATTER_KEYS {
         if !frontmatter_scalars(head, mode).any(|(field, _)| field == key) {
             diagnostic(missing, path.display(), format_args!("missing {key}:"));
         }

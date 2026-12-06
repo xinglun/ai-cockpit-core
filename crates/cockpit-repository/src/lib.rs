@@ -283,6 +283,8 @@ pub use legacy_closeout_source::{
     validate_legacy_closeout_source_wire,
 };
 pub use lifecycle::*;
+mod execution_checklist;
+pub use execution_checklist::ExecutionChecklist;
 pub(crate) use lifecycle::{
     RECOVERY_DECISION_INVALID, contract_digest, contract_digest_for_evidence,
     current_verification_attempt_projection, decision_state_name, recovery_decision_error,
@@ -975,6 +977,8 @@ pub struct WorkItemStartAdvisory {
     pub repository_id: String,
     pub work_item_id: String,
     pub current_work_item_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_checklist: Option<ExecutionChecklist>,
     pub classification: String,
     pub current_worktree: Option<WorkItemStartWorktree>,
     pub worktrees: Vec<WorkItemStartWorktree>,
@@ -5904,6 +5908,13 @@ pub(crate) fn pre_execution_quality_state(
     )
 }
 
+fn is_verification_evidence_class(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "verification" | "verification_receipt" | "verification-receipt"
+    )
+}
+
 fn pre_execution_quality_state_with_source(
     root: &Path,
     contract: &cockpit_protocol::Contract,
@@ -5912,12 +5923,10 @@ fn pre_execution_quality_state_with_source(
     archived: bool,
     source: VerificationEvidenceSource<'_>,
 ) -> Result<EvidenceState, ObserverError> {
-    let requires_verification = contract.required_evidence_classes.iter().any(|class| {
-        matches!(
-            class.to_ascii_lowercase().as_str(),
-            "verification" | "verification_receipt" | "verification-receipt"
-        )
-    });
+    let requires_verification = contract
+        .required_evidence_classes
+        .iter()
+        .any(|class| is_verification_evidence_class(class));
     let evidence_path = root
         .join(".ai/evidence")
         .join(format!("{}.verification.json", contract.work_item_id));
@@ -18602,15 +18611,34 @@ fn scope_requires_documentation_projection(scope: &[String], projection_paths: &
 }
 
 pub fn documentation_scope_requires_projection(scope: &[String], work_item_id: &str) -> bool {
-    let projection_paths = [
-        format!("docs/work-items/{work_item_id}.md"),
-        format!("docs/work-items/{work_item_id}.zh-CN.md"),
-        format!("docs/work-items/{work_item_id}.ja.md"),
-        "docs/reference/reference-parity.md".into(),
-        "docs/reference/reference-parity.zh-CN.md".into(),
-        "docs/reference/reference-parity.ja.md".into(),
-    ];
+    let projection_paths = PROJECTION_LOCALE_SUFFIXES
+        .into_iter()
+        .flat_map(|suffix| {
+            [
+                projection_page_path(work_item_id, suffix),
+                projection_parity_path(suffix),
+            ]
+        })
+        .collect::<Vec<_>>();
     scope_requires_documentation_projection(scope, &projection_paths)
+}
+
+const PROJECTION_LOCALE_SUFFIXES: [&str; 3] = ["", ".zh-CN", ".ja"];
+
+fn projection_page_path(id: &str, suffix: &str) -> String {
+    format!("docs/work-items/{id}{suffix}.md")
+}
+
+fn projection_parity_path(suffix: &str) -> String {
+    format!("docs/reference/reference-parity{suffix}.md")
+}
+
+fn projection_identity_fields(id: &str) -> [(&str, &str); 3] {
+    [
+        ("workItemId", id),
+        ("lastVerifiedBy", id),
+        ("status", "in_progress"),
+    ]
 }
 
 fn documentation_projection_findings(
@@ -18621,23 +18649,26 @@ fn documentation_projection_findings(
     if !documentation_projection_is_required(root, contract, &policy)? {
         return Ok(Vec::new());
     }
-    let defer_unstarted_projection =
-        documentation_projection_is_deferred_for_first_checkpoint(root, contract)?;
+    let defer = documentation_projection_is_deferred_for_first_checkpoint(root, contract)?;
+    documentation_projection_findings_for_phase(root, contract, defer)
+}
+
+fn documentation_projection_findings_for_phase(
+    root: &Path,
+    contract: &Contract,
+    defer_unstarted_projection: bool,
+) -> Result<Vec<String>, ObserverError> {
     let work_item_docs = root.join("docs/work-items");
     let work_item_docs_is_directory = fs::symlink_metadata(&work_item_docs)
         .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
         .unwrap_or(false);
 
-    let parity_paths = [
-        root.join("docs/reference/reference-parity.md"),
-        root.join("docs/reference/reference-parity.zh-CN.md"),
-        root.join("docs/reference/reference-parity.ja.md"),
-    ];
+    let parity_paths =
+        PROJECTION_LOCALE_SUFFIXES.map(|suffix| root.join(projection_parity_path(suffix)));
 
     let mut findings = Vec::new();
-    let page_suffixes = ["", ".zh-CN", ".ja"];
-    for suffix in page_suffixes {
-        let path = work_item_docs.join(format!("{}{}.md", contract.work_item_id, suffix));
+    for suffix in PROJECTION_LOCALE_SUFFIXES {
+        let path = root.join(projection_page_path(&contract.work_item_id, suffix));
         let relative = repository_relative_path(root, &path);
         if !work_item_docs_is_directory {
             findings.push(format!(
@@ -18679,11 +18710,7 @@ fn documentation_projection_findings(
             path: path.clone(),
             message: "prearchive projection must be UTF-8 Markdown".into(),
         })?;
-        for (field, expected) in [
-            ("workItemId", contract.work_item_id.as_str()),
-            ("lastVerifiedBy", contract.work_item_id.as_str()),
-            ("status", "in_progress"),
-        ] {
+        for (field, expected) in projection_identity_fields(&contract.work_item_id) {
             let values = markdown_frontmatter_values(&contents, field);
             if values.len() != 1 {
                 findings.push(format!(

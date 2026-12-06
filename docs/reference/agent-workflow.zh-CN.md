@@ -408,3 +408,7 @@ checkpoint 前先保存完整 typed 计划。验收编号使用 `S01` 等规范�
 ### 显式用量来源与覆盖
 
 `work-item usage import`／`work_item_usage_import` 只导入显式提供的 `openai-response-json-v1` 单个已完成 response JSON，在既有写锁内一次读取并校验摘要。计数来自来源记录，来源真实性仍为 `caller_claim`，不是受信适配器或完整任务总量；重放绑定原 response 身份与原字节。不把累计会话总数当单次调用，不读宿主会话目录、不调用 provider、不估算缺失计数。实际用量无法取得时显示 `unknown`、原因、覆盖及截止时间；Markdown、简短与完整 Outcome 一致。冻结原生报告不改字节或截止时间，历史缺字段显示 `historical_usage_not_recorded`，不从当前记录补零或补值。
+
+`start` 的 `startAdvisory.executionChecklist`（使用 `--prepare` 时位于 `start` 内）和 `preflight` 的 `executionChecklist` 会列出当前 Contract 所需的准备工作。按需使用文档路径、frontmatter 和干净 parity 模板，在推进候选前处理提示。范围变更后重跑 preflight。`outside_declared_scope` 不是编辑许可，没有准备问题也不等于验证通过；后续回执必须在对应阶段实际取得。
+
+验证回执的 `status` 只作准备提示。`pending_generation` 表示还没有可用回执，不代表某个任务正在运行。只有原有验证器接受与当前 Contract、源码快照及 Runtime 绑定的回执，才显示 `ready`；`stale`、`contradictory`、`unknown` 都不算就绪。实际验证后，如果下一步已是 `finish`，直接看 `work-item status --json` 的 `verification` 和 `evidenceFreshness`，不用重跑 preflight。最终门禁仍独立检查。

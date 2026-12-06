@@ -1,0 +1,497 @@
+use super::{
+    Contract, EvidenceState, ObserverError, PROJECTION_LOCALE_SUFFIXES, RepositorySnapshot,
+    RuntimeContext, declared_scope_allows_path, documentation_projection_findings_for_phase,
+    documentation_projection_is_required, documentation_projection_policy,
+    is_verification_evidence_class, projection_identity_fields, projection_page_path,
+    projection_parity_path, read_contract, read_governance_bytes, validate_work_item_id,
+    verification_evidence_state,
+};
+use cockpit_verification::documentation_reader::{
+    DOCUMENTATION_FRONTMATTER_KEYS, work_item_frontmatter_findings,
+};
+use cockpit_verification::historical_parity::HistoricalParityPolicy;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionChecklist {
+    schema_version: u32,
+    documentation: DocumentationApplicability,
+    documents: Vec<ChecklistDocument>,
+    evidence: Vec<ChecklistEvidence>,
+    verification_commands: Vec<cockpit_protocol::VerificationDeclaration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DocumentationApplicability {
+    Required,
+    NotApplicable,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistDocument {
+    path: String,
+    kind: DocumentKind,
+    status: DocumentStatus,
+    required_frontmatter: BTreeMap<String, Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_template: Option<String>,
+    findings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clean_parity_template: Option<CleanParityTemplate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanParityTemplate {
+    table_header: String,
+    pending_row: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DocumentKind {
+    WorkItemPage,
+    ParityRegistration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DocumentStatus {
+    NeedsPreparation,
+    NoPreparationIssueFound,
+    OutsideDeclaredScope,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistEvidence {
+    kind: EvidenceKind,
+    stage: EvidenceStage,
+    path_or_class: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<VerificationReceiptStatus>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum VerificationReceiptStatus {
+    PendingGeneration,
+    Ready,
+    Stale,
+    Contradictory,
+    Unknown,
+}
+
+impl From<EvidenceState> for VerificationReceiptStatus {
+    fn from(state: EvidenceState) -> Self {
+        match state {
+            EvidenceState::Missing => Self::PendingGeneration,
+            EvidenceState::Complete => Self::Ready,
+            EvidenceState::Stale => Self::Stale,
+            EvidenceState::Contradictory => Self::Contradictory,
+            EvidenceState::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EvidenceKind {
+    RequiredEvidenceClass,
+    RuntimeRecord,
+    ProviderRecord,
+    HumanDecision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EvidenceStage {
+    BeforeReview,
+    BeforeFinish,
+    AfterArchive,
+    BeforeClose,
+}
+
+impl ExecutionChecklist {
+    fn unavailable() -> Self {
+        Self {
+            schema_version: 1,
+            documentation: DocumentationApplicability::Unavailable,
+            documents: vec![],
+            evidence: vec![],
+            verification_commands: vec![],
+        }
+    }
+}
+
+pub(super) fn read_execution_checklist(root: &Path, contract: &Path) -> ExecutionChecklist {
+    read_contract(contract)
+        .map(|contract| execution_checklist(root, &contract))
+        .unwrap_or_else(|_| ExecutionChecklist::unavailable())
+}
+
+pub(super) fn observed_execution_checklist(
+    root: &Path,
+    contract: &Contract,
+    snapshot: &RepositorySnapshot,
+    current_runtime: Option<&RuntimeContext>,
+) -> ExecutionChecklist {
+    let mut checklist = execution_checklist(root, contract);
+    if checklist
+        .evidence
+        .iter()
+        .any(|entry| entry.status.is_some())
+    {
+        let state = verification_evidence_state(root, contract, snapshot, false, current_runtime)
+            .unwrap_or(EvidenceState::Unknown)
+            .into();
+        for entry in &mut checklist.evidence {
+            if entry.status.is_some() {
+                entry.status = Some(state);
+            }
+        }
+    }
+    checklist
+}
+
+pub(super) fn execution_checklist(root: &Path, contract: &Contract) -> ExecutionChecklist {
+    let mut checklist = ExecutionChecklist::unavailable();
+    checklist
+        .verification_commands
+        .clone_from(&contract.verification);
+    checklist.evidence = contract
+        .required_evidence_classes
+        .iter()
+        .map(|class| ChecklistEvidence {
+            kind: EvidenceKind::RequiredEvidenceClass,
+            stage: EvidenceStage::BeforeFinish,
+            path_or_class: class.clone(),
+            status: is_verification_evidence_class(class)
+                .then_some(VerificationReceiptStatus::PendingGeneration),
+        })
+        .collect();
+    let Ok((applicability, documents)) = documentation_items(root, contract) else {
+        return checklist;
+    };
+    checklist.documentation = applicability;
+    checklist.documents = documents;
+    if applicability == DocumentationApplicability::Required {
+        let id = &contract.work_item_id;
+        let mut local = vec![
+            (
+                EvidenceKind::RuntimeRecord,
+                EvidenceStage::BeforeReview,
+                format!(".ai/work-items/active/{id}.contract.json"),
+            ),
+            (
+                EvidenceKind::RuntimeRecord,
+                EvidenceStage::BeforeFinish,
+                format!(".ai/evidence/{id}.verification.json"),
+            ),
+            (
+                EvidenceKind::RuntimeRecord,
+                EvidenceStage::AfterArchive,
+                format!(".ai/work-items/archive/{id}.contract.json"),
+            ),
+            (
+                EvidenceKind::HumanDecision,
+                EvidenceStage::BeforeClose,
+                format!(".ai/decisions/{id}.close.json"),
+            ),
+        ];
+        if contract.resource_context.is_some() {
+            local.push((
+                EvidenceKind::ProviderRecord,
+                EvidenceStage::BeforeClose,
+                format!(".ai/decisions/{id}.finalize.json"),
+            ));
+        }
+        checklist
+            .evidence
+            .extend(local.into_iter().map(|(kind, stage, path_or_class)| {
+                ChecklistEvidence {
+                    kind,
+                    stage,
+                    path_or_class,
+                    status: (kind == EvidenceKind::RuntimeRecord
+                        && stage == EvidenceStage::BeforeFinish)
+                        .then_some(VerificationReceiptStatus::PendingGeneration),
+                }
+            }));
+    }
+    checklist
+}
+
+fn documentation_items(
+    root: &Path,
+    contract: &Contract,
+) -> Result<(DocumentationApplicability, Vec<ChecklistDocument>), ObserverError> {
+    validate_work_item_id(&contract.work_item_id)?;
+    for dir in ["docs", "docs/work-items", "docs/reference"] {
+        let path = root.join(dir);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(ObserverError::State {
+                    path,
+                    message: "checklist requires a regular document directory".into(),
+                });
+            }
+            Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+                return Err(ObserverError::Read { path, source });
+            }
+            _ => {}
+        }
+    }
+    let policy = documentation_projection_policy(root)?;
+    if !documentation_projection_is_required(root, contract, &policy)? {
+        return Ok((DocumentationApplicability::NotApplicable, vec![]));
+    }
+    let gate_findings = documentation_projection_findings_for_phase(root, contract, false)?;
+    let parity = HistoricalParityPolicy::built_in().ok();
+    let id = &contract.work_item_id;
+    let required_frontmatter = DOCUMENTATION_FRONTMATTER_KEYS
+        .into_iter()
+        .map(|field| (field.to_owned(), None))
+        .chain(
+            projection_identity_fields(id)
+                .map(|(field, value)| (field.to_owned(), Some(value.to_owned()))),
+        )
+        .collect::<BTreeMap<_, _>>();
+    let mut documents = Vec::new();
+    for suffix in PROJECTION_LOCALE_SUFFIXES {
+        let page = projection_page_path(id, suffix);
+        let body = bounded_text(root, &page);
+        let page_extra = body.as_ref().map_or_else(Vec::new, |text| {
+            work_item_frontmatter_findings(Path::new(&page), text)
+        });
+        documents.push(document(
+            contract,
+            page,
+            DocumentKind::WorkItemPage,
+            required_frontmatter.clone(),
+            &gate_findings,
+            page_extra,
+            None,
+        ));
+        let path = projection_parity_path(suffix);
+        let body = bounded_text(root, &path);
+        let clean_policy = parity
+            .as_ref()
+            .zip(body.as_ref())
+            .filter(|(policy, text)| policy.mentions_omission_heading(Path::new(&path), text));
+        let template = clean_policy
+            .and_then(|(policy, _)| policy.pending_work_item_row(Path::new(&path), id))
+            .map(|(table_header, pending_row)| CleanParityTemplate {
+                table_header,
+                pending_row,
+            });
+        let mut extras = Vec::new();
+        if let Some((policy, text)) = clean_policy
+            && !policy.is_omission(Path::new(&path), text)
+        {
+            extras.push(format!("{path}: malformed historical omission declaration"));
+        }
+        documents.push(document(
+            contract,
+            path,
+            DocumentKind::ParityRegistration,
+            BTreeMap::new(),
+            &gate_findings,
+            extras,
+            template,
+        ));
+    }
+    Ok((DocumentationApplicability::Required, documents))
+}
+
+fn bounded_text(root: &Path, path: &str) -> Option<String> {
+    let path = root.join(path);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return None;
+    }
+    String::from_utf8(read_governance_bytes(&path).ok()?).ok()
+}
+
+fn document(
+    contract: &Contract,
+    path: String,
+    kind: DocumentKind,
+    required_frontmatter: BTreeMap<String, Option<String>>,
+    gate_findings: &[String],
+    mut findings: Vec<String>,
+    clean_parity_template: Option<CleanParityTemplate>,
+) -> ChecklistDocument {
+    findings.extend(
+        gate_findings
+            .iter()
+            .filter(|finding| finding.split(':').nth(1) == Some(path.as_str()))
+            .cloned(),
+    );
+    findings.sort();
+    findings.dedup();
+    let status = if findings.is_empty() {
+        DocumentStatus::NoPreparationIssueFound
+    } else if declared_scope_allows_path(&contract.scope, &contract.out_of_scope, &path) {
+        DocumentStatus::NeedsPreparation
+    } else {
+        DocumentStatus::OutsideDeclaredScope
+    };
+    let page_template = (kind == DocumentKind::WorkItemPage).then(|| {
+        let mut lines = vec!["---".to_owned()];
+        lines.extend(
+            required_frontmatter
+                .iter()
+                .map(|(key, value)| format!("{key}: {}", value.as_deref().unwrap_or("<fill in>"))),
+        );
+        lines.push("---".to_owned());
+        lines.push(String::new());
+        lines.join("\n")
+    });
+    ChecklistDocument {
+        path,
+        kind,
+        status,
+        required_frontmatter,
+        page_template,
+        findings,
+        clean_parity_template,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn contract(scope: &[&str]) -> Contract {
+        serde_json::from_value(json!({
+            "protocolVersion":1,
+            "repositoryId":"fixture",
+            "workItemId":"WI-990-checklist",
+            "intent":"test the preflight checklist",
+            "goal":"discover requirements before editing",
+            "scope":scope,
+            "outOfScope":[],
+            "risk":"normal",
+            "authority":"authorized",
+            "acceptanceCriteria":[],
+            "requiredEvidenceClasses":["verification"],
+            "verification":["cargo fmt --all -- --check"],
+            "baseRevision":"1111111111111111111111111111111111111111",
+            "projectProfileDigest":format!("sha256:{}", "1".repeat(64)),
+            "repositorySnapshotDigest":format!("sha256:{}", "2".repeat(64)),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn requirements_recompute_without_adding_unrelated_documentation() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = contract(&["src/**"]);
+        let checklist = execution_checklist(dir.path(), &original);
+        assert_eq!(
+            checklist.documentation,
+            DocumentationApplicability::NotApplicable
+        );
+        assert!(checklist.documents.is_empty());
+        assert_eq!(checklist.evidence.len(), 1);
+
+        let mut amended = original;
+        amended
+            .scope
+            .push("docs/reference/reference-parity.md".to_owned());
+        let checklist = execution_checklist(dir.path(), &amended);
+        assert_eq!(
+            checklist.documentation,
+            DocumentationApplicability::Required
+        );
+        assert_eq!(checklist.documents.len(), 6);
+        assert!(
+            checklist
+                .documents
+                .iter()
+                .any(|document| document.status == DocumentStatus::OutsideDeclaredScope)
+        );
+    }
+
+    #[test]
+    fn draft_regression_projects_the_gate_metadata_and_pending_clean_parity_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let contract = contract(&["docs/work-items/**", "docs/reference/**"]);
+        let page = root.join("docs/work-items/WI-990-checklist.md");
+        let parity = root.join("docs/reference/reference-parity.md");
+        fs::create_dir_all(page.parent().unwrap()).unwrap();
+        fs::create_dir_all(parity.parent().unwrap()).unwrap();
+        let baseline = include_str!("../../../docs/reference/reference-parity.md")
+            .replace("\r\n", "\n")
+            .trim()
+            .split("\n\n")
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        fs::write(&page, "---\nworkItemId: WI-990-checklist\nlastVerifiedBy: WI-990-checklist\nstatus: in_progress\n---\n").unwrap();
+        fs::write(
+            &parity,
+            format!("{baseline}\n\n| WI-990-checklist | In progress | temporary notes |\n"),
+        )
+        .unwrap();
+
+        let checklist = execution_checklist(root, &contract);
+        let page_result = &checklist.documents[0];
+        assert_eq!(page_result.status, DocumentStatus::NeedsPreparation);
+        for key in ["author", "title", "description", "audience", "authority"] {
+            assert!(page_result.required_frontmatter.contains_key(key));
+            assert!(
+                page_result
+                    .findings
+                    .iter()
+                    .any(|finding| finding.ends_with(&format!("missing {key}:")))
+            );
+        }
+        let parity_result = &checklist.documents[1];
+        assert_eq!(parity_result.status, DocumentStatus::NeedsPreparation);
+        assert!(
+            parity_result
+                .findings
+                .iter()
+                .any(|finding| finding.contains("malformed historical omission"))
+        );
+        let template = parity_result.clean_parity_template.as_ref().unwrap();
+        let ready = format!(
+            "{baseline}\n\n{}{}\n",
+            template.table_header, template.pending_row
+        );
+        let policy = HistoricalParityPolicy::built_in().unwrap();
+        assert!(policy.is_omission(&parity, &ready));
+        assert!(!policy.is_omission(
+            &parity,
+            &ready.replace(".verification.json", ".unverified.json")
+        ));
+        let windows_checkout = ready.replace('\n', "\r\n");
+        assert!(policy.is_omission(&parity, &windows_checkout));
+        assert!(!policy.is_omission(
+            &parity,
+            &windows_checkout.replace(".verification.json", ".unverified.json")
+        ));
+        fs::write(&parity, windows_checkout).unwrap();
+        let checklist = execution_checklist(root, &contract);
+        assert_eq!(
+            checklist.documents[1].status,
+            DocumentStatus::NoPreparationIssueFound
+        );
+        assert!(
+            !root
+                .join(".ai/evidence/WI-990-checklist.verification.json")
+                .exists()
+        );
+    }
+}

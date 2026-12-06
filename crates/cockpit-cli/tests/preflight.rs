@@ -456,6 +456,12 @@ fn preflight_turns_green_after_matching_verification_evidence() {
         .output()
         .expect("initial preflight");
     assert!(initial_preflight.status.success());
+    let initial_preflight: serde_json::Value =
+        serde_json::from_slice(&initial_preflight.stdout).expect("initial preflight JSON");
+    assert_eq!(
+        initial_preflight["executionChecklist"]["evidence"][0]["status"],
+        "pending_generation"
+    );
     let checkpoint = Command::new(binary)
         .args(["checkpoint", "--repo"])
         .arg(&directory)
@@ -514,6 +520,41 @@ fn preflight_turns_green_after_matching_verification_evidence() {
             .any(|action| action == "run_preflight")
     );
     assert_eq!(json["actionExplanation"]["admissionState"], "allowed");
+    let finish = Command::new(binary)
+        .args(["finish", "--repo"])
+        .arg(&directory)
+        .args(["--id", "WI-PREFLIGHT"])
+        .output()
+        .expect("finish");
+    assert!(
+        finish.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&finish.stderr)
+    );
+    let refresh_checklist = || {
+        let output = Command::new(binary)
+            .args(["preflight", "--repo"])
+            .arg(&directory)
+            .args([
+                "--contract",
+                ".ai/work-items/active/WI-PREFLIGHT.contract.json",
+            ])
+            .output()
+            .expect("refresh preflight checklist");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let response: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("preflight JSON");
+        response["executionChecklist"]["evidence"][0]["status"].clone()
+    };
+    assert_eq!(refresh_checklist(), "ready");
+    fs::create_dir_all(directory.join("src")).expect("source directory");
+    fs::write(directory.join("src/lib.rs"), "pub const FIXTURE: u8 = 1;\n")
+        .expect("changed in-scope source");
+    assert_eq!(refresh_checklist(), "stale");
     fs::remove_dir_all(directory).expect("cleanup");
 }
 
@@ -607,4 +648,100 @@ fn preflight_rejects_a_repository_with_an_unsupported_future_schema() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("INCOMPATIBLE"));
     fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn start_and_preflight_expose_the_same_gate_derived_checklist() {
+    let directory = tempfile::tempdir().expect("fixture repository");
+    let root = directory.path();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_baseline(root);
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(
+        Command::new(binary)
+            .args(["attach", "--repo"])
+            .arg(root)
+            .output()
+            .expect("attach")
+            .status
+            .success()
+    );
+    let id = "WI-993-checklist";
+    let start = Command::new(binary)
+        .args(["start", "--repo"])
+        .arg(root)
+        .args([
+            "--id",
+            id,
+            "--intent",
+            "verify an execution checklist",
+            "--goal",
+            "discover requirements before writing",
+            "--scope",
+            "docs/work-items/**,docs/reference/reference-parity*",
+            "--acceptance",
+            "list documentation requirements",
+            "--authority",
+            "authorized",
+            "--required-evidence",
+            "verification",
+        ])
+        .output()
+        .expect("start");
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+    let start: serde_json::Value = serde_json::from_slice(&start.stdout).expect("start JSON");
+    let checklist = &start["startAdvisory"]["executionChecklist"];
+    assert_eq!(checklist["documentation"], "required");
+    assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
+    assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
+    assert_eq!(
+        checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
+        id
+    );
+
+    let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    let before = fs::read(&contract).expect("Contract bytes");
+    let preflight = Command::new(binary)
+        .args(["preflight", "--repo"])
+        .arg(root)
+        .args(["--contract"])
+        .arg(&contract)
+        .output()
+        .expect("preflight");
+    assert!(
+        preflight.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preflight.stderr)
+    );
+    let preflight: serde_json::Value =
+        serde_json::from_slice(&preflight.stdout).expect("preflight JSON");
+    assert_eq!(&preflight["executionChecklist"], checklist);
+    assert!(
+        checklist["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["kind"] == "runtime_record"
+                    && entry["pathOrClass"] == format!(".ai/evidence/{id}.verification.json")
+                    && entry["status"] == "pending_generation"
+            })
+    );
+    assert_eq!(before, fs::read(contract).expect("unchanged Contract"));
+    assert!(
+        !root
+            .join(format!(".ai/evidence/{id}.verification.json"))
+            .exists()
+    );
 }
