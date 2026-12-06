@@ -1,0 +1,38 @@
+{
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "workItemId": "WI-006-release-v2-candidate",
+  "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+  "snapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+  "decisionDigest": "sha256:5acc3e850bed1f2cb06692720e8fd23b7d370fcc9842cbc483aaf830e9a8597f",
+  "decisionValue": {
+    "governanceDecision": {
+      "authority": "authorized",
+      "blockers": [],
+      "effective_unknowns": [
+        "required_evidence_missing"
+      ],
+      "material_manifest_digest": "sha256:73dcde86f7037dcf01455b695cf1e90305790bd20ae333c815648d36c244509c",
+      "outcome_state": "verification_pending",
+      "required_checks": [
+        "verification"
+      ],
+      "reviewState": "verification_pending",
+      "safe_actions": [
+        "collect_required_evidence"
+      ],
+      "state": "yellow",
+      "unknowns": [
+        "required_evidence_missing"
+      ]
+    },
+    "resourceTransition": {
+      "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+      "resourceJournalDigest": "sha256:f9211f8fb6e7a463f996da09725cdfb3004cfa7116c7e216148fb727a40c3517"
+    }
+  },
+  "owner": {
+    "worktreePath": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t",
+    "commonDirectoryId": "sha256:63049b89ea1ded28083336307449adf6cc381c164ab14ac0de55da66fc5537be",
+    "branch": "release/v2.0.0-verified-candidate"
+  }
+}
