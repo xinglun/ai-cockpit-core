@@ -10984,8 +10984,8 @@ mod post_merge_sync_tests {
         let root = fixture.path();
         let revision = git(root, &["rev-parse", "HEAD"]);
         let first = super::materialize_git_revision(root, &revision).unwrap();
-        let long_parent = std::fs::canonicalize(&first.directory)
-            .unwrap()
+        let checkout_parent = first.repository.parent().expect("checkout parent");
+        let long_parent = checkout_parent
             .join("long local path ".repeat(6).trim_end())
             .join("nested path ".repeat(8).trim_end());
         std::fs::create_dir_all(&long_parent).unwrap();
@@ -11008,7 +11008,7 @@ mod post_merge_sync_tests {
                 &cwd,
                 &source_argument,
                 &canonical,
-                &first.directory,
+                checkout_parent,
                 &revision,
             );
         }
