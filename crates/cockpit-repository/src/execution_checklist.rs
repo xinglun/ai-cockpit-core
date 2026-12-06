@@ -546,7 +546,23 @@ mod tests {
             DocumentationApplicability::NotApplicable
         );
         assert!(checklist.documents.is_empty());
-        assert_eq!(checklist.evidence.len(), 1);
+        assert_eq!(
+            checklist.evidence,
+            [
+                ChecklistEvidence {
+                    kind: EvidenceKind::RequiredEvidenceClass,
+                    stage: EvidenceStage::BeforeFinish,
+                    path_or_class: "verification".to_owned(),
+                    status: Some(VerificationReceiptStatus::PendingGeneration),
+                },
+                ChecklistEvidence {
+                    kind: EvidenceKind::RuntimeRecord,
+                    stage: EvidenceStage::BeforeFinish,
+                    path_or_class: ".ai/evidence/WI-990-checklist.verification.json".to_owned(),
+                    status: Some(VerificationReceiptStatus::PendingGeneration),
+                },
+            ],
+        );
 
         let mut amended = original;
         amended
