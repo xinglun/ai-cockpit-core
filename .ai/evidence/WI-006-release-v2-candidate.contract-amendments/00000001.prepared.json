@@ -1,0 +1,199 @@
+{
+  "prepared": {
+    "schemaVersion": 1,
+    "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+    "workItemId": "WI-006-release-v2-candidate",
+    "sequence": 1,
+    "request": {
+      "schemaVersion": 1,
+      "changeId": "native-resource-binding-1",
+      "expectedContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+      "reason": "bind exact provider resource",
+      "changes": [
+        {
+          "path": "/resourceContext",
+          "operation": "set",
+          "value": {
+            "baseBranch": "main",
+            "baseRemote": "origin",
+            "branch": "release/v2.0.0-verified-candidate",
+            "provider": "github",
+            "pullRequest": "https://github.com/xinglun/ai-cockpit-core/pull/6",
+            "worktree": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t"
+          }
+        }
+      ]
+    },
+    "requestDigest": "sha256:457d899ab4ba66a23623e5c5802daaa117483b761de81aa3a055bb526e7cd985",
+    "previousContract": {
+      "acceptanceCriteria": [
+        "候補と GitHub 上の検証が同じソースの証跡に結び付くこと。",
+        "五つの対象の配布物と SBOM、チェックサム、公開後のインストールを確かめること。"
+      ],
+      "authority": "authorized",
+      "baseRevision": "8681a92547d449ab3a5e76177e3f828b55425e41",
+      "createdAt": "2026-12-06T03:05:54Z",
+      "goal": "検証済みの現行 main から、五つの配布対象の公開候補・正式公開・公開後受入を順に検証する",
+      "intent": "作業開始チェックリストと回帰テスト修正を含む v2.0.0 の初回公開",
+      "mode": "implementation",
+      "outOfScope": [
+        "crates/**",
+        ".github/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "LICENSE",
+        "rust-toolchain.toml"
+      ],
+      "projectProfileDigest": "sha256:2395cbef750b45961705d15ca2b0f13c1498bfa7db68dea2ce529699706ba3a5",
+      "protocolVersion": 1,
+      "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+      "repositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+      "requiredEvidenceClasses": [
+        "verification"
+      ],
+      "risk": "normal",
+      "scope": [
+        ".ai/work-items/**",
+        ".ai/evidence/**",
+        ".ai/decisions/**",
+        ".ai/project.json",
+        ".ai/cockpit.toml",
+        ".ai/agent-interface.json",
+        "docs/work-items/WI-006-release-v2-candidate.md",
+        "docs/work-items/WI-006-release-v2-candidate.ja.md",
+        "docs/work-items/WI-006-release-v2-candidate.zh-CN.md",
+        "docs/reference/reference-parity.md",
+        "docs/reference/reference-parity.ja.md",
+        "docs/reference/reference-parity.zh-CN.md"
+      ],
+      "sources": [],
+      "state": "implementation_active",
+      "verification": [
+        "cargo fmt --all -- --check"
+      ],
+      "workItemId": "WI-006-release-v2-candidate"
+    },
+    "previousContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+    "newContract": {
+      "acceptanceCriteria": [
+        "候補と GitHub 上の検証が同じソースの証跡に結び付くこと。",
+        "五つの対象の配布物と SBOM、チェックサム、公開後のインストールを確かめること。"
+      ],
+      "authority": "authorized",
+      "baseRevision": "8681a92547d449ab3a5e76177e3f828b55425e41",
+      "createdAt": "2026-12-06T03:05:54Z",
+      "goal": "検証済みの現行 main から、五つの配布対象の公開候補・正式公開・公開後受入を順に検証する",
+      "intent": "作業開始チェックリストと回帰テスト修正を含む v2.0.0 の初回公開",
+      "mode": "implementation",
+      "outOfScope": [
+        "crates/**",
+        ".github/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "LICENSE",
+        "rust-toolchain.toml"
+      ],
+      "projectProfileDigest": "sha256:2395cbef750b45961705d15ca2b0f13c1498bfa7db68dea2ce529699706ba3a5",
+      "protocolVersion": 1,
+      "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+      "repositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+      "requiredEvidenceClasses": [
+        "verification"
+      ],
+      "resourceContext": {
+        "baseBranch": "main",
+        "baseRemote": "origin",
+        "branch": "release/v2.0.0-verified-candidate",
+        "provider": "github",
+        "pullRequest": "https://github.com/xinglun/ai-cockpit-core/pull/6",
+        "worktree": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t"
+      },
+      "risk": "normal",
+      "scope": [
+        ".ai/work-items/**",
+        ".ai/evidence/**",
+        ".ai/decisions/**",
+        ".ai/project.json",
+        ".ai/cockpit.toml",
+        ".ai/agent-interface.json",
+        "docs/work-items/WI-006-release-v2-candidate.md",
+        "docs/work-items/WI-006-release-v2-candidate.ja.md",
+        "docs/work-items/WI-006-release-v2-candidate.zh-CN.md",
+        "docs/reference/reference-parity.md",
+        "docs/reference/reference-parity.ja.md",
+        "docs/reference/reference-parity.zh-CN.md"
+      ],
+      "sources": [],
+      "state": "implementation_active",
+      "verification": [
+        "cargo fmt --all -- --check"
+      ],
+      "workItemId": "WI-006-release-v2-candidate"
+    },
+    "newContractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+    "previousSummaryDigest": "sha256:62824c4aad265544857251af62c557a42073862265f706e4d461dd70857b7d4c",
+    "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+    "environmentObservationDigest": "sha256:68711e9d97193a7fa69afcfb48e716fe788dde5c38e3e683e554ca48349b2537",
+    "runtime": {
+      "runtimeVersion": "2.0.0",
+      "protocolVersion": 1,
+      "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3"
+    },
+    "verificationStarted": false,
+    "checkpointed": true,
+    "previousJournalDigest": "sha256:46c7c558a1114c0a33ebc03079f0b88587e32e5fae8d2592de175141b0aa96dc",
+    "policyReviewRequirements": [
+      "/resourceContext"
+    ],
+    "legacyInputDigest": null,
+    "resourceTransitionCheckpointBaseline": {
+      "summary": {
+        "changedPaths": [
+          ".ai/agent-interface.json",
+          ".ai/cockpit.toml",
+          ".ai/decisions/profile-v1.json",
+          ".ai/project.json"
+        ],
+        "checkpointAt": "2026-12-06T03:05:55Z",
+        "checkpointContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+        "checkpointCount": 1,
+        "checkpointRepositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+        "createdAt": "2026-12-06T03:05:54Z",
+        "lifecycleFacts": {
+          "start": {
+            "actorProvenance": "unknown",
+            "eventType": "work_item_started",
+            "occurredAt": "2026-12-06T03:05:54.038313000Z",
+            "recordedAt": "2026-12-06T03:05:54.038313000Z",
+            "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+            "runtimeVersion": "2.0.0",
+            "trackedDevelopmentBase": {
+              "remote": "origin",
+              "remoteBranchRef": "refs/heads/main",
+              "revision": "8681a92547d449ab3a5e76177e3f828b55425e41",
+              "trackingRef": "refs/remotes/origin/main"
+            }
+          }
+        },
+        "mode": "implementation",
+        "preflightAt": "2026-12-06T03:07:30Z",
+        "preflightContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+        "preflightDecisionDigest": "sha256:d38637a98ec9ca7840f2829e391ac5794268b39d7219e70a6d87d84531b3baff",
+        "preflightRepositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+        "preflightState": "yellow",
+        "protocolVersion": 1,
+        "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+        "state": "checkpointed",
+        "updatedAt": "2026-12-06T03:05:55Z",
+        "workItemId": "WI-006-release-v2-candidate"
+      },
+      "transactionOwner": {
+        "worktreePath": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t",
+        "commonDirectoryId": "sha256:63049b89ea1ded28083336307449adf6cc381c164ab14ac0de55da66fc5537be",
+        "branch": "release/v2.0.0-verified-candidate"
+      }
+    },
+    "preparedAt": "2026-12-06T03:07:31Z"
+  },
+  "preparedDigest": "sha256:f57af00d82cef2683580d192817ed1859326ed9f35eea1a13f6825ceeeffb51e"
+}

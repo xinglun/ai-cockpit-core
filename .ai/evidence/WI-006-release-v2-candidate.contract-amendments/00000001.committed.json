@@ -1,0 +1,44 @@
+{
+  "sequence": 1,
+  "preparedDigest": "sha256:f57af00d82cef2683580d192817ed1859326ed9f35eea1a13f6825ceeeffb51e",
+  "receipt": {
+    "schemaVersion": 1,
+    "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+    "workItemId": "WI-006-release-v2-candidate",
+    "sequence": 1,
+    "changeId": "native-resource-binding-1",
+    "requestDigest": "sha256:457d899ab4ba66a23623e5c5802daaa117483b761de81aa3a055bb526e7cd985",
+    "reason": "bind exact provider resource",
+    "changedValues": [
+      {
+        "path": "/resourceContext",
+        "operation": "set",
+        "newValue": {
+          "baseBranch": "main",
+          "baseRemote": "origin",
+          "branch": "release/v2.0.0-verified-candidate",
+          "provider": "github",
+          "pullRequest": "https://github.com/xinglun/ai-cockpit-core/pull/6",
+          "worktree": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t"
+        }
+      }
+    ],
+    "previousContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+    "newContractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+    "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+    "environmentObservationDigest": "sha256:68711e9d97193a7fa69afcfb48e716fe788dde5c38e3e683e554ca48349b2537",
+    "runtimeVersion": "2.0.0",
+    "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+    "verificationStarted": false,
+    "checkpointed": true,
+    "invalidatedRequiredChecks": [],
+    "invalidatedEvidence": [],
+    "policyReviewRequired": true,
+    "policyReviewRequirements": [
+      "/resourceContext"
+    ],
+    "previousJournalDigest": "sha256:46c7c558a1114c0a33ebc03079f0b88587e32e5fae8d2592de175141b0aa96dc",
+    "journalDigest": "sha256:f9211f8fb6e7a463f996da09725cdfb3004cfa7116c7e216148fb727a40c3517",
+    "recordedAt": "2026-12-06T03:07:31Z"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+  "decision": "confirm_review",
+  "decisionId": "contract-preflight-review",
+  "preflightDecisionDigest": "sha256:5acc3e850bed1f2cb06692720e8fd23b7d370fcc9842cbc483aaf830e9a8597f",
+  "reason": "Ray は PR #6 を v2.0.0 の正式候補とし、製品コード、CI、リポジトリー権限を変更せず、候補検証、アーカイブ、五対象の公開を進めることを承認した。",
+  "recordedAt": "2026-12-06T03:33:46.590716+00:00",
+  "recordedBy": "human:Ray",
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+  "schemaVersion": 1,
+  "workItemId": "WI-006-release-v2-candidate"
+}

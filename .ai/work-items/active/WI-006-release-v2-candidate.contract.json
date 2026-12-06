@@ -24,6 +24,14 @@
   "requiredEvidenceClasses": [
     "verification"
   ],
+  "resourceContext": {
+    "baseBranch": "main",
+    "baseRemote": "origin",
+    "branch": "release/v2.0.0-verified-candidate",
+    "provider": "github",
+    "pullRequest": "https://github.com/xinglun/ai-cockpit-core/pull/6",
+    "worktree": "/private/tmp/cockpit-v2-candidate.IoUsIZ1t"
+  },
   "risk": "normal",
   "scope": [
     ".ai/work-items/**",
