@@ -271,12 +271,19 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         (None, None) => None,
         _ => bail!("hosted release governance requires its selected release plan"),
     };
-    if matches!(options.scope, Scope::SourceOnly)
+    let source_only_release = release_request
+        .as_ref()
+        .is_some_and(|request| request.mode == ReleaseMode::SourceOnlyRelease);
+    if (matches!(options.scope, Scope::SourceOnly) || source_only_release)
         && (!repository.is_dir() || !is_source_only_governance_repository(&repository))
     {
         bail!("source-only governance integrity requires an unattached repository")
     }
     let unattached = match options.scope {
+        Scope::HostedOrdinary if source_only_release => Some((
+            "not_applicable_unattached",
+            source_only_registry_findings(&repository),
+        )),
         Scope::SourceOnly => Some((
             "not_applicable_unattached",
             source_only_registry_findings(&repository),
@@ -471,12 +478,18 @@ fn selected_release_request(
         .source_contract_digest
         .as_ref()
         .or(request.contract_digest.as_ref());
+    let source_binding_matches = match request.mode {
+        ReleaseMode::NormalRelease => contract_path.is_some(),
+        ReleaseMode::SourceOnlyRelease => {
+            request.source_release_evidence.is_some() && contract_path.is_none()
+        }
+        _ => false,
+    };
     ensure!(
-        request.mode == ReleaseMode::NormalRelease
+        source_binding_matches
             && std::env::var("GITHUB_SHA").as_deref() == Ok(request.head_revision.as_str())
             && request.source_revision == route.head_revision
             && request.base_revision == route.base_revision
-            && contract_path.is_some()
             && contract_path == route.contract_path.as_ref()
             && contract_digest.map(|digest| digest.as_str()) == route.contract_digest.as_deref()
             && route.selected_profile == "strict"

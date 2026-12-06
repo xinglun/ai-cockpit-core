@@ -9,6 +9,8 @@ pub const RELEASE_PLAN_SCHEMA_VERSION: u32 = 1;
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseMode {
     NormalRelease,
+    SourceOnlyRelease,
+    SourceOnlyPreview,
     HistoricalTagRecovery,
     PostReleaseAcceptance,
     CloseOnly,
@@ -78,6 +80,8 @@ pub struct ReleaseRequest {
     pub work_item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_work_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_release_evidence: Option<crate::source_release::SourceReleaseEvidence>,
     pub mode: ReleaseMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publish_target: Option<ReleasePublishTarget>,
@@ -138,6 +142,8 @@ pub struct ReleaseRequestInput {
     pub close_only: bool,
     pub work_item_id: Option<String>,
     pub source_work_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_release_evidence: Option<crate::source_release::SourceReleaseEvidence>,
     pub contract_path: Option<String>,
     pub contract_digest: Option<Digest>,
     pub source_contract_path: Option<String>,
@@ -274,6 +280,44 @@ impl ReleaseRequest {
                 "work_item_id_or_handoff_run_id",
             ));
         }
+        if matches!(
+            self.mode,
+            ReleaseMode::SourceOnlyRelease | ReleaseMode::SourceOnlyPreview
+        ) {
+            let evidence = self
+                .source_release_evidence
+                .as_ref()
+                .ok_or(ReleasePlanError::MissingField("source_release_evidence"))?;
+            if !evidence.matches_plan(
+                &self.repository_id,
+                &self.source_revision,
+                &self.base_revision,
+            ) || self.source_revision != self.head_revision
+            {
+                return Err(ReleasePlanError::ConflictingField(
+                    "source-only release evidence must bind the workflow repository and exact source".into(),
+                ));
+            }
+            if self.work_item_id.is_some()
+                || self.source_work_item_id.is_some()
+                || self.contract_path.is_some()
+                || self.contract_digest.is_some()
+                || self.source_contract_path.is_some()
+                || self.source_contract_digest.is_some()
+                || self.handoff_run_id.is_some()
+                || self.reuse_run_id.is_some()
+                || self.reuse_acceptance_run_id.is_some()
+                || !self.recovery_evidence.is_empty()
+            {
+                return Err(ReleasePlanError::ConflictingField(
+                    "source-only release cannot carry Work Item, recovery or reuse bindings".into(),
+                ));
+            }
+        } else if self.source_release_evidence.is_some() {
+            return Err(ReleasePlanError::ConflictingField(
+                "source release evidence requires source_only_release".into(),
+            ));
+        }
         if self.source_contract_path.is_some() != self.source_contract_digest.is_some() {
             return Err(ReleasePlanError::ConflictingField(
                 "source_contract_path and source_contract_digest must be supplied together".into(),
@@ -345,6 +389,9 @@ impl ReleaseRequest {
                         "normal_release cannot carry recovery_evidence".into(),
                     ));
                 }
+            }
+            ReleaseMode::SourceOnlyRelease | ReleaseMode::SourceOnlyPreview => {
+                require_version_and_tag(self)?
             }
             ReleaseMode::HistoricalTagRecovery => {
                 require_version_and_tag(self)?;
@@ -431,7 +478,12 @@ impl ReleasePlan {
                 && !input.close_only
                 && mode != ReleaseMode::PostReleaseAcceptance)
             || (input.publish_existing_tag && mode != ReleaseMode::HistoricalTagRecovery)
-            || (input.publish_candidate && mode != ReleaseMode::NormalRelease)
+            || (input.publish_candidate
+                && !matches!(
+                    mode,
+                    ReleaseMode::NormalRelease | ReleaseMode::SourceOnlyRelease
+                ))
+            || (mode == ReleaseMode::SourceOnlyRelease && !input.publish_candidate)
         {
             return Err(ReleasePlanError::ConflictingField(
                 "requested_mode conflicts with workflow mode flags".into(),
@@ -442,6 +494,7 @@ impl ReleasePlan {
             repository_id: input.repository_id,
             work_item_id: input.work_item_id,
             source_work_item_id: input.source_work_item_id,
+            source_release_evidence: input.source_release_evidence,
             mode,
             publish_target: input.publish_target,
             publish_selected_platform: input.publish_selected_platform,
@@ -639,6 +692,15 @@ fn stages_for_request(request: &ReleaseRequest) -> &'static [ReleaseStage] {
             ReleaseStage::Publish,
             ReleaseStage::PublicAcceptance,
             ReleaseStage::Close,
+        ],
+        ReleaseMode::SourceOnlyPreview => &[ReleaseStage::Resolve, ReleaseStage::Preflight],
+        ReleaseMode::SourceOnlyRelease => &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Build,
+            ReleaseStage::CandidateAcceptance,
+            ReleaseStage::Publish,
+            ReleaseStage::PublicAcceptance,
         ],
         ReleaseMode::HistoricalTagRecovery => &[
             ReleaseStage::Resolve,

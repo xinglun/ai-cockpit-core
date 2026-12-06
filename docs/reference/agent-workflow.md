@@ -532,7 +532,13 @@ itself. Its conditional pre-archive row remains intentional after close;
 successor to rewrite the same Work Item. Any mixed, wildcard, or malformed
 scope remains subject to normal fail-closed promotion.
 
-## Release-tag transition ordering
+## Source-only publication
+
+For a clean public checkout, use the source-only release mode rather than committing private Work Items or their receipts. After standard PR CI and merge, run the read-only source provider preflight with the exact source commit, merged PR number, standard CI run ID and planned tag. Supply the previous published tag unless GitHub verifies this is the first publication. The preview reports the source and version, official targets, any tag conflict, and the typed release plan without creating a tag or granting authority. In Actions, select `source_only_preview=true` instead of `publish_candidate` to verify the same provider checks on the official workflow without building packages.
+
+After a successful preview, an authorized repository maintainer or administrator creates the immutable annotated tag and dispatches the official release workflow on the default branch with `publish_candidate=true`, `source_only_pull_request`, and `source_only_ci_run`. The resolver rechecks the actual tag, requester's provider role, CI, and checked-out source. Existing strict quality, five-platform build, SBOM, hash, installation and public acceptance still apply. This route does not close a private Work Item.
+
+## Managed release-tag transition ordering
 
 The release tag is created only after the PR has merged and a valid pre-merge
 finalization receipt is committed. Source quality treats that immutable tag as

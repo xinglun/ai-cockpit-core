@@ -66,6 +66,19 @@ on:
         description: 'Active Contract path alternative to work_item_id for recovery'
         required: false
         type: string
+      source_only_preview:
+        description: 'Verify the current clean source and proposed tag without building or publishing'
+        required: false
+        default: false
+        type: boolean
+      source_only_pull_request:
+        description: 'Merged PR for sealed source-only publication, without private Work Item records'
+        required: false
+        type: string
+      source_only_ci_run:
+        description: 'Successful standard CI run for the exact merged source-only PR'
+        required: false
+        type: string
       source_work_item_id:
         description: 'Required source-verification Work Item identity for publication and post-release acceptance when the source differs from release governance'
         required: false
@@ -90,6 +103,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     timeout-minutes: 45
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
@@ -129,6 +143,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+          INPUT_SOURCE_ONLY_PREVIEW: ${{ github.event.inputs.source_only_preview || 'false' }}
+          INPUT_SOURCE_ONLY_PULL_REQUEST: ${{ github.event.inputs.source_only_pull_request }}
+          INPUT_SOURCE_ONLY_CI_RUN: ${{ github.event.inputs.source_only_ci_run }}
           INPUT_HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
           PUBLISH_EXISTING_TAG: 'false'
           PUBLISH_CANDIDATE: ${{ github.event.inputs.publish_candidate || 'false' }}
@@ -149,6 +166,7 @@ jobs:
         shell: bash
         run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- seal-release-resolver
       - name: Resolve release Work Item and source identity
+        if: github.event.inputs.source_only_pull_request == '' && github.event.inputs.source_only_ci_run == '' && github.event.inputs.source_only_preview != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -173,6 +191,7 @@ jobs:
           RESOLVER_SHA256: ${{ steps.release_resolver.outputs.sha256 }}
         run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- resolve-release-work-item
       - name: Verify archived release provider binding
+        if: github.event.inputs.source_only_pull_request == '' && github.event.inputs.source_only_ci_run == '' && github.event.inputs.source_only_preview != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,6 +212,9 @@ jobs:
           INPUT_CONTRACT_PATH: ${{ github.event.inputs.contract_path }}
           INPUT_SOURCE_WORK_ITEM_ID: ${{ github.event.inputs.source_work_item_id }}
           INPUT_SOURCE_CONTRACT_PATH: ${{ github.event.inputs.source_contract_path }}
+          INPUT_SOURCE_ONLY_PULL_REQUEST: ${{ github.event.inputs.source_only_pull_request }}
+          INPUT_SOURCE_ONLY_CI_RUN: ${{ github.event.inputs.source_only_ci_run }}
+          INPUT_SOURCE_ONLY_PREVIEW: ${{ github.event.inputs.source_only_preview || 'false' }}
           INPUT_RECOVERY_EVIDENCE_PATH: ${{ github.event.inputs.recovery_evidence_path }}
           INPUT_HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
           PUBLISH_EXISTING_TAG: 'false'
@@ -349,7 +371,7 @@ jobs:
           retention-days: 7
 
   release_preflight:
-    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'
     needs: release_input_preflight
     runs-on: ubuntu-24.04
     permissions:
@@ -467,7 +489,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}
+          ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
@@ -595,7 +617,7 @@ jobs:
           source_repo="$GITHUB_WORKSPACE/release-source"
           source_target="$source_repo/target"
           target/release/ai-cockpit __release-source-quality-preflight workspace-versions
-          if [[ "$RELEASE_PLAN_MODE" == normal_release ]]; then
+          if [[ "$RELEASE_PLAN_MODE" == normal_release || "$RELEASE_PLAN_MODE" == source_only_release ]]; then
             exec target/release/ai-cockpit __release-source-quality-preflight dispatch-current
           fi
           export AI_COCKPIT_ISOLATION_BIN="$GITHUB_WORKSPACE/target/release/ai-cockpit"
@@ -703,7 +725,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}
+          ref: ${{ ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' || needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance') && github.event.inputs.to_tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
@@ -1539,7 +1561,7 @@ jobs:
     if: >-
       needs.release_input_preflight.outputs.publish_target == '' &&
       needs.release_input_preflight.outputs.allows_publish == 'true' &&
-      (needs.release_input_preflight.outputs.plan_mode == 'normal_release' ||
+      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') ||
        needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery')
     needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]
     runs-on: ubuntu-24.04
@@ -1596,7 +1618,7 @@ jobs:
   publish_handoff:
     if: >-
       always() &&
-      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' && needs.publish.result == 'success') ||
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.post_release_helper.result == 'success'))
     needs: [publish, post_release_helper, release_input_preflight]
@@ -1671,7 +1693,7 @@ jobs:
     # version or the current trilingual installation docs.
     if: >-
       always() &&
-      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' && needs.publish.result == 'success') ||
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.release_input_preflight.result == 'success'))
     needs: [publish, release_input_preflight]
@@ -1720,7 +1742,7 @@ jobs:
   adopter_acceptance:
     if: >-
       always() &&
-      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' && needs.publish_handoff.result == 'success' && needs.release_tools.result == 'success') ||
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish_handoff.result == 'success' && needs.release_tools.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish_handoff.result == 'success' && needs.release_tools.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.publish_handoff.result == 'success' && needs.post_release_helper.result == 'success'))
     needs: [publish_handoff, release_tools, post_release_helper, release_input_preflight]
@@ -1809,7 +1831,7 @@ jobs:
     # explicitly named public Releases.
     if: >-
       always() &&
-      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' &&
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') &&
         needs.publish.result == 'success' &&
         needs.publish_handoff.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' &&
@@ -1849,7 +1871,7 @@ jobs:
           name: post-release-helper
           path: tools
       - name: Download publication handoff for tag recovery
-        if: needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery'
+        if: (needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}

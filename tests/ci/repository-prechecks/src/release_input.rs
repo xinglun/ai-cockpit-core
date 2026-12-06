@@ -73,6 +73,25 @@ pub(super) fn validate(root: &Path) -> Result<(), String> {
     if tag.is_empty() {
         return Err("release dispatch requires to_tag".into());
     }
+    if env::var("INPUT_SOURCE_ONLY_PREVIEW").as_deref() == Ok("true") {
+        let numbered = |name| {
+            env::var(name)
+                .ok()
+                .and_then(|value| value.parse::<std::num::NonZeroU64>().ok())
+                .is_some()
+        };
+        if publish_candidate != "false"
+            || scoped_selections != 0
+            || input("INPUT_POST_RELEASE_ACCEPTANCE")? != "false"
+            || input("INPUT_CLOSE_ONLY")? != "false"
+            || !semantic_tag(&tag)
+            || !numbered("INPUT_SOURCE_ONLY_PULL_REQUEST")
+            || !numbered("INPUT_SOURCE_ONLY_CI_RUN")
+        {
+            return Err("source-only preview needs a semantic label, exact PR and CI inputs and no publication or acceptance mode".into());
+        }
+        return Ok(());
+    }
     if input("INPUT_FROM_TAG")?.is_empty()
         && (publish_candidate != "true"
             || scoped_selections != 0

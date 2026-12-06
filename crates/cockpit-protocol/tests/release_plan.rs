@@ -6,6 +6,7 @@ use cockpit_protocol::{
 
 fn normal_request() -> ReleaseRequest {
     ReleaseRequest {
+        source_release_evidence: None,
         schema_version: 1,
         repository_id: "repo-1".into(),
         work_item_id: Some("WI-967-release-plan-ssot".into()),
@@ -157,6 +158,7 @@ fn plan_generation_is_deterministic_for_the_same_request() {
 #[test]
 fn raw_dispatch_flags_are_resolved_once_into_disjoint_modes() {
     let input = ReleaseRequestInput {
+        source_release_evidence: None,
         schema_version: 1,
         repository_id: "repo-1".into(),
         event: "workflow_dispatch".into(),
@@ -192,6 +194,7 @@ fn raw_dispatch_flags_are_resolved_once_into_disjoint_modes() {
     assert_eq!(plan.mode(), ReleaseMode::HistoricalTagRecovery);
 
     let independent = ReleaseRequestInput {
+        source_release_evidence: None,
         schema_version: 1,
         repository_id: "repo-1".into(),
         event: "workflow_dispatch".into(),
@@ -227,6 +230,7 @@ fn raw_dispatch_flags_are_resolved_once_into_disjoint_modes() {
     );
 
     let normal = ReleaseRequestInput {
+        source_release_evidence: None,
         publish_existing_tag: false,
         publish_candidate: true,
         post_release_acceptance: false,
@@ -463,5 +467,104 @@ fn scoped_publication_preflight_binds_authority_without_promoting_the_arm_plan()
             .unwrap()
             .binding(),
         intel_scope
+    );
+}
+
+fn clean_source_request() -> ReleaseRequest {
+    use cockpit_protocol::source_release::{SourceReleaseEvidence, SourceReleaseTarget};
+    use std::num::NonZeroU64;
+
+    let mut request = normal_request();
+    request.mode = ReleaseMode::SourceOnlyRelease;
+    request.work_item_id = None;
+    request.contract_path = None;
+    request.contract_digest = None;
+    request.source_contract_path = None;
+    request.source_contract_digest = None;
+    request.repository_id = "101".into();
+    request.source_revision = "a".repeat(40);
+    request.head_revision = request.source_revision.clone();
+    request.base_revision = "b".repeat(40);
+    request.source_release_evidence = Some(SourceReleaseEvidence {
+        target: SourceReleaseTarget {
+            repository_id: NonZeroU64::new(101).unwrap(),
+            default_branch: "main".into(),
+            source_revision: request.source_revision.clone(),
+            source_tree: "c".repeat(40),
+            pull_request: NonZeroU64::new(2).unwrap(),
+            required_workflow: NonZeroU64::new(3).unwrap(),
+        },
+        base_revision: request.base_revision.clone(),
+        reviewed_revision: "d".repeat(40),
+        tested_revision: "e".repeat(40),
+        required_ci_run: NonZeroU64::new(4).unwrap(),
+    });
+    request
+}
+
+#[test]
+fn clean_source_plan_digests_public_evidence_and_preserves_public_acceptance() {
+    let request = clean_source_request();
+    let plan = ReleasePlan::resolve(request).unwrap();
+    assert_eq!(plan.mode(), ReleaseMode::SourceOnlyRelease);
+    assert_eq!(
+        plan.allowed_stages(),
+        &[
+            ReleaseStage::Resolve,
+            ReleaseStage::Preflight,
+            ReleaseStage::Build,
+            ReleaseStage::CandidateAcceptance,
+            ReleaseStage::Publish,
+            ReleaseStage::PublicAcceptance,
+        ]
+    );
+    let mut envelope = ReleasePlanEnvelope::new(plan).unwrap();
+    envelope.verify().unwrap();
+    envelope
+        .plan
+        .request
+        .source_release_evidence
+        .as_mut()
+        .unwrap()
+        .target
+        .source_tree = "f".repeat(40);
+    assert!(envelope.verify().is_err());
+}
+
+#[test]
+fn clean_source_plan_refuses_missing_or_conflicting_governance_modes() {
+    let mut request = clean_source_request();
+    request.source_release_evidence = None;
+    assert_eq!(
+        ReleasePlan::resolve(request),
+        Err(ReleasePlanError::MissingField("source_release_evidence"))
+    );
+
+    let mut request = clean_source_request();
+    request.base_revision = "f".repeat(40);
+    assert!(ReleasePlan::resolve(request).is_err());
+
+    let mut request = clean_source_request();
+    request.work_item_id = normal_request().work_item_id;
+    assert!(ReleasePlan::resolve(request).is_err());
+
+    let mut request = normal_request();
+    request.source_release_evidence = clean_source_request().source_release_evidence;
+    assert!(ReleasePlan::resolve(request).is_err());
+}
+
+#[test]
+fn source_only_preview_stops_before_build_and_cannot_request_publication() {
+    let mut request = clean_source_request();
+    request.mode = ReleaseMode::SourceOnlyPreview;
+    let plan = ReleasePlan::resolve(request.clone()).unwrap();
+    assert_eq!(
+        plan.allowed_stages(),
+        &[ReleaseStage::Resolve, ReleaseStage::Preflight]
+    );
+    request.requested_stage = Some(ReleaseStage::Publish);
+    assert_eq!(
+        ReleasePlan::resolve(request),
+        Err(ReleasePlanError::RequestedStageNotAllowed)
     );
 }

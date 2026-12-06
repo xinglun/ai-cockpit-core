@@ -258,6 +258,19 @@ fn prepare_resolver(
     if matches!(action, ResolverAction::ResolvePlan) {
         append_option(
             &mut command,
+            "--source-only-pull-request",
+            env::var("INPUT_SOURCE_ONLY_PULL_REQUEST").unwrap_or_default(),
+        );
+        append_option(
+            &mut command,
+            "--source-only-ci-run",
+            env::var("INPUT_SOURCE_ONLY_CI_RUN").unwrap_or_default(),
+        );
+        if env::var("INPUT_SOURCE_ONLY_PREVIEW").as_deref() == Ok("true") {
+            command.arg("--source-only-preview");
+        }
+        append_option(
+            &mut command,
             "--recovery-evidence",
             required("INPUT_RECOVERY_EVIDENCE_PATH")?,
         );
@@ -283,8 +296,21 @@ pub(super) fn select_work_item(root: &Path) -> Result<i32> {
 }
 
 pub(super) fn resolve_plan(root: &Path) -> Result<i32> {
-    let selection = read_json(root, SELECTION)?;
-    let status = prepare_resolver(root, ResolverAction::ResolvePlan, Some(&selection))?
+    let source_only = [
+        "INPUT_SOURCE_ONLY_PULL_REQUEST",
+        "INPUT_SOURCE_ONLY_CI_RUN",
+        "INPUT_SOURCE_ONLY_PREVIEW",
+    ]
+    .into_iter()
+    .any(|name| {
+        env::var(name).is_ok_and(|value| {
+            !value.is_empty() && (name != "INPUT_SOURCE_ONLY_PREVIEW" || value == "true")
+        })
+    });
+    let selection = (!source_only)
+        .then(|| read_json(root, SELECTION))
+        .transpose()?;
+    let status = prepare_resolver(root, ResolverAction::ResolvePlan, selection.as_ref())?
         .status()
         .context("resolve the typed ReleasePlan")?;
     if !status.success() {
@@ -400,6 +426,8 @@ struct SourcePlan {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SourcePlanRequest {
+    mode: String,
+    source_release_evidence: Option<Value>,
     head_revision: String,
     source_revision: String,
     base_revision: String,
@@ -410,6 +438,8 @@ struct SourcePlanRequest {
 pub(super) fn bind_source(root: &Path) -> Result<i32> {
     let envelope: SourcePlanEnvelope = read_json(root, PLAN)?;
     let SourcePlanRequest {
+        mode,
+        source_release_evidence,
         head_revision,
         source_revision,
         base_revision,
@@ -433,10 +463,23 @@ pub(super) fn bind_source(root: &Path) -> Result<i32> {
         is_full_commit(&base_revision),
         "release source baseline must be a full commit SHA"
     );
-    let source_path = source_contract_path
-        .or(contract_path)
-        .filter(|path| !path.is_empty())
-        .context("release source identity must include a Contract path")?;
+    let source_path = if mode == "source_only_release" {
+        let evidence =
+            source_release_evidence.context("source-only release plan has no public evidence")?;
+        ensure!(
+            source_contract_path.is_none()
+                && contract_path.is_none()
+                && evidence["target"]["sourceRevision"].as_str() == Some(source_revision.as_str())
+                && evidence["baseRevision"].as_str() == Some(base_revision.as_str()),
+            "source-only release requires evidence bound to its selected clean source"
+        );
+        String::new()
+    } else {
+        source_contract_path
+            .or(contract_path)
+            .filter(|path| !path.is_empty())
+            .context("release source identity must include a Contract path")?
+    };
     ensure!(
         !source_path.contains(['\r', '\n']),
         "release source Contract path must be a single line"
