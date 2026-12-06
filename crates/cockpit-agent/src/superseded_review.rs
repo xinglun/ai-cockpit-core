@@ -20,13 +20,32 @@ pub enum CloseClaim {
 
 pub trait CloseOnlyHost {
     fn observe(&self, target: &HostedReview) -> Option<ReviewObservation>;
-    fn request_close(&self, target: &HostedReview, observed_head: &str);
+    fn request_close(&self, permit: ReviewClosePermit<'_>) -> CloseDispatch;
+}
+
+pub struct ReviewClosePermit<'a> {
+    target: &'a HostedReview,
+}
+
+impl<'a> ReviewClosePermit<'a> {
+    pub fn into_target(self) -> &'a HostedReview {
+        self.target
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseDispatch {
+    Acknowledged,
+    Indeterminate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseOnlyResult {
     ClosedNow,
+    ClosedObservedWithoutAcknowledgement,
+    AcknowledgedNeedsObservation,
+    ExactHeadUnsupported,
     AlreadyClosed,
     AlreadyMerged,
     CheckProviderState,
@@ -105,6 +124,9 @@ fn close_exact_review(
     {
         return ReplacementUnavailable;
     }
+    if matches!(basis, ReviewCloseBasis::Withdrawn) {
+        return ExactHeadUnsupported;
+    }
     let Some(rechecked) = exact(old) else {
         return CheckProviderState;
     };
@@ -118,13 +140,14 @@ fn close_exact_review(
         CloseClaim::AuthorizationUnavailable => return AuthorizationUnavailable,
         CloseClaim::JournalUnavailable => return JournalUnavailable,
     }
-    host.request_close(old, approved_head);
-    if exact(old)
-        .is_some_and(|result| result.state == ReviewState::Closed && result.head == approved_head)
-    {
-        ClosedNow
-    } else {
-        CloseUnconfirmed
+    let dispatch = host.request_close(ReviewClosePermit { target: old });
+    let closed = exact(old)
+        .is_some_and(|result| result.state == ReviewState::Closed && result.head == approved_head);
+    match (dispatch, closed) {
+        (CloseDispatch::Acknowledged, true) => ClosedNow,
+        (CloseDispatch::Indeterminate, true) => ClosedObservedWithoutAcknowledgement,
+        (CloseDispatch::Acknowledged, false) => AcknowledgedNeedsObservation,
+        (CloseDispatch::Indeterminate, false) => CloseUnconfirmed,
     }
 }
 
@@ -183,7 +206,9 @@ pub fn execute_review_closeout<Grant, E>(
         claim(&grant, &initial.head).unwrap_or(CloseClaim::JournalUnavailable)
     });
     let terminal = match result {
-        ClosedNow | AlreadyClosed => Some(ReviewState::Closed),
+        ClosedNow | ClosedObservedWithoutAcknowledgement | AlreadyClosed => {
+            Some(ReviewState::Closed)
+        }
         AlreadyMerged => Some(ReviewState::Merged),
         _ => None,
     };
@@ -209,7 +234,8 @@ mod tests {
 
     struct Fixture {
         states: RefCell<VecDeque<(u64, ReviewState, &'static str)>>,
-        requests: RefCell<Vec<(u64, String)>>,
+        requests: RefCell<Vec<u64>>,
+        dispatch: CloseDispatch,
     }
 
     impl CloseOnlyHost for Fixture {
@@ -223,10 +249,11 @@ mod tests {
             })
         }
 
-        fn request_close(&self, target: &HostedReview, head: &str) {
+        fn request_close(&self, permit: ReviewClosePermit<'_>) -> CloseDispatch {
             self.requests
                 .borrow_mut()
-                .push((target.number(), head.into()));
+                .push(permit.into_target().number());
+            self.dispatch
         }
     }
 
@@ -251,6 +278,7 @@ mod tests {
                 .into(),
             ),
             requests: RefCell::new(vec![]),
+            dispatch: CloseDispatch::Acknowledged,
         };
         let denied = execute_review_closeout(
             &fixture,
@@ -273,18 +301,17 @@ mod tests {
             &old,
             ReviewCloseBasis::Withdrawn,
             || Ok::<Option<()>, ()>(Some(())),
-            |(), _| Ok(CloseClaim::Acquired),
-            |value| {
-                assert_eq!(value.state, Closed);
-                assert_eq!(value.target, old);
-                Ok(true)
-            },
+            |(), _| panic!("the provider cannot enforce an exact-head close"),
+            |_| panic!("no effect"),
         );
         assert_eq!(
             approved,
-            (CloseOnlyResult::ClosedNow, ObservationRecord::Recorded)
+            (
+                CloseOnlyResult::ExactHeadUnsupported,
+                ObservationRecord::NotRecorded
+            )
         );
-        assert_eq!(*fixture.requests.borrow(), [(1, HEAD.to_owned())]);
+        assert!(fixture.requests.borrow().is_empty());
     }
 
     #[test]
@@ -315,6 +342,7 @@ mod tests {
                     .into(),
                 ),
                 requests: RefCell::new(vec![]),
+                dispatch: CloseDispatch::Acknowledged,
             };
             let result = execute_closeout(
                 &fixture,
@@ -349,6 +377,7 @@ mod tests {
                 .into(),
             ),
             requests: RefCell::new(vec![]),
+            dispatch: CloseDispatch::Acknowledged,
         };
         let result = execute_closeout(
             &fixture,
@@ -392,6 +421,7 @@ mod tests {
                     .into(),
                 ),
                 requests: RefCell::new(vec![]),
+                dispatch: CloseDispatch::Acknowledged,
             };
             assert_eq!(
                 close_exact_superseded_review(&fixture, &old, &successor, HEAD, || {
@@ -405,7 +435,7 @@ mod tests {
                 }),
                 CloseOnlyResult::AlreadyClosed
             );
-            assert_eq!(*fixture.requests.borrow(), [(1, HEAD.into())]);
+            assert_eq!(*fixture.requests.borrow(), [1]);
         }
     }
 
@@ -420,6 +450,7 @@ mod tests {
         let fixture = Fixture {
             states: RefCell::new([(1, Open, HEAD), (2, Open, HEAD), (1, Open, HEAD)].into()),
             requests: RefCell::new(vec![]),
+            dispatch: CloseDispatch::Indeterminate,
         };
         assert_eq!(
             close_exact_superseded_review(&fixture, &old, &successor, HEAD, || {
@@ -431,12 +462,38 @@ mod tests {
     }
 
     #[test]
+    fn observed_close_without_provider_acknowledgement_is_not_attributed_to_the_request() {
+        let (old, successor) = targets("github", "https://github.com/example/core", "pull");
+        let fixture = Fixture {
+            states: RefCell::new(
+                [
+                    (1, ReviewState::Open, HEAD),
+                    (2, ReviewState::Open, HEAD),
+                    (1, ReviewState::Open, HEAD),
+                    (1, ReviewState::Closed, HEAD),
+                ]
+                .into(),
+            ),
+            requests: RefCell::new(vec![]),
+            dispatch: CloseDispatch::Indeterminate,
+        };
+        assert_eq!(
+            close_exact_superseded_review(&fixture, &old, &successor, HEAD, || {
+                CloseClaim::Acquired
+            }),
+            CloseOnlyResult::ClosedObservedWithoutAcknowledgement
+        );
+        assert_eq!(*fixture.requests.borrow(), [1]);
+    }
+
+    #[test]
     fn a_changed_head_or_wrong_project_does_not_write() {
         let (old, successor) = targets("github", "https://github.com/example/core", "pull");
         let (_, foreign) = targets("github", "https://github.com/other/core", "pull");
         let fixture = Fixture {
             states: RefCell::new([(1, ReviewState::Open, HEAD)].into()),
             requests: RefCell::new(vec![]),
+            dispatch: CloseDispatch::Acknowledged,
         };
         assert_eq!(
             close_exact_superseded_review(&fixture, &old, &foreign, HEAD, || CloseClaim::Acquired),
@@ -470,8 +527,9 @@ mod attempt_tests {
             })
         }
 
-        fn request_close(&self, _: &HostedReview, _: &str) {
+        fn request_close(&self, _: ReviewClosePermit<'_>) -> CloseDispatch {
             self.calls.set(self.calls.get() + 1);
+            CloseDispatch::Indeterminate
         }
     }
 

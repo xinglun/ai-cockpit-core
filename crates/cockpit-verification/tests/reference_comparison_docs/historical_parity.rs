@@ -20,6 +20,10 @@ const LOCALES: [(&str, &str, &str); 3] = [
 ];
 const WORK_ITEM: &str = "WI-999-current";
 
+fn fixture_policy() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../src/historical_parity_policy.json")).unwrap()
+}
+
 fn current_row(status: &str) -> String {
     format!(
         "| {WORK_ITEM} | {status} | pending `.ai/work-items/archive/{WORK_ITEM}.contract.json`, `.ai/evidence/{WORK_ITEM}.verification.json`, `.ai/decisions/{WORK_ITEM}.finalize.json`, `.ai/decisions/{WORK_ITEM}.close.json`. |"
@@ -28,19 +32,16 @@ fn current_row(status: &str) -> String {
 
 fn current_fixture(suffix: &str, header: &str, status: &str) -> (String, String, String) {
     let path = format!("docs/reference/reference-parity{suffix}.md");
-    let source = match suffix {
-        "" => include_str!("../../../../docs/reference/reference-parity.md"),
-        ".zh-CN" => include_str!("../../../../docs/reference/reference-parity.zh-CN.md"),
-        ".ja" => include_str!("../../../../docs/reference/reference-parity.ja.md"),
-        _ => unreachable!("unsupported reference parity locale"),
+    let locale = if suffix.is_empty() {
+        "en"
+    } else {
+        &suffix[1..]
     };
-    let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let declaration = source
-        .trim()
-        .split("\n\n")
-        .take(2)
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let policy = fixture_policy();
+    let declaration = policy["locales"][locale]["omission"]
+        .as_str()
+        .expect("known locale declaration")
+        .to_owned();
     let projection = format!(
         "{}\n\n{header}\n| --- | --- | --- |\n{}",
         declaration.trim(),
@@ -110,8 +111,7 @@ fn only_own_unavailable_legacy_work_item_link_is_retired() {
 #[test]
 fn synthetic_omission_tables_preserve_locale_and_scope() {
     let policy = HistoricalParityPolicy::built_in().unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../src/historical_parity_policy.json")).unwrap();
+    let json = fixture_policy();
     for ((suffix, header, active), (locale, terminal)) in LOCALES.into_iter().zip([
         ("en", "Implemented"),
         ("zh-CN", "已实现"),

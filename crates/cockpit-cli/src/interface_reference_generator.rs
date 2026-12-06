@@ -6,8 +6,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 
-const BEGIN: &str = "<!-- AI_COCKPIT_INTERFACE_FACTS:BEGIN work-item-outcome -->";
-const END: &str = "<!-- AI_COCKPIT_INTERFACE_FACTS:END work-item-outcome -->";
+use cockpit_protocol::{CAPABILITY_SHOW_SURFACE_VALUES, WORK_ITEM_OUTCOME_SURFACE};
 const REFERENCES: [(&str, &str); 3] = [
     ("docs/reference/commands.md", "en"),
     ("docs/reference/commands.zh-CN.md", "zh-CN"),
@@ -25,16 +24,27 @@ struct Arguments {
     write: bool,
 }
 
-fn interface_region(document: &str) -> Result<(usize, usize, &str)> {
-    let start = document
-        .find(BEGIN)
-        .ok_or_else(|| anyhow!("missing generated-region begin marker: {BEGIN}"))?;
-    let end_marker = document[start..]
-        .find(END)
-        .map(|offset| start + offset)
-        .ok_or_else(|| anyhow!("missing generated-region end marker: {END}"))?;
-    let end = end_marker + END.len();
-    Ok((start, end, &document[start..end]))
+fn interface_region(document: &str, surface: &str) -> Result<Option<std::ops::Range<usize>>> {
+    let begin = format!("<!-- AI_COCKPIT_INTERFACE_FACTS:BEGIN {surface} -->");
+    let end = format!("<!-- AI_COCKPIT_INTERFACE_FACTS:END {surface} -->");
+    let mut starts = document.match_indices(&begin);
+    let mut ends = document.match_indices(&end);
+    let boundary = match (starts.next(), ends.next()) {
+        (None, None) => return Ok(None),
+        (None, Some(_)) => bail!("missing generated-region begin marker: {begin}"),
+        (Some(_), None) => bail!("missing generated-region end marker: {end}"),
+        (Some((start, _)), Some((finish, _))) if start + begin.len() <= finish => {
+            if document[start + begin.len()..finish].contains("<!-- AI_COCKPIT_INTERFACE_FACTS:") {
+                bail!("overlapping generated regions: {surface}");
+            }
+            start..finish + end.len()
+        }
+        _ => bail!("misordered generated-region markers: {surface}"),
+    };
+    if starts.next().is_some() || ends.next().is_some() {
+        bail!("duplicate generated-region markers: {surface}");
+    }
+    Ok(Some(boundary))
 }
 
 fn executable_file(path: &Path) -> bool {
@@ -65,13 +75,13 @@ fn interface_binary(repo: &Path) -> Option<PathBuf> {
         .find(|candidate| executable_file(candidate))
 }
 
-fn render_from_binary(binary: &Path, repo: &Path, language: &str) -> Result<String> {
+fn render_from_binary(binary: &Path, repo: &Path, surface: &str, language: &str) -> Result<String> {
     let output = Command::new(binary)
         .args([
             "capability",
             "show",
             "--surface",
-            "work-item-outcome",
+            surface,
             "--format",
             "markdown",
             "--language",
@@ -107,12 +117,12 @@ fn render_from_binary(binary: &Path, repo: &Path, language: &str) -> Result<Stri
         .to_owned())
 }
 
-fn render(repo: &Path, language: &str) -> Result<String> {
-    if let Some(binary) = interface_binary(repo) {
-        return render_from_binary(&binary, repo, language);
+fn render(repo: &Path, binary: Option<&Path>, surface: &str, language: &str) -> Result<String> {
+    if let Some(binary) = binary {
+        return render_from_binary(binary, repo, surface, language);
     }
-    let description = cockpit_protocol::interface_description_for_surface("work-item-outcome")
-        .ok_or_else(|| anyhow!("work-item-outcome interface description is unavailable"))?;
+    let description = cockpit_protocol::interface_description_for_surface(surface)
+        .ok_or_else(|| anyhow!("{surface} interface description is unavailable"))?;
     Ok(
         cockpit_protocol::render_interface_description_markdown(&description, language)
             .trim_end_matches('\n')
@@ -121,27 +131,59 @@ fn render(repo: &Path, language: &str) -> Result<String> {
 }
 
 fn check_or_write(repo: &Path, check_only: bool) -> Result<i32> {
+    let binary = interface_binary(repo);
     let mut drift = false;
+    let mut updates = Vec::new();
     for (relative, language) in REFERENCES {
         let path = repo.join(relative);
         let document = fs::read_to_string(&path)
             .with_context(|| format!("read reference document {relative}"))?;
-        let (start, end, actual) = interface_region(&document)?;
-        let expected = render(repo, language)?;
-        if actual != expected {
-            drift = true;
-            if check_only {
-                eprintln!("generated interface facts drift: {relative}");
+        let anchor = interface_region(&document, WORK_ITEM_OUTCOME_SURFACE)?.ok_or_else(|| {
+            anyhow!("missing generated-region begin marker: {WORK_ITEM_OUTCOME_SURFACE}")
+        })?;
+        let mut edits = Vec::new();
+        let mut additions = String::new();
+        for surface in CAPABILITY_SHOW_SURFACE_VALUES {
+            let actual = interface_region(&document, surface)?;
+            let expected = render(repo, binary.as_deref(), surface, language)?;
+            if interface_region(&expected, surface)? != Some(0..expected.len()) {
+                bail!("invalid generated output for {surface} in {language}");
+            }
+            if let Some(range) = actual {
+                if document[range.clone()] != expected {
+                    drift = true;
+                    if check_only {
+                        eprintln!("generated interface facts drift: {relative}: {surface}");
+                    } else {
+                        edits.push((range, expected));
+                    }
+                }
             } else {
-                let mut updated = String::with_capacity(document.len() + expected.len());
-                updated.push_str(&document[..start]);
-                updated.push_str(&expected);
-                updated.push_str(&document[end..]);
-                fs::write(&path, updated)
-                    .with_context(|| format!("write generated region in {relative}"))?;
-                println!("updated {relative}");
+                drift = true;
+                if check_only {
+                    eprintln!("missing generated interface facts: {relative}: {surface}");
+                } else {
+                    additions.push_str("\n\n");
+                    additions.push_str(&expected);
+                }
             }
         }
+        if !additions.is_empty() {
+            edits.push((anchor.end..anchor.end, additions));
+        }
+        if !edits.is_empty() {
+            let mut updated = document;
+            edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, text) in edits {
+                updated.replace_range(range, &text);
+            }
+            updates.push((path, relative, updated));
+        }
+    }
+    for (path, relative, updated) in updates {
+        fs::write(&path, updated)
+            .with_context(|| format!("write generated regions in {relative}"))?;
+        println!("updated {relative}");
     }
     if check_only && drift { Ok(1) } else { Ok(0) }
 }

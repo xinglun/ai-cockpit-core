@@ -725,4 +725,4 @@ Use `ai-cockpit work-item superseded-review-plan --repo . --id <predecessor>` to
 
 There is no atomic commit check for this provider operation. The grant covers the specific review; the Runtime checks its head before sending and reads it back afterwards. If the result is uncertain, run `--observe` again on the same review; the attempt record prevents resending the close. A missing adapter or lost connection is not evidence of closure.
 
-For a review abandoned without a replacement, use `work-item withdrawn-review` to identify the archived review and its current head. Applying the withdrawal requires the exact URL, head and reason, and the authenticated provider author. No branch or archived evidence is removed.
+For a review abandoned without a replacement, use `work-item withdrawn-review` to identify the archived review and its current head. GitHub and GitLab do not enforce an exact head when closing, so Cockpit does not send a strict withdrawal request. If you choose to withdraw, review and close it on the provider page, then refresh the plan. Cockpit does not remove the branch or archived evidence.
