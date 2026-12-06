@@ -178,12 +178,12 @@ fn source_policy_head(repository: &Path, route: &GatePlan) -> Result<String> {
     if checkout == route.head_revision {
         return Ok(checkout);
     }
-    let git = cockpit_git::GitRepository::discover(repository)?;
-    let actual = git.commit_parent_oids_bounded(&checkout, 64 * 1024)?;
-    ensure!(
-        actual == [route.base_revision.clone(), route.head_revision.clone()],
-        "hosted source policy checkout does not match the pull request route's exact base and head parents"
-    );
+    super::source_policy_revision::verify_tested_merge(
+        repository,
+        &checkout,
+        &route.base_revision,
+        &route.head_revision,
+    )?;
     Ok(checkout)
 }
 
