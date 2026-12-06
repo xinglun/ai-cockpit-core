@@ -1,0 +1,151 @@
+{
+  "acceptanceResults": [
+    "候補と GitHub 上の検証が同じソースの証跡に結び付くこと。",
+    "五つの対象の配布物と SBOM、チェックサム、公開後のインストールを確かめること。"
+  ],
+  "createdAt": "2026-12-06T03:35:16.823094000Z",
+  "decisionState": "green",
+  "evidenceDigest": "sha256:971828e24918bdca149f51155b537a50f00028e47296645082e8228310878fe4",
+  "evidenceRefs": [
+    ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+  ],
+  "humanBenefitReport": {
+    "affectedUsers": [],
+    "evidenceRefs": [
+      ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+    ],
+    "state": "unknown",
+    "unknowns": [
+      "user_visible_benefit_not_declared"
+    ],
+    "userVisibleChanges": []
+  },
+  "protocolVersion": 1,
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "schemaVersion": 2,
+  "state": "finish_ready",
+  "summary": "Verification evidence passed; human-visible benefit remains explicitly unknown unless declared by the Work Item owner.",
+  "taskOutcomeReport": {
+    "bindings": {
+      "evidenceRefs": [
+        ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+      ],
+      "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+      "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+      "workItemId": "WI-006-release-v2-candidate"
+    },
+    "format": "ai-cockpit.task-outcome",
+    "humanStatusColor": "green",
+    "schemaVersion": 1,
+    "sections": {
+      "avoidedImpact": [],
+      "deliveredChanges": [],
+      "evidence": [
+        {
+          "evidenceRefs": [
+            ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+          ],
+          "inference": false,
+          "text": ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+        }
+      ],
+      "findings": [],
+      "forbiddenClaims": [
+        "merge_authorized_without_human_decision",
+        "release_published_without_release_evidence",
+        "provider_or_enterprise_approval_inferred_from_local_records",
+        "user_visible_benefit_invented_from_implementation_facts"
+      ],
+      "forcedStops": [],
+      "humanDecisions": [],
+      "interventions": [],
+      "limitations": [],
+      "nonRiskExplanations": [
+        {
+          "evidenceRefs": [
+            ".ai/work-items/active/WI-006-release-v2-candidate.summary.json"
+          ],
+          "inference": false,
+          "text": "No repository paths were observed as changed by the current Summary."
+        }
+      ],
+      "outcomeSummary": [
+        {
+          "evidenceRefs": [
+            ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+          ],
+          "inference": false,
+          "text": "Verification evidence passed; human-visible benefit remains explicitly unknown unless declared by the Work Item owner."
+        }
+      ],
+      "recurrencePrevention": [],
+      "residualRisks": [
+        {
+          "evidenceRefs": [
+            ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+          ],
+          "inference": false,
+          "text": "Remaining unknown: user_visible_benefit_not_declared"
+        }
+      ],
+      "resolutions": [
+        {
+          "evidenceRefs": [
+            ".ai/evidence/WI-006-release-v2-candidate.verification.json"
+          ],
+          "inference": false,
+          "text": "The current verification evidence is valid for this repository and Work Item."
+        }
+      ],
+      "risks": [],
+      "taskOverview": [
+        {
+          "evidenceRefs": [
+            ".ai/work-items/active/WI-006-release-v2-candidate.contract.json"
+          ],
+          "inference": false,
+          "text": "検証済みの現行 main から、五つの配布対象の公開候補・正式公開・公開後受入を順に検証する"
+        }
+      ],
+      "warnings": [
+        {
+          "evidenceRefs": [
+            ".ai/work-items/active/WI-006-release-v2-candidate.contract.json"
+          ],
+          "inference": false,
+          "text": "User-visible benefit is not declared by the Work Item owner."
+        }
+      ]
+    },
+    "status": "verified",
+    "usage": {
+      "coverage": "unknown",
+      "cutoff": "2026-12-06T03:35:16.823094000Z",
+      "receiptRefs": [],
+      "schemaVersion": 1,
+      "subtotals": [],
+      "totals": {
+        "cachedInputTokens": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "reasoningTokens": null
+      },
+      "unknownReasons": [
+        "no_usage_receipts"
+      ],
+      "workItemId": "WI-006-release-v2-candidate"
+    },
+    "workItemId": "WI-006-release-v2-candidate"
+  },
+  "taskReportDigest": "sha256:155ceb7d75f7069747a4524a7a357b9e4f26b56d78b71acf2432a0d2c2127857",
+  "taskReportMarkdownDigest": "sha256:27d94794e59a19dd5d629e19b8bbcf8cc0c64361d511dc71c5a96ac46e837e42",
+  "unknowns": [
+    "user_visible_benefit_not_declared"
+  ],
+  "verification": {
+    "evidencePath": ".ai/evidence/WI-006-release-v2-candidate.verification.json",
+    "required": true,
+    "status": "verified"
+  },
+  "workItemId": "WI-006-release-v2-candidate"
+}

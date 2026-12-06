@@ -1,0 +1,67 @@
+{
+  "checkpointId": "sha256:b7be383648466f6a4c2644aeb16ef4888b9167562fb3ef154870068cbf0faa9f",
+  "commands": [
+    {
+      "args": [
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "baseCommit": "8681a92547d449ab3a5e76177e3f828b55425e41",
+      "commandDigest": "sha256:db7f185895c59d10d24f98cacf1499007c9bedcb1be205fabf89bcd3aa3234f1",
+      "nodeId": "project-command-0",
+      "plannedNode": {
+        "action": "execute",
+        "args": [
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "bindingMismatches": [],
+        "dependencies": [],
+        "identityBinding": {
+          "commandDigest": "sha256:db7f185895c59d10d24f98cacf1499007c9bedcb1be205fabf89bcd3aa3234f1",
+          "profileDigest": null,
+          "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+          "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+          "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3"
+        },
+        "localNodeReuseReason": "current_profile_not_authorized",
+        "nodeId": "project-command-0",
+        "planningElapsedMs": 0,
+        "program": "cargo",
+        "reason": "reuse_not_configured",
+        "receiptId": null,
+        "reuseAuthorization": "denied:profile_not_calibrated",
+        "satisfiedBy": "execution",
+        "state": "not_applicable",
+        "timeoutSeconds": 300
+      },
+      "program": "cargo",
+      "runner": "local",
+      "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+      "scope": [
+        "**"
+      ],
+      "stage": "task",
+      "timeoutSeconds": 300
+    }
+  ],
+  "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+  "contractExecutionScopeDigest": "sha256:3b3f7f12c3088a590ec9f2c13d6a877af5db412430a971e9f5e7201217db77cd",
+  "createdAt": "2026-12-06T03:34:46.309620000Z",
+  "kind": "verification_run_checkpoint",
+  "passed": false,
+  "postExecutionIdentityValidated": false,
+  "protocolVersion": 1,
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "repositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+  "runId": "sha256:9b4a961020d7538169bed1bbbb6c26a6f8cd650216e17028cd958a3f6732350c",
+  "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+  "runtimeVersion": "2.0.0",
+  "schemaVersion": 1,
+  "state": "run_prepared",
+  "workItemId": "WI-006-release-v2-candidate"
+}

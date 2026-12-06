@@ -1,12 +1,7 @@
 {
-  "changedPaths": [
-    ".ai/agent-interface.json",
-    ".ai/cockpit.toml",
-    ".ai/decisions/profile-v1.json",
-    ".ai/project.json"
-  ],
+  "changedPaths": [],
   "checkpointAt": "2026-12-06T03:05:55Z",
-  "checkpointContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+  "checkpointContractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
   "checkpointCount": 1,
   "checkpointEvidence": [
     {
@@ -44,7 +39,7 @@
       "workItemId": "WI-006-release-v2-candidate"
     }
   ],
-  "checkpointRepositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+  "checkpointRepositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
   "createdAt": "2026-12-06T03:05:54Z",
   "decisionEvidence": {
     "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
@@ -60,6 +55,14 @@
     "workItemId": "WI-006-release-v2-candidate"
   },
   "lifecycleFacts": {
+    "finish": {
+      "actorProvenance": "unknown",
+      "eventType": "work_item_finished",
+      "occurredAt": "2026-12-06T03:35:16.823094000Z",
+      "recordedAt": "2026-12-06T03:35:16.823094000Z",
+      "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+      "runtimeVersion": "2.0.0"
+    },
     "start": {
       "actorProvenance": "unknown",
       "eventType": "work_item_started",
@@ -73,22 +76,62 @@
         "revision": "8681a92547d449ab3a5e76177e3f828b55425e41",
         "trackingRef": "refs/remotes/origin/main"
       }
+    },
+    "taskOutcomeProjectionFinishBinding": {
+      "projectionPolicyDigest": "sha256:a5b391b6530bd53d4d2d4a83ba0fe39bf31307cdf207c493bb051e040f499d25",
+      "schemaVersion": 1,
+      "taskReportJsonDigest": "sha256:155ceb7d75f7069747a4524a7a357b9e4f26b56d78b71acf2432a0d2c2127857",
+      "taskReportMarkdownDigest": "sha256:27d94794e59a19dd5d629e19b8bbcf8cc0c64361d511dc71c5a96ac46e837e42"
     }
   },
   "mode": "implementation",
-  "preflightAt": "2026-12-06T03:07:49Z",
+  "preflightAt": "2026-12-06T03:34:58Z",
   "preflightContractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
-  "preflightDecisionDigest": "sha256:5acc3e850bed1f2cb06692720e8fd23b7d370fcc9842cbc483aaf830e9a8597f",
+  "preflightDecisionDigest": "sha256:87984c0a1a26d0916db4f2c1b13f031eb89189e9b24d41497391ad35de9cf55e",
   "preflightRepositorySnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
-  "preflightState": "yellow",
+  "preflightState": "green",
+  "processCleanup": {
+    "entries": [
+      {
+        "cleanupUncertainty": null,
+        "directChildReaped": true,
+        "executionId": "sha256:c595f1c5a80592de29383848a782e5b5e19c89dcf814763c23177a1c5afb6b02",
+        "identityStrength": "numeric_pid_only",
+        "nodeId": "project-command-0",
+        "observedAt": "2026-12-06T03:34:57Z",
+        "platform": "macos",
+        "platformIdentity": null,
+        "processId": 7648,
+        "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+        "startedAt": "2026-12-06T03:34:46Z",
+        "state": "direct_child_reaped",
+        "unmanagedDescendantsUnproved": true
+      }
+    ],
+    "schemaVersion": 1
+  },
   "protocolVersion": 1,
   "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
-  "state": "checkpointed",
-  "updatedAt": "2026-12-06T03:34:41.018241+00:00",
-  "verificationInvalidatedByContractAmendment": {
-    "contractHash": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
-    "invalidatedRequiredChecks": [],
-    "recordedAt": "2026-12-06T03:07:31Z"
+  "state": "finish_ready",
+  "taskOutcomeProjectionPolicy": {
+    "contractDigest": "sha256:6a152376f05312946d7d9a55ddbdc0182dd3eeb140fecc9fb049162b46de27ab",
+    "jsonFormat": "ai-cockpit.task-outcome",
+    "jsonSchemaVersion": 1,
+    "markdownRenderer": "ai-cockpit.task-outcome-markdown",
+    "markdownRendererVersion": 2,
+    "producerRuntimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+    "producerRuntimeVersion": "2.0.0",
+    "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+    "schemaVersion": 1,
+    "sourceSnapshotDigest": "sha256:94b4a1c0920e9006d43ce248c7b9e3d48090cba3d76972dc0a9dd1992e771ec5",
+    "workItemId": "WI-006-release-v2-candidate"
   },
+  "updatedAt": "2026-12-06T03:35:16.823094000Z",
+  "verification": [
+    {
+      "check": "project-command-0",
+      "result": "passed"
+    }
+  ],
   "workItemId": "WI-006-release-v2-candidate"
 }
