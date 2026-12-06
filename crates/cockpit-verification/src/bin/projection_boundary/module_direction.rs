@@ -389,7 +389,7 @@ impl<'ast> Visit<'ast> for Check<'_> {
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
         let name = item.ident.to_string();
         if if hardened_boundary(self.boundary) {
-            forbidden_hardened_path(self.boundary, &[name.clone()])
+            forbidden_hardened_path(self.boundary, std::slice::from_ref(&name))
         } else {
             !EXTERNAL.contains(&name.as_str())
         } {
