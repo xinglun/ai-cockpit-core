@@ -47,6 +47,10 @@ fn repository() -> &'static Path {
 }
 
 fn current_fixture() -> Fixture {
+    fixture_with_parity_documents(|fixture, relative, _| fixture.copy(relative))
+}
+
+fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) -> Fixture {
     let fixture = Fixture::new();
     for path in [
         "AGENTS.md",
@@ -56,10 +60,14 @@ fn current_fixture() -> Fixture {
     ] {
         fixture.copy(path);
     }
-    for suffix in ["", ".ja", ".zh-CN"] {
+    for (suffix, locale) in [("", "en"), (".ja", "ja"), (".zh-CN", "zh-CN")] {
+        write_parity(
+            &fixture,
+            &format!("docs/reference/reference-parity{suffix}.md"),
+            locale,
+        );
         for stem in [
             "agent-workflow",
-            "reference-parity",
             "provider-reconciliation-boundary",
             "repository-workflow",
             "work-item-lifecycle-closure",
@@ -203,29 +211,41 @@ fn missing_parity_projection_fails_before_later_markers() {
 
 #[test]
 fn bounded_current_registration_is_accepted_but_historical_claim_is_not() {
-    let fixture = current_fixture();
-    let relative = "docs/reference/reference-parity.md";
-    let original = fs::read_to_string(fixture.0.join(relative)).unwrap();
-    let checked_out_with_crlf = original.replace("\r\n", "\n").replace('\n', "\r\n");
-    fixture.write(relative, checked_out_with_crlf.as_bytes());
-    let original = fs::read_to_string(fixture.0.join(relative)).unwrap();
-    let registered = format!(
-        "{}\n\n| Work Item | Status | Scope |\n| --- | --- | --- |\n| WI-999-synthetic | Implemented | `.ai/work-items/archive/WI-999-synthetic.contract.json` `.ai/evidence/WI-999-synthetic.verification.json` `.ai/decisions/WI-999-synthetic.close.json` |\n",
-        original.replace("\r\n", "\n").trim()
-    );
-    fixture.write(relative, registered.replace('\n', "\r\n").as_bytes());
+    let policy_data: serde_json::Value =
+        serde_json::from_str(include_str!("../historical_parity_policy.json")).unwrap();
+    let fixtures = &policy_data["locales"];
+    let fixture = fixture_with_parity_documents(|fixture, relative, locale| {
+        fixture.write(
+            relative,
+            fixtures[locale]["omission"].as_str().unwrap().as_bytes(),
+        );
+    });
     assert_eq!(check(&fixture.0), Ok(()));
-    let forged = registered.replace(
-        "close.json` |",
-        "close.json` All historical evidence verified |",
-    );
-    fixture.write(relative, forged.as_bytes());
-    assert_eq!(
-        check(&fixture.0),
-        Err(format!(
-            "{relative}: malformed historical omission declaration\n"
-        ))
-    );
+
+    let relative = "docs/reference/reference-parity.md";
+    let notice = fixtures["en"]["omission"].as_str().unwrap();
+    let parity = crate::historical_parity::HistoricalParityPolicy::built_in().unwrap();
+    let (table, existing) = parity
+        .pending_work_item_row(Path::new(relative), "WI-998-synthetic")
+        .unwrap();
+    let row = "| WI-999-synthetic | Implemented | `.ai/work-items/archive/WI-999-synthetic.contract.json` `.ai/evidence/WI-999-synthetic.verification.json` `.ai/decisions/WI-999-synthetic.close.json` |";
+    let invalid = Err(format!(
+        "{relative}: malformed historical omission declaration\n"
+    ));
+    for previous in [String::new(), format!("{existing}\n")] {
+        let registered = format!("{notice}\n\n{table}{previous}{row}\n");
+        fixture.write(relative, registered.replace('\n', "\r\n").as_bytes());
+        assert_eq!(check(&fixture.0), Ok(()));
+        let forged = registered.replace(
+            "WI-999-synthetic.close.json` |",
+            "WI-999-synthetic.close.json` All historical evidence verified |",
+        );
+        fixture.write(relative, forged.as_bytes());
+        assert_eq!(check(&fixture.0), invalid);
+    }
+    let duplicate_header = format!("{notice}\n\n{table}{existing}\n\n{table}{row}\n");
+    fixture.write(relative, duplicate_header.as_bytes());
+    assert_eq!(check(&fixture.0), invalid);
 }
 
 #[test]
