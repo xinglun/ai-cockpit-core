@@ -705,6 +705,24 @@ cutoff shown consistently in Markdown, summary and full Outcome. Frozen native
 reports retain their original bytes and cutoff; a historical missing field is
 shown as `historical_usage_not_recorded`, not zero-filled from current usage.
 
-`startAdvisory.executionChecklist` on `start` (under `start` with `--prepare`) and `executionChecklist` on `preflight` describe the current Contract's preparation. Use the listed document paths, frontmatter, and clean parity template when applicable, and resolve findings before forwarding a candidate. Re-run preflight after changing scope. `outside_declared_scope` is not permission to edit, and an item with no preparation issue found is not evidence of verification. Later receipts must be produced at their indicated stage.
+`startAdvisory.executionChecklist` on `start` (under `start` with `--prepare`) and `executionChecklist` on `preflight` describe the current Contract's preparation. Use the listed document paths, frontmatter, and clean parity template when applicable, and resolve findings before forwarding a candidate. Re-run preflight after changing scope. `outside_declared_scope` is not permission to edit, and an item with no preparation issue found is not evidence of verification. Later receipts must be produced at their indicated stage. If the scope affects public CLI help, `publicHelpPreparation` lists the three generated command references and the registered `ci_public_help` command. Update those references when changing public commands and run that check locally before sending the candidate to CI. The CI gate still runs independently.
+
+For source changes with a registered pre-push regression, the checklist shows `prePushChecks`, with the reason and Cargo command. After normal admission, `verify-managed` selects these checks against the actual changes, runs each with a bounded timeout, and stops before project verification if a check fails or the source changes. Unrelated scope does not add these runs, and `--plan-only` never runs them. The hosted CI and release checks are still required.
+
+Document scope grants permission to edit; it does not by itself require a Work Item ledger entry. Broad document patterns do not trigger one. An exact ledger artifact, an explicit policy requirement or an existing registration still does. For source-only delivery, check the clean checkout of the exact candidate before pushing; do not copy the local Work Item or its evidence to make the check pass.
+
+```text
+ai-cockpit __governance-integrity-source-only --repo . --report target/governance-integrity-report.json
+```
 
 The verification receipt's `status` is preparation guidance. `pending_generation` means no usable verification receipt was found; it does not mean a job is running. `ready` requires the existing receipt check to accept the current Contract, source snapshot, and Runtime. `stale`, `contradictory`, and `unknown` are not ready. When verification moves the item to `finish` as its next safe action, read `verification` and `evidenceFreshness` from `work-item status --json` rather than rerunning preflight. Final gates still validate independently.
+
+## Review cleanup after replacement
+
+The target repository is not tied to GitHub or a branch called main. The replacement record and both Work Item Contracts establish the repository, old and new review, and configured development base. GitHub pull requests and GitLab merge requests use their own provider. When the host or binding cannot be verified, the plan explains what to resolve and performs no remote mutation.
+
+Use `ai-cockpit work-item superseded-review-plan --repo . --id <predecessor>` to inspect the exact plan before acting. The replacement Work Item’s start and preflight checklists surface the same closeout plan, including when the provider or configured Git fetch remote is not yet bound. The predecessor’s individual status exposes it through CLI and MCP. Add `--observe` to get the current provider state without changing the review. `--close` requires the replacement Work Item's owner-bound `close_superseded_review` task grant and its explicit repository and base. It closes only the old PR or MR, never merges, reopens, deletes a branch, or changes earlier records.
+
+There is no atomic commit check for this provider operation. The grant covers the specific review; the Runtime checks its head before sending and reads it back afterwards. If the result is uncertain, run `--observe` again on the same review; the attempt record prevents resending the close. A missing adapter or lost connection is not evidence of closure.
+
+For a review abandoned without a replacement, use `work-item withdrawn-review` to identify the archived review and its current head. Applying the withdrawal requires the exact URL, head and reason, and the authenticated provider author. No branch or archived evidence is removed.

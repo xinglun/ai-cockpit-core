@@ -14497,18 +14497,15 @@ fn require_resource_task_caller(
             path: path.clone(),
             message: "task_authorization_resource_target_missing".into(),
         })?;
-    let repository = if context.provider == cockpit_protocol::gitlab_finalization::PROVIDER {
-        cockpit_protocol::gitlab_finalization::gitlab_merge_request_url(&context.pull_request)
-            .map(|(origin, project, _)| format!("{origin}/{project}"))
-    } else {
-        github_repository_from_pull_request_url(&context.pull_request)
-            .filter(|_| context.provider == "github")
-            .map(|(repository, _)| repository)
-    }
+    let (_, repository) = cockpit_protocol::superseded_review::HostedReview::parse(
+        &context.provider,
+        &context.pull_request,
+    )
     .ok_or_else(|| ObserverError::State {
         path: path.clone(),
         message: "task_authorization_resource_target_unsupported".into(),
-    })?;
+    })?
+    .authorization_destination();
     let request = cockpit_protocol::TaskAuthorizationRequest {
         schema_version: 1,
         caller: caller.cloned().ok_or_else(|| ObserverError::State {

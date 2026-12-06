@@ -97,6 +97,7 @@ mod retirement_archive;
 mod review_ledger;
 mod rust_material;
 mod rust_source_comments;
+pub mod superseded_review;
 pub use rust_source_comments::{CommentScanError, rust_source_comment_and_doc_ranges};
 mod status_projection;
 mod task_authorization;
@@ -155,10 +156,11 @@ pub use collaboration::{
     CompositionLaunchOptions, acknowledge_pause, admit_collaboration_action,
     collaboration_outcome_projection, collaboration_projection, pause_unknown_composition,
     publish_outcome, recover_impact, refresh_and_admit_collaboration_action,
-    refresh_dependency_state, report_impact, request_safe_pause, resume_and_re_evaluate,
-    run_admitted_composition, run_admitted_composition_supervisor,
-    run_admitted_composition_with_retry, run_admitted_composition_with_supervisor_executable,
-    run_composition_supervisor_stdio, track_unknown_composition,
+    refresh_dependency_state, release_resources, report_impact, request_safe_pause,
+    reserve_resources, resume_and_re_evaluate, run_admitted_composition,
+    run_admitted_composition_supervisor, run_admitted_composition_with_retry,
+    run_admitted_composition_with_supervisor_executable, run_composition_supervisor_stdio,
+    track_unknown_composition,
 };
 pub use contract_amendment::{
     ContractAmendmentChangedValue, ContractAmendmentReceipt, plan_activation_recovery,
@@ -284,7 +286,9 @@ pub use legacy_closeout_source::{
 };
 pub use lifecycle::*;
 mod execution_checklist;
-pub use execution_checklist::ExecutionChecklist;
+pub use execution_checklist::{
+    ExecutionChecklist, PrePushRegressionPlan, pre_push_regression_plan,
+};
 pub(crate) use lifecycle::{
     RECOVERY_DECISION_INVALID, contract_digest, contract_digest_for_evidence,
     current_verification_attempt_projection, decision_state_name, recovery_decision_error,
@@ -14995,6 +14999,21 @@ fn first_json_difference(
 mod tests {
     use super::*;
 
+    pub(super) fn initialized_git_fixture() -> tempfile::TempDir {
+        let checkout = tempfile::tempdir().expect("temporary Git fixture");
+        let output = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(checkout.path())
+            .output()
+            .expect("initialize the Git fixture");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        checkout
+    }
+
     #[test]
     fn local_shared_clone_from_spaced_source_preserves_isolation() {
         let directory = tempfile::tempdir().expect("temporary spaced source fixture");
@@ -18478,8 +18497,14 @@ fn has_existing_documentation_registration(
     root: &Path,
     work_item_id: &str,
 ) -> Result<bool, ObserverError> {
-    for suffix in ["", ".zh-CN", ".ja"] {
-        let path = root.join(format!("docs/reference/reference-parity{suffix}.md"));
+    for suffix in PROJECTION_LOCALE_SUFFIXES {
+        let page = root.join(projection_page_path(work_item_id, suffix));
+        match fs::symlink_metadata(&page) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(ObserverError::Read { path: page, source }),
+        }
+        let path = root.join(projection_parity_path(suffix));
         let bytes = match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(source) => {
@@ -18603,10 +18628,9 @@ fn documentation_projection_is_required(
 }
 
 fn scope_requires_documentation_projection(scope: &[String], projection_paths: &[String]) -> bool {
-    scope.iter().any(|scope| {
-        projection_paths
-            .iter()
-            .any(|path| scope_pattern_matches_path(scope, path) != Some(false))
+    scope.iter().any(|entry| {
+        !scope_pattern_is_unsafe(entry)
+            && projection_paths.contains(&normalized_scope_pattern(entry))
     })
 }
 

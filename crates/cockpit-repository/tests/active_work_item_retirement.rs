@@ -229,6 +229,26 @@ fn replacement_requires_an_existing_explicit_successor() {
 
 #[test]
 fn replacement_outcome_allows_only_its_bound_successor_to_activate() {
+    check_replacement_closeout(None);
+}
+
+#[test]
+fn replacement_closeout_uses_the_configured_github_or_gitlab_base() {
+    check_replacement_closeout(Some((
+        "github",
+        "https://github.com/example/synthetic",
+        "pull",
+        "master",
+    )));
+    check_replacement_closeout(Some((
+        "gitlab",
+        "https://git.example.test/example/group/synthetic",
+        "-/merge_requests",
+        "develop",
+    )));
+}
+
+fn check_replacement_closeout(host: Option<(&str, &str, &str, &str)>) {
     let directory = repository();
     let predecessor = "WI-918002-RETIRE-BOUND-PREDECESSOR";
     let successor = "WI-RETIRE-BOUND-SUCCESSOR";
@@ -241,6 +261,27 @@ fn replacement_outcome_allows_only_its_bound_successor_to_activate() {
         &start_options(),
     )
     .expect("start predecessor");
+    let context = |branch: &str, number| {
+        host.map(|(provider, project, marker, base)| {
+            cockpit_protocol::ResourceFinalizationContext {
+                branch: branch.into(),
+                worktree: directory.path().display().to_string(),
+                base_branch: base.into(),
+                base_remote: "upstream".into(),
+                provider: provider.into(),
+                pull_request: format!("{project}/{marker}/{number}"),
+            }
+        })
+    };
+    if let Some(context) = context("topic/previous", 17) {
+        cockpit_repository::plan_resource_finalization_with_runtime(
+            directory.path(),
+            predecessor,
+            &context,
+            &runtime(),
+        )
+        .expect("bind predecessor review");
+    }
     let active = directory.path().join(".ai/work-items/active");
     let contract: serde_json::Value = serde_json::from_slice(
         &fs::read(active.join(format!("{predecessor}.contract.json"))).expect("contract"),
@@ -295,6 +336,16 @@ fn replacement_outcome_allows_only_its_bound_successor_to_activate() {
         .join(format!(".ai/work-items/archive/{predecessor}.outcome.json"));
     let outcome = fs::read(&outcome_path).expect("retirement outcome");
     fs::write(&outcome_path, br#"{"state":"foreign"}"#).expect("tamper outcome");
+    let plan = cockpit_repository::superseded_review::superseded_review_plan(
+        directory.path(),
+        predecessor,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.reason(),
+        cockpit_repository::superseded_review::ReviewPlanReason::ReplacementRecordInvalid
+    );
+    assert!(plan.targets().is_none());
     let error = start_work_item_with_options(
         directory.path(),
         successor,
@@ -310,7 +361,7 @@ fn replacement_outcome_allows_only_its_bound_successor_to_activate() {
             .contains("predecessor_outcome_presence_mismatch")
     );
     fs::write(&outcome_path, outcome).expect("restore outcome");
-    start_work_item_with_options(
+    let start = start_work_item_with_options(
         directory.path(),
         successor,
         "repair lifecycle boundary",
@@ -319,6 +370,111 @@ fn replacement_outcome_allows_only_its_bound_successor_to_activate() {
         &start_options(),
     )
     .expect("activate successor after bound retirement Outcome");
+    let started = serde_json::to_value(start).expect("start receipt");
+    let contract = directory
+        .path()
+        .join(format!(".ai/work-items/active/{successor}.contract.json"));
+    let preflight = cockpit_repository::preflight_work_item_with_runtime_report(
+        directory.path(),
+        &contract,
+        &runtime(),
+    )
+    .expect("successor preflight");
+    let preflight = serde_json::to_value(preflight).expect("preflight receipt");
+    let entry = &preflight["executionChecklist"]["supersededReviewCloseout"];
+    assert_eq!(entry["predecessorWorkItemId"], predecessor);
+    assert_eq!(entry["reason"], "provider_context_missing");
+    assert!(entry.get("oldReviewUrl").is_none());
+    assert_eq!(
+        entry,
+        &started["startAdvisory"]["executionChecklist"]["supersededReviewCloseout"]
+    );
+    let plan = cockpit_repository::superseded_review::visible_superseded_review_plan(
+        directory.path(),
+        predecessor,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        plan.reason(),
+        cockpit_repository::superseded_review::ReviewPlanReason::ProviderContextMissing
+    );
+    assert!(plan.targets().is_none());
+    if let Some((_, project, marker, _)) = host {
+        let context = context("topic/replacement", 18).unwrap();
+        cockpit_repository::plan_resource_finalization_with_runtime(
+            directory.path(),
+            successor,
+            &context,
+            &runtime(),
+        )
+        .expect("bind successor review");
+        let read_plan = || {
+            cockpit_repository::superseded_review::superseded_review_plan(
+                directory.path(),
+                predecessor,
+            )
+            .unwrap()
+        };
+        use cockpit_repository::superseded_review::ReviewPlanReason;
+        assert_eq!(
+            read_plan().reason(),
+            ReviewPlanReason::RemoteBindingUnavailable
+        );
+        run(
+            directory.path(),
+            &["remote", "add", "upstream", &format!("{project}.git")],
+        );
+        let candidate = read_plan();
+        let caller = cockpit_protocol::TaskAuthorizationCaller {
+            schema_version: 1,
+            actor: "agent:synthetic-review".into(),
+            authority_source: "repository_fixture".into(),
+            assurance: cockpit_protocol::AssuranceLevel::SelfDeclared,
+        };
+        let permit = cockpit_repository::superseded_review::authorize_superseded_review_close(
+            directory.path(),
+            &candidate,
+            &runtime(),
+            &caller,
+        )
+        .expect("evaluate authorization independently from local readiness");
+        assert!(permit.is_none());
+        assert!(
+            !directory
+                .path()
+                .join(".git/cockpit-review-close-attempts")
+                .exists()
+        );
+        let (old, new) = candidate
+            .targets()
+            .expect("verified repository-bound review identities");
+        assert_eq!(old.url(), format!("{project}/{marker}/17"));
+        assert_eq!(new.url(), format!("{project}/{marker}/18"));
+        let preflight = cockpit_repository::preflight_work_item_with_runtime_report(
+            directory.path(),
+            &contract,
+            &runtime(),
+        )
+        .unwrap();
+        let preflight = serde_json::to_value(preflight).unwrap();
+        let row = &preflight["executionChecklist"]["supersededReviewCloseout"];
+        assert_eq!(row["reason"], "check_provider_status");
+        assert_eq!(row["oldReviewUrl"], old.url());
+        assert_eq!(row["replacementReviewUrl"], new.url());
+        run(
+            directory.path(),
+            &[
+                "remote",
+                "set-url",
+                "upstream",
+                "https://foreign.example.test/sample/other.git",
+            ],
+        );
+        let invalid = read_plan();
+        assert_eq!(invalid.reason(), ReviewPlanReason::RemoteBindingUnavailable);
+        assert!(invalid.targets().is_none());
+    }
     write_retirement_projection(directory.path(), predecessor, "historical");
     check_documentation_status_consistency(directory.path())
         .expect("native replacement may retain historical documentation");

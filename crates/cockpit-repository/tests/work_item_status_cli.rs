@@ -1532,30 +1532,45 @@ fn governance_integrity_rejects_invalid_predecessor_evidence() {
 }
 
 #[test]
-fn original_scope_selection_requires_documentation_only_for_documentation_globs() {
+fn document_permissions_do_not_create_a_projection_but_exact_ledger_targets_do() {
+    let id = "WI-1001-document-boundary";
     let cases = [
-        ("src/**/*.rs", "WI-1000-source-glob"),
-        ("docs/work-items/**", "WI-1001-docs-glob"),
+        ("src/**/*.rs", false),
+        ("docs/**", false),
+        ("docs/reference/**", false),
+        ("docs/work-items/**", false),
+        ("docs/reference/reference-parity*", false),
+        ("docs/reference/commands.md", false),
+        ("docs/reference/reference-parity.ja.md", true),
+        ("docs/work-items/WI-1001-document-boundary.zh-CN.md", true),
+        ("docs/work-items/WI-1002-foreign.md", false),
     ];
-    let selected = cases
-        .iter()
-        .map(|(scope, work_item_id)| {
-            cockpit_repository::documentation_scope_requires_projection(
-                &[(*scope).to_owned()],
-                work_item_id,
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(selected, [false, true]);
-    assert_eq!(serde_json::to_string(&selected).unwrap(), "[false,true]");
+    for (entry, required) in cases {
+        assert_eq!(
+            cockpit_repository::documentation_scope_requires_projection(&[entry.to_owned()], id),
+            required,
+            "{entry}",
+        );
+    }
+    assert!(!cockpit_repository::documentation_scope_requires_projection(&[], id));
+}
 
-    let no_scopes = Vec::new();
-    assert!(
-        !cockpit_repository::documentation_scope_requires_projection(
-            &no_scopes,
-            "WI-1002-empty-scope"
-        )
-    );
+#[test]
+fn exact_ledger_intent_remains_required_in_a_mixed_product_document_scope() {
+    let paths = [
+        "docs/reference/**".to_owned(),
+        "docs/reference/commands.md".to_owned(),
+        "docs/reference/reference-parity.md".to_owned(),
+    ];
+    let item = "WI-1001-document-boundary";
+    assert!(!cockpit_repository::documentation_scope_requires_projection(&paths[..2], item));
+    assert!(cockpit_repository::documentation_scope_requires_projection(
+        &paths, item
+    ));
+    assert!(cockpit_repository::documentation_scope_requires_projection(
+        &paths[2..],
+        item
+    ));
 }
 
 #[test]

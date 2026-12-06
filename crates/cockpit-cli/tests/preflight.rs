@@ -652,6 +652,17 @@ fn preflight_rejects_a_repository_with_an_unsupported_future_schema() {
 
 #[test]
 fn start_and_preflight_expose_the_same_gate_derived_checklist() {
+    assert_documentation_checklist(
+        "docs/reference/reference-parity.ja.md,docs/work-items/**,crates/cockpit-cli/src/**",
+        true,
+    );
+    assert_documentation_checklist(
+        "docs/reference/**,docs/work-items/**,crates/cockpit-cli/src/**",
+        false,
+    );
+}
+
+fn assert_documentation_checklist(scope: &str, requires_registration: bool) {
     let directory = tempfile::tempdir().expect("fixture repository");
     let root = directory.path();
     assert!(
@@ -660,6 +671,20 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             .current_dir(root)
             .status()
             .expect("git init")
+            .success()
+    );
+    fs::create_dir_all(root.join("tests/ci")).expect("gate manifest directory");
+    fs::write(
+        root.join("tests/ci/repository_gate_manifest.json"),
+        include_bytes!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .expect("registered manifest fixture");
+    assert!(
+        Command::new("git")
+            .args(["add", "tests/ci/repository_gate_manifest.json"])
+            .current_dir(root)
+            .status()
+            .expect("stage manifest fixture")
             .success()
     );
     commit_baseline(root);
@@ -685,7 +710,7 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             "--goal",
             "discover requirements before writing",
             "--scope",
-            "docs/work-items/**,docs/reference/reference-parity*",
+            scope,
             "--acceptance",
             "list documentation requirements",
             "--authority",
@@ -702,13 +727,44 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
     );
     let start: serde_json::Value = serde_json::from_slice(&start.stdout).expect("start JSON");
     let checklist = &start["startAdvisory"]["executionChecklist"];
-    assert_eq!(checklist["documentation"], "required");
-    assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
-    assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
+    let public_help = &checklist["publicHelpPreparation"];
+    assert_eq!(public_help["gateId"], "ci_public_help");
     assert_eq!(
-        checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
-        id
+        public_help["commandReferences"],
+        serde_json::json!([
+            "docs/reference/commands.md",
+            "docs/reference/commands.ja.md",
+            "docs/reference/commands.zh-CN.md"
+        ])
     );
+    assert_eq!(
+        public_help["command"],
+        serde_json::json!([
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+            "--test",
+            "public_help",
+            "--",
+            "public_help"
+        ])
+    );
+    if requires_registration {
+        assert_eq!(checklist["documentation"], "required");
+        assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
+        assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
+        assert_eq!(
+            checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
+            id
+        );
+    } else {
+        assert_eq!(checklist["documentation"], "not_applicable");
+        assert_eq!(checklist["documents"], serde_json::json!([]));
+    }
 
     let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
     let before = fs::read(&contract).expect("Contract bytes");

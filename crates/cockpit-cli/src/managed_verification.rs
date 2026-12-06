@@ -168,6 +168,7 @@ fn run_with_prechecks(arguments: impl Iterator<Item = OsString>, prechecks: Prec
         &mut invoke,
         &mut io::stderr(),
         crate::repository_precheck::run_managed_source_prechecks,
+        run_pre_push_regressions,
     )
 }
 
@@ -251,6 +252,7 @@ fn run_request(
     invoke: &mut Invoke<'_>,
     stderr: &mut dyn Write,
     run_source_prechecks: impl FnOnce(&Path) -> i32,
+    run_pre_push: impl FnOnce(&Path, &str) -> i32,
 ) -> i32 {
     let mut caller_options = Vec::new();
     if let Some(caller) = &request.task_caller {
@@ -360,7 +362,53 @@ fn run_request(
     if code != 0 {
         return code;
     }
+    let code = run_pre_push(&request.repository, &request.work_item);
+    if code != 0 {
+        let _ = writeln!(
+            stderr,
+            "affected pre-push regression did not pass; fix it and retry verification"
+        );
+        return code;
+    }
     invoke_code(invoke, &request.runtime, &verification, false, stderr)
+}
+
+fn run_pre_push_regressions(repository: &Path, work_item: &str) -> i32 {
+    match check_pre_push_regressions(repository, work_item) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("affected pre-push regression: {error:#}");
+            1
+        }
+    }
+}
+
+fn check_pre_push_regressions(repository: &Path, work_item: &str) -> anyhow::Result<i32> {
+    use anyhow::ensure;
+    use cockpit_repository::pre_push_regression_plan;
+    let plan = pre_push_regression_plan(repository, work_item)?;
+    for check in &plan.checks {
+        eprintln!("Affected regression {}: {}", check.id, check.reason);
+        let (code, diagnostic) = crate::repository_gate_inventory::preflight::run_check(
+            &check.id,
+            repository,
+            std::ffi::OsStr::new("cargo"),
+            check.arguments().into_iter().map(OsString::from).collect(),
+            900,
+        )?;
+        if code != 0 {
+            eprintln!("Affected regression {} failed: {diagnostic}", check.id);
+            return Ok(code);
+        }
+        eprintln!("Affected regression {} passed", check.id);
+    }
+    if !plan.checks.is_empty() {
+        ensure!(
+            pre_push_regression_plan(repository, work_item)? == plan,
+            "source changed while running affected checks; refresh the plan and verify again"
+        );
+    }
+    Ok(0)
 }
 
 fn read_status(
@@ -476,7 +524,16 @@ fn invoke_runtime(
 
 #[cfg(test)]
 mod tests {
-    use super::{Invocation, Prechecks, Request, parse_request, run_request};
+    fn run_without_regressions(
+        request: &Request,
+        invoke: &mut Invoke<'_>,
+        stderr: &mut dyn Write,
+        source: impl FnOnce(&Path) -> i32,
+    ) -> i32 {
+        run_request(request, invoke, stderr, source, |_, _| 0)
+    }
+
+    use super::{Invocation, Invoke, Prechecks, Request, Write, parse_request, run_request};
     use std::ffi::OsString;
     use std::fs;
     use std::io;
@@ -555,7 +612,7 @@ mod tests {
             })
         };
         let mut stderr = Vec::new();
-        let code = run_request(&request, &mut invoke, &mut stderr, |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut stderr, |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 0);
@@ -624,7 +681,7 @@ mod tests {
                 other => panic!("unexpected Runtime call: {other:?}"),
             })
         };
-        let code = run_request(&request, &mut invoke, &mut io::sink(), |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut io::sink(), |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 0);
@@ -669,7 +726,7 @@ mod tests {
             })
         };
         let mut stderr = Vec::new();
-        let code = run_request(request, &mut invoke, &mut stderr, |_| {
+        let code = run_without_regressions(request, &mut invoke, &mut stderr, |_| {
             panic!("unexpected source prechecks")
         });
         (code, calls, stderr)
@@ -720,7 +777,7 @@ mod tests {
             Ok(json_output(0, "{\"findings\":[{\"severity\":\"error\"}]}"))
         };
         let mut stderr = Vec::new();
-        let code = run_request(&request, &mut invoke, &mut stderr, |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut stderr, |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 1);
@@ -746,7 +803,7 @@ mod tests {
                 other => panic!("unexpected Runtime call: {other:?}"),
             })
         };
-        let code = run_request(&request, &mut invoke, &mut io::sink(), |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut io::sink(), |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 1);
@@ -772,7 +829,7 @@ mod tests {
                 other => panic!("unexpected Runtime call: {other:?}"),
             })
         };
-        let code = run_request(&request, &mut invoke, &mut io::sink(), |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut io::sink(), |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 23);
@@ -808,13 +865,56 @@ mod tests {
             23
         };
         assert_eq!(
-            run_request(&request, &mut invoke, &mut io::sink(), source),
+            run_without_regressions(&request, &mut invoke, &mut io::sink(), source),
             23
         );
         assert!(invoked_source);
         assert_eq!(calls.len(), 2);
         assert_eq!(operation(&calls[0]), Some("validate"));
         assert_eq!(operation(&calls[1]), Some("status"));
+    }
+
+    #[test]
+    fn failed_affected_regression_stops_after_admission_and_before_managed_verify() {
+        let (_directory, request) = fixture();
+        let events = std::cell::RefCell::new(Vec::new());
+        let mut invoke = |_: &Path, args: &[OsString], _: bool| {
+            let args = args
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            let name = operation(&args).unwrap();
+            events.borrow_mut().push(name.to_owned());
+            Ok(match name {
+                "validate" => json_output(0, r#"{"findings":[]}"#),
+                "status" => json_output(0, &status(&["run_verification"])),
+                "__repository-prechecks" => json_output(0, ""),
+                _ => panic!("project verification should not run"),
+            })
+        };
+        let mut message = Vec::new();
+        let code = run_request(
+            &request,
+            &mut invoke,
+            &mut message,
+            |_| panic!("unexpected source precheck"),
+            |root, id| {
+                assert_eq!(root, request.repository);
+                assert_eq!(id, request.work_item);
+                events.borrow_mut().push("affected".into());
+                23
+            },
+        );
+        assert_eq!(code, 23);
+        assert_eq!(
+            events.into_inner(),
+            ["validate", "status", "__repository-prechecks", "affected"]
+        );
+        assert!(
+            String::from_utf8(message)
+                .unwrap()
+                .contains("fix it and retry verification")
+        );
     }
 
     #[test]
@@ -832,7 +932,7 @@ mod tests {
             assert!(!capture);
             Ok(json_output(0, "plan"))
         };
-        let code = run_request(&request, &mut invoke, &mut io::sink(), |_| {
+        let code = run_without_regressions(&request, &mut invoke, &mut io::sink(), |_| {
             panic!("unexpected source prechecks")
         });
         assert_eq!(code, 0);

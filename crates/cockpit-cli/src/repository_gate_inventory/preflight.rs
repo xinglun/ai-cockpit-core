@@ -197,7 +197,7 @@ fn temporary_checkout(
     }
 }
 
-fn run_check(
+pub(crate) fn run_check(
     id: &str,
     repo: &Path,
     executable: &OsStr,

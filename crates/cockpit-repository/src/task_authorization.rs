@@ -1905,6 +1905,7 @@ pub fn assess_task_authorization(
         "record_finalization",
         "finalize_verify",
         "cleanup_auxiliary_resources",
+        "close_superseded_review",
     ]
     .contains(&request.action.as_str());
     let admitted = runtime_action.then(|| status.safe_actions.contains(&request.action));
@@ -2062,6 +2063,7 @@ pub(crate) fn require_task_caller(
             "ready_pull_request",
             "merge_pull_request",
             "verify_main",
+            "close_superseded_review",
             "finalize_resources",
             "record_finalization",
             "finalize_verify",

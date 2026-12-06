@@ -3836,15 +3836,23 @@ fn work_item_status(
     validate_id(id)?;
     let snapshot = cockpit_repository::work_item_status_snapshot_with_runtime(repo, id, runtime)
         .map_err(|error| error.to_string())?;
+    let mut status = serde_json::to_value(snapshot).map_err(|error| error.to_string())?;
+    if let Some(plan) =
+        cockpit_repository::superseded_review::visible_superseded_review_plan(repo, id)
+            .map_err(|error| error.to_string())?
+    {
+        status["supersededReviewCloseout"] =
+            serde_json::to_value(plan).map_err(|error| error.to_string())?;
+    }
     if let Some(value) = arguments.get("authorizationRequest") {
         let request: cockpit_protocol::TaskAuthorizationRequest =
             serde_json::from_value(value.clone())
                 .map_err(|error| format!("invalid authorizationRequest: {error}"))?;
         let assessment = cockpit_repository::assess_task_authorization(repo, id, &request, runtime)
             .map_err(|error| error.to_string())?;
-        return Ok(json!({"status":snapshot, "authorizationAssessment":assessment}));
+        return Ok(json!({"status":status, "authorizationAssessment":assessment}));
     }
-    serde_json::to_value(snapshot).map_err(|error| error.to_string())
+    Ok(status)
 }
 
 fn work_item_validate(

@@ -11,6 +11,7 @@ mod contract_amendment;
 pub mod gitlab_finalization;
 pub mod release_plan;
 pub mod review_authority;
+pub mod superseded_review;
 pub mod task_authorization;
 pub mod usage;
 
@@ -1034,6 +1035,7 @@ pub const TASK_AUTHORIZATION_ACTIONS: &[&str] = &[
     "create_pull_request",
     "ready_pull_request",
     "merge_pull_request",
+    "close_superseded_review",
     "verify_main",
     "finalize_resources",
     "record_finalization",
@@ -1049,6 +1051,7 @@ pub const TASK_AUTHORIZATION_PUBLIC_ACTIONS: &[&str] = &[
     "create_pull_request",
     "ready_pull_request",
     "merge_pull_request",
+    "close_superseded_review",
     "verify_main",
     "publish_native_closeout",
 ];

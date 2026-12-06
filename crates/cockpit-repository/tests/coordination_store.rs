@@ -8,8 +8,8 @@ use cockpit_protocol::{
     RuntimeCapabilityBinding, WorktreeRegistration,
 };
 use cockpit_repository::{
-    CoordinationError, CoordinationStore, WorkItemStartOptions, attach, repository_id,
-    start_work_item_with_options,
+    CoordinationError, CoordinationStore, WorkItemStartOptions, attach, release_resources,
+    repository_id, reserve_resources, start_work_item_with_options,
 };
 use std::fs;
 use std::path::Path;
@@ -377,12 +377,15 @@ fn environment_drift_event_is_shared_idempotent_and_recoverable_after_generation
     assert_eq!(binding.previous_environment_digest, baseline);
     assert_ne!(binding.current_environment_digest, baseline);
     assert_eq!(binding.affected_outcome_ids, ["api"]);
-    let reservation_result = store.reserve_resources(reservation(
-        root.path(),
-        "WI-ENV-CONSUMER",
-        "r-environment-drift",
-        &["src/consumer"],
-    ));
+    let reservation_result = reserve_resources(
+        &store,
+        reservation(
+            root.path(),
+            "WI-ENV-CONSUMER",
+            "r-environment-drift",
+            &["src/consumer"],
+        ),
+    );
     assert!(
         matches!(
             reservation_result,
@@ -1149,26 +1152,22 @@ fn reservation_exact_replay_keeps_bytes_and_different_claims_cannot_overwrite() 
 
     let original = reservation(root.path(), "WI-A", "r-a", &["src/a"]);
     assert_eq!(
-        store
-            .reserve_resources(original.clone())
-            .expect("reserve A"),
+        reserve_resources(&store, original.clone()).expect("reserve A"),
         original,
     );
     let path = store.root().join("reservations/r-a.json");
     let recorded = fs::read(&path).expect("read reservation");
     assert_eq!(
-        store.reserve_resources(original.clone()).expect("replay A"),
+        reserve_resources(&store, original.clone()).expect("replay A"),
         original,
     );
     let other = reservation(root.path(), "WI-A", "r-a", &["src/b"]);
     assert!(matches!(
-        store.reserve_resources(other),
+        reserve_resources(&store, other),
         Err(CoordinationError::DuplicateIdentity(id)) if id == "r-a"
     ));
     assert_eq!(fs::read(&path).expect("original reservation"), recorded);
-    store
-        .release_resources("r-a", "WI-A", 1)
-        .expect("release A");
+    release_resources(&store, "r-a", "WI-A", 1).expect("release A");
     assert!(
         store
             .inspect()
@@ -1192,14 +1191,20 @@ fn conflicting_resources_are_atomic_and_partial_reservation_rolls_back() {
         let store = Arc::clone(&store);
         let root = root.path().to_path_buf();
         thread::spawn(move || {
-            store.reserve_resources(reservation(&root, "WI-A", "r-a", &["src/a", "src/b"]))
+            reserve_resources(
+                &store,
+                reservation(&root, "WI-A", "r-a", &["src/a", "src/b"]),
+            )
         })
     };
     let second = {
         let store = Arc::clone(&store);
         let root = root.path().to_path_buf();
         thread::spawn(move || {
-            store.reserve_resources(reservation(&root, "WI-B", "r-b", &["src/b", "src/c"]))
+            reserve_resources(
+                &store,
+                reservation(&root, "WI-B", "r-b", &["src/b", "src/c"]),
+            )
         })
     };
     let results = [first.join().unwrap(), second.join().unwrap()];
@@ -1307,8 +1312,7 @@ fn corrupt_reservation_is_not_treated_as_free() {
     store
         .register(registration(root.path(), "WI-A", 1))
         .expect("register");
-    store
-        .reserve_resources(reservation(root.path(), "WI-A", "r-a", &["src/a"]))
+    reserve_resources(&store, reservation(root.path(), "WI-A", "r-a", &["src/a"]))
         .expect("reserve");
     fs::write(
         store.root().join("reservations/r-a.json"),
@@ -1318,7 +1322,7 @@ fn corrupt_reservation_is_not_treated_as_free() {
     store
         .register(registration(root.path(), "WI-B", 1))
         .expect("register B");
-    let result = store.reserve_resources(reservation(root.path(), "WI-B", "r-b", &["src/a"]));
+    let result = reserve_resources(&store, reservation(root.path(), "WI-B", "r-b", &["src/a"]));
     assert!(matches!(
         result,
         Err(CoordinationError::InvalidRecord { .. })
@@ -1332,8 +1336,7 @@ fn stale_generation_cannot_release_an_existing_resource_reservation() {
     store
         .register(registration(root.path(), "WI-A", 1))
         .expect("register first generation");
-    store
-        .reserve_resources(reservation(root.path(), "WI-A", "r-a", &["src/a"]))
+    reserve_resources(&store, reservation(root.path(), "WI-A", "r-a", &["src/a"]))
         .expect("reserve resource");
 
     fs::write(root.path().join("generation-two.txt"), "changed\n").expect("write change");
@@ -1343,7 +1346,7 @@ fn stale_generation_cannot_release_an_existing_resource_reservation() {
         .register(registration(root.path(), "WI-A", 2))
         .expect("register second generation");
 
-    let result = store.release_resources("r-a", "WI-A", 1);
+    let result = release_resources(&store, "r-a", "WI-A", 1);
     assert!(matches!(
         result,
         Err(CoordinationError::StaleGeneration { .. })

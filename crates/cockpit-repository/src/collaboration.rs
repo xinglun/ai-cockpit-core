@@ -1172,78 +1172,76 @@ pub fn refresh_and_admit_collaboration_action(
     })
 }
 
-impl CoordinationStore {
-    pub fn reserve_resources(
-        &self,
-        reservation: ResourceReservation,
-    ) -> Result<ResourceReservation, CoordinationError> {
-        self.reserve_resources_with_admission(reservation, |locked, registration, reservation| {
-            Self::require_resource_admission(
-                locked,
-                &reservation.work_item_id,
-                reservation.generation,
-                CollaborationActionKind::ResourceReservation,
-                registration
-                    .declaration
-                    .consumed_outcomes
-                    .iter()
-                    .map(provider_outcome_key)
-                    .collect(),
-                "reservation",
-            )
-        })
-    }
+pub fn reserve_resources(
+    store: &CoordinationStore,
+    reservation: ResourceReservation,
+) -> Result<ResourceReservation, CoordinationError> {
+    store.reserve_resources_with_admission(reservation, |locked, registration, reservation| {
+        require_resource_admission(
+            locked,
+            &reservation.work_item_id,
+            reservation.generation,
+            CollaborationActionKind::ResourceReservation,
+            registration
+                .declaration
+                .consumed_outcomes
+                .iter()
+                .map(provider_outcome_key)
+                .collect(),
+            "reservation",
+        )
+    })
+}
 
-    pub fn release_resources(
-        &self,
-        reservation_id: &str,
-        work_item_id: &str,
-        generation: u64,
-    ) -> Result<(), CoordinationError> {
-        self.release_resources_with_admission(reservation_id, work_item_id, generation, |locked| {
-            Self::require_resource_admission(
-                locked,
-                work_item_id,
-                generation,
-                CollaborationActionKind::ResourceRelease,
-                Vec::new(),
-                "release",
-            )
-        })
-    }
-
-    fn require_resource_admission(
-        locked: &LockedCoordination<'_>,
-        work_item_id: &str,
-        generation: u64,
-        kind: CollaborationActionKind,
-        outcomes: Vec<ProviderOutcomeKey>,
-        action_name: &str,
-    ) -> Result<(), CoordinationError> {
-        let admission = refresh_and_admit_collaboration_action_under_lock(
+pub fn release_resources(
+    store: &CoordinationStore,
+    reservation_id: &str,
+    work_item_id: &str,
+    generation: u64,
+) -> Result<(), CoordinationError> {
+    store.release_resources_with_admission(reservation_id, work_item_id, generation, |locked| {
+        require_resource_admission(
             locked,
             work_item_id,
             generation,
-            CollaborationAction {
-                kind,
-                consumer_work_item_id: work_item_id.into(),
-                outcomes,
-            },
-        )?;
-        if admission.allowed {
-            return Ok(());
-        }
-        Err(CoordinationError::RecoveryRequired(format!(
-            "resource {action_name} is not admitted: {}",
-            admission
-                .blockers
-                .iter()
-                .chain(admission.unknowns.iter())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
-        )))
+            CollaborationActionKind::ResourceRelease,
+            Vec::new(),
+            "release",
+        )
+    })
+}
+
+fn require_resource_admission(
+    locked: &LockedCoordination<'_>,
+    work_item_id: &str,
+    generation: u64,
+    kind: CollaborationActionKind,
+    outcomes: Vec<ProviderOutcomeKey>,
+    action_name: &str,
+) -> Result<(), CoordinationError> {
+    let admission = refresh_and_admit_collaboration_action_under_lock(
+        locked,
+        work_item_id,
+        generation,
+        CollaborationAction {
+            kind,
+            consumer_work_item_id: work_item_id.into(),
+            outcomes,
+        },
+    )?;
+    if admission.allowed {
+        return Ok(());
     }
+    Err(CoordinationError::RecoveryRequired(format!(
+        "resource {action_name} is not admitted: {}",
+        admission
+            .blockers
+            .iter()
+            .chain(admission.unknowns.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
 }
 
 fn refresh_and_admit_collaboration_action_under_lock(

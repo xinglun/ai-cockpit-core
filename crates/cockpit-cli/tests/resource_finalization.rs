@@ -92,7 +92,6 @@ fn sync_projection_status(suffix: &str) -> &'static str {
 }
 
 fn seed_sync_projection_docs(root: &Path, id: &str, active_digest: &str) {
-    let short = id.split('-').take(2).collect::<Vec<_>>().join("-");
     for suffix in ["", ".zh-CN", ".ja"] {
         let status = sync_projection_status(suffix);
         let (evidence, body) = match suffix {
@@ -125,7 +124,7 @@ fn seed_sync_projection_docs(root: &Path, id: &str, active_digest: &str) {
         fs::create_dir_all(parity.parent().unwrap()).unwrap();
         fs::write(
             parity,
-            format!("| Work Item | Status | Evidence |\n| --- | --- | --- |\n| {short} | {status} | {evidence} |\n| WI-8888 | Unrelated | unchanged |\n"),
+            format!("| Work Item | Status | Evidence |\n| --- | --- | --- |\n| {id} | {status} | {evidence} |\n| WI-8888 | Unrelated | unchanged |\n"),
         )
         .unwrap();
         let page = root.join(format!("docs/work-items/{id}{suffix}.md"));
@@ -141,7 +140,6 @@ fn seed_sync_projection_docs(root: &Path, id: &str, active_digest: &str) {
 }
 
 fn promote_sync_projection_docs(root: &Path, id: &str, active_digest: &str, archive_digest: &str) {
-    let short = id.split('-').take(2).collect::<Vec<_>>().join("-");
     for suffix in ["", ".zh-CN", ".ja"] {
         let status = sync_projection_status(suffix);
         let parity = root.join(format!("docs/reference/reference-parity{suffix}.md"));
@@ -158,12 +156,12 @@ fn promote_sync_projection_docs(root: &Path, id: &str, active_digest: &str, arch
                 "{work_item}; archived Contract `.ai/work-items/archive/{id}.contract.json` (canonical Contract digest `{archive_digest}`); verification `.ai/evidence/{id}.verification.json` is verified; archive `.ai/work-items/archive/{id}.archive.json` is recorded; provider finalization `.ai/decisions/{id}.finalize.json` and human close `.ai/decisions/{id}.close.json` remain pending."
             ),
         };
-        let row_prefix = format!("| {short} | ");
+        let row_prefix = format!("| {id} | ");
         let old_row = text
             .lines()
             .find(|line| line.starts_with(&row_prefix))
             .expect("target Work Item row exists");
-        text = text.replace(old_row, &format!("| {short} | {status} | {evidence} |"));
+        text = text.replace(old_row, &format!("| {id} | {status} | {evidence} |"));
         fs::write(parity, text).unwrap();
 
         let page = root.join(format!("docs/work-items/{id}{suffix}.md"));

@@ -1179,6 +1179,55 @@ enum WorkItemCommand {
         #[arg(long)]
         input: PathBuf,
     },
+    #[command(
+        about = "Show which superseded pull or merge request may be closed without deleting history"
+    )]
+    SupersededReviewPlan {
+        #[arg(long, help = "Repository checkout to inspect")]
+        repo: PathBuf,
+        #[arg(long, help = "Archived predecessor Work Item identifier")]
+        id: String,
+        #[arg(
+            long,
+            conflicts_with = "close",
+            help = "Read provider state without changing the review"
+        )]
+        observe: bool,
+        #[arg(
+            long,
+            help = "Close only the superseded review covered by an owner-bound task grant"
+        )]
+        close: bool,
+    },
+    #[command(
+        about = "Inspect or close an expressly withdrawn archived review without a replacement"
+    )]
+    WithdrawnReview {
+        #[arg(long, help = "Repository checkout containing the verified archive")]
+        repo: PathBuf,
+        #[arg(long, help = "Archived Work Item identifier")]
+        id: String,
+        #[arg(long, requires_all = ["confirm_url", "expected_head", "reason"], help = "Close only the explicitly withdrawn review as its authenticated provider author")]
+        apply: bool,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Exact review URL shown by the read-only plan"
+        )]
+        confirm_url: Option<String>,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Exact provider review head shown by the read-only plan"
+        )]
+        expected_head: Option<String>,
+        #[arg(
+            long,
+            requires = "apply",
+            help = "Reason for withdrawing this review without a replacement"
+        )]
+        reason: Option<String>,
+    },
     #[command(about = "Bind branch/worktree/provider/PR context before archive")]
     FinalizePlan {
         #[arg(help = "Repository checkout to inspect or operate on")]
@@ -5238,6 +5287,14 @@ fn run_with_gitlab_host(
                     &runtime_context,
                 )
                 .context("read Work Item status")?;
+                let closeout =
+                    cockpit_repository::superseded_review::visible_superseded_review_plan(
+                        &repo, &id,
+                    )?;
+                let mut status = serde_json::to_value(&snapshot)?;
+                if let Some(plan) = &closeout {
+                    status["supersededReviewCloseout"] = serde_json::to_value(plan)?;
+                }
                 if let Some(path) = authorization_request {
                     let request: cockpit_protocol::TaskAuthorizationRequest =
                         read_json_file(&path, "task authorization request")?;
@@ -5250,14 +5307,20 @@ fn run_with_gitlab_host(
                     println!(
                         "{}",
                         serde_json::to_string_pretty(
-                            &json!({"status":snapshot, "authorizationAssessment":assessment})
+                            &json!({"status":status, "authorizationAssessment":assessment})
                         )?
                     );
                     return Ok(());
                 }
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&snapshot)?);
+                    println!("{}", serde_json::to_string_pretty(&status)?);
                 } else {
+                    if closeout.is_some() {
+                        println!(
+                            "Hosted review closeout: work-item superseded-review-plan --id {}",
+                            id
+                        );
+                    }
                     let language = output_language(None);
                     let (label, phase, governance, activity, unknowns, next) = match language {
                         "zh" => ("状态", "生命周期", "治理", "活动健康", "未知项", "下一步"),
@@ -5383,6 +5446,42 @@ fn run_with_gitlab_host(
                     retire_active_work_item_with_runtime(&repo, &id, &request, &runtime_context)
                         .context("retire active Work Item")?;
                 println!("{}", serde_json::to_string_pretty(&receipt)?);
+            }
+            WorkItemCommand::WithdrawnReview {
+                repo,
+                id,
+                apply,
+                confirm_url,
+                expected_head,
+                reason,
+            } => {
+                require_compatible(&repo, &runtime_context)?;
+                let output = superseded_review::withdraw(
+                    &repo,
+                    &id,
+                    apply,
+                    confirm_url.as_deref(),
+                    expected_head.as_deref(),
+                    reason.as_deref(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            }
+            WorkItemCommand::SupersededReviewPlan {
+                repo,
+                id,
+                observe,
+                close,
+            } => {
+                require_compatible(&repo, &runtime_context)?;
+                let output = superseded_review::run(
+                    &repo,
+                    &id,
+                    observe,
+                    close,
+                    &runtime_context,
+                    task_caller.as_ref(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&output)?);
             }
             WorkItemCommand::Recover { repo, id, input } => {
                 require_compatible(&repo, &runtime_context)?;
@@ -9732,3 +9831,5 @@ mod ordinary_cli_routes_tests {
         }
     }
 }
+
+mod superseded_review;
