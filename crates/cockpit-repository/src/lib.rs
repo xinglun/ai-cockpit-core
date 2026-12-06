@@ -14997,6 +14997,21 @@ fn first_json_difference(
 mod tests {
     use super::*;
 
+    pub(super) fn initialized_git_fixture() -> tempfile::TempDir {
+        let checkout = tempfile::tempdir().expect("temporary Git fixture");
+        let output = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(checkout.path())
+            .output()
+            .expect("initialize the Git fixture");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        checkout
+    }
+
     #[test]
     fn local_shared_clone_from_spaced_source_preserves_isolation() {
         let directory = tempfile::tempdir().expect("temporary spaced source fixture");

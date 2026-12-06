@@ -639,16 +639,8 @@ mod tests {
     #[test]
     fn merged_observation_is_distinct_and_the_same_observation_preserves_the_receipt() {
         use cockpit_protocol::superseded_review::ReviewState;
-        let checkout = tempfile::tempdir().unwrap();
+        let checkout = crate::tests::initialized_git_fixture();
         let root = checkout.path();
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(root)
-                .status()
-                .unwrap()
-                .success()
-        );
         let target =
             HostedReview::parse("github", "https://github.com/example/project/pull/1").unwrap();
         let head = "0123456789abcdef0123456789abcdef01234567";
