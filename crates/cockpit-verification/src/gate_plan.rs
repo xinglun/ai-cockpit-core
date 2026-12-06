@@ -105,12 +105,40 @@ pub fn read_hosted_evidence(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GateManifest {
     pub gates: Vec<GateDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_push_regressions: Vec<PrePushRegression>,
     pub path_profiles: ProfilePatterns,
     pub profile_order: Vec<String>,
     pub release_owned_patterns: Vec<String>,
     pub schema_version: u32,
     pub stage_floors: BTreeMap<String, String>,
     pub unknown_profile: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrePushRegression {
+    pub id: String,
+    pub package: String,
+    pub test_target: String,
+    pub reason: String,
+    pub impact_inputs: Vec<String>,
+}
+
+impl PrePushRegression {
+    pub fn arguments(&self) -> Vec<String> {
+        [
+            "test",
+            "--locked",
+            "-p",
+            &self.package,
+            "--test",
+            &self.test_target,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -711,6 +739,29 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
     }
     if manifest.gates.is_empty() {
         return Err(GatePlanError::Manifest("gates must not be empty".into()));
+    }
+    let identifier = |text: &str| {
+        text.as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let mut pre_push_ids = BTreeSet::new();
+    for regression in &manifest.pre_push_regressions {
+        if !identifier(&regression.id)
+            || !pre_push_ids.insert(&regression.id)
+            || !identifier(&regression.package)
+            || !identifier(&regression.test_target)
+            || regression.reason.trim().is_empty()
+            || regression.impact_inputs.is_empty()
+            || normalize_paths(&regression.impact_inputs).is_err()
+        {
+            return Err(GatePlanError::Manifest(
+                "invalid pre-push regression registration".into(),
+            ));
+        }
     }
     let mut ids = BTreeSet::new();
     for gate in &manifest.gates {
@@ -1620,6 +1671,7 @@ mod tests {
                     impact_always: false,
                 },
             ],
+            pre_push_regressions: Vec::new(),
             path_profiles: ProfilePatterns {
                 light: vec!["docs/**".into()],
                 standard: vec!["src/**".into()],

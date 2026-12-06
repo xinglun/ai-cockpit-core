@@ -7,9 +7,11 @@ use super::{
     projection_parity_path, read_contract, read_governance_bytes, validate_work_item_id,
     verification_evidence_state,
 };
+use cockpit_git::GitRepository;
 use cockpit_verification::documentation_reader::{
     DOCUMENTATION_FRONTMATTER_KEYS, work_item_frontmatter_findings,
 };
+use cockpit_verification::gate_plan::{PrePushRegression, load_manifest};
 use cockpit_verification::historical_parity::HistoricalParityPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -28,6 +30,98 @@ pub struct ExecutionChecklist {
     superseded_review_closeout: Option<ChecklistReviewCloseout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_help_preparation: Option<ChecklistPublicHelp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pre_push_checks: Vec<ChecklistPrePushRegression>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistPrePushRegression {
+    id: String,
+    reason: String,
+    impact_inputs: Vec<String>,
+    command: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrePushRegressionPlan {
+    pub checks: Vec<PrePushRegression>,
+    source_binding: Option<(Option<String>, cockpit_core::Digest)>,
+}
+
+fn preparation_registry(root: &Path) -> Result<&'static [PrePushRegression], ObserverError> {
+    const RELATIVE: &str = "tests/ci/repository_gate_manifest.json";
+    static CHECKS: std::sync::OnceLock<Result<Vec<PrePushRegression>, String>> =
+        std::sync::OnceLock::new();
+    let path = root.join(RELATIVE);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(ObserverError::State {
+                path,
+                message: "pre-push regression registry must be a regular file".into(),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(&[]),
+        Err(source) => return Err(ObserverError::Read { path, source }),
+    }
+    CHECKS
+        .get_or_init(|| {
+            load_manifest(include_bytes!(
+                "../../../tests/ci/repository_gate_manifest.json"
+            ))
+            .map(|manifest| manifest.pre_push_regressions)
+            .map_err(|error| error.to_string())
+        })
+        .as_deref()
+        .map_err(|message| ObserverError::State {
+            path,
+            message: message.clone(),
+        })
+}
+
+fn relevant_regressions<'a>(
+    checks: &'a [PrePushRegression],
+    paths: &[String],
+) -> impl Iterator<Item = &'a PrePushRegression> {
+    checks.iter().filter(move |check| {
+        check.impact_inputs.iter().any(|input| {
+            paths.iter().any(|path| {
+                super::scope_pattern_relation_for_recovery(path, input)
+                    != super::ScopeRelation::Disjoint
+            })
+        })
+    })
+}
+
+pub fn pre_push_regression_plan(
+    root: &Path,
+    id: &str,
+) -> Result<PrePushRegressionPlan, ObserverError> {
+    let registry = preparation_registry(root)?;
+    if registry.is_empty() {
+        return Ok(PrePushRegressionPlan {
+            checks: Vec::new(),
+            source_binding: None,
+        });
+    }
+    validate_work_item_id(id)?;
+    let contract = read_contract(&root.join(format!(".ai/work-items/active/{id}.contract.json")))?;
+    let snapshot = GitRepository::discover(root)
+        .and_then(|repository| repository.snapshot_against(&contract.base_revision))
+        .map_err(|error| ObserverError::State {
+            path: root.to_owned(),
+            message: format!("could not determine pre-push regression impact: {error}"),
+        })?;
+    let paths = if snapshot.changed_paths.is_empty() {
+        &contract.scope
+    } else {
+        &snapshot.changed_paths
+    };
+    Ok(PrePushRegressionPlan {
+        checks: relevant_regressions(registry, paths).cloned().collect(),
+        source_binding: Some((snapshot.head.clone(), super::snapshot_digest(&snapshot)?)),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +282,7 @@ impl ExecutionChecklist {
             verification_commands: vec![],
             superseded_review_closeout: None,
             public_help_preparation: None,
+            pre_push_checks: Vec::new(),
         }
     }
 }
@@ -225,6 +320,18 @@ pub(super) fn observed_execution_checklist(
 pub(super) fn execution_checklist(root: &Path, contract: &Contract) -> ExecutionChecklist {
     let mut checklist = ExecutionChecklist::unavailable();
     checklist.public_help_preparation = planned_public_help_check(root, &contract.scope);
+    if let Ok(registry) = preparation_registry(root) {
+        checklist.pre_push_checks = relevant_regressions(registry, &contract.scope)
+            .map(|check| ChecklistPrePushRegression {
+                id: check.id.clone(),
+                reason: check.reason.clone(),
+                impact_inputs: check.impact_inputs.clone(),
+                command: std::iter::once("cargo".into())
+                    .chain(check.arguments())
+                    .collect(),
+            })
+            .collect();
+    }
     checklist.superseded_review_closeout =
         contract
             .predecessor_work_item_id
@@ -490,6 +597,113 @@ mod tests {
             "repositorySnapshotDigest":format!("sha256:{}", "2".repeat(64)),
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn pre_push_checks_are_planned_from_registered_impact_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let projection = contract(&["crates/cockpit-repository/src/execution_checklist.rs"]);
+        assert!(
+            execution_checklist(root, &projection)
+                .pre_push_checks
+                .is_empty()
+        );
+        fs::create_dir_all(root.join("tests/ci")).unwrap();
+        fs::write(root.join("tests/ci/repository_gate_manifest.json"), b"{}").unwrap();
+
+        let planned = execution_checklist(root, &projection).pre_push_checks;
+        assert_eq!(planned.len(), 1);
+        assert_eq!(planned[0].id, "projection_lifecycle");
+        assert_eq!(
+            planned[0].command,
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-repository",
+                "--test",
+                "lifecycle_entry",
+            ]
+        );
+        assert!(!planned[0].reason.is_empty());
+        let shared = contract(&["crates/cockpit-repository/src/lib.rs"]);
+        let planned = execution_checklist(root, &shared).pre_push_checks;
+        assert_eq!(
+            planned
+                .iter()
+                .map(|check| check.id.as_str())
+                .collect::<Vec<_>>(),
+            ["projection_lifecycle", "resource_closeout"]
+        );
+        let unrelated = contract(&["docs/reference/commands.md"]);
+        assert!(
+            execution_checklist(root, &unrelated)
+                .pre_push_checks
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pre_push_plan_uses_real_git_changes_and_detects_source_drift() {
+        let fixture = crate::tests::initialized_git_fixture();
+        let root = fixture.path();
+        let relative = "crates/cockpit-repository/src/execution_checklist.rs";
+        fs::create_dir_all(root.join(relative).parent().unwrap()).unwrap();
+        fs::write(root.join(relative), b"baseline").unwrap();
+        fs::create_dir_all(root.join("tests/ci")).unwrap();
+        fs::write(root.join("tests/ci/repository_gate_manifest.json"), b"{}").unwrap();
+        fs::write(root.join(".gitignore"), b".ai/\n").unwrap();
+        fs::write(root.join("README.md"), b"baseline readme").unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ]);
+        let mut active = contract(&["crates/**", "README.md"]);
+        active.base_revision = git(&["rev-parse", "HEAD"]);
+        let contract_path = root.join(".ai/work-items/active/WI-990-checklist.contract.json");
+        fs::create_dir_all(contract_path.parent().unwrap()).unwrap();
+        fs::write(contract_path, serde_json::to_vec(&active).unwrap()).unwrap();
+
+        fs::write(root.join("README.md"), b"unrelated change").unwrap();
+        assert!(
+            pre_push_regression_plan(root, "WI-990-checklist")
+                .unwrap()
+                .checks
+                .is_empty()
+        );
+        fs::write(root.join(relative), b"rule change").unwrap();
+        let plan = pre_push_regression_plan(root, "WI-990-checklist").unwrap();
+        assert_eq!(plan.checks.len(), 1);
+        assert_eq!(plan.checks[0].id, "projection_lifecycle");
+        assert_eq!(
+            pre_push_regression_plan(root, "WI-990-checklist").unwrap(),
+            plan
+        );
+        fs::write(root.join(relative), b"new rule change").unwrap();
+        let drift = pre_push_regression_plan(root, "WI-990-checklist").unwrap();
+        assert_eq!(drift.checks, plan.checks);
+        assert_ne!(drift, plan);
     }
 
     #[test]

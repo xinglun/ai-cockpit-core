@@ -286,7 +286,9 @@ pub use legacy_closeout_source::{
 };
 pub use lifecycle::*;
 mod execution_checklist;
-pub use execution_checklist::ExecutionChecklist;
+pub use execution_checklist::{
+    ExecutionChecklist, PrePushRegressionPlan, pre_push_regression_plan,
+};
 pub(crate) use lifecycle::{
     RECOVERY_DECISION_INVALID, contract_digest, contract_digest_for_evidence,
     current_verification_attempt_projection, decision_state_name, recovery_decision_error,
