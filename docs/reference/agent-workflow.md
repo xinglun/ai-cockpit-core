@@ -731,4 +731,6 @@ Use `ai-cockpit work-item superseded-review-plan --repo . --id <predecessor>` to
 
 There is no atomic commit check for this provider operation. The grant covers the specific review; the Runtime checks its head before sending and reads it back afterwards. If the result is uncertain, run `--observe` again on the same review; the attempt record prevents resending the close. A missing adapter or lost connection is not evidence of closure.
 
+At Work Item start, the shared CLI/MCP `usageTracking` hint describes optional, host-neutral recording. Hosts can provide counters for identified Work Item events through the existing usage record command or tool. Never import a whole shared conversation total as one Work Item. If the host cannot supply counters, an Agent may optionally report an `agent-estimate` with the observed range in its evidence; leave unavailable fields null. The Outcome displays estimates separately and never adds them to reported totals. No private host logs are scanned and missing usage does not block finish.
+
 For a review abandoned without a replacement, use `work-item withdrawn-review` to identify the archived review and its current head. Applying the withdrawal requires the exact URL, head and reason, and the authenticated provider author. No branch or archived evidence is removed.

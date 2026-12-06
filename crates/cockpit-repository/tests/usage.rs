@@ -842,6 +842,41 @@ fn usage_directory_probe_rejects_symlink_without_following_target() {
 }
 
 #[test]
+fn reported_counts_and_agent_estimates_never_mix() {
+    let root = repository();
+    let id = "WI-USAGE-ESTIMATE";
+    start(root.path(), id);
+    let mut estimate = request(root.path(), id, "agent-estimate:wi-finish");
+    estimate.source_kind = UsageSourceKind::AgentEstimate;
+    estimate.unit = UsageUnit::Invocation;
+    estimate.input_tokens = Some(500);
+    estimate.cached_input_tokens = None;
+    estimate.reasoning_tokens = None;
+    let first = record_work_item_usage(root.path(), &estimate, &runtime()).unwrap();
+    assert_eq!(
+        record_work_item_usage(root.path(), &estimate, &runtime()).unwrap(),
+        first
+    );
+    let only_estimate = read_work_item_usage(root.path(), id, None).unwrap();
+    assert_eq!(only_estimate.coverage, UsageCoverage::Unknown);
+    assert_eq!(only_estimate.totals.input_tokens, None);
+    assert_eq!(only_estimate.agent_estimates[0].input_tokens, Some(500));
+    assert_eq!(only_estimate.agent_estimates[0].reasoning_tokens, None);
+    let mut host = request(root.path(), id, "example-host:turn-1");
+    host.source_kind = UsageSourceKind::HostReported;
+    record_work_item_usage(root.path(), &host, &runtime()).unwrap();
+    let both = read_work_item_usage(root.path(), id, None).unwrap();
+    assert_eq!(both.totals.input_tokens, Some(10));
+    assert_eq!(both.agent_estimates, only_estimate.agent_estimates);
+    assert_eq!(both.receipt_refs.len(), 2);
+    assert_eq!(both.subtotals.len(), 1);
+    assert_eq!(
+        both.subtotals[0].source_kinds,
+        [UsageSourceKind::HostReported]
+    );
+}
+
+#[test]
 fn usage_is_idempotent_bound_and_does_not_double_count_subsets() {
     let root = repository();
     start(root.path(), "WI-USAGE");

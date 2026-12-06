@@ -985,6 +985,7 @@ fn usage_projection_is_visible_in_summary_and_full_in_three_languages() {
                         "token_count_unknown".into(),
                     ],
                     receipt_refs: Vec::new(),
+                    agent_estimates: Vec::new(),
                     totals: UsageTokenCounts {
                         input_tokens: Some(10),
                         output_tokens: None,
@@ -1204,6 +1205,120 @@ fn human_renderer_does_not_infer_risk_absence_or_test_strength_from_empty_fields
     );
     assert!(text.contains("does not prove that tests were not weakened"));
     assert!(!text.contains("Tests were not weakened."));
+}
+
+#[test]
+fn committed_changes_remain_visible_after_the_working_tree_is_clean() {
+    let directory = repository();
+    let root = directory.path();
+    let id = "WI-COMMITTED-SOURCE-FACTS";
+    start_work_item_with_options(
+        root,
+        id,
+        "publish observed changes",
+        "leave an evidence-backed summary",
+        &["source.rs".into()],
+        &WorkItemStartOptions {
+            authority: "authorized".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    preflight_work_item(root, &contract).unwrap();
+    checkpoint_work_item(root, id).unwrap();
+    fs::write(
+        root.join("source.rs"),
+        "pub fn observed_source_change() {}\n",
+    )
+    .unwrap();
+    commit_fixture_source(root, "source.rs");
+    assert!(fixture_git(root, &["status", "--porcelain", "--", "source.rs"]).is_empty());
+    record_verification(
+        root,
+        id,
+        &serde_json::json!({"passed": true, "nodesPlanned": 1}),
+        "1.0.1-test",
+        &Digest::sha256_bytes(b"source outcome fixture"),
+    )
+    .unwrap();
+    finish_work_item(root, id).unwrap();
+    let summary = serde_json::from_slice::<serde_json::Value>(
+        &fs::read(root.join(format!(".ai/work-items/active/{id}.summary.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        summary["verifiedSourceChangedPaths"],
+        serde_json::json!(["source.rs"])
+    );
+    let outcome = outcome_v2(root, id).unwrap();
+    let report = outcome.task_outcome_report.unwrap();
+    assert!(report.sections.delivered_changes.iter().any(|claim| {
+        claim.text == "Observed source path: source.rs" && !claim.evidence_refs.is_empty()
+    }));
+}
+
+#[test]
+fn summary_uses_bounded_source_facts_without_claiming_user_benefit() {
+    let directory = repository();
+    let mut sections = OutcomeReportSections::default();
+    for path in [
+        "src/a.rs",
+        "src/b.rs",
+        "src/c.rs",
+        "tests/d.rs",
+        ".ai/local.json",
+    ] {
+        sections.delivered_changes.push(OutcomeClaim {
+            text: format!("Observed source path: {path}"),
+            evidence_refs: vec![".ai/evidence/fixture.verification.json".into()],
+            inference: false,
+        });
+    }
+    sections.delivered_changes.push(OutcomeClaim {
+        text: "Observed source path: inferred.rs".into(),
+        evidence_refs: vec![".ai/evidence/fixture.verification.json".into()],
+        inference: true,
+    });
+    let fixture = RenderFixture {
+        state: OutcomeState::Verified,
+        decision_state: DecisionState::Green,
+        historical_status: None,
+        sections,
+        unknowns: vec![],
+        evidence_refs: vec![".ai/evidence/fixture.verification.json".into()],
+    };
+    for (language, label) in [
+        (
+            "en",
+            "Source changes recorded for this verification: 4 paths",
+        ),
+        ("zh", "本次验证记录的源码变更：4 个路径"),
+        ("ja", "今回の検証で記録されたソース変更：4 パス"),
+    ] {
+        let output = render_fixture_view_language(
+            &directory,
+            "WI-OUTCOME-SOURCE-FACTS",
+            fixture.clone(),
+            OutcomeRenderView::Summary,
+            language,
+        );
+        assert!(output.contains(label), "{output}");
+        assert!(output.contains("src/a.rs, src/b.rs, src/c.rs"));
+        assert!(!output.contains("tests/d.rs"));
+        assert!(!output.contains(".ai/local.json"));
+        assert!(!output.contains("inferred.rs"));
+    }
+    let mut unverified = fixture;
+    unverified.state = OutcomeState::NotReady;
+    let output = render_fixture_view_language(
+        &directory,
+        "WI-OUTCOME-SOURCE-NOTREADY",
+        unverified,
+        OutcomeRenderView::Summary,
+        "en",
+    );
+    assert!(!output.contains("Source changes recorded for this verification"));
 }
 
 #[test]

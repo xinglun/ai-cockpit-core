@@ -77,6 +77,7 @@ pub enum UsageSourceKind {
     ProviderReported,
     HostReported,
     AgentDeclared,
+    AgentEstimate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -261,6 +262,8 @@ pub struct UsageSummary {
     pub receipt_refs: Vec<UsageReceiptRef>,
     pub totals: UsageTokenCounts,
     pub subtotals: Vec<UsageSubtotal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_estimates: Vec<UsageTokenCounts>,
 }
 
 impl UsageSummary {
@@ -274,6 +277,7 @@ impl UsageSummary {
             receipt_refs: Vec::new(),
             totals: UsageTokenCounts::default(),
             subtotals: Vec::new(),
+            agent_estimates: Vec::new(),
         }
     }
 }
@@ -291,7 +295,7 @@ pub fn usage_record_request_schema() -> serde_json::Value {
             "repositoryId": {"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},
             "workItemId": identifier,
             "sourceEventId": identifier,
-            "sourceKind": {"type":"string","enum":["provider-reported","host-reported","agent-declared"],"description":"Caller label; not authentication or independently verified provenance."},
+            "sourceKind": {"type":"string","enum":["provider-reported","host-reported","agent-declared","agent-estimate"],"description":"Caller label, not independent authentication. Agent estimates are not included in reported token totals."},
             "actor": optional_text,
             "configuredModel": optional_text,
             "reportedModel": optional_text,

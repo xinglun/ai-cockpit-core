@@ -11,8 +11,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use cockpit_core::Digest;
 use cockpit_protocol::{
     RuntimeContext, TaskOutcomeReport, USAGE_SCHEMA_VERSION, UsageAssurance, UsageCoverage,
-    UsageReceipt, UsageReceiptRef, UsageRecordRequest, UsageSubtotal, UsageSummary,
-    UsageTokenCounts,
+    UsageReceipt, UsageReceiptRef, UsageRecordRequest, UsageSourceKind, UsageSubtotal,
+    UsageSummary, UsageTokenCounts,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -571,6 +571,16 @@ fn summarize(
             continue;
         }
         let request = &receipt.request;
+        if request.source_kind == UsageSourceKind::AgentEstimate {
+            summary.agent_estimates.push(UsageTokenCounts {
+                input_tokens: request.input_tokens,
+                output_tokens: request.output_tokens,
+                cached_input_tokens: request.cached_input_tokens,
+                reasoning_tokens: request.reasoning_tokens,
+            });
+            summary.receipt_refs.push(reference.clone());
+            continue;
+        }
         for (sum, value) in known_sums.iter_mut().zip([
             request.input_tokens,
             request.output_tokens,
@@ -639,6 +649,8 @@ fn summarize(
             summary.unknown_reasons.push("token_count_unknown".into());
         }
         summary.subtotals = groups.into_values().collect();
+    } else if !summary.agent_estimates.is_empty() {
+        summary.unknown_reasons = vec!["agent_estimates_only".into()];
     }
     Ok(summary)
 }
@@ -726,7 +738,10 @@ pub(super) fn record_usage_from_source(
         ));
     }
     if records.iter().any(|(receipt, _)| {
-        receipt.request.work_item_id == request.work_item_id && receipt.request.unit != request.unit
+        receipt.request.work_item_id == request.work_item_id
+            && receipt.request.unit != request.unit
+            && receipt.request.source_kind != UsageSourceKind::AgentEstimate
+            && request.source_kind != UsageSourceKind::AgentEstimate
     }) {
         return Err(state_error(
             &root.join(".ai/evidence/usage"),

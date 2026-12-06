@@ -435,4 +435,6 @@ ai-cockpit __governance-integrity-source-only --repo . --report target/governanc
 
 关闭接口没有原子的提交校验。授权针对具体 PR／MR；运行前和运行后分别核对提交及状态。结果不明时，对同一对象用 `--observe` 复查；有试行记录就不重发。平台未适配或连接失败，不等于关闭成功。
 
+开始 Work Item 时，CLI/MCP 共用的 `usageTracking` 指引提供可选的宿主无关上报方式。宿主可以用现有 usage record 命令或工具上报可归属到本 WI 的事件计数；不要把整段共享会话的累计量归给一个 WI。宿主不给计数时，Agent 可自愿以 `agent-estimate` 上报，并在证据中注明估算范围；看不到的字段保留 null。Outcome 单列估算，不混入上报总数。不扫描宿主私有日志，缺用量也不阻塞完工。
+
 没有后继、明确撤回的审查用 `work-item withdrawn-review` 查看已归档审查和当前提交。执行要求准确 URL、提交和撤回原因，并核对托管平台已认证的审查作者。不删除分支或归档证据。

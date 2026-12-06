@@ -2447,10 +2447,33 @@ fn render_summary_outcome(input: &OutcomeRenderInput, language: &str) -> String 
                 .sections
                 .delivered_changes
                 .iter()
-                .filter(|claim| !claim.text.starts_with("Changed path:"))
+                .filter(|claim| !claim.text.starts_with("Changed path:")
+                    && !claim.text.starts_with("Observed source path:"))
                 .cloned()
                 .collect::<Vec<_>>();
-            summary_claims_with_evidence(&delivered, language, "change")
+            let mut items = summary_claims_with_evidence(&delivered, language, "change");
+            if items.is_empty() && !historical && outcome.state == OutcomeState::Verified {
+                let observed = report.sections.delivered_changes.iter().filter_map(|claim| {
+                    if claim.inference || claim.evidence_refs.is_empty() {
+                        return None;
+                    }
+                    let path = claim.text.strip_prefix("Observed source path: ")?;
+                    (!path.is_empty() && !path.starts_with(".ai/") && path != ".ai"
+                        && !path.chars().any(char::is_control))
+                        .then_some((path, claim.evidence_refs.as_slice()))
+                }).collect::<std::collections::BTreeMap<_, _>>();
+                if let Some((_, evidence)) = observed.first_key_value() {
+                    let examples = observed.keys().take(3).copied().collect::<Vec<_>>().join(", ");
+                    let count = observed.len();
+                    let label = match language {
+                        "zh" => format!("本次验证记录的源码变更：{count} 个路径（最多列 3 个）"),
+                        "ja" => format!("今回の検証で記録されたソース変更：{count} パス（最大 3 件を表示）"),
+                        _ => format!("Source changes recorded for this verification: {count} paths (up to 3 shown)"),
+                    };
+                    items.push(format!("{label}: {examples} [{}]", localized_evidence_refs(evidence, language, "Not recorded")));
+                }
+            }
+            items
         })
         .unwrap_or_default();
     if let Some(release) = task_report.and_then(|report| report.release.as_ref()) {
@@ -2812,6 +2835,17 @@ fn localized_usage_items(
         "{totals_label}: {}",
         localized_usage_counts(&counts, language)
     ));
+    for estimate in usage.into_iter().flat_map(|usage| &usage.agent_estimates) {
+        let label = match language {
+            "zh" => "Agent 估算（不计入用量小计）",
+            "ja" => "Agent の推定（使用量集計の対象外）",
+            _ => "Agent estimate (excluded from usage totals)",
+        };
+        items.push(format!(
+            "{label}: {}",
+            localized_usage_counts(estimate, language)
+        ));
+    }
     for reference in usage.into_iter().flat_map(|usage| &usage.receipt_refs) {
         items.push(format!(
             "{receipt_label}: {} ({})",
@@ -2837,6 +2871,7 @@ fn localized_usage_items(
                 UsageSourceKind::ProviderReported => "provider-reported",
                 UsageSourceKind::HostReported => "host-reported",
                 UsageSourceKind::AgentDeclared => "agent-declared",
+                UsageSourceKind::AgentEstimate => "agent-estimate",
             })
             .collect::<Vec<_>>()
             .join(", ");
