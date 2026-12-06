@@ -1200,14 +1200,14 @@ enum WorkItemCommand {
         close: bool,
     },
     #[command(
-        about = "Inspect or close an expressly withdrawn archived review without a replacement"
+        about = "Inspect an expressly withdrawn archived review and its hosted close options"
     )]
     WithdrawnReview {
         #[arg(long, help = "Repository checkout containing the verified archive")]
         repo: PathBuf,
         #[arg(long, help = "Archived Work Item identifier")]
         id: String,
-        #[arg(long, requires_all = ["confirm_url", "expected_head", "reason"], help = "Close only the explicitly withdrawn review as its authenticated provider author")]
+        #[arg(long, requires_all = ["confirm_url", "expected_head", "reason"], help = "Check an explicitly withdrawn review; no request is sent if the host cannot enforce the exact head")]
         apply: bool,
         #[arg(
             long,

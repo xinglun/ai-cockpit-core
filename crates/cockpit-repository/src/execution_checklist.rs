@@ -805,13 +805,13 @@ mod tests {
         let parity = root.join("docs/reference/reference-parity.md");
         fs::create_dir_all(page.parent().unwrap()).unwrap();
         fs::create_dir_all(parity.parent().unwrap()).unwrap();
-        let baseline = include_str!("../../../docs/reference/reference-parity.md")
-            .replace("\r\n", "\n")
-            .trim()
-            .split("\n\n")
-            .take(2)
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let fixture_policy: serde_json::Value = serde_json::from_str(include_str!(
+            "../../cockpit-verification/src/historical_parity_policy.json"
+        ))
+        .unwrap();
+        let baseline = fixture_policy["locales"]["en"]["omission"]
+            .as_str()
+            .unwrap();
         fs::write(&page, "---\nworkItemId: WI-990-checklist\nlastVerifiedBy: WI-990-checklist\nstatus: in_progress\n---\n").unwrap();
         fs::write(
             &parity,

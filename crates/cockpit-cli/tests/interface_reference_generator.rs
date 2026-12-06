@@ -2,23 +2,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use cockpit_protocol::{CAPABILITY_SHOW_SURFACE_VALUES, WORK_ITEM_OUTCOME_SURFACE};
 use tempfile::tempdir;
 
 const BEGIN: &str = "<!-- AI_COCKPIT_INTERFACE_FACTS:BEGIN work-item-outcome -->";
-const END: &str = "<!-- AI_COCKPIT_INTERFACE_FACTS:END work-item-outcome -->";
 const REFERENCES: [(&str, &str); 3] = [
     ("docs/reference/commands.md", "en"),
     ("docs/reference/commands.zh-CN.md", "zh-CN"),
     ("docs/reference/commands.ja.md", "ja"),
 ];
 
-fn cli_render(repo: &Path, language: &str) -> String {
+fn cli_render(repo: &Path, language: &str, surface: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .args([
             "capability",
             "show",
             "--surface",
-            "work-item-outcome",
+            surface,
             "--format",
             "markdown",
             "--language",
@@ -37,6 +37,14 @@ fn cli_render(repo: &Path, language: &str) -> String {
         .expect("CLI renderer emits UTF-8")
         .trim_end_matches('\n')
         .to_owned()
+}
+
+fn cli_reference(repo: &Path, language: &str) -> String {
+    CAPABILITY_SHOW_SURFACE_VALUES
+        .iter()
+        .map(|surface| cli_render(repo, language, surface))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn reference_path(root: &Path, relative: &str) -> PathBuf {
@@ -67,20 +75,13 @@ fn generator_with_binary(repo: &Path, args: &[&str], binary: Option<&Path>) -> O
     command.output().expect("run Rust reference generator")
 }
 
-fn region(document: &str) -> &str {
-    let start = document.find(BEGIN).expect("begin marker");
-    let after_begin = &document[start..];
-    let finish = after_begin.find(END).expect("end marker") + END.len();
-    &after_begin[..finish]
-}
-
 #[test]
 fn check_is_read_only_and_write_replaces_only_the_generated_regions() {
     let root = tempdir().expect("temporary repository");
     let mut expected = Vec::new();
     let mut originals = Vec::new();
     for (relative, language) in REFERENCES {
-        let projection = cli_render(root.path(), language);
+        let projection = cli_reference(root.path(), language);
         originals.push(write_reference(root.path(), relative, &projection));
         expected.push(projection);
     }
@@ -112,8 +113,62 @@ fn check_is_read_only_and_write_replaces_only_the_generated_regions() {
         let document = fs::read_to_string(reference_path(root.path(), relative)).unwrap();
         assert!(document.starts_with(&format!("before:{relative}\n")));
         assert!(document.ends_with(&format!("\nafter:{relative}\n")));
-        assert_eq!(region(&document), projection);
+        assert_eq!(
+            document,
+            format!("before:{relative}\n{projection}\nafter:{relative}\n")
+        );
     }
+}
+
+#[test]
+fn a_missing_registered_interface_is_detected_and_generated_without_manual_edits() {
+    let root = tempdir().expect("temporary repository");
+    for (relative, language) in REFERENCES {
+        let outcome = cli_render(root.path(), language, WORK_ITEM_OUTCOME_SURFACE);
+        write_reference(root.path(), relative, &outcome);
+    }
+    let check = generator(root.path(), &["--check"]);
+    assert_eq!(check.status.code(), Some(1));
+    for surface in CAPABILITY_SHOW_SURFACE_VALUES
+        .iter()
+        .filter(|&&name| name != WORK_ITEM_OUTCOME_SURFACE)
+    {
+        assert!(String::from_utf8_lossy(&check.stderr).contains(*surface));
+    }
+    assert!(generator(root.path(), &["--write"]).status.success());
+    assert!(generator(root.path(), &["--check"]).status.success());
+    for (relative, language) in REFERENCES {
+        let expected = cli_reference(root.path(), language);
+        let document = fs::read_to_string(reference_path(root.path(), relative)).unwrap();
+        assert_eq!(
+            document,
+            format!("before:{relative}\n{expected}\nafter:{relative}\n")
+        );
+    }
+}
+
+#[test]
+fn non_outcome_drift_in_one_language_is_reported_and_repaired() {
+    let root = tempdir().expect("temporary repository");
+    for (relative, language) in REFERENCES {
+        let projection = cli_reference(root.path(), language);
+        write_reference(root.path(), relative, &projection);
+    }
+
+    let relative = REFERENCES[2].0;
+    let path = reference_path(root.path(), relative);
+    let original = fs::read_to_string(&path).unwrap();
+    let marker = "<!-- AI_COCKPIT_INTERFACE_FACTS:BEGIN audit-export -->";
+    let drifted = original.replacen(marker, &format!("{marker}\nstale"), 1);
+    assert_ne!(drifted, original);
+    fs::write(&path, &drifted).unwrap();
+    let check = generator(root.path(), &["--check"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check.stderr).contains(&format!("{relative}: audit-export")));
+    assert_eq!(fs::read_to_string(&path).unwrap(), drifted);
+    assert!(generator(root.path(), &["--write"]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(generator(root.path(), &["--check"]).status.success());
 }
 
 #[test]
@@ -144,7 +199,7 @@ fn check_and_write_are_mutually_exclusive() {
 fn configured_interface_binary_is_used_and_failures_are_reported() {
     let root = tempdir().expect("temporary repository");
     for (relative, language) in REFERENCES {
-        let projection = cli_render(root.path(), language);
+        let projection = cli_reference(root.path(), language);
         write_reference(root.path(), relative, &projection);
     }
 

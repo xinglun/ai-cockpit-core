@@ -1,4 +1,4 @@
-use crate::superseded_review::ReviewObservation;
+use crate::superseded_review::{CloseDispatch, ReviewClosePermit, ReviewObservation};
 use cockpit_protocol::superseded_review::{HostedReview, ReviewProvider, ReviewState};
 use serde_json::{Value, json};
 
@@ -230,8 +230,17 @@ impl crate::superseded_review::CloseOnlyHost for HostedReviewCli<'_> {
         observe_review_response(target, &self.execute(target, false)?)
     }
 
-    fn request_close(&self, target: &HostedReview, _: &str) {
-        let _ = self.execute(target, true);
+    fn request_close(&self, permit: ReviewClosePermit<'_>) -> CloseDispatch {
+        let target = permit.into_target();
+        let acknowledged = self
+            .execute(target, true)
+            .and_then(|value| observe_review_response(target, &value))
+            .is_some_and(|observation| observation.state == ReviewState::Closed);
+        if acknowledged {
+            CloseDispatch::Acknowledged
+        } else {
+            CloseDispatch::Indeterminate
+        }
     }
 }
 

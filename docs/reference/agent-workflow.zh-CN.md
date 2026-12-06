@@ -435,4 +435,4 @@ ai-cockpit __governance-integrity-source-only --repo . --report target/governanc
 
 关闭接口没有原子的提交校验。授权针对具体 PR／MR；运行前和运行后分别核对提交及状态。结果不明时，对同一对象用 `--observe` 复查；有试行记录就不重发。平台未适配或连接失败，不等于关闭成功。
 
-没有后继、明确撤回的审查用 `work-item withdrawn-review` 查看已归档审查和当前提交。执行要求准确 URL、提交和撤回原因，并核对托管平台已认证的审查作者。不删除分支或归档证据。
+没有后继、明确撤回的审查用 `work-item withdrawn-review` 查看已归档审查和当前提交。GitHub 和 GitLab 关闭时不能原子校验 HEAD，Cockpit 不会发送仅授权给指定提交的撤回请求。如需撤回，在平台页面查看并关闭，再刷新计划。Cockpit 不删除分支或归档证据。

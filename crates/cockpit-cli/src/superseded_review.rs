@@ -108,7 +108,16 @@ pub fn run(
         ClosedNow | AlreadyClosed | AlreadyMerged => {
             "No further close is needed. History and branches are retained."
         }
-        CloseUnconfirmed | RefreshWithoutReissuing | CheckProviderState => {
+        ClosedObservedWithoutAcknowledgement => {
+            "The host reports the review closed, but this request was not acknowledged. Do not reissue it."
+        }
+        ExactHeadUnsupported => {
+            "No close was requested. Use the hosted review page; the provider cannot enforce an exact head when closing."
+        }
+        AcknowledgedNeedsObservation
+        | CloseUnconfirmed
+        | RefreshWithoutReissuing
+        | CheckProviderState => {
             "Use --observe to refresh the same review without reissuing the close. If it remains open and you cannot verify the old request, use the provider's review page to resolve it."
         }
         ReplacementUnavailable => {
@@ -252,6 +261,9 @@ pub fn withdraw(
         AuthorizationDenied | AuthorizationUnavailable => {
             "No close was requested. Verify the authenticated provider author and refresh the exact project, base and head."
         }
+        ExactHeadUnsupported => {
+            "No close was requested. The provider cannot enforce an exact head when closing. If you choose to withdraw, review and close the item on the provider page, then refresh the plan."
+        }
         JournalUnavailable => {
             "No close was requested. Restore access to the local Git record before checking again."
         }
@@ -281,7 +293,7 @@ fn withdrawal_observation_next_action(
             "The provider state is unknown. Refresh without applying; do not request a close until the current state is known."
         }
         ReviewState::Open if existing_attempt == Some(false) => {
-            "Confirm the exact URL and current head before applying withdrawal."
+            "The provider cannot enforce an exact head when closing. If you choose to withdraw, review and close the item on the provider page, then refresh this plan without applying."
         }
         ReviewState::Open => {
             "A prior attempt may exist. Keep tracking this review without applying; if it remains open, inspect the provider record for the original request."
@@ -313,7 +325,7 @@ mod tests {
         }
         assert!(
             withdrawal_observation_next_action(Open, Some(false), NotRecorded)
-                .contains("before applying withdrawal")
+                .contains("cannot enforce an exact head")
         );
         for attempt in [Some(true), None] {
             assert!(
