@@ -1556,6 +1556,24 @@ fn document_permissions_do_not_create_a_projection_but_exact_ledger_targets_do()
 }
 
 #[test]
+fn exact_ledger_intent_remains_required_in_a_mixed_product_document_scope() {
+    let paths = [
+        "docs/reference/**".to_owned(),
+        "docs/reference/commands.md".to_owned(),
+        "docs/reference/reference-parity.md".to_owned(),
+    ];
+    let item = "WI-1001-document-boundary";
+    assert!(!cockpit_repository::documentation_scope_requires_projection(&paths[..2], item));
+    assert!(cockpit_repository::documentation_scope_requires_projection(
+        &paths, item
+    ));
+    assert!(cockpit_repository::documentation_scope_requires_projection(
+        &paths[2..],
+        item
+    ));
+}
+
+#[test]
 fn document_parity_preserves_full_ids_with_or_without_row_labels() {
     use cockpit_verification::parity_inputs::status_rows;
 
