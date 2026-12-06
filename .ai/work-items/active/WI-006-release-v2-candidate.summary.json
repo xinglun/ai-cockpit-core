@@ -1,0 +1,40 @@
+{
+  "changedPaths": [
+    ".ai/agent-interface.json",
+    ".ai/cockpit.toml",
+    ".ai/decisions/profile-v1.json",
+    ".ai/project.json"
+  ],
+  "checkpointAt": "2026-12-06T03:05:55Z",
+  "checkpointContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+  "checkpointCount": 1,
+  "checkpointRepositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+  "createdAt": "2026-12-06T03:05:54Z",
+  "lifecycleFacts": {
+    "start": {
+      "actorProvenance": "unknown",
+      "eventType": "work_item_started",
+      "occurredAt": "2026-12-06T03:05:54.038313000Z",
+      "recordedAt": "2026-12-06T03:05:54.038313000Z",
+      "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+      "runtimeVersion": "2.0.0",
+      "trackedDevelopmentBase": {
+        "remote": "origin",
+        "remoteBranchRef": "refs/heads/main",
+        "revision": "8681a92547d449ab3a5e76177e3f828b55425e41",
+        "trackingRef": "refs/remotes/origin/main"
+      }
+    }
+  },
+  "mode": "implementation",
+  "preflightAt": "2026-12-06T03:05:54Z",
+  "preflightContractDigest": "sha256:48503007c079f497f2396190510e02d7d61cb6e35ce0223fed4823966a66508f",
+  "preflightDecisionDigest": "sha256:59ca2cce06c52bd0078fbbcc102662f3e51bd02653f1a8671538205c8f103048",
+  "preflightRepositorySnapshotDigest": "sha256:9b6e525e6c007f2dc3626bd0ca4088df587a190b02aa3c1569f49bdc2f714402",
+  "preflightState": "yellow",
+  "protocolVersion": 1,
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "state": "checkpointed",
+  "updatedAt": "2026-12-06T03:05:55Z",
+  "workItemId": "WI-006-release-v2-candidate"
+}
