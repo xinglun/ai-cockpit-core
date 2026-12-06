@@ -704,3 +704,7 @@ Unavailable actual task usage remains `unknown`, with its reason, coverage and
 cutoff shown consistently in Markdown, summary and full Outcome. Frozen native
 reports retain their original bytes and cutoff; a historical missing field is
 shown as `historical_usage_not_recorded`, not zero-filled from current usage.
+
+`startAdvisory.executionChecklist` on `start` (under `start` with `--prepare`) and `executionChecklist` on `preflight` describe the current Contract's preparation. Use the listed document paths, frontmatter, and clean parity template when applicable, and resolve findings before forwarding a candidate. Re-run preflight after changing scope. `outside_declared_scope` is not permission to edit, and an item with no preparation issue found is not evidence of verification. Later receipts must be produced at their indicated stage.
+
+The verification receipt's `status` is preparation guidance. `pending_generation` means no usable verification receipt was found; it does not mean a job is running. `ready` requires the existing receipt check to accept the current Contract, source snapshot, and Runtime. `stale`, `contradictory`, and `unknown` are not ready. When verification moves the item to `finish` as its next safe action, read `verification` and `evidenceFreshness` from `work-item status --json` rather than rerunning preflight. Final gates still validate independently.
