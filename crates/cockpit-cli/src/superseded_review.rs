@@ -149,8 +149,8 @@ pub fn withdraw(
 ) -> Result<Value> {
     use cockpit_agent::superseded_review::{ReviewCloseBasis, execute_review_closeout};
     use cockpit_repository::superseded_review::{
-        claim_archived_review_withdrawal, plan_archived_review_withdrawal,
-        record_archived_review_withdrawal_observation,
+        archived_review_withdrawal_has_attempt, claim_archived_review_withdrawal,
+        plan_archived_review_withdrawal, record_archived_review_withdrawal_observation,
     };
     let Some(plan) = plan_archived_review_withdrawal(repo, id)? else {
         return Ok(json!({
@@ -161,25 +161,42 @@ pub fn withdraw(
     let target = plan.target();
     let observer = HostedReviewCli::read_only(repo, target);
     if !apply {
-        let observation = observer.observe(target);
-        let recorded = if let Some(value) = &observation {
-            record_archived_review_withdrawal_observation(
+        let observation = observer
+            .observe(target)
+            .filter(|value| &value.target == target);
+        let state = observation
+            .as_ref()
+            .map_or(ReviewState::Unknown, |value| value.state);
+        let existing_attempt = if state == ReviewState::Open {
+            archived_review_withdrawal_has_attempt(repo, &plan).ok()
+        } else {
+            None
+        };
+        let record = match observation
+            .as_ref()
+            .filter(|_| matches!(state, ReviewState::Closed | ReviewState::Merged))
+        {
+            Some(value) => match record_archived_review_withdrawal_observation(
                 repo,
                 &plan,
                 &value.target,
                 value.state,
                 &value.head,
-            )?
-        } else {
-            false
+            ) {
+                Ok(true) => ObservationRecord::Recorded,
+                Ok(false) => ObservationRecord::NotRecorded,
+                Err(_) => ObservationRecord::JournalUnavailable,
+            },
+            None => ObservationRecord::NotRecorded,
         };
         return Ok(json!({
             "plan": plan,
             "outcome": "plan_only",
-            "providerState": observation.as_ref().map(|value| value.state).unwrap_or(ReviewState::Unknown),
+            "providerState": state,
             "providerHead": observation.as_ref().map(|value| value.head.as_str()),
-            "terminalObservationRecorded": recorded,
-            "nextAction": "Confirm the exact URL and current head before applying withdrawal. If a prior request is uncertain, use this read-only plan again and do not resend."
+            "terminalObservationRecorded": record == ObservationRecord::Recorded,
+            "terminalObservationRecordStatus": record,
+            "nextAction": withdrawal_observation_next_action(state, existing_attempt, record),
         }));
     }
     let head = expected_head.context("The exact provider head is required.")?;
@@ -245,4 +262,64 @@ pub fn withdraw(
     Ok(
         json!({"plan":plan,"outcome":result,"terminalObservationRecordStatus":journal,"nextAction":next_action}),
     )
+}
+
+fn withdrawal_observation_next_action(
+    state: ReviewState,
+    existing_attempt: Option<bool>,
+    record: ObservationRecord,
+) -> &'static str {
+    match state {
+        ReviewState::Closed if record == ObservationRecord::JournalUnavailable => {
+            "The host reports the review closed, but the local observation could not be saved. Refresh without applying; no further close is needed."
+        }
+        ReviewState::Closed => "The host reports the review closed. No further close is needed.",
+        ReviewState::Merged => {
+            "The host reports the review merged. Continue its normal merged-review workflow; do not request a close."
+        }
+        ReviewState::Unknown => {
+            "The provider state is unknown. Refresh without applying; do not request a close until the current state is known."
+        }
+        ReviewState::Open if existing_attempt == Some(false) => {
+            "Confirm the exact URL and current head before applying withdrawal."
+        }
+        ReviewState::Open => {
+            "A prior attempt may exist. Keep tracking this review without applying; if it remains open, inspect the provider record for the original request."
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn withdrawal_refresh_only_offers_apply_for_a_confirmed_open_review_without_an_attempt() {
+        use ObservationRecord::{JournalUnavailable, NotRecorded, Recorded};
+        use ReviewState::{Closed, Merged, Open, Unknown};
+        for record in [Recorded, NotRecorded, JournalUnavailable] {
+            assert!(
+                withdrawal_observation_next_action(Closed, None, record)
+                    .contains("further close is needed")
+            );
+            assert!(
+                withdrawal_observation_next_action(Merged, None, record)
+                    .contains("normal merged-review workflow")
+            );
+            assert!(
+                withdrawal_observation_next_action(Unknown, None, record)
+                    .contains("Refresh without applying")
+            );
+        }
+        assert!(
+            withdrawal_observation_next_action(Open, Some(false), NotRecorded)
+                .contains("before applying withdrawal")
+        );
+        for attempt in [Some(true), None] {
+            assert!(
+                withdrawal_observation_next_action(Open, attempt, NotRecorded)
+                    .contains("without applying")
+            );
+        }
+    }
 }

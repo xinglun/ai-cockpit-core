@@ -441,7 +441,16 @@ fn record_review_attempt(
         .open(&path)
     {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !is_existing_regular(&path)? {
+                return Ok(false);
+            }
+            let observation = read_json(&path)?;
+            return Ok(observation["state"] == serde_json::json!(state)
+                && observation["review"] == serde_json::json!(subject)
+                && observation["observedHead"] == head
+                && observation["source"] == "hosted_provider_observation");
+        }
         Err(source) => return Err(ObserverError::Read { path, source }),
     };
     let value = serde_json::json!({
@@ -578,6 +587,19 @@ pub fn claim_archived_review_withdrawal(
     )
 }
 
+pub fn archived_review_withdrawal_has_attempt(
+    root: &Path,
+    plan: &ArchivedReviewWithdrawalPlan,
+) -> Result<bool, ObserverError> {
+    let directory = review_attempt_directory(root)?;
+    let path = review_attempt_path(&directory, &plan.target)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(ObserverError::Read { path, source }),
+    }
+}
+
 pub fn record_archived_review_withdrawal_observation(
     root: &Path,
     plan: &ArchivedReviewWithdrawalPlan,
@@ -586,7 +608,10 @@ pub fn record_archived_review_withdrawal_observation(
     head: &str,
 ) -> Result<bool, ObserverError> {
     use cockpit_protocol::superseded_review::ReviewState;
-    if subject != &plan.target || state != ReviewState::Closed || !valid_observed_head(head) {
+    if subject != &plan.target
+        || !matches!(state, ReviewState::Closed | ReviewState::Merged)
+        || !valid_observed_head(head)
+    {
         return Ok(false);
     }
     if plan_archived_review_withdrawal(root, &plan.work_item_id)?.as_ref() != Some(plan) {
@@ -610,6 +635,49 @@ pub fn record_archived_review_withdrawal_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_observation_is_distinct_and_the_same_observation_preserves_the_receipt() {
+        use cockpit_protocol::superseded_review::ReviewState;
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let target =
+            HostedReview::parse("github", "https://github.com/example/project/pull/1").unwrap();
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let unrelated_head = "123456789abcdef0123456789abcdef012345678";
+        let pending = serde_json::json!({"state":"pending_observation","observedHead":head});
+        assert_eq!(
+            claim_review_attempt(root, &target, &pending).unwrap(),
+            SupersededReviewClaim::Acquired
+        );
+        let record = |state, observed_head| {
+            record_review_attempt(root, &target, state, observed_head, |value| {
+                value == &pending && observed_head == head
+            })
+            .unwrap()
+        };
+        assert!(!record(ReviewState::Merged, unrelated_head));
+        assert!(record(ReviewState::Merged, head));
+        let path = review_attempt_path(&review_attempt_directory(root).unwrap(), &target)
+            .unwrap()
+            .with_extension("observed.json");
+        let original = std::fs::read(&path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&original).unwrap()["state"],
+            "merged"
+        );
+        assert!(record(ReviewState::Merged, head));
+        assert!(!record(ReviewState::Closed, head));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
 
     #[test]
     fn a_missing_archive_is_a_safe_no_action_plan() {
