@@ -1,0 +1,28 @@
+{
+  "actorProvenance": "unknown",
+  "closeRequired": true,
+  "createdAt": "2026-12-06T03:35:20Z",
+  "files": {
+    "contractDigest": "sha256:66c14e9cc29a9b9cf6e708888dc3934ad921210deaf2401a5886d7b1fe1a493f",
+    "contractPath": ".ai/work-items/archive/WI-006-release-v2-candidate.contract.json",
+    "eventsDigest": "sha256:16ab859db3feab6c6a6efe729ffca7e2b930138b09700907223eb957809cb684",
+    "eventsPath": ".ai/work-items/archive/WI-006-release-v2-candidate.events.jsonl",
+    "outcomeDigest": "sha256:2242a49408dc4db4a0393451fd02328cdf8d5eeb2f8c47fd56234021fe3e1286",
+    "outcomePath": ".ai/work-items/archive/WI-006-release-v2-candidate.outcome.json",
+    "summaryDigest": "sha256:ed878675f4ddfb2ff7b25713c29c9bc74b2f761615abbf8ca21a170a7a6ac8ff",
+    "summaryPath": ".ai/work-items/archive/WI-006-release-v2-candidate.summary.json",
+    "taskReportDigest": "sha256:155ceb7d75f7069747a4524a7a357b9e4f26b56d78b71acf2432a0d2c2127857",
+    "taskReportMarkdownDigest": "sha256:27d94794e59a19dd5d629e19b8bbcf8cc0c64361d511dc71c5a96ac46e837e42",
+    "taskReportMarkdownPath": ".ai/work-items/archive/WI-006-release-v2-candidate.task-report.md",
+    "taskReportPath": ".ai/work-items/archive/WI-006-release-v2-candidate.task-report.json"
+  },
+  "historicalArtifacts": [],
+  "occurredAt": "2026-12-06T03:35:20.197674000Z",
+  "protocolVersion": 1,
+  "recordedAt": "2026-12-06T03:35:20.197674000Z",
+  "repositoryId": "sha256:c0eb1017b0440f9efcbeb4b99e601bd576ab2060897414e2f9398ffd82a3dd3c",
+  "runtimeDigest": "sha256:7cab606318049009a1055241ce89e7f2bfee8b5694762db474ad37efe4276fd3",
+  "runtimeVersion": "2.0.0",
+  "state": "archived",
+  "workItemId": "WI-006-release-v2-candidate"
+}
