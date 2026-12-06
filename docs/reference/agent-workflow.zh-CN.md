@@ -411,6 +411,12 @@ checkpoint 前先保存完整 typed 计划。验收编号使用 `S01` 等规范�
 
 `start` 的 `startAdvisory.executionChecklist`（使用 `--prepare` 时位于 `start` 内）和 `preflight` 的 `executionChecklist` 会列出当前 Contract 所需的准备工作。按需使用文档路径、frontmatter 和干净 parity 模板，在推进候选前处理提示。范围变更后重跑 preflight。`outside_declared_scope` 不是编辑许可，没有准备问题也不等于验证通过；后续回执必须在对应阶段实际取得。 范围涉及公开 CLI 帮助时，`publicHelpPreparation` 提前列出三语命令目录和已注册的 `ci_public_help` 命令。修改公开命令后先更新目录并在本机运行这项检查，再交给 CI。CI 门禁仍独立执行。
 
+文档范围授予编辑权限，不自动要求登记工作项。宽泛的文档通配符不触发登记；精确指定台账文件、显式策略或已有登记仍按原规则校验。只交付源码时，推送前对同一候选提交的干净检出执行检查，不要复制本机工作项或回执来让检查通过。
+
+```text
+ai-cockpit __governance-integrity-source-only --repo . --report target/governance-integrity-report.json
+```
+
 验证回执的 `status` 只作准备提示。`pending_generation` 表示还没有可用回执，不代表某个任务正在运行。只有原有验证器接受与当前 Contract、源码快照及 Runtime 绑定的回执，才显示 `ready`；`stale`、`contradictory`、`unknown` 都不算就绪。实际验证后，如果下一步已是 `finish`，直接看 `work-item status --json` 的 `verification` 和 `evidenceFreshness`，不用重跑 preflight。最终门禁仍独立检查。
 
 ## 旧 PR／MR 被替代后的收尾

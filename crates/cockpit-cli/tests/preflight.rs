@@ -652,6 +652,17 @@ fn preflight_rejects_a_repository_with_an_unsupported_future_schema() {
 
 #[test]
 fn start_and_preflight_expose_the_same_gate_derived_checklist() {
+    assert_documentation_checklist(
+        "docs/reference/reference-parity.ja.md,docs/work-items/**,crates/cockpit-cli/src/**",
+        true,
+    );
+    assert_documentation_checklist(
+        "docs/reference/**,docs/work-items/**,crates/cockpit-cli/src/**",
+        false,
+    );
+}
+
+fn assert_documentation_checklist(scope: &str, requires_registration: bool) {
     let directory = tempfile::tempdir().expect("fixture repository");
     let root = directory.path();
     assert!(
@@ -699,7 +710,7 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             "--goal",
             "discover requirements before writing",
             "--scope",
-            "docs/work-items/**,docs/reference/reference-parity*,crates/cockpit-cli/src/**",
+            scope,
             "--acceptance",
             "list documentation requirements",
             "--authority",
@@ -742,13 +753,18 @@ fn start_and_preflight_expose_the_same_gate_derived_checklist() {
             "public_help"
         ])
     );
-    assert_eq!(checklist["documentation"], "required");
-    assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
-    assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
-    assert_eq!(
-        checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
-        id
-    );
+    if requires_registration {
+        assert_eq!(checklist["documentation"], "required");
+        assert_eq!(checklist["documents"].as_array().unwrap().len(), 6);
+        assert_eq!(checklist["documents"][0]["status"], "needs_preparation");
+        assert_eq!(
+            checklist["documents"][0]["requiredFrontmatter"]["workItemId"],
+            id
+        );
+    } else {
+        assert_eq!(checklist["documentation"], "not_applicable");
+        assert_eq!(checklist["documents"], serde_json::json!([]));
+    }
 
     let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
     let before = fs::read(&contract).expect("Contract bytes");

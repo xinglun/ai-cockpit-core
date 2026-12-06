@@ -18480,8 +18480,14 @@ fn has_existing_documentation_registration(
     root: &Path,
     work_item_id: &str,
 ) -> Result<bool, ObserverError> {
-    for suffix in ["", ".zh-CN", ".ja"] {
-        let path = root.join(format!("docs/reference/reference-parity{suffix}.md"));
+    for suffix in PROJECTION_LOCALE_SUFFIXES {
+        let page = root.join(projection_page_path(work_item_id, suffix));
+        match fs::symlink_metadata(&page) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(ObserverError::Read { path: page, source }),
+        }
+        let path = root.join(projection_parity_path(suffix));
         let bytes = match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(source) => {
@@ -18605,10 +18611,9 @@ fn documentation_projection_is_required(
 }
 
 fn scope_requires_documentation_projection(scope: &[String], projection_paths: &[String]) -> bool {
-    scope.iter().any(|scope| {
-        projection_paths
-            .iter()
-            .any(|path| scope_pattern_matches_path(scope, path) != Some(false))
+    scope.iter().any(|entry| {
+        !scope_pattern_is_unsafe(entry)
+            && projection_paths.contains(&normalized_scope_pattern(entry))
     })
 }
 

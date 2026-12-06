@@ -314,6 +314,17 @@ pub(super) fn execution_checklist(root: &Path, contract: &Contract) -> Execution
                         .then_some(VerificationReceiptStatus::PendingGeneration),
                 }
             }));
+    } else if contract
+        .required_evidence_classes
+        .iter()
+        .any(|class| is_verification_evidence_class(class))
+    {
+        checklist.evidence.push(ChecklistEvidence {
+            kind: EvidenceKind::RuntimeRecord,
+            stage: EvidenceStage::BeforeFinish,
+            path_or_class: format!(".ai/evidence/{}.verification.json", contract.work_item_id),
+            status: Some(VerificationReceiptStatus::PendingGeneration),
+        });
     }
     checklist
 }

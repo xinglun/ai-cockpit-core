@@ -464,6 +464,12 @@ checkpoint 前に完全な typed plan を保存します。受入 ID は `S01` �
 
 `start` の `startAdvisory.executionChecklist`（`--prepare` の場合は `start` 内）と `preflight` の `executionChecklist` は、現在の Contract に必要な準備を示します。該当する文書のパス、frontmatter、クリーンな parity テンプレートを使い、候補を進める前に指摘を解消してください。範囲を変更したら preflight をやり直します。`outside_declared_scope` は編集の許可ではなく、準備上の指摘がないことは検証の証拠ではありません。後続の証跡は指定の段階で取得します。 公開 CLI のヘルプに影響する範囲では、`publicHelpPreparation` に生成対象の三言語のコマンド一覧と、登録済みの `ci_public_help` コマンドを表示します。公開コマンドを変更したら一覧を更新し、CI に送る前にローカルでこのチェックを実行します。CI のゲートも従来どおり独立して実行します。
 
+文書のスコープは編集許可であり、作業項目台帳への登録を意味しません。文書を含む広いパターンだけでは登録は不要です。台帳の具体的なファイル、明示的なポリシー、既存の登録には従来の検査が適用されます。ソースのみを配布する場合は、プッシュ前に候補コミットのクリーンなチェックアウトで検査し、ローカルの作業項目や証跡をコピーして検査を通してはいけません。
+
+```text
+ai-cockpit __governance-integrity-source-only --repo . --report target/governance-integrity-report.json
+```
+
 検証証跡の `status` は準備の案内です。`pending_generation` は使用できる検証証跡がまだないことを示し、実行中であるとの断定ではありません。`ready` は現在の Contract、ソース状態と Runtime に対する既存の検証証跡チェックを通った場合にのみ表示します。`stale`、`contradictory`、`unknown` は証跡を利用できない状態です。検証後に次の安全な操作が `finish` なら、preflight をやり直すのではなく、`work-item status --json` の `verification` と `evidenceFreshness` を確認します。最終ゲートは別に判定します。
 
 ## 置換された PR・MR の後処理

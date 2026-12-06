@@ -707,6 +707,12 @@ shown as `historical_usage_not_recorded`, not zero-filled from current usage.
 
 `startAdvisory.executionChecklist` on `start` (under `start` with `--prepare`) and `executionChecklist` on `preflight` describe the current Contract's preparation. Use the listed document paths, frontmatter, and clean parity template when applicable, and resolve findings before forwarding a candidate. Re-run preflight after changing scope. `outside_declared_scope` is not permission to edit, and an item with no preparation issue found is not evidence of verification. Later receipts must be produced at their indicated stage. If the scope affects public CLI help, `publicHelpPreparation` lists the three generated command references and the registered `ci_public_help` command. Update those references when changing public commands and run that check locally before sending the candidate to CI. The CI gate still runs independently.
 
+Document scope grants permission to edit; it does not by itself require a Work Item ledger entry. Broad document patterns do not trigger one. An exact ledger artifact, an explicit policy requirement or an existing registration still does. For source-only delivery, check the clean checkout of the exact candidate before pushing; do not copy the local Work Item or its evidence to make the check pass.
+
+```text
+ai-cockpit __governance-integrity-source-only --repo . --report target/governance-integrity-report.json
+```
+
 The verification receipt's `status` is preparation guidance. `pending_generation` means no usable verification receipt was found; it does not mean a job is running. `ready` requires the existing receipt check to accept the current Contract, source snapshot, and Runtime. `stale`, `contradictory`, and `unknown` are not ready. When verification moves the item to `finish` as its next safe action, read `verification` and `evidenceFreshness` from `work-item status --json` rather than rerunning preflight. Final gates still validate independently.
 
 ## Review cleanup after replacement
