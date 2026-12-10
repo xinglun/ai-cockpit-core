@@ -675,6 +675,12 @@ impl Drop for LockedSubject {
     }
 }
 
+enum PendingPublication {
+    Recover,
+    Hold,
+    Refuse,
+}
+
 impl LockedSubject {
     fn new(
         root: &Path,
@@ -683,8 +689,7 @@ impl LockedSubject {
         ai: &Dir,
         verification: PublicationBoundary,
         file: fs::File,
-        recover_pending: bool,
-        hold_pending_for_recording: bool,
+        pending_publication: PendingPublication,
     ) -> Result<Rc<Self>, ObserverError> {
         let subject = Rc::new(Self {
             repository_id: pinned_repository_id(root, ai)?,
@@ -697,10 +702,14 @@ impl LockedSubject {
         });
         subject.require_subject(root, work_item_id)?;
         let pending = subject.verification.pending()?;
-        match publication_startup_route!(recover_pending, pending) {
+        match publication_startup_route!(
+            matches!(pending_publication, PendingPublication::Recover),
+            pending
+        ) {
             PublicationStartup::Committed => {}
             PublicationStartup::Recover => RecordStore::open(&subject)?.recover()?,
-            PublicationStartup::Refuse if hold_pending_for_recording => {}
+            PublicationStartup::Refuse
+                if matches!(pending_publication, PendingPublication::Hold) => {}
             PublicationStartup::Refuse => {
                 return Err(ObserverError::State {
                     path: subject.verification.path.clone(),
@@ -948,8 +957,13 @@ fn shared_subject(
         &ai,
         boundary,
         file,
-        publication_read_can_recover!(mode),
-        mode == ReadMode::PendingStatusHint,
+        if publication_read_can_recover!(mode) {
+            PendingPublication::Recover
+        } else if mode == ReadMode::PendingStatusHint {
+            PendingPublication::Hold
+        } else {
+            PendingPublication::Refuse
+        },
     )
     .map(Some)
 }
@@ -1206,7 +1220,17 @@ pub(super) fn acquire_for(
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
     let authority_only = retain_pending_during_authority_termination!(purpose);
     let subject = LockedSubject::new(
-        root, work_item_id, pinned_root, &ai, boundary, lock, !authority_only, authority_only,
+        root,
+        work_item_id,
+        pinned_root,
+        &ai,
+        boundary,
+        lock,
+        if authority_only {
+            PendingPublication::Hold
+        } else {
+            PendingPublication::Recover
+        },
     )?;
     if matches!(purpose, WriterPurpose::Competing) {
         ordinary_finish::competing(&subject)?;
@@ -1248,8 +1272,16 @@ fn acquire_existing_nonrepairing_writer(
     };
     wait_for_writer_lock(&lock, &path, work_item_id)?;
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
-    LockedSubject::new(root, work_item_id, pinned_root, &ai, boundary, lock, false, true)
-        .map(LifecycleLockGuard)
+    LockedSubject::new(
+        root,
+        work_item_id,
+        pinned_root,
+        &ai,
+        boundary,
+        lock,
+        PendingPublication::Hold,
+    )
+    .map(LifecycleLockGuard)
 }
 
 const LIFECYCLE_WRITER_WAIT_LIMIT: Duration = Duration::from_secs(10);

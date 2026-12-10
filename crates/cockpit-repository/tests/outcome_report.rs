@@ -2933,13 +2933,13 @@ fn fresh_archive_handoff_cannot_present_a_different_valid_same_wi_archive() {
 }
 
 #[test]
-fn report_only_file_size_is_frozen_at_finish_without_changing_outcome_color() {
+fn object_file_size_is_advisory_even_with_legacy_block_configuration() {
     let repo = repository();
     let root = repo.path();
     let id = "WI-FILE-SIZE-OUTCOME";
     let config = root.join(".ai/cockpit.toml");
     let unchanged = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("{unchanged}\n[file_size]\nred_action = \"report_only\"\n[file_size.source]\nyellow_bytes = 5\nred_bytes = 10\n[file_size.documentation]\nyellow_bytes = 50\nred_bytes = 100\n")).unwrap();
+    fs::write(&config, format!("{unchanged}\n[file_size]\nred_action = \"block\"\n[file_size.source]\nyellow_bytes = 5\nred_bytes = 10\n[file_size.documentation]\nyellow_bytes = 50\nred_bytes = 100\n")).unwrap();
     ready_with_source_scope(&repo, id);
     finish_work_item(root, id).unwrap();
     archive_work_item(root, id).unwrap();

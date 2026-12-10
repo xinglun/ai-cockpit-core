@@ -19,6 +19,8 @@ use super::{
     SCOPE_RECOVERY_NATIVE,
 };
 
+pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[FILE_SIZE_NATIVE_GATE, "ci_hci_prepared_start_cli"];
+
 pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",

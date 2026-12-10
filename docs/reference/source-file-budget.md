@@ -39,3 +39,5 @@ direction, public entry points, and relevant regressions. Verify that gates
 and formal verification still track moved implementation paths and that
 documentation anchors still resolve. Ordinary yellow warnings remain
 non-blocking; the green target applies to reviewers accepting a red repair.
+
+Release preflight and release source-quality gates require every governed Core file to be green. A yellow file remains non-blocking in ordinary development, but rejects a release candidate until it is green.

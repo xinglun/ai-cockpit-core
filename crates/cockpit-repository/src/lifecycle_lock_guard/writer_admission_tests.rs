@@ -160,7 +160,7 @@ fn occupied_writer_returns_a_scoped_retry_without_touching_the_held_work_item() 
         3,
         "the ordinary, exact-finish and termination writers must each return before the existing owner releases"
     );
-    assert_eq!(other_ok.unwrap(), true);
+    assert!(other_ok.unwrap());
     assert!(matches!(
         busy_status,
         Some(ObserverError::State { message, .. }) if message == "verification_publication_busy"

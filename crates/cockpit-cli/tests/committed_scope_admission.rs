@@ -510,8 +510,26 @@ fn file_size_is_reported_immediately_in_cli_and_mcp_for_core_and_object_reposito
         );
         let original_contract = fs::read(root.join(CONTRACT)).unwrap();
         let output = cli(root, &["verify", "--work-item", ID, "--plan-only"]);
-        assert!(!output.status.success(), "{output:?}");
         let verify = json_stdout(&output);
+        if !core {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(verify["state"], "planned", "{verify}");
+            let advisory = mcp(
+                root,
+                "verify",
+                json!({
+                    "workItemId": ID,
+                    "command": "cargo",
+                    "args": ["test", "--locked", "--offline"],
+                    "planOnly": true
+                }),
+            );
+            assert_eq!(advisory["state"], "planned", "{advisory}");
+            assert!(!root.join("target/committed-scope-started").exists());
+            assert_eq!(fs::read(root.join(CONTRACT)).unwrap(), original_contract);
+            continue;
+        }
+        assert!(!output.status.success(), "{output:?}");
         let result = mcp_result(
             root,
             "verify",
@@ -525,7 +543,7 @@ fn file_size_is_reported_immediately_in_cli_and_mcp_for_core_and_object_reposito
         assert_eq!(result["isError"], true, "{result}");
         let mcp_error = result.to_string();
         let cli_error = verify["diagnostic"].as_str().unwrap_or_default();
-        let path = if core { "oversized.md" } else { "owned.txt" };
+        let path = "oversized.md";
         for diagnostic in [cli_error, mcp_error.as_str()] {
             assert!(diagnostic.contains("🔴"), "{diagnostic}");
             assert!(diagnostic.contains(path), "{diagnostic}");

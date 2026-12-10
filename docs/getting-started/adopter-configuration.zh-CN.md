@@ -56,4 +56,4 @@ yellow_bytes = 26215
 red_bytes = 32768
 ```
 
-`red_action = "block"` 会硬拦截红灯。可在 `[file_size]` 下把 `debt_baseline` 设置为已接受的基线提交完整对象 ID。只有同一路径大小没有增加、且比较基线中仍为红灯的文件可豁免。不要通过前移基线来清除问题。硬红灯会列出文件、大小、阈值和绿灯目标；修复后在原工作项重跑验证。
+对象仓库只报告警告，不阻断验证或收尾。旧的 `red_action = "block"` 配置仍可读取，但按告警处理；可用 `debt_baseline` 区分已有维护债和新增超限。Core 继续执行自己的[强制源码大小限制](../reference/source-file-budget.zh-CN.md)。

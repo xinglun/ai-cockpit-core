@@ -1060,7 +1060,7 @@ fn record_verification_internal(
         } else if reconcile_blocked_outcome {
             refresh_active_outcome_after_recovery_verification(
                 recoverable,
-                &lifecycle,
+                lifecycle,
                 &root,
                 work_item_id,
                 current_runtime,

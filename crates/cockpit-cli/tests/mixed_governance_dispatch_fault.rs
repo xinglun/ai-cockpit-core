@@ -159,7 +159,7 @@ impl Fixture {
         ))
     }
 
-    fn from_mcp(&self, controls: &Value) -> Value {
+    fn submit_via_mcp(&self, controls: &Value) -> Value {
         mcp(
             &self.cli,
             self.root(),
@@ -170,7 +170,7 @@ impl Fixture {
         )
     }
 
-    fn from_cli(&self, controls: &Value) -> Output {
+    fn submit_via_cli(&self, controls: &Value) -> Output {
         let input = self.root().join(".git/cli-fixture-controls.json");
         let identity = self.root().join(".git/cli-fixture-caller.json");
         fs::write(&input, serde_json::to_vec(controls).unwrap()).unwrap();
@@ -210,21 +210,21 @@ impl Fixture {
 #[test]
 fn mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state() {
     let fixture = Fixture::new();
-    let published = expect_mcp_success(fixture.from_mcp(&fixture.request));
+    let published = expect_mcp_success(fixture.submit_via_mcp(&fixture.request));
     assert_eq!(
         published["decisionEvidence"],
         fixture.request["decisionEvidence"]
     );
     let receipt = fs::read(fixture.suffix()).unwrap();
     fs::write(&fixture.summary, &fixture.original_summary).unwrap();
-    let mcp = fixture.from_mcp(&fixture.request);
+    let mcp = fixture.submit_via_mcp(&fixture.request);
     assert_eq!(mcp["isError"], true, "{mcp}");
     assert!(
         mcp.to_string()
             .contains("mixed_governance_legacy_receipt_unbound"),
         "{mcp}"
     );
-    let cli = fixture.from_cli(&fixture.request);
+    let cli = fixture.submit_via_cli(&fixture.request);
     assert!(!cli.status.success(), "{cli:?}");
     assert!(
         String::from_utf8_lossy(&cli.stderr).contains("mixed_governance_legacy_receipt_unbound"),
@@ -308,11 +308,11 @@ fn mixed_governance_native_dispatch_resumes_real_repository_child_cut() {
             assert_eq!(fs::read(fixture.suffix()).unwrap(), before);
         }
         let resolved = if use_cli {
-            let output = fixture.from_cli(&fixture.request);
+            let output = fixture.submit_via_cli(&fixture.request);
             assert!(output.status.success(), "{phase}: {output:?}");
             serde_json::from_slice::<Value>(&output.stdout).unwrap()
         } else {
-            expect_mcp_success(fixture.from_mcp(&fixture.request))
+            expect_mcp_success(fixture.submit_via_mcp(&fixture.request))
         };
         assert_eq!(
             resolved["decisionEvidence"],
@@ -328,7 +328,7 @@ fn mixed_governance_native_dispatch_resumes_real_repository_child_cut() {
         );
         let summary = fs::read(&fixture.summary).unwrap();
         let receipt = fs::read(fixture.suffix()).unwrap();
-        let replay = expect_mcp_success(fixture.from_mcp(&fixture.request));
+        let replay = expect_mcp_success(fixture.submit_via_mcp(&fixture.request));
         assert_eq!(replay, resolved, "{phase}");
         assert_eq!(fs::read(&fixture.summary).unwrap(), summary);
         assert_eq!(fs::read(fixture.suffix()).unwrap(), receipt);
@@ -355,10 +355,10 @@ fn mixed_governance_native_terminal_receipt_loss_reports_safe_exit_without_writi
         .unwrap()
     };
     let intent = read_intent();
-    let refusal = fixture.from_mcp(&fixture.request);
+    let refusal = fixture.submit_via_mcp(&fixture.request);
     assert_eq!(refusal["isError"], true, "{refusal}");
     let mcp = refusal["content"][0]["text"].as_str().unwrap();
-    let refusal = fixture.from_cli(&fixture.request);
+    let refusal = fixture.submit_via_cli(&fixture.request);
     assert!(!refusal.status.success(), "{refusal:?}");
     let cli = String::from_utf8(refusal.stderr).unwrap();
     for diagnostic in [mcp, &cli] {

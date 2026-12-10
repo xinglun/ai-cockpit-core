@@ -51,7 +51,7 @@ mod mixed_governance_paired_contract;
 
 #[path = "cockpit_hci_formal/native_gates.rs"]
 mod native_gates;
-use native_gates::GATES;
+use native_gates::{EXPLICIT_EXACT_GATES, GATES};
 #[path = "cockpit_hci_formal/intake_proofs.rs"]
 mod intake_proofs;
 use intake_proofs::*;
@@ -903,6 +903,10 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
     let mut cargo = command[2..].splitn(2, |argument| argument == "--");
     let cargo_side = cargo.next().unwrap_or_default();
     let libtest_side = cargo.next();
+    ensure!(
+        !EXPLICIT_EXACT_GATES.contains(&id) || libtest_side.is_some(),
+        "{id}: critical behavior requires explicit exact native Cargo filters"
+    );
     let name = |value: &str| {
         !value.is_empty()
             && value
@@ -2458,6 +2462,50 @@ mod required_archived_verification_derivative_regression {
         assert_eq!(keys(Route::Quality, MANIFEST), all);
         assert_eq!(keys(Route::Release, proof.path), all);
         assert!(all.contains("batchAuthorityInheritance"));
+    }
+}
+
+#[cfg(test)]
+mod critical_behavior_regression {
+    use super::*;
+
+    #[test]
+    fn prepared_checkpoint_behavior_gate_requires_its_explicit_registered_cases() {
+        let id = "ci_hci_prepared_start_cli";
+        let required = named_native_gate_tests(id).unwrap();
+        let broad = [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "governance_reachability",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert!(
+            validate_native_gate_command(id, &broad, required).is_err(),
+            "an unfiltered run must not certify the critical cases"
+        );
+        let mut exact = broad;
+        exact.extend(["--", "--exact"].into_iter().map(str::to_owned));
+        exact.extend(required.iter().map(|name| (*name).to_owned()));
+        assert!(validate_native_gate_command(id, &exact, required).is_ok());
+        exact.retain(|name| !name.starts_with("idle_checkpoint::"));
+        assert!(validate_native_gate_command(id, &exact, required).is_err());
+        let inventory = required
+            .iter()
+            .map(|name| format!("{name}: test\n"))
+            .collect::<String>();
+        assert!(check_inventory(id, required, &inventory, "").is_ok());
+        let incomplete = inventory
+            .lines()
+            .filter(|line| !line.starts_with("idle_checkpoint::"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(check_inventory(id, required, &incomplete, "").is_err());
     }
 }
 

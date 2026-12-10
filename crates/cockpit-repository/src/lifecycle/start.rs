@@ -1034,19 +1034,17 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     ) {
         report["cleanupRecheck"] = serde_json::json!(scan);
     }
-    if checkpointed {
-        if let Some(observe) = hosted_observer
-            && let Some(handoff) =
-                super::super::cleanup_recheck::hosted_handoff::recheck_after_start(
-                    root,
-                    work_item_id,
-                    runtime,
-                    caller,
-                    observe,
-                )
-        {
-            report["hostedHandoffRecheck"] = serde_json::json!(handoff);
-        }
+    if checkpointed
+        && let Some(observe) = hosted_observer
+        && let Some(handoff) = super::super::cleanup_recheck::hosted_handoff::recheck_after_start(
+            root,
+            work_item_id,
+            runtime,
+            caller,
+            observe,
+        )
+    {
+        report["hostedHandoffRecheck"] = serde_json::json!(handoff);
     }
     schedule_start_cleanup(root, declaration.prepare, checkpointed, schedule_discovery);
     Ok(report)

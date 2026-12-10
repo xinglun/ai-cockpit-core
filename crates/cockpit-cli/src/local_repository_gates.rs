@@ -2478,9 +2478,17 @@ mod bounded_gate_stop_regression {
         assert!(status.is_none());
         assert!(polls >= 2);
         assert!(start.elapsed() < Duration::from_secs(1));
-        assert!(gate_stop_unconfirmed!(status.is_some(), true));
-        assert!(gate_stop_unconfirmed!(true, false));
-        assert!(!gate_stop_unconfirmed!(true, true));
+        for (direct_reaped, tree_stopped, expected) in [
+            (status.is_some(), true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            assert_eq!(
+                gate_stop_unconfirmed!(direct_reaped, tree_stopped),
+                expected,
+                "direct_reaped={direct_reaped}, tree_stopped={tree_stopped}"
+            );
+        }
 
         let fixture = tempfile::tempdir().expect("private evidence fixture");
         let capture = fixture.path().join("capture");

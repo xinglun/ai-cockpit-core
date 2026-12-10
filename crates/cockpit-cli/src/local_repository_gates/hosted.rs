@@ -205,16 +205,18 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
     } else {
         &prepared.route.base_revision
     };
-    let policy = session::capture(
-        Command::new(&prepared.binary)
-            .arg("__first-party-script-policy")
-            .arg("--repo")
-            .arg(&prepared.repository)
-            .args(["--base", comparison_base, "--head", &policy_head])
-            .current_dir(&prepared.repository)
-            .stdin(Stdio::null()),
-        Some(VERIFICATION_NODE_TIMEOUT),
-    );
+    let mut command = Command::new(&prepared.binary);
+    command
+        .arg("__first-party-script-policy")
+        .arg("--repo")
+        .arg(&prepared.repository)
+        .args(["--base", comparison_base, "--head", &policy_head])
+        .current_dir(&prepared.repository)
+        .stdin(Stdio::null());
+    if prepared.route.stage == "release" {
+        command.arg("--require-green-file-sizes");
+    }
+    let policy = session::capture(&mut command, Some(VERIFICATION_NODE_TIMEOUT));
     let (code, error) = match policy {
         Ok((output, None)) if output.status.success() => {
             eprint!("{}", String::from_utf8_lossy(&output.stderr));

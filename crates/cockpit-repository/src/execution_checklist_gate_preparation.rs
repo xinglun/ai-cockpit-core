@@ -85,10 +85,9 @@ pub(super) fn expects_core_manifest(root: &Path, base: Option<&str>) -> Result<b
         matches!(base.len(), 40 | 64)
             && base.bytes().all(|byte| byte.is_ascii_hexdigit())
             && head.as_deref().ok() != Some(*base)
-    }) {
-        if git.committed_regular_paths_bounded(base, &IDENTITY_PATHS, 4096)? {
-            return Ok(true);
-        }
+    }) && git.committed_regular_paths_bounded(base, &IDENTITY_PATHS, 4096)?
+    {
+        return Ok(true);
     }
     head.map(|_| false)
 }

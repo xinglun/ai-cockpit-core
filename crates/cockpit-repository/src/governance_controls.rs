@@ -1937,7 +1937,16 @@ fn record_work_item_governance_controls_with_destinations(
         if let Some(mixed) = mixed {
             let notice = apply_knowledge(&mut summary, &evidence);
             let mut written = mixed_governance_publication::publish(
-                root, work_item_id, controls, &evidence, &value, &original_summary, summary, mixed,
+                root,
+                work_item_id,
+                controls,
+                &evidence,
+                &value,
+                mixed_governance_publication::SummaryUpdate {
+                    original: &original_summary,
+                    proposed: summary,
+                },
+                mixed,
             )?;
             if let Some(notice) = notice {
                 written["knowledgeRecommendation"] = notice;

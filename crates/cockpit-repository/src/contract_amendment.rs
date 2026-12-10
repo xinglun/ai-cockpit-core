@@ -1895,7 +1895,7 @@ pub(crate) use resource_transition::{
     resource_transition_verify_preflight_proof,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use activation_custody::ACTIVATION_HISTORY_FAILURE;
 
 #[cfg(test)]

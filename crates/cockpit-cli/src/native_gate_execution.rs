@@ -712,28 +712,6 @@ fn write_unconfirmed_gate_result(
     )
 }
 
-#[cfg(test)]
-mod unconfirmed_gate_result_tests {
-    use super::*;
-
-    #[test]
-    fn native_gate_publishes_cleanup_uncertainty_even_without_output_capture() {
-        let directory = tempfile::tempdir().expect("isolated result directory");
-        let path = directory.path().join("native-result.json");
-        let log = directory.path().join("preserved.log");
-        fs::write(&log, b"partial output").unwrap();
-        write_unconfirmed_gate_result(directory.path(), "test-gate", None, true, None).unwrap();
-        let result: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(result["gateId"], "test-gate");
-        assert_eq!(result["spawned"], true);
-        assert_eq!(result["timedOut"], true);
-        assert_eq!(result["cleanupUncertain"], true);
-        assert_eq!(result["captureComplete"], false);
-        assert!(result["exitCode"].is_null());
-        assert_eq!(fs::read(log).unwrap(), b"partial output");
-    }
-}
-
 pub(crate) fn run_supervised_command(
     command: VerificationCommand,
     capture_directory: &Path,
@@ -1018,4 +996,26 @@ fn write_result(directory: &Path, result: &NativeGateResult<'_>) -> Result<()> {
     let mut file = options.open(path).context("create native gate result")?;
     file.write_all(&bytes).context("write native gate result")?;
     file.sync_all().context("sync native gate result")
+}
+
+#[cfg(test)]
+mod unconfirmed_gate_result_tests {
+    use super::*;
+
+    #[test]
+    fn native_gate_publishes_cleanup_uncertainty_even_without_output_capture() {
+        let directory = tempfile::tempdir().expect("isolated result directory");
+        let path = directory.path().join("native-result.json");
+        let log = directory.path().join("preserved.log");
+        fs::write(&log, b"partial output").unwrap();
+        write_unconfirmed_gate_result(directory.path(), "test-gate", None, true, None).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(result["gateId"], "test-gate");
+        assert_eq!(result["spawned"], true);
+        assert_eq!(result["timedOut"], true);
+        assert_eq!(result["cleanupUncertain"], true);
+        assert_eq!(result["captureComplete"], false);
+        assert!(result["exitCode"].is_null());
+        assert_eq!(fs::read(log).unwrap(), b"partial output");
+    }
 }

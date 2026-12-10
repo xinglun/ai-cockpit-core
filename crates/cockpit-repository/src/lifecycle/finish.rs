@@ -31,8 +31,7 @@ pub(super) fn exact_reconciled_projection(
 
 fn verify_existing_finish_reports(
     active: &Path,
-    repository_id: &str,
-    work_item_id: &str,
+    identity: (&str, &str),
     summary: &serde_json::Value,
     evidence: &serde_json::Value,
     artifacts: &[(PathBuf, Option<Vec<u8>>)],
@@ -40,18 +39,20 @@ fn verify_existing_finish_reports(
     reopened: impl FnOnce() -> bool,
 ) -> Result<(), ObserverError> {
     let present = artifacts[..2].iter().any(|(_, bytes)| bytes.is_some());
-    let exact_projection = !journaled && present && (|| {
-        let outcome =
-            super::super::parse_governance_json(&artifacts[2].0, artifacts[2].1.as_deref()?)
-                .ok()?;
-        Some(exact_reconciled_projection(
-            (repository_id, work_item_id),
-            summary,
-            evidence,
-            &outcome,
-            (artifacts[0].1.as_deref()?, artifacts[1].1.as_deref()?),
-        ))
-    })() == Some(true);
+    let exact_projection = !journaled
+        && present
+        && (|| {
+            let outcome =
+                super::super::parse_governance_json(&artifacts[2].0, artifacts[2].1.as_deref()?)
+                    .ok()?;
+            Some(exact_reconciled_projection(
+                identity,
+                summary,
+                evidence,
+                &outcome,
+                (artifacts[0].1.as_deref()?, artifacts[1].1.as_deref()?),
+            ))
+        })() == Some(true);
     let exact_reopen = !journaled && present && !exact_projection && reopened();
     if finish_report_protection_rule::protect_finish_reports_after_reopen!(
         journaled,
@@ -395,8 +396,7 @@ fn finish_work_item_internal_unlocked(
     .collect::<Result<Vec<_>, _>>()?;
     verify_existing_finish_reports(
         &active,
-        &contract.repository_id,
-        work_item_id,
+        (&contract.repository_id, work_item_id),
         &summary,
         &evidence,
         &prior_artifacts,

@@ -18,6 +18,8 @@ struct PolicyCommand {
     base: String,
     #[arg(long)]
     head: String,
+    #[arg(long)]
+    require_green_file_sizes: bool,
 }
 
 pub(crate) const SOURCE_BUDGET_EXIT: i32 = 3;
@@ -46,7 +48,12 @@ pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
             return error.exit_code();
         }
     };
-    if let Err(error) = reject_new_scripts(&options.repo, &options.base, &options.head) {
+    if let Err(error) = check_source_policy(
+        &options.repo,
+        &options.base,
+        &options.head,
+        options.require_green_file_sizes,
+    ) {
         eprintln!("{error:#}");
         return if error.is::<SourceBudgetExceeded>() {
             SOURCE_BUDGET_EXIT
@@ -85,6 +92,15 @@ pub(crate) fn reject_retired_gate_entries(
 }
 
 pub fn reject_new_scripts(repository: &Path, base: &str, head: &str) -> Result<()> {
+    check_source_policy(repository, base, head, false)
+}
+
+fn check_source_policy(
+    repository: &Path,
+    base: &str,
+    head: &str,
+    require_green_file_sizes: bool,
+) -> Result<()> {
     let base_commit = resolve_commit(repository, base)?;
     let head_commit = resolve_commit(repository, head)?;
     if !run_git(
@@ -103,7 +119,7 @@ pub fn reject_new_scripts(repository: &Path, base: &str, head: &str) -> Result<(
         is_core_source(&current),
     );
     if retained_core_budget {
-        inspect_source_file_budgets(&current)?;
+        inspect_source_file_budgets(&current, require_green_file_sizes)?;
     }
     let baseline_script_blobs = baseline_script_blobs(repository, &baseline)?;
     let mut findings = BTreeSet::<Vec<u8>>::new();
@@ -167,7 +183,10 @@ pub fn reject_new_scripts(repository: &Path, base: &str, head: &str) -> Result<(
     )
 }
 
-fn inspect_source_file_budgets(current: &BTreeMap<Vec<u8>, TreeEntry>) -> Result<()> {
+fn inspect_source_file_budgets(
+    current: &BTreeMap<Vec<u8>, TreeEntry>,
+    require_green: bool,
+) -> Result<()> {
     use source_budget::Level;
     let mut errors = Vec::new();
     let mut warnings = 0_usize;
@@ -182,6 +201,13 @@ fn inspect_source_file_budgets(current: &BTreeMap<Vec<u8>, TreeEntry>) -> Result
         }
         match budget.level {
             Level::Green => {}
+            Level::Yellow if require_green => errors.push(format!(
+                "{} ({}): {} bytes; release requires green <= {} bytes",
+                name(),
+                budget.class.label(),
+                entry.byte_size,
+                budget.green_max
+            )),
             Level::Yellow => {
                 warnings += 1;
                 eprintln!(
@@ -1230,9 +1256,18 @@ mod tests {
         add_and_commit(root.path(), "docs/oversized.md", &vec![b'x'; 32 * 1024]);
         let candidate = super::tree(root.path(), &head(root.path())).expect("candidate tree");
         assert!(
-            super::inspect_source_file_budgets(&candidate).is_ok(),
-            "the exact maximum is only yellow"
+            super::inspect_source_file_budgets(&candidate, false).is_ok(),
+            "the exact maximum is only yellow in development"
         );
+        let release = super::check_source_policy(root.path(), &base, &head(root.path()), true)
+            .expect_err("release rejects even a yellow file");
+        assert!(
+            format!("{release:#}").contains("docs/oversized.md")
+                && format!("{release:#}").contains("release requires green <= 26214 bytes")
+        );
+        add_and_commit(root.path(), "docs/oversized.md", &vec![b'x'; 26214]);
+        super::check_source_policy(root.path(), &base, &head(root.path()), true)
+            .expect("the exact green maximum permits release");
     }
 
     #[test]

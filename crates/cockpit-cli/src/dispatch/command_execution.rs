@@ -1430,7 +1430,7 @@ pub(super) fn run_with_hosts(
             }
             command @ WorkItemCommand::ProcessCleanup { .. } => {
                 let WorkItemWorkflowIntake::RecoveryMutation {
-                    workflow: cockpit_interface::recovery_workflow::PROCESS_CLEANUP,
+                    workflow: &cockpit_interface::recovery_workflow::PROCESS_CLEANUP,
                     repo,
                     id,
                 } = command.workflow_intake()

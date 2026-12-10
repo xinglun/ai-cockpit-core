@@ -369,7 +369,7 @@ pub(crate) use verification_attempt_projection::{
     VERIFICATION_ATTEMPT_ADVISORY_UNAVAILABLE, VerificationAttemptAdvisory,
     current_verification_attempt_projection,
 };
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use verification_checkpoint::BEFORE_EXECUTION_CHECKPOINT_PUBLISH;
 use verification_checkpoint::VERIFICATION_ATTEMPT_SCHEMA_VERSION;
 pub(crate) use verification_checkpoint::VerificationExecutionCheckpoint;

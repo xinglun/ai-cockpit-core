@@ -1753,10 +1753,23 @@ mod fallback_reap_tests {
                 .kind(),
             ErrorKind::Other
         );
-        assert!(fallback_cleanup_unconfirmed!(false, false, false, true));
-        assert!(fallback_cleanup_unconfirmed!(true, true, false, true));
-        assert!(fallback_cleanup_unconfirmed!(true, false, true, false));
-        assert!(!fallback_cleanup_unconfirmed!(true, false, true, true));
-        assert!(!fallback_cleanup_unconfirmed!(true, false, false, false));
+        for (direct_reaped, pipe_unconfirmed, stopped, managed_recheck, expected) in [
+            (false, false, false, true, true),
+            (true, true, false, true, true),
+            (true, false, true, false, true),
+            (true, false, true, true, false),
+            (true, false, false, false, false),
+        ] {
+            assert_eq!(
+                fallback_cleanup_unconfirmed!(
+                    direct_reaped,
+                    pipe_unconfirmed,
+                    stopped,
+                    managed_recheck
+                ),
+                expected,
+                "direct_reaped={direct_reaped}, pipe_unconfirmed={pipe_unconfirmed}, stopped={stopped}, managed_recheck={managed_recheck}"
+            );
+        }
     }
 }

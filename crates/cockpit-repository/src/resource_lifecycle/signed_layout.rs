@@ -1758,7 +1758,16 @@ fn validate_layout_finish_semantics_with_replay(
     let isolated = &checkout.repository;
     if manifest_kind == SignedArchiveManifestKind::Protected {
         archived_authority::verify_if_protected(
-            root, isolated, id, parent, finish, archive, combined, &manifest,
+            root,
+            isolated,
+            id,
+            archived_authority::ArchiveRevisions {
+                parent,
+                finish,
+                archive,
+                combined,
+            },
+            &manifest,
         )?;
     }
     let contract_path = isolated.join(format!("{active}.contract.json"));

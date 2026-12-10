@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::{io::Write, process::Stdio};
 
 #[test]
 fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_safe_exit() {
@@ -36,6 +37,8 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
         "authorized",
     ];
     assert_eq!(cockpit(&repo, &start)["state"], "implementation_active");
+    let contract_path = repo.join(format!(".ai/work-items/active/{wi}.contract.json"));
+    let original_contract = fs::read(&contract_path).unwrap();
     let summary_path = repo.join(format!(".ai/work-items/active/{wi}.summary.json"));
     let read_summary =
         || -> Value { serde_json::from_slice(&fs::read(&summary_path).unwrap()).unwrap() };
@@ -61,25 +64,35 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
         ".ai/locks/.cockpit-transactions/{wi}.prepared-checkpoint-idle.json"
     ));
     let private_before = fs::read(&idle_path).unwrap();
+    let blocked_summary = fs::read(&summary_path).unwrap();
     let status = cockpit(&repo, &["work-item", "status", "--id", wi, "--json"]);
     assert_eq!(status["workItemId"], wi);
-    let binary = fs::read(env!("CARGO_BIN_EXE_ai-cockpit")).unwrap();
-    let runtime = cockpit_protocol::RuntimeContext {
-        runtime_version: env!("CARGO_PKG_VERSION").into(),
-        runtime_digest: cockpit_core::Digest::sha256_bytes(&binary),
-        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
-    };
-    let response = cockpit_mcp::handle_request_for_repo(
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(["mcp", "--repo"])
+        .arg(&repo)
+        .current_dir(&repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("public MCP stdio");
+    writeln!(
+        mcp.stdin.take().unwrap(),
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"work_item_start","arguments":{
                 "workItemId":wi,"intent":"prepare an exact WI",
                 "goal":"stop repeating an unchanged checkpoint","scope":["README.md"],
                 "authority":"authorized","prepare":true
             }
-        }}),
-        &repo,
-        &runtime,
-    );
+        }})
+    )
+    .unwrap();
+    let output = mcp.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let response: Value = serde_json::from_slice(&output.stdout).expect("MCP response");
+    assert_eq!(response["id"], 1, "{response:#}");
+    assert_eq!(response["result"]["isError"], false, "{response:#}");
     let paused = &response["result"]["structuredContent"];
     assert_eq!(fs::read(&idle_path).unwrap(), private_before);
     assert_eq!(
@@ -110,6 +123,14 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
         first["start"]["timestamp"]
     );
 
+    let paused_cli = cockpit(&repo, &prepared);
+    assert_eq!(paused_cli["checkpointIdle"], paused["checkpointIdle"]);
+    assert_eq!(paused_cli["nextActions"], json!(["refresh_status"]));
+    assert!(paused_cli["continuation"].is_null(), "{paused_cli:#}");
+    assert_eq!(fs::read(&idle_path).unwrap(), private_before);
+    assert_eq!(fs::read(&summary_path).unwrap(), blocked_summary);
+    assert_eq!(fs::read(&contract_path).unwrap(), original_contract);
+
     let mut corrected = read_summary();
     corrected["verification"] = json!([]);
     fs::write(
@@ -121,4 +142,5 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
     assert_eq!(restored["state"], "checkpointed", "{restored:#}");
     assert_eq!(read_summary()["checkpointCount"], 1);
     assert!(!idle_path.exists());
+    assert_eq!(fs::read(&contract_path).unwrap(), original_contract);
 }
