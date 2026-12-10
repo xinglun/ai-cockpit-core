@@ -343,7 +343,7 @@ fn quality_revision_binding_blocks_unbound_route_before_package_launch() {
     assert!(!binder_target.starts_with(&source));
     let binder_manifest = source.join("tests/ci/gate-plan-artifact/Cargo.toml");
     let compile = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "--offline", "--manifest-path"])
+        .args(["build", "--locked", "--manifest-path"])
         .arg(&binder_manifest)
         .args([
             "--bin",
