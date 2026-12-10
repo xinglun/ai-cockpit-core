@@ -1,0 +1,142 @@
+use super::{
+    BoundedGitOutput, GitRepository, bounded_process_output_with_timeout, observation_command,
+    valid_commit_oid, with_read_only_observation,
+};
+use std::process::Stdio;
+use std::time::Duration;
+
+const OBSERVATION_BYTES: usize = 16 * 1024;
+const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteBranchObservation {
+    Present { oid: String },
+    NotAdvertised,
+    Unknown(RemoteBranchUnknown),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteBranchUnknown {
+    InvalidBranch,
+    RemoteBindingChanged,
+    Transport,
+    InvalidResponse,
+}
+
+impl GitRepository {
+    pub fn observe_bound_remote_branch(
+        &self,
+        remote: &str,
+        bound_fetch_url: &str,
+        full_ref: &str,
+    ) -> RemoteBranchObservation {
+        self.observe_bound_remote_branch_with_timeout(
+            remote,
+            bound_fetch_url,
+            full_ref,
+            OBSERVATION_TIMEOUT,
+        )
+    }
+
+    pub fn observe_bound_remote_branch_with_timeout(
+        &self,
+        remote: &str,
+        bound_fetch_url: &str,
+        full_ref: &str,
+        timeout: Duration,
+    ) -> RemoteBranchObservation {
+        use RemoteBranchUnknown::*;
+
+        if !full_ref.starts_with("refs/heads/")
+            || !with_read_only_observation(|| {
+                self.output_bounded(["check-ref-format", full_ref], OBSERVATION_BYTES)
+                    .is_ok_and(|output| output.success)
+            })
+        {
+            return RemoteBranchObservation::Unknown(InvalidBranch);
+        }
+        let binding_matches =
+            || self.unique_fetch_remote_url(remote).as_deref() == Some(bound_fetch_url);
+        if !binding_matches() {
+            return RemoteBranchObservation::Unknown(RemoteBindingChanged);
+        }
+        let output = with_read_only_observation(|| {
+            let mut command = observation_command();
+            command
+                .args(["-C"])
+                .arg(self.root())
+                .arg(if cfg!(windows) {
+                    "--git-dir=NUL"
+                } else {
+                    "--git-dir=/dev/null"
+                })
+                .args(["-c", "http.followRedirects=false"])
+                .args([
+                    "ls-remote",
+                    "--exit-code",
+                    "--refs",
+                    "--branches",
+                    "--upload-pack=git-upload-pack",
+                    "--",
+                    bound_fetch_url,
+                    full_ref,
+                ])
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .env_remove("GIT_CONFIG")
+                .env_remove("GIT_CONFIG_COUNT")
+                .env_remove("GIT_CONFIG_PARAMETERS")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
+                .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
+                .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                command.process_group(0);
+            }
+            bounded_process_output_with_timeout(
+                command,
+                OBSERVATION_BYTES,
+                timeout.min(OBSERVATION_TIMEOUT),
+            )
+        });
+        if !binding_matches() {
+            return RemoteBranchObservation::Unknown(RemoteBindingChanged);
+        }
+        match output {
+            Ok(value) => interpret_remote_branch(full_ref, &value),
+            Err(_) => RemoteBranchObservation::Unknown(Transport),
+        }
+    }
+}
+
+fn interpret_remote_branch(full_ref: &str, output: &BoundedGitOutput) -> RemoteBranchObservation {
+    use RemoteBranchObservation::*;
+    use RemoteBranchUnknown::*;
+    match output.exit_code {
+        Some(2) if output.stdout.is_empty() && output.stderr.is_empty() => NotAdvertised,
+        Some(0) => {
+            let Some((oid, reference)) = std::str::from_utf8(&output.stdout)
+                .ok()
+                .and_then(|text| text.strip_suffix('\n'))
+                .and_then(|text| text.split_once('\t'))
+            else {
+                return Unknown(InvalidResponse);
+            };
+            if reference != full_ref || !valid_commit_oid(oid) {
+                return Unknown(InvalidResponse);
+            }
+            Present { oid: oid.into() }
+        }
+        Some(2) => Unknown(InvalidResponse),
+        _ => Unknown(Transport),
+    }
+}

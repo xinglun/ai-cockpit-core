@@ -1,0 +1,194 @@
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::io;
+use std::path::Path;
+
+const RECORD_FIELDS: [&str; 14] = [
+    "nodeId",
+    "program",
+    "args",
+    "identityDigest",
+    "spawned",
+    "reused",
+    "passed",
+    "exitCode",
+    "terminationSignal",
+    "stdout",
+    "stderr",
+    "outputDigest",
+    "timedOut",
+    "predecessorAttemptId",
+];
+
+struct ExecutionRecord<'a>(&'a Map<String, Value>);
+
+impl Serialize for ExecutionRecord<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self
+            .0
+            .keys()
+            .any(|key| !RECORD_FIELDS.contains(&key.as_str()))
+        {
+            return Err(serde::ser::Error::custom("unknown execution record field"));
+        }
+        let mut record = serializer.serialize_map(Some(self.0.len()))?;
+        for field in RECORD_FIELDS {
+            if let Some(value) = self.0.get(field) {
+                record.serialize_entry(field, value)?;
+            }
+        }
+        record.end()
+    }
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+pub(super) fn binary_digest(binary: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut std::fs::File::open(binary)?, &mut hash)?;
+    Ok(format!("sha256:{:x}", hash.finalize()))
+}
+
+pub(super) enum ExpectedExecution {
+    Spawned(u64),
+    Reused,
+}
+
+fn verify_completion(result: &Value) -> io::Result<()> {
+    if result["schemaVersion"] != 3
+        || result["passed"] != true
+        || result.get("failure") != Some(&Value::Null)
+        || result["executionOutcome"] != "passed"
+        || result["executionEvidenceComplete"] != true
+    {
+        return Err(invalid("missing successful composition evidence"));
+    }
+    let cleanup = &result["cleanup"];
+    if result["cleanupDisposition"] != "cleaned"
+        || cleanup["attempted"] != true
+        || cleanup["removed"] != true
+        || cleanup.get("error") != Some(&Value::Null)
+    {
+        return Err(invalid("composition cleanup was not confirmed"));
+    }
+    Ok(())
+}
+
+fn verify_execution(
+    result: &Value,
+    records: &[Value],
+    expected: ExpectedExecution,
+) -> io::Result<()> {
+    let (spawned, reused) = match expected {
+        ExpectedExecution::Spawned(count) => (count, false),
+        ExpectedExecution::Reused => (0, true),
+    };
+    let expected_records = if reused { 1 } else { spawned };
+    if records.len() as u64 != expected_records
+        || result["processesSpawned"].as_u64() != Some(spawned)
+        || records.iter().any(|record| {
+            record["passed"] != true
+                || record["reused"].as_bool() != Some(reused)
+                || record["spawned"].as_bool() != Some(!reused)
+        })
+    {
+        return Err(invalid(
+            "composition did not execute or reuse the expected nodes",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_supervisor(result: &Value, runtime_digest: &str) -> io::Result<()> {
+    let receipt = &result["supervisorReceipt"];
+    let binding = &result["binding"];
+    let verifier = &binding["verifier"];
+    if binding["schemaVersion"] != 1
+        || receipt["schemaVersion"] != 1
+        || receipt["generation"] != 1
+        || receipt["runNonce"].as_str().is_none_or(str::is_empty)
+        || receipt["runtimeVersion"] != env!("CARGO_PKG_VERSION")
+        || receipt["runtimeDigest"] != runtime_digest
+        || verifier["runtimeVersion"] != receipt["runtimeVersion"]
+        || verifier["runtimeDigest"] != receipt["runtimeDigest"]
+    {
+        return Err(invalid(
+            "composition receipt does not identify the expected candidate and generation",
+        ));
+    }
+    for (observed, required) in [
+        (&receipt["attemptId"], &result["attemptId"]),
+        (&receipt["repositoryId"], &binding["repositoryId"]),
+        (&receipt["targetSha"], &binding["targetSha"]),
+        (
+            &receipt["commandPlanDigest"],
+            &result["identity"]["commandDigest"],
+        ),
+    ] {
+        if required.as_str().is_none_or(str::is_empty) || observed != required {
+            return Err(invalid(
+                "composition receipt does not match its attempt and binding",
+            ));
+        }
+    }
+    if result["ownerPid"].as_u64().is_none()
+        || receipt["supervisor"]["processId"] != result["ownerPid"]
+    {
+        return Err(invalid(
+            "composition receipt supervisor does not match the owner",
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    if receipt["backend"] != "linux_subreaper"
+        || receipt["descendantsReapedToEchild"] != true
+        || receipt["linuxBootId"].as_str().is_none_or(str::is_empty)
+    {
+        return Err(invalid(
+            "Linux composition receipt lacks supervisor cleanup evidence",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify(
+    raw: &[u8],
+    runtime_digest: &str,
+    expected: ExpectedExecution,
+) -> io::Result<String> {
+    let envelope: Value =
+        serde_json::from_slice(raw).map_err(|_| invalid("invalid composition envelope"))?;
+    let result = &envelope["result"];
+    let records = result["executionRecords"]
+        .as_array()
+        .ok_or_else(|| invalid("composition execution records array is missing"))?;
+    verify_completion(result)?;
+    verify_supervisor(result, runtime_digest)?;
+    verify_execution(result, records, expected)?;
+    let claimed = result["supervisorReceipt"]["executionRecordsDigest"]
+        .as_str()
+        .ok_or_else(|| invalid("execution receipt digest is missing"))?;
+    let records: Vec<_> = records
+        .iter()
+        .map(|value| {
+            value
+                .as_object()
+                .map(ExecutionRecord)
+                .ok_or_else(|| invalid("execution record must be an object"))
+        })
+        .collect::<io::Result<_>>()?;
+    let encoded =
+        serde_json::to_vec(&records).map_err(|_| invalid("invalid execution record fields"))?;
+    let observed = format!("sha256:{:x}", Sha256::digest(encoded));
+    if observed != claimed {
+        return Err(invalid("composition execution records digest mismatch"));
+    }
+    result["identity"]["environmentDigest"]
+        .as_str()
+        .filter(|digest| !digest.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("composition has no observed environment digest"))
+}

@@ -1,0 +1,833 @@
+use super::{Node, parse};
+use saphyr_parser::ScalarStyle;
+use std::{borrow::Cow, collections::BTreeMap};
+
+type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
+
+const TIMEOUT: &str = "timeout-minutes";
+const MAX_WORKFLOW_JOB_MINUTES: u16 = 90;
+const MIN_CLEANUP_MINUTES: u16 = 10;
+const MAC: &str = "macos-workspace";
+const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
+const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
+const MAC_SCANNER: &str =
+    r#""$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl""#;
+const MAC_SUITE: &str =
+    r#""$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace"#;
+const MAC_CLEANUP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#;
+const MAC_SUITE_MINUTES: u16 = 45;
+
+#[derive(Clone, Copy)]
+pub enum RepositoryGateDispatch {
+    Ci,
+    Release,
+}
+
+impl RepositoryGateDispatch {
+    pub const fn job(self) -> &'static str {
+        match self {
+            Self::Ci => "quality",
+            Self::Release => "source_quality",
+        }
+    }
+
+    pub const fn operation(self) -> &'static str {
+        match self {
+            Self::Ci => "run-hosted-gates",
+            Self::Release => "dispatch-quality",
+        }
+    }
+
+    const fn entry(self) -> &'static str {
+        match self {
+            Self::Ci => "__ci-quality-route",
+            Self::Release => "__release-source-quality-preflight",
+        }
+    }
+
+    fn matches(self, run: &str) -> bool {
+        let run = run.trim_matches([' ', '\t', '\n']);
+        !run.contains(['\n', '\r'])
+            && run.split([' ', '\t']).filter(|word| !word.is_empty()).eq([
+                "target/release/ai-cockpit",
+                self.entry(),
+                self.operation(),
+            ])
+    }
+
+    pub(super) fn find_in_steps<'a, 's>(
+        self,
+        steps: &'a [Node<'s>],
+    ) -> Result<(usize, &'a Fields<'s>), String> {
+        let mut found = None;
+        for (index, step) in steps.iter().enumerate() {
+            let fields = step.map()?;
+            if scalar(fields, "run")?.is_some_and(|run| self.matches(run))
+                && (fields.contains_key("uses") || found.replace((index, fields)).is_some())
+            {
+                return Err("workflow must declare one exact native step without aliases".into());
+            }
+        }
+        found.ok_or_else(|| "workflow is missing the registered native step".into())
+    }
+
+    pub fn check_workflow(self, workflow: &str) -> Result<(), String> {
+        let root = parse(workflow)?;
+        self.find_in_steps(steps(self.job_fields(&root)?)?)?;
+        Ok(())
+    }
+
+    fn job_fields<'a, 's>(self, root: &'a Node<'s>) -> Result<&'a Fields<'s>, String> {
+        jobs(root)?
+            .get(self.job())
+            .ok_or_else(|| format!("workflow is missing dispatch job {}", self.job()))?
+            .map()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StepCommand {
+    Exact(&'static str),
+    Dispatch(RepositoryGateDispatch),
+}
+
+impl StepCommand {
+    fn find<'a, 's>(self, steps: &'a [Node<'s>]) -> Result<(usize, &'a Fields<'s>), String> {
+        match self {
+            Self::Exact(command) => exact_step(steps, command),
+            Self::Dispatch(dispatch) => dispatch.find_in_steps(steps),
+        }
+    }
+}
+
+struct Deadline {
+    job: &'static str,
+    command: StepCommand,
+    condition: Option<&'static str>,
+    label: &'static str,
+    limit: u16,
+}
+
+const CI_DEADLINES: &[Deadline] = &[
+    Deadline {
+        job: RepositoryGateDispatch::Ci.job(),
+        command: StepCommand::Dispatch(RepositoryGateDispatch::Ci),
+        condition: None,
+        label: "repository gate dispatch",
+        limit: 45,
+    },
+    Deadline {
+        job: MAC,
+        command: StepCommand::Exact(MAC_SUITE),
+        condition: None,
+        label: "Mac workspace suite",
+        limit: MAC_SUITE_MINUTES,
+    },
+    Deadline {
+        job: "windows-runtime-suites",
+        command: StepCommand::Exact(
+            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib"#,
+        ),
+        condition: Some("matrix.suite == 'repository-library'"),
+        label: "Windows repository library containment suite",
+        limit: 35,
+    },
+];
+
+const RELEASE_DEADLINES: &[Deadline] = &[
+    Deadline {
+        job: RepositoryGateDispatch::Release.job(),
+        command: StepCommand::Dispatch(RepositoryGateDispatch::Release),
+        condition: None,
+        label: "source quality dispatch",
+        limit: 45,
+    },
+    Deadline {
+        job: "build",
+        command: StepCommand::Exact(
+            "cargo build --locked --release --package cockpit-cli --bin ai-cockpit --target ${{ matrix.target }}",
+        ),
+        condition: None,
+        label: "target binary build",
+        limit: 65,
+    },
+];
+
+fn scalar<'a>(fields: &'a Fields<'_>, key: &str) -> Result<Option<&'a str>, String> {
+    fields.get(key).map(Node::scalar).transpose()
+}
+
+fn jobs<'a, 's>(root: &'a Node<'s>) -> Result<&'a Fields<'s>, String> {
+    root.map()?
+        .get("jobs")
+        .ok_or("workflow must declare jobs with explicit timeout budgets")?
+        .map()
+}
+
+fn steps<'a, 's>(job: &'a Fields<'s>) -> Result<&'a [Node<'s>], String> {
+    job.get("steps")
+        .ok_or("workflow job is missing steps")?
+        .seq()
+}
+
+fn timeout(fields: &Fields<'_>) -> Option<u16> {
+    let Node::Scalar(value, ScalarStyle::Plain) = fields.get(TIMEOUT)? else {
+        return None;
+    };
+    value.parse().ok().filter(|minutes| *minutes > 0)
+}
+
+fn exact_step<'a, 's>(
+    steps: &'a [Node<'s>],
+    command: &str,
+) -> Result<(usize, &'a Fields<'s>), String> {
+    let mut found = None;
+    for (index, step) in steps.iter().enumerate() {
+        let fields = step.map()?;
+        let Some(run) = scalar(fields, "run")? else {
+            continue;
+        };
+        if run
+            .split_ascii_whitespace()
+            .eq(command.split_ascii_whitespace())
+            && (run.trim() != command
+                || fields.contains_key("uses")
+                || found.replace((index, fields)).is_some())
+        {
+            return Err("workflow must declare one exact native step without aliases".into());
+        }
+    }
+    found.ok_or_else(|| "workflow is missing the registered native step".into())
+}
+
+fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(), String> {
+    let root = parse(workflow)?;
+    let jobs = jobs(&root)?;
+    if jobs.is_empty() {
+        return Err("workflow must declare jobs with explicit timeout budgets".into());
+    }
+    for (name, job) in jobs {
+        if !timeout(job.map()?).is_some_and(|minutes| minutes <= MAX_WORKFLOW_JOB_MINUTES) {
+            return Err(format!(
+                "{name} must declare one integer timeout from 1 to {MAX_WORKFLOW_JOB_MINUTES} minutes"
+            ));
+        }
+    }
+    for deadline in deadlines {
+        let invalid = || {
+            format!(
+                "{}/{} needs a bounded timeout and at least {MIN_CLEANUP_MINUTES} minutes of job budget for cleanup and diagnostics",
+                deadline.job, deadline.label
+            )
+        };
+        let job = jobs.get(deadline.job).ok_or_else(invalid)?.map()?;
+        let (_, step) = deadline.command.find(steps(job)?).map_err(|_| invalid())?;
+        let job_limit = timeout(job).ok_or_else(invalid)?;
+        let minutes = timeout(step).ok_or_else(invalid)?;
+        if minutes > deadline.limit
+            || job_limit.saturating_sub(minutes) < MIN_CLEANUP_MINUTES
+            || job.contains_key("continue-on-error")
+            || step.contains_key("continue-on-error")
+            || scalar(step, "if")? != deadline.condition
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+pub fn check_ci_timeouts(workflow: &str) -> Result<(), String> {
+    check_workflow_timeouts(workflow, CI_DEADLINES)
+}
+
+pub fn check_release_timeouts(workflow: &str) -> Result<(), String> {
+    check_workflow_timeouts(workflow, RELEASE_DEADLINES)
+}
+
+pub fn check_hosted_dispatch_environment(workflow: &str) -> Result<(), String> {
+    let root =
+        parse(workflow).map_err(|error| format!("workflow static policy failed: {error}"))?;
+    let dispatch = RepositoryGateDispatch::Ci;
+    let (_, step) = dispatch
+        .find_in_steps(steps(dispatch.job_fields(&root)?)?)
+        .map_err(|_| "hosted quality routes must use one bound Rust repository gate dispatch")?;
+    if step.contains_key("if") || step.contains_key("continue-on-error") {
+        return Err(
+            "hosted quality routes must use one bound Rust repository gate dispatch".into(),
+        );
+    }
+    let env = step.get("env").ok_or("workflow static policy failed: Linux hosted repository gates must isolate runner Git configuration")?.map()?;
+    if scalar(env, "GIT_CONFIG_NOSYSTEM")? != Some("1")
+        || scalar(env, "GIT_CONFIG_GLOBAL")? != Some("/dev/null")
+    {
+        return Err("workflow static policy failed: Linux hosted repository gates must isolate runner Git configuration".into());
+    }
+    let before =
+        "hosted governance must use the workflow's validated pull request or push checkout";
+    if scalar(env, "AI_COCKPIT_GOVERNANCE_TESTED_REVISION")?
+        != Some(
+            "${{ ((github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'archived') || ((github.event_name == 'pull_request' || github.event_name == 'push') && steps.quality_route.outputs.lane == 'ordinary')) && steps.quality_route.outputs.tested_revision || '' }}",
+        )
+    {
+        return Err(format!("workflow static policy failed: {before}"));
+    }
+    for (key, expected) in [
+        (
+            "AI_COCKPIT_VERIFICATION_RECEIPT",
+            "${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-verification.json' || '' }}",
+        ),
+        (
+            "AI_COCKPIT_VERIFICATION_ORCHESTRATION",
+            "${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-orchestration.json' || '' }}",
+        ),
+        ("ROUTE_LANE", "${{ steps.quality_route.outputs.lane }}"),
+        ("AI_COCKPIT_RUNTIME_BIN", "target/release/ai-cockpit"),
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+            "${{ github.workspace }}/target/release/cockpit-process-observer-test-runner",
+        ),
+        (
+            "AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256",
+            "${{ steps.quality_tools.outputs.observer_runner_sha256 }}",
+        ),
+    ] {
+        if scalar(env, key)? != Some(expected) {
+            let message = match key {
+                "AI_COCKPIT_VERIFICATION_RECEIPT" | "AI_COCKPIT_VERIFICATION_ORCHESTRATION" => {
+                    "repository gates must receive the active hosted verification receipt paths"
+                }
+                "AI_COCKPIT_RUNTIME_BIN" => "repository gates must receive the candidate Runtime",
+                _ => {
+                    return Err(format!(
+                        "quality source declaration is missing or wrong: {key}"
+                    ));
+                }
+            };
+            return Err(format!("workflow static policy failed: {message}"));
+        }
+    }
+    Ok(())
+}
+
+pub fn check_route_event_snapshot(workflow: &str) -> Result<(), String> {
+    fn mentions_legacy_event(node: &Node<'_>) -> bool {
+        match node {
+            Node::Map(fields) => fields
+                .iter()
+                .any(|(key, value)| key.contains("EVENT_BEFORE") || mentions_legacy_event(value)),
+            Node::Sequence(items) => items.iter().any(mentions_legacy_event),
+            Node::Scalar(value, _) => value.contains("EVENT_BEFORE"),
+        }
+    }
+
+    let root = parse(workflow)?;
+    let route = jobs(&root)?
+        .get("route")
+        .ok_or("missing quality route job")?
+        .map()?;
+    let mut plan = None;
+    for step in steps(route)? {
+        if scalar(step.map()?, "id")? == Some("plan") && plan.replace(step).is_some() {
+            return Err("quality route must have one planning step".into());
+        }
+    }
+    let plan = plan.ok_or("missing quality route planning step")?;
+    if mentions_legacy_event(plan) {
+        return Err("quality route planning must use the admitted event snapshot".into());
+    }
+    let plan = plan.map()?;
+    if scalar(plan, "run")? != Some(r#""$ROUTE_SELECTOR_CONTROL""#) || plan.contains_key("uses") {
+        return Err("quality route planning must invoke the admitted route selector".into());
+    }
+    let env = plan
+        .get("env")
+        .ok_or("quality route planning is missing environment bindings")?
+        .map()?;
+    for (key, expected) in [
+        ("EVENT_NAME", "${{ github.event_name }}"),
+        ("PR_HEAD_REF", "${{ github.event.pull_request.head.ref }}"),
+        ("PR_HEAD_SHA", "${{ github.event.pull_request.head.sha }}"),
+        ("PR_URL", "${{ github.event.pull_request.html_url }}"),
+        ("PR_BASE_SHA", "${{ github.event.pull_request.base.sha }}"),
+        (
+            "ROUTE_SELECTOR",
+            "${{ steps.route_selector.outputs.binary }}",
+        ),
+        (
+            "ROUTE_RUNTIME_SHA256",
+            "${{ steps.route_selector.outputs.sha256 }}",
+        ),
+        (
+            "ROUTE_SELECTOR_CONTROL",
+            "${{ steps.route_selector.outputs.controller }}",
+        ),
+    ] {
+        if scalar(env, key)? != Some(expected) {
+            return Err(format!(
+                "quality route planning event binding is missing or wrong: {key}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn check_hosted_dispatch_order(
+    workflow: &str,
+    before: &[&str],
+    after: &[&str],
+    locked_fetch: bool,
+) -> Result<(), String> {
+    let root = parse(workflow)?;
+    let dispatch = RepositoryGateDispatch::Ci;
+    let steps = steps(dispatch.job_fields(&root)?)?;
+    let (dispatch_index, _) = dispatch.find_in_steps(steps)?;
+    for (names, expected_before) in [(before, true), (after, false)] {
+        for name in names {
+            let mut position = None;
+            for (index, step) in steps.iter().enumerate() {
+                if scalar(step.map()?, "name")? == Some(*name) && position.replace(index).is_some()
+                {
+                    return Err(format!(
+                        "hosted report and artifact steps are out of order: {name} is duplicated"
+                    ));
+                }
+            }
+            if position.is_none_or(|index| (index < dispatch_index) != expected_before) {
+                return Err(format!(
+                    "hosted report and artifact steps are out of order: {name}"
+                ));
+            }
+        }
+    }
+    if locked_fetch
+        && exact_step(
+            steps,
+            "cargo fetch --locked --target x86_64-unknown-linux-gnu",
+        )
+        .map_or(true, |(index, _)| index >= dispatch_index)
+    {
+        return Err("workflow static policy failed: the locked workspace dependencies must be available before offline Linux gates".into());
+    }
+    Ok(())
+}
+
+pub fn check_release_dispatch_order(workflow: &str) -> Result<(), String> {
+    let root = parse(workflow)?;
+    let dispatch = RepositoryGateDispatch::Release;
+    let steps = steps(dispatch.job_fields(&root)?)?;
+    let (dispatch_index, dispatch) = dispatch
+        .find_in_steps(steps)
+        .map_err(|_| "workflow static policy failed: native release warning route")?;
+    let (versions, _) = exact_step(steps,
+        super::release_version_route::VERSIONS)
+        .map_err(|_| "workflow static policy failed: release gates must verify the selected source before dispatch")?;
+    if versions >= dispatch_index {
+        return Err("workflow static policy failed: release gates must verify the selected source before dispatch".into());
+    }
+    if dispatch.contains_key("if") || dispatch.contains_key("continue-on-error") {
+        return Err(
+            "native release quality dispatch must neither be skipped nor ignore failure".into(),
+        );
+    }
+    Ok(())
+}
+
+pub const RELEASE_SOURCE_QUALITY_DISPATCH_ID: &str = "source_quality_gates";
+
+pub fn check_release_dispatch_budget_and_failure_order(
+    workflow: &str,
+    persist_failure_step: &str,
+    upload_receipts_step: &str,
+) -> Result<(), String> {
+    let root = parse(workflow)?;
+    let dispatch = RepositoryGateDispatch::Release;
+    let steps = steps(dispatch.job_fields(&root)?)?;
+    let (dispatch_index, step) = dispatch.find_in_steps(steps)?;
+    let required_id = RELEASE_SOURCE_QUALITY_DISPATCH_ID;
+    let mut matching_ids = 0;
+    let mut persist_index = None;
+    let mut upload_index = None;
+    let mut ambiguous = false;
+    for (index, step) in steps.iter().enumerate() {
+        let step = step.map()?;
+        if scalar(step, "id")? == Some(required_id) {
+            matching_ids += 1;
+        }
+        match scalar(step, "name")? {
+            Some(name) if name == persist_failure_step => {
+                ambiguous |= persist_index.replace(index).is_some();
+            }
+            Some(name) if name == upload_receipts_step => {
+                ambiguous |= upload_index.replace(index).is_some();
+            }
+            _ => {}
+        }
+    }
+    if scalar(step, "id")? != Some(required_id) || matching_ids != 1 {
+        return Err(format!(
+            "release source quality must bind the unique {required_id} step ID to native dispatch"
+        ));
+    }
+    let environment = step.get("env").map(Node::map).transpose()?;
+    for (key, expected, display) in [
+        ("CARGO_PROFILE_DEV_DEBUG", "0", "'0'"),
+        ("CARGO_PROFILE_TEST_DEBUG", "0", "'0'"),
+        ("WORKSPACE_TEST_WORKERS", "3", "'3'"),
+        ("WORKSPACE_TEST_SCHEDULE", "independent", "independent"),
+    ] {
+        let actual = environment
+            .map(|env| scalar(env, key))
+            .transpose()?
+            .flatten();
+        if actual != Some(expected) {
+            return Err(format!(
+                "release source quality must configure {key}: {display} in the gate step exactly once"
+            ));
+        }
+    }
+    if ambiguous
+        || !persist_index
+            .zip(upload_index)
+            .is_some_and(|(persist, upload)| dispatch_index < persist && persist < upload)
+    {
+        return Err("release source quality must dispatch before persisting failure evidence and then uploading receipts".into());
+    }
+    Ok(())
+}
+
+pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
+    let root = parse(workflow)?;
+    let job = jobs(&root)?
+        .get(MAC)
+        .ok_or("workflow job is missing: macos-workspace")?
+        .map()?;
+    let steps = steps(job)?;
+    let required = |command, label: &'static str| -> Result<_, String> {
+        let (position, step) =
+            exact_step(steps, command).map_err(|error| format!("{label}: {error}"))?;
+        if [
+            "if",
+            "continue-on-error",
+            "env",
+            "shell",
+            "working-directory",
+        ]
+        .into_iter()
+        .any(|key| step.contains_key(key))
+        {
+            return Err(format!(
+                "{label} must use the declared Mac job execution context"
+            ));
+        }
+        Ok((position, step))
+    };
+
+    let (compile, compile_step) = required(MAC_PRECOMPILE, "Mac workspace precompile command")?;
+    if timeout(compile_step) != Some(15) {
+        return Err("Mac workspace precompile timeout must be 15 minutes".into());
+    }
+    let (temp, _) = required(MAC_TEMP, "Mac canonical temporary directory")?;
+    let (scanner, scanner_step) = required(MAC_SCANNER, "Mac Unix socket scanner test")?;
+    if timeout(scanner_step) != Some(5) {
+        return Err("Mac Unix socket scanner test timeout must be 5 minutes".into());
+    }
+    if timeout(job) != Some(75) || job.contains_key("continue-on-error") {
+        return Err("Mac job timeout must be 75 minutes without soft failure".into());
+    }
+    let (suite, suite_step) = required(MAC_SUITE, "Mac exact workspace suite command")?;
+    if timeout(suite_step) != Some(MAC_SUITE_MINUTES) {
+        return Err(format!(
+            "Mac workspace suite timeout must be {MAC_SUITE_MINUTES} minutes"
+        ));
+    }
+    let isolated = job
+        .get("env")
+        .map(Node::map)
+        .transpose()?
+        .is_some_and(|env| {
+            scalar(env, "GIT_CONFIG_NOSYSTEM").ok().flatten() == Some("1")
+                && scalar(env, "GIT_CONFIG_GLOBAL").ok().flatten() == Some("/dev/null")
+        });
+    if !isolated {
+        return Err("Mac workspace test Git configuration isolation is required".into());
+    }
+    let (cleanup, cleanup_step) = required(MAC_CLEANUP, "Mac owner cleanup executable binding")?;
+    if timeout(cleanup_step) != Some(5) {
+        return Err("Mac owner cleanup timeout must be 5 minutes".into());
+    }
+    if !(temp < compile && compile < scanner && scanner < suite && suite < cleanup) {
+        return Err(
+            "Mac test artifact preparation order must precede the suite and its cleanup".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CI: &str = include_str!("../../../../.github/workflows/ci.yml");
+    const RELEASE: &str = include_str!("../../../../.github/workflows/release.yml");
+    const CI_DISPATCH: &str = "target/release/ai-cockpit __ci-quality-route run-hosted-gates";
+    const RELEASE_DISPATCH: &str =
+        "target/release/ai-cockpit __release-source-quality-preflight dispatch-quality";
+
+    fn changed(source: &str, from: &str, to: &str) -> String {
+        let result = source.replacen(from, to, 1);
+        assert_ne!(result, source, "{from}");
+        result
+    }
+
+    #[test]
+    fn actual_ci_and_release_deadlines_accept_equivalent_yaml_layout_and_names() {
+        assert_eq!(check_ci_timeouts(CI), Ok(()));
+        assert_eq!(check_release_timeouts(RELEASE), Ok(()));
+        let ci = changed(CI, "\njobs:\n", "\n'jobs':\n");
+        let ci = changed(
+            &ci,
+            "  windows-runtime-suites:",
+            "  'windows-runtime-suites':",
+        );
+        let ci = changed(
+            &ci,
+            "name: Run exact Mac workspace suite",
+            "name: Execute workspace suite",
+        );
+        let ci = changed(
+            &ci,
+            "name: run repository gates exactly once",
+            "name: Dispatch repository gates",
+        );
+        let ci = changed(
+            &ci,
+            "name: verify Windows directory-handle containment regressions",
+            "name: Repository directory checks",
+        );
+        let release = changed(RELEASE, "\njobs:\n", "\n\"jobs\":\n");
+        let release = changed(&release, "  build:\n", "  \"build\":\n");
+        let release = changed(
+            &release,
+            "name: Run source quality gates",
+            "name: Run source checks",
+        );
+        let release = changed(
+            &release,
+            "name: Build the target binary",
+            "name: Build the selected platform",
+        );
+        assert_eq!(check_ci_timeouts(&ci), Ok(()));
+        assert_eq!(check_release_timeouts(&release), Ok(()));
+    }
+
+    #[test]
+    fn dispatch_deadline_is_independent_of_equivalent_single_command_formatting() {
+        for (workflow, dispatch, check) in [
+            (CI, CI_DISPATCH, check_ci_timeouts as fn(&str) -> _),
+            (RELEASE, RELEASE_DISPATCH, check_release_timeouts),
+        ] {
+            let command = format!("run: {dispatch}");
+            let spaced = format!("run: '{}'", dispatch.replace(' ', "   "));
+            let folded = format!(
+                "run: >-\n          {}",
+                dispatch.replace(' ', "\n          ")
+            );
+            for equivalent in [spaced, folded] {
+                assert_eq!(check(&changed(workflow, &command, &equivalent)), Ok(()));
+            }
+            for invalid in [
+                "run: wrong-dispatch".to_owned(),
+                format!("run: {dispatch}; true"),
+                format!("run: |\n          {dispatch}\n          true"),
+                format!("run: {dispatch}\n      - timeout-minutes: 45\n        run: {dispatch}"),
+            ] {
+                assert!(
+                    check(&changed(workflow, &command, &invalid)).is_err(),
+                    "{invalid}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn requires_job_and_step_limits_without_soft_failure() {
+        const CRITICAL: &[Deadline] = &[Deadline {
+            job: "quality",
+            command: StepCommand::Exact("test"),
+            condition: None,
+            label: "test",
+            limit: 45,
+        }];
+        let workflow = "jobs:\n  quality:\n    timeout-minutes: 75\n    steps:\n      - name: Run gates\n        timeout-minutes: 45\n        run: test\n  other-2:\n    timeout-minutes: 20\n";
+        assert_eq!(check_workflow_timeouts(workflow, CRITICAL), Ok(()));
+        for invalid in [
+            changed(
+                workflow,
+                "    timeout-minutes: 20\n",
+                "    runs-on: local\n",
+            ),
+            changed(workflow, "timeout-minutes: 75", "timeout-minutes: 360"),
+            changed(workflow, "timeout-minutes: 75", "timeout-minutes: 54"),
+            changed(workflow, "timeout-minutes: 45", "timeout-minutes: 46"),
+            changed(workflow, "timeout-minutes: 45", "timeout-minutes: 0"),
+            changed(
+                workflow,
+                "timeout-minutes: 45",
+                "timeout-minutes: ${{ inputs.minutes }}",
+            ),
+            changed(
+                workflow,
+                "timeout-minutes: 45",
+                "timeout-minutes: 45\n        continue-on-error: true",
+            ),
+            changed(
+                workflow,
+                "timeout-minutes: 45",
+                "timeout-minutes: 45\n        'timeout-minutes': 46",
+            ),
+            changed(
+                workflow,
+                "timeout-minutes: 75",
+                "timeout-minutes: 75\n    continue-on-error: true",
+            ),
+            changed(workflow, "run: test", "run: another-command"),
+            changed(workflow, "run: test", "run: test\n        uses: action@pin"),
+            changed(
+                workflow,
+                "run: test",
+                "run: test\n      - run: test\n        timeout-minutes: 45",
+            ),
+            changed(workflow, "run: test", "run: test\n        if: false"),
+            changed(workflow, "  other-2:", "  'quality':"),
+        ] {
+            assert!(
+                check_workflow_timeouts(&invalid, CRITICAL).is_err(),
+                "{invalid}"
+            );
+        }
+        let ci_bypass = changed(
+            CI,
+            "check-command -- cargo test --locked -p cockpit-repository --lib",
+            "replacement",
+        );
+        assert!(check_ci_timeouts(&ci_bypass).is_err());
+        let release_bypass = changed(
+            RELEASE,
+            "cargo build --locked --release --package cockpit-cli --bin ai-cockpit --target ${{ matrix.target }}",
+            "replacement",
+        );
+        assert!(check_release_timeouts(&release_bypass).is_err());
+    }
+
+    #[test]
+    fn mac_preparation_uses_semantic_steps_and_checks_their_own_deadlines() {
+        assert_eq!(check_mac_suite_configuration(CI), Ok(()));
+        let mac = changed(CI, "  macos-workspace:", "  'macos-workspace':");
+        let mac = changed(
+            &mac,
+            "name: Verify Mac Unix socket scanner fixture",
+            "name: Check socket scanner",
+        );
+        let mac = changed(
+            &mac,
+            "name: Precompile Mac workspace tests",
+            "name: Prepare Mac test binaries",
+        );
+        let mac = changed(
+            &mac,
+            "name: Run exact Mac workspace suite",
+            "name: Execute workspace suite",
+        );
+        let mac = changed(
+            &mac,
+            &format!("timeout-minutes: 45\n        run: '{MAC_SUITE}'"),
+            &format!("run: >-\n          {MAC_SUITE}\n        'timeout-minutes': 45"),
+        );
+        assert_eq!(check_mac_suite_configuration(&mac), Ok(()));
+        let (before, rest) = CI.split_once("\n  macos-workspace:\n").unwrap();
+        let (mac, after) = rest.split_once("\n  v1-behavioral-oracle:\n").unwrap();
+        let temp_step =
+            format!("      - name: Use canonical Mac test temp\n        run: '{MAC_TEMP}'\n");
+        let compile_step = format!(
+            "      - name: Precompile Mac workspace tests\n        timeout-minutes: 15\n        run: '{MAC_PRECOMPILE}'\n"
+        );
+        for (invalid, reason) in [
+            (
+                changed(mac, "timeout-minutes: 15", "timeout-minutes: 16"),
+                "precompile timeout",
+            ),
+            (
+                changed(mac, "timeout-minutes: 75", "timeout-minutes: 76"),
+                "Mac job timeout",
+            ),
+            (
+                changed(mac, "timeout-minutes: 45", "timeout-minutes: 46"),
+                "workspace suite timeout",
+            ),
+            (
+                changed(
+                    mac,
+                    "GIT_CONFIG_GLOBAL: /dev/null",
+                    "GIT_CONFIG_GLOBAL: elsewhere",
+                ),
+                "configuration isolation",
+            ),
+            (
+                changed(mac, "mac-workspace-build.jsonl", "wrong-build-result.jsonl"),
+                "Unix socket scanner",
+            ),
+            (
+                changed(mac, "mac-cleanup", "other-cleanup"),
+                "cleanup executable binding",
+            ),
+            (
+                changed(
+                    mac,
+                    &format!("run: '{MAC_SUITE}'"),
+                    &format!("run: '{MAC_SUITE}'\n        if: false"),
+                ),
+                "execution context",
+            ),
+            (
+                changed(
+                    mac,
+                    &format!("run: '{MAC_PRECOMPILE}'"),
+                    &format!("run: '{MAC_PRECOMPILE}'\n        continue-on-error: true"),
+                ),
+                "execution context",
+            ),
+            (
+                changed(
+                    mac,
+                    &format!("{temp_step}{compile_step}"),
+                    &format!("{compile_step}{temp_step}"),
+                ),
+                "preparation order",
+            ),
+        ] {
+            let invalid = format!(
+                "{before}\n  macos-workspace:\n{invalid}\n  v1-behavioral-oracle:\n{after}"
+            );
+            assert!(
+                check_mac_suite_configuration(&invalid)
+                    .unwrap_err()
+                    .contains(reason),
+                "{reason}"
+            );
+        }
+    }
+    #[test]
+    fn quoted_deadlines_are_not_integer_budgets() {
+        let ci_job = changed(CI, "    timeout-minutes: 75", "    timeout-minutes: '75'");
+        let mac_step = changed(
+            CI,
+            &format!("timeout-minutes: 45\n        run: '{MAC_SUITE}'"),
+            &format!("timeout-minutes: '45'\n        run: '{MAC_SUITE}'"),
+        );
+        let release_step = changed(RELEASE, "timeout-minutes: 65", "timeout-minutes: \"65\"");
+        assert!(check_ci_timeouts(&ci_job).is_err());
+        assert!(check_ci_timeouts(&mac_step).is_err());
+        assert!(check_mac_suite_configuration(&mac_step).is_err());
+        assert!(check_release_timeouts(&release_step).is_err());
+    }
+}

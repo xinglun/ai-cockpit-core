@@ -1,0 +1,126 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "FileSizeLimitInput")]
+pub struct FileSizeLimits {
+    yellow_bytes: u64,
+    red_bytes: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileSizeLimitInput {
+    yellow_bytes: u64,
+    red_bytes: u64,
+}
+
+impl TryFrom<FileSizeLimitInput> for FileSizeLimits {
+    type Error = &'static str;
+
+    fn try_from(input: FileSizeLimitInput) -> Result<Self, Self::Error> {
+        Self::new(input.yellow_bytes, input.red_bytes)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSizeRedAction {
+    ReportOnly,
+    Block,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSizeDisposition {
+    Green,
+    Yellow,
+    RedReported,
+    RedGrandfathered,
+    RedBlocking,
+}
+
+impl FileSizeLimits {
+    pub const fn new(yellow_bytes: u64, red_bytes: u64) -> Result<Self, &'static str> {
+        if yellow_bytes == 0 || yellow_bytes >= red_bytes {
+            return Err("file-size limits require 0 < yellow_bytes < red_bytes");
+        }
+        Ok(Self {
+            yellow_bytes,
+            red_bytes,
+        })
+    }
+
+    pub const fn green_max(self) -> u64 {
+        self.yellow_bytes - 1
+    }
+
+    pub const fn red_limit(self) -> u64 {
+        self.red_bytes
+    }
+
+    pub fn classify(
+        self,
+        current_bytes: u64,
+        same_existing_path_bytes: Option<u64>,
+        action: FileSizeRedAction,
+    ) -> FileSizeDisposition {
+        if current_bytes < self.yellow_bytes {
+            FileSizeDisposition::Green
+        } else if current_bytes <= self.red_bytes {
+            FileSizeDisposition::Yellow
+        } else if same_existing_path_bytes.is_some_and(|previous| previous >= current_bytes) {
+            FileSizeDisposition::RedGrandfathered
+        } else {
+            match action {
+                FileSizeRedAction::ReportOnly => FileSizeDisposition::RedReported,
+                FileSizeRedAction::Block => FileSizeDisposition::RedBlocking,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileSizeDisposition::*, FileSizeLimits, FileSizeRedAction::*};
+
+    #[test]
+    fn threshold_and_debt_only_cover_a_non_growing_existing_path() {
+        let limits = FileSizeLimits::new(800, 1000).unwrap();
+        for (size, debt, action, expected) in [
+            (799, None, Block, Green),
+            (800, None, Block, Yellow),
+            (1000, None, Block, Yellow),
+            (1001, None, Block, RedBlocking),
+            (1001, Some(1000), Block, RedBlocking),
+            (1001, Some(1001), Block, RedGrandfathered),
+            (1001, Some(1002), Block, RedGrandfathered),
+            (1002, Some(1001), Block, RedBlocking),
+            (1002, None, ReportOnly, RedReported),
+        ] {
+            assert_eq!(limits.classify(size, debt, action), expected);
+        }
+        assert_eq!(limits.green_max(), 799);
+        assert_eq!(limits.red_limit(), 1000);
+        assert!(FileSizeLimits::new(0, 1000).is_err());
+        assert!(FileSizeLimits::new(1000, 1000).is_err());
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FileSizeExit {
+    Continue,
+    RetryObservation,
+    RepairAndRetry,
+}
+
+pub const fn select_file_size_exit(
+    action: FileSizeRedAction,
+    observed: bool,
+    oversized: bool,
+) -> FileSizeExit {
+    crate::file_size_exit_rule::file_size_exit!(
+        matches!(action, FileSizeRedAction::Block),
+        observed,
+        oversized
+    )
+}

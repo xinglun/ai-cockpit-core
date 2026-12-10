@@ -1,0 +1,45 @@
+{
+  "locales": {
+    "en": {
+      "omission": "# Historical Material Omitted\n\nThis clean source copy intentionally excludes source-specific comparison records and their supporting evidence. This file is not current approval, verification, governance evidence, or a claim of compatibility or completion.",
+      "header": "| Work Item | Status | Scope |",
+      "active": [
+        "In progress → Implemented after verified close"
+      ],
+      "terminal": "Implemented"
+    },
+    "zh-CN": {
+      "omission": "# 历史资料已省略\n\n此干净源码副本有意不包含特定外部来源的比较记录及其支撑证据。本文件不代表当前审批、验证、治理证据，也不声称兼容或完成。",
+      "header": "| Work Item | 状态 | 范围 |",
+      "active": [
+        "进行中 → 验证关闭后已实现"
+      ],
+      "terminal": "已实现"
+    },
+    "ja": {
+      "omission": "# 過去の資料を省略\n\nこのクリーンなソースコピーには、外部参照元に固有の比較記録と根拠資料を含めていません。このファイルは、現在の承認、検証、ガバナンス証跡、互換性または完了の主張を示すものではありません。",
+      "header": "| Work Item | 状態 | 範囲 |",
+      "active": [
+        "In progress → verified close 後 Implemented",
+        "進行中 → 検証済みクローズ後に実装済み"
+      ],
+      "terminal": "Implemented"
+    }
+  },
+  "tableDivider": "| --- | --- | --- |",
+  "requiredReferences": [
+    ".ai/work-items/archive/{workItemId}.contract.json",
+    ".ai/evidence/{workItemId}.verification.json",
+    ".ai/decisions/{workItemId}.close.json"
+  ],
+  "activeReference": ".ai/decisions/{workItemId}.finalize.json",
+  "invalidScopeMarkers": [
+    "All historical evidence verified"
+  ],
+  "workItemDocumentDirectory": "docs/work-items",
+  "historicalLinkPrefix": "../../.ai",
+  "liveContractDirectories": [
+    ".ai/work-items/active",
+    ".ai/work-items/archive"
+  ]
+}

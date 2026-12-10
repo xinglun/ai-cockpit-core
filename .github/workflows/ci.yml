@@ -1,0 +1,787 @@
+name: ai-cockpit quality
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      development_check:
+        description: 'Partial development only; never substitutes for final complete CI'
+        type: choice
+        required: true
+        default: none
+        options: [none, prechecks, package-tests, impact]
+      development_platform:
+        description: 'Owner-dispatched branch; macOS is limited to main'
+        type: choice
+        required: true
+        default: macos
+        options: [macos, linux, windows]
+      development_package:
+        description: 'One workspace package name for package-tests (no command arguments)'
+        type: string
+        required: false
+        default: cockpit-cli
+
+concurrency:
+  group: ai-cockpit-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  dependency_audit:
+    name: Dependency audit
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout immutable dependency audit workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Checkout selected dependency audit source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: dependency-audit-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Compile the Rust dependency audit build guard
+        run: rustc --edition=2024 -D warnings tests/ci/dependency-audit-build.rs -o .dependency-audit-build
+      - name: Build the dependency audit entry point
+        env:
+          AUDIT_BUILD_SOURCE: ${{ github.workspace }}/dependency-audit-source
+        run: './.dependency-audit-build "$AUDIT_BUILD_SOURCE"'
+      - name: Audit the entire Cargo lockfile
+        uses: ./.github/actions/dependency-audit
+        with:
+          source-directory: ${{ github.workspace }}/dependency-audit-source
+          runtime: ${{ github.workspace }}/dependency-audit-source/target/debug/ai-cockpit
+          operation: ${{ github.event_name }}
+
+  development-check:
+    name: Development partial
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft && github.event.pull_request.base.ref == 'main') || (github.event_name == 'workflow_dispatch' && github.repository_owner == github.actor && github.repository_owner == github.triggering_actor && github.ref_type == 'branch' && (inputs.development_platform != 'macos' || github.ref == 'refs/heads/main') && inputs.development_check != 'none')
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || inputs.development_platform == 'macos' && '["macos-15"]' || inputs.development_platform == 'windows' && '["windows-2025"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: ${{ github.event_name == 'pull_request' && '0' || '2' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ github.event_name == 'pull_request' && '0' || '2' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'pull_request' || inputs.development_check == 'impact'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Checkout immutable development workflow source
+        if: github.event_name == 'workflow_dispatch' && inputs.development_check != 'impact'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Checkout selected bounded development source
+        if: github.event_name == 'workflow_dispatch' && inputs.development_check != 'impact'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: development-source
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Build development impact planner
+        if: github.event_name == 'pull_request' || inputs.development_check == 'impact'
+        run: cargo build --locked -p cockpit-cli --bin ai-cockpit
+      - name: Build bounded development dispatcher
+        if: github.event_name == 'workflow_dispatch' && inputs.development_check != 'impact'
+        working-directory: tests/ci/development-check
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/development-dispatch-build
+        run: cargo build --quiet --locked
+      - name: Execute bounded development check (not full CI)
+        if: github.event_name == 'pull_request' || inputs.development_check == 'impact'
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: ${{ runner.os == 'Windows' && 'NUL' || '/dev/null' }}
+          IMPACT_RUNTIME: ${{ runner.os == 'Windows' && 'target/debug/ai-cockpit.exe' || 'target/debug/ai-cockpit' }}
+          DEVELOPMENT_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}
+          EXPECTED_SHA: ${{ github.sha }}
+          RESULT_PATH: ${{ runner.temp }}/development-partial-${{ github.run_id }}-${{ github.run_attempt }}.json
+        run: >-
+          exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact
+          --repo "$GITHUB_WORKSPACE" --base "$DEVELOPMENT_BASE"
+          --manifest "$GITHUB_WORKSPACE/tests/ci/repository_gate_manifest.json"
+          --binary "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --expected-head "$EXPECTED_SHA"
+          --gate-timeout-seconds 900
+          --output-dir "$GITHUB_WORKSPACE/target/development-impact-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          --result "$RESULT_PATH"
+      - name: Execute the selected bounded development package check
+        if: github.event_name == 'workflow_dispatch' && inputs.development_check != 'impact'
+        working-directory: development-source
+        shell: bash
+        env:
+          DEVELOPMENT_WORKFLOW_SOURCE: ${{ github.workspace }}
+          DEVELOPMENT_DISPATCHER: ${{ runner.temp }}/development-dispatch-build/debug/${{ runner.os == 'Windows' && 'cockpit-development-check.exe' || 'cockpit-development-check' }}
+          DEVELOPMENT_CHECK: ${{ inputs.development_check }}
+          DEVELOPMENT_PACKAGE: ${{ inputs.development_package }}
+          EXPECTED_SHA: ${{ github.sha }}
+          RESULT_PATH: ${{ runner.temp }}/development-partial-${{ github.run_id }}-${{ github.run_attempt }}.json
+        run: '"$DEVELOPMENT_DISPATCHER" --verify-workflow-source'
+      - name: Retain partial evidence for this exact SHA
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: development-partial-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/development-partial-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: warn
+      - name: Retain exact impact plans and gate receipts
+        if: always() && (github.event_name == 'pull_request' || inputs.development_check == 'impact')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: development-impact-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/target/development-impact-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+
+  route:
+    if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      profile: ${{ steps.execute.outputs.profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Run canonical cheap prechecks before shared compilation
+        shell: bash
+        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo "$GITHUB_WORKSPACE"
+      - name: Checkout trusted route selector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+          path: target/route-selector-source
+          persist-credentials: false
+      - name: Checkout workflow controller source
+        id: route_controller_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/route-controller-source
+          persist-credentials: false
+      - name: Compile the workflow controller and warning runner
+        id: route_controller_compile
+        if: steps.route_controller_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/route-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-select-route --bin cockpit-ci-build-warning-runner --target-dir "$RUNNER_TEMP/ci-route-tools"
+      - name: Build the trusted route selector
+        id: route_selector
+        working-directory: ${{ runner.temp }}
+        env:
+          EXPECTED_SELECTOR_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+          WORKFLOW_CONTROLLER_COMPILED: ${{ steps.route_controller_compile.outcome }}
+        run: '"$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-select-route" build-selector'
+      - name: Plan the dynamic quality route
+        id: plan
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ROUTE_SELECTOR: ${{ steps.route_selector.outputs.binary }}
+          ROUTE_RUNTIME_SHA256: ${{ steps.route_selector.outputs.sha256 }}
+          ROUTE_SELECTOR_CONTROL: ${{ steps.route_selector.outputs.controller }}
+        run: '"$ROUTE_SELECTOR_CONTROL"'
+      - name: Build the shared Rust gate-plan tool once
+        timeout-minutes: 30
+        id: route_runtime
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          ROUTE_SELECTOR_CONTROL: ${{ steps.route_selector.outputs.controller }}
+        run: '"$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-select-route" build-runtime'
+      - name: Execute the dynamic quality route
+        id: execute
+        env:
+          ROUTE_BASE_REVISION: ${{ steps.plan.outputs.base_revision }}
+          ROUTE_HEAD_REVISION: ${{ steps.plan.outputs.head_revision }}
+          ROUTE_SELECTOR_CONTROL: ${{ steps.route_selector.outputs.controller }}
+        run: '"$ROUTE_SELECTOR_CONTROL" execute-route'
+      - name: Compile the trusted tested-impact binder
+        id: tested_impact_tool
+        if: steps.route_controller_source.outputs.commit == github.workflow_sha
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/route-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/ci-route-tools"
+      - name: Record the exact hosted tested-source impact
+        id: tested_impact
+        if: steps.tested_impact_tool.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+        run: '"$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding" --record-tested-impact'
+      - name: Upload hosted tested-source impact
+        if: steps.tested_impact.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-tested-impact
+          path: target/ci-tested-impact.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record the runtime shadow policy checksum
+        run: target/release/ai-cockpit __ci-quality-route record-build-digests
+      - name: Upload the shared Rust gate-plan tool
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-gate-plan-tool
+          path: |
+            target/release/ai-cockpit
+            target/release/ai-cockpit.sha256
+            target/release/cockpit-runtime-shadow-policy
+            target/release/cockpit-runtime-shadow-policy.sha256
+            target/release/cockpit-process-observer-test-runner
+            target/release/cockpit-process-observer-test-runner.sha256
+            target/quality-selection.json
+            target/quality-route.json
+          if-no-files-found: error
+          retention-days: 7
+
+  sbom_smoke:
+    name: Linux SBOM smoke gate
+    needs: route
+    if: github.event_name == 'pull_request' && needs.route.outputs.profile != 'light'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-unknown-linux-gnu
+      - name: Build Linux release smoke binaries
+        run: cargo build --locked --release --package cockpit-cli --bin ai-cockpit --bin cockpit-release --target x86_64-unknown-linux-gnu
+      - name: Package the Linux release archive
+        run: target/x86_64-unknown-linux-gnu/release/cockpit-release package-build-artifacts --target x86_64-unknown-linux-gnu
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        env:
+          SYFT_SOURCE_NAME: ${{ github.repository }}
+          SYFT_SOURCE_VERSION: ${{ github.sha }}
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/sbom-spdx-x86_64-unknown-linux-gnu.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Bind and verify the Linux SBOM
+        run: target/x86_64-unknown-linux-gnu/release/cockpit-release bind-build-sbom --target x86_64-unknown-linux-gnu
+      - name: Retain the verified Linux SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-linux-release-sbom
+          path: dist/ai-cockpit-v*-x86_64-unknown-linux-gnu.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  quality:
+    needs: route
+    if: always() && !cancelled() && needs.route.result == 'success'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Prefetch locked workspace dependencies for offline gates
+        timeout-minutes: 5
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Checkout immutable quality workflow tools
+        id: quality_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/quality-workflow-source
+          persist-credentials: false
+      - name: Compile native quality workflow tools
+        id: quality_native_tools
+        if: steps.quality_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/quality-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Download the shared Rust gate-plan tool
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-gate-plan-tool
+          path: ${{ runner.temp }}/ci-gate-plan-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Extract the exact shared gate-plan files with Rust
+        id: quality_tools
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" quality-tools'
+      - name: Bind source and tested revisions; validate the shared typed quality route
+        id: quality_route
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+        run: |
+          exec "$CI_QUALITY_REVISION_BINDER" --quality
+      - name: Upload quality revision binding
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-quality-revision-binding
+          path: target/ci-revision-binding.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: verify immutable Runtime shadow
+        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        shell: bash
+        run: target/release/cockpit-runtime-shadow-policy --execute "$GITHUB_WORKSPACE" target/ci-runtime-verify-shadow.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        with:
+          name: ci-runtime-verify-shadow
+          path: target/ci-runtime-verify-shadow.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the route plan is stable across jobs
+        shell: bash
+        env:
+          ROUTE_PROFILE_FROM_PLAN: ${{ needs.route.outputs.profile }}
+        run: target/release/ai-cockpit __ci-quality-route verify-shared-profile
+      - name: Block hosted Work Item verification pending trusted bootstrap
+        id: hosted_task_authorization_bootstrap
+        if: steps.quality_route.outputs.lane == 'active'
+        shell: bash
+        env:
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+        run: |
+          exec target/release/ai-cockpit __hosted-task-authorization-bootstrap "$GITHUB_WORKSPACE" "$ROUTE_CONTRACT_PATH"
+      - name: Run admitted hosted Work Item verification with the candidate Runtime
+        timeout-minutes: 30
+        if: steps.quality_route.outputs.lane == 'active' && steps.hosted_task_authorization_bootstrap.outcome == 'success'
+        shell: bash
+        env:
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+          AI_COCKPIT_DEFER_WORKTREE_CLEANUP: "true"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/target/release/cockpit-process-observer-test-runner
+          AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" hosted-verification'
+      - name: Evaluate Rust Contract-aware quality gate
+        if: steps.quality_route.outputs.contract_path != ''
+        shell: bash
+        env:
+          ROUTE_BASE_REVISION: ${{ steps.quality_route.outputs.base_revision }}
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+          ROUTE_STAGE: ${{ steps.quality_route.outputs.stage }}
+        run: target/release/ai-cockpit __ci-quality-route evaluate-contract
+      - name: Record quality disk before gates
+        if: steps.quality_route.outputs.profile != 'light'
+        run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
+      - name: Download hosted tested-source impact
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-tested-impact
+          path: target
+          digest-mismatch: error
+      - name: run repository gates exactly once
+        timeout-minutes: 45
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          WORKSPACE_TEST_WORKERS: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && '3' || '2' }}
+          WORKSPACE_TEST_SCHEDULE: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && 'independent' || 'fixed_batches' }}
+          ROUTE_LANE: ${{ steps.quality_route.outputs.lane }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+          CI_TESTED_IMPACT_BINDER_SHA256: ${{ steps.quality_tools.outputs.tested_impact_binder_sha256 }}
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+          ROUTE_PROFILE: ${{ steps.quality_route.outputs.profile }}
+          AI_COCKPIT_GOVERNANCE_TESTED_REVISION: ${{ ((github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'archived') || ((github.event_name == 'pull_request' || github.event_name == 'push') && steps.quality_route.outputs.lane == 'ordinary')) && steps.quality_route.outputs.tested_revision || '' }}
+          AI_COCKPIT_VERIFICATION_RECEIPT: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-verification.json' || '' }}
+          AI_COCKPIT_VERIFICATION_ORCHESTRATION: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-orchestration.json' || '' }}
+          AI_COCKPIT_RUNTIME_BIN: target/release/ai-cockpit
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/target/release/cockpit-process-observer-test-runner
+          AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
+        run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
+      - name: Verify HCI governance proof and native test coverage
+        timeout-minutes: 10
+        uses: ./.github/actions/hci-formal
+        with:
+          source-directory: ${{ github.workspace }}
+          tested-revision: ${{ steps.quality_route.outputs.tested_revision }}
+          route: quality
+      - name: Upload required HCI governance proof
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hci-governance-proof
+          path: target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record quality disk after gates
+        if: always() && steps.quality_native_tools.outcome == 'success' && steps.quality_route.outputs.profile != 'light'
+        run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
+      - name: verify workspace package coverage receipt
+        if: steps.quality_route.outputs.profile != 'light'
+        run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
+      - name: Cleanup hosted Runtime verification worktree
+        if: always() && steps.quality_route.outputs.lane == 'active'
+        run: target/release/ai-cockpit __hosted-worktree-cleanup "$GITHUB_WORKSPACE" target/hosted-runtime-worktree-cleanup.json
+      - name: Upload hosted Work Item verification evidence
+        if: always() && steps.quality_route.outputs.lane == 'active'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-hosted-runtime-verification
+          path: |
+            target/hosted-runtime-*.json
+            target/hosted-runtime-*.stderr
+          if-no-files-found: warn
+          retention-days: 7
+      - name: verify three-language work-item counterparts
+        run: target/release/ai-cockpit __ci-quality-route verify-work-item-counterparts
+      - name: upload deterministic gate receipts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: repository-gate-receipts
+          path: |
+            target/governance-integrity-report.json
+            target/quality-route.json
+            target/repository-gates.json
+            target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: upload repository gate diagnostics
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && hashFiles('target/repository-gate-diagnostics/*.log') != ''
+        with:
+          name: repository-gate-diagnostics
+          path: target/repository-gate-diagnostics/*.log
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Rust Contract gate receipt
+        if: always() && steps.quality_route.outputs.contract_path != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rust-contract-quality-gate
+          path: target/rust-contract-quality-gate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: upload workspace package coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''
+        with:
+          name: workspace-package-coverage
+          path: |
+            target/workspace-package-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-runtime-suites:
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [boundaries, repository-library]
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/windows-ci-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - name: Test the Windows revision binding before use
+        working-directory: ${{ runner.temp }}
+        run: cargo test --locked --manifest-path "$env:GITHUB_WORKSPACE/target/windows-ci-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --test revision_binding
+      - name: Bind source and tested revisions
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-revision-binding.exe"'
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: cargo build --locked --manifest-path "$env:GITHUB_WORKSPACE/target/windows-ci-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --bin cockpit-ci-build-warning-runner --bin cockpit-windows-suite-aggregate
+      - name: verify Windows zero-warning workspace Clippy
+        timeout-minutes: 35
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'
+      - name: verify Windows distribution archives
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-release --test archive'
+      - name: verify Windows agent adapter boundaries
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-agent --all-targets'
+      - name: verify Windows process and composition lifecycle boundaries
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1'
+      - name: verify Windows process cleanup cold read after direct child reap
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test verify wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item -- --exact --test-threads=1'
+      - name: verify Windows process cleanup keeps unowned child unknown
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test usage process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged -- --exact --test-threads=1'
+      - name: verify Windows repository boundaries
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service'
+      - name: verify Windows bounded task authorization
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
+      - name: verify Windows task caller CLI and MCP parity
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes explicit_task_caller_and_resumption_assessment_match_cli_and_mcp -- --exact --test-threads=1'
+      - name: verify Windows complete staged MCP start
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc mcp_staged_start_preserves_the_complete_plan_without_checkpointing -- --exact --test-threads=1'
+      - name: verify Windows directory-handle containment regressions
+        if: matrix.suite == 'repository-library'
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: NUL
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'
+        timeout-minutes: 35
+      - name: verify Windows preflight lifecycle-lock admission
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission -- --exact'
+      - name: verify Windows governance-controls lifecycle-lock admission
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write -- --exact'
+      - name: verify Windows cognitive evaluator failure, writing and read-only behavior
+        if: matrix.suite == 'boundaries'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit -- --exact --test-threads=1 explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes evaluation_writes_generic_report_paths_and_configured_selectors check_mode_preserves_existing_evidence_for_synthetic_archive_selectors'
+      - name: Record successful Windows suite
+        env:
+          SUITE: ${{ matrix.suite }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success'
+      - name: upload Windows revision binding
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-windows-${{ matrix.suite }}
+          path: |
+            target/ci-revision-binding.json
+            target/windows-suite-result.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows-runtime:
+    needs: [route, windows-runtime-suites]
+    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main') && (needs.route.result != 'success' || needs.route.outputs.profile != 'light')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout immutable Windows aggregate workflow tools
+        id: windows_aggregate_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: windows-aggregate-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Compile native Windows aggregate workflow tools
+        if: steps.windows_aggregate_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/windows-aggregate-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Require all Windows suite jobs to succeed
+        env:
+          SUITES_RESULT: ${{ needs.windows-runtime-suites.result }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" windows-check-result'
+      - name: Download exact Windows boundaries receipts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-revision-binding-windows-boundaries
+          path: ${{ runner.temp }}/target/windows-results/boundaries
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Download exact Windows repository-library receipts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-revision-binding-windows-repository-library
+          path: ${{ runner.temp }}/target/windows-results/repository-library
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify complete same-run Windows suite receipts
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          SUITES_RESULT: ${{ needs.windows-runtime-suites.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" windows-aggregate'
+
+  macos-workspace:
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.profile != 'light' && github.event_name == 'pull_request'
+    runs-on: macos-15
+    env:
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_GLOBAL: /dev/null
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Mac workflow tools
+        id: mac_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/mac-workflow-source
+          persist-credentials: false
+      - name: Compile native Mac workflow tools
+        id: mac_native_tools
+        if: steps.mac_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
+      - name: Bind Mac source and tested revisions
+        id: mac_revision_binding
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
+      - name: Use canonical Mac test temp
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Precompile Mac workspace tests
+        timeout-minutes: 15
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
+      - name: Verify Mac Unix socket scanner fixture
+        timeout-minutes: 5
+        run: '"$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl"'
+      - name: Run exact Mac workspace suite
+        timeout-minutes: 45
+        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
+      - name: Verify independent Mac CLI cleanup through a live owner
+        timeout-minutes: 5
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'
+      - name: Upload Mac revision binding
+        if: always() && steps.mac_revision_binding.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-macos-workspace
+          path: ci-revision-binding-macos.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  v1-behavioral-oracle:
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable oracle workflow tools
+        id: oracle_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/oracle-workflow-source
+          persist-credentials: false
+      - name: Compile native oracle workflow tools
+        id: oracle_native_tools
+        if: steps.oracle_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/oracle-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" oracle-tools'
+      - name: verify local-only reference-source policy
+        run: target/release/ai-cockpit __reference-source-policy-regression
+      - name: compare Rust semantics with the committed offline corpus
+        timeout-minutes: 25
+        run: target/release/ai-cockpit __no-warnings -- cargo test --locked -p cockpit-core --test conformance -- --test-threads=1

@@ -1,0 +1,2046 @@
+name: ai-cockpit release evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_tag:
+        description: 'Published previous Release tag (vX.Y.Z); omit only for a verified first full release'
+        required: false
+        type: string
+      to_tag:
+        description: 'Published new Release tag (vX.Y.Z)'
+        required: true
+        type: string
+      target:
+        description: 'Rust target to exercise'
+        required: false
+        default: x86_64-unknown-linux-gnu
+        type: string
+      handoff_run_id:
+        description: 'Completed publication run whose immutable handoff artifact must be consumed for manual acceptance'
+        required: false
+        type: string
+      publish_candidate:
+        description: 'Run the normal build, candidate acceptance, publication, and public acceptance route'
+        required: false
+        default: false
+        type: boolean
+      stage_intel_candidate:
+        description: 'Build and test an Intel macOS candidate only; cannot publish or close'
+        required: false
+        default: false
+        type: boolean
+      stage_apple_silicon_candidate:
+        description: 'Deliver a verified Apple Silicon macOS candidate artifact without publishing or closing'
+        required: false
+        default: false
+        type: boolean
+      publish_intel_candidate:
+        description: 'Publish a new Intel-only Release after native install and N-1 verification'
+        required: false
+        default: false
+        type: boolean
+      post_release_acceptance:
+        description: 'Run post-release handoff, public install, upgrade, and close only; never rebuild or publish'
+        required: false
+        default: false
+        type: boolean
+      close_only:
+        description: 'Run only the close barrier using receipts from a prior successful acceptance run'
+        required: false
+        default: false
+        type: boolean
+      reuse_run_id:
+        description: 'Prior release run with a successful Ubuntu release-helper stage to reuse for post-release acceptance'
+        required: false
+        type: string
+      reuse_acceptance_run_id:
+        description: 'Prior release run whose successful handoff, version, install, and upgrade receipts may be reused for close-only recovery'
+        required: false
+        type: string
+      work_item_id:
+        description: 'Active Work Item identity required for immutable-tag recovery'
+        required: false
+        type: string
+      contract_path:
+        description: 'Active Contract path alternative to work_item_id for recovery'
+        required: false
+        type: string
+      source_only_preview:
+        description: 'Verify clean source and all five native packages without publishing'
+        required: false
+        default: false
+        type: boolean
+      source_only_pull_request:
+        description: 'Merged PR for sealed source-only publication, without private Work Item records'
+        required: false
+        type: string
+      source_only_ci_run:
+        description: 'Successful standard CI run for the exact merged source-only PR'
+        required: false
+        type: string
+      source_work_item_id:
+        description: 'Required source-verification Work Item identity for publication and post-release acceptance when the source differs from release governance'
+        required: false
+        type: string
+      source_contract_path:
+        description: 'Required source-verification Contract path alternative for publication and post-release acceptance'
+        required: false
+        type: string
+      recovery_evidence_path:
+        description: 'Archived recovery decision/evidence path required for historical tag recovery'
+        required: false
+        type: string
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  release_input_preflight:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    timeout-minutes: 45
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      contract_path: ${{ steps.resolve.outputs.contract_path }}
+      base_revision: ${{ steps.resolve.outputs.base_revision }}
+      head_revision: ${{ steps.resolve.outputs.head_revision }}
+      release_source_revision: ${{ steps.resolve.outputs.release_source_revision }}
+      reuse_run_id: ${{ steps.resolve.outputs.reuse_run_id }}
+      reuse_acceptance_run_id: ${{ steps.resolve.outputs.reuse_acceptance_run_id }}
+      close_only: ${{ steps.resolve.outputs.close_only }}
+      governance_work_item_id: ${{ steps.resolve.outputs.work_item_id }}
+      governance_contract_digest: ${{ steps.resolve.outputs.contract_digest }}
+      source_work_item_id: ${{ steps.resolve.outputs.source_work_item_id }}
+      source_contract_path: ${{ steps.resolve.outputs.source_contract_path }}
+      source_contract_digest: ${{ steps.resolve.outputs.source_contract_digest }}
+      source_base_revision: ${{ steps.resolve.outputs.source_base_revision }}
+      plan_digest: ${{ steps.resolve.outputs.plan_digest }}
+      plan_mode: ${{ steps.resolve.outputs.plan_mode }}
+      publish_target: ${{ steps.resolve.outputs.publish_target }}
+      allows_publish: ${{ steps.resolve.outputs.allows_publish }}
+      allows_close: ${{ steps.resolve.outputs.allows_close }}
+      close_writer_sha256: ${{ steps.close_writer_identity.outputs.sha256 }}
+      close_writer_attempt: ${{ steps.close_writer_identity.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Validate cheap release input and resource identity
+        shell: bash
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+          INPUT_SOURCE_ONLY_PREVIEW: ${{ github.event.inputs.source_only_preview || 'false' }}
+          INPUT_SOURCE_ONLY_PULL_REQUEST: ${{ github.event.inputs.source_only_pull_request }}
+          INPUT_SOURCE_ONLY_CI_RUN: ${{ github.event.inputs.source_only_ci_run }}
+          INPUT_HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
+          PUBLISH_EXISTING_TAG: 'false'
+          PUBLISH_CANDIDATE: ${{ github.event.inputs.publish_candidate || 'false' }}
+          STAGE_INTEL_CANDIDATE: ${{ github.event.inputs.stage_intel_candidate || 'false' }}
+          STAGE_APPLE_SILICON_CANDIDATE: ${{ github.event.inputs.stage_apple_silicon_candidate || 'false' }}
+          PUBLISH_INTEL_CANDIDATE: ${{ github.event.inputs.publish_intel_candidate || 'false' }}
+          INPUT_POST_RELEASE_ACCEPTANCE: ${{ github.event.inputs.post_release_acceptance || 'false' }}
+          INPUT_CLOSE_ONLY: ${{ github.event.inputs.close_only || 'false' }}
+          INPUT_REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
+          INPUT_REUSE_ACCEPTANCE_RUN_ID: ${{ github.event.inputs.reuse_acceptance_run_id }}
+        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- release-input
+      - name: Run canonical cheap workflow prechecks before shared compilation
+        shell: bash
+        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo "$GITHUB_WORKSPACE"
+      - name: Build the shared Rust ReleasePlan resolver
+        timeout-minutes: 25
+        id: release_resolver
+        shell: bash
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- seal-release-resolver
+      - name: Resolve release Work Item and source identity
+        if: github.event.inputs.source_only_pull_request == '' && github.event.inputs.source_only_ci_run == '' && github.event.inputs.source_only_preview != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+          INPUT_WORK_ITEM_ID: ${{ github.event.inputs.work_item_id }}
+          INPUT_CONTRACT_PATH: ${{ github.event.inputs.contract_path }}
+          INPUT_SOURCE_WORK_ITEM_ID: ${{ github.event.inputs.source_work_item_id }}
+          INPUT_SOURCE_CONTRACT_PATH: ${{ github.event.inputs.source_contract_path }}
+          INPUT_HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
+          PUBLISH_EXISTING_TAG: 'false'
+          PUBLISH_CANDIDATE: ${{ github.event.inputs.publish_candidate || 'false' }}
+          STAGE_INTEL_CANDIDATE: ${{ github.event.inputs.stage_intel_candidate || 'false' }}
+          STAGE_APPLE_SILICON_CANDIDATE: ${{ github.event.inputs.stage_apple_silicon_candidate || 'false' }}
+          PUBLISH_INTEL_CANDIDATE: ${{ github.event.inputs.publish_intel_candidate || 'false' }}
+          INPUT_POST_RELEASE_ACCEPTANCE: ${{ github.event.inputs.post_release_acceptance || 'false' }}
+          INPUT_CLOSE_ONLY: ${{ github.event.inputs.close_only || 'false' }}
+          INPUT_REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
+          INPUT_REUSE_ACCEPTANCE_RUN_ID: ${{ github.event.inputs.reuse_acceptance_run_id }}
+          RESOLVER_SHA256: ${{ steps.release_resolver.outputs.sha256 }}
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- resolve-release-work-item
+      - name: Verify archived release provider binding
+        id: archived_provider
+        if: github.event.inputs.source_only_pull_request == '' && github.event.inputs.source_only_ci_run == '' && github.event.inputs.source_only_preview != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+          RESOLVER_SHA256: ${{ steps.release_resolver.outputs.sha256 }}
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- verify-release-provider
+      - name: Resolve release identity with the typed ReleasePlan
+        id: resolve
+        shell: bash
+        env:
+          ARCHIVED_DESTINATION_BINDING: ${{ steps.archived_provider.outputs.archived_destination_binding }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RESOLVER_SHA256: ${{ steps.release_resolver.outputs.sha256 }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+          INPUT_WORK_ITEM_ID: ${{ github.event.inputs.work_item_id }}
+          INPUT_CONTRACT_PATH: ${{ github.event.inputs.contract_path }}
+          INPUT_SOURCE_WORK_ITEM_ID: ${{ github.event.inputs.source_work_item_id }}
+          INPUT_SOURCE_CONTRACT_PATH: ${{ github.event.inputs.source_contract_path }}
+          INPUT_SOURCE_ONLY_PULL_REQUEST: ${{ github.event.inputs.source_only_pull_request }}
+          INPUT_SOURCE_ONLY_CI_RUN: ${{ github.event.inputs.source_only_ci_run }}
+          INPUT_SOURCE_ONLY_PREVIEW: ${{ github.event.inputs.source_only_preview || 'false' }}
+          INPUT_RECOVERY_EVIDENCE_PATH: ${{ github.event.inputs.recovery_evidence_path }}
+          INPUT_HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
+          PUBLISH_EXISTING_TAG: 'false'
+          PUBLISH_CANDIDATE: ${{ github.event.inputs.publish_candidate || 'false' }}
+          STAGE_INTEL_CANDIDATE: ${{ github.event.inputs.stage_intel_candidate || 'false' }}
+          STAGE_APPLE_SILICON_CANDIDATE: ${{ github.event.inputs.stage_apple_silicon_candidate || 'false' }}
+          PUBLISH_INTEL_CANDIDATE: ${{ github.event.inputs.publish_intel_candidate || 'false' }}
+          INPUT_POST_RELEASE_ACCEPTANCE: ${{ github.event.inputs.post_release_acceptance || 'false' }}
+          INPUT_CLOSE_ONLY: ${{ github.event.inputs.close_only || 'false' }}
+          INPUT_REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
+          INPUT_REUSE_ACCEPTANCE_RUN_ID: ${{ github.event.inputs.reuse_acceptance_run_id }}
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- resolve-release-plan
+      - name: Checkout immutable workflow source for the close evidence writer
+        id: close_writer_source
+        if: steps.resolve.outputs.allows_close == 'true' && steps.resolve.outputs.publish_target == ''
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-close-writer-source
+          persist-credentials: false
+      - name: Build the close-writer deadline launcher from immutable source
+        id: close_writer_preflight_deadline
+        if: success() && !cancelled() && steps.close_writer_source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: cargo build --locked --release --manifest-path target/release-close-writer-source/tests/ci/release-close-deadline/Cargo.toml --bin cockpit-ci-release-close-deadline --target-dir "$RUNNER_TEMP/release-close-deadline-preflight"
+      - name: Prepare the same-run release close evidence writer
+        id: close_writer_identity
+        if: success() && !cancelled() && steps.close_writer_preflight_deadline.outcome == 'success'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-close-writer-preflight
+        run: 'exec "$RUNNER_TEMP/release-close-deadline-preflight/release/cockpit-ci-release-close-deadline" 900 -- cargo run --locked --release --manifest-path target/release-close-writer-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close -- export-writer-identity'
+      - name: Upload the same-run release close evidence writer
+        if: steps.close_writer_identity.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-close-writer-${{ github.run_id }}-${{ steps.close_writer_identity.outputs.attempt }}
+          path: ${{ runner.temp }}/release-close-writer-preflight/release/cockpit-ci-release-close
+          if-no-files-found: error
+          retention-days: 7
+      - name: Create the identity-bound release lifecycle handoff
+        run: target/release/ai-cockpit __write-release-lifecycle-handoff
+      - name: Upload release input preflight evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-input-preflight
+          path: |
+            target/release-input-preflight.json
+            target/release-lifecycle-handoff.json
+            target/release-work-item-selection.json
+            target/release/ai-cockpit
+          if-no-files-found: warn
+          retention-days: 7
+
+  post_release_helper:
+    if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+    needs: [release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable workflow source for the helper verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-helper-verifier-source
+          persist-credentials: false
+      - name: Validate and restore the reusable release helper
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
+          EXPECTED_MODE: ${{ needs.release_input_preflight.outputs.mode }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-verify-release-helper --target-dir "$RUNNER_TEMP/release-helper-verifier" -- restore-post-release
+      - name: Preflight helper handoff protocol compatibility
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-verify-release-helper --target-dir "$RUNNER_TEMP/release-helper-verifier" -- probe-post-release
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: post-release-helper
+          path: tools/
+          if-no-files-found: error
+          retention-days: 30
+
+  release_preflight:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: release_input_preflight
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    outputs:
+      source_revision: ${{ steps.bind_source_identity.outputs.source_revision }}
+      source_tree: ${{ steps.bind_source_identity.outputs.source_tree }}
+      source_base_revision: ${{ steps.bind_source_identity.outputs.source_base_revision }}
+      source_contract_path: ${{ steps.bind_source_identity.outputs.source_contract_path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: target
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Bind immutable release source identity
+        id: bind_source_identity
+        shell: bash
+        env:
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- bind-release-source
+      - name: Checkout immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.bind_source_identity.outputs.source_revision }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run canonical cheap immutable-source prechecks before shared compilation
+        shell: bash
+        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo "$GITHUB_WORKSPACE/release-source"
+      - name: Build the shared Rust route tool once
+        timeout-minutes: 40
+        env:
+          CARGO_INCREMENTAL: 0
+        run: cargo build --locked --release --package cockpit-cli --package cockpit-verification --bin ai-cockpit --bin cockpit-runtime-shadow-policy --bin cockpit-process-observer-test-runner
+      - name: Seal checksums for the shared release tools
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-stage-release-source -- seal-tools
+      - name: Plan the strict release quality route
+        shell: bash
+        env:
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+        run: target/release/ai-cockpit __release-source-quality-preflight plan-route
+      - name: Enforce Rust-only source policy on selected release source
+        shell: bash
+        env:
+          SOURCE_REVISION: ${{ steps.bind_source_identity.outputs.source_revision }}
+        run: target/release/ai-cockpit __release-source-quality-preflight enforce-source-policy
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: release-preflight-receipts
+          path: |
+            target/governance-integrity-report.json
+            target/release-governance-binding.json
+            target/release-lifecycle-handoff.json
+            target/release-input-preflight.json
+            target/release-quality-route.json
+            target/release-preflight-failure.json
+            target/release/ai-cockpit
+            target/release/ai-cockpit.sha256
+            target/release/cockpit-runtime-shadow-policy
+            target/release/cockpit-runtime-shadow-policy.sha256
+            target/release/cockpit-process-observer-test-runner
+            target/release/cockpit-process-observer-test-runner.sha256
+          if-no-files-found: warn
+          retention-days: 7
+
+  build:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.publish_target == ''
+    needs: [release_input_preflight, release_preflight, source_quality]
+    env:
+      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
+      VERIFIED_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            helper_artifact: ubuntu-x86_64
+            helper_binary: cockpit-release
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            helper_artifact: ubuntu-arm64
+            helper_binary: cockpit-release
+          - os: macos-15
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            helper_artifact: macos-arm64
+            helper_binary: cockpit-release
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            helper_artifact: macos-x86_64
+            helper_binary: cockpit-release
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            helper_artifact: windows-x86_64
+            helper_binary: cockpit-release.exe
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release_preflight.outputs.source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.target }}
+      - name: Checkout immutable workflow source for the helper verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-helper-verifier-source
+          persist-credentials: false
+      - name: Build the platform release helper once
+        timeout-minutes: 30
+        working-directory: target/release-helper-verifier-source
+        shell: bash
+        run: cargo build --locked --profile release-helper --package cockpit-cli --bin cockpit-release --target-dir ../release-helper-build
+      - name: Seal the exact platform release helper with Rust
+        run: target/release-helper-build/release-helper/${{ matrix.helper_binary }} seal-platform-helper --lane ${{ matrix.helper_artifact }}
+      - name: Verify the prebuilt platform helper
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
+      - name: Upload the verified platform helper
+        if: needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: cockpit-release-tool-${{ matrix.helper_artifact }}
+          path: |
+            tools/${{ matrix.helper_binary }}
+            tools/cockpit-release.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the platform checkout matches preflight
+        run: tools/${{ matrix.helper_binary }} verify-build-source
+      - name: Build the target binary
+        timeout-minutes: 65
+        env:
+          CARGO_INCREMENTAL: 0
+        run: cargo build --locked --release --package cockpit-cli --bin ai-cockpit --target ${{ matrix.target }}
+      - name: Verify the native macOS binary architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tools/${{ matrix.helper_binary }} verify-macos-runtime --target "$TARGET"
+      - name: Package the exact archive layout
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tools/${{ matrix.helper_binary }} package-build-artifacts --target "$TARGET"
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        env:
+          SYFT_SOURCE_NAME: ${{ github.repository }}
+          SYFT_SOURCE_VERSION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/sbom-spdx-${{ matrix.target }}.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Bind SBOM to the release version
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tools/${{ matrix.helper_binary }} bind-build-sbom --target "$TARGET"
+      - name: Seal the platform archive and SBOM source
+        run: tools/${{ matrix.helper_binary }} verify-build-source --target "${{ matrix.target }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: ai-cockpit-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  source_quality:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [release_input_preflight, release_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout immutable workflow source for release staging
+        id: release_source_stager
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-source-stager
+          persist-credentials: false
+      - name: Install Rust for source quality
+        if: ${{ !cancelled() }}
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release_preflight.outputs.source_revision }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-preflight-receipts
+          path: target
+      - name: Prepare source-local validation receipts and verified Rust gate tool
+        if: steps.release_source_stager.outputs.commit == github.workflow_sha
+        env:
+          EXPECTED_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+        working-directory: ${{ runner.temp }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- prepare
+      - name: Audit the immutable release Cargo lockfile
+        uses: ./.github/actions/dependency-audit
+        with:
+          source-directory: ${{ github.workspace }}/release-source
+          runtime: ${{ github.workspace }}/target/release/ai-cockpit
+          operation: release
+      - name: Verify the shared runtime shadow policy tool and stage source-local Runtime tools
+        if: steps.release_source_stager.outputs.commit == github.workflow_sha
+        env:
+          EXPECTED_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+        working-directory: ${{ runner.temp }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- stage-tools
+      - name: Evaluate Rust Contract-aware quality gate
+        env:
+          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+        run: target/release/ai-cockpit __release-source-quality-preflight contract-gate
+      - name: Verify source workspace versions
+        env:
+          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+        run: target/release/ai-cockpit __release-source-quality-preflight workspace-versions
+      - name: Run source quality gates
+        timeout-minutes: 45
+        id: source_quality_gates
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          WORKSPACE_TEST_WORKERS: '3'
+          WORKSPACE_TEST_SCHEDULE: independent
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+          AI_COCKPIT_GOVERNANCE_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+        run: target/release/ai-cockpit __release-source-quality-preflight dispatch-quality
+      - name: Verify HCI governance proof and native test coverage
+        if: needs.release_input_preflight.outputs.plan_mode != 'historical_tag_recovery'
+        timeout-minutes: 10
+        uses: ./.github/actions/hci-formal
+        with:
+          source-directory: ${{ github.workspace }}/release-source
+          tested-revision: ${{ needs.release_preflight.outputs.source_revision }}
+          route: release
+      - name: Upload required HCI governance proof
+        if: needs.release_input_preflight.outputs.plan_mode != 'historical_tag_recovery'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hci-governance-proof
+          path: release-source/target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Persist source quality failure evidence
+        if: always() && (failure() || steps.source_quality_gates.outcome == 'cancelled') && steps.release_source_stager.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- record-source-quality-failure
+      - name: Upload source gate receipts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: source-gate-receipts
+          path: |
+            release-source/target/governance-integrity-report.json
+            release-source/target/release-quality-route.json
+            release-source/target/repository-gates.json
+            release-source/target/hci-governance-proof.json
+            release-source/target/workspace-package-coverage.json
+            release-source/target/release-source-quality-failure.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload release source gate diagnostics
+        if: always() && hashFiles('release-source/target/repository-gate-diagnostics/*.log') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-source-gate-diagnostics
+          path: release-source/target/repository-gate-diagnostics/*.log
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Rust Contract gate receipt
+        if: always() && hashFiles('release-source/target/rust-contract-quality-gate.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: rust-contract-quality-gate
+          path: release-source/target/rust-contract-quality-gate.json
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'
+    needs: [build, release_input_preflight, release_preflight]
+    env:
+      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
+      VERIFIED_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release_preflight.outputs.source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          path: dist
+          pattern: ai-cockpit-*
+          merge-multiple: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Checkout workflow source for candidate aggregation
+        id: release_aggregate_workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-aggregate-driver-source
+          persist-credentials: false
+      - name: Aggregate and bind the candidate
+        working-directory: ${{ runner.temp }}
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_aggregate_workflow.outputs.commit }}
+          PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          HEAD_REVISION: ${{ needs.release_input_preflight.outputs.head_revision }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-aggregate-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-aggregate" --bin cockpit-ci-verify-release-helper -- aggregate-release-candidate
+      - name: Upload the bound release candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: ai-cockpit-candidate
+          path: |
+            dist/
+            !dist/build-source-*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  release_policy:
+    needs: [aggregate, source_quality, release_input_preflight]
+    if: >-
+      needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Checkout immutable workflow source for the provider identity driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-provider-driver-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Enforce immutable release identity and determine provider state
+        id: release_identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-provider-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-provider-driver" --bin cockpit-ci-verify-release-helper -- provider-identity-policy
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: provider-release-state
+          path: ${{ runner.temp }}/provider-release-state.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, source_quality, release_policy, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Checkout workflow source for candidate verification
+        id: release_verify_workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Verify manifest, checksums, and archive members
+        working-directory: ${{ runner.temp }}
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-verify" --bin cockpit-ci-verify-release-helper -- validate-release-candidate
+
+  smoke_homebrew:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, verify, release_input_preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            helper_artifact: macos-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            helper_artifact: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-${{ matrix.helper_artifact }}
+          path: tools
+      - name: Checkout immutable workflow source for the helper verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-helper-verifier-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Verify the prebuilt platform helper
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
+      - name: Smoke test the staged Intel archive directly
+        if: matrix.target == 'x86_64-apple-darwin'
+        shell: bash
+        run: tools/cockpit-release run-smoke-archive --dist dist --target x86_64-apple-darwin
+      - name: Install and uninstall the staged Formula
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          tools/cockpit-release run-homebrew-smoke --dist dist --target "$TARGET"
+
+  smoke_linux:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, verify, release_input_preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            helper_artifact: ubuntu-x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            helper_artifact: ubuntu-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-${{ matrix.helper_artifact }}
+          path: tools
+      - name: Checkout immutable workflow source for the helper verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-helper-verifier-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Verify the prebuilt platform helper
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
+      - name: Verify and run Linux archive
+        run: tools/cockpit-release run-smoke-archive --dist dist --target ${{ matrix.target }}
+
+  smoke_windows:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, verify, release_input_preflight]
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-windows-x86_64
+          path: tools
+      - name: Checkout immutable workflow source for the helper verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-helper-verifier-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Verify the prebuilt platform helper
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          TARGET: x86_64-pc-windows-msvc
+        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
+      - name: Verify and run Windows archive
+        run: ./tools/cockpit-release.exe run-smoke-archive --dist dist --target x86_64-pc-windows-msvc
+
+  staged_adopter_acceptance:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable staged acceptance driver
+        id: staged_driver_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/staged-release-driver-source
+          persist-credentials: false
+      - name: Build the staged acceptance Rust driver once
+        if: steps.staged_driver_source.outputs.commit == github.workflow_sha
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/staged-release-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/staged-release-driver" --bin cockpit-ci-verify-release-helper
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Restore the exact staged adopter artifact on rerun
+        id: restore_attempt
+        if: github.run_attempt > 1
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install restore'
+      - name: Run staged candidate adopter acceptance
+        timeout-minutes: 45
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install run'
+      - name: Seal staged adopter attempt binding
+        if: always()
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install seal'
+      - name: Upload staged adopter acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: staged-adopter-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staged-adopter-acceptance/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+
+  staged_adopter_upgrade_acceptance:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable staged acceptance driver
+        id: staged_driver_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/staged-release-driver-source
+          persist-credentials: false
+      - name: Build the staged acceptance Rust driver once
+        if: steps.staged_driver_source.outputs.commit == github.workflow_sha
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/staged-release-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/staged-release-driver" --bin cockpit-ci-verify-release-helper
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Resolve public N-1 and staged candidate pair
+        id: staged_release_pair
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade resolve-pair'
+      - name: Restore the exact staged N-1 artifact on rerun
+        id: restore_attempt
+        if: github.run_attempt > 1
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+          FROM_TAG: ${{ steps.staged_release_pair.outputs.from_tag }}
+          TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade restore'
+      - name: Run public-to-staged N-1 acceptance
+        timeout-minutes: 45
+        if: steps.staged_release_pair.outputs.from_tag != ''
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
+          FROM_TAG: ${{ steps.staged_release_pair.outputs.from_tag }}
+          TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade run'
+      - name: Record staged N-1 not-applicable result
+        if: steps.staged_release_pair.outputs.from_tag == ''
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade record-not-applicable'
+      - name: Seal staged N-1 attempt binding
+        if: always()
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+          FROM_TAG: ${{ steps.staged_release_pair.outputs.from_tag }}
+          TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade seal'
+      - name: Upload staged N-1 acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: staged-adopter-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staged-adopter-upgrade/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+
+  staged_intel_candidate:
+    if: >-
+      needs.release_input_preflight.outputs.plan_mode != 'source_only_preview' &&
+      (needs.release_input_preflight.outputs.publish_target == 'x86_64-apple-darwin' ||
+      (needs.release_input_preflight.outputs.publish_target == 'aarch64-apple-darwin' &&
+      needs.release_input_preflight.outputs.allows_publish == 'false'))
+    needs: [release_input_preflight, release_preflight, source_quality]
+    runs-on: ${{ needs.release_input_preflight.outputs.publish_target == 'x86_64-apple-darwin' && 'macos-15-intel' || 'macos-15' }}
+    env:
+      RELEASE_ACCEPTANCE_TARGET: ${{ needs.release_input_preflight.outputs.publish_target }}
+      RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+      RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+      ALLOWS_SELECTED_PUBLISH: ${{ needs.release_input_preflight.outputs.allows_publish }}
+    permissions:
+      contents: read
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          targets: ${{ needs.release_input_preflight.outputs.publish_target }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: scoped-plan
+      - name: Checkout immutable workflow source for the scoped macOS evidence driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-intel-driver-source
+          persist-credentials: false
+      - name: Bind the scoped candidate to its actual public N-1 predecessor
+        id: intel_identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          ALLOWS_SELECTED_PUBLISH: ${{ needs.release_input_preflight.outputs.allows_publish }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-predecessor
+      - name: Build and package the verified macOS source
+        timeout-minutes: 60
+        run: '"$RUNNER_TEMP/release-intel-driver/release/cockpit-ci-release-close" scoped-macos-build'
+      - name: Generate the selected macOS SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        env:
+          SYFT_SOURCE_NAME: ${{ github.repository }}
+          SYFT_SOURCE_VERSION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        with:
+          path: release-source
+          format: spdx-json
+          output-file: release-source/dist/sbom-spdx-${{ needs.release_input_preflight.outputs.publish_target }}.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Stage and inspect the digest-bound macOS distribution
+        run: '"$RUNNER_TEMP/release-intel-driver/release/cockpit-ci-release-close" scoped-macos-stage'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: needs.release_input_preflight.outputs.publish_target == 'x86_64-apple-darwin'
+        with:
+          name: ai-cockpit-candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run native macOS staged install and N-1 acceptance
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/target/release/cockpit-release
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          FROM_TAG: ${{ steps.intel_identity.outputs.from_tag }}
+          TO_TAG: ${{ steps.intel_identity.outputs.to_tag }}
+        run: '"$RUNNER_TEMP/release-intel-driver/release/cockpit-ci-release-close" scoped-macos-staged-acceptance'
+      - name: Seal native macOS acceptance evidence
+        if: always() && steps.intel_identity.outcome == 'success'
+        shell: bash
+        env:
+          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/target/release/cockpit-release
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          TO_TAG: ${{ steps.intel_identity.outputs.to_tag }}
+          INTEL_FROM_TAG: ${{ steps.intel_identity.outputs.from_tag }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-seal-staged
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.intel_identity.outcome == 'success'
+        with:
+          name: staged-intel-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/staged-intel-install/
+            ${{ runner.temp }}/staged-intel-upgrade/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+      - name: Verify Apple Silicon delivery evidence
+        if: needs.release_input_preflight.outputs.publish_target == 'aarch64-apple-darwin' && needs.release_input_preflight.outputs.allows_publish == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          ALLOWS_SELECTED_PUBLISH: ${{ needs.release_input_preflight.outputs.allows_publish }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- apple-silicon-delivery
+      - name: Deliver the verified Apple Silicon candidate
+        if: needs.release_input_preflight.outputs.publish_target == 'aarch64-apple-darwin' && needs.release_input_preflight.outputs.allows_publish == 'false'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: apple-silicon-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  attest_intel_candidate:
+    if: >-
+      needs.release_input_preflight.outputs.publish_target == 'x86_64-apple-darwin' &&
+      needs.release_input_preflight.outputs.allows_publish == 'true'
+    needs: [release_input_preflight, staged_intel_candidate]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: scoped-plan
+      - name: Checkout immutable workflow source for the Intel evidence driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-intel-driver-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Identify the exact Intel subjects
+        id: intel_subjects
+        shell: bash
+        env:
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-subjects
+      - name: Attest the exact Intel candidate bundle
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/${{ steps.intel_subjects.outputs.stem }}.tar.gz
+            dist/${{ steps.intel_subjects.outputs.stem }}.spdx.json
+            dist/release-manifest.json
+            dist/SHA256SUMS
+
+  publish_intel_release:
+    if: >-
+      needs.release_input_preflight.outputs.publish_target == 'x86_64-apple-darwin' &&
+      needs.release_input_preflight.outputs.allows_publish == 'true'
+    needs: [release_input_preflight, staged_intel_candidate, attest_intel_candidate]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: scoped-plan
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: staged-intel-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: staged-evidence
+      - name: Checkout immutable workflow source for the Intel evidence driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-intel-driver-source
+          persist-credentials: false
+      - name: Build the scoped Intel publication helper
+        run: cargo build --locked --release --package cockpit-cli --bin cockpit-release
+      - name: Validate same-attempt Intel evidence and require a new Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-publish-preflight
+      - name: Create the non-latest Intel Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: target/release/cockpit-release create-staged-intel-release --dist dist --preflight "$RUNNER_TEMP/intel-publication-preflight.json" --repository "$GITHUB_REPOSITORY"
+      - name: Bind the new Intel Release to its publication evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-publish-handoff
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: selected-intel-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: publication/
+          if-no-files-found: error
+          retention-days: 30
+
+  public_intel_acceptance:
+    needs: [release_input_preflight, publish_intel_release]
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: scoped-plan
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: selected-intel-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: publication
+      - name: Checkout immutable workflow source for the Intel evidence driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-intel-driver-source
+          persist-credentials: false
+      - name: Build the Intel public acceptance helper
+        run: cargo build --locked --release --package cockpit-cli --bin cockpit-release
+      - name: Run native Intel public install and N-1 acceptance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/target/release/cockpit-release
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-public
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: public-intel-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-intel/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+
+  close_intel_release:
+    needs: [release_input_preflight, publish_intel_release, public_intel_acceptance]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: scoped-plan
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: selected-intel-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: publication
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: public-intel-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: acceptance
+      - name: Checkout immutable workflow source for the Intel evidence driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-intel-driver-source
+          persist-credentials: false
+      - name: Build the selected Release receipt validator
+        run: cargo build --locked --release --package cockpit-cli --bin cockpit-release
+      - name: Bind scoped close to current publication and native public evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-intel-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-intel-driver" --bin cockpit-ci-release-close -- intel-close
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: selected-intel-close-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-intel-close.json
+          if-no-files-found: error
+          retention-days: 30
+
+  attest:
+    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - name: Attest the final candidate bundle
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/ai-cockpit-v*-*.spdx.json
+            dist/release-manifest.json
+            dist/SHA256SUMS
+            dist/Formula/ai-cockpit.rb
+
+  publish:
+    if: >-
+      needs.release_input_preflight.outputs.publish_target == '' &&
+      needs.release_input_preflight.outputs.allows_publish == 'true' &&
+      ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') ||
+       needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery')
+    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: provider-release-state
+          path: provider-state
+      - name: Download the shared release helper
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - name: Checkout immutable workflow source for the provider identity driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-provider-driver-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Recheck immutable tag and provider Release identity
+        shell: bash
+        id: release_identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: cargo run --quiet --locked --release --manifest-path target/release-provider-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-provider-driver" --bin cockpit-ci-verify-release-helper -- recheck-provider-identity
+      - uses: softprops/action-gh-release@fe965f7af51af5f2602596916f38a38df2e33de0
+        if: steps.release_identity.outputs.state == 'new'
+        with:
+          tag_name: ${{ github.event.inputs.to_tag || github.ref_name }}
+          files: |
+            dist/release-manifest.json
+            dist/SHA256SUMS
+            dist/Formula/ai-cockpit.rb
+            dist/*.tar.gz
+            dist/*.zip
+            dist/ai-cockpit-v*-*.spdx.json
+          generate_release_notes: true
+
+  publish_handoff:
+    if: >-
+      always() &&
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.post_release_helper.result == 'success'))
+    needs: [publish, post_release_helper, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+        with:
+          name: ai-cockpit-candidate
+          path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+        with:
+          name: post-release-helper
+          path: tools
+      - name: Checkout immutable workflow source for the publication handoff driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-handoff-driver-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Build the independent publication handoff driver
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-handoff-driver
+        run: cargo build --locked --release --manifest-path target/release-handoff-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-verify-release-helper
+      - name: Download and verify the immutable public Release for recovery
+        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.to_tag }}
+        run: '"$RUNNER_TEMP/release-handoff-driver/release/cockpit-ci-verify-release-helper" recover-public-handoff'
+      - name: Create the post-publication handoff
+        shell: bash
+        env:
+          PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-handoff-driver/release/cockpit-ci-verify-release-helper" write-public-handoff'
+      - name: Attest the handoff
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: dist/homebrew-handoff.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/homebrew-handoff.json
+          if-no-files-found: error
+          retention-days: 7
+
+  post_release_version_consistency:
+    if: >-
+      always() &&
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.release_input_preflight.result == 'success'))
+    needs: [publish, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable workflow source for the version evidence writer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-version-evidence-source
+          persist-credentials: false
+      - name: Build the independent release version evidence writer
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-version-evidence-writer
+        run: cargo build --locked --release --manifest-path target/release-version-evidence-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close
+      - name: Restore version consistency receipt on rerun
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/release-version-evidence-writer/release/cockpit-ci-release-close" restore-version-rerun'
+      - name: Verify public Release and current documentation version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-version-evidence-writer/release/cockpit-ci-release-close" verify-version'
+      - name: Upload version consistency receipt
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: post-release-version-consistency-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/post-release-version-consistency/
+          if-no-files-found: error
+          retention-days: 30
+
+  adopter_acceptance:
+    if: >-
+      always() &&
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.publish_handoff.result == 'success' && needs.post_release_helper.result == 'success'))
+    needs: [publish_handoff, build, post_release_helper, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+        with:
+          name: post-release-helper
+          path: tools
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        continue-on-error: ${{ github.run_attempt > 1 }}
+        with:
+          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: handoff
+      - name: Checkout immutable workflow source for the public acceptance driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-public-driver-source
+          persist-credentials: false
+      - name: Build the independent Rust public acceptance driver
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-public-driver
+        run: cargo build --locked --release --manifest-path target/release-public-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close --bin cockpit-ci-verify-release-helper
+      - name: Restore publication handoff on rerun
+        if: github.run_attempt > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-handoff'
+      - name: Restore public install receipt on rerun
+        if: github.run_attempt > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-install'
+      - name: Run public Release adopter acceptance
+        timeout-minutes: 45
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/tools/cockpit-release
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" public-install'
+      - name: Upload adopter acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-adopter-acceptance/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+
+  adopter_upgrade_acceptance:
+    if: >-
+      always() &&
+      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') &&
+        needs.publish.result == 'success' &&
+        needs.publish_handoff.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' &&
+        needs.publish.result == 'success' &&
+        needs.publish_handoff.result == 'success') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance') ||
+       (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' &&
+        needs.publish_handoff.result == 'success' &&
+        needs.post_release_helper.result == 'success'))
+    needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
+          path: release-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
+        with:
+          name: cockpit-release-tool-ubuntu-x86_64
+          path: tools
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+        with:
+          name: post-release-helper
+          path: tools
+      - name: Download publication handoff for tag recovery
+        if: (needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: handoff
+      - name: Download publication handoff for post-release-only recovery
+        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: handoff
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable workflow source for the public acceptance driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-public-driver-source
+          persist-credentials: false
+      - name: Build the independent Rust public acceptance driver
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-public-driver
+        run: cargo build --locked --release --manifest-path target/release-public-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close --bin cockpit-ci-verify-release-helper
+      - name: Download handoff from the requested publication run
+        if: needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-selected-handoff'
+      - name: Restore public upgrade receipt on rerun
+        if: github.run_attempt > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-upgrade'
+      - name: Resolve immutable public Release pair
+        id: release_pair
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" select-public-pair'
+      - name: Run public-artifact N-1 upgrade acceptance
+        timeout-minutes: 45
+        if: steps.release_pair.outputs.from_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/tools/cockpit-release
+          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          FROM_TAG: ${{ steps.release_pair.outputs.from_tag }}
+          TO_TAG: ${{ steps.release_pair.outputs.to_tag }}
+          TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" public-upgrade'
+      - name: Record N-1 not-applicable result
+        if: steps.release_pair.outputs.from_tag == ''
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          TO_TAG: ${{ steps.release_pair.outputs.to_tag }}
+          TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" record-public-no-predecessor'
+      - name: Upload N-1 upgrade acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-adopter-upgrade-${{ github.event.inputs.to_tag || github.ref_name || github.run_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-adopter-upgrade/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
+
+  release_close:
+    if: >-
+      always() &&
+      needs.release_input_preflight.outputs.publish_target == '' &&
+      needs.release_input_preflight.outputs.allows_close == 'true' &&
+      (needs.release_input_preflight.outputs.plan_mode == 'normal_release' ||
+       needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' ||
+       needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' ||
+       needs.release_input_preflight.outputs.plan_mode == 'close_only')
+    needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, adopter_upgrade_acceptance, release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the same-run release close evidence writer
+        id: close_writer_download
+        if: needs.release_input_preflight.outputs.close_writer_sha256 != '' && needs.release_input_preflight.outputs.close_writer_attempt != ''
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-close-writer-${{ github.run_id }}-${{ needs.release_input_preflight.outputs.close_writer_attempt }}
+          path: ${{ runner.temp }}/release-close-writer-download
+      - name: Inspect the downloaded close writer file type
+        id: close_writer_source_mode
+        if: success() && !cancelled() && steps.close_writer_download.outcome == 'success'
+        continue-on-error: true
+        run: '/usr/bin/test -f "$RUNNER_TEMP/release-close-writer-download/cockpit-ci-release-close" -a ! -L "$RUNNER_TEMP/release-close-writer-download/cockpit-ci-release-close"'
+      - name: Verify the downloaded producer-bound close writer bytes
+        id: close_writer_source_checksum
+        if: success() && !cancelled() && steps.close_writer_source_mode.outcome == 'success'
+        continue-on-error: true
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.release_input_preflight.outputs.close_writer_sha256 }}  ${{ runner.temp }}/release-close-writer-download/cockpit-ci-release-close
+      - name: Stage the verified close writer for an independent probe
+        id: close_writer_staged
+        if: success() && !cancelled() && steps.close_writer_source_checksum.outcome == 'success'
+        continue-on-error: true
+        run: '/usr/bin/install -D -m 0755 -- "$RUNNER_TEMP/release-close-writer-download/cockpit-ci-release-close" "$RUNNER_TEMP/release-close-writer/release/.cockpit-ci-release-close.staged"'
+      - name: Inspect the staged close writer file type
+        id: close_writer_staged_mode
+        if: success() && !cancelled() && steps.close_writer_staged.outcome == 'success'
+        continue-on-error: true
+        run: '/usr/bin/test -f "$RUNNER_TEMP/release-close-writer/release/.cockpit-ci-release-close.staged" -a ! -L "$RUNNER_TEMP/release-close-writer/release/.cockpit-ci-release-close.staged"'
+      - name: Verify the installed close writer bytes against the producer
+        id: close_writer_staged_checksum
+        if: success() && !cancelled() && steps.close_writer_staged_mode.outcome == 'success'
+        continue-on-error: true
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.release_input_preflight.outputs.close_writer_sha256 }}  ${{ runner.temp }}/release-close-writer/release/.cockpit-ci-release-close.staged
+      - name: Probe the producer-bound close evidence writer
+        id: close_writer_probed
+        if: success() && !cancelled() && steps.close_writer_staged_checksum.outcome == 'success'
+        continue-on-error: true
+        run: '"$RUNNER_TEMP/release-close-writer/release/.cockpit-ci-release-close.staged" probe-writer'
+      - name: Activate the verified and probed close evidence writer
+        id: close_writer_restored
+        if: success() && !cancelled() && steps.close_writer_probed.outcome == 'success'
+        continue-on-error: true
+        run: '/usr/bin/mv --no-copy -T -- "$RUNNER_TEMP/release-close-writer/release/.cockpit-ci-release-close.staged" "$RUNNER_TEMP/release-close-writer/release/cockpit-ci-release-close"'
+      - name: Install Rust for the release close validator
+        id: close_rust
+        if: success() && !cancelled()
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable workflow source for the local close writer
+        id: close_writer_local_source
+        if: success() && !cancelled() && steps.close_rust.outcome == 'success' && steps.close_writer_restored.outcome != 'success'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-close-writer-local-source
+          persist-credentials: false
+      - name: Build the fallback close deadline launcher from immutable workflow source
+        id: close_writer_fallback_deadline
+        if: success() && !cancelled() && steps.close_writer_local_source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: cargo build --locked --release --manifest-path target/release-close-writer-local-source/tests/ci/release-close-deadline/Cargo.toml --bin cockpit-ci-release-close-deadline --target-dir "$RUNNER_TEMP/release-close-deadline-fallback"
+      - name: Build and probe the independent release close evidence writer
+        id: close_writer
+        if: success() && !cancelled() && steps.close_writer_local_source.outcome == 'success' && steps.close_writer_fallback_deadline.outcome == 'success'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-close-writer
+        run: 'exec "$RUNNER_TEMP/release-close-deadline-fallback/release/cockpit-ci-release-close-deadline" 900 -- cargo run --locked --release --manifest-path target/release-close-writer-local-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close -- probe-writer'
+      - name: Restore release lifecycle handoff
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-input-preflight
+          path: close-inputs/preflight
+      - name: Restore completed acceptance evidence with Rust
+        if: needs.release_input_preflight.outputs.plan_mode == 'close_only' && (steps.close_writer.outcome == 'success' || steps.close_writer_restored.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.inputs.reuse_acceptance_run_id }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag }}
+        run: '"$RUNNER_TEMP/release-close-writer/release/cockpit-ci-release-close" restore-recovery'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: always() && needs.publish_handoff.result == 'success'
+        continue-on-error: true
+        with:
+          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: close-inputs/handoff
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: always() && needs.post_release_version_consistency.result == 'success'
+        continue-on-error: true
+        with:
+          name: post-release-version-consistency-${{ github.run_id }}-${{ github.run_attempt }}
+          path: close-inputs/version
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: always() && needs.adopter_acceptance.result == 'success'
+        continue-on-error: true
+        with:
+          name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: close-inputs/install
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: always() && needs.adopter_upgrade_acceptance.result == 'success'
+        continue-on-error: true
+        with:
+          name: release-adopter-upgrade-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: close-inputs/upgrade
+      - name: Restore previous-attempt close evidence with Rust
+        if: github.run_attempt > 1 && (steps.close_writer.outcome == 'success' || steps.close_writer_restored.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+        run: '"$RUNNER_TEMP/release-close-writer/release/cockpit-ci-release-close" restore-rerun'
+      - name: Build the validator deadline launcher from the checked-out validator source
+        id: close_validator_deadline
+        if: success() && !cancelled() && steps.close_rust.outcome == 'success' && steps.close_writer_fallback_deadline.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: cargo build --locked --release --manifest-path tests/ci/release-close-deadline/Cargo.toml --bin cockpit-ci-release-close-deadline --target-dir "$RUNNER_TEMP/release-close-deadline-validator"
+      - name: Build the release close validator
+        id: close_validator
+        if: success() && !cancelled() && steps.close_rust.outcome == 'success' && (steps.close_writer_fallback_deadline.outcome == 'success' || steps.close_validator_deadline.outcome == 'success')
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-close-validator
+          CARGO_INCREMENTAL: 0
+          RELEASE_CLOSE_DEADLINE: ${{ steps.close_writer_fallback_deadline.outcome == 'success' && format('{0}/release-close-deadline-fallback/release/cockpit-ci-release-close-deadline', runner.temp) || format('{0}/release-close-deadline-validator/release/cockpit-ci-release-close-deadline', runner.temp) }}
+        run: 'exec "$RELEASE_CLOSE_DEADLINE" 900 -- cargo build --locked --release --package cockpit-cli --bin cockpit-release'
+      - name: Write release close evidence with Rust
+        if: (steps.close_writer.outcome == 'success' || steps.close_writer_restored.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATOR_BUILD: ${{ steps.close_validator.outcome }}
+          TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          HANDOFF: ${{ needs.publish_handoff.result }}
+          VERSION_CONSISTENCY: ${{ needs.post_release_version_consistency.result }}
+          INSTALL: ${{ needs.adopter_acceptance.result }}
+          UPGRADE: ${{ needs.adopter_upgrade_acceptance.result }}
+          INPUT_PREFLIGHT: ${{ needs.release_input_preflight.result }}
+          PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          GOVERNANCE_WORK_ITEM_ID: ${{ needs.release_input_preflight.outputs.governance_work_item_id }}
+          GOVERNANCE_CONTRACT_DIGEST: ${{ needs.release_input_preflight.outputs.governance_contract_digest }}
+          SOURCE_RUN_ID: ${{ needs.release_input_preflight.outputs.reuse_acceptance_run_id || '' }}
+        run: '"$RUNNER_TEMP/release-close-writer/release/cockpit-ci-release-close" write'
+      - name: Upload release close receipt
+        if: always() && (steps.close_writer.outcome == 'success' || steps.close_writer_restored.outcome == 'success')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-close-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-close/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Check the persisted release close evidence with Rust
+        if: always() && (steps.close_writer.outcome == 'success' || steps.close_writer_restored.outcome == 'success')
+        run: '"$RUNNER_TEMP/release-close-writer/release/cockpit-ci-release-close" require-passed'
+      - name: Close is pending without a Rust writer; rerun the close job
+        id: close_writer_unavailable
+        if: always() && steps.close_writer.outcome != 'success' && steps.close_writer_restored.outcome != 'success'
+        run: /usr/bin/false

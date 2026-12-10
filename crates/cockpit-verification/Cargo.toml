@@ -1,0 +1,48 @@
+[package]
+name = "cockpit-verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+chrono.workspace = true
+cockpit-core = { path = "../cockpit-core" }
+cockpit-evidence = { path = "../cockpit-evidence" }
+cockpit-protocol = { path = "../cockpit-protocol" }
+proc-macro2 = "1"
+saphyr-parser = "=0.4.1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
+tempfile.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cockpit-verification = { path = ".", features = ["test-support"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { workspace = true, features = ["process", "fs", "time", "stdio"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[[bin]]
+name = "cockpit-verification-process-fixture"
+path = "tests/fixtures/verification_process.rs"
+required-features = ["test-support"]
+test = false
+bench = false

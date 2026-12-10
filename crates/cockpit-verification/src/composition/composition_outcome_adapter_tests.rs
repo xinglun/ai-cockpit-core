@@ -1,0 +1,338 @@
+use super::*;
+use cockpit_protocol::RuntimeCapabilityBinding;
+
+pub(super) fn attempt() -> CompositionAttempt {
+    let identity = Digest::sha256_bytes(b"composition outcome fixture");
+    CompositionAttempt {
+        schema_version: COMPOSITION_SCHEMA_VERSION,
+        attempt_id: "outcome-adapter-fixture".into(),
+        binding: CompositionBinding {
+            schema_version: 1,
+            repository_id: identity.clone(),
+            binding_id: "outcome-adapter-fixture".into(),
+            target_branch: "fixture".into(),
+            target_sha: "0".repeat(40),
+            participant_work_items: Vec::new(),
+            participant_heads: Vec::new(),
+            contract_digests: Vec::new(),
+            verifier: RuntimeCapabilityBinding {
+                schema_version: 1,
+                runtime_version: "fixture".into(),
+                runtime_digest: identity,
+                capability: "fixture".into(),
+            },
+        },
+        identity: CompositionIdentity::default(),
+        preconditions: Vec::new(),
+        isolated_worktree: String::new(),
+        text_conflicts: Vec::new(),
+        execution_records: Vec::new(),
+        processes_spawned: 0,
+        reuse_decision: ReuseDecision {
+            kind: ReuseDecisionKind::Unknown,
+            reason: String::new(),
+            predecessor_attempt_id: None,
+        },
+        passed: true,
+        failure: None,
+        execution_outcome: CompositionExecutionOutcome::Passed,
+        execution_evidence_complete: true,
+        supervisor_receipt: None,
+        cleanup_disposition: CompositionCleanupDisposition::Retained,
+        owner_termination_signal: None,
+        cleanup: None,
+        recorded_at_unix_nanos: 0,
+        owner_pid: None,
+        process_observation_schema_version: PROCESS_OBSERVATION_SCHEMA_VERSION,
+        active_execution_node: None,
+        active_process_group_id: None,
+        active_process_group_identity: None,
+        owned_tree_termination_unknown: false,
+    }
+}
+
+#[test]
+fn finish_notification_does_not_clear_validated_process_custody() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut original = attempt();
+    original.owner_pid = Some(33);
+    original.active_execution_node = Some("fixture-node".into());
+    original.active_process_group_id = Some(42);
+    original.active_process_group_identity = Some(ProcessGroupLeaderIdentity {
+        leader_pid: 42,
+        leader_start_time_ticks: 85,
+        process_group_id: 42,
+        session_id: 43,
+    });
+    persist_attempt(directory.path(), &original).unwrap();
+    let path = attempt_record_path(directory.path(), &original.attempt_id);
+    let before = fs::read(&path).unwrap();
+    assert!(
+        update_active_process_record(
+            directory.path(),
+            &original.attempt_id,
+            33,
+            "fixture-node",
+            44,
+            false
+        )
+        .is_err()
+    );
+    update_active_process_record(
+        directory.path(),
+        &original.attempt_id,
+        33,
+        "fixture-node",
+        42,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        before,
+        "finish notification is not terminal proof"
+    );
+}
+
+pub(super) fn failed_record(
+    spawned: bool,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    timed_out: bool,
+) -> CompositionExecutionRecord {
+    CompositionExecutionRecord {
+        node_id: "fixture-node".into(),
+        program: "controlled-fixture".into(),
+        args: vec![],
+        identity_digest: Digest::sha256_bytes(b"fixture identity"),
+        spawned,
+        reused: false,
+        passed: false,
+        exit_code,
+        termination_signal: signal,
+        stdout: String::new(),
+        stderr: String::new(),
+        output_digest: Digest::sha256_bytes(b"fixture output"),
+        timed_out,
+        predecessor_attempt_id: None,
+    }
+}
+
+#[test]
+fn started_without_terminal_result_stays_unknown_when_cleanup_is_cleaned() {
+    for (label, record, expected) in [
+        (
+            "wait did not observe exit",
+            failed_record(true, None, None, false),
+            CompositionExecutionOutcome::Unknown,
+        ),
+        (
+            "normal nonzero",
+            failed_record(true, Some(7), None, false),
+            CompositionExecutionOutcome::Failed,
+        ),
+        (
+            "termination signal",
+            failed_record(true, None, Some(15), false),
+            CompositionExecutionOutcome::Failed,
+        ),
+        (
+            "reported timeout",
+            failed_record(true, None, None, true),
+            CompositionExecutionOutcome::Failed,
+        ),
+        (
+            "rejected launch",
+            failed_record(false, None, None, false),
+            CompositionExecutionOutcome::Failed,
+        ),
+    ] {
+        let mut attempt = attempt();
+        attempt.passed = false;
+        attempt.failure = Some("command_failed:exit=None".into());
+        attempt.processes_spawned = usize::from(record.spawned);
+        attempt.execution_records.push(record);
+        attempt.cleanup = Some(CompositionCleanup {
+            attempted: true,
+            removed: true,
+            error: None,
+        });
+        set_cleanup_disposition(&mut attempt);
+        set_execution_outcome(&mut attempt);
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Cleaned,
+            "{label}"
+        );
+        assert_eq!(attempt.execution_outcome, expected, "{label}");
+        assert_eq!(
+            attempt.execution_evidence_complete,
+            expected != CompositionExecutionOutcome::Unknown,
+            "{label}"
+        );
+        assert!(!attempt.is_coherent_successful_terminal(), "{label}");
+    }
+}
+
+#[test]
+fn runtime_record_uncertainty_is_not_a_conclusive_command_failure() {
+    let mut record: VerificationExecutionRecord = serde_json::from_value(serde_json::json!({
+        "nodeId": "fixture-node", "commandDigest": "fixture-digest",
+        "spawned": false, "passed": false, "exitCode": null, "stdout": "", "stderr": "",
+        "stdoutTruncated": false, "stderrTruncated": false, "timedOut": false, "elapsedMs": 1
+    }))
+    .unwrap();
+    assert!(
+        !runtime_result_unavailable(&record, false),
+        "proven rejection before launch"
+    );
+    assert!(
+        runtime_result_unavailable(&record, true),
+        "an observed launch cannot be erased by a false result flag"
+    );
+    record.spawned = true;
+    assert!(runtime_result_unavailable(&record, false));
+    record.cleanup_uncertainty = Some(crate::CleanupUncertainty {
+        phase: "fixture".into(),
+        reason: "exit unresolved".into(),
+        remaining_pids: Vec::new(),
+        remaining_pids_truncated: false,
+    });
+    record.command_result = Some(ObservedCommandResult::Unknown);
+    assert!(runtime_result_unavailable(&record, false));
+    record.command_result = Some(ObservedCommandResult::Failed);
+    record.exit_code = Some(7);
+    assert!(
+        !runtime_result_unavailable(&record, false),
+        "nonzero result remains observed"
+    );
+    record.exit_code = None;
+    record.termination_signal = Some(15);
+    assert!(
+        !runtime_result_unavailable(&record, false),
+        "signal result remains observed"
+    );
+    record.termination_signal = None;
+    record.timed_out = true;
+    record.command_result = Some(ObservedCommandResult::Unknown);
+    assert!(
+        !runtime_result_unavailable(&record, false),
+        "reported timeout remains observed"
+    );
+}
+
+#[test]
+fn known_failure_keeps_uncertain_cleanup_in_a_separate_axis() {
+    const REASON: &str = "fixture owned process termination unconfirmed";
+    for record in [
+        failed_record(true, Some(7), None, false),
+        failed_record(true, None, Some(15), false),
+        failed_record(true, None, None, true),
+    ] {
+        let mut attempt = attempt();
+        attempt.owner_pid = Some(33);
+        attempt.active_execution_node = Some(record.node_id.clone());
+        let fingerprint = ProcessGroupLeaderIdentity {
+            leader_pid: 42,
+            leader_start_time_ticks: 85,
+            process_group_id: 42,
+            session_id: 43,
+        };
+        let mut cleanup_uncertainty = None;
+        assert!(!accept_node_execution(
+            &mut attempt,
+            NodeExecution {
+                record,
+                result_unavailable: false,
+                cleanup_uncertainty: Some(REASON.into()),
+                custody: Some(NodeProcessCustody {
+                    group_id: 42,
+                    identity: Some(fingerprint.clone()),
+                }),
+            },
+            &mut cleanup_uncertainty,
+            &mut LiveExecutionRecordsDigest::default(),
+        ));
+        attempt.passed = false;
+        set_execution_outcome(&mut attempt);
+        retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap());
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Failed
+        );
+        assert!(attempt.execution_evidence_complete);
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Retained
+        );
+        assert_eq!(
+            attempt.cleanup.as_ref().unwrap().error.as_deref(),
+            Some(REASON)
+        );
+        assert!(attempt.owned_tree_termination_unknown);
+        assert_eq!(attempt.owner_pid, Some(33));
+        assert_eq!(
+            attempt.active_execution_node.as_deref(),
+            Some("fixture-node")
+        );
+        assert_eq!(attempt.active_process_group_id, Some(42));
+        assert_eq!(attempt.active_process_group_identity, Some(fingerprint));
+    }
+}
+
+#[test]
+fn unresolved_success_never_completes_execution_evidence() {
+    for mark_unresolved in [
+        (|attempt: &mut CompositionAttempt| attempt.owner_termination_signal = Some(15))
+            as fn(&mut CompositionAttempt),
+        |attempt| attempt.active_execution_node = Some("fixture-node".into()),
+        |attempt| attempt.active_process_group_id = Some(42),
+        |attempt| attempt.failure = Some("in_progress".into()),
+        |attempt| {
+            attempt.failure = Some("verifier_process_state_unknown:fixture".into());
+        },
+    ] {
+        let mut attempt = attempt();
+        mark_unresolved(&mut attempt);
+        set_execution_outcome(&mut attempt);
+        assert!(attempt.passed, "the input success bit was not cleared");
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Unknown
+        );
+        assert!(!attempt.execution_evidence_complete);
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Retained
+        );
+    }
+
+    let mut passed = attempt();
+    passed.execution_outcome = CompositionExecutionOutcome::Unknown;
+    passed.execution_evidence_complete = false;
+    set_execution_outcome(&mut passed);
+    assert_eq!(
+        passed.execution_outcome,
+        CompositionExecutionOutcome::Passed
+    );
+    assert!(passed.execution_evidence_complete);
+
+    let mut failed = attempt();
+    failed.passed = false;
+    failed.failure = Some("fixture verification failed".into());
+    set_execution_outcome(&mut failed);
+    assert_eq!(
+        failed.execution_outcome,
+        CompositionExecutionOutcome::Failed
+    );
+    assert!(failed.execution_evidence_complete);
+
+    let mut no_result = attempt();
+    no_result.passed = false;
+    set_execution_outcome(&mut no_result);
+    assert_eq!(
+        no_result.execution_outcome,
+        CompositionExecutionOutcome::Unknown
+    );
+    assert!(!no_result.execution_evidence_complete);
+}

@@ -1,0 +1,23 @@
+[package]
+name = "cockpit-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cockpit-core = { path = "../cockpit-core" }
+cockpit-agent = { path = "../cockpit-agent" }
+cockpit-git = { path = "../cockpit-git" }
+cockpit-knowledge = { path = "../cockpit-knowledge" }
+cockpit-interface = { path = "../cockpit-interface" }
+cockpit-protocol = { path = "../cockpit-protocol" }
+cockpit-repository = { path = "../cockpit-repository" }
+cockpit-verification = { path = "../cockpit-verification" }
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

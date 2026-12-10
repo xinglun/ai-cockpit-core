@@ -1,0 +1,325 @@
+#[path = "support/manifest_acceptance_reports.rs"]
+mod manifest_acceptance_reports;
+#[path = "support/manifest_native_diagnostics.rs"]
+mod manifest_native_diagnostics;
+#[path = "support/manifest_native_timeout.rs"]
+mod manifest_native_timeout;
+
+#[path = "support/manifest_native_retry.rs"]
+mod manifest_native_retry;
+
+use serde_json::{Value, json};
+use std::fs;
+use std::process::Command;
+
+#[test]
+fn prebuilt_runtime_checks_manifest_source_facts_in_original_order() {
+    let fixture = tempfile::tempdir().unwrap();
+    let manifest = fixture.path().join("manifest.json");
+    let good = json!({
+        "schemaVersion": 2,
+        "profileOrder": ["light", "standard", "strict"],
+        "gates": [
+            {"id": "a", "command": ["nonexistent-source-fact-a"], "minimumProfile": "light", "impactInputs": ["**"]},
+            {"id": "b", "command": ["nonexistent-source-fact-b"], "minimumProfile": "strict", "impactInputs": ["src/**"]}
+        ]
+    });
+    let run = |source: &Value| {
+        let bytes = serde_json::to_vec(source).unwrap();
+        fs::write(&manifest, &bytes).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args([
+                "__repository-gate-inventory",
+                "source-assertions",
+                "--manifest",
+            ])
+            .arg(&manifest)
+            .env_clear()
+            .env("PATH", "")
+            .current_dir(fixture.path())
+            .output()
+            .unwrap();
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert_eq!(fs::read(&manifest).unwrap(), bytes);
+        assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
+        result
+    };
+    let mut source = good.clone();
+    source["schemaVersion"] = json!(3);
+    source["profileOrder"] = json!(["strict"]);
+    source["gates"][0]["id"] = json!("z");
+    source["gates"][1]["id"] = json!("b");
+    source["gates"][1]["command"] = source["gates"][0]["command"].clone();
+    source["gates"][1]["minimumProfile"] = json!("unknown");
+    source["gates"][1]["impactInputs"] = json!([]);
+    for (failure, repair) in [
+        ("manifest schemaVersion must be 2", "/schemaVersion"),
+        (
+            "manifest profileOrder must be light, standard, strict",
+            "/profileOrder",
+        ),
+        ("gate IDs must be deterministic", "/gates/0/id"),
+        ("duplicate gate command", "/gates/1/command"),
+        (
+            "gate minimumProfile must appear in profileOrder",
+            "/gates/1/minimumProfile",
+        ),
+        (
+            "each production gate needs an explicit impact input map",
+            "/gates/1/impactInputs",
+        ),
+    ] {
+        let report = run(&source);
+        assert_eq!(report.status.code(), Some(1), "{report:?}");
+        assert_eq!(String::from_utf8(report.stderr).unwrap().trim(), failure);
+        *source.pointer_mut(repair).unwrap() = good.pointer(repair).unwrap().clone();
+    }
+    let report = run(&source);
+    assert!(report.status.success(), "{report:?}");
+    assert!(report.stderr.is_empty());
+    source["gates"][1]["id"] = json!("a");
+    let report = run(&source);
+    assert_eq!(report.status.code(), Some(1), "{report:?}");
+    assert_eq!(
+        String::from_utf8(report.stderr).unwrap().trim(),
+        "duplicate gate ID"
+    );
+}
+
+#[test]
+fn prebuilt_runtime_checks_coordination_listing_without_interpreters() {
+    let fixture = tempfile::tempdir().unwrap();
+    let manifest = fixture.path().join("manifest.json");
+    let mut source: Value = serde_json::from_str(include_str!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let run = |source: &Value| {
+        fs::write(&manifest, serde_json::to_vec(source).unwrap()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args([
+                "__repository-gate-inventory",
+                "source-assertions",
+                "--coordination-listing",
+                "--manifest",
+            ])
+            .arg(&manifest)
+            .env_clear()
+            .env("PATH", "")
+            .current_dir(fixture.path())
+            .output()
+            .unwrap()
+    };
+    let good = run(&source);
+    assert!(good.status.success(), "{good:?}");
+    let gate = source["gates"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|gate| gate["id"] == "conformance_cross_wi_coordination_processes")
+        .unwrap();
+    gate["minimumProfile"] = json!("strict");
+    let missing = run(&source);
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert_eq!(
+        String::from_utf8(missing.stderr).unwrap().trim(),
+        "mandatory coordination gate missing from actual route"
+    );
+}
+
+#[test]
+fn prebuilt_runtime_checks_discovered_manifest_coverage() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let manifest = root.join("manifest.json");
+    let mut source: Value = serde_json::from_str(include_str!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let nested = root.join("tests/ci/nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("sample_test.sh"), "").unwrap();
+    let run = |source: &Value| {
+        let bytes = serde_json::to_vec(source).unwrap();
+        fs::write(&manifest, &bytes).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args(["__repository-gate-inventory", "coverage", "--repo"])
+            .arg(root)
+            .arg("--manifest")
+            .arg(&manifest)
+            .env_clear()
+            .env("PATH", "")
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(fs::read(&manifest).unwrap(), bytes);
+        assert_eq!(fs::read(nested.join("sample_test.sh")).unwrap(), b"");
+        output
+    };
+    let script = std::path::Path::new("tests")
+        .join("ci")
+        .join("nested")
+        .join("sample_test.sh");
+    let missing = run(&source);
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert_eq!(
+        String::from_utf8(missing.stderr).unwrap().trim(),
+        format!("unregistered repository gates: [{:?}]", script.as_os_str())
+    );
+    source["gates"][0]["covers"] = json!([script]);
+    let covered = run(&source);
+    assert!(covered.status.success(), "{covered:?}");
+    assert!(covered.stderr.is_empty(), "{covered:?}");
+}
+
+#[test]
+fn prebuilt_runtime_writes_bound_list_report() {
+    let fixture = tempfile::tempdir().unwrap();
+    let manifest = fixture.path().join("manifest.json");
+    let report = fixture.path().join("listed.json");
+    let source = include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+    let run = |bytes: &[u8]| {
+        fs::write(&manifest, bytes).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args([
+                "__repository-gate-inventory",
+                "--profile",
+                "strict",
+                "--manifest",
+            ])
+            .arg(&manifest)
+            .arg("--report")
+            .arg(&report)
+            .env_clear()
+            .env("PATH", "")
+            .current_dir(fixture.path())
+            .output()
+            .unwrap();
+        let listed = serde_json::from_slice::<Value>(&fs::read(&report).unwrap()).unwrap();
+        assert_eq!(fs::read(&manifest).unwrap(), bytes);
+        (output, listed)
+    };
+
+    let mut registration: Value = serde_json::from_slice(source).unwrap();
+    let required: Vec<_> = registration["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gate| &gate["id"])
+        .collect();
+    let (output, listed) = run(source);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(listed["state"], "listed");
+    assert_eq!(listed["route"]["selectedProfile"], "strict");
+    assert_eq!(listed["route"]["requiredGateIds"], json!(required));
+    assert_eq!(
+        listed["route"]["manifestDigest"],
+        cockpit_core::Digest::sha256_bytes(source).to_string()
+    );
+    assert_eq!(listed["launchedGateIds"], json!([]));
+
+    let gate = &mut registration["gates"][0];
+    gate["dependsOn"] = json!([gate["id"]]);
+    let (output, failed) = run(&serde_json::to_vec(&registration).unwrap());
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(
+        failed["failureRoots"][0]["code"],
+        "gate_runner_preflight_failed"
+    );
+    assert_eq!(failed["launchedGateIds"], json!([]));
+    assert_eq!(failed["gates"], json!([]));
+    assert!(
+        failed["failureMessage"]
+            .as_str()
+            .unwrap()
+            .contains("acyclic")
+    );
+}
+
+#[test]
+fn prebuilt_runtime_checks_production_registration_without_interpreters() {
+    let fixture = tempfile::tempdir().unwrap();
+    let manifest = fixture.path().join("manifest.json");
+    let source_repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let production = fs::read(source_repo.join("tests/ci/repository_gate_manifest.json")).unwrap();
+    let run = |repo: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args([
+                "__repository-gate-inventory",
+                "source-assertions",
+                "--manifest",
+            ])
+            .arg(&manifest)
+            .arg("--production-registration-repo")
+            .arg(repo)
+            .env_clear()
+            .env("PATH", "")
+            .current_dir(fixture.path())
+            .output()
+            .unwrap()
+    };
+    fs::write(&manifest, &production).unwrap();
+    let passed = run(&source_repo);
+    assert!(passed.status.success(), "{passed:?}");
+
+    let mut drifted: Value = serde_json::from_slice(&production).unwrap();
+    let precheck = drifted["gates"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|gate| gate["id"] == "ci_repository_prechecks")
+        .unwrap();
+    precheck["command"] = json!(["git", "--version"]);
+    fs::write(&manifest, serde_json::to_vec(&drifted).unwrap()).unwrap();
+    let rejected = run(&source_repo);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("registered command drift: ci_repository_prechecks")
+    );
+
+    fs::write(&manifest, &production).unwrap();
+    for relative in [
+        ".github/workflows/ci.yml",
+        "crates/cockpit-cli/src/dispatch/command_schema.rs",
+        "crates/cockpit-cli/src/repository_gate_inventory/cli_workflow_legacy_shapes.tsv",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/native_gates.rs",
+        "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
+        "crates/cockpit-cli/examples/coordination_worktree_processes/current_interface_report.rs",
+        "tests/ci/development-check/src/main.rs",
+    ] {
+        let target = fixture.path().join(relative);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(source_repo.join(relative), target).unwrap();
+    }
+    let workflow = fixture.path().join(".github/workflows/ci.yml");
+    let text = fs::read_to_string(&workflow).unwrap();
+    let changed = text.replace(
+        r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact"#,
+        r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --help"#,
+    );
+    assert_ne!(changed, text);
+    fs::write(&workflow, changed).unwrap();
+    let rejected = run(fixture.path());
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("__development-impact"));
+
+    let (before, quality) = text.split_once("  quality:\n").unwrap();
+    let (quality, after) = quality.split_once("\n  windows-runtime-suites:\n").unwrap();
+    let changed = quality.replace("fetch-depth: 0", "fetch-depth: 1");
+    assert_ne!(changed, quality);
+    fs::write(
+        &workflow,
+        format!("{before}  quality:\n{changed}\n  windows-runtime-suites:\n{after}"),
+    )
+    .unwrap();
+    let rejected = run(fixture.path());
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("quality job must retain complete current-repository route history")
+    );
+}

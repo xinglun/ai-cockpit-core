@@ -1,0 +1,738 @@
+use super::*;
+
+pub fn attach(root: &Path) -> Result<AttachedProfile, ObserverError> {
+    attach_with_initial_development_base(root, None)
+}
+
+pub fn attachment_requires_base_choice(root: &Path) -> Result<bool, ObserverError> {
+    let git = cockpit_git::GitRepository::discover(root).map_err(|error| ObserverError::State {
+        path: root.into(),
+        message: error.to_string(),
+    })?;
+    let topology = git.topology().map_err(|error| ObserverError::State {
+        path: root.into(),
+        message: error.to_string(),
+    })?;
+    if topology.kind == cockpit_git::GitTopologyKind::LinkedWorktree {
+        return Ok(false);
+    }
+    Ok(tracked_development_base::read_project_config(&topology.repository_root)?.is_none())
+}
+
+pub(crate) fn linked_attachment_error(
+    root: &Path,
+    detail: impl std::fmt::Display,
+) -> ObserverError {
+    ObserverError::State {
+        path: root.into(),
+        message: detail.to_string(),
+    }
+}
+
+pub(crate) const ATTACHMENT_ARTIFACTS: [&str; 3] =
+    ["cockpit.toml", "project.json", "agent-interface.json"];
+
+pub(crate) fn read_attachment_artifact(
+    directory: &Dir,
+    display: &Path,
+    name: &str,
+) -> Result<Option<Vec<u8>>, ObserverError> {
+    let path = display.join(name);
+    match directory.symlink_metadata(name) {
+        Ok(meta) if meta.file_type().is_file() => read_cap_file_nofollow_bounded(
+            directory,
+            name,
+            &path,
+            MAX_VERIFICATION_IDENTITY_FILE_BYTES,
+        )
+        .map(Some),
+        Ok(_) => Err(linked_attachment_error(
+            &path,
+            "attachment artifact must be a regular file",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(ObserverError::Read { path, source }),
+    }
+}
+
+pub(crate) struct LinkedAttachmentDirectory {
+    pub(crate) pinned: legacy_closeout_source::PinnedRoot,
+    pub(crate) root: PathBuf,
+}
+
+impl LinkedAttachmentDirectory {
+    pub(crate) fn open(root: &Path) -> Result<Self, ObserverError> {
+        let pinned = legacy_closeout_source::PinnedRoot::open(root)?;
+        Ok(Self {
+            pinned,
+            root: root.into(),
+        })
+    }
+
+    pub(crate) fn ai(&self) -> Result<Option<Dir>, ObserverError> {
+        let parent = self.pinned.directory()?;
+        let path = self.root.join(".ai");
+        match parent.symlink_metadata(".ai") {
+            Ok(meta) if meta.file_type().is_dir() => {
+                open_cap_directory_nofollow_strict(&parent, ".ai", &path).map(Some)
+            }
+            Ok(_) => Err(linked_attachment_error(
+                &path,
+                ".ai must be a regular directory",
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(ObserverError::Read { path, source }),
+        }
+    }
+
+    pub(crate) fn binding(
+        &self,
+        permit_unpublished: bool,
+    ) -> Result<Option<(RepositoryConfig, AttachedProfile)>, ObserverError> {
+        let Some(ai) = self.ai()? else {
+            return Ok(None);
+        };
+        let path = self.root.join(".ai");
+        let read = |name| read_attachment_artifact(&ai, &path, name);
+        let [config_name, profile_name, interface_name] = ATTACHMENT_ARTIFACTS;
+        let (config, profile, interface) = match (
+            read(config_name)?,
+            read(profile_name)?,
+            read(interface_name)?,
+        ) {
+            (None, None, None) => return Ok(None),
+            (None, _, _) if permit_unpublished => return Ok(None),
+            (Some(config), Some(profile), Some(interface)) => (config, profile, interface),
+            _ => {
+                return Err(linked_attachment_error(
+                    &path,
+                    "attachment artifacts are partial",
+                ));
+            }
+        };
+        let config = std::str::from_utf8(&config)
+            .map_err(|error| linked_attachment_error(&path.join(config_name), error))?;
+        let config = current_repository_config(&path.join(config_name), config)?;
+        let profile: AttachedProfile = serde_json::from_slice(&profile)
+            .map_err(|error| linked_attachment_error(&path.join(profile_name), error))?;
+        let interface: AgentInterfaceManifest = serde_json::from_slice(&interface)
+            .map_err(|error| linked_attachment_error(&path.join(interface_name), error))?;
+        if config.repository_id.parse::<Digest>().is_err()
+            || config.repository_id == path_derived_repository_id(&self.root).to_string()
+            || config.repository_id != profile.repository_id
+            || config.repository_id != interface.repository_id
+            || config.repository_schema_version != profile.repository_schema_version
+            || config.repository_schema_version != interface.repository_schema_version
+            || config.protocol_version != interface.protocol_version
+        {
+            return Err(linked_attachment_error(
+                &path,
+                "attachment identity or schema conflicts",
+            ));
+        }
+        attached_profile_digest(&profile, &path.join(profile_name))?;
+        self.pinned.require_current()?;
+        Ok(Some((config, profile)))
+    }
+
+    pub(crate) fn require_replayable_prefix(
+        &self,
+        draft: &AttachmentDraft,
+    ) -> Result<(), ObserverError> {
+        let Some(ai) = self.ai()? else {
+            return Ok(());
+        };
+        let path = self.root.join(".ai");
+        let [config, profile, interface] = ATTACHMENT_ARTIFACTS;
+        let read = |name| read_attachment_artifact(&ai, &path, name);
+        let committed = read(config)?;
+        let proposals = path.join("decisions");
+        let proposal = match ai.symlink_metadata("decisions") {
+            Ok(metadata) if metadata.file_type().is_dir() => {
+                let directory = open_cap_directory_nofollow_strict(&ai, "decisions", &proposals)?;
+                read_attachment_artifact(&directory, &proposals, "profile-v1.json")?
+            }
+            Ok(_) => {
+                return Err(linked_attachment_error(
+                    &proposals,
+                    "decisions must be a regular directory",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(source) => {
+                return Err(ObserverError::Read {
+                    path: proposals,
+                    source,
+                });
+            }
+        };
+        let manifest = read(interface)?;
+        let project = read(profile)?;
+        let mut gap = false;
+        for (relative, observed, expected) in [
+            (profile, project, draft.profile.as_slice()),
+            (interface, manifest, draft.interface.as_slice()),
+            (
+                "decisions/profile-v1.json",
+                proposal,
+                draft.proposal.as_slice(),
+            ),
+            (config, committed, draft.config.as_bytes()),
+        ] {
+            if let Some(observed) = observed {
+                if observed.as_slice() != expected {
+                    return Err(linked_attachment_error(
+                        &path.join(relative),
+                        "attachment artifact conflicts with the verified local plan",
+                    ));
+                }
+                if gap {
+                    return Err(linked_attachment_error(
+                        &path.join(relative),
+                        "attachment artifacts are partial but do not match the safe publication order",
+                    ));
+                }
+            } else {
+                gap = true;
+            }
+        }
+        self.pinned.require_current()
+    }
+
+    pub(crate) fn prepare_storage(&self) -> Result<LinkedAttachmentStorage, ObserverError> {
+        self.pinned.require_current()?;
+        let parent = self.pinned.directory()?;
+        let create = |parent: &Dir, name: &str, display: &Path| {
+            match parent.create_dir(name) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(source) => {
+                    return Err(ObserverError::Read {
+                        path: display.into(),
+                        source,
+                    });
+                }
+            }
+            open_cap_directory_nofollow_strict(parent, name, display)
+        };
+        let path = self.root.join(".ai");
+        let ai = create(&parent, ".ai", &path)?;
+        let items = create(&ai, "work-items", &path.join("work-items"))?;
+        create(&items, "active", &path.join("work-items/active"))?;
+        create(&items, "archive", &path.join("work-items/archive"))?;
+        let decisions = create(&ai, "decisions", &path.join("decisions"))?;
+        create(&ai, "evidence", &path.join("evidence"))?;
+        create(&ai, "knowledge", &path.join("knowledge"))?;
+        Ok(LinkedAttachmentStorage {
+            parent,
+            ai,
+            decisions,
+        })
+    }
+}
+
+pub(crate) struct LinkedAttachmentStorage {
+    pub(crate) parent: Dir,
+    pub(crate) ai: Dir,
+    pub(crate) decisions: Dir,
+}
+
+impl LinkedAttachmentStorage {
+    pub(crate) fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), ObserverError> {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                linked_attachment_error(path, "invalid local attachment artifact name")
+            })?;
+        let directory = if name == "profile-v1.json" {
+            &self.decisions
+        } else {
+            &self.ai
+        };
+        evidence_store::write_cap_immutable(directory, name, path, bytes).map(|_| ())
+    }
+
+    pub(crate) fn require_current(&self, root: &Path) -> Result<(), ObserverError> {
+        let path = root.join(".ai");
+        let current_root = legacy_closeout_source::PinnedRoot::open(root)?.directory()?;
+        let current_ai = open_cap_directory_nofollow_strict(&current_root, ".ai", &path)?;
+        if legacy_closeout_source::directory_identity(root, &self.parent)?
+            != legacy_closeout_source::directory_identity(root, &current_root)?
+            || legacy_closeout_source::directory_identity(&path, &self.ai)?
+                != legacy_closeout_source::directory_identity(&path, &current_ai)?
+        {
+            return Err(linked_attachment_error(
+                &path,
+                "attachment destination changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn linked_primary_config(
+    root: &Path,
+    topology: &cockpit_git::GitTopology,
+) -> Result<RepositoryConfig, ObserverError> {
+    let primary = tracked_development_base::project_checkout(root)?;
+    let primary_git = cockpit_git::GitRepository::discover(&primary)
+        .and_then(|git| git.topology())
+        .map_err(|error| linked_attachment_error(root, error))?;
+    if primary == root
+        || primary_git.repository_root != primary
+        || primary_git.kind != cockpit_git::GitTopologyKind::PrimaryWorktree
+        || topology.common_dir != primary_git.common_dir
+        || !git_worktree_records(&primary)?.into_iter().any(|entry| {
+            entry
+                .path
+                .and_then(|path| fs::canonicalize(path).ok())
+                .as_deref()
+                == Some(root)
+        })
+    {
+        return Err(linked_attachment_error(
+            root,
+            "Git did not confirm the same registered worktree project",
+        ));
+    }
+    let (config, _) = LinkedAttachmentDirectory::open(&primary)?
+        .binding(false)?
+        .ok_or_else(|| linked_attachment_error(root, "the primary Git checkout is not attached"))?;
+    if let Some(base) = config.development_base.as_ref() {
+        tracked_development_base::resolve_tracked_development_base(&primary, base)?;
+    }
+    Ok(config)
+}
+
+pub fn attach_with_development_base(
+    root: &Path,
+    selection: &cockpit_protocol::DevelopmentBaseSelection,
+) -> Result<AttachedProfile, ObserverError> {
+    let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
+        path: root.into(),
+        source,
+    })?;
+    if tracked_development_base::project_checkout(&root)? != root {
+        return Err(ObserverError::State {
+            path: root,
+            message: "change the project development base from its primary Git checkout".into(),
+        });
+    }
+    tracked_development_base::resolve_tracked_development_base(&root, selection)?;
+    let config_path = root.join(".ai/cockpit.toml");
+    let Some(existing) = tracked_development_base::read_project_config(&root)? else {
+        return attach_with_initial_development_base(&root, Some(selection.clone()));
+    };
+    let mut config = current_repository_config(&config_path, &existing)?;
+    let profile_path = root.join(".ai/project.json");
+    let profile: AttachedProfile = read_json(&profile_path).and_then(|value| {
+        serde_json::from_value(value).map_err(|error| ObserverError::State {
+            path: profile_path.clone(),
+            message: error.to_string(),
+        })
+    })?;
+    if config.repository_id != profile.repository_id
+        || config.repository_schema_version != profile.repository_schema_version
+        || config.repository_id.parse::<Digest>().is_err()
+    {
+        return Err(ObserverError::State {
+            path: profile_path,
+            message: "the attached profile does not match the repository identity and schema"
+                .into(),
+        });
+    }
+    if config.development_base.as_ref() != Some(selection) {
+        require_no_active_work_items_in_project_checkout(&root)?;
+        config.development_base = Some(selection.clone());
+        write_repository_config(&config_path, &config)?;
+    }
+    Ok(profile)
+}
+
+pub(crate) fn require_no_active_work_items_in_project_checkout(
+    root: &Path,
+) -> Result<(), ObserverError> {
+    let active = root.join(".ai/work-items/active");
+    let entries = match fs::read_dir(&active) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(ObserverError::Read {
+                path: active,
+                source,
+            });
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|source| ObserverError::Read {
+            path: active.clone(),
+            source,
+        })?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".contract.json")
+        {
+            return Err(ObserverError::State {
+                path: entry.path(),
+                message: "finish active Work Items in the primary checkout before changing the project development base".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn current_repository_config(
+    path: &Path,
+    stored: &str,
+) -> Result<RepositoryConfig, ObserverError> {
+    let config: RepositoryConfig =
+        toml::from_str(stored).map_err(|error| ObserverError::State {
+            path: path.into(),
+            message: error.to_string(),
+        })?;
+    validate_protocol_version(config.protocol_version).map_err(|error| ObserverError::State {
+        path: path.into(),
+        message: error.to_string(),
+    })?;
+    if config.repository_schema_version != cockpit_protocol::REPOSITORY_SCHEMA_VERSION {
+        return Err(ObserverError::State {
+            path: path.into(),
+            message: format!(
+                "repository schema {} requires explicit migration to {}",
+                config.repository_schema_version,
+                cockpit_protocol::REPOSITORY_SCHEMA_VERSION
+            ),
+        });
+    }
+    Ok(config)
+}
+
+pub(crate) fn render_repository_config(
+    path: &Path,
+    config: &RepositoryConfig,
+) -> Result<String, ObserverError> {
+    toml::to_string(config).map_err(|error| ObserverError::State {
+        path: path.into(),
+        message: error.to_string(),
+    })
+}
+
+pub(crate) fn write_repository_config(
+    path: &Path,
+    config: &RepositoryConfig,
+) -> Result<(), ObserverError> {
+    atomic_write(path, render_repository_config(path, config)?.as_bytes())
+}
+
+pub(crate) fn attach_with_initial_development_base(
+    root: &Path,
+    initial_development_base: Option<cockpit_protocol::DevelopmentBaseSelection>,
+) -> Result<AttachedProfile, ObserverError> {
+    let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
+        path: root.into(),
+        source,
+    })?;
+    let git =
+        cockpit_git::GitRepository::discover(&root).map_err(|error| ObserverError::State {
+            path: root.clone(),
+            message: error.to_string(),
+        })?;
+    let topology = git.topology().map_err(|error| ObserverError::State {
+        path: root.clone(),
+        message: error.to_string(),
+    })?;
+    if topology.kind == cockpit_git::GitTopologyKind::LinkedWorktree {
+        let linked = || {
+            if topology.repository_root != root {
+                return Err(linked_attachment_error(
+                    &root,
+                    "attach must address the linked worktree root",
+                ));
+            }
+            let config = linked_primary_config(&root, &topology)?;
+            let directory = LinkedAttachmentDirectory::open(&root)?;
+            if let Some((existing, profile)) = directory.binding(true)? {
+                if existing != config {
+                    return Err(linked_attachment_error(
+                        &root,
+                        "local attachment conflicts with the primary identity or development base",
+                    ));
+                }
+                return Ok(profile);
+            }
+            let snapshot = git
+                .snapshot()
+                .map_err(|error| linked_attachment_error(&root, error))?;
+            let observation = observe(&root, &snapshot)?;
+            let require_current = || {
+                let current = git
+                    .topology()
+                    .map_err(|error| linked_attachment_error(&root, error))?;
+                if current.kind != topology.kind
+                    || current.worktree_path != topology.worktree_path
+                    || current.git_dir != topology.git_dir
+                    || current.common_dir != topology.common_dir
+                {
+                    return Err(linked_attachment_error(
+                        &root,
+                        "the Git registration changed during attachment",
+                    ));
+                }
+                if linked_primary_config(&root, &current)? != config {
+                    return Err(linked_attachment_error(
+                        &root,
+                        "the primary identity or development base changed during attachment",
+                    ));
+                }
+                Ok(())
+            };
+            initialize_attachment(
+                &root,
+                observation,
+                &config,
+                Some((&directory, &require_current)),
+            )
+        };
+        return linked().map_err(|error| {
+            linked_attachment_error(&root, format!(
+                "linked_attachment_held: {error}; keep existing artifacts unchanged. Retry after an in-progress attachment completes, inspect the primary checkout attachment, or use a fresh linked worktree if local artifacts conflict."
+            ))
+        });
+    }
+    let snapshot = git.snapshot().map_err(|error| ObserverError::State {
+        path: root.clone(),
+        message: error.to_string(),
+    })?;
+    let observation = observe(&root, &snapshot)?;
+    let ai = root.join(".ai");
+    let config_path = ai.join("cockpit.toml");
+    let legacy_id = path_derived_repository_id(&root).to_string();
+    let mut id = new_repository_id().to_string();
+    let mut development_base = initial_development_base;
+    if config_path.is_file() {
+        let existing =
+            read_governance_text(&config_path).map_err(|source| ObserverError::Read {
+                path: config_path.clone(),
+                source,
+            })?;
+        let config = current_repository_config(&config_path, &existing)?;
+        development_base = config.development_base;
+        if config.repository_id == legacy_id {
+        } else if config.repository_id.parse::<Digest>().is_ok() {
+            id = config.repository_id;
+        } else {
+            return Err(ObserverError::State {
+                path: config_path.clone(),
+                message: "repository identity is not a valid stable digest".into(),
+            });
+        }
+    }
+    for directory in [
+        ai.join("work-items/active"),
+        ai.join("work-items/archive"),
+        ai.join("decisions"),
+        ai.join("evidence"),
+        ai.join("knowledge"),
+    ] {
+        fs::create_dir_all(&directory).map_err(|source| ObserverError::Read {
+            path: directory,
+            source,
+        })?;
+    }
+    initialize_attachment(
+        &root,
+        observation,
+        &RepositoryConfig {
+            file_size: None,
+            protocol_version: 1,
+            repository_schema_version: cockpit_protocol::REPOSITORY_SCHEMA_VERSION,
+            repository_id: id.clone(),
+            development_base,
+        },
+        None,
+    )
+}
+
+pub(crate) struct AttachmentDraft {
+    pub(crate) config: String,
+    pub(crate) profile: Vec<u8>,
+    pub(crate) interface: Vec<u8>,
+    pub(crate) proposal: Vec<u8>,
+}
+
+pub(crate) type LinkedAttachmentPublication<'a> = (
+    &'a LinkedAttachmentDirectory,
+    &'a dyn Fn() -> Result<(), ObserverError>,
+);
+
+pub(crate) fn initialize_attachment(
+    root: &Path,
+    observation: RepositoryObservation,
+    config: &RepositoryConfig,
+    linked: Option<LinkedAttachmentPublication<'_>>,
+) -> Result<AttachedProfile, ObserverError> {
+    let ai = root.join(".ai");
+    let config_path = ai.join("cockpit.toml");
+    let id = config.repository_id.clone();
+    let profile_digest = cockpit_protocol::digest_json(&cockpit_protocol::ProjectProfile {
+        profile_version: 1,
+        repository_id: id.clone(),
+        tests: observation.quality_commands.clone(),
+        build_systems: observation
+            .build_systems
+            .iter()
+            .map(|value| format!("{value:?}"))
+            .collect(),
+    })
+    .map_err(|error| ObserverError::State {
+        path: ai.join("project.json"),
+        message: error.to_string(),
+    })?;
+    let profile = AttachedProfile {
+        profile_version: 1,
+        repository_id: id,
+        repository_schema_version: cockpit_protocol::REPOSITORY_SCHEMA_VERSION,
+        state: "calibration_required".into(),
+        profile_digest: Some(profile_digest.clone()),
+        tests: observation.quality_commands,
+        build_systems: observation
+            .build_systems
+            .iter()
+            .map(|value| format!("{value:?}"))
+            .collect(),
+    };
+    let encoded = serde_json::to_vec_pretty(&profile).map_err(|error| ObserverError::State {
+        path: ai.join("project.json"),
+        message: error.to_string(),
+    })?;
+    let manifest = AgentInterfaceManifest {
+        schema_version: 1,
+        protocol_version: 1,
+        repository_schema_version: cockpit_protocol::REPOSITORY_SCHEMA_VERSION,
+        interface_version: 1,
+        repository_id: profile.repository_id.clone(),
+        root_binding: AgentRootBinding {
+            binding_type: "manifest-parent".into(),
+        },
+        capabilities: cockpit_protocol::AGENT_INTERFACE_CAPABILITIES
+            .iter()
+            .map(|capability| (*capability).into())
+            .collect(),
+        interfaces: AgentInterfaces {
+            cli: AgentInterfaceAvailability {
+                available: true,
+                transport: None,
+            },
+            mcp: AgentInterfaceAvailability {
+                available: true,
+                transport: Some("stdio".into()),
+            },
+        },
+        adapter: AgentAdapterCompatibility { required: false },
+        adapter_state: "unconfigured".into(),
+    };
+    let manifest = serde_json::to_vec_pretty(&manifest).map_err(|error| ObserverError::State {
+        path: ai.join("agent-interface.json"),
+        message: error.to_string(),
+    })?;
+    let proposal = serde_json::json!({
+        "kind": "project_profile_initialization",
+        "profileVersion": 1,
+        "profileDigest": profile_digest,
+        "state": "calibration_required",
+    });
+    let draft = AttachmentDraft {
+        config: render_repository_config(&config_path, config)?,
+        profile: encoded,
+        interface: manifest,
+        proposal: serde_json::to_vec_pretty(&proposal).map_err(|error| ObserverError::State {
+            path: ai.join("decisions/profile-v1.json"),
+            message: error.to_string(),
+        })?,
+    };
+    let artifacts = [
+        (ai.join("project.json"), draft.profile.as_slice()),
+        (ai.join("agent-interface.json"), draft.interface.as_slice()),
+        (
+            ai.join("decisions/profile-v1.json"),
+            draft.proposal.as_slice(),
+        ),
+    ];
+    if let Some((directory, require_current)) = linked {
+        directory.require_replayable_prefix(&draft)?;
+        require_current()?;
+        let storage = directory.prepare_storage()?;
+        initialize_repository_guide_anchored(root, &storage.parent, &storage.ai)?;
+        for (path, bytes) in artifacts {
+            storage.write(&path, bytes)?;
+        }
+        storage.require_current(root)?;
+        require_current()?;
+        storage.write(&config_path, draft.config.as_bytes())?;
+        storage.require_current(root)?;
+    } else {
+        atomic_write(&config_path, draft.config.as_bytes())?;
+        for (path, bytes) in artifacts {
+            atomic_write(&path, bytes)?;
+        }
+        initialize_repository_guide(root)?;
+    }
+    Ok(profile)
+}
+
+pub(crate) fn initialize_repository_guide(root: &Path) -> Result<(), ObserverError> {
+    let root_dir = legacy_closeout_source::PinnedRoot::open(root)?.directory()?;
+    let ai_path = root.join(".ai");
+    let ai = open_cap_directory_nofollow_strict(&root_dir, ".ai", &ai_path)?;
+    initialize_repository_guide_anchored(root, &root_dir, &ai)
+}
+
+pub(crate) fn initialize_repository_guide_anchored(
+    root: &Path,
+    root_dir: &Dir,
+    ai: &Dir,
+) -> Result<(), ObserverError> {
+    let template_name = "repository-readme.template.md";
+    let agents_path = root.join("agents");
+    let template_path = agents_path.join(template_name);
+    let has_template = match fs::symlink_metadata(&template_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(source) => {
+            return Err(ObserverError::Read {
+                path: template_path,
+                source,
+            });
+        }
+    };
+
+    let ai_path = root.join(".ai");
+    let guide_path = ai_path.join("README.md");
+    match ai.symlink_metadata("README.md") {
+        Ok(metadata) if metadata.file_type().is_file() => return Ok(()),
+        Ok(_) => {
+            return Err(ObserverError::State {
+                path: guide_path,
+                message: "repository guide must be a regular file".into(),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(ObserverError::Read {
+                path: guide_path,
+                source,
+            });
+        }
+    }
+
+    let guide = if has_template {
+        let agents = open_cap_directory_nofollow_strict(root_dir, "agents", &agents_path)?;
+        read_cap_file_nofollow_bounded(&agents, template_name, &template_path, 16 * 1024)?
+    } else {
+        b"# AI Cockpit\n\nDiscover the public CLI with `ai-cockpit help --format json`.\n".to_vec()
+    };
+    evidence_store::write_cap_immutable(ai, "README.md", &guide_path, &guide)?;
+    Ok(())
+}
