@@ -295,6 +295,12 @@ impl Route {
 
     fn package_route(&self, base: &str, manifest: &Path, result: &mut Value) -> Result<PathBuf> {
         let impact = read_json(&self.impact)?;
+        if impact["selectedGateIds"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        {
+            return Ok(manifest.into());
+        }
         let route = read_json(&self.route)?;
         let mut source = read_json(manifest)?;
         let route_ids = required(&route, "requiredGateIds")?
@@ -433,6 +439,15 @@ impl Route {
         result["gateReportState"] = required(&report, "state")?.clone();
         result["selectedGateIds"] =
             required(required(&report, "route")?, "requiredGateIds")?.clone();
+        if report["state"] == "not_applicable"
+            && report["notApplicableReason"] == "verified_no_change"
+            && report["launchedGateIds"] == json!([])
+            && report["coverageClaimed"] == false
+        {
+            result["noTestsNeeded"] = json!(true);
+            result["coverageClaimed"] = json!(false);
+            return Ok(());
+        }
         if !matches!(report["state"].as_str(), Some("partial" | "passed")) {
             bail!("development gates did not pass");
         }
@@ -494,7 +509,7 @@ fn run(options: Options) -> Result<i32> {
     Ok(if result["gateReportState"] == "interrupted" {
         130
     } else {
-        i32::from(result["passed"] != true)
+        i32::from(result["passed"] != true && result["noTestsNeeded"] != true)
     })
 }
 

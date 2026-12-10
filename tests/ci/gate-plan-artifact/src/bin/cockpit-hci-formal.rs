@@ -152,6 +152,7 @@ const ORDINARY_FINISH_TERMINAL: ProofRegistration = ProofRegistration {
 };
 const ORDINARY_FINISH_GATE: &str = "ci_hci_ordinary_finish_terminal_restart";
 const ORDINARY_FINISH_WITHDRAWAL_GATE: &str = "ci_hci_ordinary_finish_withdrawal";
+#[cfg(test)]
 const ORDINARY_FINISH_SELECTOR: &str = "ordinary_finish_";
 const ORDINARY_FINISH_WITHDRAWAL_NATIVE: &str =
     "authority_withdrawal_keeps_an_exact_pending_finish_unpublished";

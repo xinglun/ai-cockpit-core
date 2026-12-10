@@ -1,6 +1,11 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    VERIFIED_NO_CHANGE_DEVELOPMENT.path,
+    "crates/cockpit-cli/src/development_impact.rs",
+    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-verification/src/incremental_impact/verified_no_change_rule.rs",
+    "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs",
     "crates/cockpit-git/src/bounded_process.rs",
     "crates/cockpit-repository/src/collaboration/composition_supervision/composition_parent_observation_tests.rs",
     "crates/cockpit-cli/tests/verify_rejected_route_parity.rs",

@@ -154,6 +154,10 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
     ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope"]),
+    (
+        "ci_hci_verified_no_change_development",
+        &["historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates"],
+    ),
     ("ci_hci_mcp_batch_manifest_review", &["explicit_batch_authorization_manifest_has_cli_mcp_parity"]),
     ("ci_hci_mcp_explicit_verification_admission", &["repository_bound_verify_rejects_missing_custom_evidence_before_spawning"]),
     ("ci_hci_mcp_detected_verification_native", &["mcp_detected_cargo_test_reports_success_without_minting_unproved_reuse"]),

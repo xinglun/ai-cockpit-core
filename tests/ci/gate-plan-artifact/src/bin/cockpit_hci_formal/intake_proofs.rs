@@ -345,6 +345,22 @@ const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/closeout_recovery/configured_finish.rs",
 ];
 
+const VERIFIED_NO_CHANGE_DEVELOPMENT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/verified_no_change_development.rs",
+    positive: "verified_no_change_development::development_skip_is_bound",
+    negative: "verified_no_change_development::final_candidate_cannot_reuse_development_skip",
+    assertion: "assert(skip)",
+};
+
+const VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/development_impact.rs",
+    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-verification/src/incremental_impact.rs",
+    "crates/cockpit-verification/src/incremental_impact/verified_no_change_rule.rs",
+    "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs",
+];
+
 const HOSTED_PROOF_IMPACT_OBSERVATION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-verification/tests/formal/hosted_proof_impact_observation.rs",
     positive: "hosted_proof_impact_observation::classify_exact_impact_observation",
@@ -1564,6 +1580,11 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
+    (
+        "verifiedNoChangeDevelopment",
+        &VERIFIED_NO_CHANGE_DEVELOPMENT,
+        VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS,
+    ),
     ("hostedProofPhaseCompletion", &HOSTED_PROOF_PHASE_COMPLETION, HOSTED_PROOF_PHASE_COMPLETION_INPUTS),
     ("coordinationEgress", &COORDINATION_EGRESS, COORDINATION_EGRESS_INPUTS),
     ("preparatoryProbeRetry", &PREPARATORY_PROBE_RETRY, PREPARATORY_PROBE_RETRY_INPUTS),

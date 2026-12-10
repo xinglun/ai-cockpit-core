@@ -183,6 +183,12 @@ pub fn run(options: Options) -> Result<i32> {
         }
     };
     summary["gateReportState"] = report["state"].clone();
+    let verified_no_change = report["state"] == "not_applicable"
+        && report["notApplicableReason"] == "verified_no_change";
+    if verified_no_change {
+        summary["noTestsNeeded"] = json!(true);
+        summary["coverageClaimed"] = json!(false);
+    }
     summary["passed"] = Value::Bool(matches!(
         report["state"].as_str(),
         Some("partial" | "passed")
@@ -190,13 +196,13 @@ pub fn run(options: Options) -> Result<i32> {
     if interrupted {
         summary["passed"] = Value::Bool(false);
         summary["diagnostic"] = Value::String("local gate execution was interrupted".into());
-    } else if summary["passed"] != Value::Bool(true) {
+    } else if !verified_no_change && summary["passed"] != Value::Bool(true) {
         summary["diagnostic"] = Value::String("local gate route failed".into());
     }
     write_summary(&summary, result_path.as_deref())?;
     Ok(if interrupted {
         130
-    } else if summary["passed"] == Value::Bool(true) {
+    } else if verified_no_change || summary["passed"] == Value::Bool(true) {
         0
     } else {
         1
@@ -381,7 +387,7 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             "validate impact selection",
         )?;
         let impact: DevelopmentImpactReceipt = read_json_regular(&impact_path, "impact receipt")?;
-        if impact.selected_gate_ids.is_empty() {
+        if impact.selected_gate_ids.is_empty() && !impact.is_verified_no_change() {
             return Err(EmptyLocalImpact(route_binding).into());
         }
         validate_selection(&route, &impact, &manifest)?;
@@ -578,6 +584,25 @@ fn validate_selection(
 }
 
 fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
+    if prepared
+        .development
+        .as_ref()
+        .is_some_and(|dispatch| dispatch.receipt.is_verified_no_change())
+    {
+        revalidate_dispatch(prepared)?;
+        let report = json!({
+            "schemaVersion": 2,
+            "state": "not_applicable",
+            "notApplicableReason": "verified_no_change",
+            "coverageClaimed": false,
+            "route": prepared.route_binding,
+            "gates": [],
+            "launchedGateIds": [],
+            "reusedGateIds": []
+        });
+        write_json_atomically(&prepared.report_path, &report)?;
+        return Ok((report, false));
+    }
     let gates_by_id = prepared
         .manifest
         .gates
@@ -1182,7 +1207,11 @@ fn execute_gate_node(
         ));
     }
     if native["captureComplete"] != true
-        && crate::native_gate_execution::mixed_governance_paired_gate::selected(&gate.id, &gate.command)?.is_some()
+        && crate::native_gate_execution::mixed_governance_paired_gate::selected(
+            &gate.id,
+            &gate.command,
+        )?
+        .is_some()
         && (native["timedOut"] == true || native["exitCode"] == 130)
     {
         let timed_out = native["timedOut"] == true;

@@ -223,7 +223,7 @@ pub(super) fn git_impact_changes(
     base: &str,
     head: &str,
     paths: &[String],
-) -> Result<Vec<ChangedPath>> {
+) -> Result<(Vec<ChangedPath>, bool)> {
     let dirty = run_git_bytes(
         root,
         &[
@@ -234,13 +234,16 @@ pub(super) fn git_impact_changes(
         ],
     )?;
     if !dirty.is_empty() {
-        return Ok(paths
-            .iter()
-            .map(|path| ChangedPath {
-                path: path.clone(),
-                kind: ChangeKind::Unknown,
-            })
-            .collect());
+        return Ok((
+            paths
+                .iter()
+                .map(|path| ChangedPath {
+                    path: path.clone(),
+                    kind: ChangeKind::Unknown,
+                })
+                .collect(),
+            false,
+        ));
     }
     let bytes = run_git_bytes(
         root,
@@ -282,13 +285,16 @@ pub(super) fn git_impact_changes(
             kinds.insert(path, ChangeKind::Unknown);
         }
     }
-    Ok(paths
-        .iter()
-        .map(|path| ChangedPath {
-            path: path.clone(),
-            kind: kinds.get(path).copied().unwrap_or(ChangeKind::Unknown),
-        })
-        .collect())
+    Ok((
+        paths
+            .iter()
+            .map(|path| ChangedPath {
+                path: path.clone(),
+                kind: kinds.get(path).copied().unwrap_or(ChangeKind::Unknown),
+            })
+            .collect(),
+        paths.is_empty() && bytes.is_empty(),
+    ))
 }
 
 pub(super) fn run_impact_plan(
@@ -360,8 +366,13 @@ pub(super) fn run_impact_plan(
     validate_gate_plan(&manifest_value, &input, &route)
         .map_err(|error| anyhow::anyhow!(format_gate_plan_error(error)))?;
     let facts = git_impact_changes(&root, &base_revision, &head_revision, &changed_paths)?;
-    let expected =
-        DevelopmentImpactReceipt::derive(&manifest_value, &route, facts.clone(), final_candidate)?;
+    let expected = DevelopmentImpactReceipt::derive(
+        &manifest_value,
+        &route,
+        facts.0.clone(),
+        final_candidate,
+        facts.1,
+    )?;
     if validate_receipt {
         let bytes = fs::read(resolve_repo_path(&root, receipt)?).context("read impact receipt")?;
         let actual: DevelopmentImpactReceipt =
@@ -373,7 +384,7 @@ pub(super) fn run_impact_plan(
         }
         if std::env::var("AI_COCKPIT_RETURN_VALIDATED_IMPACT_EXECUTION").as_deref() == Ok("1") {
             anyhow::ensure!(
-                !actual.selected_gate_ids.is_empty(),
+                !actual.selected_gate_ids.is_empty() || actual.is_verified_no_change(),
                 "impact selection is not a valid subset of the full route"
             );
             let gates = actual
