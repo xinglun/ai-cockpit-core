@@ -15,6 +15,8 @@ use std::{
 mod calibration;
 #[path = "paired_performance/core_budget_policy.rs"]
 mod core_budget_policy;
+#[path = "paired_performance/resources.rs"]
+mod resources;
 
 const USAGE: &str = "usage: cockpit-paired-performance-report --baseline CAPTURE --candidate CAPTURE --output REPORT [--noise-budget-ms NUMBER | --core-budget-policy PATH --core-budget-policy-sha256 DIGEST] [--calibration-repeat CAPTURE] [--propose-core-budget PATH --budget-change-reason TEXT] [--diagnostics-off CAPTURE --diagnostics-on CAPTURE]";
 
@@ -329,16 +331,16 @@ fn compare(
             ));
         }
         for (operation, left_sample) in left_samples {
-            let left = warm(
+            let left_warm = warm(
                 left_sample,
                 &format!("{before_label}:{scenario}:{operation}"),
             )?;
-            let right = warm(
+            let right_warm = warm(
                 right_samples[operation],
                 &format!("{after_label}:{scenario}:{operation}"),
             )?;
-            let left_q = percentiles(&left);
-            let right_q = percentiles(&right);
+            let left_q = percentiles(&left_warm);
+            let right_q = percentiles(&right_warm);
             let delta = left_q
                 .iter()
                 .map(|(&key, value)| (key, round_ms(right_q[key] - value)))
@@ -346,15 +348,20 @@ fn compare(
             if diagnostics {
                 comparisons.push(json!({
                     "scenario": scenario, "operation": operation,
-                    "rawWarmSamplesMs": {"off":left,"on":right},
+                    "rawWarmSamplesMs": {"off":left_warm,"on":right_warm},
                     "p50P95Ms": {"off":left_q,"on":right_q}, "overheadMs": delta,
                 }));
             } else {
                 let (decision, reason) = decision(&delta, noise);
+                let child_resource_usage = resources::compare(
+                    resources::summarize(left, left_sample, &left_warm),
+                    resources::summarize(right, right_samples[operation], &right_warm),
+                );
                 comparisons.push(json!({
                     "scenario": scenario, "operation": operation,
-                    "validWarmSampleCount": {"baseline":left.len(),"candidate":right.len()},
-                    "rawWarmSamplesMs": {"baseline":left,"candidate":right},
+                    "validWarmSampleCount": {"baseline":left_warm.len(),"candidate":right_warm.len()},
+                    "rawWarmSamplesMs": {"baseline":left_warm,"candidate":right_warm},
+                    "childResourceUsage":child_resource_usage,
                     "p50P95Ms": {"baseline":left_q,"candidate":right_q},
                     "deltaMs": delta, "decisionPercentiles":["p50Ms","p95Ms"],
                     "decision": decision, "reason": reason,
