@@ -121,14 +121,106 @@ pub(super) fn exercise(
         );
         std::thread::sleep(Duration::from_millis(30));
     }
-    let partial = next(2);
-    assert!(
-        receipts(repository).is_empty(),
-        "partial absence cannot record cleanup: {partial:#}"
+    let reason = |report: &Value, expected: &str| {
+        let item = report["cleanupRecheck"]["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["workItemId"] == OLD_WI));
+        assert_eq!(
+            item.map(|item| &item["localObservationReason"]),
+            Some(&json!(expected)),
+            "{report:#}"
+        );
+        let explanation = &item.unwrap()["localObservationReasonText"];
+        for language in ["zh", "ja", "en"] {
+            assert!(
+                explanation[language]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty()),
+                "{report:#}"
+            );
+        }
+        assert!(receipts(repository).is_empty(), "{report:#}");
+    };
+    let observe = |first_step: u8, expected: &str| {
+        for step in first_step..first_step + 3 {
+            let result = next(step);
+            let exhausted = result["cleanupRecheck"]["reason"]
+                == "cleanup_observation_budget_exhausted"
+                || result["cleanupRecheck"]["items"]
+                    .as_array()
+                    .is_some_and(|items| {
+                        items.iter().any(|item| {
+                            item["workItemId"] == OLD_WI
+                                && item["localObservationReason"]
+                                    == "ordinary_cleanup_observation_budget_exhausted"
+                        })
+                    });
+            assert!(receipts(repository).is_empty(), "{result:#}");
+            if !exhausted || step == first_step + 2 {
+                reason(&result, expected);
+                return;
+            }
+        }
+    };
+    observe(10, "ordinary_cleanup_resources_still_present");
+    let old_branch = git(repository, &["rev-parse", "refs/heads/task/ordinary"]);
+    assert!(old_branch.len() >= 40);
+    fs::create_dir(old_worktree).unwrap();
+    observe(20, "ordinary_cleanup_identity_unconfirmed");
+    assert_eq!(
+        git(repository, &["rev-parse", "refs/heads/task/ordinary"]),
+        old_branch
     );
-    assert!(git(repository, &["rev-parse", "refs/heads/task/ordinary"]).len() >= 40);
+    assert!(Path::new(old_worktree).is_dir());
+    fs::remove_dir(old_worktree).unwrap();
 
     git(repository, &["branch", branch_flag, "task/ordinary"]);
+    let lock_file = repository.join(format!(".ai/locks/{OLD_WI}.lifecycle.lock"));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_file)
+        .unwrap();
+    lock.lock().unwrap();
+    let mut contended = next(40);
+    for step in [41, 42] {
+        if contended["cleanupRecheck"]["reason"] != "cleanup_observation_budget_exhausted" {
+            break;
+        }
+        contended = next(step);
+    }
+    let candidate_lock_busy =
+        contended["cleanupRecheck"]["items"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["workItemId"] == OLD_WI
+                        && item["localObservationReason"] == "ordinary_cleanup_writer_busy"
+                })
+            });
+    assert!(
+        contended["cleanupRecheck"]["reason"] == "candidate_observation_deferred"
+            || candidate_lock_busy,
+        "{contended:#}"
+    );
+    assert!(receipts(repository).is_empty());
+    lock.unlock().unwrap();
+
+    #[cfg(unix)]
+    {
+        let decisions = repository.join(".ai/decisions");
+        let original = fs::metadata(&decisions).unwrap().permissions();
+        let mut no_write = original.clone();
+        no_write.set_readonly(true);
+        fs::set_permissions(&decisions, no_write).unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            observe(30, "ordinary_cleanup_receipt_not_recorded");
+        }));
+        fs::set_permissions(&decisions, original).unwrap();
+        if let Err(error) = result {
+            std::panic::resume_unwind(error);
+        }
+    }
     let draft_stem = repository
         .join(".ai/decisions")
         .join(format!("{OLD_WI}.cleanup.000001.{}", "a".repeat(64)));
@@ -145,7 +237,7 @@ pub(super) fn exercise(
     for draft in &drafts {
         fs::write(draft, b"interrupted before receipt publication").unwrap();
     }
-    let complete = next(3);
+    let complete = next(6);
     let item = complete["cleanupRecheck"]["items"]
         .as_array()
         .and_then(|items| items.iter().find(|item| item["workItemId"] == OLD_WI));
@@ -163,7 +255,7 @@ pub(super) fn exercise(
         receipt["observation"],
         json!({"branch":"removed","worktree":"removed"})
     );
-    next(4);
+    next(7);
     assert_eq!(receipts(repository), evidence);
     for draft in &drafts {
         assert_eq!(

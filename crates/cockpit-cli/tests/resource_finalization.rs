@@ -2015,6 +2015,12 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
             .contains(&serde_json::json!("close")),
         "{ready}"
     );
+    let output = run(binary, &["work-item", "outcome", "--id", id, "--language", "en"], root);
+    assert_success(&output, "render retained human close");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("ask an authorized person"), "{text}");
+    assert!(text.contains("Unrelated work can continue"), "{text}");
+    assert!(!text.contains("do not start another Work Item"), "{text}");
     let reference = format!("{canonical}@{}", verified["headDigest"].as_str().unwrap());
     let reason = "retain the already-merged delivery resources; only cleanup remains";
     let closed = run(

@@ -146,5 +146,15 @@ fn stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint() {
             result["cleanupRecheck"]["networkObservation"], "not_attempted",
             "{result:#}"
         );
+        assert_eq!(
+            result["cleanupRecheck"]["reason"], "cleanup_observation_budget_exhausted",
+            "{result:#}"
+        );
+        assert!(
+            result["cleanupRecheck"]["reasonText"]["zh"]
+                .as_str()
+                .is_some_and(|text| text.contains("当前工作项可以继续")),
+            "{result:#}"
+        );
     }
 }

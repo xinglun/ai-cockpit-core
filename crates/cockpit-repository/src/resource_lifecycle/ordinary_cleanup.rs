@@ -1211,6 +1211,13 @@ pub fn record_ordinary_cleanup_with_caller(
     ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, None, false)
 }
 
+fn optional_absence_hold(root: &Path, reason: &str) -> ObserverError {
+    ObserverError::State {
+        path: root.to_path_buf(),
+        message: reason.into(),
+    }
+}
+
 pub(crate) fn record_ordinary_cleanup_if_already_absent(
     root: &Path,
     work_item_id: &str,
@@ -1299,18 +1306,39 @@ fn ordinary_cleanup_with_caller(
         ordinary_cleanup_receipt_head(&root, work_item_id, &binding, &binding_digest)?;
     let (observation, hold_code) = if already_absent_only {
         lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+        if !authorized {
+            return Err(optional_absence_hold(
+                &root,
+                "ordinary_cleanup_original_authority_unavailable",
+            ));
+        }
+        let observed = observe_bound_ordinary_resources(&root, &binding, None)
+            .map_err(|_| optional_absence_hold(&root, "ordinary_cleanup_identity_unconfirmed"))?
+            .0;
+        let branch_absent = observed.branch == "removed";
+        let worktree_absent = observed.worktree == "removed";
+        if !branch_absent || !worktree_absent {
+            let reason = if [observed.branch.as_str(), observed.worktree.as_str()]
+                .iter()
+                .any(|state| !matches!(*state, "present" | "removed"))
+            {
+                "ordinary_cleanup_identity_unconfirmed"
+            } else {
+                "ordinary_cleanup_resources_still_present"
+            };
+            return Err(optional_absence_hold(&root, reason));
+        }
         let landed =
             require_durable_local_cleanup(&root, &binding, &OrdinaryCleanupHead::Bound).is_ok();
-        let observed = observe_bound_ordinary_resources(&root, &binding, None)?.0;
         if !ordinary_cleanup_may_record_observed_absence!(
             authorized,
             landed,
-            observed.branch == "removed",
-            observed.worktree == "removed"
+            branch_absent,
+            worktree_absent
         ) {
-            return Err(cleanup_hold(
+            return Err(optional_absence_hold(
                 &root,
-                "exact already-absent resources are unconfirmed",
+                "ordinary_cleanup_closeout_unconfirmed",
             ));
         }
         (observed, None)

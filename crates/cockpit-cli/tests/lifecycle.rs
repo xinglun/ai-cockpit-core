@@ -8,6 +8,8 @@ use std::{
 mod common;
 #[path = "support/automatic_absence.rs"]
 mod automatic_absence;
+#[path = "support/close_handoff.rs"]
+mod close_handoff;
 
 #[cfg(target_os = "linux")]
 #[path = "support/native_fixture.rs"]
@@ -1162,7 +1164,7 @@ fn archive_local_work_item(repo: &std::path::Path, required_evidence: &str) {
     prepare_local_work_item_for_finish(repo, required_evidence);
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     run(binary, &["finish", "--id", "WI-LOCAL-LIFECYCLE"], repo);
-    let archived = run(binary, &["archive", "--id", "WI-LOCAL-LIFECYCLE"], repo);
+    let archived = close_handoff::archive_and_check(binary, repo);
     assert_eq!(archived["outcome"]["verification"]["status"], "verified");
     commit_baseline(repo);
 }
