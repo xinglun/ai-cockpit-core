@@ -119,8 +119,8 @@ pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<GateManifest> {
             }
         }
     }
-    let manifest: GateManifest =
-        serde_json::from_value(object).context("gate manifest fields do not match schemaVersion 2")?;
+    let manifest: GateManifest = serde_json::from_value(object)
+        .context("gate manifest fields do not match schemaVersion 2")?;
     for gate in &manifest.gates {
         ensure!(
             crate::cargo_test_evidence::exact_selector_registered(&gate.command),

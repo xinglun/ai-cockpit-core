@@ -176,6 +176,19 @@ pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
     "tests/ci/repository-prechecks/Cargo.toml",
 ];
 
+pub const WORKSPACE_CLIPPY_ID: &str = "workspace_clippy";
+const WORKSPACE_CLIPPY_COMMAND: [&str; 9] = [
+    "cargo",
+    "clippy",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--all-features",
+    "--",
+    "-D",
+    "warnings",
+];
+
 pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
 pub const REGISTERED_REPOSITORY_GATE_MANIFEST: &[u8] =
     include_bytes!("../../../tests/ci/repository_gate_manifest.json");
@@ -378,6 +391,10 @@ impl GateDefinition {
                 .iter()
                 .map(String::as_str)
                 .eq(REPOSITORY_PRECHECK_COMMAND),
+            WORKSPACE_CLIPPY_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(WORKSPACE_CLIPPY_COMMAND),
             MANIFEST_REGRESSION_ID => is_registered_manifest_regression_command(command),
             DOCUMENTATION_STATUS_REGRESSION_ID => command
                 .iter()
@@ -1600,6 +1617,7 @@ mod tests {
             MANIFEST_REGRESSION_ID,
             CANDIDATE_PREFLIGHT_REGRESSION_ID,
             "ci_repository_prechecks",
+            WORKSPACE_CLIPPY_ID,
             DOCUMENTATION_STATUS_REGRESSION_ID,
             PROMOTION_REGRESSION_ID,
             REPOSITORY_PRECHECKS_REGRESSION_ID,
@@ -1623,7 +1641,11 @@ mod tests {
                 gate.command.push("different-argument".into());
                 assert_eq!(
                     gate.candidate_deferral(),
-                    Some("runs Cargo build or test"),
+                    Some(if id == WORKSPACE_CLIPPY_ID {
+                        "needs a built Runtime or a long-running build"
+                    } else {
+                        "runs Cargo build or test"
+                    }),
                     "{id}"
                 );
             }

@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use std::io::Write;
 use std::path::PathBuf;
 
-const SCOPE: &str = "cheap tier only; the gates listed in notRun still run in the release workflow's source_quality job and are NOT claimed here";
+const SCOPE: &str = "local preflight only; notRun is not acceptance evidence and formal Release runs its full checks afresh";
 
 #[derive(Deserialize)]
 #[serde(

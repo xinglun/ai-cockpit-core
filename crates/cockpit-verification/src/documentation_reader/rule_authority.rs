@@ -224,10 +224,12 @@ impl<'a> Parsed<'a> {
                 })
                 .filter(|(_, count)| *count >= 3);
             if let Some((symbol, count)) = fence {
-                if let Some((end, width)) = fence_info {
-                    if end == symbol && width >= count && text[width..].trim().is_empty() {
-                        fence = None;
-                    }
+                if let Some((end, width)) = fence_info
+                    && end == symbol
+                    && width >= count
+                    && text[width..].trim().is_empty()
+                {
+                    fence = None;
                 }
             } else if let Some(fence_info) = fence_info {
                 fence = Some(fence_info);
@@ -239,10 +241,10 @@ impl<'a> Parsed<'a> {
                     .markers
                     .push((text, parsed.heads.last().map(|(_, title, _)| *title)));
             }
-            if !text.is_empty() {
-                if let Some((_, _, content)) = parsed.heads.last_mut() {
-                    content.push(text);
-                }
+            if !text.is_empty()
+                && let Some((_, _, content)) = parsed.heads.last_mut()
+            {
+                content.push(text);
             }
         }
         parsed

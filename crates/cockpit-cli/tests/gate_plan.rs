@@ -1165,7 +1165,7 @@ fn candidate_preflight_records_bound_format_result_and_deferrals() {
                 })
         );
         assert_eq!(report["notRun"][0]["id"], "contract_aware_gate");
-        assert_eq!(report["notRun"][1]["id"], "workspace_clippy");
+        assert_eq!(report["notRun"][1]["id"], "workspace_package_tests");
         assert_eq!(report["gates"][0]["id"], "workspace_format");
         assert_eq!(report["gates"][0]["result"], expected);
         if expected == "failed" {
@@ -1268,7 +1268,7 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
         }
         matches!(
             gate["id"].as_str(),
-            Some("workspace_format" | "workspace_clippy")
+            Some("workspace_format" | "workspace_package_tests")
         ) || (dependent && gate["id"] == "release_action_runtime")
     });
     for gate in gates {
@@ -1605,7 +1605,7 @@ fn isolated_candidate_batch(
     assert_eq!(
         report["notRun"][1],
         serde_json::json!({
-            "id": "workspace_clippy",
+            "id": "workspace_package_tests",
             "reason": "needs a built Runtime or a long-running build",
         })
     );
@@ -1848,12 +1848,12 @@ impl CandidateIdentityFixture {
             .iter()
             .map(|gate| gate["id"].as_str().unwrap())
             .collect();
-        assert_eq!(deferred, ["contract_aware_gate", "workspace_clippy"]);
+        assert_eq!(deferred, ["contract_aware_gate", "workspace_package_tests"]);
         assert!(
             report["scope"]
                 .as_str()
                 .unwrap()
-                .contains("cheap tier only")
+                .contains("local preflight only")
         );
         (output, report)
     }

@@ -128,6 +128,32 @@ pub(crate) fn require_execution(
             .filter(|name| !observed.contains(name))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
+            if harness.iter().any(|arg| arg == "--nocapture")
+                && missing.iter().any(|name| {
+                    let prefix = format!("test {name} ... ");
+                    stdout
+                        .lines()
+                        .zip(stdout.lines().skip(1))
+                        .any(|(line, next)| {
+                            next == "ok"
+                                && line
+                                    .strip_prefix(&prefix)
+                                    .is_some_and(|payload| !payload.is_empty())
+                        })
+                })
+            {
+                let mut diagnostic = failure(
+                    "test output split a named Cargo verdict across stdout lines".into(),
+                    Some("uncaptured test output mixed with the Cargo verdict stream"),
+                    false,
+                );
+                diagnostic.root_cause = RootCause::Located {
+                    owner: "selected Cargo test output",
+                    cause: "uncaptured test output split a named verdict in stdout".into(),
+                };
+                diagnostic.next_action = "Write test diagnostics or measurement JSON to stderr (or an artifact), then rerun the same exact selector. Keep the complete named verdict on stdout.".into();
+                return Err(diagnostic);
+            }
             return Err(failure(
                 format!(
                     "no successful execution for exact Cargo selector(s): {}",
@@ -176,6 +202,18 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn captured_stdout_diagnostics_never_replace_a_named_test_verdict() {
+        let exact = argv(&["cargo", "test", "--", "--exact", "sample", "--nocapture"]);
+        let mixed = "running 1 test\ntest sample ... {\"metric\":1}\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored";
+        let failure = require_execution("sample", &exact, mixed).unwrap_err();
+        assert!(failure.next_action.contains("stderr"));
+        assert!(matches!(failure.root_cause, RootCause::Located { .. }));
+        let intact =
+            "running 1 test\ntest sample ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored";
+        assert!(require_execution("sample", &exact, intact).is_ok());
     }
 
     #[test]

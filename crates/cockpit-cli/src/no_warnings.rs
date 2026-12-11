@@ -283,21 +283,12 @@ fn relay<R: Read, W: Write>(
 }
 
 fn complete_nonempty_test_result(line: &str) -> Option<usize> {
-    let Some((count, rest)) = line
+    let (count, rest) = line
         .strip_prefix("test result: ok. ")
-        .and_then(|rest| rest.split_once(" passed; 0 failed; "))
-    else {
-        return None;
-    };
-    let Some((ignored, rest)) = rest.split_once(" ignored; ") else {
-        return None;
-    };
-    let Some((measured, rest)) = rest.split_once(" measured; ") else {
-        return None;
-    };
-    let Some((filtered, _)) = rest.split_once(" filtered out; finished in ") else {
-        return None;
-    };
+        .and_then(|rest| rest.split_once(" passed; 0 failed; "))?;
+    let (ignored, rest) = rest.split_once(" ignored; ")?;
+    let (measured, rest) = rest.split_once(" measured; ")?;
+    let (filtered, _) = rest.split_once(" filtered out; finished in ")?;
     let count = count.parse::<usize>().ok()?;
     (count > 0
         && [ignored, measured, filtered]
