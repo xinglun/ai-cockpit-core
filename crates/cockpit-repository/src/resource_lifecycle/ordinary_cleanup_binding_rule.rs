@@ -20,3 +20,11 @@ pub(super) use {
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
     ordinary_cleanup_custody_matches,
 };
+
+macro_rules! ordinary_cleanup_may_record_observed_absence {
+    ($authorized:expr, $landed:expr, $branch_absent:expr, $worktree_absent:expr) => {
+        $authorized && $landed && $branch_absent && $worktree_absent
+    };
+}
+
+pub(super) use ordinary_cleanup_may_record_observed_absence;

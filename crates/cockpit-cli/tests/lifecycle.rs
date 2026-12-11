@@ -6,6 +6,8 @@ use std::{
 };
 
 mod common;
+#[path = "support/automatic_absence.rs"]
+mod automatic_absence;
 
 #[cfg(target_os = "linux")]
 #[path = "support/native_fixture.rs"]
@@ -711,15 +713,20 @@ fn ordinary_cleanup_verifies_manually_removed_resources_after_merge() {
             assert_eq!(git(&linked, &["rev-parse", "HEAD"]), topic);
             assert!(linked.is_dir());
         }
-        git(&repo, &["worktree", "remove", linked_path]);
-        match merge {
-            Merge::PreservesTopic => {
-                git(&repo, &["branch", "-d", "task/ordinary"]);
-            }
-            Merge::Squash => {
-                git(&repo, &["branch", "-D", "task/ordinary"]);
-            }
-        }
+        let automatic = match remote_url {
+            None => Some(false),
+            Some("https://github.com/example/adopter.git") => Some(true),
+            _ => None,
+        };
+        automatic_absence::exercise(
+            binary,
+            fixture.path(),
+            &repo,
+            linked_path,
+            base,
+            (matches!(merge, Merge::Squash), automatic),
+            git,
+        );
         let close_decision: serde_json::Value = serde_json::from_slice(
             &fs::read(repo.join(".ai/decisions/WI-LOCAL-LIFECYCLE.close.json")).unwrap(),
         )

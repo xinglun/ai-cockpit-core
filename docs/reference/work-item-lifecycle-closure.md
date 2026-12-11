@@ -87,6 +87,8 @@ delete remote branches or handle provider-bound Work Items. For a GitLab MR,
 rely on the team's GitLab
 records for review, merge and remote branch deletion.
 
+During a successful prepared start, AI Cockpit can also record an already-absent ordinary local branch and worktree. The original closed Work Item must still authorize recording, its exact close must be on the development base, and Git must confirm that both bound resources are absent. A busy, uncertain, or partial result neither writes a successful receipt nor blocks the new Work Item. This observation never deletes resources.
+
 ## Resource-bound route
 
 After a Work Item successfully reaches `checkpointed`, the shared CLI and MCP

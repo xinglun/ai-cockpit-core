@@ -283,6 +283,9 @@ pub(super) const ORDINARY_CLEANUP_APPLY_BINDING: ProofRegistration = ProofRegist
     assertion: "assert(bound || missing || changed_source || changed_revision)",
 };
 pub(super) const ORDINARY_CLEANUP_APPLY_BINDING_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/tests/support/automatic_absence.rs",
+    "crates/cockpit-repository/src/cleanup_recheck.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard/authority_termination_startup_rule.rs",
     "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup_custody.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard/verification_generation.rs",
@@ -1101,9 +1104,17 @@ const START_CLEANUP_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
     assertion: "assert(can_spawn)",
 };
 
+const ORDINARY_CLEANUP_ABSENCE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: ORDINARY_CLEANUP_APPLY_BINDING.path,
+    positive: "ordinary_cleanup_apply_binding::only_exact_proven_absence_may_produce_the_observation_receipt",
+    negative: "ordinary_cleanup_apply_binding::partial_absence_or_unbound_authority_cannot_be_recorded_as_complete",
+    assertion: "assert(partial || unbound)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
     ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
+    ("cockpit_verus_negative_ordinary_absence", "negativePartialOrUnauthorizedAbsence", &ORDINARY_CLEANUP_ABSENCE_NEGATIVE),
     ("cockpit_verus_cleanup_budget_negative", "negativeExpiredCleanupObservation", &START_CLEANUP_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),

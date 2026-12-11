@@ -3,7 +3,10 @@ mod binding_rule;
 #[path = "ordinary_cleanup_custody.rs"]
 mod custody;
 
-use binding_rule::{ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches};
+use binding_rule::{
+    ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
+    ordinary_cleanup_may_record_observed_absence,
+};
 
 use super::{
     Command, Contract, Deserialize, Digest, FinalizationErrorCode, MAX_EXTERNAL_EVIDENCE_BYTES,
@@ -83,13 +86,10 @@ pub(crate) struct GitWorktreeRecord {
 }
 
 fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    output.status.success().then_some(output.stdout)
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args);
+    let output = cockpit_git::observation_output(command).ok()?;
+    output.success.then_some(output.stdout)
 }
 
 pub(crate) fn git_worktree_records(root: &Path) -> Result<Vec<GitWorktreeRecord>, ObserverError> {
@@ -542,20 +542,18 @@ fn observe_bound_ordinary_resources(
     binding: &OrdinaryCleanupBinding,
     selected: Option<&OrdinaryCleanupHead>,
 ) -> Result<(OrdinaryCleanupObservation, OrdinaryCleanupHead), ObserverError> {
-    let branch_output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "for-each-ref",
-            "--format=%(objectname)",
-            &binding.branch_ref,
-        ])
-        .output()
-        .map_err(|source| ObserverError::State {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args([
+        "for-each-ref",
+        "--format=%(objectname)",
+        &binding.branch_ref,
+    ]);
+    let branch_output =
+        cockpit_git::observation_output(command).map_err(|source| ObserverError::State {
             path: root.into(),
             message: format!("cannot observe exact local branch ref: {source}"),
         })?;
-    let (branch, head) = if branch_output.status.success() {
+    let (branch, head) = if branch_output.success {
         let target = String::from_utf8(branch_output.stdout)
             .map_err(|error| ObserverError::State {
                 path: root.into(),
@@ -1155,7 +1153,14 @@ pub fn resume_ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
-    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, Some(expected_binding))
+    ordinary_cleanup_with_caller(
+        root,
+        work_item_id,
+        runtime,
+        caller,
+        Some(expected_binding),
+        false,
+    )
 }
 
 pub fn record_ordinary_cleanup_with_caller(
@@ -1164,7 +1169,15 @@ pub fn record_ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
-    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, None)
+    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, None, false)
+}
+
+pub(crate) fn record_ordinary_cleanup_if_already_absent(
+    root: &Path,
+    work_item_id: &str,
+    runtime: &RuntimeContext,
+) -> Result<OrdinaryCleanupReceipt, ObserverError> {
+    ordinary_cleanup_with_caller(root, work_item_id, runtime, None, None, true)
 }
 
 fn ordinary_cleanup_with_caller(
@@ -1173,20 +1186,35 @@ fn ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     expected_binding: Option<&Digest>,
+    already_absent_only: bool,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
     validate_work_item_id(work_item_id)?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
         source,
     })?;
-    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
-    crate::task_authorization::require_task_caller(
+    let lifecycle_lock = if already_absent_only {
+        crate::lifecycle_lock_guard::acquire_for(
+            &root,
+            work_item_id,
+            crate::lifecycle_lock_guard::WriterPurpose::OptionalCleanupObservation,
+        )?
+    } else {
+        acquire_lifecycle_lock(&root, work_item_id)?
+    };
+    let authorization = crate::task_authorization::require_task_caller(
         &root,
         work_item_id,
         "cleanup_auxiliary_resources",
         runtime,
         caller,
-    )?;
+    );
+    let authorized = if already_absent_only {
+        authorization.is_ok()
+    } else {
+        authorization?;
+        true
+    };
     let contract_path = root
         .join(".ai/work-items/archive")
         .join(format!("{work_item_id}.contract.json"));
@@ -1230,7 +1258,24 @@ fn ordinary_cleanup_with_caller(
         })?;
     let predecessor =
         ordinary_cleanup_receipt_head(&root, work_item_id, &binding, &binding_digest)?;
-    let (observation, hold_code) = if let Some(expected) = expected_binding {
+    let (observation, hold_code) = if already_absent_only {
+        lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+        let landed =
+            require_durable_local_cleanup(&root, &binding, &OrdinaryCleanupHead::Bound).is_ok();
+        let observed = observe_bound_ordinary_resources(&root, &binding, None)?.0;
+        if !ordinary_cleanup_may_record_observed_absence!(
+            authorized,
+            landed,
+            observed.branch == "removed",
+            observed.worktree == "removed"
+        ) {
+            return Err(cleanup_hold(
+                &root,
+                "exact already-absent resources are unconfirmed",
+            ));
+        }
+        (observed, None)
+    } else if let Some(expected) = expected_binding {
         if !ordinary_cleanup_apply_binding_matches!(expected, &binding_digest) {
             return Err(cleanup_hold(
                 &root,
@@ -1267,7 +1312,7 @@ fn ordinary_cleanup_with_caller(
     } else {
         "failed"
     };
-    if expected_binding.is_some()
+    if (expected_binding.is_some() || already_absent_only)
         && let Some(head) = predecessor.as_ref()
         && head.receipt.observation == observation
         && head.receipt.result.state == state
@@ -1327,7 +1372,47 @@ fn ordinary_cleanup_with_caller(
             message: "ordinary cleanup receipt already exists".into(),
         });
     }
-    atomic_json(&path, &value)?;
+    if already_absent_only {
+        use crate::evidence_store::{
+            open_cap_directory_nofollow_strict, write_cap_immutable_checked,
+        };
+        use crate::legacy_closeout_source::{PinnedRoot, directory_identity};
+
+        let pinned = PinnedRoot::open(&root)?;
+        let ai_path = root.join(".ai");
+        let decisions_path = ai_path.join("decisions");
+        let open_decisions = || {
+            let ai = open_cap_directory_nofollow_strict(&pinned.directory()?, ".ai", &ai_path)?;
+            open_cap_directory_nofollow_strict(&ai, "decisions", &decisions_path)
+        };
+        let decisions = open_decisions()?;
+        let identity = directory_identity(&decisions_path, &decisions)?;
+        let ready = || {
+            lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+            pinned.require_current()?;
+            if directory_identity(&decisions_path, &open_decisions()?)? != identity {
+                return Err(cleanup_hold(&root, "cleanup receipt directory changed"));
+            }
+            crate::task_authorization::require_task_caller(
+                &root,
+                work_item_id,
+                "cleanup_auxiliary_resources",
+                runtime,
+                None,
+            )
+        };
+        ready()?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| cleanup_hold(&root, "invalid cleanup receipt filename"))?;
+        let bytes = serde_json::to_vec_pretty(&value)
+            .map_err(|error| cleanup_hold(&root, &error.to_string()))?;
+        write_cap_immutable_checked(&decisions, name, &path, &bytes, ready)?;
+        ready()?;
+    } else {
+        atomic_json(&path, &value)?;
+    }
     Ok(receipt)
 }
 

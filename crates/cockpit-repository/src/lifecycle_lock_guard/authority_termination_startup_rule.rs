@@ -3,6 +3,7 @@ pub(crate) enum WriterPurpose {
     Competing,
     ExactFinish,
     TerminateAuthority,
+    OptionalCleanupObservation,
 }
 
 macro_rules! retain_pending_during_authority_termination {

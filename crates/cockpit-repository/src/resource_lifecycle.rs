@@ -1612,6 +1612,7 @@ use signed_layout::{
 use signed_layout::{validate_layout_finish_semantics, validate_post_merge_layout_stages};
 
 mod ordinary_cleanup;
+pub(crate) use ordinary_cleanup::record_ordinary_cleanup_if_already_absent;
 pub use ordinary_cleanup::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
     OrdinaryCleanupReceipt, OrdinaryCleanupResult, ordinary_cleanup_continuation_with_caller,

@@ -57,6 +57,7 @@ enum LocalObservationReason {
 #[derive(Clone, Copy)]
 enum CleanupCandidate {
     Other,
+    OrdinaryClosed,
     ResourceBound,
     AwaitingFirstReceipt,
 }
@@ -64,7 +65,7 @@ enum CleanupCandidate {
 impl CleanupCandidate {
     fn blocked_reason(self) -> Option<LocalObservationReason> {
         match self {
-            Self::Other => None,
+            Self::Other | Self::OrdinaryClosed => None,
             Self::ResourceBound | Self::AwaitingFirstReceipt => {
                 Some(LocalObservationReason::LocalBindingBlocked)
             }
@@ -244,7 +245,14 @@ pub(super) fn after_prepared_start_with(
                                     .safe_actions
                                     .iter()
                                     .any(|action| action == "finalize_verify");
-                            let candidate = if !resource_bound {
+                            let candidate = if status.lifecycle_phase == "closed"
+                                && status
+                                    .safe_actions
+                                    .iter()
+                                    .any(|action| action == "cleanup_auxiliary_resources")
+                            {
+                                CleanupCandidate::OrdinaryClosed
+                            } else if !resource_bound {
                                 CleanupCandidate::Other
                             } else if recorded == "pending" && status.verification == "verified" {
                                 CleanupCandidate::AwaitingFirstReceipt
@@ -260,6 +268,23 @@ pub(super) fn after_prepared_start_with(
                 Ok(None) => return PageVisit::Continue,
                 Err(_) => return PageVisit::Defer,
             };
+            if matches!(candidate, CleanupCandidate::OrdinaryClosed)
+                && Instant::now() < deadline
+                && super::resource_lifecycle::record_ordinary_cleanup_if_already_absent(
+                    primary, &id, runtime,
+                )
+                .is_ok()
+            {
+                items.push(CleanupRecheckItem {
+                    work_item_id: id,
+                    recorded_cleanup: "verified".into(),
+                    confirmation: "observed_already_absent",
+                    remote_confirmation: None,
+                    local_observation_reason: None,
+                    safe_actions: vec!["read_status".into()],
+                });
+                return PageVisit::Continue;
+            }
             let (confirmation, attempted, local_observation_reason) = if Instant::now() < deadline {
                 let (observed, attempted, local_reason) =
                     observe_pending(&context, &id, candidate, &store, deadline, &observe);

@@ -318,6 +318,15 @@ impl LifecycleLockGuard {
         self.0.require_subject(root, work_item_id)
     }
 
+    pub(crate) fn require_cleanup_observation_ready(
+        &self,
+        root: &Path,
+        work_item_id: &str,
+    ) -> Result<(), ObserverError> {
+        self.require_subject(root, work_item_id)?;
+        self.0.verification.require_committed()
+    }
+
     pub(super) fn material_review_intents(
         &self,
         create: bool,
@@ -1216,9 +1225,24 @@ pub(super) fn acquire_for(
     let lock_name = format!("{work_item_id}.lifecycle.lock");
     let lock_path = locks_path.join(&lock_name);
     let lock = open_or_create_cap_nofollow(&locks, &lock_name, &lock_path)?;
-    wait_for_writer_lock(&lock, &lock_path, work_item_id)?;
+    let optional_observation = purpose == WriterPurpose::OptionalCleanupObservation;
+    if optional_observation {
+        lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => ObserverError::State {
+                path: lock_path.clone(),
+                message: "optional_cleanup_observation_writer_busy".into(),
+            },
+            std::fs::TryLockError::Error(source) => ObserverError::Read {
+                path: lock_path.clone(),
+                source,
+            },
+        })?;
+    } else {
+        wait_for_writer_lock(&lock, &lock_path, work_item_id)?;
+    }
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
-    let authority_only = retain_pending_during_authority_termination!(purpose);
+    let authority_only =
+        optional_observation || retain_pending_during_authority_termination!(purpose);
     let subject = LockedSubject::new(
         root,
         work_item_id,
