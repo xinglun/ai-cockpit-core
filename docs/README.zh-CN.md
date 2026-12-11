@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "AI Cockpit 文档"
 description: "面向读者的 AI Cockpit 文档入口，用于理解、采用和使用项目。"
 audience:

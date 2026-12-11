@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider の引継ぎと終結復旧"
 description: "Provider の引継ぎと終結復旧"
 audience:

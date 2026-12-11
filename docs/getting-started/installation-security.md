@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Strict installation security"
 description: "The supply-chain boundary for a shared AI Cockpit Runtime installation."
 audience:

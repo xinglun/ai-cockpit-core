@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Test weakening signals
 description: Snapshot-derived detection of reduced verification strength in the Rust Runtime.
 audience:

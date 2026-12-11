@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: ガバナンス performance budget
 description: 必須 verification を弱めない identity-bound な local performance measurement。
 audience:

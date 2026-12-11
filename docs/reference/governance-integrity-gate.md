@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance integrity gate
 description: "Fail-closed inventory of current Work Item records, evidence, terminal decisions, and documentation bindings."
 audience:

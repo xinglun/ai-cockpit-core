@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Pending parity 与旧源码"
 description: "Pending parity 与旧源码"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Getting started"
 description: "共有 Runtime を install し、最初の repository を安全に attach する route。"
 audience:

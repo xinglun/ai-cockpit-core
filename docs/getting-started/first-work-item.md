@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "First Work Item"
 description: "A complete Runtime-native walkthrough from authorized Contract to reviewed close."
 audience:

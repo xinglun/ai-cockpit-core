@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Getting started"
 description: "Install the shared Runtime and attach the first repository safely."
 audience:

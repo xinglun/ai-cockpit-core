@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Versioning"
 description: "Runtime and Repository Protocol version identity and migration boundary."
 audience:

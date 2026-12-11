@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "C# stack adaptation"
 description: "A Rust-native, repository-bound mapping for C# adopters."
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance complexity boundary
 description: How the Rust Runtime observes repository growth without copying source maintenance tooling or rewriting audit history.
 audience:

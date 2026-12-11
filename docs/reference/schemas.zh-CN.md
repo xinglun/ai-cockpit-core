@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Schema 与记录权限
 description: AI Cockpit 的 Rust-native 记录映射和校验边界。
 audience:

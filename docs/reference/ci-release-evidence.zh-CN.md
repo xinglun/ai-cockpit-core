@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "CI 与发布证据"
 description: "明确所有权的 provider 派生 CI 与公开 Release 证据。"
 audience:

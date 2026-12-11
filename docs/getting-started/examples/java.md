@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Java profile start"
 description: "Discover a Java quality route without guessing JDK, build tool, module, service, or CI facts."
 audience:

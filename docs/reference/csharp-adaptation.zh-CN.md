@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "C# 技术栈适配"
 description: "面向 C# adopter 的 Rust 原生、repository-bound 映射。"
 audience:

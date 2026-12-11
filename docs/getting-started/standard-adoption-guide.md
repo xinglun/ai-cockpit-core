@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Standard adoption guide"
 description: "The complete reader-first route from verified Runtime to the first closed Work Item."
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Product Boundary"
 description: "What AI Cockpit owns and what remains the responsibility of an adopter or provider."
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "安全与 Release 验证"
 description: "AI Cockpit Release 证据能证明什么，以及外部责任从哪里开始。"
 audience:

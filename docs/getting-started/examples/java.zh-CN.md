@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Java profile 起点"
 description: "不猜测 JDK、build tool、module、service 或 CI 事实，发现 Java 质量路线。"
 audience:

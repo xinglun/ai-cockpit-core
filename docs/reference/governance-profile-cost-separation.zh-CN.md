@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理 profile 与成本分离
 description: 保持 profile 强度、verification strength、assurance 与操作级升级彼此独立。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Design Philosophy"
 description: "Why AI Cockpit turns repository facts into bounded decisions for human review."
 audience:

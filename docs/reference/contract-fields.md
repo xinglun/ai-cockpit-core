@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Contract and Summary fields"
 description: "A Rust Runtime field mapping for Work Item Contracts and Summaries."
 audience:

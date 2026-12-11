@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Pending parity and historical source"
 description: "Pending parity and historical source"
 audience:

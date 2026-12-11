@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "30 秒开始"
 description: "从已安装 Runtime 到 attach repository 的最短安全路径。"
 audience:

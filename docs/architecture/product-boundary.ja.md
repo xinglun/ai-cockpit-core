@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "製品境界"
 description: "AI Cockpit の責任範囲と adopter/provider に残る責任。"
 audience:

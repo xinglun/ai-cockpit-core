@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: ガバナンス複雑度の境界
 description: Rust Runtime が source 固有の保守ツールをコピーせず、監査履歴を書き換えずに repository の増加を観測する境界。
 audience:

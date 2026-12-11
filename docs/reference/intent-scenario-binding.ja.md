@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Intent、Scenario、Stage の束縛
 description: Contract の人間定義の事実を Policy 駆動の Verification routing に束縛する境界を説明します。
 audience:

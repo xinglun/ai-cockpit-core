@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Architecture responsibility and dependency map
 description: Current ownership of observation, governance, lifecycle, evidence, execution, and projection facts, with cited follow-up boundaries for P1-B through P3.
 audience:

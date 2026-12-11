@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Upgrade
 description: Upgrade an installed shared Runtime and repository attachment without confusing it with project readiness.
 audience:

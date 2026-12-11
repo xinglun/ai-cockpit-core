@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 已安装 Runtime 生命周期
 description: 安装、repository attach、升级、回滚和卸载的边界。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Collaboration scenario matrix"
 description: "A state/transition-derived scenario matrix for collaboration-language moments, with real observed and documented cases distinguished from designed ones."
 audience: [adopter, contributor, maintainer, reviewer]

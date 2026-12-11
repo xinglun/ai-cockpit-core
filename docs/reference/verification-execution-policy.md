@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification execution cache policy
 description: Keep Cargo verification caches bounded and reusable across Work Items.
 audience: [adopter, contributor, maintainer]

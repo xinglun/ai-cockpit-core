@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "威胁模型"
 description: "共享 Runtime 与 repository Protocol 的信任假设、保护资产和 fail-closed 威胁。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "历史 Work Item 恢复"
 description: "历史 Work Item 恢复"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Repository workflow
 description: The repository-scoped Work Item, review, archive, and cleanup workflow.
 audience:

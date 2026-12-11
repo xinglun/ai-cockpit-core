@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification fixture の境界
 description: 隔離 repository fixture の内容と、それが証明できないもの。
 audience: [contributor, maintainer, reviewer]

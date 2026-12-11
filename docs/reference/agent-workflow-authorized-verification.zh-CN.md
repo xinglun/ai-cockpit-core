@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "限定授权与受管验证"
 description: "限定授权与受管验证"
 audience:

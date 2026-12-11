@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Repository Protocol v1"
 description: "Repository 持有的存储、identity、receipt 和 decision contract。"
 audience:

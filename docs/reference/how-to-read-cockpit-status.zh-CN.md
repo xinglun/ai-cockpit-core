@@ -1,7 +1,7 @@
 ---
 title: 如何阅读 Cockpit 状态
 description: 把生成的 status 和 Outcome 转换为有边界的人工决定。
-author: AI Cockpit 维护者
+author: Ray
 audience:
   - adopter
   - maintainer

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "最終置換 acceptance"
 description: "Rust Runtime が reference runtime を置き換えることを証明する再現可能な境界。"
 audience:

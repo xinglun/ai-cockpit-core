@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Android profile start"
 description: "Discover an Android quality route without guessing SDK, Gradle, device, signing, or CI facts."
 audience:

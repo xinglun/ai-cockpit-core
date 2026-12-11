@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "30 秒で開始"
 description: "Install 済み Runtime から repository attach までの最短で安全な route。"
 audience:

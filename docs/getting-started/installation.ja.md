@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "AI Cockpit をインストールする"
 description: "Repository を暗黙に attach せず、共有 Runtime を install・verify する。"
 audience:

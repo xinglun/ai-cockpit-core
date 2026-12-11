@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Japanese capability assessment boundary
 description: Evidence-bound Japanese reader and lifecycle coverage without a general fluency claim.
 audience:

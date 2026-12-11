@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Human Benefit 报告"
 description: "一个 Task Outcome 的简洁、由 evidence 推导的面向人的投影。"
 audience:

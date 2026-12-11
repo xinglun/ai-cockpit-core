@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance performance budgets
 description: Identity-bound local performance measurements that never weaken required verification.
 audience:

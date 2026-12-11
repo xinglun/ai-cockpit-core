@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "标准采用指南"
 description: "从已校验 Runtime 到首个 closed Work Item 的完整读者路线。"
 audience:

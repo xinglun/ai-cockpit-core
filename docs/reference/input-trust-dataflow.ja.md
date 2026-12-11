@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Input trust data flow
 description: Repository content、tool output、generated interpretation の provenance-aware な扱い。
 audience:

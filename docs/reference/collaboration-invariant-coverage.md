@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Collaboration invariant coverage"
 description: "Maps the ten collaboration-language semantic invariants to existing automated test coverage, citing exact test files and functions and stating remaining boundaries precisely."
 audience: [maintainer, reviewer, contributor]

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent のソース公開"
 description: "Agent のソース公開"
 audience:

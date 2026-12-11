@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "人間向け Outcome"
 description: "Work Item Outcome から人に引き渡す結果表示。"
 audience:

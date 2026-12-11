@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item Intelligence の統合境界
 description: source wire compatibility を主張しない Rust-native な Work Item Intelligence projection。
 audience: [adopter, maintainer, reviewer]

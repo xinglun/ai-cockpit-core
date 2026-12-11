@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification fixture boundary
 description: What an isolated repository fixture contains and what its evidence cannot prove.
 audience: [contributor, maintainer, reviewer]

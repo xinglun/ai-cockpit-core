@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Upgrade
 description: shared Runtime と repository attachment を更新する境界。project readiness とは別です。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "iOS profile 起点"
 description: "不猜测 Xcode、scheme、simulator、signing 或 CI 事实，发现 iOS 质量路线。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理性能预算
 description: 不削弱必需验证的 identity-bound 本地性能测量。
 audience:

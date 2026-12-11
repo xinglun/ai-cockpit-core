@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Derived artifact と authority boundary"
 description: "Rust Runtime の projection を観測可能なまま governance authority にしない境界。"
 audience: [user, agent, maintainer]

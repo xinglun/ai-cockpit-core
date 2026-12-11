@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Release and Distribution"
 description: "Release procedure reference; source install only until a real provider release exists in this repository."
 audience:

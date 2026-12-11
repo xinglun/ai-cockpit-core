@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Historical Work Item recovery"
 description: "Historical Work Item recovery"
 audience:

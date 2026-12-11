@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "協作不変量カバレッジ"
 description: "十の協作言語意味論的不変量を既存の自動テストカバレッジへ対応付け、正確なテストファイルと関数を引用し、残る境界を正確に示す。"
 audience: [maintainer, reviewer, contributor]

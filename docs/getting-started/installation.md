@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Install AI Cockpit"
 description: "Install and verify the shared Runtime without attaching a repository implicitly."
 audience:

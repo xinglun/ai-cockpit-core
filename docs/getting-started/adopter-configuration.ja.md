@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Adopter configuration"
 description: "Adoption 前に repository owner が決める review、security、recovery、profile、CI。"
 audience:

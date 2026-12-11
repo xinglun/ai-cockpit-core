@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: CI Contract 感知质量门
 description: 动态 CI 路由及其 Rust 原生 Contract 质量门。
 audience:

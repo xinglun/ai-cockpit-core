@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "协作场景矩阵"
 description: "由状态与转换生成的协作语言场景矩阵，明确区分实际观测案例、既有文档案例与人工构造案例。"
 audience: [adopter, contributor, maintainer, reviewer]

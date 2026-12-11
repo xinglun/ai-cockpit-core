@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理完整性门
 description: "对当前 Work Item、证据、终态决定和文档绑定执行 fail-closed 的动态盘点。"
 audience:

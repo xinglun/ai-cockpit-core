@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Outcome の引き渡しと cleanup の境界"
 description: "協作言語契約の Outcome 引き渡し、実行結果と cleanup、再試行の境界。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "安装已发布的 AI Cockpit 软件包"
 description: "安装已发布的 AI Cockpit 软件包"
 audience:

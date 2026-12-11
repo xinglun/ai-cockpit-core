@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "派生工件与权威边界"
 description: "说明 Rust Runtime 的投影如何保持可观察但不成为治理权威。"
 audience: [user, agent, maintainer]

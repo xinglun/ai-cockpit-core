@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "限定認可と管理された検証"
 description: "限定認可と管理された検証"
 audience:

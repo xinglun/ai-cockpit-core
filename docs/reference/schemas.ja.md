@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Schema と record authority
 description: AI Cockpit の Rust-native record map と validation boundary。
 audience:

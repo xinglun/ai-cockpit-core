@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: ガバナンス cost metrics
 description: 一つの repository-bound Work Item の実測実行コストだけを報告する境界。
 audience:

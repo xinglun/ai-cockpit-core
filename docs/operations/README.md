@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Operations"
 description: "Operate, verify, recover, upgrade, and accept an AI Cockpit repository."
 audience:

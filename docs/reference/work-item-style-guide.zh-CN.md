@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: “Work Item 编写指南”
 description: “编写可评审、以证据为边界的 Work Item 的实用指南。”
 audience:

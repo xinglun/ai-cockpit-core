@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "命令参考"
 description: "当前 CLI 命令面及其修改或 evidence 边界。"
 audience:

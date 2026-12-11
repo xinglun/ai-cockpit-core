@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "协作不变量覆盖情况"
 description: "将十条协作语言语义不变量映射到既有的自动化测试覆盖，引用确切的测试文件与函数，并准确说明剩余边界。"
 audience: [maintainer, reviewer, contributor]

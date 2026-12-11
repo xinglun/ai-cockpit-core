@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "功能与边界"
 description: "面向读者说明 AI Cockpit 当前能做什么，以及哪些责任仍在外部。"
 audience:

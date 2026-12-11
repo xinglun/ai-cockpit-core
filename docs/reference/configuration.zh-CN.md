@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "配置参考"
 description: "Repository 持有的 TOML 配置、profile 状态和生成的 Work Item 文件。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item ライフサイクルのクローズ
 description: archive、merge、正確な cleanup 後に reviewed Work Item を安全に閉じる。
 audience: [adopter, maintainer, reviewer]

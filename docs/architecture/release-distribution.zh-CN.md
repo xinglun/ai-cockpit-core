@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "发布分发架构"
 description: "经过验证的 Rust 构建如何成为可安装的 AI Cockpit runtime，以及安装为何不等于 attach。"
 audience:

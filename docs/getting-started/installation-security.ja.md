@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "厳格な installation security"
 description: "共有 AI Cockpit Runtime install の supply-chain 境界。"
 audience:

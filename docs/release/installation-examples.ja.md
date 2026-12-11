@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "公開パッケージのインストール"
 description: "公開パッケージのインストール"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "排查与恢复"
 description: "常见 AI Cockpit 停止状态及安全下一步。"
 audience:

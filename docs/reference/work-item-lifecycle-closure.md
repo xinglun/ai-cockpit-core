@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item lifecycle closure
 description: Safely close a reviewed Work Item after archive, merge, and exact cleanup.
 audience: [adopter, maintainer, reviewer]

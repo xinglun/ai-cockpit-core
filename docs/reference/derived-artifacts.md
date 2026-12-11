@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Derived artifacts and authority boundary"
 description: "How Rust Runtime projections remain observable without becoming governance authority."
 audience: [user, agent, maintainer]

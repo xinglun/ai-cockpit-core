@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: CI Contract 対応品質ゲート
 description: 動的な CI ルートと Rust-native Contract ゲート。
 audience:

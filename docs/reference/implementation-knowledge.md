@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Implementation knowledge
 description: Deterministic, evidence-bound knowledge records for completed Work Items.
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Configuration Reference"
 description: "Repository-owned TOML configuration, profile state, and generated Work Item files."
 audience:

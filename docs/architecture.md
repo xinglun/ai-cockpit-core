@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Architecture"
 description: "How AI Cockpit turns repository intent into bounded evidence and a human decision."
 audience:

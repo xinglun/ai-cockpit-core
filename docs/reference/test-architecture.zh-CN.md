@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 测试架构
 description: Rust 工程的分层、负向优先验证与质量门归属。
 audience:

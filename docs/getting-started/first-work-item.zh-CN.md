@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "首个 Work Item"
 description: "从 authorized Contract 到 reviewed close 的完整 Runtime 原生路线。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Collaboration language contract"
 description: "A cross-cutting map from human-Agent communication moments to existing Runtime facts, states, and decisions; not a second governance state machine."
 audience:

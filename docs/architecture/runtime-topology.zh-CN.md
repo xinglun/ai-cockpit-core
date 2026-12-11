@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Runtime 拓扑"
 description: "Runtime 组件和 repository 持有的存储路径。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Security and release verification"
 description: "What AI Cockpit release evidence proves and where external responsibility begins."
 audience:

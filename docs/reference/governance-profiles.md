@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance profiles
 description: Risk-based quality routing for Light, Standard, and Strict Work Items.
 audience:

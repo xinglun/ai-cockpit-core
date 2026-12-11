@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent First-Start Procedure"
 description: "The mandatory first-start gate projected by the installed AI Cockpit Runtime into repository-owned Agent adapters."
 audience:

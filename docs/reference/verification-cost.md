@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification cost observation
 description: Explain the advisory cost estimates and execution observations used to optimize verification safely.
 audience:

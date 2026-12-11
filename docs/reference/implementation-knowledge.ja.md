@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 実装 Knowledge
 description: 完了した Work Item のための決定的で evidence-bound な Knowledge record。
 audience:

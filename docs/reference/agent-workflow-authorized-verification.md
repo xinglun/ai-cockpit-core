@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Bounded authorization and managed verification"
 description: "Bounded authorization and managed verification"
 audience:

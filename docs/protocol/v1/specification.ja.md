@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Repository Protocol v1"
 description: "Repository-owned storage、identity、receipt、decision の normative contract。"
 audience:

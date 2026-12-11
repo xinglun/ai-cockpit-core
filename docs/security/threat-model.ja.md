@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Threat Model"
 description: "Shared Runtime と repository Protocol の trust assumption、保護対象、fail-closed threat。"
 audience:

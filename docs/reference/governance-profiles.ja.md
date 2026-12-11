@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance Profile
 description: Light、Standard、Strict Work Item のリスクベース品質ルーティング。
 audience:

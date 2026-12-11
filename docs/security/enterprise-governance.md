@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Enterprise Governance Boundary"
 description: "Typed authority, policy, evidence, data, retention, and audit boundaries for enterprise adopters."
 audience:

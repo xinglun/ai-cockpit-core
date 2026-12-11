@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider 交接与收尾恢复"
 description: "Provider 交接与收尾恢复"
 audience:

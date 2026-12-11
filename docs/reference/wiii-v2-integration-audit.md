@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item Intelligence integration boundary
 description: Auditable Rust-native projection for Work Item Intelligence without source wire compatibility claims.
 audience: [adopter, maintainer, reviewer]

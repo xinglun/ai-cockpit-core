@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理成本指标
 description: 针对单个 repository-bound Work Item 的仅事实执行成本报告。
 audience:

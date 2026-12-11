@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Test architecture
 description: Layered, negative-first verification and quality-gate ownership in the Rust project.
 audience:

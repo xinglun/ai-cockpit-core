@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent ワークフローとレビュー境界"
 description: "今後の AI Cockpit Work Item が継承する repository-local の運用規則。"
 audience:

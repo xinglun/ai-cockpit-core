@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 治理配置级别
 description: 面向 Light、Standard、Strict Work Item 的风险质量路由。
 audience:

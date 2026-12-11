@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Checks Catalog"
 description: "Repository quality and governance checks with explicit evidence boundaries."
 audience:

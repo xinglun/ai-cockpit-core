@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "文档权威边界"
 description: "面向人和 Agent 的读者优先文档归属。"
 audience: [user, agent, maintainer]

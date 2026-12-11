@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Capabilities and Boundaries"
 description: "A reader-first overview of what the AI Cockpit runtime can do today and what remains external."
 audience:

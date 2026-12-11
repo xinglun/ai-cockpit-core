@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Troubleshooting and Recovery"
 description: "Safe next actions for common AI Cockpit stop states."
 audience:

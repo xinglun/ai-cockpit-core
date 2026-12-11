@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "パフォーマンス測定とベースラインの状況"
 description: "現在の Runtime の測定方法と、ローカル結果をリリース証跡から区別する基準。"
 audience:

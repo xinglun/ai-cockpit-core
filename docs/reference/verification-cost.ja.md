@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification コスト観測
 description: ガバナンスを弱めずに Verification コストを記録・最適化する境界を説明する。
 audience:

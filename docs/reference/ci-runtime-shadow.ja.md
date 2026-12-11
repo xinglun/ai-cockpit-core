@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: CI Runtime verification shadow
 description: 型付き repository quality route と route build Runtime execution shadow。
 audience:

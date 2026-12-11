@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "运维"
 description: "运行、验证、恢复、升级并验收 AI Cockpit repository。"
 audience:

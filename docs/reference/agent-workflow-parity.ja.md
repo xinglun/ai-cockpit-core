@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Pending parity と過去のソース"
 description: "Pending parity と過去のソース"
 audience:

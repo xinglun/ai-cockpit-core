@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent 工作流与评审边界"
 description: "未来 AI Cockpit Work Item 继承的仓库本地操作规则。"
 audience:

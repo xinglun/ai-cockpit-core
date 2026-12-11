@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "First calibration"
 description: "A reviewable first confirmation of one repository quality command."
 audience:

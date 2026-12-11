@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "安装 AI Cockpit"
 description: "安装并校验共享 Runtime，不隐式 attach repository。"
 audience:

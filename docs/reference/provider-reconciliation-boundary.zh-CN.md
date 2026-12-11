@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider 对账边界"
 description: "历史 provider 清单是证据上下文，不是当前 provider 事实。"
 audience: [maintainer, reviewer]

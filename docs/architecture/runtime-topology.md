@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Runtime Topology"
 description: "The runtime components and repository-owned storage path."
 audience:

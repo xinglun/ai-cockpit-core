@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Reference"
 description: "User-facing command, configuration, and recovery references."
 audience:

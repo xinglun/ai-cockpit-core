@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item Intelligence 集成边界
 description: 不宣称源 wire 兼容的 Rust-native、可审计 Work Item Intelligence 投影。
 audience: [adopter, maintainer, reviewer]

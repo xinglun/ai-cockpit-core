@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Human Benefit レポート"
 description: "1 つの Task Outcome を evidence から人間向けに要約する projection。"
 audience:

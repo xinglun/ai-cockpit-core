@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Affected verification と dependency confidence
 description: 依存関係の知識が complete、partial、unknown の場合の保守的な Verification 計画を説明します。
 audience:

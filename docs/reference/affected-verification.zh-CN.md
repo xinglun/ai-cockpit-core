@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 受影响 Verification 与依赖置信度
 description: 说明依赖知识 complete、partial、unknown 时的保守 Verification 计划。
 audience:

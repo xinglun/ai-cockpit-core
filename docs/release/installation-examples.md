@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Install published AI Cockpit packages"
 description: "Install published AI Cockpit packages"
 audience:

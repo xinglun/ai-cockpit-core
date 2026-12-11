@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Release と配布"
 description: "Release 手順。公開前の導入は source install のみ。"
 audience:

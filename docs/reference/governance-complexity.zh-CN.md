@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理复杂度边界
 description: Rust Runtime 如何观察仓库增长，同时不复制参考源维护工具或改写审计历史。
 audience:

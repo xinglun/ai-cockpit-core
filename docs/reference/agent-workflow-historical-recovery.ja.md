@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "履歴 Work Item の復旧"
 description: "履歴 Work Item の復旧"
 audience:

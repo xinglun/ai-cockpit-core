@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Release Distribution Architecture"
 description: "How a verified Rust build becomes an installable AI Cockpit runtime without confusing installation with attachment."
 audience:

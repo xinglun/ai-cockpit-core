@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "功能"
 description: "按目标查找 AI Cockpit 当前能力及边界。"
 audience:

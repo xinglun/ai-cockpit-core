@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Work Item lifecycle maintainer contracts"
 description: "Work Item lifecycle maintainer contracts"
 audience: [adopter, maintainer, reviewer]

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Human Benefit Report"
 description: "A concise, evidence-derived human projection of one Task Outcome."
 audience:

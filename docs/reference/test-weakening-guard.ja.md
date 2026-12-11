@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Test weakening signals
 description: Rust Runtime で snapshot から検証強度の低下を検出する境界。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 日语能力评估边界
 description: 有证据边界的日语读者和生命周期覆盖，不宣称一般流畅度。
 audience:

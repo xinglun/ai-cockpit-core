@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Policy-driven verification planner
 description: Explain how policy and stage requirements become a traceable verification plan.
 audience:

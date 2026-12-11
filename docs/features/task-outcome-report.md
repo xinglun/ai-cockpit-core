@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Task Outcome Report"
 description: "Evidence-bound report sections for what a Work Item delivered, found, stopped, and leaves for human review."
 audience:

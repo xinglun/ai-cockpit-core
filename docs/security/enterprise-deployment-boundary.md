@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Enterprise Deployment Boundary"
 description: "What the shared Runtime and repository-local Protocol provide, and what an enterprise must supply externally."
 audience:

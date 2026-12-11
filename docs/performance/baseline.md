@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Performance Measurement and Baseline Status"
 description: "How to measure the current Runtime and distinguish local results from release evidence."
 audience:

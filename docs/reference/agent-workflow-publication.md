@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent source publication"
 description: "Agent source publication"
 audience:

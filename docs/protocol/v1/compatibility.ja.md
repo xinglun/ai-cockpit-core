@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Protocol compatibility ルール"
 description: "Repository Protocol v1 に対する現在の runtime compatibility behavior。"
 audience:

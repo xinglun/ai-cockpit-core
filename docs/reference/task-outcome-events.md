@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Task Outcome Events"
 description: "Append-only event rules for the Rust Task Outcome projection."
 audience:

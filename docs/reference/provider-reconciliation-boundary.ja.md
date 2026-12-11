@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider reconciliation の境界"
 description: "過去の provider inventory は文脈であり、現在の provider truth ではない。"
 audience: [maintainer, reviewer]

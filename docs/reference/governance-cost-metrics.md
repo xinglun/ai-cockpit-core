@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance cost metrics
 description: Evidence-only execution-cost reporting for one repository-bound Work Item.
 audience:

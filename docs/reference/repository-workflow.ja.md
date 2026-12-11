@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: リポジトリワークフロー
 description: Work Item、レビュー、アーカイブ、クリーンアップの repository-scoped 手順。
 audience:

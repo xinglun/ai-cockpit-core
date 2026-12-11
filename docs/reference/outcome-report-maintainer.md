@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Outcome maintainer contracts"
 description: "Repository assembly and MCP projection contracts for maintaining the human Outcome handoff."
 audience:

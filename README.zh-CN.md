@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "AI Cockpit"
 description: "面向 AI 编码代理的 repository 治理：明确范围、验证证据与可审计的人类决定。基于 Rust 构建，提供 CLI 和 Model Context Protocol（MCP）接口。"
 audience:

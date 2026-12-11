@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Release Distribution Architecture"
 description: "検証済み Rust build を install 可能な AI Cockpit runtime にする方法と、installation と attach の境界。"
 audience:

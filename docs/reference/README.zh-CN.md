@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "参考"
 description: "面向用户的命令、配置和恢复参考。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification evidence reuse runtime
 description: How the Rust Runtime plans bounded evidence reuse without weakening protected verification.
 audience: [adopter, maintainer, reviewer]

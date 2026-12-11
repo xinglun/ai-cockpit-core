@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Cross-Work-Item physical execution reuse
 description: Separate shared execution cost from Work Item authorization evidence.
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "設計思想"
 description: "AI Cockpit が repository の事実を人間が確認できる bounded decision に変換する理由。"
 audience:

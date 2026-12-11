@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Command Reference"
 description: "The current CLI command surface and its mutation or evidence boundary."
 audience:

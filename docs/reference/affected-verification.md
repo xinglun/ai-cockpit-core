@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Affected verification and dependency confidence
 description: Explain conservative verification planning when dependency knowledge is complete partial or unknown.
 audience:

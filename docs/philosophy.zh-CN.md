@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "设计思想"
 description: "为什么 AI Cockpit 将 repository 事实转换为可供人审查的有界决策。"
 audience:

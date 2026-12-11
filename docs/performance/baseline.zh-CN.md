@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "性能测量与基线状态"
 description: "如何测量当前 Runtime，并区分本地结果与发布验收证据。"
 audience:

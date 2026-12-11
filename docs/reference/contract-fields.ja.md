@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Contract と Summary の fields"
 description: "Work Item Contract と Summary を current Rust Runtime に対応付ける field reference。"
 audience:

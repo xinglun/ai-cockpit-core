@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 实现知识
 description: 面向已完成 Work Item 的确定性、证据绑定知识记录。
 audience:

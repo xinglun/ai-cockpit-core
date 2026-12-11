@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Documentation authority boundary"
 description: "人と Agent のための reader-first な documentation ownership。"
 audience: [user, agent, maintainer]

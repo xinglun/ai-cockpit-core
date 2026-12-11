@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "AI Cockpit ドキュメント"
 description: "AI Cockpit を理解・採用・運用するための reader-first documentation home。"
 audience:

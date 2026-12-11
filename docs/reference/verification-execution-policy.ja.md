@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification execution cache policy
 description: Cargo 検証の cache を再利用可能かつ制御可能に保つ。
 audience: [adopter, contributor, maintainer]

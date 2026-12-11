@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "敵対的検証"
 description: "Fail-closed security boundary と adversarial validation surface。"
 audience:

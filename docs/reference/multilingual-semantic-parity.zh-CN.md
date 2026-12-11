@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "多语言语义一致性"
 description: "语言投影保持治理事实一致，不翻译权威 Contract 原文。"
 audience: [adopter, maintainer, reviewer]

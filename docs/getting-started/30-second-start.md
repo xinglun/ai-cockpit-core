@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "30-second start"
 description: "The shortest safe path from an installed Runtime to an attached repository."
 audience:

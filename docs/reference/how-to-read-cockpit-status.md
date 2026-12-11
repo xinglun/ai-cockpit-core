@@ -1,7 +1,7 @@
 ---
 title: How to read Cockpit status
 description: Turn generated status and Outcome into a bounded human decision.
-author: AI Cockpit maintainers
+author: Ray
 audience:
   - adopter
   - maintainer

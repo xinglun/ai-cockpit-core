@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Work Item lifecycle state transitions"
 description: "Work Item lifecycle state transitions"
 audience: [adopter, maintainer, reviewer]

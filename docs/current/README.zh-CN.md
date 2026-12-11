@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "当前读者路线"
 description: "面向 AI Cockpit 当前发布 Runtime 的采用者文档路线。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "機能一覧と境界"
 description: "AI Cockpit runtime の現在の機能と、外部に残る責任を reader-first に説明します。"
 audience:

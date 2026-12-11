@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "严格安装安全"
 description: "共享 AI Cockpit Runtime 安装的供应链边界。"
 audience:

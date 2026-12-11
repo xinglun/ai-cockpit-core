@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Human-facing Outcome"
 description: "The human handoff emitted from a Work Item Outcome."
 audience:

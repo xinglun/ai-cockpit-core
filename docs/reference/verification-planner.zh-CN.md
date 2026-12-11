@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Policy 驱动的 Verification Planner
 description: 说明 Policy 与 Stage 如何生成可追溯的 Verification plan。
 audience:

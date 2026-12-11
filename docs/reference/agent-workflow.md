@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent workflow and review boundaries"
 description: "Repository-local operating rules inherited by future AI Cockpit Work Items."
 audience:

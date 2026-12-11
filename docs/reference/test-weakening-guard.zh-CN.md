@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 测试削弱信号
 description: Rust Runtime 中基于 snapshot 检测验证强度下降。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 跨 Work Item 的物理执行复用
 description: 分离共享执行成本与 Work Item 授权证据。
 audience:

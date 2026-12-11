@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider reconciliation boundary"
 description: "Historical provider inventories are evidence context, not current provider truth."
 audience: [maintainer, reviewer]

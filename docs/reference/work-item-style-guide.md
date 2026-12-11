@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Work Item style guide"
 description: "Practical guidance for writing reviewable, evidence-bound Work Items."
 audience:

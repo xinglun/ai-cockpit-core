@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent 源码发布"
 description: "Agent 源码发布"
 audience:

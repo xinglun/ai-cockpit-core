@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Repository profile 校准"
 description: "不猜测 repository 事实，由人确认工程质量命令。"
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 升级
 description: 升级共享 Runtime 和仓库绑定，但不把它误认为项目已就绪。
 audience:

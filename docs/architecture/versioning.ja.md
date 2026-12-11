@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "バージョニング"
 description: "Runtime と Repository Protocol の version identity と migration boundary。"
 audience:

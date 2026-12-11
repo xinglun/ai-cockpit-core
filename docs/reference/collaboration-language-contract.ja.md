@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "協作言語契約"
 description: "人と Agent の交流の節目を既存の Runtime の事実・状態・決定へ横断的に対応付ける索引であり、第二の統治状態機械ではない。"
 audience:

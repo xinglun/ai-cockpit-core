@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "快速开始"
 description: "安全安装共享 Runtime 并 attach 第一个 repository。"
 audience:

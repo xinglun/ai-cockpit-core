@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Current reader route"
 description: "The current, adopter-first documentation set for AI Cockpit."
 audience:

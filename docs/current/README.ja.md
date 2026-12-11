@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Current reader route"
 description: "公開済み AI Cockpit Runtime を利用するための adopter-first documentation route。"
 audience:

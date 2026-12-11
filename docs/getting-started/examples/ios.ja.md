@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "iOS profile start"
 description: "Xcode、scheme、simulator、signing、CI facts を推測せず iOS quality route を見つける。"
 audience:

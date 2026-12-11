@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Features"
 description: "AI Cockpit の現在の capability と責任境界を goal-first で読むための index。"
 audience:

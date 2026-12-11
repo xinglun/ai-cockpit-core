@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Features"
 description: "A goal-first index of current AI Cockpit capabilities and boundaries."
 audience:

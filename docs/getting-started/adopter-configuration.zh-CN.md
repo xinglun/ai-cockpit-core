@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "采用方配置"
 description: "采用前必须由 repository owner 决定的审查、安全、恢复、profile 与 CI 配置。"
 audience:

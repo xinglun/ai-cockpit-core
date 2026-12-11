@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 仓库工作流
 description: 面向仓库的 Work Item、评审、归档和清理流程。
 audience:

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider handoff and closeout recovery"
 description: "Provider handoff and closeout recovery"
 audience:

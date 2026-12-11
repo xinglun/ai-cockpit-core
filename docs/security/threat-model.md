@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Threat Model"
 description: "Trust assumptions, protected assets, and fail-closed threats for the shared Runtime and repository Protocol."
 audience:

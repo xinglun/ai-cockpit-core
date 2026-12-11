@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Operations"
 description: "AI Cockpit repository の運用、verify、recovery、upgrade、acceptance route。"
 audience:

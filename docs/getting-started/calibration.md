@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Repository profile calibration"
 description: "Confirm project-owned quality commands without guessing repository facts."
 audience:

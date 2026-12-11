@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "CI と Release Evidence"
 description: "ownership を明示した provider-derived CI と public Release evidence。"
 audience:

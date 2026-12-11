@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Installed Runtime lifecycle
 description: Installation, repository attachment, upgrade, rollback, and uninstall boundaries.
 audience:

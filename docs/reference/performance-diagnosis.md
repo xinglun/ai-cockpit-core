@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Performance diagnosis"
 description: "Evidence-only diagnosis of governance cost for one repository-bound Work Item."
 audience: [adopter, maintainer, reviewer]

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Contract 与 Summary 字段"
 description: "Work Item Contract 和 Summary 的 Rust Runtime 字段映射。"
 audience:

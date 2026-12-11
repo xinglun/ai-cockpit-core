@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "企业部署边界"
 description: "共享 Runtime 与 repository-local Protocol 提供什么，以及企业必须从外部提供什么。"
 audience:

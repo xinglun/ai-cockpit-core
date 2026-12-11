@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Upgrade
 description: Compatibility entry for the Rust-native shared Runtime upgrade guide.
 audience: [adopter, maintainer]

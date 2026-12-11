@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "最初の Work Item"
 description: "Authorized Contract から reviewed close までの完全な Runtime-native route。"
 audience:
