@@ -1328,6 +1328,9 @@ fn acquire_existing_nonrepairing_writer(
     .map(LifecycleLockGuard)
 }
 
+mod writer_wait_measurement;
+pub use writer_wait_measurement::{WriterWaitCapture, WriterWaitSample, collect_writer_waits};
+
 const LIFECYCLE_WRITER_WAIT_LIMIT: Duration = Duration::from_secs(10);
 const LIFECYCLE_WRITER_POLL_SLICE: Duration = Duration::from_millis(5);
 
@@ -1336,6 +1339,24 @@ fn wait_for_writer_lock(
     path: &Path,
     work_item_id: &str,
 ) -> Result<(), ObserverError> {
+    let started = Instant::now();
+    let mut contended = false;
+    let result = wait_for_writer_lock_inner(file, path, work_item_id, started, &mut contended);
+    writer_wait_measurement::record(|| WriterWaitSample {
+        elapsed: started.elapsed(),
+        contended,
+        acquired: result.is_ok(),
+    });
+    result
+}
+
+fn wait_for_writer_lock_inner(
+    file: &fs::File,
+    path: &Path,
+    work_item_id: &str,
+    started: Instant,
+    contended: &mut bool,
+) -> Result<(), ObserverError> {
     #[cfg(test)]
     let budget = writer_admission_tests::WRITER_WAIT_LIMIT
         .get()
@@ -1343,7 +1364,6 @@ fn wait_for_writer_lock(
     #[cfg(not(test))]
     let budget = LIFECYCLE_WRITER_WAIT_LIMIT;
 
-    let started = Instant::now();
     let busy = || ObserverError::State {
         path: Path::new(".ai/locks").join(format!("{work_item_id}.lifecycle.lock")),
         message: format!(
@@ -1354,6 +1374,7 @@ fn wait_for_writer_lock(
         let observation = match file.try_lock() {
             Ok(()) => WriterAttempt::Acquired,
             Err(std::fs::TryLockError::WouldBlock) => {
+                *contended = true;
                 #[cfg(test)]
                 writer_admission_tests::notify_occupied();
                 WriterAttempt::Occupied

@@ -491,3 +491,30 @@ fn withdrawn_parallel_acquire_keeps_a_real_pending_generation_and_the_original_r
         }
     }
 }
+
+#[test]
+fn writer_measurement_distinguishes_held_lock_from_uncontended_acquisition() {
+    let directory = repo();
+    let root = directory.path().canonicalize().unwrap();
+    let path = lock_path(&root, TARGET);
+    let owner = open_existing_lock(&path);
+    owner.lock().unwrap();
+    WRITER_WAIT_LIMIT.set(Some(Duration::from_millis(35)));
+    let ((busy, acquired), waits) = super::collect_writer_waits(|| {
+        let busy = acquire_for(&root, TARGET, WriterPurpose::Competing);
+        owner.unlock().unwrap();
+        let acquired = acquire_for(&root, TARGET, WriterPurpose::Competing);
+        (busy, acquired)
+    });
+    WRITER_WAIT_LIMIT.set(None);
+    assert!(matches!(busy, Err(ObserverError::State { .. })));
+    assert!(acquired.is_ok());
+    assert!(!waits.truncated);
+    let waits = waits.samples;
+    assert_eq!(waits.len(), 2);
+    assert!(waits[0].contended);
+    assert!(waits[0].elapsed >= Duration::from_millis(35));
+    assert!(!waits[0].acquired);
+    assert!(!waits[1].contended);
+    assert!(waits[1].acquired);
+}
