@@ -197,7 +197,7 @@ pub fn run(options: Options) -> Result<i32> {
         }
     }
     for key in ["omittedGates", "impactSelectionReason"] {
-        if let Some(value) = report["route"].get(key) {
+        if let Some(value) = report["impactHandoff"].get(key) {
             summary[key] = value.clone();
         }
     }
@@ -587,18 +587,13 @@ fn validate_selection(
     Ok(())
 }
 
-fn route_binding_for_impact_handoff(prepared: &Prepared, current: bool) -> Value {
+fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
     use cockpit_verification::incremental_impact::SelectionMode;
 
-    let mut route = prepared.route_binding.clone();
-    let Some(dispatch) = prepared.development.as_ref() else {
-        return route;
-    };
+    let impact = &prepared.development.as_ref()?.receipt;
     if !current {
-        return route;
+        return None;
     }
-    let impact = &dispatch.receipt;
-    route["impactSelectionReason"] = json!(impact.reason);
     let omitted = prepared
         .route
         .required_gate_ids
@@ -621,8 +616,7 @@ fn route_binding_for_impact_handoff(prepared: &Prepared, current: bool) -> Value
             })
         })
         .collect::<Vec<_>>();
-    route["omittedGates"] = json!(omitted);
-    route
+    Some(json!({"impactSelectionReason": impact.reason, "omittedGates": omitted}))
 }
 
 fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
@@ -642,7 +636,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                     "remediation": REPLAN_IMPACT,
                     "detail": format!("{error:#}")
                 }],
-                "route": route_binding_for_impact_handoff(prepared, false),
+                "route": prepared.route_binding,
                 "coverageClaimed": false,
                 "gates": [],
                 "launchedGateIds": [],
@@ -651,16 +645,19 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             write_json_atomically(&prepared.report_path, &report)?;
             return Ok((report, false));
         }
-        let report = json!({
+        let mut report = json!({
             "schemaVersion": 2,
             "state": "not_applicable",
             "notApplicableReason": "verified_no_change",
             "coverageClaimed": false,
-            "route": route_binding_for_impact_handoff(prepared, true),
+            "route": prepared.route_binding,
             "gates": [],
             "launchedGateIds": [],
             "reusedGateIds": []
         });
+        if let Some(handoff) = impact_handoff(prepared, true) {
+            report["impactHandoff"] = handoff;
+        }
         write_json_atomically(&prepared.report_path, &report)?;
         return Ok((report, false));
     }
@@ -945,7 +942,8 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     let request = json!({
         "operation": "final",
         "reportPath": prepared.report_path,
-        "route": route_binding_for_impact_handoff(prepared, current.is_ok()),
+        "route": prepared.route_binding,
+        "impactHandoff": impact_handoff(prepared, current.is_ok()),
         "executionOrder": prepared.execution_order,
         "gates": results,
         "launchedGateIds": launched,

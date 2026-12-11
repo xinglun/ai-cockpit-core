@@ -62,6 +62,7 @@ pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
     "crates/cockpit-cli/src/native_gate_execution.rs",
+    "crates/cockpit-cli/src/repository_gate_report.rs",
     "crates/cockpit-cli/src/development_impact.rs",
     "crates/cockpit-cli/src/dispatch/gate_routing.rs",
     "crates/cockpit-verification/src/incremental_impact.rs",

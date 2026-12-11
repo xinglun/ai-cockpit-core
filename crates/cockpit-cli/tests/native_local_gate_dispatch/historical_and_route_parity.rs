@@ -2574,6 +2574,16 @@ fn exact_clean_no_change_development_does_not_launch_gates() {
     assert_eq!(summary["passed"], false);
     assert_eq!(summary["complete"], false);
     assert_eq!(report["notApplicableReason"], "verified_no_change");
+    let handoff = &report["impactHandoff"];
+    let omissions = handoff["omittedGates"].as_array().unwrap();
+    assert!(!omissions.is_empty());
+    assert!(
+        omissions
+            .iter()
+            .all(|gate| gate["reason"] == "verified_no_change")
+    );
+    assert_eq!(summary["omittedGates"], handoff["omittedGates"]);
+    assert!(report["route"].get("omittedGates").is_none());
     assert_eq!(report["launchedGateIds"], json!([]));
     assert_eq!(report["gates"], json!([]));
     assert!(!root.path().join("target/gate-started").exists());

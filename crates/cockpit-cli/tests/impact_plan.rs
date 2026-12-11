@@ -367,6 +367,15 @@ fn impact_plan_cli_binds_changes_and_final_candidate() {
     )
     .unwrap();
     assert_eq!(gate_receipt["route"], final_result["route"]);
+    assert!(gate_receipt.get("impactHandoff").is_none());
+    assert_eq!(
+        final_result["impactHandoff"]["omittedGates"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        final_result["impactHandoff"]["impactSelectionReason"],
+        final_value["reason"]
+    );
     assert_eq!(gate_receipt["command"], serde_json::json!(["true", "cli"]));
     assert_eq!(gate_receipt["state"], "passed");
 
@@ -843,6 +852,15 @@ fn impact_receipt_binds_canonical_order_consumed_by_dispatcher() {
     };
     let passed_receipt = read_gate_receipt(&development_output, "ci_zeta");
     assert_eq!(passed_receipt["route"], development_gate_report["route"]);
+    assert!(passed_receipt.get("impactHandoff").is_none());
+    assert_eq!(
+        development_gate_report["impactHandoff"]["omittedGates"],
+        serde_json::json!([{"gateId":"docs_unused","reason":"outside_confirmed_candidate_impact"}])
+    );
+    assert_eq!(
+        development_gate_report["impactHandoff"]["impactSelectionReason"],
+        incremental["reason"]
+    );
     assert_eq!(
         passed_receipt["command"],
         serde_json::json!(["true", "zeta"])

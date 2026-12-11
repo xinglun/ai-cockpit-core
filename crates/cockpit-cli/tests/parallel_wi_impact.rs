@@ -491,7 +491,14 @@ fn parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_un
     assert_eq!(result["launchedGateIds"], selected);
     let omitted =
         json!([{"gateId":"parallel_unrelated","reason":"outside_confirmed_candidate_impact"}]);
-    assert_eq!(report["route"]["omittedGates"], omitted);
+    assert_eq!(report["impactHandoff"]["omittedGates"], omitted);
+    let persisted_gate = read(
+        &primary,
+        "target/repository-gate-receipts/parallel_common.json",
+    );
+    assert_eq!(persisted_gate["route"], report["route"]);
+    assert!(persisted_gate.get("impactHandoff").is_none());
+    assert!(report["route"].get("omittedGates").is_none());
     assert_eq!(result["omittedGates"], omitted);
     let invocations = fs::read_to_string(primary.join(TRACE)).unwrap();
     let mut actual: Vec<_> = invocations.lines().collect();
@@ -579,7 +586,7 @@ fn parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_un
         "the only right launch was in the earlier valid batch"
     );
     assert!(
-        stale_report["route"].get("omittedGates").is_none(),
+        stale_report.get("impactHandoff").is_none(),
         "{stale_report}"
     );
     assert!(

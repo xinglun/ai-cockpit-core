@@ -64,10 +64,25 @@ struct Request {
     reused_gate_ids: Vec<String>,
     checkpoint_state: Option<String>,
     impact_mode: Option<String>,
+    impact_handoff: Option<ImpactHandoff>,
     failure_phase: Option<String>,
     #[serde(default)]
     supplemental_failure_roots: Vec<Value>,
     gate_receipt: Option<GateReceipt>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImpactHandoff {
+    impact_selection_reason: String,
+    omitted_gates: Vec<OmittedGate>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OmittedGate {
+    gate_id: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +242,12 @@ fn aggregate_report(request: &Request) -> Result<Value> {
         }
         _ => bail!("repository gate report operation is invalid"),
     };
+    if let Some(handoff) = &request.impact_handoff {
+        if request.operation != "final" || request.impact_mode.is_none() {
+            bail!("impact handoff requires a final development report");
+        }
+        report["impactHandoff"] = serde_json::to_value(handoff)?;
+    }
     let mut failure_roots =
         aggregate_failure_roots(&request.gates, &request.supplemental_failure_roots)?;
     if !failure_roots.is_empty() {
