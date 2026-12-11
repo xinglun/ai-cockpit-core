@@ -2,12 +2,18 @@ use vstd::prelude::*;
 
 #[path = "../../../cockpit-git/src/observation_budget_rule.rs"]
 mod observation_budget_rule;
+#[path = "../../src/cleanup_recheck/page_visit_rule.rs"]
+mod page_visit_rule;
 #[path = "../../src/lifecycle/start_cleanup_rule.rs"]
 mod rule;
 
+use page_visit_rule::{PageVisit, cleanup_observation_page_visit};
 use rule::may_schedule_start_cleanup;
 
 verus! {
+    #[verifier::external_type_specification]
+    struct ExPageVisit(PageVisit);
+
     fn cleanup_schedule_decision(prepare: bool, checkpointed: bool) -> (schedule: bool)
         ensures
             !prepare ==> schedule,
@@ -22,11 +28,21 @@ verus! {
         observation_budget_rule::observation_may_spawn!(has_time_remaining)
     }
 
+    fn exhausted_cleanup_page_is_deferred(exhausted: bool, attempted: bool) -> (visit: PageVisit)
+        ensures
+            matches!(visit, PageVisit::Stop) == exhausted,
+            matches!(visit, PageVisit::Attempted) == (!exhausted && attempted),
+            matches!(visit, PageVisit::Continue) == (!exhausted && !attempted),
+    {
+        cleanup_observation_page_visit!(exhausted, attempted)
+    }
+
     #[cfg(cockpit_verus_cleanup_budget_negative)]
     fn expired_observation_can_spawn() {
         let can_spawn = expired_observation_cannot_spawn(false);
+        let visit = exhausted_cleanup_page_is_deferred(true, false);
         proof {
-            assert(can_spawn);
+            assert(can_spawn || matches!(visit, PageVisit::Continue));
         }
     }
 

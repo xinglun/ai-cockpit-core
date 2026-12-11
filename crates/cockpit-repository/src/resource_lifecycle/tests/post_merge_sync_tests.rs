@@ -2490,12 +2490,49 @@ fn cleanup_recheck_separates_missing_first_retained_receipt_from_blocked_local_b
             (path.clone(), fs::read(path).unwrap())
         });
         let head = git(&root, &["rev-parse", "HEAD"]);
-        let report = crate::cleanup_recheck::after_prepared_start_with(
+        if case == "not_recorded" {
+            let budgeted = crate::cleanup_recheck::after_prepared_start_with(
+                &root,
+                "WI-CLEANUP-READINESS-NEXT",
+                &runtime,
+                None,
+                "checkpointed",
+                |_, _, _| panic!("the budgeted scan cannot observe remote state without binding"),
+            )
+            .expect("report the budgeted scan of the original resource-bound archive");
+            let budgeted = serde_json::to_value(budgeted).unwrap();
+            assert_eq!(
+                budgeted["networkObservation"], "not_attempted",
+                "{budgeted:#}"
+            );
+            if budgeted["reason"] == "cleanup_observation_budget_exhausted" {
+                assert!(
+                    matches!(
+                        budgeted["state"].as_str(),
+                        Some("local_scan_incomplete" | "local_scan_unavailable")
+                    ),
+                    "{budgeted:#}"
+                );
+            } else {
+                assert!(
+                    budgeted["items"].as_array().unwrap().iter().any(|item| {
+                        item["workItemId"] == id.as_str()
+                            && item["confirmation"] == "unconfirmed"
+                            && item["remoteConfirmation"] == "binding_unconfirmed"
+                            && item["localObservationReason"] == expected
+                    }),
+                    "a budgeted scan must report either the bound classification or a reason it was deferred: {budgeted:#}"
+                );
+            }
+            eprintln!("budgeted cleanup scan: {budgeted}");
+        }
+        let report = crate::cleanup_recheck::after_prepared_start_before(
             &root,
             "WI-CLEANUP-READINESS-NEXT",
             &runtime,
             None,
             "checkpointed",
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
             |_, _, _| panic!("no remote observation may start without Retained binding"),
         )
         .expect("report the original resource-bound archive");

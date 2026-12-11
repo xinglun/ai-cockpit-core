@@ -1,7 +1,9 @@
 mod discovery;
 pub mod hosted_handoff;
+mod page_visit_rule;
 mod pending;
 mod presentation;
+use page_visit_rule::{PageVisit, cleanup_observation_page_visit};
 use presentation::CleanupReasonText;
 
 use crate::resource_lifecycle::cleanup_observation::BoundCleanupObservation;
@@ -119,14 +121,6 @@ enum BindingHold {
     Unconfirmed,
 }
 
-#[derive(Clone, Copy)]
-enum PageVisit {
-    Continue,
-    Defer,
-    Attempted,
-    Stop,
-}
-
 fn scan_page<T>(ids: Vec<T>, mut visit: impl FnMut(T) -> PageVisit) -> bool {
     let mut ids = ids.into_iter().peekable();
     let mut deferred = false;
@@ -177,7 +171,30 @@ pub(super) fn after_prepared_start_with(
         Duration,
     ) -> cockpit_git::RemoteBranchObservation,
 ) -> Option<CleanupRecheckReport> {
-    let deadline = Instant::now() + SCAN_BUDGET;
+    after_prepared_start_before(
+        root,
+        current_work_item,
+        runtime,
+        caller,
+        state,
+        Instant::now() + SCAN_BUDGET,
+        observe,
+    )
+}
+
+pub(super) fn after_prepared_start_before(
+    root: &Path,
+    current_work_item: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    state: &str,
+    deadline: Instant,
+    observe: impl Fn(
+        &cockpit_git::GitRepository,
+        &BoundCleanupObservation,
+        Duration,
+    ) -> cockpit_git::RemoteBranchObservation,
+) -> Option<CleanupRecheckReport> {
     let scan = || {
         let Ok(layout) = super::status_projection::discover_worktree_layout(root) else {
             return Some(unavailable(deadline));
@@ -370,12 +387,8 @@ pub(super) fn after_prepared_start_with(
                     .map(LocalObservationReason::text),
                 safe_actions: actions,
             });
-            if attempted {
-                network_attempted = true;
-                PageVisit::Attempted
-            } else {
-                PageVisit::Continue
-            }
+            network_attempted |= attempted;
+            cleanup_observation_page_visit!(Instant::now() >= deadline, attempted)
         });
         if items.is_empty() && !deferred {
             return None;
