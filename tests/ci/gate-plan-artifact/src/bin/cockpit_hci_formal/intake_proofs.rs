@@ -384,6 +384,7 @@ const DEPENDENCY_CYCLE_PROJECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
     "crates/cockpit-repository/src/collaboration/dependency_cycle_tests.rs",
     "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs",
+    "crates/cockpit-cli/tests/dependency_cycle_consumers.rs",
 ];
 
 const DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE: ProofRegistration = ProofRegistration {
@@ -391,6 +392,13 @@ const DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE: ProofRegistration = Proof
     positive: DEPENDENCY_CYCLE_PROJECTION.positive,
     negative: "dependency_cycle_projection::an_unrelated_singleton_cannot_be_cycle_blocked",
     assertion: "assert(ordinary)",
+};
+
+const UPSTREAM_DEPENDENCY_CYCLE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: DEPENDENCY_CYCLE_PROJECTION.path,
+    positive: "dependency_cycle_projection::only_a_consumed_edge_to_a_cycle_reaching_provider_blocks",
+    negative: "dependency_cycle_projection::unrelated_or_unselected_consumption_cannot_project_cycle_blocker",
+    assertion: "assert(unrelated || unselected)",
 };
 
 const FINISH_REPORT_PROTECTION: ProofRegistration = ProofRegistration {
@@ -1127,6 +1135,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_slot_duplicate", "negativeDuplicateSlot", &PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE),
     ("cockpit_verus_negative_slot_archive", "negativeQuarantinedSlotArchive", &PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_close_head", "negativeUnboundHead", &EXACT_REVIEW_CLOSE_ADDITIONAL_NEGATIVE),
+    ("cockpit_verus_negative_upstream_cycle", "negativeUpstreamCycleScope", &UPSTREAM_DEPENDENCY_CYCLE_NEGATIVE),
     ("cockpit_verus_negative_cycle_scope", "negativeCycleScope", &DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_automatic_progress", "negativeAutomaticProgress", &PREPARED_START_PROGRESS_NEGATIVE),
     ("cockpit_verus_negative_reachable_retry", "negativeReachableRetry", &PREPARED_START_REACHABLE_RETRY_NEGATIVE),

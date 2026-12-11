@@ -39,7 +39,7 @@ use cockpit_verification::{
     new_supervised_composition_attempt_id,
 };
 pub use composition_supervision::*;
-use dependency_cycle::find_cycles;
+use dependency_cycle::{dependency_cycle_reaches_consumer, find_cycles};
 use registration_head_scope::{registration_head_drift_blockers, registration_scope_allows_action};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -989,6 +989,15 @@ pub fn collaboration_outcome_projection(
     } else {
         "allowed"
     };
+    if recovery_next_action.is_none()
+        && unknowns.is_empty()
+        && blockers.iter().any(|reason| is_cycle_blocker(reason))
+    {
+        recovery_next_action = Some((
+            "The owners of the affected dependency cycle must agree which declared dependency should change. Apply only an authorized correction, register the corrected generation, and revalidate its current Outcomes before resuming this dependent action. Do not retry the unchanged graph or reuse the prior Outcome.".into(),
+            true,
+        ));
+    }
     let next_action = if !unknowns.is_empty() {
         "resolve collaboration recovery unknowns before dependent action"
     } else if blockers
@@ -1658,7 +1667,7 @@ fn evaluate_collaboration_action_from_projection(
         .unwrap_or_default();
     if action.kind == CollaborationActionKind::ResourceRelease {
         blockers.retain(|blocker| {
-            !is_outcome_dependency_blocker(blocker) && !blocker.starts_with("dependency_cycle:")
+            !is_outcome_dependency_blocker(blocker) && !is_cycle_blocker(blocker)
         });
     }
     blockers.extend(registration_head_drift_blockers(
@@ -1716,7 +1725,18 @@ fn evaluate_collaboration_action_from_projection(
                 Some(&selected),
                 &invalidated_outcomes,
             );
-            blockers.retain(|blocker| !is_outcome_dependency_blocker(blocker));
+            blockers.retain(|blocker| {
+                if let Some(provider) = upstream_cycle_provider(blocker) {
+                    dependency_cycle_reaches_consumer!(
+                        selected
+                            .iter()
+                            .any(|key| key.provider_work_item_id == provider),
+                        true
+                    )
+                } else {
+                    !is_outcome_dependency_blocker(blocker)
+                }
+            });
             blockers.extend(outcome_blockers);
         }
         for request in &projection.requests {
@@ -2799,9 +2819,24 @@ fn event_invalidates(event: &CoordinationEvent) -> bool {
     )
 }
 
+const CYCLE_MEMBER_BLOCKER: &str = "dependency_cycle:";
+const UPSTREAM_CYCLE_BLOCKER: &str = "dependency_cycle_upstream:";
+
+fn upstream_cycle_provider(blocker: &str) -> Option<&str> {
+    blocker
+        .strip_prefix(UPSTREAM_CYCLE_BLOCKER)?
+        .split_once(':')
+        .map(|(provider, _)| provider)
+}
+
+fn is_cycle_blocker(blocker: &str) -> bool {
+    blocker.starts_with(CYCLE_MEMBER_BLOCKER) || upstream_cycle_provider(blocker).is_some()
+}
+
 fn project_dependency_cycles(projection: &mut CollaborationProjection) {
-    for cycle in find_cycles(&projection.registrations) {
-        let diagnostic = format!("dependency_cycle:{}", cycle.witness[0]);
+    let graph = find_cycles(&projection.registrations);
+    for cycle in graph.cycles {
+        let diagnostic = format!("{CYCLE_MEMBER_BLOCKER}{}", cycle.witness[0]);
         for member in cycle.members {
             projection
                 .blockers
@@ -2810,6 +2845,16 @@ fn project_dependency_cycles(projection: &mut CollaborationProjection) {
                 .push(diagnostic.clone());
         }
         projection.cycles.push(cycle.witness);
+    }
+    for affected in graph.upstream {
+        projection
+            .blockers
+            .entry(affected.consumer)
+            .or_default()
+            .push(format!(
+                "{UPSTREAM_CYCLE_BLOCKER}{}:{}",
+                affected.direct_provider, affected.cycle_anchor
+            ));
     }
 }
 

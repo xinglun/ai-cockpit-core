@@ -2251,7 +2251,22 @@ fn dependency_cycle_is_diagnosed_without_blocking_unrelated_work() {
             root.path(),
             "WI-C",
             1,
-            declaration(root.path(), &[], &[]),
+            declaration(root.path(), &[("c", OutcomeStage::ComposableHead)], &[]),
+        ))
+        .unwrap();
+    store
+        .register(registration(
+            root.path(),
+            "WI-D",
+            1,
+            declaration(
+                root.path(),
+                &[],
+                &[
+                    ("WI-B", "b", OutcomeStage::ComposableHead),
+                    ("WI-C", "c", OutcomeStage::ComposableHead),
+                ],
+            ),
         ))
         .unwrap();
     let projection = collaboration_projection(&store).unwrap();
@@ -2272,6 +2287,35 @@ fn dependency_cycle_is_diagnosed_without_blocking_unrelated_work() {
             .allowed
     );
 
+    let dependent =
+        admit_collaboration_action(&store, "WI-D", 1, outcome_action("WI-D", &[("WI-B", "b")]))
+            .unwrap();
+    assert!(
+        !dependent.allowed,
+        "a live composition admission must not trust B's Outcome while B is part of a dependency cycle: {dependent:?}"
+    );
+    let scoped_control =
+        admit_collaboration_action(&store, "WI-D", 1, outcome_action("WI-D", &[("WI-C", "c")]))
+            .unwrap();
+    assert!(
+        scoped_control.allowed,
+        "an explicit action that consumes only the independent C outcome remains allowed: {scoped_control:?}"
+    );
+    let release = admit_collaboration_action(
+        &store,
+        "WI-D",
+        1,
+        CollaborationAction {
+            kind: CollaborationActionKind::ResourceRelease,
+            consumer_work_item_id: "WI-D".into(),
+            outcomes: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(
+        release.allowed,
+        "cycle dependence must not stop resource egress: {release:?}"
+    );
     store
         .register(registration(
             root.path(),

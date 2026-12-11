@@ -203,6 +203,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
     "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
     DEPENDENCY_CYCLE_PROJECTION.path,
+    "crates/cockpit-cli/tests/dependency_cycle_consumers.rs",
     "crates/cockpit-repository/src/collaboration/dependency_cycle.rs",
     "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
     "crates/cockpit-repository/src/collaboration/dependency_cycle_tests.rs",

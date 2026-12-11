@@ -22,6 +22,7 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_dependency_cycle_consumers",
     "ci_hci_parallel_slot_authority",
     "ci_hci_parallel_slot_pending_authority",
     "ci_hci_shared_parallel_slot_store",
@@ -258,7 +259,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         super::mixed_governance_paired_contract::Profile::ArchiveOutput.tests(),
     ),
     ("ci_hci_mixed_governance_native_dispatch", &["mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state"]),
-    ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked"]),
+    ("ci_hci_dependency_cycle_consumers", &["real_cycle_members_and_dependents_are_blocked_but_unrelated_work_item_can_continue"]),
+    ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_only_reachable_consumers_are_blocked"]),
     ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
     ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller"]),

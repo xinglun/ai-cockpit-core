@@ -10,4 +10,12 @@ macro_rules! dependency_component_blocks {
     };
 }
 
-pub(super) use {dependency_component_blocks, dependency_graph_claim};
+macro_rules! dependency_cycle_reaches_consumer {
+    ($is_consumed_edge:expr, $provider_reaches_cycle:expr) => {
+        $is_consumed_edge && $provider_reaches_cycle
+    };
+}
+
+pub(crate) use {
+    dependency_component_blocks, dependency_cycle_reaches_consumer, dependency_graph_claim,
+};

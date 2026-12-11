@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/collaboration/dependency_cycle_rule.rs"]
 mod rule;
-use rule::{dependency_component_blocks, dependency_graph_claim};
+use rule::{dependency_component_blocks, dependency_cycle_reaches_consumer, dependency_graph_claim};
 
 verus! {
     fn claim(seen: bool) -> (result: (bool, bool))
@@ -37,6 +37,21 @@ verus! {
         proof {
             assert(!ordinary && self_cycle && mutual);
         }
+    }
+
+    fn only_a_consumed_edge_to_a_cycle_reaching_provider_blocks(edge: bool, provider_reaches: bool) -> (blocked: bool)
+        ensures
+            blocked <==> edge && provider_reaches,
+            !edge || !provider_reaches ==> !blocked,
+    {
+        dependency_cycle_reaches_consumer!(edge, provider_reaches)
+    }
+
+    #[cfg(cockpit_verus_negative_upstream_cycle)]
+    fn unrelated_or_unselected_consumption_cannot_project_cycle_blocker() {
+        let unrelated = only_a_consumed_edge_to_a_cycle_reaching_provider_blocks(true, false);
+        let unselected = only_a_consumed_edge_to_a_cycle_reaching_provider_blocks(false, true);
+        proof { assert(unrelated || unselected); }
     }
 
     #[cfg(cockpit_verus_negative)]
