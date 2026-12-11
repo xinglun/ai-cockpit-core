@@ -448,6 +448,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/tests/verify.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_slot_proofs.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
     "crates/cockpit-repository/src/environment_drift_record_rule.rs",
     "crates/cockpit-mcp/src/canonical_tool_contract_tests.rs",
     "crates/cockpit-mcp/tests/collaboration_rpc.rs",
