@@ -121,6 +121,26 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn source_only_checks_root_and_workflow_without_launching_child_cargo() {
+    let fixture = Fixture::new();
+    let mode = Path::new("source-only");
+    let option = Path::new("--repo");
+    let safe = fixture.run(&[mode, option, &fixture.target], None);
+    assert!(safe.status.success(), "{safe:?}");
+    let nested = fixture.target.join(".github");
+    let not_root = fixture.run(&[mode, option, &nested], None);
+    assert_eq!(not_root.status.code(), Some(2), "{not_root:?}");
+    let workflow = fixture.target.join(".github/workflows/ci.yml");
+    fs::remove_file(&workflow).unwrap();
+    let missing = fixture.run(&[mode, option, &fixture.target], None);
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    symlink(fixture.root.join("outside"), &workflow).unwrap();
+    let linked = fixture.run(&[mode, option, &fixture.target], None);
+    assert_eq!(linked.status.code(), Some(2), "{linked:?}");
+    assert!(!fixture.root.join("commands").exists());
+}
+
+#[test]
 fn bootstraps_readers_in_tool_checkout_and_convergence_in_target_checkout() {
     let fixture = Fixture::new();
     let output = fixture.run(&[Path::new("--repo"), &fixture.target], None);

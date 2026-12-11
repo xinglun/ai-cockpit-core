@@ -682,7 +682,7 @@ fn workflow_static_policy_rejects_prechecks_after_build() {
     fs::write(
         &workflow_path,
         workflow.replace(
-            "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo \"$GITHUB_WORKSPACE\"",
+            "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo \"$GITHUB_WORKSPACE\"",
             "echo precheck-missing-from-route",
         ),
     )

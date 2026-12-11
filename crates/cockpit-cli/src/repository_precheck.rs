@@ -2415,13 +2415,26 @@ fn check_precheck_order(ci: &str, release: &str) -> Result<()> {
             LEGACY
         }
     };
+    const ROUTE_SOURCE: &str = r#"run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE""#;
+    const PRECHECKS_CRATE: &str = "tests/ci/repository-prechecks/Cargo.toml";
     let route = job_block(ci, "route")?;
     require_before(
         route,
-        precheck_command(route),
+        ROUTE_SOURCE,
         "cargo build",
         "canonical cheap prechecks must precede cargo build",
     )?;
+    if route
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("run:") && line.contains(PRECHECKS_CRATE))
+        .ne([ROUTE_SOURCE])
+        || route.contains(LEGACY)
+    {
+        bail!(
+            "workflow static policy failed: development route must run only its source-only precheck; full prechecks belong to the quality gate"
+        );
+    }
     for (name, build) in [
         (
             "release_input_preflight",

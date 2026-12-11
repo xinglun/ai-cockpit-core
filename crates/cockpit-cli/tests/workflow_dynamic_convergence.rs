@@ -1200,12 +1200,28 @@ fn workflow_prechecks_precede_build_and_inspect_the_release_source() {
     let ci = root.join(".github/workflows/ci.yml");
     let release = root.join(".github/workflows/release.yml");
     let precheck = "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo";
-    let ci_good = format!("jobs:\n  route:\n    run: {precheck} .\n    run: cargo build\n");
+    let route_precheck = r#"cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE""#;
+    let ci_good = format!("jobs:\n  route:\n    run: {route_precheck}\n    run: cargo build\n");
     let release_good = format!(
         "jobs:\n  release_input_preflight:\n    run: {precheck} .\n    run: cargo run --bin cockpit-ci-verify-release-helper -- seal-release-resolver\n  release_preflight:\n    run: {precheck} \"$GITHUB_WORKSPACE/release-source\"\n    run: cargo build\n"
     );
     for (ci_text, release_text, diagnostic) in [
         (ci_good.clone(), release_good.clone(), None),
+        (
+            ci_good.replace(route_precheck, precheck),
+            release_good.clone(),
+            Some("canonical cheap prechecks must precede cargo build"),
+        ),
+        (
+            ci_good.replace(
+                "    run: cargo build",
+                &format!("    run: {precheck} .\n    run: cargo build"),
+            ),
+            release_good.clone(),
+            Some(
+                "development route must run only its source-only precheck; full prechecks belong to the quality gate",
+            ),
+        ),
         (
             ci_good.replace("cargo build", "cargo check"),
             release_good.clone(),

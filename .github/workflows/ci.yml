@@ -177,9 +177,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Run canonical cheap prechecks before shared compilation
+      - name: Validate candidate source before route compilation
         shell: bash
-        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo "$GITHUB_WORKSPACE"
+        run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE"
       - name: Checkout trusted route selector source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

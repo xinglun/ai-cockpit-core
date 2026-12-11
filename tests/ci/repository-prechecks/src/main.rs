@@ -167,7 +167,7 @@ fn candidate_registration_regression(target: &Path) -> Result<(), i32> {
     }
 }
 
-fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
+fn validate_source(target: &Path) -> Result<(), i32> {
     if !inside_git_root(target) {
         eprintln!("prechecks require the source Git worktree root");
         return Err(2);
@@ -177,6 +177,11 @@ fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
         return Err(2);
     }
 
+    Ok(())
+}
+
+fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
+    validate_source(target)?;
     let cargo = |package: &str, binary: &str| {
         [
             "run", "--locked", "--quiet", "-p", package, "--bin", binary, "--",
@@ -232,6 +237,9 @@ fn main() {
         }
         return;
     }
+    let source_only = arguments
+        .next_if(|argument| argument == "source-only")
+        .is_some();
     let target = match repository(arguments, &source) {
         Ok(target) => target,
         Err(error) => {
@@ -239,7 +247,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(code) = prechecks(&source, &target) {
+    let result = if source_only {
+        validate_source(&target)
+    } else {
+        prechecks(&source, &target)
+    };
+    if let Err(code) = result {
         std::process::exit(code);
     }
 }
