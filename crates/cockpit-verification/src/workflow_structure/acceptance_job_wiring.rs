@@ -334,22 +334,36 @@ fn validate_development_step(jobs: &Fields<'_>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_fixtures::{pattern, replace};
     use super::*;
 
     const CURRENT: &str = include_str!("../../../../.github/workflows/ci.yml");
 
+    fn ci_line_endings() -> [String; 2] {
+        let lf = CURRENT.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        [lf, crlf]
+    }
+
     #[test]
     fn current_guard_accepts_equivalent_scalar_and_folded_yaml_spelling() {
-        validate_acceptance_job_wiring(CURRENT).unwrap();
-        let old_style = format!("    if: always() && {NON_DRAFT_DEVELOPMENT}");
-        let folded = format!("    if: >-\n      always() &&\n      {NON_DRAFT_DEVELOPMENT}");
-        let changed = CURRENT.replace(&old_style, &folded);
-        assert_ne!(CURRENT, changed);
-        validate_acceptance_job_wiring(&changed).unwrap();
+        for current in ci_line_endings() {
+            validate_acceptance_job_wiring(&current).unwrap();
+            let old_style = format!("    if: always() && {NON_DRAFT_DEVELOPMENT}");
+            let folded = format!("    if: >-\n      always() &&\n      {NON_DRAFT_DEVELOPMENT}");
+            let changed = replace(&current, &old_style, &folded);
+            validate_acceptance_job_wiring(&changed).unwrap();
+        }
     }
 
     #[test]
     fn misplaced_markers_or_unbound_windows_commands_cannot_certify_acceptance() {
+        for current in ci_line_endings() {
+            check_misplaced_markers(&current);
+        }
+    }
+
+    fn check_misplaced_markers(current: &str) {
         for (old, changed) in [
             (
                 "    needs: [route, platform-impact, windows-runtime-suites]",
@@ -394,16 +408,19 @@ mod tests {
                 "--verify-workflow-source || true'\n",
             ),
         ] {
-            let input = CURRENT.replacen(old, changed, 1);
-            assert_ne!(CURRENT, input, "{old}");
+            let input = replace(current, old, changed);
             assert!(
                 validate_acceptance_job_wiring(&input).is_err(),
                 "{old} -> {changed}"
             );
         }
         let unrelated_comment = format!(
-            "{}\n# actual safety cannot be claimed by a marker: windows-check-result\n",
-            CURRENT.replace("windows-check-result'\n", "no-op'\n")
+            "{}{}",
+            replace(current, "windows-check-result'\n", "no-op'\n"),
+            pattern(
+                current,
+                "\n# actual safety cannot be claimed by a marker: windows-check-result\n"
+            )
         );
         assert!(validate_acceptance_job_wiring(&unrelated_comment).is_err());
     }
