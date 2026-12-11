@@ -353,6 +353,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "legacy_resource_projection::legacy_reservation_is_visible_without_mutating_or_blocking_unrelated_work",
     ]),
     ("ci_hci_composition_launch_custody", &["persistence_error_after_worktree_creation_cleans_the_temporary_worktree"]),
+    ("ci_hci_composition_timed_out_cleanup", &["timed_out_node_is_durable_and_reports_cleanup"]),
     ("ci_hci_mcp_composition_backend_admission", &["cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes"]),
     ("ci_hci_quarantined_close_usage", &["supersede_quarantines_a_bound_optional_archive_report_mismatch", "supersede_accepts_a_successor_bound_before_a_predecessor_amendment"]),
     ("ci_hci_advisory_usage_archive", &["optional_fresh_usage_failure_does_not_block_native_archive_after_finish"]),

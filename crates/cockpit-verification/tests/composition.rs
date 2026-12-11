@@ -3296,10 +3296,13 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
         root.path(),
         state.path(),
         binding(&base.clone(), vec![base.clone(), base]),
-        vec![native_process_command("timeout", &["sleep", "2"])],
+        vec![native_process_command(
+            "timeout",
+            &["announce-and-sleep", "60"],
+        )],
         vec![CompositionPrecondition::satisfied("identity-bound")],
     );
-    composition.timeout_seconds = 1;
+    composition.timeout_seconds = 3;
     let attempt = run_composition(composition).expect("timeout composition attempt");
     #[cfg(target_os = "macos")]
     let unknown = preserve_and_assert_macos_unknown(
@@ -3308,21 +3311,85 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
         &attempt,
         "timed_out_node_is_durable_and_reports_cleanup",
     );
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let worktree = Path::new(&attempt.isolated_worktree);
+        if attempt.cleanup_disposition == CompositionCleanupDisposition::Retained
+            || attempt.owned_tree_termination_unknown
+        {
+            root.preserve();
+            state.preserve();
+            preserve_unknown_fixture_owners(
+                &root,
+                &state,
+                "timed_out_node_is_durable_and_reports_cleanup",
+                &attempt.attempt_id,
+                worktree,
+                attempt
+                    .cleanup
+                    .as_ref()
+                    .and_then(|cleanup| cleanup.error.as_deref()),
+            );
+        }
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Retained
+        );
+        assert!(attempt.owned_tree_termination_unknown);
+        let cleanup = attempt
+            .cleanup
+            .as_ref()
+            .expect("record of withheld worktree removal");
+        assert!(!cleanup.attempted);
+        assert!(!cleanup.removed);
+        assert!(
+            cleanup.error.as_deref().is_some_and(|error| {
+                error.starts_with("fallback_descendant_cleanup_unconfirmed:")
+            }),
+            "unexpected Windows process-stop evidence: {cleanup:?}"
+        );
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Failed
+        );
+        assert!(attempt.execution_evidence_complete);
+        assert!(worktree.is_dir());
+        assert!(worktree_is_registered(root.path(), worktree));
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let unknown = false;
 
     assert!(!attempt.passed);
     assert_eq!(attempt.processes_spawned, 1);
-    assert!(attempt.execution_records[0].timed_out);
+    assert_eq!(attempt.execution_records.len(), 1);
+    let node = &attempt.execution_records[0];
+    assert!(node.spawned && node.timed_out && !node.passed);
+    assert!(!node.reused);
+    assert!(
+        node.stdout.contains("ready before timeout"),
+        "real child never announced readiness: {node:?}"
+    );
+    #[cfg(not(windows))]
     if !unknown {
         assert!(
             attempt
                 .cleanup
                 .as_ref()
-                .is_some_and(|cleanup| cleanup.attempted)
+                .is_some_and(|cleanup| cleanup.attempted
+                    && cleanup.removed
+                    && cleanup.error.is_none())
+        );
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Cleaned
         );
     }
-    assert!(attempt_record_path(state.path(), &attempt.attempt_id).exists());
+    let durable: CompositionAttempt = serde_json::from_slice(
+        &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).expect("durable attempt"),
+    )
+    .expect("decode durable attempt");
+    assert_eq!(durable, attempt);
+    assert!(!durable.is_coherent_successful_terminal());
 }
 
 #[cfg(unix)]
