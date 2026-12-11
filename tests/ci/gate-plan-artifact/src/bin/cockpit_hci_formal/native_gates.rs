@@ -117,7 +117,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_outcome_host_entry", &[
         "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp",
         "archive_uses_configured_host_command_and_reports_actual_display_receipts",
-        "interrupted_host_delivery_is_retried_from_persisted_progress_without_rearchive",
+        "interrupted_host_effect_remains_pending_without_resend_or_rearchive",
+        "outcome_host_registrations_name_actual_nonignored_native_tests",
     ]),
     ("ci_hci_start_cleanup_cli_checkpoint", &["draft_then_checkpoint_schedules_local_cleanup_discovery"]),
     ("ci_hci_outcome_host_io", &[
