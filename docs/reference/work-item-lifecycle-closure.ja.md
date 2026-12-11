@@ -148,6 +148,26 @@ Rule ID: `work-item.managed-release-tag`
 証拠または有効な失効情報がない場合は、信頼済みのチェックポイントを更新するか、既存の権限で安全に再検証します。
 元の検証許可は終結やクローズを許可しません。
 
+### リソースの証拠と実際の完了判断を記録する
+
+リソースに紐づく作業では、必要なマージ、アーカイブ、同期を確認した後、承認されたプロバイダーの観測結果を残っている作業ツリーから記録します。完了に進む前にレシートを確認します。この操作は外部リソースを削除しません。
+
+```bash
+ai-cockpit work-item finalize --repo "$repo" --id "$id" --input "$provider_receipt"
+ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
+```
+
+<a id="record-authorized-close"></a>
+
+どちらの手順でも、Runtime が完了を認め、権限者が実際に判断した場合にだけ以下を使います。変数には本人の回答、現在の証拠、適用される方針を入れます。例や過去の作業項目から転記しません。
+
+```bash
+ai-cockpit close --repo "$repo" --id "$id" --human-decision "$actual_decision" \
+  --actor "$actual_human_actor" --authority-source "$authority_source" \
+  --reason "$actual_reason" --evidence-ref "$current_evidence" --policy-ref "$policy" \
+  --decided-at "$actual_decision_time" --resume-condition "$resume_condition"
+```
+
 ## recovery と歴史境界
 
 欠落、stale、foreign、矛盾した事実は fail closed で retry identity を保持します。provider anomaly

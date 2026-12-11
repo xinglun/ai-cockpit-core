@@ -137,6 +137,26 @@ Rule ID: `work-item.managed-release-tag`
 缺少证明或当前撤销资料时，可取得受信宿主的新检查点，或在已有授权范围内安全重验。原验证准入
 证明不授予结案或关闭权限。
 
+### 记录资源证据和真实关闭决定
+
+绑定外部资源的工作项，在完成要求的合并、归档和同步后，从仍存在的工作树记录已获准的提供商观察结果。核对回执后才考虑关闭。这一步不会替你清理外部资源。
+
+```bash
+ai-cockpit work-item finalize --repo "$repo" --id "$id" --input "$provider_receipt"
+ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
+```
+
+<a id="record-authorized-close"></a>
+
+两条流程都只在 Runtime 准许关闭、且有权人实际作出决定后才使用下列命令。变量取自本次真人回复、当前证据和适用策略，不能取自示例或旧工作项。
+
+```bash
+ai-cockpit close --repo "$repo" --id "$id" --human-decision "$actual_decision" \
+  --actor "$actual_human_actor" --authority-source "$authority_source" \
+  --reason "$actual_reason" --evidence-ref "$current_evidence" --policy-ref "$policy" \
+  --decided-at "$actual_decision_time" --resume-condition "$resume_condition"
+```
+
 ## 恢复与历史边界
 
 任何缺失、过期、外部或矛盾事实都会 fail closed，并保留重试身份。provider 异常或 stacked-

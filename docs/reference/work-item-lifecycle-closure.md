@@ -209,6 +209,26 @@ If the proof or current revocation information is unavailable, obtain a fresh tr
 checkpoint or safely rerun the verification under an authorized host. The original
 admission proof carries no authority to finalize or close the Work Item.
 
+### Record resource evidence and the actual Close decision
+
+For a resource-bound Work Item, after the required merge, archive and synchronization, record the approved provider observation from a surviving checkout. Check the resulting receipt before proceeding to Close. This does not perform the external cleanup.
+
+```bash
+ai-cockpit work-item finalize --repo "$repo" --id "$id" --input "$provider_receipt"
+ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
+```
+
+<a id="record-authorized-close"></a>
+
+For either route, use the following only when the Runtime admits Close and the authorized person has actually made the decision. Set the variables from the real response, current evidence and applicable policy; never fill them from an example or a previous Work Item.
+
+```bash
+ai-cockpit close --repo "$repo" --id "$id" --human-decision "$actual_decision" \
+  --actor "$actual_human_actor" --authority-source "$authority_source" \
+  --reason "$actual_reason" --evidence-ref "$current_evidence" --policy-ref "$policy" \
+  --decided-at "$actual_decision_time" --resume-condition "$resume_condition"
+```
+
 ## Recovery and historical boundaries
 
 Any missing, stale, foreign, or contradictory fact fails closed and preserves

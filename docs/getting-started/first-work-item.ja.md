@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "最初の Work Item"
-description: "Authorized Contract から reviewed close までの完全な Runtime-native route。"
+description: "許可された最初の変更を確認し、証拠と次の操作を担当者に伝えます。"
 audience:
   - adopter
   - contributor
@@ -12,120 +12,79 @@ capabilityClaims:
   - cli_lifecycle
 ---
 
-# 最初の Work Item
+# 最初の作業項目（Work Item）
 
-一つの Work Item で範囲を定めた一つの変更を扱います。remote があるチームでは、
-主 worktree を attach するときに、実在する追跡済みの開発ブランチを選びます。
-例は `origin:main`、`origin:master`、`origin:develop` です。
-`ai-cockpit attach --repo <clone> --list-development-bases` で候補を確認し、
-`ai-cockpit attach --repo <clone> --development-base origin:develop` などで指定します。
-選択した追跡 ref を同期し、その正確な commit から専用ブランチと worktree を作成します。
-attach の既定動作と remote がない場合は、[Work Item のライフサイクル完了](../reference/work-item-lifecycle-closure.ja.md)を参照してください。
-リポジトリを対象とするコマンドでは `--repo` を明示します。
+**目標：** 許可を得た小さな変更を一つ行い、プロジェクトで合意した確認を実行し、証拠と次に必要な行動を担当者に伝えます。このローカル練習に専用バックエンド、ホスト CI、公開、結果の承認は不要です。ローカルで確認できるのは、実際に調べた範囲だけです。
 
-この手順は通常の変更を対象にしています。Contract が外部リソースに明示的に
-紐づいている場合は、[外部リソースに紐づく手順](../reference/work-item-lifecycle-closure.ja.md#外部リソースに紐づく手順)
-に従って merge、受け入れ、archive、close の順序を確認します。
+- **最初の変更を試す：** 接続済みで変更権限のあるリポジトリを使い、[実行するコマンドを所有者に確認](first-calibration.ja.md)します。許可がまだなければ、調査か下書きで止めます。
+- **チームに正式導入する：** レビュー方針、セキュリティ、CI は別の[導入設定](adopter-configuration.ja.md)で扱います。初回の練習に混ぜません。
+- **作業項目の ID がある：** [同じ作業項目を続けます](#continue-the-same-work-item)。保留や失敗だけを理由に別の項目を作りません。
 
-## Contract を準備して変更を検証する
+## 1. 編集の前に作業内容を合意する
 
-実際の人による承認、作業範囲、受け入れ条件を指定します。`start --prepare` は Contract
-を記録して preflight を実行し、人の判断が不要な場合に checkpoint を作成します。
+作業項目は変更一つとその証拠です。なぜ変えるか、どの最小パスを変えてよいか、対象外、成功の見分け方、所有者が認めた確認コマンドを明確にします。その約束は Runtime が Contract として保存するので、ファイルを手書きする必要はありません。判断を求められた場合に、誰が決められるかも確認します。チームの開発ブランチに紐づく場合は、実在する追跡先を起点とする専用ブランチと作業ツリーを使います。リモートがない場合も[作業ツリーと基点の規則](../reference/work-item-lifecycle-closure.ja.md)に従い、リモートをでっち上げません。以下はすべて同じ作業ツリーを明示します。
+
+判断を待つ間に下書きを残すには、`ai-cockpit work-item new --repo "$repo" --id "$id" --mode code` を使います。これは**未準備のひな形**で、権限を付与しません。下書きが不要なら省略します。必要な事実と判断が揃ったら、**同じ ID と作業ツリー**で正式な開始内容を渡します。準備を開始済みなら開始内容を変えて再実行せず、現在の案内に従って続けます。
+
+以下の変数には実際の合意内容を入れてください。`project_check` は所有者が認めたコマンド全体（引数を含む）、`authority` は実際の権限状態です。変数を設定しても権限は発生しません。
 
 ```bash
-repo=/path/to/task-worktree
-id=WI-990001-example
 ai-cockpit start --prepare --repo "$repo" --id "$id" \
-  --intent "Bounded example change を行う。" --goal "Reviewed example を届ける。" \
-  --scope 'docs/**' --out-of-scope 'src/**' --risk normal --authority authorized \
-  --acceptance "Example と declared check が pass する。" --required-evidence verification
+  --intent "$intent" --goal "$goal" --scope "$allowed_paths" \
+  --out-of-scope "$excluded_paths" --risk "$risk" --authority "$authority" \
+  --acceptance "$acceptance" --verification "$project_check" \
+  --required-evidence verification
 ```
 
-生成された Contract の対象、作業範囲、除外範囲、受け入れ条件、検証、実行権限を
-確認します。基準となる commit と、開発ブランチを選んだ場合は固定された remote と
-ref も確認します。生成された Summary、証拠、Outcome、archive、判断の記録は Runtime が管理します。
+記録された作業契約（Contract）、基点、確認コマンドを読みます。別の確認も承認済みなら、その分だけ `--verification` を追加します。プロジェクトの初期調整ではこの宣言は埋まりません。省略すると Rust の既定コマンドが入るか、確認が空になる場合があります。**Runtime が編集前のチェックポイントを記録し、実装を認めるまでは編集しません。** 判断待ちや証拠不足なら次の節へ進みます。終了コード 0 は許可ではありません。
 
-checkpoint の後でスコープ内の変更を行い、検証するソースファイルをローカルにコミットします。材料レビューはコミット済みのファイルを読みます。`.ai/` の外にステージ済み、未ステージ、または未追跡の変更が残っていると、レビュー要求を作成できません。生成された Work Item の記録は Runtime が管理します。次のコマンドで対象を確認し、このコミットに対する preflight を更新します。
+<a id="continue-the-same-work-item"></a>
+
+## 2. 同じ作業項目を続ける：待つ、判断を求める、直す、再開する
+
+まず Runtime の今回の結果を読み、必要なら同じ作業項目を照会します。
+
+```bash
+ai-cockpit work-item status --repo "$repo" --id "$id"
+```
+
+| 今の状態 | 次の操作 |
+| --- | --- |
+| 開始準備が保留され、続きの案内がある | ID を維持します。今のレビューで求められた内容だけを補い、事前確認やチェックポイントの案内に従います。`start` を繰り返しません。 |
+| `verification_pending` で、人の判断は求められていない | Runtime が現在認めた、宣言済みの証拠だけを集めます。承認を作り出したり完了扱いにしたりしません。 |
+| 別の項目が競合する枠や実行を保有している | 待機して保有者の状態を確認します。停止や保有の証拠が不明なら残された証拠を調べます。無条件に再試行したり他者の利用枠を解放したり、包括承認を求めたりしません。無関係な作業は別です。 |
+| 人の判断を求められている | 実際の質問、証拠、再開条件を権限者に示します。レビュー要求、信号の色、コマンドの成功は、いずれも承認ではありません。 |
+| 合意した変更範囲や確認内容が合わなくなった | 範囲外の編集や未承認の実行前に止まります。変更が認められる場合は同じ ID を維持し、並行枠を保有していれば[停止と正確な利用枠の解放](../reference/parallel-work-items.ja.md)を先に行います。承認済み変更を現在の Contract ダイジェストとともに `work-item amend --request` で記録します。実行履歴や証拠は直接編集せず、新しい事前確認と影響を受けた検証を行います。必要な場合は枠を取り直します。[変更対象と権限](../reference/contract-fields.ja.md)を参照してください。 |
+| 失敗した、または操作が反映されたか不明 | 証拠を残し、同じ作業項目の状態や結果を確認します。範囲内で原因を修正し、現在認められた場合だけ失敗した段階から再開します。明示的な復旧を求められたら、現在の証拠に紐づく[復旧判断](../reference/command-workflows.ja.md)を用います。実質的な範囲、権限または基点が変わる場合は、責任者の判断を得てから進み、承継関係のない新規項目で回避しません。 |
+
+エージェントも CLI または MCP の `work_item_status` で正確な ID を調べます。ツールの JSON をそのまま渡さず、人に必要な一つの判断を示します。[エージェントの手順](../reference/agent-workflow.ja.md)と[コマンド・MCP リファレンス](../reference/commands.ja.md)を参照してください。
+
+## 3. 宣言した確認を実行し、結果を見える形で渡す
+
+許可された範囲で変更し、確認対象のソースをローカルでコミットします。材料レビューはそのコミットを読みます。`.ai/` 外にステージ済み・未ステージ・未追跡の変更があると要求を作成できません。生成記録は Runtime に任せます。コミットに対して材料を確認し、事前確認を更新します。
 
 ```bash
 ai-cockpit work-item material-review plan --repo "$repo" --id "$id"
 ai-cockpit preflight --repo "$repo" --contract "$repo/.ai/work-items/active/$id.contract.json"
 ```
 
-読み取り専用の計画でパス、検出事項、未確定事項を確認します。現在の preflight が `run_verification` を許可した場合に限り、宣言した検証を実行します。判断が必要な場合はそこで止まり、Runtime の案内に従ってください。
+パス、指摘、不明点を確認します。事前確認が `run_verification` を認めたら、`--command` や `--args` を付けずに **Contract の宣言済み確認**を実行します。始めずに計画だけを見るには `--plan-only` を使います。検証結果を読んでから `finish` へ進みます。
 
 ```bash
-ai-cockpit verify --repo "$repo" --work-item "$id" --command cargo --args test,--workspace --workers 1
+ai-cockpit verify --repo "$repo" --work-item "$id"
+```
+
+```bash
 ai-cockpit finish --repo "$repo" --id "$id"
+ai-cockpit work-item outcome --repo "$repo" --id "$id" --language ja
 ```
 
-Contract に記載されたプロジェクトのコマンドを使います。Cargo は一例です。
-範囲が明確で、実際の変更と基本チェックが揃ったらレビューできます。merge には、必要な検証、
-実行権限、最新の証拠が揃っていることが必要です。Draft PR や MR はレビューの場です。
-検証、チームによる merge の承認、Runtime での完了判断はそれぞれの証拠で確認します。
+`Outcome: 🟢` / `Outcome: 🟡` / `Outcome: 🔴` を人が見える独立したメッセージとして渡します。MCP なら `work_item_outcome` で表示できます。生の JSON や折り畳まれたツール出力では代用できません。確認した内容、残る不明点、人の対応が必要か、次の操作を伝えます。`finish` に失敗した場合は、元のエラーと保存された結果の両方を残します。緑でも進めるのは現在許された段階までです。**レビュー可能とマージ可能、確認合格と承認・完了は別です。**
 
-Preflight が人間の判断を要求した場合だけ Runtime review を示してその判断を求めます。
-`verification_pending` は declared evidence の収集にだけ進め、残る unknown は Runtime が保持します。
+## 4. 適切な手順で完了し、人の承認を代行しない
 
-## Visible Outcome を届ける
+練習は、見える結果と保留中の判断を示した時点で終えられます。通常の変更を引き渡す場合は、許可された時点でのみ `ai-cockpit archive --repo "$repo" --id "$id"` を実行し、アーカイブと[権限者が実際に行った完了判断](../reference/work-item-lifecycle-closure.ja.md#record-authorized-close)をコミットしてから、チーム既存のレビュー付き PR または MR に進みます。例示の承認を写したり、ローカルの確認からマージや片付けを推測したりしません。
 
-人向け handoff を独立した visible message として render します。
+リモートがなければ[通常のローカル手順](../reference/work-item-lifecycle-closure.ja.md#通常のローカル手順)、Contract が外部リソースを明示的に紐づけていれば[外部リソースに紐づく手順](../reference/work-item-lifecycle-closure.ja.md#外部リソースに紐づく手順)を使います。順序と証拠は各手順を正とし、唯一の証拠は残します。
 
-```bash
-AI_COCKPIT_LANGUAGE=ja ai-cockpit work-item outcome --repo "$repo" --id "$id"
-```
-
-Handoff は `Outcome: 🟢`、`Outcome: 🟡`、または `Outcome: 🔴` で始まり、status、unknown、
-evidence、human decision、next action を含みます。Current green Outcome だけが進めます。
-JSON lookup や folded tool result は handoff ではありません。
-
-## 通常の変更を archive して届ける
-
-```bash
-ai-cockpit archive --repo "$repo" --id "$id"
-```
-
-1. archive 一式をローカルで commit します。Runtime が close を許可し、権限のある人が
-   明示的に判断したら、[完了判断を記録](#人による完了判断を記録する)し、生成された記録を
-   push 前に commit します。
-2. remote があるチームでは、作業ブランチを push し、チーム既存のレビュー付き PR または MR で
-   選択した開発ブランチに merge します。チームが定めたチェックを通し、明示された hosted 証拠は該当する hosted
-   チェックで取得します。remote がない場合は
-   [通常のローカル手順](../reference/work-item-lifecycle-closure.ja.md#通常のローカル手順)を参照してください。
-3. 作業ブランチの正確な head が意図した対象に merge され、archive と完了判断の記録が
-   対象に届いたことを確認します。squash や rebase では、チームが確認した merge 記録を使います。
-   対象を同期した後、チームの Git 手順に従い、該当する worktree とローカルおよび remote の
-   作業ブランチだけを片付けます。merge が未確認の場合や、証拠の唯一のコピーがある場合は
-   worktree を保持します。片付け後は残っている checkout をコマンドの対象にします。
-
-## 明示的に紐づけた外部リソースを完了する
-
-[外部リソースに紐づく手順と証拠の要件](../reference/work-item-lifecycle-closure.ja.md#外部リソースに紐づく手順)
-に従います。必要な merge と受け入れを終えたら、定められた順序で archive と基準ブランチの同期を行い、
-合意済みの計画で指定リソースを片付けます。必要な証拠を取得できるまでブランチを保持します。
-残っている checkout から、対象の識別情報に紐づいた観測を記録し、終端の証拠を検証してから
-完了判断を記録します。
-
-```bash
-repo=/path/to/synchronized-surviving-checkout
-ai-cockpit work-item finalize --repo "$repo" --id "$id" --input /path/to/provider-receipt.json
-ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
-```
-
-## 人による完了判断を記録する
-
-上の該当する手順で、close を記録する時点を確認します。実際の判断者、適用されるポリシー、
-理由、現在の証拠、判断時刻を入力します。以下は明示的に承認した場合の例です。
-
-```bash
-decision_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-ai-cockpit close --repo "$repo" --id "$id" --human-decision approved --actor human:repository-owner --authority-source repository-review-policy --reason "レビューした作業範囲と最新の証拠に基づいて完了を承認した。" --evidence-ref ".ai/evidence/WI-990001-example.verification.json" --policy-ref "repository-review-policy" --decided-at "$decision_time" --resume-condition none
-```
-
-## 完了時の証拠の読み方
-
-検証と人による完了判断はそれぞれの記録を確認します。外部リソースに紐づく作業では
-provider の finalization 記録も確認します。失敗した遷移や未確認の遷移は完了扱いにせず、
-証拠と再開条件を残します。既存の記録はそのまま保ち、宣言のない利用者向けの便益は未確認のままにします。
-
-[Standard adoption guide](standard-adoption-guide.ja.md) | [English](first-work-item.md) | [中文](first-work-item.zh-CN.md)
+[最初の案内](README.ja.md) | [English](first-work-item.md) | [中文](first-work-item.zh-CN.md)
