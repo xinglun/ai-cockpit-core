@@ -49,7 +49,17 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
                 .any(|d| d.contains("archive_committed_cleanup_authority_withdrawn"))
         );
         assert!(status.progress_facts["archiveCleanupDuplicatesRetained"] > 0);
-        assert_eq!(status.safe_actions, ["refresh_status", "stop"]);
+        assert_eq!(status.completion_domains["closure"], "open");
+        assert_eq!(status.completion_domains["archiveJournalCleanup"], "held");
+        assert!(status.blocking);
+        assert_eq!(status.safe_actions, ["read_outcome", "refresh_status"]);
+        assert_eq!(
+            status
+                .action_explanation
+                .as_ref()
+                .and_then(|explanation| explanation.recommended_action.as_deref()),
+            Some("read_outcome")
+        );
         assert_eq!(fs::read(&plan).unwrap(), journal);
         assert_eq!(
             [&active, &archive, &decisions, &evidence, &transaction]
@@ -57,9 +67,9 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
             before
         );
     }
-    if let Some(binary) = binary {
+    if let Some(binary) = binary.as_deref() {
         let whole = namespace_bytes(root);
-        for payload in adapter_responses(&binary, root) {
+        for payload in adapter_responses(binary, root) {
             assert_eq!(payload["lifecyclePhase"], "archived", "{payload}");
             assert_eq!(
                 payload["taskAuthorization"]["state"], "withdrawn",
@@ -71,7 +81,7 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
             );
             assert_eq!(
                 payload["safeActions"],
-                serde_json::json!(["refresh_status", "stop"]),
+                serde_json::json!(["read_outcome", "refresh_status"]),
                 "{payload}"
             );
             assert!(
@@ -83,6 +93,69 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
         }
         assert_eq!(namespace_bytes(root), whole);
     }
+    let close_path = decisions.join(format!("{WI}.close.json"));
+    let close = serde_json::json!({
+        "schemaVersion":1,"workItemId":WI,"repositoryId":crate::repository_id(root),
+        "state":"closed","decisionState":"confirmed","humanDecision":"approved",
+        "structuredDecision":{
+            "decision":"approved","actor":"human:fixture","authoritySource":"fixture:approved-existing-close",
+            "reason":"An independently confirmed synthetic historical close.","decidedAt":"2026-12-11T00:00:00Z",
+            "evidenceRefs":[],"policyRefs":[],"resumeCondition":null
+        }
+    });
+    let mut foreign_close = close.clone();
+    foreign_close["workItemId"] = serde_json::json!("WI-FOREIGN-CLOSE");
+    fs::write(&close_path, serde_json::to_vec(&foreign_close).unwrap()).unwrap();
+    let foreign_status = crate::work_item_status_snapshot_with_runtime(root, WI, &runtime).unwrap();
+    assert_eq!(foreign_status.lifecycle_phase, "archived");
+    assert_eq!(foreign_status.completion_domains["closure"], "open");
+    assert!(foreign_status.blocking);
+    fs::write(&close_path, serde_json::to_vec(&close).unwrap()).unwrap();
+    assert!(
+        crate::historical_compatibility::close_decision_is_valid_for_status(
+            root,
+            WI,
+            &crate::repository_id(root).to_string(),
+        )
+    );
+    let closed_before = namespace_bytes(root);
+    let closed_status = crate::work_item_status_snapshot_with_runtime(root, WI, &runtime).unwrap();
+    assert_eq!(closed_status.lifecycle_phase, "closed");
+    assert_eq!(closed_status.completion_domains["closure"], "closed");
+    assert_eq!(
+        closed_status.completion_domains["archiveJournalCleanup"],
+        "held"
+    );
+    assert!(!closed_status.blocking);
+    assert_eq!(
+        closed_status.safe_actions,
+        ["read_outcome", "refresh_status"]
+    );
+    if let Some(binary) = binary.as_deref() {
+        for payload in adapter_responses(binary, root) {
+            assert_eq!(payload["lifecyclePhase"], "closed", "{payload}");
+            assert_eq!(
+                payload["completionDomains"]["closure"], "closed",
+                "{payload}"
+            );
+            assert_eq!(
+                payload["completionDomains"]["archiveJournalCleanup"], "held",
+                "{payload}"
+            );
+            assert_eq!(payload["blocking"], false, "{payload}");
+            assert_eq!(
+                payload["safeActions"],
+                serde_json::json!(["read_outcome", "refresh_status"]),
+                "{payload}"
+            );
+        }
+    }
+    if let Some(binary) = binary.as_deref() {
+        for outcome in adapter_read_responses(binary, root, "outcome", "work_item_outcome") {
+            assert!(outcome.is_object(), "{outcome}");
+        }
+    }
+    assert_eq!(namespace_bytes(root), closed_before);
     let archived_summary = archive.join(format!("{WI}.summary.json"));
     let summary = fs::read(&archived_summary).unwrap();
     let mut changed = summary.clone();
@@ -99,6 +172,32 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
     assert_eq!(bytes_by_name(&active), before[0]);
     assert_eq!(bytes_by_name(&decisions), before[2]);
     assert_eq!(bytes_by_name(&evidence), before[3]);
+    fs::write(&archived_summary, summary).unwrap();
+    let independent = "WI-INDEPENDENT-ARCHIVE-CLEANUP";
+    start_work_item_with_options(
+        root,
+        independent,
+        "Observe an independent synthetic Work Item",
+        "Leave the withdrawn cleanup isolated",
+        &["README.md".into()],
+        &WorkItemStartOptions {
+            authority: "authorized".into(),
+            acceptance_criteria: vec!["original archive remains untouched".into()],
+            verification_commands: vec!["git diff --check".into()],
+            ..WorkItemStartOptions::default()
+        },
+    )
+    .unwrap();
+    let status =
+        crate::work_item_status_snapshot_with_runtime(root, independent, &runtime).unwrap();
+    assert_ne!(status.lifecycle_phase, "closed");
+    assert!(
+        !status
+            .blockers
+            .iter()
+            .any(|blocker| blocker == "archive_committed_cleanup_authority_withdrawn")
+    );
+    assert_eq!(fs::read(&plan).unwrap(), journal);
 }
 
 pub(super) fn adapter_runtime(binary: &Path) -> RuntimeContext {
@@ -131,10 +230,19 @@ pub(super) fn namespace_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf
 }
 
 pub(super) fn adapter_responses(binary: &Path, root: &Path) -> [serde_json::Value; 2] {
+    adapter_read_responses(binary, root, "status", "work_item_status")
+}
+
+fn adapter_read_responses(
+    binary: &Path,
+    root: &Path,
+    cli_operation: &str,
+    mcp_name: &str,
+) -> [serde_json::Value; 2] {
     use std::{io::Write, process::Stdio};
 
     let cli = Command::new(binary)
-        .args(["work-item", "status", "--id", WI, "--json", "--repo"])
+        .args(["work-item", cli_operation, "--id", WI, "--json", "--repo"])
         .arg(root)
         .output()
         .unwrap();
@@ -149,7 +257,7 @@ pub(super) fn adapter_responses(binary: &Path, root: &Path) -> [serde_json::Valu
         .unwrap();
     let request = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "work_item_status", "arguments": {"workItemId": WI}}
+        "params": {"name": mcp_name, "arguments": {"workItemId": WI}}
     });
     writeln!(mcp.stdin.take().unwrap(), "{request}").unwrap();
     let mcp = mcp.wait_with_output().unwrap();

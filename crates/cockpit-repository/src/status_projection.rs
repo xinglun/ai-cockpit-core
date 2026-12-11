@@ -2585,11 +2585,34 @@ fn work_item_status_in_view(
     };
     let withdrawn_archive_cleanup_held = withdrawn_archive.is_some();
     if let Some(archive) = withdrawn_archive {
-        lifecycle_phase = archive.phase;
+        let preserves_close = archive.preserves_close(
+            close_decision_valid
+                || (!archived
+                    && close_decision_is_valid_for_status(
+                        &root,
+                        work_item_id,
+                        &contract.repository_id,
+                    )),
+            frozen_usage_invalid,
+        );
+        lifecycle_phase = if preserves_close {
+            "closed".into()
+        } else {
+            archive.phase
+        };
         governance_state = "yellow".into();
-        activity_health = "waiting".into();
-        blocking = true;
-        completion_domains.insert("closure".into(), "open".into());
+        activity_health = if preserves_close {
+            "inactive"
+        } else {
+            "waiting"
+        }
+        .into();
+        blocking = !preserves_close;
+        completion_domains.insert(
+            "closure".into(),
+            if preserves_close { "closed" } else { "open" }.into(),
+        );
+        completion_domains.insert("archiveJournalCleanup".into(), "held".into());
         completion_domains.insert("resourceCleanup".into(), "held".into());
         governance_permissions = vec!["read_status".into(), "read_outcome".into()];
         source_digests.insert("archiveManifest".into(), archive.manifest_digest);
@@ -2598,11 +2621,13 @@ fn work_item_status_in_view(
             archive.active_duplicates,
         );
         let code = "archive_committed_cleanup_authority_withdrawn";
-        blockers.push(code.into());
+        if !preserves_close {
+            blockers.push(code.into());
+        }
         diagnostics.push(format!(
-            "{code}: the exact archive manifest and records verified; any remaining active copies were left untouched. The archive committed, but its cleanup authority was withdrawn. Do not resend archive or remove files. Review the preserved result; only separately authorized cleanup may be considered."
+            "{code}: the exact archive manifest and records verified; the journal and any active copies were left untouched. Do not resend archive or run settlement under withdrawn authority. Read the preserved Outcome with `ai-cockpit work-item outcome --repo <repo> --id {work_item_id} --json` (MCP `work_item_outcome`). Only separately authorized cleanup may be considered. Independent Work Items can continue."
         ));
-        safe_actions = vec!["stop".into()];
+        safe_actions = vec!["read_outcome".into()];
     } else if !archived {
         use super::lifecycle_lock_guard::ordinary_finish::{self, Observation};
         match ordinary_finish::observe(&root, work_item_id, Some(runtime)) {
