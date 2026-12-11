@@ -39,7 +39,7 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
         .collect::<Vec<_>>()
         .join("\n");
     for required in [
-        "suite: [boundaries, repository-library]",
+        "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
         "fail-fast: false",
         "max-parallel: 2",
     ] {
@@ -342,7 +342,17 @@ fn fixture(event: &str) -> TempDir {
 }
 
 fn run(root: &Path, event: &str, suites_result: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    run_selected(root, event, suites_result, None)
+}
+
+fn run_selected(root: &Path, event: &str, suites_result: &str, selection: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+    if let Some(selection) = selection {
+        command.env("WINDOWS_SELECTED_SUITES", selection);
+    } else {
+        command.env_remove("WINDOWS_SELECTED_SUITES");
+    }
+    command
         .arg("__windows-suite-aggregate")
         .current_dir(root)
         .env("SUITES_RESULT", suites_result)
@@ -590,4 +600,42 @@ fn suite_result_writer_binds_the_current_pr_and_workflow_attempt() {
     assert_eq!(result, expected);
     assert!(!write("2", TESTED).status.success());
     assert_eq!(fs::read(output).unwrap(), bytes);
+}
+
+#[test]
+fn windows_selected_suites_require_exact_same_run_evidence_without_counting_omissions() {
+    let root = fixture("pull_request");
+    let ignored = root
+        .path()
+        .join("target/windows-results/repository-library");
+    let selected = Some(r#"["boundaries"]"#);
+    assert_single_failure(
+        run_selected(root.path(), "pull_request", "success", selected),
+        "unexpected receipt for an unselected Windows suite",
+    );
+    fs::remove_dir_all(ignored).unwrap();
+    let one = run_selected(root.path(), "pull_request", "success", selected);
+    assert!(one.status.success(), "{one:?}");
+    assert!(String::from_utf8_lossy(&one.stdout).contains("the selected Windows suite passed"));
+    assert_single_failure(
+        run_selected(root.path(), "pull_request", "skipped", selected),
+        "Windows matrix did not complete successfully",
+    );
+    assert_single_failure(
+        run_selected(
+            root.path(),
+            "pull_request",
+            "success",
+            Some(r#"["boundaries","boundaries"]"#),
+        ),
+        "invalid selected Windows suites",
+    );
+    let no_receipts = tempfile::tempdir().unwrap();
+    let none = run_selected(no_receipts.path(), "pull_request", "skipped", Some("[]"));
+    assert!(none.status.success(), "{none:?}");
+    assert!(String::from_utf8_lossy(&none.stdout).contains("not applicable"));
+    assert_single_failure(
+        run_selected(no_receipts.path(), "pull_request", "success", Some("[]")),
+        "Windows matrix did not complete successfully",
+    );
 }

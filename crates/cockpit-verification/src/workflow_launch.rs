@@ -138,6 +138,9 @@ pub(crate) fn validate_direct_launch(input: &str) -> Result<(), String> {
         "$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding" => {
             args == ["--record-tested-impact"]
         }
+        "$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" => {
+            args == ["--select-platform-impact"]
+        }
         "$CI_MAC_WARNING_RUNNER"
         | "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" => {
             if let ["check-command", "--", "cargo", command @ ..] = args.as_slice() {

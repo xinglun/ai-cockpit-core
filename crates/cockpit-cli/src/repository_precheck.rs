@@ -2049,8 +2049,8 @@ fn check_ci_scheduling(ci: &str) -> Result<()> {
     require_contains(ci, "needs: route", "route dependency")?;
     require_contains(
         ci,
-        "needs.route.outputs.profile != 'light'",
-        "heavy jobs excluded from light routes",
+        "needs.platform-impact.outputs.windows_any != 'false'",
+        "platform plan must govern native Windows fanout",
     )
 }
 
@@ -2805,7 +2805,7 @@ fn check_windows_split_policy(ci: &str) -> Result<()> {
     check_windows_repository_library_registration(suites)?;
     for (expected, label) in [
         (
-            "suite: [boundaries, repository-library]",
+            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
             "Windows suite matrix",
         ),
         ("fail-fast: false", "independent Windows suite results"),
@@ -2855,7 +2855,7 @@ fn check_windows_aggregate_route(ci: &str) -> Result<()> {
     let aggregate = job_block(ci, "windows-runtime")?;
     for (expected, label) in [
         (
-            "needs: [route, windows-runtime-suites]",
+            "needs: [route, platform-impact, windows-runtime-suites]",
             "Windows aggregate dependencies",
         ),
         (
@@ -2935,58 +2935,57 @@ fn check_windows_aggregate_results(ci: &str) -> Result<()> {
     Ok(())
 }
 
-const INDEPENDENT_VALIDATION_JOBS: [&str; 4] = [
-    "quality",
-    "windows-runtime-suites",
-    "macos-workspace",
-    "v1-behavioral-oracle",
+const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 4] = [
+    ("windows-runtime-suites", "windows_any", false),
+    ("macos-workspace", "mac_workspace", true),
+    ("sbom_smoke", "linux_sbom_smoke", true),
+    ("v1-behavioral-oracle", "v1_behavioral_oracle", false),
 ];
 
 fn check_convergence_validation_fanout(ci: &str) -> Result<()> {
-    for name in INDEPENDENT_VALIDATION_JOBS {
-        let block = job_block(ci, name)?;
-        if !block.contains("\n    needs: route\n") {
-            bail!("{name} must depend on the shared route only");
-        }
-        if block.contains("needs: [") {
-            bail!("{name} must not serialize behind another validation job");
-        }
-    }
-    if ci.contains("\n    needs: quality\n") {
-        bail!("independent CI validation must not wait for quality");
-    }
-    Ok(())
+    check_independent_validation_dependencies(ci)
 }
 
 fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
-    for name in INDEPENDENT_VALIDATION_JOBS {
+    for name in ["quality", "platform-impact"] {
+        require_contains(
+            job_block(ci, name)?,
+            "\n    needs: route\n",
+            "platform planner and quality depend only on the shared route",
+        )?;
+    }
+    let planner = job_block(ci, "platform-impact")?;
+    for expected in [
+        "steps.platform_controller.outputs.commit == github.workflow_sha",
+        "name: ci-tested-impact",
+        "name: ci-platform-selection",
+        "--select-platform-impact",
+    ] {
+        require_contains(planner, expected, "trusted platform-impact route")?;
+    }
+    for (name, field, pr_only) in PLATFORM_VALIDATION_JOBS {
         let block = job_block(ci, name)?;
-        let dependencies = block
-            .lines()
-            .filter_map(|line| line.strip_prefix("    needs:"))
-            .map(str::trim)
-            .collect::<Vec<_>>();
-        if dependencies.as_slice() != ["route"] {
-            bail!(
-                "workflow static policy failed: validation job must depend only on route: {name}"
-            );
-        }
+        require_contains(
+            block,
+            "\n    needs: [route, platform-impact]\n",
+            "native validation jobs depend only on route and platform planning",
+        )?;
+        let event = if pr_only {
+            "github.event_name == 'pull_request' && "
+        } else {
+            ""
+        };
+        let expected = format!(
+            "\n    if: \"!cancelled() && {event}needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.{field} != 'false')\"\n"
+        );
+        require_contains(
+            block,
+            &expected,
+            "verified platform guard with full fallback",
+        )?;
     }
     if ci.lines().any(|line| line == "    needs: quality") {
         bail!("workflow static policy failed: validation jobs must not wait for quality");
-    }
-    for (name, label) in [
-        ("windows-runtime-suites", "Windows suite light-route guard"),
-        (
-            "v1-behavioral-oracle",
-            "behavioral oracle light-route guard",
-        ),
-    ] {
-        require_contains(
-            job_block(ci, name)?,
-            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'",
-            label,
-        )?;
     }
     Ok(())
 }

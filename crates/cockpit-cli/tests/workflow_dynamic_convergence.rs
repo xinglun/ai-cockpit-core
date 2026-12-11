@@ -1163,7 +1163,7 @@ fn workflow_validation_fanout_checks_the_complete_declaration_read_only() {
     let directory = fixture.path().join(".github/workflows");
     fs::create_dir_all(&directory).unwrap();
     let workflow = directory.join("ci.yml");
-    let input = "jobs:\n  route:\n    runs-on: ubuntu-24.04\n  quality:\n    needs: route\n  windows-runtime-suites:\n    needs: route\n  macos-workspace:\n    needs: route\n  v1-behavioral-oracle:\n    needs: route\n";
+    let input = include_str!("../../../.github/workflows/ci.yml");
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
             .args(["__workflow-source-facts", "--repo"])
@@ -1183,7 +1183,7 @@ fn workflow_validation_fanout_checks_the_complete_declaration_read_only() {
     assert_eq!(failed.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&failed.stderr)
-            .contains("independent CI validation must not wait for quality")
+            .contains("validation jobs must not wait for quality")
     );
     assert_eq!(fs::read_to_string(&workflow).unwrap(), broken);
     fs::remove_file(&workflow).unwrap();
@@ -1693,9 +1693,9 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
         ),
         ("needs: route", "needs: validation", "route dependency"),
         (
-            "needs.route.outputs.profile != 'light'",
-            "needs.route.outputs.profile != 'strict'",
-            "heavy jobs excluded from light routes",
+            "needs.platform-impact.outputs.windows_any != 'false'",
+            "needs.platform-impact.outputs.windows_any != 'true'",
+            "platform plan must govern native Windows fanout",
         ),
     ] {
         let changed = workflow.replace(before, after);
@@ -1763,7 +1763,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
     for (phase, original, changed, diagnostic) in [
         (
             "windows-aggregate-route",
-            "needs: [route, windows-runtime-suites]",
+            "needs: [route, platform-impact, windows-runtime-suites]",
             "needs: route",
             "Windows aggregate dependencies",
         ),
