@@ -1687,6 +1687,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("resourceQuarantineProjection", &RESOURCE_QUARANTINE_PROJECTION, RESOURCE_QUARANTINE_PROJECTION_INPUTS),
     ("logicalRetirementVerification", &LOGICAL_RETIREMENT_VERIFICATION, LOGICAL_RETIREMENT_VERIFICATION_INPUTS),
     ("logicalRetirementCommit", &LOGICAL_RETIREMENT_COMMIT, LOGICAL_RETIREMENT_COMMIT_INPUTS),
+    ("compositionScopeCustody", &COMPOSITION_SCOPE_CUSTODY, COMPOSITION_SCOPE_CUSTODY_INPUTS),
     ("discoveryBackfillPublication", &DISCOVERY_BACKFILL_PUBLICATION, DISCOVERY_BACKFILL_PUBLICATION_INPUTS),
     ("compositionLaunchCustody", &COMPOSITION_LAUNCH_CUSTODY, COMPOSITION_LAUNCH_CUSTODY_PRODUCERS),
     ("compositionBackendAdmission", &COMPOSITION_BACKEND_ADMISSION, COMPOSITION_BACKEND_ADMISSION_INPUTS),
@@ -2233,4 +2234,21 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store/logical_resource_retirement.rs",
+];
+
+pub(super) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_scope_custody.rs",
+    positive: "composition_scope_custody::covered_scope_cannot_skip_live_or_unproven_owner",
+    negative: "composition_scope_custody::absent_owner_releases_an_armed_scope_without_exact_stop",
+    assertion: "assert(decision.0)",
+};
+pub(super) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/resource_claim_rule.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/composition_scope_store.rs",
+    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
 ];

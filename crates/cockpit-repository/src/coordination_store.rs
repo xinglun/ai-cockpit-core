@@ -262,6 +262,21 @@ impl CoordinationStore {
             .join(format!("{work_item_id}.json"))
     }
 
+    pub(crate) fn read_composition_scope_registration(
+        &self,
+        work_item_id: &str,
+    ) -> Result<WorktreeRegistration, CoordinationError> {
+        if !valid_component(work_item_id) {
+            return Err(CoordinationError::RecoveryRequired(
+                "invalid composition scope participant".into(),
+            ));
+        }
+        let registration: WorktreeRegistration =
+            self.read_json(&self.registration_path(work_item_id))?;
+        validate_registration(&registration)?;
+        Ok(registration)
+    }
+
     pub fn register(
         &self,
         registration: WorktreeRegistration,
@@ -1897,15 +1912,15 @@ impl CoordinationStore {
         })
     }
 
-    pub(crate) fn try_begin_composition(&self) -> Result<File, CoordinationError> {
+    pub(crate) fn try_begin_composition_compatibility(&self) -> Result<File, CoordinationError> {
         let path = self.root.join(".composition.lock");
         let lock = open_lock_file(&path)?;
-        match try_lock_exclusive(&lock) {
-            Ok(true) => Ok(lock),
-            Ok(false) => Err(CoordinationError::RecoveryRequired(
-                "a composition request is already in progress for this coordination store; recheck work-item outcome --json with the same --repo and --id, or MCP work_item_outcome".into(),
+        match lock.try_lock_shared() {
+            Ok(()) => Ok(lock),
+            Err(std::fs::TryLockError::WouldBlock) => Err(CoordinationError::RecoveryRequired(
+                "composition_legacy_runtime_busy: an exclusive legacy Runtime still owns this repository; this request has not started; wait for that Runtime and do not retry automatically".into(),
             )),
-            Err(source) => Err(CoordinationError::Io { path, source }),
+            Err(std::fs::TryLockError::Error(source)) => Err(CoordinationError::Io { path, source }),
         }
     }
 

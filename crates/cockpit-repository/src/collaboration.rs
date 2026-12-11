@@ -2637,9 +2637,8 @@ pub fn pause_unknown_composition(
     work_item_id: &str,
     attempt_id: &str,
 ) -> Result<CoordinationRequest, CoordinationError> {
-    let _composition_lock = store.try_begin_composition()?;
-    let catalog = load_native_composition_parent_catalog(store.root())
-        .map_err(CoordinationError::RecoveryRequired)?;
+    let catalog = read_stable_composition_parent_catalog(store.root())
+        .map_err(|error| CoordinationError::RecoveryRequired(error.to_string()))?;
     let view = catalog
         .latest_for_work_item(work_item_id)
         .filter(|view| view.attempt_id == attempt_id)
@@ -2658,30 +2657,71 @@ pub fn pause_unknown_composition(
         CoordinationError::RecoveryRequired(
             composition_recovery_guidance(&view, Some(&reason), None).0,
         )
-    });
-    coordination_confirmed_pause_rule::pause_after_exact_stop_receipt!(validated_receipt, receipt => store.record_confirmed_composition_pause(
-        CoordinationRequest {
-            schema_version: cockpit_protocol::COLLABORATION_SCHEMA_VERSION,
-            request_id: composition_reconciliation_pause_id(&view.attempt_id),
-            repository_id: receipt.repository_id.clone(),
-            target_work_item_id: work_item_id.into(),
-            target_generation: receipt.generation,
-            intent: CoordinationIntent::RequestSafePause,
-            state: CoordinationRequestState::SafelyPaused,
-            reason: format!("Preserve unknown result for stopped composition attempt {}", view.attempt_id),
+    })?;
+    let state_dir = store.root().join("compositions");
+    let pause_nonce = cockpit_verification::new_composition_run_nonce();
+    let pause_lease = crate::composition_scope_store::CompositionScopeLease::begin(
+        store,
+        work_item_id,
+        validated_receipt.generation,
+        format!("pause-{pause_nonce}"),
+        pause_nonce,
+        view.binding.clone(),
+        |occupied| {
+            composition_supervision::scope_stop_verified(
+                &catalog,
+                occupied,
+                Some(attempt_id),
+                &state_dir,
+            )
         },
-        |registration| {
-            if !coordination_confirmed_pause_rule::may_record_pause_for_current_owner!(
-                receipt.attempt_id == view.attempt_id,
-                composition_pause_matches_registration(&view, registration)
-            ) {
-                return Err(CoordinationError::RecoveryRequired(
-                    "the stopped attempt does not bind the current integration owner registration; recheck Outcome".into(),
-                ));
-            }
-            Ok(())
-        },
-    ))
+    )?;
+    let result = (|| {
+        let fresh = read_stable_composition_parent_catalog(store.root())
+            .map_err(|error| CoordinationError::RecoveryRequired(error.to_string()))?;
+        let fresh_view = fresh
+            .latest_for_work_item(work_item_id)
+            .filter(|current| current.attempt_id == attempt_id)
+            .ok_or_else(|| {
+                CoordinationError::RecoveryRequired(
+                    "a newer composition exists; inspect the owning Work Item Outcome".into(),
+                )
+            })?;
+        let validated_receipt =
+            cockpit_verification::composition::stopped_unknown_composition_receipt(
+                &fresh,
+                &fresh_view,
+                &state_dir,
+            )
+            .map_err(CoordinationError::RecoveryRequired);
+        coordination_confirmed_pause_rule::pause_after_exact_stop_receipt!(validated_receipt, receipt => store.record_confirmed_composition_pause(
+            CoordinationRequest {
+                schema_version: cockpit_protocol::COLLABORATION_SCHEMA_VERSION,
+                request_id: composition_reconciliation_pause_id(&fresh_view.attempt_id),
+                repository_id: receipt.repository_id.clone(),
+                target_work_item_id: work_item_id.into(),
+                target_generation: receipt.generation,
+                intent: CoordinationIntent::RequestSafePause,
+                state: CoordinationRequestState::SafelyPaused,
+                reason: format!("Preserve unknown result for stopped composition attempt {}", fresh_view.attempt_id),
+            },
+            |registration| {
+                if !coordination_confirmed_pause_rule::may_record_pause_for_current_owner!(
+                    receipt.attempt_id == fresh_view.attempt_id,
+                    composition_pause_matches_registration(&fresh_view, registration)
+                ) {
+                    return Err(CoordinationError::RecoveryRequired(
+                        "the stopped attempt does not bind the current integration owner registration; recheck Outcome".into(),
+                    ));
+                }
+                Ok(())
+            },
+        ))
+    })();
+    if let Err(error) = pause_lease.finish() {
+        eprintln!("composition pause scope retained: {error}");
+    }
+    result
 }
 
 pub fn request_safe_pause(
