@@ -365,6 +365,22 @@ const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/closeout_recovery/configured_finish.rs",
 ];
 
+const PARALLEL_PR_CONFLICT_HANDOFF: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/parallel_pr_conflict_handoff.rs",
+    positive: "parallel_pr_conflict_handoff::only_current_failed_pr_with_multiple_distinct_bindings_explains_takeover",
+    negative: "parallel_pr_conflict_handoff::stale_conflict_or_lone_work_item_cannot_request_takeover",
+    assertion: "assert(stale || lone)",
+};
+
+const PARALLEL_PR_CONFLICT_HANDOFF_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/work_item_selection.rs",
+    "crates/cockpit-cli/src/work_item_selection/conflict_handoff.rs",
+    "crates/cockpit-cli/src/work_item_selection/conflict_rule.rs",
+    "crates/cockpit-cli/src/ci_quality_route.rs",
+    "crates/cockpit-cli/tests/parallel_pr_conflict_handoff.rs",
+    "tests/ci/gate-plan-artifact/src/select_route.rs",
+];
+
 const PARALLEL_CANDIDATE_IMPACT_REPORT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
     positive: "parallel_candidate_impact_report::omission_requires_current_unselected_impact",
@@ -1843,6 +1859,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
+    ("parallelPrConflictHandoff", &PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS),
     ("parallelCandidateImpactReport", &PARALLEL_CANDIDATE_IMPACT_REPORT, PARALLEL_CANDIDATE_IMPACT_INPUTS),
     (
         "verifiedNoChangeDevelopment",

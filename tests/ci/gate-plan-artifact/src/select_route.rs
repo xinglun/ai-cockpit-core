@@ -10,6 +10,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../../../crates/cockpit-cli/src/work_item_selection/conflict_handoff.rs"]
+mod conflict_handoff;
 mod hosted_active_advisory_rule;
 #[path = "../../../../crates/cockpit-cli/src/hosted_active_availability.rs"]
 mod hosted_active_availability;
@@ -217,15 +219,31 @@ fn select(workspace: &Path) -> Result<()> {
         .arg(workspace)
         .args(["--event", &event, "--head", &head, "--output"])
         .arg(&selection_path);
-    if let Some((reference, url)) = pr {
+    if let Some((reference, url)) = &pr {
         command.args([
             OsString::from("--pr-head-ref"),
-            reference,
+            reference.clone(),
             OsString::from("--pr-url"),
-            url,
+            url.clone(),
         ]);
     }
     let status = command.status()?;
+    if status.code() == Some(2)
+        && fs::symlink_metadata(&selection_path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= 1024 * 1024)
+        && let Ok(bytes) = fs::read(&selection_path)
+        && let Ok(report) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && conflict_handoff::matches(&report, &event, &head)
+        && pr.as_ref().is_some_and(|(reference, url)| {
+            report["prHeadRef"].as_str() == reference.to_str()
+                && report["prUrl"].as_str() == url.to_str()
+        })
+    {
+        eprintln!(
+            "work_item_selection_handoff: {}",
+            serde_json::to_string(&report)?
+        );
+    }
     ensure!(status.success(), "trusted route selector failed: {status}");
     ensure!(
         fs::symlink_metadata(&selection_path)

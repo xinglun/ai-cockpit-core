@@ -82,8 +82,25 @@ fn plan_from_environment(repo: &Path) -> Result<()> {
         base => base.to_owned(),
     };
     let selection = resolve_repo_path(repo, Path::new("target/quality-selection.json"))?;
-    let selection: Selection = serde_json::from_slice(&fs::read(selection)?)
+    let selection_report: serde_json::Value = serde_json::from_slice(&fs::read(selection)?)
         .context("read shared CI work-item selection")?;
+    if selection_report["state"] == "failed" {
+        if crate::work_item_selection::conflict_handoff::matches(&selection_report, &event, &head) {
+            eprintln!(
+                "work_item_selection_handoff: {}",
+                serde_json::to_string(&selection_report)?
+            );
+            anyhow::bail!(
+                "{} {}: {}",
+                selection_report["failureCode"],
+                selection_report["conflictingWorkItemIds"],
+                crate::work_item_selection::conflict_handoff::REMEDIATION
+            );
+        }
+        anyhow::bail!("failed Work Item selection cannot plan an ordinary CI route");
+    }
+    let selection: Selection =
+        serde_json::from_value(selection_report).context("parse current CI work-item selection")?;
     let receipt = Path::new("target/quality-route.json");
     run_gate_plan(GatePlanOptions {
         repo,
