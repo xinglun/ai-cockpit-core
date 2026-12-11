@@ -2381,7 +2381,11 @@ mod required_archived_verification_derivative_regression {
             assert_eq!(
                 selected.iter().map(|item| item.0).collect::<Vec<_>>(),
                 if path == "crates/cockpit-cli/tests/committed_scope_admission.rs" {
-                    vec!["fileSizeExit", "currentScopeAdmission"]
+                    vec![
+                        "executionChecklistEffectiveScope",
+                        "fileSizeExit",
+                        "currentScopeAdmission",
+                    ]
                 } else {
                     vec!["currentScopeAdmission"]
                 }
