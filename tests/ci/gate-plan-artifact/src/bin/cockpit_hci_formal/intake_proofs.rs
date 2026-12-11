@@ -379,6 +379,13 @@ const PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE: ProofRegistration = ProofRegistrati
     assertion: "assert(accepted)",
 };
 
+const PARALLEL_CANDIDATE_RECEIPT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::batch_revalidation_requires_the_original_receipt_and_base",
+    negative: "parallel_candidate_impact_report::another_valid_receipt_cannot_stand_in_for_the_original_batch",
+    assertion: "assert(same_head_other_base || same_head_and_route_other_receipt)",
+};
+
 const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
@@ -1203,6 +1210,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
     ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
     ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),

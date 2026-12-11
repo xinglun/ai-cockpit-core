@@ -35,6 +35,9 @@ mod impact_handoff_rule;
 #[derive(Debug, thiserror::Error)]
 #[error("candidate impact changed before gate launch: {0}")]
 struct DevelopmentPrelaunchRefusal(String);
+
+const REPLAN_IMPACT: &str =
+    "restore a stable checkout and plan a new impact route before rerunning";
 mod report_publication;
 use gate_stop_rule::gate_stop_unconfirmed;
 use report_publication::{PublicationFailure, publish_report};
@@ -380,28 +383,14 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             }
             run_runtime(&binary, repository, &command, "create impact selection")?;
         }
-        let mut impact_validation = vec![
-            "impact-plan".into(),
-            "--repo".into(),
-            repository.display().to_string(),
-            "--manifest".into(),
-            manifest_path.display().to_string(),
-            "--route-receipt".into(),
-            route_path.display().to_string(),
-            "--receipt".into(),
-            impact_path.display().to_string(),
-            "--validate-receipt".into(),
-        ];
-        if options.final_candidate {
-            impact_validation.push("--final-candidate".into());
-        }
-        run_runtime(
+        let impact = validate_development_receipt(
             &binary,
             repository,
-            &impact_validation,
-            "validate impact selection",
+            &manifest_path,
+            &route_path,
+            &impact_path,
+            options.final_candidate,
         )?;
-        let impact: DevelopmentImpactReceipt = read_json_regular(&impact_path, "impact receipt")?;
         if impact.selected_gate_ids.is_empty() && !impact.is_verified_no_change() {
             return Err(EmptyLocalImpact(route_binding).into());
         }
@@ -642,7 +631,26 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         .as_ref()
         .is_some_and(|dispatch| dispatch.receipt.is_verified_no_change())
     {
-        revalidate_dispatch(prepared)?;
+        if let Err(error) = revalidate_dispatch(prepared) {
+            let report = json!({
+                "schemaVersion": 2,
+                "state": "failed",
+                "failurePhase": "execution",
+                "failureRoots": [{
+                    "code": "impact_snapshot_stale",
+                    "gateId": "execution",
+                    "remediation": REPLAN_IMPACT,
+                    "detail": format!("{error:#}")
+                }],
+                "route": route_binding_for_impact_handoff(prepared, false),
+                "coverageClaimed": false,
+                "gates": [],
+                "launchedGateIds": [],
+                "reusedGateIds": []
+            });
+            write_json_atomically(&prepared.report_path, &report)?;
+            return Ok((report, false));
+        }
         let report = json!({
             "schemaVersion": 2,
             "state": "not_applicable",
@@ -814,7 +822,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                     Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
                         launched.pop();
                         candidate_invalidated = true;
-                        let remediation = "restore a stable checkout and plan a new impact route before rerunning";
+                        let remediation = REPLAN_IMPACT;
                         result["state"] = json!("blocked");
                         result["failureCode"] = json!("impact_snapshot_stale");
                         result["remediation"] = json!(remediation);
@@ -920,10 +928,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         && let Err(error) = &current
     {
         let (code, remediation) = if prepared.development.is_some() {
-            (
-                "impact_snapshot_stale",
-                "restore a stable checkout and plan a new impact route before rerunning",
-            )
+            ("impact_snapshot_stale", REPLAN_IMPACT)
         } else {
             (
                 "merge_snapshot_stale",
@@ -968,28 +973,56 @@ fn revalidate_dispatch(prepared: &Prepared) -> Result<()> {
         }
         return Ok(());
     };
+    let validated = validate_development_receipt(
+        &prepared.binary,
+        &prepared.repository,
+        &prepared.manifest_path,
+        &prepared.route_path,
+        &development.path,
+        development.receipt.final_candidate,
+    )?;
+    anyhow::ensure!(
+        impact_handoff_rule::same_candidate_impact!(
+            validated.base_revision == prepared.route.base_revision,
+            validated.head_revision == prepared.route.head_revision,
+            validated.route_receipt_digest == prepared.route.receipt_digest,
+            validated == development.receipt
+        ),
+        "validated development impact does not match the original batch receipt or base"
+    );
+    Ok(())
+}
+
+fn validate_development_receipt(
+    binary: &Path,
+    repository: &Path,
+    manifest: &Path,
+    route_path: &Path,
+    impact_path: &Path,
+    final_candidate: bool,
+) -> Result<DevelopmentImpactReceipt> {
     let mut validation = vec![
         "impact-plan".into(),
         "--repo".into(),
-        prepared.repository.display().to_string(),
+        repository.display().to_string(),
         "--manifest".into(),
-        prepared.manifest_path.display().to_string(),
+        manifest.display().to_string(),
         "--route-receipt".into(),
-        prepared.route_path.display().to_string(),
+        route_path.display().to_string(),
         "--receipt".into(),
-        development.path.display().to_string(),
+        impact_path.display().to_string(),
         "--validate-receipt".into(),
     ];
-    if development.receipt.final_candidate {
+    if final_candidate {
         validation.push("--final-candidate".into());
     }
-    run_runtime(
-        &prepared.binary,
-        &prepared.repository,
+    let stdout = run_runtime(
+        binary,
+        repository,
         &validation,
-        "revalidate local impact",
+        "validate development impact",
     )?;
-    Ok(())
+    serde_json::from_slice(&stdout).context("parse validated development impact receipt")
 }
 
 #[cfg(any(target_os = "linux", windows, test))]
@@ -1796,6 +1829,7 @@ fn run_runtime(
         bail!("local gate planning was interrupted")
     }
     let output = Command::new(binary)
+        .env_remove("AI_COCKPIT_RETURN_VALIDATED_IMPACT_EXECUTION")
         .args(arguments)
         .current_dir(repository)
         .output()

@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission};
+use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -19,6 +19,21 @@ verus! {
             !exact || !no_spawn || !no_cleanup ==> !accepted,
     {
         may_accept_prelaunch_refusal!(exact, no_spawn, no_cleanup)
+    }
+
+    fn batch_revalidation_requires_the_original_receipt_and_base(same_base: bool, same_head: bool, same_route: bool, same_receipt: bool) -> (current: bool)
+        ensures
+            current <==> same_base && same_head && same_route && same_receipt,
+            !same_base || !same_head || !same_route || !same_receipt ==> !current,
+    {
+        same_candidate_impact!(same_base, same_head, same_route, same_receipt)
+    }
+
+    #[cfg(cockpit_verus_batch_receipt_negative)]
+    fn another_valid_receipt_cannot_stand_in_for_the_original_batch() {
+        let same_head_other_base = batch_revalidation_requires_the_original_receipt_and_base(false, true, false, false);
+        let same_head_and_route_other_receipt = batch_revalidation_requires_the_original_receipt_and_base(true, true, true, false);
+        proof { assert(same_head_other_base || same_head_and_route_other_receipt); }
     }
 
     #[cfg(cockpit_verus_prelaunch_negative)]

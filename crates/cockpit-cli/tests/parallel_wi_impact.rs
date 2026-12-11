@@ -287,6 +287,12 @@ fn parallel_fixture_gate_left() {
 #[ignore]
 fn parallel_fixture_gate_right() {
     invocation("parallel_right");
+    if let Ok(replacement) = fs::read_to_string("target/replace-combined-receipts") {
+        let fields: Vec<_> = replacement.lines().collect();
+        assert_eq!(fields.len(), 4);
+        fs::copy(fields[0], fields[2]).unwrap();
+        fs::copy(fields[1], fields[3]).unwrap();
+    }
 }
 #[test]
 #[ignore]
@@ -609,5 +615,120 @@ fn parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_un
     assert_eq!(
         fs::read_to_string(right.join(TRACE)).unwrap(),
         "parallel_common\nparallel_right\n"
+    );
+    git(&primary, &["restore", "--", A]);
+    fs::remove_file(primary.join("target/mutate-left")).unwrap();
+    let left_head = git(&left, &["rev-parse", "HEAD"]);
+    let (other_route, other_impact, alternate) = plan(&primary, &left_head, "other-base", None);
+    assert_eq!(alternate["headRevision"], combined["headRevision"]);
+    assert_ne!(alternate["baseRevision"], combined["baseRevision"]);
+    assert_ne!(alternate["selectedGateIds"], combined["selectedGateIds"]);
+    let (restored_route, restored_impact, restored) = plan(&primary, &base, "restored-base", None);
+    assert_eq!(restored, combined);
+    for (label, own, foreign) in [
+        (
+            "combined",
+            (&route, &impact, &combined),
+            (&other_route, &other_impact),
+        ),
+        (
+            "other-base",
+            (&other_route, &other_impact, &alternate),
+            (&restored_route, &restored_impact),
+        ),
+    ] {
+        fs::write(
+            primary.join("target/replace-combined-receipts"),
+            [
+                foreign.0.as_str(),
+                foreign.1.as_str(),
+                own.0.as_str(),
+                own.1.as_str(),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let report_file = format!("target/replaced-during-{label}-batch.json");
+        let replaced = execute(&primary, own.0, own.1, &report_file);
+        assert!(
+            !replaced.status.success(),
+            "another batch's current receipt cannot verify {label}: {replaced:?}"
+        );
+        let replaced_report = read(&primary, &report_file);
+        let summary = read(&primary, "target/result.json");
+        assert_eq!(replaced_report["state"], "failed");
+        assert_eq!(replaced_report["launchedGateIds"], own.2["selectedGateIds"]);
+        assert_eq!(summary["baseRevision"], own.2["baseRevision"]);
+        assert_eq!(summary["impactReceiptDigest"], own.2["receiptDigest"]);
+        assert_eq!(summary["passed"], false);
+        assert!(summary.get("omittedGates").is_none(), "{summary}");
+        assert!(
+            summary["failureRoots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|root| {
+                    root["code"] == "impact_snapshot_stale"
+                        && root["remediation"]
+                            .as_str()
+                            .is_some_and(|action| action.contains("plan a new impact route"))
+                }),
+            "{summary}"
+        );
+        assert_eq!(read(&primary, own.1), read(&primary, foreign.1));
+    }
+    let (other_route, other_impact, _) = plan(&primary, &left_head, "other-hosted-base", None);
+    fs::write(
+        primary.join("target/replace-combined-receipts"),
+        [
+            other_route.as_str(),
+            other_impact.as_str(),
+            "target/development-stale/route.json",
+            "target/development-stale/impact.json",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let hosted_refusal = cli(
+        &primary,
+        &[
+            "__development-impact",
+            "--base",
+            &base,
+            "--manifest",
+            MANIFEST,
+            "--binary",
+            BINARY,
+            "--expected-head",
+            &current,
+            "--output-dir",
+            "target/development-stale",
+            "--result",
+            "target/development-stale/result.json",
+            "--gate-timeout-seconds",
+            "20",
+        ],
+    );
+    assert!(!hosted_refusal.status.success(), "{hosted_refusal:?}");
+    let refused = read(&primary, "target/development-stale/result.json");
+    assert_eq!(refused["coverage"], "development_partial");
+    assert_eq!(refused["passed"], false);
+    assert_eq!(refused["gateReportState"], "failed");
+    assert_eq!(refused["baseRevision"], combined["baseRevision"]);
+    assert_eq!(refused["impactReceiptDigest"], combined["receiptDigest"]);
+    assert_eq!(refused["launchedGateIds"], selected);
+    assert!(refused.get("omittedGates").is_none(), "{refused}");
+    assert!(
+        refused["failureRoots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|root| {
+                root["code"] == "impact_snapshot_stale"
+                    && root["remediation"]
+                        .as_str()
+                        .is_some_and(|action| action.contains("plan a new impact route"))
+            }),
+        "{refused}"
     );
 }

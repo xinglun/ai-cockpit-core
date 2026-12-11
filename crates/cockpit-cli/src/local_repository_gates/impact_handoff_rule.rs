@@ -13,3 +13,11 @@ macro_rules! may_accept_prelaunch_refusal {
 }
 
 pub(super) use may_accept_prelaunch_refusal;
+
+macro_rules! same_candidate_impact {
+    ($same_base:expr, $same_head:expr, $same_route:expr, $same_validated_receipt:expr) => {
+        $same_base && $same_head && $same_route && $same_validated_receipt
+    };
+}
+
+pub(super) use same_candidate_impact;
