@@ -95,9 +95,13 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
         assert_eq!(namespace_bytes(root), whole);
     }
     let close_path = decisions.join(format!("{WI}.close.json"));
+    let final_report = read_json(&archive.join(format!("{WI}.task-report.json"))).unwrap();
     let close = serde_json::json!({
         "schemaVersion":1,"workItemId":WI,"repositoryId":crate::repository_id(root),
         "state":"closed","decisionState":"confirmed","humanDecision":"approved",
+        "finalReportDigest":cockpit_protocol::digest_json(&final_report).unwrap(),
+        "usageCutoff":final_report["usage"]["cutoff"],
+        "finalReport":final_report,
         "structuredDecision":{
             "decision":"approved","actor":"human:fixture","authoritySource":"fixture:approved-existing-close",
             "reason":"An independently confirmed synthetic historical close.","decidedAt":"2026-12-11T00:00:00Z",
@@ -111,7 +115,15 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
     assert_eq!(foreign_status.lifecycle_phase, "archived");
     assert_eq!(foreign_status.completion_domains["closure"], "open");
     assert!(foreign_status.blocking);
+    let mut corrupt_close = close.clone();
+    corrupt_close["finalReportDigest"] = serde_json::json!(Digest::sha256_bytes(b"wrong report"));
+    fs::write(&close_path, serde_json::to_vec(&corrupt_close).unwrap()).unwrap();
+    let corrupt_status = crate::work_item_status_snapshot_with_runtime(root, WI, &runtime).unwrap();
+    assert_eq!(corrupt_status.lifecycle_phase, "archived");
+    assert_eq!(corrupt_status.completion_domains["closure"], "open");
+    assert!(corrupt_status.blocking);
     fs::write(&close_path, serde_json::to_vec(&close).unwrap()).unwrap();
+    assert!(crate::usage::validate_existing_frozen_usage_and_report(root, WI).is_ok());
     assert!(
         crate::historical_compatibility::close_decision_is_valid_for_status(
             root,
@@ -171,7 +183,12 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
     assert_eq!(fs::read(&archived_summary).unwrap(), changed);
     assert_eq!(fs::read(&plan).unwrap(), journal);
     assert_eq!(bytes_by_name(&active), before[0]);
-    assert_eq!(bytes_by_name(&decisions), before[2]);
+    let mut expected_closed_decisions = before[2].clone();
+    expected_closed_decisions.insert(
+        format!("{WI}.close.json").into(),
+        serde_json::to_vec(&close).unwrap(),
+    );
+    assert_eq!(bytes_by_name(&decisions), expected_closed_decisions);
     assert_eq!(bytes_by_name(&evidence), before[3]);
     fs::write(&archived_summary, summary).unwrap();
     let independent = "WI-INDEPENDENT-ARCHIVE-CLEANUP";
