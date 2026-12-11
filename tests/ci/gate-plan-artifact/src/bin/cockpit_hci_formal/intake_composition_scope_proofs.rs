@@ -22,4 +22,5 @@ pub(super) const COMPOSITION_REGISTERED_SCOPE_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/composition/model.rs",
     "crates/cockpit-verification/src/composition/recovery_policy.rs",
     "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
+    "crates/cockpit-verification/tests/composition.rs",
 ];

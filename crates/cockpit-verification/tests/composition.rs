@@ -1347,6 +1347,123 @@ fn process_start_gate_rejection_is_persisted_without_running_the_node() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt() {
+    use cockpit_verification::CompositionRegisteredScope;
+    use std::collections::BTreeMap;
+
+    let root = repository();
+    let base = run(root.path(), &["rev-parse", "HEAD"]);
+    for replace_generation in [false, true] {
+        let state = tempdir("scope-between-nodes");
+        let first = command("first-node", "git", &["rev-parse", "--verify", "HEAD"]);
+        let mut second = command("second-node", "git", &["rev-parse", "--show-toplevel"]);
+        second.depends_on.push(first.node_id.clone());
+        let binding = binding(&base, vec![base.clone(), base.clone()]);
+        let recorded = CompositionRegisteredScope {
+            owner_work_item_id: "WI-CONSUMER".into(),
+            participant_generations: BTreeMap::from([
+                ("WI-PROVIDER".into(), 1),
+                ("WI-CONSUMER".into(), 1),
+            ]),
+        };
+        assert!(recorded.matches_binding(&binding, 1));
+        let synthetic_current = Arc::new(Mutex::new(recorded.clone()));
+        let observed_first = Arc::new(Mutex::new(None::<CompositionExecutionRecord>));
+        let current_for_gate = Arc::clone(&synthetic_current);
+        let first_for_gate = Arc::clone(&observed_first);
+        let state_for_gate = state.path().to_path_buf();
+        let gate: ProcessStartGate = Arc::new(move |id, spawn| {
+            if id == "second-node" {
+                let attempt = fs::read_dir(&state_for_gate)
+                    .expect("attempt state directory")
+                    .filter_map(|entry| {
+                        let path = entry.expect("attempt entry").path();
+                        if path.extension().is_none_or(|extension| extension != "json") {
+                            return None;
+                        }
+                        let bytes = fs::read(path).expect("read existing checkpoint");
+                        serde_json::from_slice::<CompositionAttempt>(&bytes).ok()
+                    })
+                    .next()
+                    .expect("first node must already be durably observed");
+                let [first] = attempt.execution_records.as_slice() else {
+                    panic!("only the first completed node should be in the checkpoint");
+                };
+                assert_eq!(first.node_id, "first-node");
+                assert!(first.spawned && first.passed && !first.reused);
+                assert_eq!(first.exit_code, Some(0));
+                assert!(!first.stdout.trim().is_empty());
+                assert!(
+                    first_for_gate
+                        .lock()
+                        .unwrap()
+                        .replace(first.clone())
+                        .is_none()
+                );
+                if replace_generation {
+                    // Change only the in-memory fixture view, never a Runtime registration.
+                    let previous = current_for_gate
+                        .lock()
+                        .unwrap()
+                        .participant_generations
+                        .insert("WI-PROVIDER".into(), 2);
+                    assert_eq!(previous, Some(1));
+                }
+            } else {
+                assert_eq!(id, "first-node");
+            }
+            if *current_for_gate.lock().unwrap() != recorded {
+                return Err("composition_registered_scope_changed".into());
+            }
+            spawn()
+        });
+        let input = input(
+            root.path(),
+            state.path(),
+            binding,
+            vec![first, second],
+            vec![CompositionPrecondition::satisfied(
+                "synthetic-registered-generation",
+            )],
+        );
+        let admission: ProcessAdmissionCheck = Arc::new(|_, accept| accept());
+        let attempt = run_composition_with_process_gates(input, admission, gate)
+            .expect("the attempt must retain its execution evidence");
+        let observed =
+            observed_first.lock().unwrap().clone().expect(
+                "the next node must reach the start gate after the first attempt checkpoint",
+            );
+        let durable: CompositionAttempt = serde_json::from_slice(
+            &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(durable.attempt_id, attempt.attempt_id);
+        assert_eq!(durable.execution_records.first(), Some(&observed));
+        assert_eq!(durable.execution_records, attempt.execution_records);
+        let [_, second] = durable.execution_records.as_slice() else {
+            panic!("expected accepted first and recorded second node");
+        };
+        assert_eq!(second.node_id, "second-node");
+        if replace_generation {
+            assert!(!durable.passed);
+            assert_eq!(durable.processes_spawned, 1);
+            assert!(!second.spawned && !second.reused);
+            assert!(second.stdout.is_empty());
+            assert!(
+                second
+                    .stderr
+                    .contains("composition_registered_scope_changed")
+            );
+        } else {
+            assert!(durable.passed);
+            assert_eq!(durable.processes_spawned, 2);
+            assert!(second.spawned && second.passed && !second.reused);
+        }
+    }
+}
+
 fn assert_successful_unowned_execution_and_observation(
     root: &mut TempDir,
     state: &mut TempDir,
