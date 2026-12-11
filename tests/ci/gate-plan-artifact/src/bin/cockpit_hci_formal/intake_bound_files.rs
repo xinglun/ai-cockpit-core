@@ -259,6 +259,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/tests/archive_integrity.rs",
     ENVIRONMENT_DRIFT_RECORD.path,
     PROCESS_CLEANUP_PROJECTION.path,
+    "crates/cockpit-cli/tests/support/parallel_finish_timeout.rs",
     BATCH_MANIFEST_REVIEW.path,
     ORDINARY_VERIFICATION_REUSE.path,
     "crates/cockpit-mcp/src/detected_verification_policy_rule.rs",
