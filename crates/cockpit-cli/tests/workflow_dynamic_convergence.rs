@@ -1750,46 +1750,77 @@ fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchec
             .unwrap()
         + 1;
     let shard = &original[start..end];
-    for changed in [
-        original.replacen(shard, "", 1),
-        original.replacen(shard, &shard.repeat(2), 1),
-        original.replacen(
-            " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
-            " --exact no_such_test",
-            1,
+    let budget_rejection = "Windows repository-library shard 2 needs a bounded timeout";
+    let receipt_rejection =
+        "Windows repository-library receipt must read each native shard outcome";
+    for (case, changed, diagnostic) in [
+        (
+            "missing shard",
+            original.replacen(shard, "", 1),
+            budget_rejection,
         ),
-        original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
-        original.replacen(
-            shard,
-            &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
-            1,
+        (
+            "duplicate shard",
+            original.replacen(shard, &shard.repeat(2), 1),
+            budget_rejection,
         ),
-        original.replacen(
-            "      - name: Record successful Windows suite\n        if: success()",
-            "      - name: Record successful Windows suite\n        if: always()",
-            1,
+        (
+            "no real selector",
+            original.replacen(
+                " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
+                " --exact no_such_test",
+                1,
+            ),
+            "native test commands must use the standalone warning scanner",
         ),
-        original.replacen(
-            "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
-            "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
-            1,
+        (
+            "missing checked result",
+            original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
+            budget_rejection,
         ),
-        original.replacen(
-            "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
-            "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
-            1,
+        (
+            "changed shard timeout",
+            original.replacen(
+                shard,
+                &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
+                1,
+            ),
+            "exact shard command changed: verify remaining Windows repository library behavior",
+        ),
+        (
+            "unconditional success",
+            original.replacen(
+                "      - name: Record successful Windows suite\n        if: success()",
+                "      - name: Record successful Windows suite\n        if: always()",
+                1,
+            ),
+            "Windows suite receipt requires success of both repository-library shards",
+        ),
+        (
+            "duplicate shard receipt",
+            original.replacen(
+                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
+                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
+                1,
+            ),
+            receipt_rejection,
+        ),
+        (
+            "fixed shard receipt",
+            original.replacen(
+                "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
+                "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
+                1,
+            ),
+            receipt_rejection,
         ),
     ] {
-        assert_ne!(changed, original);
+        assert_ne!(changed, original, "{case}");
         fs::write(&path, changed).unwrap();
         let result = policy(&root);
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
         let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            error.contains("Windows repository-library")
-                || error.contains("verify remaining Windows repository library behavior"),
-            "{error}"
-        );
+        assert!(error.contains(diagnostic), "{case}: {error}");
     }
 }
 
