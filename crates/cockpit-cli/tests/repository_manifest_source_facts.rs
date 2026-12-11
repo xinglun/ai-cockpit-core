@@ -289,6 +289,8 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/native_gates.rs",
         "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
         "crates/cockpit-cli/examples/coordination_worktree_processes/current_interface_report.rs",
+        "crates/cockpit-repository/src/archived_reopen.rs",
+        "crates/cockpit-repository/src/lifecycle/finish_reopen_predecessor.rs",
         "tests/ci/development-check/src/main.rs",
     ] {
         let target = fixture.path().join(relative);
@@ -297,6 +299,49 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
     }
     let workflow = fixture.path().join(".github/workflows/ci.yml");
     let text = fs::read_to_string(&workflow).unwrap();
+    let scalar = "    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
+    let folded = "    if: >-\n      always() && github.event_name != 'workflow_dispatch' &&\n      (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
+    let equivalent = text.replacen(scalar, folded, 1);
+    assert_ne!(equivalent, text);
+    fs::write(&workflow, &equivalent).unwrap();
+    let accepted = run(fixture.path());
+    assert!(accepted.status.success(), "{accepted:?}");
+    let obsolete_profile_condition = format!(
+        "{scalar} && (needs.route.result != 'success' || needs.route.outputs.profile != 'light')"
+    );
+    for (source, replacement, reason) in [
+        (
+            scalar,
+            obsolete_profile_condition.as_str(),
+            "workflow expression differs at if",
+        ),
+        (
+            "    needs: [route, platform-impact, windows-runtime-suites]",
+            "    needs: [route, windows-runtime-suites]",
+            "workflow dependencies differ",
+        ),
+        (
+            "windows-check-result'\n",
+            "windows-check-result || true'\n",
+            "workflow value differs at run",
+        ),
+        (
+            "      - name: Verify complete same-run Windows suite receipts\n        working-directory:",
+            "      - name: Verify complete same-run Windows suite receipts\n        if: false\n        working-directory:",
+            "required acceptance command can be skipped",
+        ),
+    ] {
+        let changed = text.replacen(source, replacement, 1);
+        assert_ne!(changed, text);
+        fs::write(&workflow, &changed).unwrap();
+        let rejected = run(fixture.path());
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains(reason),
+            "{rejected:?}"
+        );
+    }
+
     let changed = text.replace(
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact"#,
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --help"#,

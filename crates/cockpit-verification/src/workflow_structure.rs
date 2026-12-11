@@ -30,6 +30,10 @@ pub use deadlines::{
     check_release_dispatch_order, check_release_timeouts, check_route_event_snapshot,
 };
 
+#[path = "workflow_structure/acceptance_job_wiring.rs"]
+mod acceptance_job_wiring;
+pub use acceptance_job_wiring::validate_acceptance_job_wiring;
+
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
 const MAX_DEPTH: usize = 64;

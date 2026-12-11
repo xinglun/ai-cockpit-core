@@ -41,27 +41,10 @@ pub(super) fn check(repo: &Path) -> Result<()> {
             "name: upload repository gate diagnostics",
             "name: repository-gate-diagnostics",
             "target/repository-gate-diagnostics/*.log",
-            r#""$DEVELOPMENT_DISPATCHER" --verify-workflow-source"#,
-            "  route:\n    if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')",
-            "if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main') && (needs.route.result",
         ],
     )?;
-    let impact = before(
-        following(
-            &workflow,
-            "- name: Execute bounded development check (not full CI)\n",
-        )?,
-        "\n      - name:",
-    );
-    requires(
-        impact,
-        &[
-            r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact"#,
-            r#"--base "$DEVELOPMENT_BASE""#,
-            r#"--binary "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --expected-head "$EXPECTED_SHA""#,
-            "DEVELOPMENT_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}",
-        ],
-    )?;
+    cockpit_verification::workflow_structure::validate_acceptance_job_wiring(&workflow)
+        .map_err(anyhow::Error::msg)?;
     ensure!(
         !workflow.contains("run_development_impact.py"),
         "the development impact workflow must use the Rust dispatcher"
