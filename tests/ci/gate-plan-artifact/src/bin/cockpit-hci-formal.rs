@@ -855,6 +855,7 @@ fn passed_gate(receipt: &Value, manifest: &Value, id: &str) -> Result<Vec<String
 
 const HOSTED_PROOF_PHASE_GATE: &str = "ci_hci_hosted_proof_phase_completion";
 const HOSTED_ACTIVE_NOTICE_GATE: &str = "ci_hci_hosted_active_availability_notice";
+const FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE: &str = "ci_hci_first_source_release_public_rerun";
 const STANDALONE_PHASE_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
 
 fn named_native_gate_tests(id: &str) -> Option<&'static [&'static str]> {
@@ -871,16 +872,17 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
         );
         return Ok(());
     }
-    let standalone_binary = match id {
-        HOSTED_PROOF_PHASE_GATE => Some("cockpit-hci-formal"),
-        HOSTED_ACTIVE_NOTICE_GATE => Some("cockpit-ci-select-route"),
+    let standalone_target = match id {
+        HOSTED_PROOF_PHASE_GATE => Some(("--bin", "cockpit-hci-formal")),
+        HOSTED_ACTIVE_NOTICE_GATE => Some(("--bin", "cockpit-ci-select-route")),
+        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => Some(("--test", "public_rerun")),
         _ => None,
     };
-    if let Some(binary) = standalone_binary {
+    if let Some((target_kind, target_name)) = standalone_target {
         let canonical = named_native_gate_tests(id).context("no named standalone native tests")?;
         let expected = [
             "cargo", "test", "--locked", "--offline", "--manifest-path",
-            STANDALONE_PHASE_MANIFEST, "--bin", binary, "--", "--exact",
+            STANDALONE_PHASE_MANIFEST, target_kind, target_name, "--", "--exact",
         ]
         .into_iter()
         .chain(canonical.iter().copied())
@@ -1319,6 +1321,34 @@ mod tests {
             validate_native_gate_command(id, &command, expected)
                 .unwrap_or_else(|error| panic!("{id}: {command:?}: {error:#}"));
         }
+    }
+
+    #[test]
+    fn first_source_public_rerun_requires_exact_suite_and_executed_receipt() {
+        let id = FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE;
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gate = exact_named_gate(&manifest, id).unwrap();
+        let command: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+        let expected = named_native_gate_tests(id).unwrap();
+        assert!(validate_native_gate_command(id, &command, expected).is_ok());
+
+        let mut bad = command.clone();
+        bad[5] = "Cargo.toml".into();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad.pop();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad[6] = "--bin".into();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+
+        let receipt = json!({
+            "gates": [{"id":id,"command":command,"state":"passed","exitCode":0}],
+            "route":{"requiredGateIds":[id]},
+            "launchedGateIds":[]
+        });
+        assert!(passed_gate(&receipt, &manifest, id).is_err());
     }
 
     #[test]

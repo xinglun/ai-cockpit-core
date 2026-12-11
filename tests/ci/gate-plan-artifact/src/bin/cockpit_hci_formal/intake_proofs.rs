@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) const FIRST_SOURCE_RELEASE_PUBLIC_RERUN: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/first_source_release_public_rerun.rs",
+    positive: "first_source_release_public_rerun::public_install_rerun",
+    negative: "first_source_release_public_rerun::partial_bound_progress_can_start_a_fresh_install",
+    assertion: "assert(route is Fresh)",
+};
+
 pub(super) const RESERVATION_LIFETIME: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/reservation_lifetime.rs",
     positive: "reservation_lifetime::committed_release_cannot_reopen_the_id",
@@ -1123,6 +1130,12 @@ pub(super) const CHECKLIST_PREPARATION: ProofRegistration = ProofRegistration {
     negative: "execution_checklist_preparation::unavailable_manifest_may_project_a_check",
     assertion: "assert(failed is ProjectTrustedChecks)",
 };
+pub(super) const CHECKLIST_EFFECTIVE_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/execution_checklist_effective_scope.rs",
+    positive: "execution_checklist_effective_scope::scope_selection_preserves_possible_unexcluded_impact",
+    negative: "execution_checklist_effective_scope::unknown_exclusion_cannot_drop_possible_impact",
+    assertion: "assert(!selected)",
+};
 pub(super) const CHECKLIST_PREPARATION_GATE: &str = "ci_hci_execution_checklist_preparation";
 pub(super) const CHECKLIST_PREPARATION_NATIVE: &str =
     "wi_checklist_reports_invalid_manifest_and_recovers_on_the_original_item_in_cli_and_mcp";
@@ -1556,6 +1569,17 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         &CHECKLIST_PREPARATION,
         CHECKLIST_PREPARATION_PRODUCERS,
     ),
+    (
+        "executionChecklistEffectiveScope",
+        &CHECKLIST_EFFECTIVE_SCOPE,
+        &[
+            "crates/cockpit-repository/src/execution_checklist.rs",
+            "crates/cockpit-repository/src/execution_checklist_preparation_rule.rs",
+            "crates/cockpit-repository/src/execution_checklist_gate_preparation.rs",
+            "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+            "crates/cockpit-cli/tests/committed_scope_admission.rs",
+        ],
+    ),
     ("fileSizeExit", &FILE_SIZE_EXIT, FILE_SIZE_PRODUCERS),
     (
         "publishedPredecessorExit",
@@ -1645,11 +1669,25 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         ],
     ),
     (
+        "firstSourceReleasePublicRerun",
+        &FIRST_SOURCE_RELEASE_PUBLIC_RERUN,
+        &[
+            ".github/workflows/release.yml",
+            "tests/ci/gate-plan-artifact/src/release_close/public.rs",
+            "tests/ci/gate-plan-artifact/src/verify_release_helper.rs",
+            "tests/ci/gate-plan-artifact/src/public_rerun_rule.rs",
+            "tests/ci/gate-plan-artifact/tests/public_rerun.rs",
+            "tests/ci/gate-plan-artifact/tests/fixtures/public_rerun_transport.rs",
+        ],
+    ),
+    (
         "receiptReplacement",
         &RECEIPT_REPLACEMENT,
         &[
             "crates/cockpit-release/src/resume.rs",
             "crates/cockpit-release/src/resume/receipt_replacement.rs",
+            "crates/cockpit-release/src/acceptance.rs",
+            "crates/cockpit-release/src/recovery.rs",
             "crates/cockpit-cli/tests/acceptance_recovery.rs",
         ],
     ),

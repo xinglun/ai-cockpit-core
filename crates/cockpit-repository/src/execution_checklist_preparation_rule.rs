@@ -17,3 +17,11 @@ macro_rules! missing_manifest_unavailable {
 }
 
 pub(crate) use missing_manifest_unavailable;
+
+macro_rules! scope_affects_preparation {
+    ($may_intersect:expr, $proven_excluded:expr) => {
+        $may_intersect && !$proven_excluded
+    };
+}
+
+pub(crate) use scope_affects_preparation;

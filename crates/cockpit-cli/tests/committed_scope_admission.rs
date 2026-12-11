@@ -652,3 +652,91 @@ fn wi_checklist_reports_invalid_manifest_and_recovers_on_the_original_item_in_cl
         assert_eq!(fs::read(root.join(CONTRACT)).unwrap(), contract);
     }
 }
+
+#[test]
+fn wi_checklist_tracks_effective_scope_amendments_at_same_head_in_cli_and_mcp() {
+    for surface in ["cli", "mcp"] {
+        assert_checklist_scope_amendments(surface);
+    }
+}
+
+fn assert_checklist_scope_amendments(surface: &str) {
+    const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+    const CHECK: &str = "crates/cockpit-repository/src/execution_checklist.rs";
+    const HELP: &str = "docs/reference/commands.md";
+    const HELP_TREE: &str = "docs/reference/**";
+    let (repo, _, _) = candidate_with_scope("owned.txt", false, "git diff --check", &[], |root| {
+        fs::create_dir_all(root.join("tests/ci")).unwrap();
+        fs::write(
+            root.join(MANIFEST),
+            include_bytes!("../../../tests/ci/repository_gate_manifest.json"),
+        )
+        .unwrap();
+        git(root, &["add", MANIFEST]);
+    });
+    let root = repo.path();
+    let head = git(root, &["rev-parse", "HEAD"]);
+    let amend = |change_id: &str, scope: &[&str], exclusions: &[&str]| {
+        let contract: Value =
+            serde_json::from_slice(&fs::read(root.join(CONTRACT)).unwrap()).unwrap();
+        mcp(
+            root,
+            "work_item_amend",
+            json!({"workItemId": ID, "request": {
+                "schemaVersion": 1, "changeId": change_id,
+                "expectedContractDigest": cockpit_protocol::digest_json(&contract).unwrap(),
+                "reason": "Recalculate the same work item checklist after a scope change",
+                "changes": [
+                    {"path": "/scope", "operation": "replace", "value": scope},
+                    {"path": "/outOfScope", "operation": "replace", "value": exclusions}
+                ]
+            }}),
+        );
+    };
+    let assert_checklist = |pre_push: &[&str], help: bool| {
+        let result = if surface == "cli" {
+            cli_ok(root, &["preflight", "--contract", CONTRACT])
+        } else {
+            mcp(root, "preflight", json!({"contract": CONTRACT}))
+        };
+        let checks = &result["executionChecklist"];
+        assert!(checks["gatePreparationAdvisory"].is_null(), "{result}");
+        assert_eq!(
+            checks["publicHelpPreparation"]["gateId"].as_str(),
+            help.then_some("ci_public_help"),
+            "{result}"
+        );
+        let actual = checks["prePushChecks"]
+            .as_array()
+            .map_or_else(Vec::new, |checks| {
+                checks
+                    .iter()
+                    .map(|check| check["id"].as_str().unwrap())
+                    .collect()
+            });
+        assert_eq!(actual, pre_push, "{surface}: {result}");
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), head);
+    };
+
+    if surface == "cli" {
+        assert_checklist(&[], false);
+    }
+    amend(
+        "expand-checklist-scope",
+        &["owned.txt", CHECK, HELP_TREE],
+        &["unrelated.txt"],
+    );
+    assert_checklist(&["projection_lifecycle"], true);
+    amend(
+        "exclude-checklist-help",
+        &["owned.txt", CHECK, HELP_TREE],
+        &[HELP_TREE],
+    );
+    assert_checklist(&["projection_lifecycle"], false);
+    amend(
+        "narrow-checklist-scope",
+        &["owned.txt", HELP],
+        &["unrelated.txt"],
+    );
+    assert_checklist(&[], true);
+}

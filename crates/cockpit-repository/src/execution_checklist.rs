@@ -397,13 +397,17 @@ pub fn pre_push_regression_plan(
             .map_err(|_| failure("could not confirm whether the manifest is required"))?
         {
             let contract = contract?;
-            if missing_manifest_affects_pre_push(&contract.scope, true).map_err(failure)? {
+            if missing_manifest_affects_pre_push(&contract.scope, &contract.out_of_scope, true)
+                .map_err(failure)?
+            {
                 return Err(failure(
                     "the registered pre-push regression manifest is absent",
                 ));
             }
             let observed = pre_push_snapshot(root, &contract)?;
-            if missing_manifest_affects_pre_push(&observed.changed_paths, false).map_err(failure)? {
+            if missing_manifest_affects_pre_push(&observed.changed_paths, &[], false)
+                .map_err(failure)?
+            {
                 return Err(failure(
                     "the registered pre-push regression manifest is absent",
                 ));
@@ -416,13 +420,15 @@ pub fn pre_push_regression_plan(
     };
     let contract = contract?;
     let snapshot = pre_push_snapshot(root, &contract)?;
-    let paths = if snapshot.changed_paths.is_empty() {
-        &contract.scope
+    let (paths, exclusions): (&[String], &[String]) = if snapshot.changed_paths.is_empty() {
+        (&contract.scope, &contract.out_of_scope)
     } else {
-        &snapshot.changed_paths
+        (&snapshot.changed_paths, &[])
     };
     Ok(PrePushRegressionPlan {
-        checks: relevant_regressions(registry, paths).cloned().collect(),
+        checks: relevant_regressions(registry, paths, exclusions)
+            .cloned()
+            .collect(),
         source_binding: Some((snapshot.head.clone(), super::snapshot_digest(&snapshot)?)),
     })
 }

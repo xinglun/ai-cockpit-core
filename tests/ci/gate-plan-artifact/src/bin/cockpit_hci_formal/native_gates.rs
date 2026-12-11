@@ -22,6 +22,7 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    CHECKLIST_PREPARATION_GATE,
     FILE_SIZE_NATIVE_GATE,
     HUMAN_TAKEOVER_OUTCOME_GATE,
     "ci_hci_human_takeover_outcome_parity",
@@ -32,6 +33,15 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    (
+        super::FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE,
+        &[
+            "same_tag_first_release_rerun_uses_earliest_handoff_when_no_later_handoff_exists",
+            "missing_first_release_install_receipt_allows_fresh_read_only_acceptance",
+            "existing_partial_install_identity_cannot_be_discarded_and_complete_identity_can_resume",
+            "release_workflow_first_source_rerun_orders_staged_install_and_refreshes_public_evidence",
+        ],
+    ),
     (
         HUMAN_TAKEOVER_OUTCOME_GATE,
         &[
@@ -455,5 +465,11 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (ATTEMPT_ADVISORY_GATE, &[ATTEMPT_ADVISORY_NATIVE]),
     (FILE_SIZE_NATIVE_GATE, &[FILE_SIZE_NATIVE]),
     (PUBLISHED_PREDECESSOR_GATE, &[PUBLISHED_PREDECESSOR_NATIVE]),
-    (CHECKLIST_PREPARATION_GATE, &[CHECKLIST_PREPARATION_NATIVE]),
+    (
+        CHECKLIST_PREPARATION_GATE,
+        &[
+            CHECKLIST_PREPARATION_NATIVE,
+            "wi_checklist_tracks_effective_scope_amendments_at_same_head_in_cli_and_mcp",
+        ],
+    ),
 ];

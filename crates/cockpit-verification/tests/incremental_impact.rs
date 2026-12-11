@@ -436,6 +436,38 @@ fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
     for id in outcome_gates {
         assert!(!unrelated.gate_ids.iter().any(|gate| gate == id), "{id}");
     }
+    let collaboration = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-repository/src/collaboration.rs")],
+        false,
+    );
+    assert_eq!(collaboration.mode, SelectionMode::Incremental);
+    assert!(
+        collaboration
+            .gate_ids
+            .iter()
+            .any(|gate| gate == "ci_hci_human_takeover_outcome_parity")
+    );
+    for (path, expected) in [
+        ("crates/cockpit-release/src/resume/receipt_replacement.rs", true),
+        ("crates/cockpit-release/src/recovery.rs", true),
+        ("docs/philosophy.zh-CN.md", false),
+    ] {
+        let selection =
+            select_manifest_development_gates(&manifest, &required, &[modified(path)], false);
+        assert_eq!(selection.mode, SelectionMode::Incremental, "{path}");
+        for id in [
+            "ci_hci_receipt_replacement_completed",
+            "ci_hci_receipt_replacement_retry",
+        ] {
+            assert_eq!(
+                selection.gate_ids.iter().any(|gate| gate == id),
+                expected,
+                "{path}: {id}"
+            );
+        }
+    }
     let release = select_manifest_development_gates(&manifest, &required, &[], true);
     assert_eq!(release.mode, SelectionMode::Full);
     assert_eq!(release.gate_ids, required);
