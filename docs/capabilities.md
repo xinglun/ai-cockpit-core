@@ -152,7 +152,11 @@ it is not `verify --workers`, which only bounds one verification run. Leases
 are exclusive files under `.ai/parallel/leases/`, carry repository and Work
 Item identity, and have no implicit expiry. MCP exposes the same bounded
 surface as `work_item_parallel` with explicit `inspect`, `acquire`, `release`,
-and `list` actions.
+and `list` actions. If a slot record is quarantined, CLI and MCP `inspect`
+still show verified records and mark `parallelSlotInventory.status` as
+`quarantined`. An incomplete inventory is not admission or archive evidence.
+Preserve the unreadable record and restore verified original lease evidence
+before retrying those operations.
 
 ### Propose a profile amendment
 

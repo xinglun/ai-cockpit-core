@@ -1586,7 +1586,10 @@ pub(crate) use documentation_projection::*;
 #[path = "repository_facade/parallel_slot_leases.rs"]
 mod parallel_slot_leases;
 pub(crate) use parallel_slot_leases::*;
-pub use parallel_slot_leases::{acquire_parallel_slot, list_parallel_slots, release_parallel_slot};
+pub use parallel_slot_leases::{
+    ParallelSlotObservation, ParallelSlotObservationStatus, acquire_parallel_slot,
+    list_parallel_slots, observe_parallel_slots, release_parallel_slot,
+};
 
 #[path = "repository_facade/scope_compatibility.rs"]
 mod scope_compatibility;

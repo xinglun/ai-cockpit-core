@@ -1080,12 +1080,13 @@ fn work_item_parallel(repo: &Path, input: ParallelInput<'_>) -> Result<Value, St
             validate_id(id)?;
             let compatibility = cockpit_repository::work_item_compatibility(repo, id)
                 .map_err(|error| error.to_string())?;
-            let leases =
-                cockpit_repository::list_parallel_slots(repo).map_err(|error| error.to_string())?;
+            let slots = cockpit_repository::observe_parallel_slots(repo)
+                .map_err(|error| error.to_string())?;
             Ok(json!({
                 "workItemId": id,
                 "compatibility": compatibility,
-                "leases": leases,
+                "leases": slots.observed_leases,
+                "parallelSlotInventory": slots.status,
             }))
         }
         ParallelInput::Acquire(id) => {

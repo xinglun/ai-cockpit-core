@@ -22,6 +22,8 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_parallel_scope_observation",
+    "ci_hci_parallel_slot_quarantine_observation",
     "ci_hci_composition_supervisor_registration_portable_staging",
     "ci_hci_repository_profile_adoption",
     "ci_hci_repository_profile_reobservation",
@@ -279,6 +281,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence"]),
     ("ci_hci_retained_verification_generation", &["lifecycle::verification_publication::verification_retained_generation_tests::explicit_full_capture_recovers_first_record_without_rerunning_verification"]),
     ("ci_hci_outcome_receipt_route", &["mcp_return_only_outcome_does_not_reflect_client_claimed_host_acknowledgement"]),
+    ("ci_hci_parallel_scope_observation", &["parallel_declare_rejects_malformed_reference_ids_without_replacing_existing_declaration", "parallel_inspect_distinguishes_native_case_aliases_from_distinct_files", "parallel_inspect_keeps_proven_conflicts_and_marks_an_unreadable_sibling_unknown"]),
+    ("ci_hci_parallel_slot_quarantine_observation", &["quarantined_parallel_slot_does_not_hide_healthy_inspection_or_authorize_acquire"]),
     ("ci_hci_parallel_slot_quarantine_release", &["exact_healthy_slot_can_release_without_freeing_an_unreadable_sibling"]),
     ("ci_hci_parallel_slot_quarantine_archive", &["archive_requires_releasing_active_parallel_slot"]),
     ("ci_hci_status_publication_observation", &["public_status_preserves_interrupted_verification_in_cli_and_mcp"]),

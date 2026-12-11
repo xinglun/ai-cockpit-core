@@ -1728,14 +1728,15 @@ pub(super) fn run_with_hosts(
                     .context("inspect Work Item compatibility")?;
                 let approach = cockpit_repository::implementation_approach_read_only(&repo, &id)
                     .context("derive Work Item implementation approach")?;
-                let parallel_slots = cockpit_repository::list_parallel_slots(&repo)
+                let parallel_slots = cockpit_repository::observe_parallel_slots(&repo)
                     .context("inspect repository-local parallel slots")?;
                 let output = json!({
                     "repositoryId": compatibility.repository_id,
                     "workItemId": id,
                     "compatibility": compatibility,
                     "implementationApproach": approach,
-                    "parallelSlots": parallel_slots,
+                    "parallelSlots": parallel_slots.observed_leases,
+                    "parallelSlotInventory": parallel_slots.status,
                 });
                 println!("{}", serde_json::to_string_pretty(&output)?);
             }

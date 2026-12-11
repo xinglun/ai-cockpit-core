@@ -3,7 +3,9 @@ use crate::parallel_slot_rule::{may_release_parallel_slot, parallel_slot_obstacl
 
 #[path = "parallel_slot_leases/quarantine_rule.rs"]
 mod quarantine_rule;
-use quarantine_rule::{allow_archive_slot_inventory, exact_healthy_slot_release};
+use quarantine_rule::{
+    allow_archive_slot_inventory, exact_healthy_slot_release, slot_inventory_is_complete,
+};
 
 enum ParallelSlotObstacle {
     CapacityMismatch,
@@ -300,6 +302,41 @@ pub fn list_parallel_slots(root: &Path) -> Result<Vec<ParallelSlotLease>, Observ
     read_existing_parallel_slot_inventory(root)?.into_healthy()
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ParallelSlotObservationStatus {
+    Complete,
+    Quarantined {
+        quarantined_records: usize,
+        next_action: &'static str,
+    },
+}
+
+pub struct ParallelSlotObservation {
+    pub observed_leases: Vec<ParallelSlotLease>,
+    pub status: ParallelSlotObservationStatus,
+}
+
+pub fn observe_parallel_slots(root: &Path) -> Result<ParallelSlotObservation, ObserverError> {
+    let inventory = read_existing_parallel_slot_inventory(root)?;
+    let status = if slot_inventory_is_complete!(inventory.quarantined_records) {
+        ParallelSlotObservationStatus::Complete
+    } else {
+        ParallelSlotObservationStatus::Quarantined {
+            quarantined_records: inventory.quarantined_records,
+            next_action: "Preserve quarantined records and restore verified original lease evidence before retrying acquisition or archive.",
+        }
+    };
+    Ok(ParallelSlotObservation {
+        observed_leases: inventory.healthy,
+        status,
+    })
+}
+
 pub(crate) fn require_no_parallel_slot_for_archive(
     root: &Path,
     work_item_id: &str,
@@ -328,6 +365,7 @@ pub(crate) fn require_no_parallel_slot_for_archive(
 struct ParallelSlotInventory {
     healthy: Vec<ParallelSlotLease>,
     quarantined: Option<ObserverError>,
+    quarantined_records: usize,
 }
 
 impl ParallelSlotInventory {
@@ -441,6 +479,7 @@ fn scan_parallel_slot_inventory(
             Ok(lease) => result.healthy.push(lease),
             Err(error) => {
                 result.quarantined.get_or_insert(error);
+                result.quarantined_records += 1;
             }
         }
     }

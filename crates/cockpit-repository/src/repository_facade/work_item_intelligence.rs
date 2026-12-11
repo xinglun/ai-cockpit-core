@@ -51,6 +51,9 @@ pub fn set_work_item_intelligence(
     parallelizable: bool,
 ) -> Result<WorkItemIntelligence, ObserverError> {
     validate_work_item_id(work_item_id)?;
+    for id in depends_on.iter().chain(&conflicts_with) {
+        validate_work_item_id(id)?;
+    }
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
         source,
@@ -150,6 +153,13 @@ pub(crate) fn read_contract_boundary(
         });
     }
     let value = read_json(&path)?;
+    contract_boundary_from_observed_value(&path, &value)
+}
+
+pub(crate) fn contract_boundary_from_observed_value(
+    path: &Path,
+    value: &serde_json::Value,
+) -> Result<Option<ConcurrencyBoundary>, ObserverError> {
     let Some(boundary) = value
         .get("concurrencyBoundary")
         .filter(|boundary| !boundary.is_null())
@@ -158,11 +168,13 @@ pub(crate) fn read_contract_boundary(
     };
     let boundary: ConcurrencyBoundary =
         serde_json::from_value(boundary.clone()).map_err(|error| ObserverError::State {
-            path: path.clone(),
+            path: path.to_path_buf(),
             message: format!("invalid concurrencyBoundary: {error}"),
         })?;
-    validate_boundary_for_parallel_use(&boundary)
-        .map_err(|message| ObserverError::State { path, message })?;
+    validate_boundary_for_parallel_use(&boundary).map_err(|message| ObserverError::State {
+        path: path.to_path_buf(),
+        message,
+    })?;
     Ok(Some(boundary))
 }
 

@@ -1285,6 +1285,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_observation_registers_sorted_exact_native_and_bound_formal_evidence() {
+        let actual: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gates = actual["gates"].as_array().unwrap();
+        assert!(gates.iter().map(|item| item["id"].as_str().unwrap()).is_sorted());
+        for name in ["ci_hci_parallel_scope_observation", "ci_hci_parallel_slot_quarantine_observation"] {
+            let gate = gates.iter().find(|item| item["id"] == name).unwrap();
+            let (_, tests) = GATES.iter().find(|(id, _)| *id == name).unwrap();
+            let command = gate["command"].as_array().unwrap();
+            assert_eq!(command[7], "collaboration_cli");
+            assert_eq!(command.last().unwrap(), "--exact");
+            assert_eq!(
+                command[9..command.len() - 1]
+                    .iter()
+                    .map(|item| item.as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                *tests
+            );
+            for input in PARALLEL_SCOPE_OBSERVATION_INPUTS {
+                assert!(gate["impactInputs"].as_array().unwrap().iter().any(|path| path.as_str() == Some(*input)));
+                assert!(BOUND_FILES.contains(input));
+            }
+        }
+        let roots = PROOF_IMPACT.iter()
+            .map(|(_, proof, _)| proof.path.to_owned())
+            .collect::<BTreeSet<_>>();
+        validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, BOUND_FILES).unwrap();
+        let producer = "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs";
+        let without_producer = BOUND_FILES.iter().copied().filter(|path| *path != producer).collect::<Vec<_>>();
+        assert!(validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, &without_producer).is_err());
+        assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, _, proof)| {
+            *cfg == "cockpit_verus_negative_slot_observation"
+                && proof.positive == "parallel_slot_quarantine::observe_inventory"
+                && proof.assertion == "assert(observed.1)"
+        }));
+    }
+
+    #[test]
     fn prerequisite_recovery_must_bind_native_evidence_and_its_producers() {
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();

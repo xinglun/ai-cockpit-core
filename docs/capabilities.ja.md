@@ -349,3 +349,7 @@ sidecar の両方を満たす必要があります。欠落、壊れた JSON、�
 `work-item slot acquire|release|list --repo <path>` で `.ai/parallel/leases/` の lease を管理します。lease は
 repositoryId、workItemId、slot、leaseId を持ち、自動 expiry はありません。repository 間で状態を共有せず、MCP の
 `work_item_parallel` も `inspect`、`acquire`、`release`、`list` を同じ境界で提供します。
+
+slot 記録が隔離された場合も、CLI/MCP の `inspect` は確認済みの記録を表示し、
+`parallelSlotInventory.status` を `quarantined` とします。不完全な一覧は取得・
+アーカイブを許可しません。破損記録を保持し、検証済みの元の lease 証拠を復元してから再試行してください。

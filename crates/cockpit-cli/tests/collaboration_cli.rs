@@ -939,3 +939,299 @@ fn committed_coordination_registration_survives_projection_io_failure_in_cli_and
         assert_eq!(coordination_snapshot(root).as_ref(), Some(&after));
     }
 }
+
+#[test]
+fn quarantined_parallel_slot_does_not_hide_healthy_inspection_or_authorize_acquire() {
+    use cockpit_protocol::ConcurrencyBoundary;
+    use serde_json::json;
+    let repo = repository();
+    let root = repo.path();
+    let root_arg = root.to_str().unwrap();
+    attach(root).unwrap();
+    for (id, path) in [
+        ("WI-BAD", "src/bad.rs"),
+        ("WI-GOOD", "src/good.rs"),
+        ("WI-NEXT", "src/next.rs"),
+    ] {
+        start_work_item_with_options(
+            root,
+            id,
+            id,
+            "parallel fixture",
+            &[path.into()],
+            &WorkItemStartOptions {
+                authority: "authorized".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        cockpit_repository::set_work_item_intelligence(root, id, vec![], vec![], true).unwrap();
+        cockpit_repository::set_work_item_concurrency_boundary(
+            root,
+            id,
+            ConcurrencyBoundary {
+                schema_version: 1,
+                implementation_paths: vec![path.into()],
+                generated_evidence_paths: vec![format!(".ai/evidence/{id}")],
+                verification_output_paths: vec![format!("target/{id}")],
+                serialized_projection_paths: vec![format!(".ai/work-items/{id}")],
+                max_workers: 2,
+                reason: "parallel quarantine fixture".into(),
+            },
+        )
+        .unwrap();
+    }
+    let slot = |action, id| invoke(&["work-item", "slot", action, "--repo", root_arg, "--id", id]);
+    let acquire = |id| {
+        let result = slot("acquire", id);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let bad = acquire("WI-BAD");
+    let good = acquire("WI-GOOD");
+    let leases = root.join(".ai/parallel/leases");
+    let bad_path = leases.join(format!("slot-{}.json", bad["slotId"]));
+    let good_path = leases.join(format!("slot-{}.json", good["slotId"]));
+    let bad_bytes = fs::read(&bad_path).unwrap();
+    let good_bytes = fs::read(&good_path).unwrap();
+    fs::write(&bad_path, b"synthetic damaged slot").unwrap();
+
+    let cli = invoke(&[
+        "work-item",
+        "inspect",
+        "--repo",
+        root_arg,
+        "--id",
+        "WI-GOOD",
+    ]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let mcp = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"inspect","workItemId":"WI-GOOD"}),
+    )["result"]["structuredContent"]
+        .clone();
+    assert_eq!(cli["compatibility"], mcp["compatibility"]);
+    assert!(cli["compatibility"].is_object());
+    assert_eq!(cli["parallelSlots"], json!([good]));
+    assert_eq!(mcp["leases"], cli["parallelSlots"]);
+    assert_eq!(cli["parallelSlotInventory"], mcp["parallelSlotInventory"]);
+    assert_eq!(cli["parallelSlotInventory"]["status"], "quarantined");
+    assert_eq!(cli["parallelSlotInventory"]["quarantinedRecords"], 1);
+    assert!(!slot("acquire", "WI-NEXT").status.success());
+    assert_eq!(
+        invoke_mcp_response(
+            root,
+            "work_item_parallel",
+            json!({"action":"acquire","workItemId":"WI-NEXT"})
+        )["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&bad_path).unwrap(), b"synthetic damaged slot");
+    assert_eq!(fs::read(&good_path).unwrap(), good_bytes);
+
+    fs::write(&bad_path, bad_bytes).unwrap();
+    let restored = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"inspect","workItemId":"WI-GOOD"}),
+    )["result"]["structuredContent"]
+        .clone();
+    assert_eq!(restored["parallelSlotInventory"]["status"], "complete");
+    assert_eq!(restored["leases"], json!([bad, good]));
+}
+
+fn scope_fixture(root: &Path, id: &str, implementation_path: &str) {
+    use cockpit_protocol::ConcurrencyBoundary;
+    start_work_item_with_options(
+        root,
+        id,
+        id,
+        "parallel scope fixture",
+        &[format!("legacy/{id}.rs")],
+        &WorkItemStartOptions {
+            authority: "authorized".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let repo = root.to_str().unwrap();
+    let declare = invoke(&[
+        "work-item",
+        "declare",
+        "--repo",
+        repo,
+        "--id",
+        id,
+        "--parallelizable",
+    ]);
+    assert!(
+        declare.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declare.stderr)
+    );
+    let declaration = tempfile::NamedTempFile::new().unwrap();
+    fs::write(
+        declaration.path(),
+        serde_json::to_vec(&ConcurrencyBoundary {
+            schema_version: 1,
+            implementation_paths: vec![implementation_path.into()],
+            generated_evidence_paths: vec![format!(".ai/evidence/{id}")],
+            verification_output_paths: vec![format!("target/{id}")],
+            serialized_projection_paths: vec![format!(".ai/work-items/{id}")],
+            max_workers: 3,
+            reason: "parallel scope fixture".into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let boundary = invoke(&[
+        "work-item",
+        "boundary",
+        "--repo",
+        repo,
+        "--id",
+        id,
+        "--file",
+        declaration.path().to_str().unwrap(),
+    ]);
+    assert!(
+        boundary.status.success(),
+        "{}",
+        String::from_utf8_lossy(&boundary.stderr)
+    );
+}
+
+fn inspect_parallel_cli(root: &Path, id: &str) -> Value {
+    let response = invoke(&[
+        "work-item",
+        "inspect",
+        "--repo",
+        root.to_str().unwrap(),
+        "--id",
+        id,
+    ]);
+    assert!(
+        response.status.success(),
+        "{}",
+        String::from_utf8_lossy(&response.stderr)
+    );
+    serde_json::from_slice::<Value>(&response.stdout).unwrap()
+}
+
+#[test]
+fn parallel_inspect_distinguishes_native_case_aliases_from_distinct_files() {
+    let repository = repository();
+    let root = repository.path();
+    attach(root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/CasePair.rs"), b"first synthetic file").unwrap();
+    let alias = root.join("src/casepair.rs");
+    let aliases = alias.exists();
+    if !aliases {
+        fs::write(&alias, b"second synthetic file").unwrap();
+    }
+    run_git(root, &["add", "src"]);
+    run_git(root, &["commit", "-qm", "tracked case fixture"]);
+    scope_fixture(root, "WI-CASE-A", "src/CasePair.rs");
+    scope_fixture(root, "WI-CASE-B", "src/casepair.rs");
+    let cli = inspect_parallel_cli(root, "WI-CASE-A");
+    let mcp = invoke_mcp(
+        root,
+        "work_item_parallel",
+        serde_json::json!({"action":"inspect","workItemId":"WI-CASE-A"}),
+    );
+    assert_eq!(
+        cli["compatibility"],
+        mcp["result"]["structuredContent"]["compatibility"]
+    );
+    assert_eq!(cli["compatibility"]["compatible"], !aliases);
+    let expects = if aliases {
+        serde_json::json!(["WI-CASE-B"])
+    } else {
+        serde_json::json!([])
+    };
+    assert_eq!(cli["compatibility"]["conflicts"], expects);
+}
+
+#[test]
+fn parallel_inspect_keeps_proven_conflicts_and_marks_an_unreadable_sibling_unknown() {
+    let repository = repository();
+    let root = repository.path();
+    attach(root).unwrap();
+    scope_fixture(root, "WI-TARGET", "src/shared.rs");
+    scope_fixture(root, "WI-CONFLICT", "src/shared.rs");
+    scope_fixture(root, "WI-UNREADABLE", "src/other.rs");
+    let corrupt = root.join(".ai/work-items/active/WI-UNREADABLE.contract.json");
+    let original = fs::read(&corrupt).unwrap();
+    fs::write(&corrupt, b"synthetic damaged sibling Contract").unwrap();
+    let cli = inspect_parallel_cli(root, "WI-TARGET");
+    let mcp = invoke_mcp(
+        root,
+        "work_item_parallel",
+        serde_json::json!({"action":"inspect","workItemId":"WI-TARGET"}),
+    );
+    assert_eq!(
+        cli["compatibility"],
+        mcp["result"]["structuredContent"]["compatibility"]
+    );
+    assert_eq!(cli["compatibility"]["compatible"], false);
+    assert_eq!(
+        cli["compatibility"]["conflicts"],
+        serde_json::json!(["WI-CONFLICT"])
+    );
+    let reasons = cli["compatibility"]["reasons"].as_array().unwrap();
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason == "parallel_compatibility_unknown:WI-UNREADABLE")
+    );
+    assert_eq!(
+        fs::read(&corrupt).unwrap(),
+        b"synthetic damaged sibling Contract"
+    );
+    fs::write(&corrupt, original).unwrap();
+    let restored = inspect_parallel_cli(root, "WI-TARGET");
+    assert!(
+        restored["compatibility"]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|reason| reason != "parallel_compatibility_unknown:WI-UNREADABLE")
+    );
+}
+
+#[test]
+fn parallel_declare_rejects_malformed_reference_ids_without_replacing_existing_declaration() {
+    let repository = repository();
+    let root = repository.path();
+    attach(root).unwrap();
+    scope_fixture(root, "WI-VALID", "src/valid.rs");
+    let existing = root.join(".ai/work-items/active/WI-VALID.intelligence.json");
+    let bytes = fs::read(&existing).unwrap();
+    for flag in ["--depends-on", "--conflicts-with"] {
+        let refused = invoke(&[
+            "work-item",
+            "declare",
+            "--repo",
+            root.to_str().unwrap(),
+            "--id",
+            "WI-VALID",
+            flag,
+            "invalid identity",
+            "--parallelizable",
+        ]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("invalid work item id"));
+        assert_eq!(fs::read(&existing).unwrap(), bytes);
+    }
+}

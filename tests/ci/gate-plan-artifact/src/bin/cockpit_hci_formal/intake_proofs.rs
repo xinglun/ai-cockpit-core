@@ -548,6 +548,34 @@ const OUTCOME_RECEIPT_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/wire.rs",
 ];
 
+const PARALLEL_SCOPE_OBSERVATION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/parallel_scope_observation.rs",
+    positive: "parallel_scope_observation::projected_compatibility",
+    negative: "parallel_scope_observation::a_missing_sibling_cannot_be_assumed_compatible",
+    assertion: "assert(result)",
+};
+
+pub(super) const PARALLEL_SCOPE_OBSERVATION_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/tests/collaboration_cli.rs",
+    "crates/cockpit-core/src/lib.rs",
+    "crates/cockpit-core/src/scope_path_classification.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-mcp/src/tool_schema.rs",
+    "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-protocol/src/work_item_contract.rs",
+    "crates/cockpit-repository/src/knowledge_projection.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "crates/cockpit-repository/src/parallel_slot_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/documentation_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_intelligence.rs",
+];
+
 const PARALLEL_SLOT_QUARANTINE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
     positive: "parallel_slot_quarantine::quarantined_owner_does_not_erase_exact_release_or_prove_archive",
@@ -561,7 +589,30 @@ const PARALLEL_SLOT_QUARANTINE_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/repository_facade/work_item_archiving.rs",
     "crates/cockpit-repository/tests/parallel_boundary.rs",
     "crates/cockpit-repository/tests/archive_integrity.rs",
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/tests/collaboration_cli.rs",
+    "crates/cockpit-core/src/lib.rs",
+    "crates/cockpit-core/src/scope_path_classification.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-mcp/src/tool_schema.rs",
+    "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-protocol/src/work_item_contract.rs",
+    "crates/cockpit-repository/src/knowledge_projection.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "crates/cockpit-repository/src/parallel_slot_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/documentation_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_intelligence.rs",
 ];
+
+const PARALLEL_SLOT_QUARANTINE_OBSERVATION_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_SLOT_QUARANTINE.path,
+    positive: "parallel_slot_quarantine::observe_inventory",
+    negative: "parallel_slot_quarantine::a_visible_healthy_slot_does_not_prove_the_inventory_complete",
+    assertion: "assert(observed.1)",
+};
 
 const PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE: ProofRegistration = ProofRegistration {
     path: PARALLEL_SLOT_QUARANTINE.path,
@@ -1141,6 +1192,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_outcome_fallback", "negativeOutcomeNestedRecovery", &OUTCOME_PUBLICATION_OBSERVATION_NESTED_NEGATIVE),
     ("cockpit_verus_negative_outcome_wait", "negativeOutcomeObservationMayWait", &OUTCOME_PUBLICATION_OBSERVATION_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_writer_retry", "negativeExhaustedWriterRetry", &LIFECYCLE_WRITER_ADMISSION_ADDITIONAL_NEGATIVE),
+    ("cockpit_verus_negative_slot_observation", "negativePartialSlotInventoryAsComplete", &PARALLEL_SLOT_QUARANTINE_OBSERVATION_NEGATIVE),
     ("cockpit_verus_negative_slot_duplicate", "negativeDuplicateSlot", &PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE),
     ("cockpit_verus_negative_slot_archive", "negativeQuarantinedSlotArchive", &PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_close_head", "negativeUnboundHead", &EXACT_REVIEW_CLOSE_ADDITIONAL_NEGATIVE),
@@ -1744,6 +1796,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("localGateStop", &LOCAL_GATE_STOP, LOCAL_GATE_STOP_INPUTS),
     ("verificationRetainedGeneration", &VERIFICATION_RETAINED_GENERATION, VERIFICATION_RETAINED_GENERATION_INPUTS),
     ("outcomeReceiptRoute", &OUTCOME_RECEIPT_ROUTE, OUTCOME_RECEIPT_ROUTE_INPUTS),
+    ("parallelScopeObservation", &PARALLEL_SCOPE_OBSERVATION, PARALLEL_SCOPE_OBSERVATION_INPUTS),
     ("parallelSlotQuarantine", &PARALLEL_SLOT_QUARANTINE, PARALLEL_SLOT_QUARANTINE_INPUTS),
     ("statusPublicationObservation", &STATUS_PUBLICATION_OBSERVATION, STATUS_PUBLICATION_OBSERVATION_INPUTS),
     ("hostedActiveAdvisory", &HOSTED_ACTIVE_ADVISORY, HOSTED_ACTIVE_ADVISORY_INPUTS),
