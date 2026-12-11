@@ -615,7 +615,6 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/deadlines.rs",
     "crates/cockpit-verification/src/workflow_structure/release_manifest_wire.rs",
     "tests/ci/gate-plan-artifact/src/stage_release_source.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-ci-release-close.rs",
     "crates/cockpit-repository/src/status_projection.rs",
     "crates/cockpit-cli/tests/committed_scope_admission.rs",
     PUBLISHED_PREDECESSOR_EXIT.path,

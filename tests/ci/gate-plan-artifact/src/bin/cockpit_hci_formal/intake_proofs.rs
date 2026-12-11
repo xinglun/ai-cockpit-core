@@ -1550,7 +1550,8 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/release_version_route.rs",
     "crates/cockpit-verification/tests/formal/release_version_route.rs",
     "tests/ci/gate-plan-artifact/src/stage_release_source.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-ci-release-close.rs",
+    "tests/ci/gate-plan-artifact/src/release_close.rs",
+    "tests/ci/gate-plan-artifact/src/release_close/public.rs",
     "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
 ];
 
