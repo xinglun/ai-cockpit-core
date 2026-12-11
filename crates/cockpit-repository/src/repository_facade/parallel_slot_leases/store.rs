@@ -120,10 +120,22 @@ impl SlotStore {
 
     pub(super) fn require_current(&self) -> Result<(), ObserverError> {
         let (_, topology, holder) = identity(&self.holder.root)?;
-        if holder != self.holder
-            || topology.common_dir != self.common
-            || directory_identity(&self.common)? != self.common_identity
-        {
+        self.require_observed_topology(&holder, &topology.common_dir, || {
+            directory_identity(&self.common)
+        })
+    }
+
+    pub(super) fn require_observed_topology(
+        &self,
+        holder: &SlotHolder,
+        common: &Path,
+        common_identity: impl FnOnce() -> Result<[u64; 2], ObserverError>,
+    ) -> Result<(), ObserverError> {
+        if !shared_admission::slot_publication_topology_matches!(
+            holder == &self.holder,
+            common == self.common,
+            common_identity()? == self.common_identity
+        ) {
             return Err(state(
                 &self.common,
                 "parallel_slot_topology_changed: preserve original leases and restore the original worktree before retrying",

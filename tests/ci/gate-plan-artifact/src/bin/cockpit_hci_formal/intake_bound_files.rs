@@ -140,6 +140,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs",
     "crates/cockpit-repository/src/repository_facade/work_item_intelligence.rs",
     PARALLEL_SLOT_QUARANTINE.path,
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/publication_tests.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
     OUTCOME_RECEIPT_ROUTE.path,
     "crates/cockpit-agent/src/outcome_receipt_route_rule.rs",

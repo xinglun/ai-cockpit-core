@@ -16,4 +16,13 @@ macro_rules! slot_index_available {
     };
 }
 
-pub(super) use {can_release_current_slot, can_start_with_resolved_store, slot_index_available};
+macro_rules! slot_publication_topology_matches {
+    ($holder:expr, $common_path:expr, $common_identity:expr) => {
+        $holder && $common_path && $common_identity
+    };
+}
+
+pub(super) use {
+    can_release_current_slot, can_start_with_resolved_store, slot_index_available,
+    slot_publication_topology_matches,
+};

@@ -3,7 +3,7 @@ use vstd::prelude::*;
 #[path = "../../src/repository_facade/parallel_slot_leases/shared_admission_rule.rs"]
 mod rule;
 
-use rule::{can_release_current_slot, can_start_with_resolved_store, slot_index_available};
+use rule::{can_release_current_slot, can_start_with_resolved_store, slot_index_available, slot_publication_topology_matches};
 
 verus! {
     fn shared_slot_requires_resolved_legacy_and_a_vacant_index(
@@ -24,6 +24,22 @@ verus! {
         ensures released <==> (unambiguous_lease && holder_identity_matches),
     {
         can_release_current_slot!(unambiguous_lease, holder_identity_matches)
+    }
+
+    fn shared_slot_publication_requires_exact_topology(
+        holder: bool, common_path: bool, common_identity: bool,
+    ) -> (matches: bool)
+        ensures matches <==> (holder && common_path && common_identity),
+    {
+        slot_publication_topology_matches!(holder, common_path, common_identity)
+    }
+
+    #[cfg(cockpit_verus_negative_shared_slot_publication)]
+    fn changed_shared_slot_topology_cannot_validate_publication() {
+        let published = slot_publication_topology_matches!(true, true, false);
+        proof {
+            assert(published);
+        }
     }
 
     #[cfg(cockpit_verus_negative)]

@@ -24,6 +24,10 @@ mod shared_admission;
 mod store;
 use store::{SharedSlotRecord, SlotStore, slot_path};
 
+#[cfg(test)]
+#[path = "parallel_slot_leases/publication_tests.rs"]
+mod publication_tests;
+
 pub(crate) fn parallel_slot_lease_id() -> String {
     let sequence = NEXT_ATOMIC_WRITE_ID.fetch_add(1, Ordering::Relaxed);
     let timestamp = SystemTime::now()
@@ -286,32 +290,52 @@ fn acquire_parallel_slot_internal(
         path: path.clone(),
         message: error.to_string(),
     })?;
-    if !publish_parallel_slot_lease(&path, &bytes, || {
-        store.require_current()?;
-        if !store.shared_exists()? {
-            return Err(ObserverError::State {
-                path: store.leases.clone(),
-                message: "parallel slot store disappeared before publication".into(),
-            });
-        }
-        _lifecycle_lock.require_subject(&root, work_item_id)?;
-        crate::task_authorization::require_parallel_reservation_window(&root, authority_deadline)
-    })? {
+    commit_parallel_slot_lease(
+        &path,
+        &bytes,
+        || {
+            store.require_current()?;
+            if !store.shared_exists()? {
+                return Err(ObserverError::State {
+                    path: store.leases.clone(),
+                    message: "parallel slot store disappeared before publication".into(),
+                });
+            }
+            _lifecycle_lock.require_subject(&root, work_item_id)?;
+            crate::task_authorization::require_parallel_reservation_window(
+                &root,
+                authority_deadline,
+            )
+        },
+        || {
+            store.require_current()?;
+            if !store.shared_exists()? {
+                return Err(ObserverError::State {
+                    path: store.leases.clone(),
+                    message: "parallel slot store disappeared after publication; preserve original records"
+                        .into(),
+                });
+            }
+            Ok(())
+        },
+    )?;
+    Ok(lease)
+}
+
+fn commit_parallel_slot_lease(
+    path: &Path,
+    bytes: &[u8],
+    before_publication: impl FnOnce() -> Result<(), ObserverError>,
+    after_publication: impl FnOnce() -> Result<(), ObserverError>,
+) -> Result<(), ObserverError> {
+    if !publish_parallel_slot_lease(path, bytes, before_publication)? {
         return Err(ObserverError::State {
-            path,
+            path: path.to_path_buf(),
             message: "parallel slot changed during acquisition; reread the inventory and retry"
                 .into(),
         });
     }
-    store.require_current()?;
-    if !store.shared_exists()? {
-        return Err(ObserverError::State {
-            path: store.leases,
-            message: "parallel slot store disappeared after publication; preserve original records"
-                .into(),
-        });
-    }
-    Ok(lease)
+    after_publication()
 }
 
 pub fn release_parallel_slot(

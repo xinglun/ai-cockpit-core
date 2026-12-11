@@ -1117,6 +1117,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_unbound_composition_scope", "negativeUnboundCompositionScope", &COMPOSITION_REGISTERED_SCOPE_UNBOUND),
+    ("cockpit_verus_negative_shared_slot_publication", "negativeSharedSlotPublication", &SHARED_PARALLEL_SLOT_PUBLICATION),
     ("cockpit_verus_negative_unowned_head_drift", "negativeUnownedHeadDrift", &REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE),
     ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
@@ -1625,6 +1626,13 @@ const SHARED_PARALLEL_SLOT_STORE: ProofRegistration = ProofRegistration {
     assertion: "assert(admitted)",
 };
 
+const SHARED_PARALLEL_SLOT_PUBLICATION: ProofRegistration = ProofRegistration {
+    path: SHARED_PARALLEL_SLOT_STORE.path,
+    positive: "shared_parallel_slot_store::shared_slot_publication_requires_exact_topology",
+    negative: "shared_parallel_slot_store::changed_shared_slot_topology_cannot_validate_publication",
+    assertion: "assert(published)",
+};
+
 const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
     "crates/cockpit-git/src/lib.rs",
     "crates/cockpit-repository/src/coordination_store.rs",
@@ -1632,6 +1640,7 @@ const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/legacy_closeout_source.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/publication_tests.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
