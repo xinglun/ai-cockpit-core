@@ -197,6 +197,9 @@ pub(super) fn run_composition_command(
                 cockpit_repository::composition_scope_conflict_response(&error, &work_item_id)
             {
                 println!("{}", serde_json::to_string_pretty(&response)?);
+                anyhow::bail!(
+                    "composition did not start: the occupying Work Item is identified in the structured report"
+                );
             }
             return Err(error).context("run admitted composition");
         }

@@ -52,3 +52,30 @@ Item's grant. Withdrawal blocks new reservations without removing the
 existing lease; release it by its exact ID. Slot acquisition or declaration
 never repairs a pending publication; inspect the same Work Item and resume
 the original verification recording or finish flow under current authority.
+
+## Composition handoff
+
+```mermaid
+flowchart LR
+  F["Observed owner, exact attempt, custody evidence"] --> H["One handoff decision"]
+  H --> CLI["CLI"]
+  H --> MCP["MCP"]
+  H --> O["Owner's Outcome"]
+  CLI --> G["Native HCI Gate and Verus"]
+  MCP --> G
+  O --> G
+```
+
+When A still owns a conflicting composition, B is told who holds it and which
+Outcome to check after A finishes. No human handoff is needed. If A's
+invocation ended but exact stop and cleanup cannot be established, review A's
+retained evidence. A review prompt is not approval. Follow the existing
+authorization boundary for any recovery action, and do not release or retry
+automatically when evidence is insufficient.
+If exact stop and cleanup are already verified, retained scope files alone do not call for human review.
+
+The blocked CLI and MCP responses and A's Outcome share the same structured
+`custodyHandoff`. B has not executed: its refusal is not an execution Outcome.
+Unrelated C can continue without inheriting A's handoff. The Linux native gate
+checks these real entry points; Verus checks the common decision, not process
+behavior. Ordinary CI selects affected gates; formal Release still runs all.

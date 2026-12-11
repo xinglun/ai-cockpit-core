@@ -26,6 +26,7 @@ fn projection() -> CollaborationOutcomeProjection {
         blockers: vec!["dependency_impact:WI-PROVIDER".into()],
         unknowns: vec!["none".into()],
         human_decision_required: false,
+        custody_handoff: None,
         next_action: "refresh affected dependency and composition evidence".into(),
     }
 }

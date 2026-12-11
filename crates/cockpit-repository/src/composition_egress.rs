@@ -96,6 +96,45 @@ pub fn composition_mutation_response(
     Ok(response)
 }
 
+const INSPECT_OWNING_OUTCOME: &str = "inspect_owning_work_item_outcome";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompositionCustodyHandoff {
+    owning_work_item_id: String,
+    owning_attempt_id: String,
+    disposition: CompositionCustodyDisposition,
+    next_action: &'static str,
+    human_action_required: bool,
+    approval_required: bool,
+    automatic_retry: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CompositionCustodyDisposition {
+    WaitForOwner,
+    ReviewOwnerEvidence,
+}
+
+impl CompositionCustodyHandoff {
+    pub(crate) fn new(owner: &str, attempt: &str, human_action_required: bool) -> Self {
+        Self {
+            owning_work_item_id: owner.into(),
+            owning_attempt_id: attempt.into(),
+            disposition: if human_action_required {
+                CompositionCustodyDisposition::ReviewOwnerEvidence
+            } else {
+                CompositionCustodyDisposition::WaitForOwner
+            },
+            next_action: INSPECT_OWNING_OUTCOME,
+            human_action_required,
+            approval_required: false,
+            automatic_retry: false,
+        }
+    }
+}
+
 pub fn composition_scope_conflict_response(
     error: &crate::CollaborationExecutionError,
     work_item_id: &str,
@@ -136,7 +175,10 @@ pub fn composition_scope_conflict_response(
             "subject": subject,
             "humanActionRequired": human_action_required,
             "automaticRetry": false,
-            "nextAction": "inspect_owning_work_item_outcome",
+            "nextAction": INSPECT_OWNING_OUTCOME,
+            "custodyHandoff": CompositionCustodyHandoff::new(
+                owning_work_item_id, owning_attempt_id, *human_action_required
+            ),
             "outcomeCliArgs": ["work-item", "outcome", "--repo", owning_worktree, "--id", owning_work_item_id, "--json"],
             "outcomeMcpTool": "work_item_outcome",
             "outcomeMcpRepo": owning_worktree,

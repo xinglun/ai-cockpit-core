@@ -1,11 +1,13 @@
 use crate::{
     CoordinationError, CoordinationStore,
     collaboration::composition_scope_rule::{
-        may_reconcile_composition_scope, scopes_require_isolation,
+        may_reconcile_composition_scope, scope_custody_needs_review, scopes_require_isolation,
     },
+    composition_egress::CompositionCustodyHandoff,
     evidence_store::{
-        create_and_open_cap_directory, open_or_create_cap_nofollow, read_cap_file_nofollow_bounded,
-        sync_cap_directory, write_cap_immutable,
+        create_and_open_cap_directory, open_cap_existing_nofollow,
+        open_optional_cap_directory_nofollow, open_or_create_cap_nofollow,
+        read_cap_file_nofollow_bounded, sync_cap_directory, write_cap_immutable,
     },
     resource_claim_rule::resource_claims_conflict,
 };
@@ -151,6 +153,56 @@ impl ScopeStorage {
         })
     }
 
+    fn open_existing(
+        store: &CoordinationStore,
+        claim_name: &str,
+    ) -> Result<Option<Self>, CoordinationError> {
+        let root_path = store.root();
+        let root = Dir::open_ambient_dir(root_path, cap_std::ambient_authority())
+            .map_err(|error| io_error(root_path, error))?;
+        let display = root_path.join("composition-scopes");
+        let Some(scopes) =
+            open_optional_cap_directory_nofollow(&root, "composition-scopes", &display)
+                .map_err(observation_error)?
+        else {
+            return Ok(None);
+        };
+        let active_path = display.join("active");
+        let Some(active) = open_optional_cap_directory_nofollow(&scopes, "active", &active_path)
+            .map_err(observation_error)?
+        else {
+            return Ok(None);
+        };
+        match active.symlink_metadata(claim_name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(&active_path.join(claim_name), error)),
+            Ok(_) => {}
+        }
+        let Some(locks) =
+            open_optional_cap_directory_nofollow(&scopes, "locks", &display.join("locks"))
+                .map_err(observation_error)?
+        else {
+            return Err(state("composition scope lock directory is unavailable"));
+        };
+        Ok(Some(Self {
+            active,
+            locks,
+            display: active_path,
+        }))
+    }
+
+    fn existing_owner_lock_is_available(&self, attempt: &str) -> Result<bool, CoordinationError> {
+        let name = format!("{}.lock", key(attempt));
+        let display = self.display.with_file_name("locks").join(&name);
+        let file =
+            open_cap_existing_nofollow(&self.locks, &name, &display).map_err(observation_error)?;
+        match file.try_lock_shared() {
+            Ok(()) => Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+            Err(std::fs::TryLockError::Error(source)) => Err(io_error(&display, source)),
+        }
+    }
+
     fn attempt_lock(&self, attempt: &str) -> Result<Option<File>, CoordinationError> {
         let name = format!("{}.lock", key(attempt));
         let file = open_or_create_cap_nofollow(&self.locks, &name, &self.display.join(&name))
@@ -240,6 +292,45 @@ impl ScopeStorage {
     }
 }
 
+pub(crate) fn observe_custody_handoff(
+    store: &CoordinationStore,
+    owner: &str,
+    attempt: &str,
+    exact_stop_proof: impl FnOnce(&CompositionScopeClaim) -> bool,
+) -> Result<Option<CompositionCustodyHandoff>, CoordinationError> {
+    let name = claim_name(attempt);
+    let Some(storage) = ScopeStorage::open_existing(store, &name)? else {
+        return Ok(None);
+    };
+    let original = storage.read(&name)?;
+    let claim: CompositionScopeClaim =
+        serde_json::from_slice(&original).map_err(|error| state(&error.to_string()))?;
+    if claim.schema_version != 1 || claim.attempt_id != attempt {
+        return Err(state(
+            "owning Outcome does not match the exact custody attempt",
+        ));
+    }
+    if claim.owner_work_item_id != owner {
+        return Ok(None);
+    }
+    let parent_absent = storage.existing_owner_lock_is_available(attempt)?;
+    let armed = storage.may_have_released(&claim)?;
+    if storage.read(&name)? != original {
+        return Err(state(
+            "composition custody changed while reading the owning Outcome",
+        ));
+    }
+    let exact_stop = parent_absent && armed && exact_stop_proof(&claim);
+    if may_reconcile_composition_scope!(parent_absent, armed, exact_stop) {
+        return Ok(None);
+    }
+    Ok(Some(CompositionCustodyHandoff::new(
+        owner,
+        attempt,
+        scope_custody_needs_review!(parent_absent, armed, exact_stop),
+    )))
+}
+
 pub(crate) struct CompositionScopeLease<'a> {
     store: &'a CoordinationStore,
     storage: ScopeStorage,
@@ -270,11 +361,9 @@ impl<'a> CompositionScopeLease<'a> {
                 };
                 let attempt_lock = storage.attempt_lock(&occupied.attempt_id)?;
                 let armed = storage.may_have_released(&occupied)?;
-                if may_reconcile_composition_scope!(
-                    attempt_lock.is_some(),
-                    armed,
-                    exact_stop_proof(&occupied)
-                ) {
+                let parent_absent = attempt_lock.is_some();
+                let exact_stop = parent_absent && armed && exact_stop_proof(&occupied);
+                if may_reconcile_composition_scope!(parent_absent, armed, exact_stop) {
                     storage.remove(&occupied)?;
                 } else {
                     return Err(CoordinationError::CompositionScopeConflict {
@@ -282,7 +371,11 @@ impl<'a> CompositionScopeLease<'a> {
                         owning_work_item_id: occupied.owner_work_item_id,
                         owning_attempt_id: occupied.attempt_id,
                         owning_worktree: occupied.owner_worktree,
-                        human_action_required: attempt_lock.is_some() && armed,
+                        human_action_required: scope_custody_needs_review!(
+                            parent_absent,
+                            armed,
+                            exact_stop
+                        ),
                     });
                 }
             }

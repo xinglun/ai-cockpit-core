@@ -23,6 +23,18 @@ use sha2::{Digest as ShaDigest, Sha256};
 
 mod common;
 
+#[cfg(target_os = "linux")]
+#[path = "collaboration_scenario_matrix/parallel_handoff.rs"]
+mod parallel_handoff;
+
+#[cfg(not(target_os = "linux"))]
+mod parallel_handoff {
+    #[test]
+    fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
+        super::cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes();
+    }
+}
+
 #[path = "collaboration_scenario_matrix/pause_unknown.rs"]
 mod pause_unknown;
 #[path = "collaboration_scenario_matrix/track_unknown.rs"]
@@ -111,11 +123,6 @@ fn composition_fixture_with_command(
     program: &str,
     args: &[&str],
 ) -> (String, CompositionInput) {
-    let check = std::iter::once(program)
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let work_item_id = "WI-CLI-MCP-COMPOSITION".to_owned();
     run_git(root, &["config", "user.email", "test@example.invalid"]);
     run_git(root, &["config", "user.name", "Test"]);
     fs::write(root.join("README.md"), "composition fixture\n").expect("fixture README");
@@ -123,6 +130,25 @@ fn composition_fixture_with_command(
     run_git(root, &["commit", "-qm", "composition fixture"]);
     run_git(root, &["branch", "-M", "main"]);
     attach(root).expect("attach composition fixture");
+    let id = "WI-CLI-MCP-COMPOSITION";
+    (
+        id.into(),
+        register_composition_fixture(root, id, program, args, None),
+    )
+}
+
+fn register_composition_fixture(
+    root: &Path,
+    id: &str,
+    program: &str,
+    args: &[&str],
+    exclusive_resource: Option<&str>,
+) -> CompositionInput {
+    let check = std::iter::once(program)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let work_item_id = id.to_owned();
     start_work_item_with_options(
         root,
         &work_item_id,
@@ -166,6 +192,14 @@ fn composition_fixture_with_command(
             reusable_nodes: vec!["check".into()],
             ..CompositionVerification::default()
         },
+        resource_claims: exclusive_resource
+            .map(|resource_id| cockpit_protocol::ResourceClaim {
+                resource_id: resource_id.into(),
+                mode: cockpit_protocol::ResourceClaimMode::Exclusive,
+                serial: false,
+            })
+            .into_iter()
+            .collect(),
         ..CollaborationDeclaration::default()
     };
     let store = CoordinationStore::open(&git, runtime.clone()).expect("open test coordination");
@@ -202,29 +236,26 @@ fn composition_fixture_with_command(
         command_digest: composition_commands_digest(&commands),
         ..Default::default()
     };
-    (
-        work_item_id.clone(),
-        CompositionInput {
-            repository_root: root.to_path_buf(),
-            state_dir: root.join("unused-composition-state"),
-            binding: CompositionBinding {
-                schema_version: 1,
-                repository_id: repository_id(root),
-                binding_id: "cli-mcp-composition".into(),
-                target_branch: "main".into(),
-                target_sha: head.clone(),
-                participant_work_items: vec![work_item_id],
-                participant_heads: vec![head],
-                contract_digests: vec![contract_digest],
-                verifier: runtime,
-            },
-            identity,
-            commands,
-            reusable_node_ids: vec!["check".into()],
-            preconditions: vec![CompositionPrecondition::satisfied("identity-bound")],
-            timeout_seconds: 30,
+    CompositionInput {
+        repository_root: root.to_path_buf(),
+        state_dir: root.join("unused-composition-state"),
+        binding: CompositionBinding {
+            schema_version: 1,
+            repository_id: repository_id(root),
+            binding_id: "cli-mcp-composition".into(),
+            target_branch: "main".into(),
+            target_sha: head.clone(),
+            participant_work_items: vec![work_item_id],
+            participant_heads: vec![head],
+            contract_digests: vec![contract_digest],
+            verifier: runtime,
         },
-    )
+        identity,
+        commands,
+        reusable_node_ids: vec!["check".into()],
+        preconditions: vec![CompositionPrecondition::satisfied("identity-bound")],
+        timeout_seconds: 30,
+    }
 }
 
 fn cli_composition(
@@ -388,7 +419,7 @@ fn cli_and_mcp_track_passed_execution_with_deferred_cleanup() {
 }
 
 #[cfg(target_os = "linux")]
-fn mcp_reports_typed_no_spawn_refusal_with_structured_deferred_attempt() {
+fn mcp_reports_scope_hold_without_creating_an_attempt() {
     assert_interrupted_composition_route(InterruptedCompositionAction::TrackDeferredCleanupMcp);
 }
 
@@ -723,6 +754,16 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
         );
         assert_eq!(fs::read(&attempt_path).unwrap(), attempt_bytes);
         if cleanup_pending {
+            let supervisors = || {
+                fs::read_dir(state.join("supervisors"))
+                    .unwrap()
+                    .map(|entry| {
+                        let path = entry.unwrap().path();
+                        (path.clone(), fs::read(path).unwrap())
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before_supervisors = supervisors();
             let report = if action == InterruptedCompositionAction::TrackDeferredCleanupMcp {
                 let response = mcp_composition(
                     binary,
@@ -743,16 +784,33 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             );
             assert_eq!(
                 report["invocationStatus"]["reason"],
-                "unsafe_deferred_cleanup_retry"
+                "composition_scope_conflict"
             );
+            assert_eq!(report["invocationStatus"]["workItemId"], id);
+            assert_eq!(report["invocationStatus"]["owningWorkItemId"], id);
+            assert_eq!(
+                report["invocationStatus"]["owningAttemptId"],
+                prior.attempt_id
+            );
+            assert_eq!(report["invocationStatus"]["humanActionRequired"], true);
             assert_eq!(report["invocationStatus"]["automaticRetry"], false);
-            assert_eq!(report["result"]["processesSpawned"], 0);
-            assert_eq!(report["result"]["passed"], false);
             assert!(
-                report["result"]["failure"]
-                    .as_str()
+                report.get("result").is_none(),
+                "a parent refusal must not create a new attempt"
+            );
+            assert_eq!(
+                supervisors(),
+                before_supervisors,
+                "must not register or launch another supervisor"
+            );
+            assert_eq!(
+                fs::read_dir(&state)
                     .unwrap()
-                    .starts_with("unsafe_deferred_cleanup_retry:")
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                    .count(),
+                1,
+                "the exact original attempt is the only durable execution"
             );
             assert_eq!(fs::read(&attempt_path).unwrap(), attempt_bytes);
         }
@@ -1379,7 +1437,7 @@ fn cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes() {
     {
         drop(process_observer_guard);
         cli_and_mcp_track_passed_execution_with_deferred_cleanup();
-        mcp_reports_typed_no_spawn_refusal_with_structured_deferred_attempt();
+        mcp_reports_scope_hold_without_creating_an_attempt();
     }
 }
 

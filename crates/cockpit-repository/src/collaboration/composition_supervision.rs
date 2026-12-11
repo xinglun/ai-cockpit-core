@@ -772,14 +772,24 @@ pub(super) fn scope_stop_verified(
     let Some(view) = catalog.view_for_attempt(&occupied.attempt_id) else {
         return false;
     };
-    if view.binding != occupied.binding || !view.parent_context_valid {
-        return false;
-    }
     if approved_retry_or_pause == Some(occupied.attempt_id.as_str()) {
+        if view.binding != occupied.binding || !view.parent_context_valid {
+            return false;
+        }
         return cockpit_verification::composition::stopped_unknown_composition_receipt(
             catalog, &view, state_dir,
         )
         .is_ok_and(|receipt| occupied.matches_receipt(receipt));
+    }
+    scope_observed_stop_verified(&view, occupied)
+}
+
+pub(super) fn scope_observed_stop_verified(
+    view: &cockpit_verification::CompositionParentView,
+    occupied: &CompositionScopeClaim,
+) -> bool {
+    if view.binding != occupied.binding || !view.parent_context_valid {
+        return false;
     }
     view.child_attempt.as_ref().is_some_and(|attempt| {
         scope_terminal_is_safe(attempt)

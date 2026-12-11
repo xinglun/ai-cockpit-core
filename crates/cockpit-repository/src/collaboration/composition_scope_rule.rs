@@ -13,3 +13,11 @@ macro_rules! scopes_require_isolation {
 }
 
 pub(crate) use scopes_require_isolation;
+
+macro_rules! scope_custody_needs_review {
+    ($parent_absent:expr, $armed_scope:expr, $exact_stop:expr) => {
+        $parent_absent && $armed_scope && !$exact_stop
+    };
+}
+
+pub(crate) use scope_custody_needs_review;

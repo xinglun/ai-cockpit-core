@@ -1050,6 +1050,11 @@ fn handle_request_for_repo_with_cleanup_discovery(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned()
+            } else if name == "work_item_composition"
+                && let Some(guidance) =
+                    value["invocationStatus"]["guidance"][requested_language(None)].as_str()
+            {
+                guidance.to_owned()
             } else {
                 serde_json::to_string(&value).unwrap_or_default()
             };

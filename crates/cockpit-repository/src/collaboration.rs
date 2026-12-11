@@ -199,6 +199,8 @@ pub struct CollaborationOutcomeProjection {
     pub blockers: Vec<String>,
     pub unknowns: Vec<String>,
     pub human_decision_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custody_handoff: Option<crate::composition_egress::CompositionCustodyHandoff>,
     pub next_action: String,
 }
 
@@ -719,6 +721,7 @@ pub fn collaboration_outcome_projection(
         blockers: Vec::new(),
         unknowns: vec![reason],
         human_decision_required: false,
+        custody_handoff: None,
         next_action: "resolve collaboration capability or recovery unknowns".into(),
     };
     let binding = RuntimeCapabilityBinding {
@@ -842,6 +845,7 @@ pub fn collaboration_outcome_projection(
     let mut unknowns = projection.unknowns.clone();
     unknowns.extend(admission_unknowns);
     let mut recovery_next_action = None;
+    let mut custody_handoff = None;
     let composition_attempt = if projection.registrations.is_empty()
         && projection.events.is_empty()
         && projection.recoveries.is_empty()
@@ -855,6 +859,15 @@ pub fn collaboration_outcome_projection(
     };
     let (composition, composition_applicability) = match composition_attempt {
         Ok(Some(view)) => {
+            match crate::composition_scope_store::observe_custody_handoff(
+                &store,
+                work_item_id,
+                &view.attempt_id,
+                |occupied| scope_observed_stop_verified(&view, occupied),
+            ) {
+                Ok(observed) => custody_handoff = observed,
+                Err(error) => unknowns.push(format!("composition_custody_observation:{error}")),
+            }
             let tracker_id = composition_tracking_id(&view.attempt_id);
             let tracked = current.is_some_and(|registration| {
                 projection.requests.iter().any(|request| {
@@ -1067,6 +1080,7 @@ pub fn collaboration_outcome_projection(
         human_decision_required: recovery_next_action
             .as_ref()
             .is_some_and(|(_, manual)| *manual),
+        custody_handoff,
         next_action: recovery_next_action.map_or_else(|| next_action.into(), |(action, _)| action),
     }
 }
