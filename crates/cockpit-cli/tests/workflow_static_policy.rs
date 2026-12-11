@@ -98,12 +98,15 @@ fn replace_job_dependency(workflow: &str, name: &str, dependency: &str) -> Strin
         body_offset += line.len();
     }
     let block = &workflow[start..end];
-    assert!(block.contains("    needs: route\n"));
-    let replacement = block.replacen(
-        "    needs: route\n",
-        &format!("    needs: {dependency}\n"),
-        1,
+    let mut needs = block
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with("    needs: "));
+    let original = needs.next().expect("the job declares its dependency");
+    assert!(
+        needs.next().is_none(),
+        "the job declares one dependency list"
     );
+    let replacement = block.replacen(original, &format!("    needs: {dependency}\n"), 1);
     format!("{}{}{}", &workflow[..start], replacement, &workflow[end..])
 }
 
@@ -781,12 +784,21 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     let validation_jobs = [
         "quality",
+        "platform-impact",
+        "sbom_smoke",
         "windows-runtime-suites",
         "macos-workspace",
         "v1-behavioral-oracle",
     ];
 
     for name in validation_jobs {
+        let expected = match name {
+            "quality" | "platform-impact" => {
+                "platform planner and quality depend only on the shared route"
+            }
+            "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
+            _ => "native validation jobs depend only on route and platform planning",
+        };
         for dependency in ["quality", "[route, quality]"] {
             let changed = replace_job_dependency(&workflow, name, dependency);
             fs::write(&workflow_path, changed).unwrap();
@@ -796,8 +808,7 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
                 "{name} with needs {dependency} must be rejected"
             );
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("validation job must depend only on route"),
+                String::from_utf8_lossy(&output.stderr).contains(expected),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
