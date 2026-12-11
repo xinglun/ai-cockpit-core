@@ -22,8 +22,7 @@ use std::time::Duration;
 
 pub(super) const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 const FORMAT_GATE: &str = "workspace_format";
-pub(super) const REGISTERED_GATES: &[u8] =
-    include_bytes!("../../../../tests/ci/repository_gate_manifest.json");
+pub(super) use cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST as REGISTERED_GATES;
 
 #[derive(Parser)]
 struct CandidateRequest {
@@ -534,6 +533,24 @@ mod tests {
             .command
             .push("unexpected".into());
         assert!(registered_plan(&drift, &route).is_err());
+
+        let mut truncated = manifest.clone();
+        let command = &mut truncated
+            .gates
+            .iter_mut()
+            .find(|gate| gate.id == cockpit_verification::gate_plan::MANIFEST_REGRESSION_ID)
+            .expect("registered manifest regression")
+            .command;
+        assert_eq!(command.pop().as_deref(), Some("--test-threads=1"));
+        assert!(command.pop().is_some());
+        command.push("--test-threads=1".into());
+        let error = registered_plan(&truncated, &route)
+            .err()
+            .expect("reject truncated command");
+        assert_eq!(
+            error.to_string(),
+            "candidate gate ci_manifest_regression differs from the trusted local gate registration"
+        );
 
         let mut downstream = BTreeSet::new();
         for PlannedGate { gate, .. } in &planned {

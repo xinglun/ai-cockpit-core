@@ -219,10 +219,8 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     }
     if gate.id == cockpit_verification::gate_plan::MANIFEST_REGRESSION_ID {
         ensure!(
-            gate.command.iter().map(String::as_str).eq(
-                cockpit_verification::gate_plan::MANIFEST_REGRESSION_COMMAND
-                    .iter()
-                    .copied()
+            cockpit_verification::gate_plan::is_registered_manifest_regression_command(
+                &gate.command
             ),
             "manifest regression differs from the trusted command"
         );

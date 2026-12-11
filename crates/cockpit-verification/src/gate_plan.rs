@@ -177,94 +177,25 @@ pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
 ];
 
 pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
-pub const MANIFEST_REGRESSION_COMMAND: &[&str] = &[
-    "cargo",
-    "test",
-    "--locked",
-    "--offline",
-    "-p",
-    "cockpit-cli",
-    "--bin",
-    "ai-cockpit",
-    "--test",
-    "native_local_gate_dispatch",
-    "--test",
-    "no_warnings_runner",
-    "--test",
-    "repository_manifest_source_facts",
-    "--test",
-    "promotion_gate_receipt",
-    "-p",
-    "cockpit-verification",
-    "--test",
-    "promotion_receipt_validator",
-    "--test",
-    "legacy_preflight_regression",
-    "--",
-    "repository_gate_inventory::",
-    "prebuilt_runtime_checks_manifest_source_facts_in_original_order",
-    "prebuilt_runtime_checks_coordination_listing_without_interpreters",
-    "prebuilt_runtime_checks_discovered_manifest_coverage",
-    "prebuilt_runtime_writes_bound_list_report",
-    "prebuilt_runtime_checks_production_registration_without_interpreters",
-    "local_workspace_package_gate_uses_internal_runner_without_shell_or_python",
-    "rust_local_entry_rejects_missing_route_receipt_before_launch",
-    "rust_local_entry_escalates_profile_for_failed_prerequisite",
-    "rust_local_entry_orders_dependencies_before_listed_dependents",
-    "rust_local_entry_preserves_manifest_acceptance_evidence_and_rejects_truncation",
-    "rust_local_entry_reports_missing_executable_and_blocks_its_dependent",
-    "rust_local_entry_bounds_diagnostics_and_deduplicates_shared_failure_roots",
-    "native_local_subsecond_timeout_blocks_dependents_and_cleans_up",
-    "source_only_governance_integrity_uses_native_gate_execution",
-    "hosted_pr_and_push_governance_read_archive_timing_per_work_item",
-    "rust_local_entry_reaps_manifest_timeout_child",
-    "rust_local_entry_reports_sigterm_interruption_without_python",
-    "development_impact_relay_preserves_interruption_and_cleanup",
-    "rust_local_entry_preserves_manifest_structured_diagnostic",
-    "portable_native_manifest_retry_reruns_gates_and_preserves_route",
-    "portable_native_manifest_bounds_diagnostics_and_deduplicates_failure_roots",
-    "portable_native_manifest_attributes_launch_failure_without_running_dependent",
-    "portable_native_manifest_timeout_bounds_child_and_reports_failure",
-    "attached_ordinary_gate_reruns_promotion_receipt_producer_before_consumer",
-    "warning_child_is_forwarded_and_fails_quality_gate",
-    "warning_after_large_stream_is_forwarded_and_fails",
-    "child_failure_status_takes_priority_over_warning_failure",
-    "legacy_preflight_binds_routes_and_blocks_invalid_inputs_before_launch",
-    "gate_plan_runner_binds_generated_contract_reports_and_rejects_missing_evidence",
-    "legacy_documentation_applicability_executes_only_selected_gates",
-    "registered_trilingual_parity_gate_runs_on_native_routes",
-    "registered_gate_diagnostics_preserve_launch_and_warning_behavior",
-    "unavailable_quality_command_is_reported_as_launch_failure",
-    "legacy_structured_diagnostics_are_persisted_and_failure_roots_are_deduplicated",
-    "legacy_manifest_process::",
-    "hosted_gate_arguments_only_expose_registered_dispatch_inputs",
-    "hosted_gate_route_validation_keeps_existing_bindings_and_diagnostics",
-    "missing_evidence_report_requires_a_failed_result_and_the_expected_finding",
-    "registered_source_policy_observes_candidate_metadata_without_dispatch",
-    "legacy_acceptance_output_",
-    "legacy_portable_dependency_",
-    "legacy_initialized_merge_",
-    "registered_profile_escalation_orders_and_blocks_dependents",
-    "registered_hosted_runner_validates_manifest_and_preserves_diagnostics",
-    "legacy_shared_manifest_source_assertions",
-    "legacy_manifest_runner_reruns_gates_and_keeps_promotion_receipt",
-    "legacy_manifest_retry_reruns_all_gates_with_portable_commands",
-    "registered_runner_preserves_unicode_route_and_manifest_bytes",
-    "registered_runner_rejects_an_external_copy_of_the_manifest",
-    "registered_inventory_reports_exact_commands_without_launching_them",
-    "registered_source_policy_allows_documentation_and_declarative_files",
-    "registered_source_policy_rejects_ordinary_script_additions_before_launch",
-    "registered_parity_gate_reports_missing_evidence_on_native_routes",
-    "governance_integrity_report_finalizer_sorts_deduplicates_and_writes_consumer_json",
-    "registered_hosted_workspace_gate_binds_the_configured_current_runtime",
-    "current_gate_plan_binds_active_and_archived_contract_facts",
-    "gate_plan_distinguishes_missing_summary_from_failed_lookup",
-    "canonical_receipt_with_bound_or_unrequested_route_is_silent_and_read_only",
-    "wrong_gate_command_result_and_route_cannot_certify_promotion",
-    "missing_nonregular_or_malformed_receipts_fail",
-    "symlink_to_valid_regular_receipt_is_not_accepted",
-    "--test-threads=1",
-];
+pub const REGISTERED_REPOSITORY_GATE_MANIFEST: &[u8] =
+    include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+
+pub fn is_registered_manifest_regression_command(command: &[String]) -> bool {
+    use std::sync::OnceLock;
+
+    static COMMAND: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    COMMAND
+        .get_or_init(|| {
+            load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)
+                .ok()?
+                .gates
+                .into_iter()
+                .find(|gate| gate.id == MANIFEST_REGRESSION_ID)
+                .map(|gate| gate.command)
+        })
+        .as_deref()
+        .is_some_and(|registered| !registered.is_empty() && registered == command)
+}
 
 pub const REPOSITORY_PRECHECKS_REGRESSION_ID: &str = "ci_repository_prechecks_regression";
 pub const REPOSITORY_PRECHECKS_REGRESSION_COMMAND: [&str; 12] = [
@@ -447,10 +378,7 @@ impl GateDefinition {
                 .iter()
                 .map(String::as_str)
                 .eq(REPOSITORY_PRECHECK_COMMAND),
-            MANIFEST_REGRESSION_ID => command
-                .iter()
-                .map(String::as_str)
-                .eq(MANIFEST_REGRESSION_COMMAND.iter().copied()),
+            MANIFEST_REGRESSION_ID => is_registered_manifest_regression_command(command),
             DOCUMENTATION_STATUS_REGRESSION_ID => command
                 .iter()
                 .map(String::as_str)
