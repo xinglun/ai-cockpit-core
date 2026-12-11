@@ -1622,3 +1622,231 @@ fn killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact
         good["result"]["structuredContent"]["leaseId"]
     );
 }
+
+#[test]
+fn withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrelated_work_continue()
+{
+    use serde_json::json;
+    let repository = repository();
+    let root = repository.path();
+    let repo = root.to_str().unwrap();
+    const ID: &str = "WI-PROTECTED";
+    attach(root).unwrap();
+    scope_fixture(root, ID, "src/protected.rs");
+    scope_fixture(root, "WI-UNRELATED", "src/unrelated.rs");
+    let runtime_binding = candidate_runtime();
+    let runtime = cockpit_protocol::RuntimeContext {
+        runtime_version: runtime_binding.runtime_version,
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: runtime_binding.runtime_digest,
+    };
+    let contract_path = root.join(format!(".ai/work-items/active/{ID}.contract.json"));
+    let read_json =
+        |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    let original = read_json(&contract_path);
+    let grant = json!({
+        "schemaVersion":1, "changeId":"explicit-parallel-task-grant",
+        "expectedContractDigest":cockpit_protocol::digest_json(&original).unwrap(),
+        "reason":"synthetic explicit owner-bound reserve action",
+        "changes":[{"path":"/governanceProfile","operation":"set","value":{
+            "taskAuthorization":{
+                "schemaVersion":1,"agentActor":"agent:parallel-fixture","authoritySource":"conversation:fixture-owner",
+                "allowedActions":["reserve_parallel_slot","run_preflight"],"closeoutActions":[],
+                "expiresAt":"2099-01-01T00:00:00Z","publicTarget":null
+            }
+        }}]
+    });
+    cockpit_repository::amend_work_item_contract_with_runtime(
+        root,
+        ID,
+        &grant,
+        "synthetic explicit owner-bound reserve action",
+        &runtime,
+    )
+    .unwrap();
+    cockpit_repository::preflight_work_item_with_runtime_report(root, &contract_path, &runtime)
+        .unwrap();
+    let contract = read_json(&contract_path);
+    let summary = read_json(&root.join(format!(".ai/work-items/active/{ID}.summary.json")));
+    cockpit_repository::record_work_item_governance_controls_with_runtime(root, ID, &json!({
+        "decisionEvidence":{
+            "schemaVersion":1, "decisionId":"contract-preflight-review","decision":"confirm_review",
+            "workItemId":ID,"repositoryId":repository_id(root),
+            "contractDigest":cockpit_protocol::digest_json(&contract).unwrap(),
+            "preflightDecisionDigest":summary["preflightDecisionDigest"],
+            "repositorySnapshotDigest":summary["preflightRepositorySnapshotDigest"],
+            "recordedAt":chrono::Utc::now().to_rfc3339(),"recordedBy":"agent:parallel-fixture-recorder",
+            "reason":"synthetic isolated owner decision, not real identity authentication"
+        }
+    }), &runtime).unwrap();
+    let status = || {
+        let output = invoke(&["work-item", "status", "--repo", repo, "--id", ID, "--json"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let active = status();
+    assert_eq!(active["taskAuthorization"]["state"], "active", "{active}");
+    let caller = json!({
+        "schemaVersion":1,"actor":"agent:parallel-fixture","authoritySource":"conversation:fixture-owner",
+        "assurance":"self_declared"
+    });
+    let unbound = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":ID}),
+    );
+    assert_eq!(unbound["result"]["isError"], true, "{unbound}");
+    let mut foreign = caller.clone();
+    foreign["actor"] = "agent:other-wi".into();
+    let wrong = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":ID,"taskCaller":foreign}),
+    );
+    assert_eq!(wrong["result"]["isError"], true, "{wrong}");
+    let caller_path = tempfile::NamedTempFile::new().unwrap();
+    fs::write(caller_path.path(), serde_json::to_vec(&caller).unwrap()).unwrap();
+    let cli_acquire = || {
+        invoke(&[
+            "work-item",
+            "slot",
+            "acquire",
+            "--repo",
+            repo,
+            "--id",
+            ID,
+            "--task-caller",
+            caller_path.path().to_str().unwrap(),
+        ])
+    };
+    let cli_lease = cli_acquire();
+    assert!(
+        cli_lease.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli_lease.stderr)
+    );
+    let cli_lease: Value = serde_json::from_slice(&cli_lease.stdout).unwrap();
+    let cli_release = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":ID,"leaseId":cli_lease["leaseId"]}),
+    );
+    assert_eq!(cli_release["result"]["structuredContent"], cli_lease);
+
+    let admitted = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":ID,"taskCaller":caller}),
+    );
+    let old = &admitted["result"]["structuredContent"];
+    assert_eq!(old["workItemId"], ID);
+    assert_ne!(old["leaseId"], cli_lease["leaseId"]);
+    let old_bytes = fs::read(
+        root.join(".ai/parallel/leases")
+            .join(format!("slot-{}.json", old["slotId"])),
+    )
+    .unwrap();
+
+    let before = fs::read(&contract_path).unwrap();
+    let scope_change = tempfile::NamedTempFile::new().unwrap();
+    fs::write(
+        scope_change.path(),
+        serde_json::to_vec(&json!({
+            "schemaVersion":1,"changeId":"attempt-scope-change-while-held",
+            "expectedContractDigest":cockpit_protocol::digest_json(&contract).unwrap(),
+            "reason":"hold the existing parallel scope until exact release",
+            "changes":[
+                {"path":"/scope","operation":"replace","value":["src/next.rs"]},
+                {"path":"/concurrencyBoundary","operation":"clear"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let amended = invoke(&[
+        "work-item",
+        "amend",
+        "--repo",
+        repo,
+        "--id",
+        ID,
+        "--request",
+        scope_change.path().to_str().unwrap(),
+    ]);
+    assert!(!amended.status.success());
+    assert!(
+        String::from_utf8_lossy(&amended.stderr).contains("parallel_scope_change_requires_release"),
+        "{}",
+        String::from_utf8_lossy(&amended.stderr)
+    );
+    assert_eq!(fs::read(&contract_path).unwrap(), before);
+
+    let termination = tempfile::NamedTempFile::new().unwrap();
+    fs::write(termination.path(),serde_json::to_vec(&json!({
+        "taskAuthorizationTermination":{
+            "schemaVersion":1,"grantId":active["taskAuthorization"]["grantId"],"decision":"withdrawn",
+            "caller":caller,"reason":"withdraw only this exact fixture Work Item grant"
+        }
+    })).unwrap()).unwrap();
+    let withdrawn = invoke(&[
+        "work-item",
+        "controls",
+        "--repo",
+        repo,
+        "--id",
+        ID,
+        "--input",
+        termination.path().to_str().unwrap(),
+    ]);
+    assert!(
+        withdrawn.status.success(),
+        "{}",
+        String::from_utf8_lossy(&withdrawn.stderr)
+    );
+    assert_eq!(status()["taskAuthorization"]["state"], "withdrawn");
+    assert_eq!(
+        fs::read(
+            root.join(".ai/parallel/leases")
+                .join(format!("slot-{}.json", old["slotId"]))
+        )
+        .unwrap(),
+        old_bytes
+    );
+    let independent = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":"WI-UNRELATED"}),
+    );
+    assert_eq!(
+        independent["result"]["structuredContent"]["workItemId"],
+        "WI-UNRELATED"
+    );
+    let released = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":ID,"leaseId":old["leaseId"]}),
+    );
+    assert_eq!(released["result"]["structuredContent"], *old);
+
+    let after = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":ID,"taskCaller":caller}),
+    );
+    assert_eq!(after["result"]["isError"], true, "{after}");
+    assert!(
+        after["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("task_authorization_withdrawn"),
+        "{after}"
+    );
+    let after_cli = cli_acquire();
+    assert!(!after_cli.status.success());
+    assert!(String::from_utf8_lossy(&after_cli.stderr).contains("task_authorization_withdrawn"));
+    assert_eq!(status()["taskAuthorization"]["state"], "withdrawn");
+}

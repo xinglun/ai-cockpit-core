@@ -19,3 +19,9 @@ MCP 的 `work_item_parallel` 提供同样的 `inspect`、`acquire`、`release`�
 声明的依赖只有在其归档证据与明确批准的 Close 完整绑定后才算完成，不能借用前驱权限。
 已有槽位时要调整 Scope，请先确认暂停该 Work Item，用原 leaseId 精确释放，再修改原 Work Item；
 如果修改已有治理绑定的并行边界，请使用正式 Contract amendment，之后重新检查和取得槽位。
+
+受保护的 Work Item 需要自身当前有效、明确批准的 `reserve_parallel_slot` 动作，
+以及请求中准确绑定的 caller。取得槽位不授予改写源码的权限，也不能借用其他 Work Item 的授权。
+撤权后不能取得新槽位；旧 lease 保留，可用原 ID 精确释放。
+取得或声明槽位不会顺手修复待提交记录：请检查同一 Work Item，
+在当前授权允许时，到原验证记录或 finish 入口继续恢复。

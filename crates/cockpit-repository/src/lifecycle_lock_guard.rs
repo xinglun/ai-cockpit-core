@@ -1,7 +1,9 @@
 pub(super) mod archive_transaction;
 mod authority_termination_startup_rule;
 pub(super) use authority_termination_startup_rule::WriterPurpose;
-use authority_termination_startup_rule::retain_pending_during_authority_termination;
+use authority_termination_startup_rule::{
+    retain_pending_during_authority_termination, retain_pending_during_parallel_coordination,
+};
 mod batch_ledger_publication_rule;
 mod verification_generation;
 mod writer_admission_rule;
@@ -1241,8 +1243,10 @@ pub(super) fn acquire_for(
         wait_for_writer_lock(&lock, &lock_path, work_item_id)?;
     }
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
-    let authority_only =
-        optional_observation || retain_pending_during_authority_termination!(purpose);
+    let parallel_coordination = retain_pending_during_parallel_coordination!(purpose);
+    let authority_only = optional_observation
+        || parallel_coordination
+        || retain_pending_during_authority_termination!(purpose);
     let subject = LockedSubject::new(
         root,
         work_item_id,
@@ -1258,6 +1262,18 @@ pub(super) fn acquire_for(
     )?;
     if matches!(purpose, WriterPurpose::Competing) {
         ordinary_finish::competing(&subject)?;
+    } else if parallel_coordination {
+        let pending_recovery = subject.verification.pending()?
+            || !matches!(
+                ordinary_finish::observe(root, work_item_id, None)?,
+                ordinary_finish::Observation::Absent | ordinary_finish::Observation::Complete
+            );
+        if pending_recovery {
+            return Err(ObserverError::State {
+                path: subject.verification.path.clone(),
+                message: "parallel_scope_writer_pending_recovery: inspect the original Work Item and use the exact admitted verification recording or finish recovery; acquiring a slot never repairs pending publication".into(),
+            });
+        }
     }
     Ok(LifecycleLockGuard(subject))
 }

@@ -1962,8 +1962,13 @@ pub(super) fn run_with_hosts(
             WorkItemCommand::Slot { command } => match command {
                 WorkItemSlotCommand::Acquire { repo, id } => {
                     require_compatible(&repo, &runtime_context)?;
-                    let lease = cockpit_repository::acquire_parallel_slot(&repo, &id)
-                        .context("acquire repository-local parallel slot")?;
+                    let lease = cockpit_repository::acquire_parallel_slot_with_caller(
+                        &repo,
+                        &id,
+                        &runtime_context,
+                        task_caller.as_ref(),
+                    )
+                    .context("acquire repository-local parallel slot")?;
                     println!("{}", serde_json::to_string_pretty(&lease)?);
                 }
                 WorkItemSlotCommand::Release { repo, id, lease_id } => {

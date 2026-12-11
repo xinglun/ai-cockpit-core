@@ -22,7 +22,9 @@ use super::{
     legacy_closeout_source::{PinnedRoot, read_regular_cap_bounded},
     open_cap_directory_nofollow_strict,
 };
-use crate::authorization_rules::{BatchAuthorityGate, batch_authority_gate};
+use crate::authorization_rules::{
+    BatchAuthorityGate, batch_authority_gate, native_task_action_admitted,
+};
 use crate::evidence_store::write_cap_immutable;
 use cap_std::fs::Dir;
 use chrono::{DateTime, Utc};
@@ -2267,6 +2269,50 @@ pub(crate) fn reject_legacy_task_write(root: &Path, wi: &str) -> Result<(), Obse
     Ok(())
 }
 
+pub(crate) fn require_parallel_reservation_authority(
+    root: &Path,
+    wi: &str,
+    runtime: Option<&RuntimeContext>,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Result<Option<DateTime<chrono::FixedOffset>>, ObserverError> {
+    let relative = own_path(root, wi, "contract")?;
+    let contract: Contract = serde_json::from_value(native_json(root, &relative)?)
+        .map_err(|source| error(root, source.to_string()))?;
+    let Some(policy) = contract
+        .task_authorization_policy()
+        .map_err(|source| error(root, source))?
+    else {
+        return Ok(None);
+    };
+    let runtime =
+        runtime.ok_or_else(|| error(root, "parallel_slot_requires_current_runtime_and_caller"))?;
+    require_task_caller(root, wi, cockpit_protocol::RESERVE_PARALLEL_SLOT_ACTION, runtime, caller)
+        .map_err(|reason| error(root, format!(
+            "parallel_slot_task_authority_unavailable: {reason}; request this Work Item's explicit reserve_parallel_slot authorization or proceed serially within its current authority"
+        )))?;
+    policy
+        .expires_at
+        .as_deref()
+        .map(DateTime::parse_from_rfc3339)
+        .transpose()
+        .map_err(|source| error(root, source.to_string()))
+}
+
+pub(crate) fn require_parallel_reservation_window(
+    root: &Path,
+    deadline: Option<DateTime<chrono::FixedOffset>>,
+) -> Result<(), ObserverError> {
+    if deadline
+        .is_some_and(|deadline| deadline_reached(deadline, authorization_deadline_observed_at()))
+    {
+        return Err(error(
+            root,
+            "parallel_slot_task_authority_expired; recheck this Work Item's current authority before retrying",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn require_task_caller(
     root: &Path,
     wi: &str,
@@ -2357,14 +2403,15 @@ fn require_task_caller_at_boundary(
         && cockpit_protocol::task_authorization_action(action).is_some_and(
             cockpit_protocol::TaskAuthorizationActionSpec::permits_delivery_continuation,
         );
-    if task.state != "active" && !closeout && !delivery {
-        return Err(error(root, format!("task_authorization_{}", task.state)));
-    }
-    if !policy
+    let active = task.state == "active";
+    let explicit_action = policy
         .allowed_actions
         .iter()
-        .any(|allowed| allowed == action)
-    {
+        .any(|allowed| allowed == action);
+    if !native_task_action_admitted!(active, closeout, delivery, explicit_action) {
+        if !active && !closeout && !delivery {
+            return Err(error(root, format!("task_authorization_{}", task.state)));
+        }
         return Err(error(root, "task_authorization_action_outside_scope"));
     }
     Ok(())

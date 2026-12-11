@@ -1112,6 +1112,8 @@ fn parallel_tool_schema() -> Value {
         "type": "object",
         "properties": properties,
         "additionalProperties": false,
+        "if": {"required": ["taskCaller"]},
+        "then": {"required": ["action"], "properties": {"action": {"const": "acquire"}}},
         "oneOf": [
             {"allOf": [item_id.clone()], "not": {"anyOf": [{"required": ["action"]}, {"required": ["leaseId"]}]}},
             {"allOf": [item_id.clone(), {"required": ["action"]}], "properties": {"action": {"const": "inspect"}}, "not": {"required": ["leaseId"]}},

@@ -846,6 +846,9 @@ pub(super) fn decode_tool_arguments(
                         .into(),
                 );
             }
+            if caller.is_some() && action != "acquire" {
+                return Err("invalid arguments for work_item_parallel: taskCaller is only valid for acquire".into());
+            }
             let input = match action {
                 "inspect" | "acquire" => {
                     let id = require_exactly_one_string(object, WI_ID_KEYS, name)?;

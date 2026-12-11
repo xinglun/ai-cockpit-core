@@ -58,7 +58,11 @@ pub fn set_work_item_intelligence(
         path: root.into(),
         source,
     })?;
-    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    let _lifecycle_lock = crate::lifecycle_lock_guard::acquire_for(
+        &root,
+        work_item_id,
+        crate::lifecycle_lock_guard::WriterPurpose::ParallelCoordination,
+    )?;
     require_no_parallel_slot_for_scope_change(&root, work_item_id)?;
     let contract = root
         .join(".ai/work-items/active")
@@ -105,7 +109,11 @@ pub fn set_work_item_concurrency_boundary(
         path: root.into(),
         source,
     })?;
-    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    let _lifecycle_lock = crate::lifecycle_lock_guard::acquire_for(
+        &root,
+        work_item_id,
+        crate::lifecycle_lock_guard::WriterPurpose::ParallelCoordination,
+    )?;
     require_no_parallel_slot_for_scope_change(&root, work_item_id)?;
     let path = root
         .join(".ai/work-items/active")

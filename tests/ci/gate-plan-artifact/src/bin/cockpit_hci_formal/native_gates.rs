@@ -22,6 +22,8 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_parallel_slot_authority",
+    "ci_hci_parallel_slot_pending_authority",
     "ci_hci_parallel_slot_admission",
     "ci_hci_parallel_pr_conflict_handoff",
     "ci_hci_windows_repository_shard_receipt",
@@ -43,7 +45,6 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
-    ("ci_hci_parallel_slot_admission", &["killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release", "parallel_dependency_requires_the_exact_successfully_closed_archive_before_refill", "parallel_slot_concurrent_overlap_is_rejected_and_only_the_holder_blocks_refill"]),
     ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
     ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards"]),
     ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once"]),
@@ -290,6 +291,9 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence"]),
     ("ci_hci_retained_verification_generation", &["lifecycle::verification_publication::verification_retained_generation_tests::explicit_full_capture_recovers_first_record_without_rerunning_verification"]),
     ("ci_hci_outcome_receipt_route", &["mcp_return_only_outcome_does_not_reflect_client_claimed_host_acknowledgement"]),
+    ("ci_hci_parallel_slot_authority", &["withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrelated_work_continue"]),
+    ("ci_hci_parallel_slot_pending_authority", &["lifecycle_lock_guard::writer_admission_tests::withdrawn_parallel_acquire_keeps_a_real_pending_generation_and_the_original_recovery_boundary"]),
+    ("ci_hci_parallel_slot_admission", &["killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release", "parallel_dependency_requires_the_exact_successfully_closed_archive_before_refill", "parallel_slot_concurrent_overlap_is_rejected_and_only_the_holder_blocks_refill"]),
     ("ci_hci_parallel_scope_observation", &["parallel_declare_rejects_malformed_reference_ids_without_replacing_existing_declaration", "parallel_inspect_distinguishes_native_case_aliases_from_distinct_files", "parallel_inspect_keeps_proven_conflicts_and_marks_an_unreadable_sibling_unknown"]),
     ("ci_hci_parallel_slot_quarantine_observation", &["quarantined_parallel_slot_does_not_hide_healthy_inspection_or_authorize_acquire"]),
     ("ci_hci_parallel_slot_quarantine_release", &["exact_healthy_slot_can_release_without_freeing_an_unreadable_sibling"]),

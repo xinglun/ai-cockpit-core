@@ -40,3 +40,11 @@ not transfer the dependency's authority. Pause an affected Work Item and
 release its exact lease before changing its Scope. Use the same Work Item's
 formal Contract amendment for a governed boundary, then recheck and acquire
 a slot again.
+
+A protected Work Item needs its own currently valid, explicitly approved
+`reserve_parallel_slot` action and the exact request caller. Taking a slot is
+only a reservation, not permission to write source or reuse another Work
+Item's grant. Withdrawal blocks new reservations without removing the
+existing lease; release it by its exact ID. Slot acquisition or declaration
+never repairs a pending publication; inspect the same Work Item and resume
+the original verification recording or finish flow under current authority.

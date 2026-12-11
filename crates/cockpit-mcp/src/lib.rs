@@ -1018,9 +1018,8 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 )
             }),
         ToolCall::Verify(input) => verify_for_repo(repo, input, decoded.caller.as_ref(), runtime),
-        ToolCall::WorkItemParallel(input) => {
-            require_compatible(repo, runtime).and_then(|_| work_item_parallel(repo, input))
-        }
+        ToolCall::WorkItemParallel(input) => require_compatible(repo, runtime)
+            .and_then(|_| work_item_parallel(repo, input, runtime, decoded.caller.as_ref())),
         ToolCall::WorkItemCoordination(input) => work_item_coordination(repo, input, runtime),
         ToolCall::WorkItemComposition {
             id,
@@ -1074,7 +1073,12 @@ fn ordinary_cleanup_binding_argument(arguments: &Value) -> Result<cockpit_core::
         .map_err(|error| format!("invalid applyBinding: {error}"))
 }
 
-fn work_item_parallel(repo: &Path, input: ParallelInput<'_>) -> Result<Value, String> {
+fn work_item_parallel(
+    repo: &Path,
+    input: ParallelInput<'_>,
+    runtime: &cockpit_protocol::RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Result<Value, String> {
     match input {
         ParallelInput::Inspect(id) => {
             validate_id(id)?;
@@ -1091,8 +1095,9 @@ fn work_item_parallel(repo: &Path, input: ParallelInput<'_>) -> Result<Value, St
         }
         ParallelInput::Acquire(id) => {
             validate_id(id)?;
-            let lease = cockpit_repository::acquire_parallel_slot(repo, id)
-                .map_err(|error| error.to_string())?;
+            let lease =
+                cockpit_repository::acquire_parallel_slot_with_caller(repo, id, runtime, caller)
+                    .map_err(|error| error.to_string())?;
             serde_json::to_value(lease).map_err(|error| error.to_string())
         }
         ParallelInput::Release(id, lease_id) => {

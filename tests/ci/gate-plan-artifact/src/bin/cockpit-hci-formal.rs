@@ -455,6 +455,7 @@ fn selected_proofs(
                 | "crates/cockpit-mcp/src/lib.rs"
                 | "crates/cockpit-mcp/src/tool_schema.rs"
                 | "crates/cockpit-mcp/src/wire.rs"
+                | "crates/cockpit-interface/src/mcp_input.rs"
                 | "crates/cockpit-verification/src/gate_plan.rs"
                 | "crates/cockpit-verification/src/gate_scope_matching.rs"
                 | "crates/cockpit-verification/src/incremental_impact.rs"
@@ -1283,6 +1284,36 @@ fn verifier_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_authority_binds_exact_proof_and_pending_native_producers() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gates = manifest["gates"].as_array().unwrap();
+        for id in ["ci_hci_parallel_slot_authority", "ci_hci_parallel_slot_pending_authority"] {
+            let gate = gates.iter().find(|gate| gate["id"] == id).unwrap();
+            let (_, expected_tests) = GATES.iter().find(|(name, _)| *name == id).unwrap();
+            let command = gate["command"].as_array().unwrap();
+            let separator = command.iter().position(|part| part == "--").unwrap();
+            assert_eq!(command.last().unwrap(), "--exact");
+            assert_eq!(
+                command[separator + 1..command.len() - 1]
+                    .iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>(),
+                *expected_tests,
+            );
+            let inputs = gate["impactInputs"].as_array().unwrap();
+            for path in PARALLEL_SLOT_AUTHORITY_INPUTS {
+                assert!(inputs.iter().any(|input| input.as_str() == Some(*path)));
+                assert!(BOUND_FILES.contains(path));
+            }
+        }
+        let proof = "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs".to_owned();
+        assert_eq!(
+            selected_proofs(Route::Quality, Some(&[proof]))
+                .iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["parallelSlotAuthority"],
+        );
+    }
 
     #[test]
     fn parallel_admission_binds_release_scope_and_dependency_producers() {

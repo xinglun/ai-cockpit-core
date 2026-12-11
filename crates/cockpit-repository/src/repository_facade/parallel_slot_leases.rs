@@ -86,6 +86,7 @@ pub(crate) fn parallel_slot_lease_id() -> String {
 pub(crate) fn publish_parallel_slot_lease(
     path: &Path,
     bytes: &[u8],
+    require_current_authority: impl FnOnce() -> Result<(), ObserverError>,
 ) -> Result<bool, ObserverError> {
     let sequence = NEXT_ATOMIC_WRITE_ID.fetch_add(1, Ordering::Relaxed);
     let temporary = path.with_extension(format!("tmp-{}-{sequence}", std::process::id()));
@@ -105,6 +106,7 @@ pub(crate) fn publish_parallel_slot_lease(
                 source,
             })?;
         drop(file);
+        require_current_authority()?;
         match fs::hard_link(&temporary, path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
@@ -169,12 +171,40 @@ pub fn acquire_parallel_slot(
     root: &Path,
     work_item_id: &str,
 ) -> Result<ParallelSlotLease, ObserverError> {
+    acquire_parallel_slot_internal(root, work_item_id, None, None)
+}
+
+pub fn acquire_parallel_slot_with_caller(
+    root: &Path,
+    work_item_id: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Result<ParallelSlotLease, ObserverError> {
+    acquire_parallel_slot_internal(root, work_item_id, Some(runtime), caller)
+}
+
+fn acquire_parallel_slot_internal(
+    root: &Path,
+    work_item_id: &str,
+    runtime: Option<&RuntimeContext>,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Result<ParallelSlotLease, ObserverError> {
     validate_work_item_id(work_item_id)?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
         source,
     })?;
-    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    let _lifecycle_lock = crate::lifecycle_lock_guard::acquire_for(
+        &root,
+        work_item_id,
+        crate::lifecycle_lock_guard::WriterPurpose::ParallelCoordination,
+    )?;
+    let authority_deadline = crate::task_authorization::require_parallel_reservation_authority(
+        &root,
+        work_item_id,
+        runtime,
+        caller,
+    )?;
     crate::contract_amendment::read_work_item_contract_amendments(&root, work_item_id)?;
     let boundary =
         read_contract_boundary(&root, work_item_id)?.ok_or_else(|| ObserverError::State {
@@ -287,7 +317,10 @@ pub fn acquire_parallel_slot(
         path: path.clone(),
         message: error.to_string(),
     })?;
-    if !publish_parallel_slot_lease(&path, &bytes)? {
+    if !publish_parallel_slot_lease(&path, &bytes, || {
+        _lifecycle_lock.require_subject(&root, work_item_id)?;
+        crate::task_authorization::require_parallel_reservation_window(&root, authority_deadline)
+    })? {
         return Err(ObserverError::State {
             path,
             message: "parallel slot changed during acquisition; reread the inventory and retry"

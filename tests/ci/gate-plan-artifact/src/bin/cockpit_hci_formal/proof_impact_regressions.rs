@@ -384,7 +384,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
             .iter()
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        [key]
+        ["parallelSlotAuthority", key]
     );
     assert!(
         selected_proofs(Route::Release, Some(&[]))

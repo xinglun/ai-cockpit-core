@@ -1588,7 +1588,8 @@ mod parallel_slot_leases;
 pub(crate) use parallel_slot_leases::*;
 pub use parallel_slot_leases::{
     ParallelSlotObservation, ParallelSlotObservationStatus, acquire_parallel_slot,
-    list_parallel_slots, observe_parallel_slots, release_parallel_slot,
+    acquire_parallel_slot_with_caller, list_parallel_slots, observe_parallel_slots,
+    release_parallel_slot,
 };
 
 #[path = "repository_facade/scope_compatibility.rs"]
