@@ -1621,6 +1621,7 @@ fn assert_bound_composition_tracking(
             attempt_id: attempt_id.clone(),
             run_nonce: nonce.clone(),
             generation,
+            registered_scope: None,
             owner: process_identity.clone(),
             supervisor: process_identity.clone(),
             linux_boot_id: None,

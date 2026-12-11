@@ -179,12 +179,40 @@ pub struct CompositionProcessIdentity {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompositionRegisteredScope {
+    pub owner_work_item_id: String,
+    pub participant_generations: BTreeMap<String, u64>,
+}
+
+impl CompositionRegisteredScope {
+    pub fn matches_binding(&self, binding: &CompositionBinding, owner_generation: u64) -> bool {
+        owner_generation > 0
+            && self.participant_generations.get(&self.owner_work_item_id) == Some(&owner_generation)
+            && self.participant_generations.len() == binding.participant_work_items.len()
+            && binding
+                .participant_work_items
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len()
+                == binding.participant_work_items.len()
+            && binding.participant_work_items.iter().all(|id| {
+                self.participant_generations
+                    .get(id)
+                    .is_some_and(|generation| *generation > 0)
+            })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompositionSupervisorReceipt {
     pub schema_version: u32,
     pub backend: CompositionSupervisorBackend,
     pub attempt_id: String,
     pub run_nonce: String,
     pub generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_scope: Option<CompositionRegisteredScope>,
     pub owner: CompositionProcessIdentity,
     pub supervisor: CompositionProcessIdentity,
     pub linux_boot_id: Option<String>,
@@ -200,12 +228,25 @@ pub struct CompositionSupervisorReceipt {
     pub descendants_reaped_to_echild: bool,
 }
 
+pub(super) fn completed_supervisor_receipt_matches_registration(
+    attempt_id: &str,
+    actual: &CompositionSupervisorReceipt,
+    registered: &CompositionSupervisorReceipt,
+) -> bool {
+    let mut expected = registered.clone();
+    expected.execution_records_digest = actual.execution_records_digest.clone();
+    expected.descendants_reaped_to_echild = actual.descendants_reaped_to_echild;
+    attempt_id == actual.attempt_id && &expected == actual
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompositionSupervisorLaunch {
     pub repository_root: PathBuf,
     pub work_item_id: String,
     pub generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_scope: Option<CompositionRegisteredScope>,
     pub input: CompositionInput,
     pub attempt_id: String,
     pub run_nonce: String,
@@ -698,7 +739,7 @@ impl CompositionParentCatalog {
     #[doc(hidden)]
     pub fn with_native_registrations(
         mut self,
-        registrations: Vec<CompositionSupervisorReceipt>,
+        mut registrations: Vec<CompositionSupervisorReceipt>,
     ) -> Result<Self, CompositionError> {
         let mut ids = BTreeSet::new();
         for registration in &registrations {
@@ -713,6 +754,7 @@ impl CompositionParentCatalog {
                 ));
             }
         }
+        registrations.sort_unstable_by(|left, right| left.attempt_id.cmp(&right.attempt_id));
         self.registrations = Some(registrations);
         Ok(self)
     }
@@ -728,29 +770,50 @@ impl CompositionParentCatalog {
         if visiting.len() >= 128 || !visiting.insert(id.into()) {
             return false;
         }
-        let valid = self
-            .views
-            .iter()
-            .find(|view| view.attempt_id == id)
-            .is_some_and(|view| {
-                view.parent_failures.is_empty()
-                    && view.child_attempt.as_ref().is_some_and(|attempt| {
-                        attempt
-                            .execution_records
-                            .iter()
-                            .filter(|record| record.reused)
-                            .all(|record| {
-                                record
-                                    .predecessor_attempt_id
-                                    .as_deref()
-                                    .is_some_and(|parent| {
-                                        self.parent_context_valid(parent, visiting)
+        let valid =
+            self.views
+                .iter()
+                .find(|view| view.attempt_id == id)
+                .is_some_and(|view| {
+                    view.parent_failures.is_empty()
+                        && view.child_attempt.as_ref().is_some_and(|attempt| {
+                            self.scoped_child_receipt_matches_registration(attempt)
+                                && attempt
+                                    .execution_records
+                                    .iter()
+                                    .filter(|record| record.reused)
+                                    .all(|record| {
+                                        record.predecessor_attempt_id.as_deref().is_some_and(
+                                            |parent| self.parent_context_valid(parent, visiting),
+                                        )
                                     })
-                            })
-                    })
-            });
+                        })
+                });
         visiting.remove(id);
         valid
+    }
+
+    fn scoped_child_receipt_matches_registration(&self, attempt: &CompositionAttempt) -> bool {
+        let Some(actual) = attempt
+            .supervisor_receipt
+            .as_ref()
+            .filter(|receipt| receipt.registered_scope.is_some())
+        else {
+            return true;
+        };
+        let Some(registrations) = self.registrations.as_ref() else {
+            return false;
+        };
+        registrations
+            .binary_search_by(|receipt| receipt.attempt_id.cmp(&attempt.attempt_id))
+            .ok()
+            .is_some_and(|index| {
+                completed_supervisor_receipt_matches_registration(
+                    &attempt.attempt_id,
+                    actual,
+                    &registrations[index],
+                )
+            })
     }
 
     pub fn view_for_attempt(&self, attempt_id: &str) -> Option<CompositionParentView> {

@@ -46,7 +46,10 @@ pub const REQUIRED_COMPOSITION_ARGUMENTS: &[&str] = &[
     "--retry-attempt",
 ];
 
+pub const CROSS_GENERATION_PROVENANCE: &str = "crossGenerationCacheRetainsProvenance";
+
 const REQUIRED_BEHAVIORS: &[&str] = &[
+    CROSS_GENERATION_PROVENANCE,
     "environmentDriftCheckPending",
     "mcpEnvironmentDriftReadOnly",
     "affectedProcessDeniedBeforeSpawn",

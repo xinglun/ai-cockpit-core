@@ -125,6 +125,7 @@ pub(super) fn seed_unknown(
             attempt_id: attempt_id.clone(),
             run_nonce: name.into(),
             generation,
+            registered_scope: None,
             owner: synthetic_process.clone(),
             supervisor: synthetic_process.clone(),
             linux_boot_id: None,

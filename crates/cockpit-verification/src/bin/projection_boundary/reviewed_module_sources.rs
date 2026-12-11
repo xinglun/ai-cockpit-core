@@ -89,6 +89,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "4a9c2dc6c32ba76ece9a2884b1187a9f42c7b73fd8cfb519af556d4708a677a2",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs",
+        "collaboration::composition_registered_scope::rule",
+        "registered_composition_scope_is_current",
+        "e702746acd81cf621ded61aee72011ac9083db21e51bbee9abbbf2b69c611b99",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/composition_supervision/backend_rule.rs",
         "collaboration::composition_supervision::backend_rule",
         "supports_full_composition_supervision",
@@ -522,5 +528,36 @@ mod tests {
             !registered(&altered).0,
             "altered macro must not gain the registration"
         );
+    }
+    #[test]
+    fn composition_generation_macro_only_allows_the_reviewed_exact_facts() {
+        let relative =
+            "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let scope = [
+            "collaboration".into(),
+            "composition_registered_scope".into(),
+            "rule".into(),
+        ];
+        let allowed = |text: &str, module: &[String]| {
+            let parsed = syn::parse_file(text).unwrap();
+            let syn::Item::Macro(item) = &parsed.items[0] else {
+                panic!("expected production rule");
+            };
+            assert_eq!(
+                canonical_macro_digest(item),
+                "e702746acd81cf621ded61aee72011ac9083db21e51bbee9abbbf2b69c611b99"
+            );
+            reviewed_macro(relative, module, item)
+        };
+        assert!(allowed(&source, &scope));
+        assert!(!allowed(&source, &scope[..2]));
+        let altered = source.replacen("$recorded && $observed", "$recorded || $observed", 1);
+        let parsed = syn::parse_file(&altered).unwrap();
+        let syn::Item::Macro(item) = &parsed.items[0] else {
+            panic!("expected altered rule");
+        };
+        assert!(!reviewed_macro(relative, &scope, item));
     }
 }

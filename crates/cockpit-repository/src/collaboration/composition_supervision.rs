@@ -201,7 +201,7 @@ fn prepare_admitted_composition(
         });
     }
     let identity_blockers =
-        verify_composition_identity(store, work_item_id, generation, &mut input)?;
+        verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
     if !identity_blockers.is_empty() {
         return Err(CollaborationExecutionError::Blocked {
             work_item_id: work_item_id.into(),
@@ -249,6 +249,26 @@ fn run_admitted_composition_in_process(
     supervisor_receipt: CompositionSupervisorReceipt,
 ) -> Result<CompositionAttempt, CollaborationExecutionError> {
     let input = prepare_admitted_composition(store, work_item_id, generation, input)?;
+    let registered_scope = supervisor_receipt
+        .registered_scope
+        .as_ref()
+        .filter(|scope| {
+            scope.owner_work_item_id == work_item_id
+                && scope.matches_binding(&input.binding, generation)
+        })
+        .ok_or_else(|| {
+            recovery_error("supervisor receipt has no exact registered generation scope".into())
+        })?;
+    validate_composition_identity_for_process_start(
+        store,
+        work_item_id,
+        generation,
+        &input,
+        registered_scope,
+    )
+    .map_err(recovery_error)?;
+    let recheck_scope = registered_scope.clone();
+    let start_scope = registered_scope.clone();
     let action = composition_action(store, work_item_id)?;
     let check_store = store.clone();
     let check_work_item_id = work_item_id.to_owned();
@@ -266,6 +286,7 @@ fn run_admitted_composition_in_process(
                     &check_work_item_id,
                     generation,
                     &check_input,
+                    &recheck_scope,
                 )
             },
             accept,
@@ -288,6 +309,7 @@ fn run_admitted_composition_in_process(
                         &start_work_item_id,
                         generation,
                         &start_input,
+                        &start_scope,
                     )
                 },
                 spawn,
@@ -329,10 +351,22 @@ fn launch_composition_supervisor(
     let owner = current_composition_process_identity().map_err(recovery_error)?;
     let run_nonce = new_composition_run_nonce();
     let attempt_id = new_supervised_composition_attempt_id(&input, &run_nonce);
+    let inspection = store.inspect_collaboration()?;
+    if !inspection.unknowns.is_empty() {
+        return Err(recovery_error("cannot bind registered composition generations while coordination observation is unknown".into()));
+    }
+    let registered_scope = composition_registered_scope::observe_scope(
+        &input.binding,
+        work_item_id,
+        inspection.registrations.iter(),
+    )
+    .filter(|scope| scope.matches_binding(&input.binding, generation))
+    .ok_or_else(|| recovery_error("cannot bind every current participant generation".into()))?;
     let launch = CompositionSupervisorLaunch {
         repository_root: input.repository_root.clone(),
         work_item_id: work_item_id.into(),
         generation,
+        registered_scope: Some(registered_scope.clone()),
         input: input.clone(),
         attempt_id: attempt_id.clone(),
         run_nonce,
@@ -367,11 +401,22 @@ fn launch_composition_supervisor(
                 .into_iter()
                 .find(|registration| registration.work_item_id == work_item_id)
         });
-        composition_recovery_guidance(view, error, registration.as_ref()).0
+        composition_recovery_guidance(view, error, registration.as_ref(), false).0
     };
     if let Some(expected) = options.retry_attempt {
         let view = previous.as_ref().filter(|view| view.attempt_id == expected)
             .ok_or_else(|| recovery_error("the selected attempt is no longer current; recheck Outcome for this repository and Work Item".into()))?;
+        let prior_scope = view
+            .child_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.supervisor_receipt.as_ref())
+            .and_then(|receipt| receipt.registered_scope.as_ref());
+        if !composition_registered_scope::scope_evidence_matches(
+            prior_scope,
+            Some(&registered_scope),
+        ) {
+            return Err(recovery_error("selected attempt is outside the safe retry rules: it does not bind current participant generations; preserve its evidence and recheck Outcome".into()));
+        }
         cockpit_verification::composition::validate_explicit_composition_retry(
             &catalog,
             view,
@@ -426,6 +471,7 @@ fn launch_composition_supervisor(
                     &spawn_work_item_id,
                     generation,
                     &spawn_input,
+                    &registered_scope,
                 )
             },
             spawn_helper,
@@ -522,7 +568,18 @@ fn launch_composition_supervisor(
         }
         parent_phase = "admission_revalidation";
         let prepared_again =
-            prepare_admitted_composition(store, work_item_id, generation, input.clone());
+            prepare_admitted_composition(store, work_item_id, generation, input.clone()).and_then(
+                |prepared| {
+                    validate_composition_identity_for_process_start(
+                        store,
+                        work_item_id,
+                        generation,
+                        &prepared,
+                        &registered_scope,
+                    )
+                    .map_err(recovery_error)
+                },
+            );
         if let Err(error) = prepared_again {
             let detail = error.to_string();
             let abort_deadline =
@@ -654,6 +711,16 @@ fn launch_composition_supervisor(
             if scope_terminal_is_safe(&attempt) {
                 finish_prepared_scope(lease);
             }
+            if attempt.passed {
+                validate_composition_identity_for_process_start(
+                    store,
+                    work_item_id,
+                    generation,
+                    &input,
+                    &registered_scope,
+                )
+                .map_err(recovery_error)?;
+            }
             Ok(attempt)
         }
         Err(error) => {
@@ -750,6 +817,10 @@ where
         || launch.input.binding.verifier.runtime_version != runtime_version
         || launch.input.binding.verifier.runtime_digest != actual_runtime_digest
         || launch.repository_root != launch.input.repository_root
+        || !launch.registered_scope.as_ref().is_some_and(|scope| {
+            scope.owner_work_item_id == launch.work_item_id
+                && scope.matches_binding(&launch.input.binding, launch.generation)
+        })
         || launch.attempt_id.trim().is_empty()
         || launch.run_nonce.trim().is_empty()
     {
@@ -901,6 +972,7 @@ fn validate_supervisor_release(
         || receipt.attempt_id != launch.attempt_id
         || receipt.run_nonce != launch.run_nonce
         || receipt.generation != launch.generation
+        || receipt.registered_scope != launch.registered_scope
         || receipt.owner != launch.owner
         || receipt.supervisor != *supervisor
         || receipt.runtime_version != launch.runtime_version
@@ -948,6 +1020,7 @@ fn build_supervisor_receipt(
         attempt_id: launch.attempt_id.clone(),
         run_nonce: launch.run_nonce.clone(),
         generation: launch.generation,
+        registered_scope: launch.registered_scope.clone(),
         owner: launch.owner.clone(),
         supervisor: ready.supervisor.clone(),
         linux_boot_id: composition_linux_boot_id()?,
@@ -1170,6 +1243,7 @@ fn with_composition_parent_capacity<T>(
         attempt_id: launch.attempt_id.clone(),
         run_nonce: launch.run_nonce.clone(),
         generation: launch.generation,
+        registered_scope: launch.registered_scope.clone(),
         owner: launch.owner.clone(),
         supervisor,
         linux_boot_id: Some("\0".repeat(64)),
@@ -2325,7 +2399,7 @@ fn record_failed_parent_operation(
         let next = read_stable_composition_parent_catalog(coordination_root)
             .ok()
             .and_then(|catalog| catalog.view_for_attempt(&attempt_id))
-            .map(|view| composition_recovery_guidance(&view, None, None).0)
+            .map(|view| composition_recovery_guidance(&view, None, None, false).0)
             .unwrap_or_else(|| {
                 format!("Cockpit retained attempt {attempt_id}. It will not repeat it until the original state can be confirmed; independent work can continue.")
             });

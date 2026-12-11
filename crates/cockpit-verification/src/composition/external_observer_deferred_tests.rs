@@ -883,6 +883,7 @@ fn external_observer_test_child_entry() {
         attempt_id: attempt_id.clone(),
         run_nonce,
         generation,
+        registered_scope: None,
         owner: process.clone(),
         supervisor: process,
         linux_boot_id: composition_linux_boot_id().expect("Linux boot identity"),

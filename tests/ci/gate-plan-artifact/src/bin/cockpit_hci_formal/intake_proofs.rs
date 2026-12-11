@@ -1,5 +1,12 @@
 use super::*;
 
+#[path = "intake_composition_scope_proofs.rs"]
+mod intake_composition_scope_proofs;
+use intake_composition_scope_proofs::{
+    COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS,
+    COMPOSITION_REGISTERED_SCOPE_UNBOUND,
+};
+
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;
 use intake_ci_proofs::{
@@ -1109,6 +1116,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_unbound_composition_scope", "negativeUnboundCompositionScope", &COMPOSITION_REGISTERED_SCOPE_UNBOUND),
     ("cockpit_verus_negative_unowned_head_drift", "negativeUnownedHeadDrift", &REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE),
     ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
@@ -1744,6 +1752,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         ],
     ),
     ("hostedNativeImpactBinding", &HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS),
+    ("compositionRegisteredScope", &COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS),
     ("registrationHeadScope", &REGISTRATION_HEAD_SCOPE, REGISTRATION_HEAD_SCOPE_INPUTS),
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),

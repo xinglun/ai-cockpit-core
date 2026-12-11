@@ -440,6 +440,7 @@ fn owned_supervisor_child() {
         attempt_id: attempt_id.clone(),
         run_nonce: nonce,
         generation: 1,
+        registered_scope: None,
         owner: identity.clone(),
         supervisor: identity,
         linux_boot_id: composition_linux_boot_id().expect("boot identity"),

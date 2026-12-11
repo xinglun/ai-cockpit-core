@@ -434,10 +434,11 @@ pub(super) fn validate_supervisor_registrations(
                             attempt_id: registered.attempt_id.clone(),
                         }
                     })?;
-                    let mut expected = registered.clone();
-                    expected.execution_records_digest = actual.execution_records_digest.clone();
-                    expected.descendants_reaped_to_echild = actual.descendants_reaped_to_echild;
-                    if attempt.attempt_id != actual.attempt_id || &expected != actual {
+                    if !super::model::completed_supervisor_receipt_matches_registration(
+                        &attempt.attempt_id,
+                        actual,
+                        registered,
+                    ) {
                         return Err(CompositionError::UnknownAttemptOwner {
                             attempt_id: attempt.attempt_id.clone(),
                         });
@@ -708,6 +709,7 @@ pub(super) fn validate_deferred_cleanup_retry(
         || receipt.attempt_id == current_receipt.attempt_id
         || receipt.run_nonce == current_receipt.run_nonce
         || receipt.generation != current_receipt.generation
+        || receipt.registered_scope != current_receipt.registered_scope
         || receipt.owner.process_id == 0
         || receipt.owner.start_time_ticks.is_none()
         || receipt.supervisor.process_id == 0

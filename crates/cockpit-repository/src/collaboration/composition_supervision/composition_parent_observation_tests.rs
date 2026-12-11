@@ -69,6 +69,7 @@ fn fixture(nonce: &str, timestamp: u128) -> (CompositionParentIdentity, Composit
         attempt_id: attempt_id.clone(),
         run_nonce: nonce.into(),
         generation: 1,
+        registered_scope: None,
         owner: owner.clone(),
         supervisor: supervisor.clone(),
         linux_boot_id: Some("fixture-boot".into()),
@@ -233,6 +234,7 @@ fn capacity_launch(binding_id: String) -> CompositionSupervisorLaunch {
         repository_root: input.repository_root.clone(),
         work_item_id: "WI-PARENT-FIXTURE".into(),
         generation: 1,
+        registered_scope: None,
         attempt_id: new_supervised_composition_attempt_id(&input, "capacity-nonce"),
         run_nonce: "capacity-nonce".into(),
         owner: identity.owner,
@@ -525,7 +527,7 @@ fn unknown_composition_without_supervisor_receipt_does_not_offer_tracking() {
         parent_cleanup: Vec::new(),
         parent_context_valid: true,
     };
-    let (next, human) = composition_recovery_guidance(&view, None, None);
+    let (next, human) = composition_recovery_guidance(&view, None, None, false);
     assert!(!human, "{next}");
     assert!(!next.contains("track-unknown-composition"), "{next}");
     assert!(next.contains("will not repeat"), "{next}");
@@ -559,7 +561,7 @@ fn durable_parent_fault_distinguishes_no_dispatch_from_unknown_execution() {
             .expect("re-read original Work Item")
             .expect("durable fault");
         assert!(view.child_attempt.is_none());
-        let (next, human) = composition_recovery_guidance(&view, None, None);
+        let (next, human) = composition_recovery_guidance(&view, None, None, false);
         assert!(!human, "{next}");
         assert!(next.contains(&identity.attempt_id), "{next}");
         if release_may_have_been_delivered {
@@ -996,6 +998,7 @@ fn composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target() {
         repository_root: input.repository_root.clone(),
         work_item_id: "WI-PARENT-FIXTURE".into(),
         generation: identity.generation,
+        registered_scope: None,
         input: input.clone(),
         owner: identity.owner,
         attempt_id: identity.attempt_id,

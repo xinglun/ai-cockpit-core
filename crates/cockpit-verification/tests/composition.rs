@@ -683,6 +683,7 @@ fn run_composition_supervisor_test_helper(pure_cache: bool) {
         attempt_id,
         run_nonce,
         generation: 1,
+        registered_scope: None,
         owner: process_identity.clone(),
         supervisor: process_identity,
         linux_boot_id: composition_linux_boot_id().expect("Linux boot identity"),
@@ -1507,6 +1508,7 @@ fn coherent_supervisor_receipt_is_required_for_a_successful_terminal() {
         attempt_id: attempt.attempt_id.clone(),
         run_nonce: "test-run-nonce".into(),
         generation: 1,
+        registered_scope: None,
         owner: process_identity.clone(),
         supervisor: process_identity,
         linux_boot_id: if backend == CompositionSupervisorBackend::LinuxSubreaper {
@@ -1611,6 +1613,7 @@ fn process_group_backend_does_not_claim_linux_echild_proof() {
             attempt_id: attempt.attempt_id.clone(),
             run_nonce: nonce.into(),
             generation: 1,
+            registered_scope: None,
             owner: process_identity.clone(),
             supervisor: process_identity.clone(),
             linux_boot_id: None,
