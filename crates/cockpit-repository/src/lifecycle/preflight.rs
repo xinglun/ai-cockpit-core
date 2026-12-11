@@ -55,7 +55,8 @@ pub(super) fn preflight_prepared_start(
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<(PreflightResult, Option<serde_json::Value>), ObserverError> {
     let mut idle = None;
-    let result = preflight_work_item_internal(root, contract_path, Some(runtime), caller, Some(&mut idle))?;
+    let result =
+        preflight_work_item_internal(root, contract_path, Some(runtime), caller, Some(&mut idle))?;
     Ok((result, idle))
 }
 

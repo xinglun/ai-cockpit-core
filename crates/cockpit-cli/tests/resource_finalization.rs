@@ -880,7 +880,14 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
         ] {
             let paths = git(
                 &worktree_path,
-                &["diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", revision],
+                &[
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-status",
+                    "--no-renames",
+                    "-r",
+                    revision,
+                ],
             );
             eprintln!("{stage} {revision}:\n{paths}");
         }
@@ -1022,11 +1029,20 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
             "import provider observation",
         );
         if schema_version == 4 {
-            let observed = run_json(binary, &[
-                "evidence", "observe", "--work-item", id,
-                "--metadata", metadata.path().to_str().unwrap(),
-                "--raw", raw_file.path().to_str().unwrap(),
-            ], root);
+            let observed = run_json(
+                binary,
+                &[
+                    "evidence",
+                    "observe",
+                    "--work-item",
+                    id,
+                    "--metadata",
+                    metadata.path().to_str().unwrap(),
+                    "--raw",
+                    raw_file.path().to_str().unwrap(),
+                ],
+                root,
+            );
             assert!(observed["selector"].is_object(), "{observed:#}");
             selectors.push(observed["selector"].clone());
         }
@@ -1096,15 +1112,29 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
     .unwrap();
     let record_root = run(
         binary,
-        &["work-item", "finalize", "--id", id, "--input", root_file.path().to_str().unwrap()],
+        &[
+            "work-item",
+            "finalize",
+            "--id",
+            id,
+            "--input",
+            root_file.path().to_str().unwrap(),
+        ],
         root,
     );
     if !combined && schema_version < 4 {
         let stderr = String::from_utf8_lossy(&record_root.stderr);
         assert!(!record_root.status.success(), "{record_root:?}");
-        assert!(stderr.contains("stage commit changed paths outside its exact approved set"), "{record_root:?}");
+        assert!(
+            stderr.contains("stage commit changed paths outside its exact approved set"),
+            "{record_root:?}"
+        );
         assert!(stderr.contains(&finish_revision), "{record_root:?}");
-        assert!(!root.join(format!(".ai/decisions/{id}.finalize.json")).exists());
+        assert!(
+            !root
+                .join(format!(".ai/decisions/{id}.finalize.json"))
+                .exists()
+        );
         return;
     }
     assert_success(&record_root, "record retained finalization");
@@ -1202,11 +1232,20 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
     deleted["postMergeSync"]["remoteBranchState"] = "deleted".into();
     deleted["postMergeSync"]["remoteEvidenceDigest"] = deleted_digest.into();
     if schema_version == 4 {
-        let observed = run_json(binary, &[
-            "evidence", "observe", "--work-item", id,
-            "--metadata", metadata.path().to_str().unwrap(),
-            "--raw", raw_file.path().to_str().unwrap(),
-        ], root);
+        let observed = run_json(
+            binary,
+            &[
+                "evidence",
+                "observe",
+                "--work-item",
+                id,
+                "--metadata",
+                metadata.path().to_str().unwrap(),
+                "--raw",
+                raw_file.path().to_str().unwrap(),
+            ],
+            root,
+        );
         assert!(observed["selector"].is_object(), "{observed:#}");
         deleted["postMergeSync"]["observationSelectors"]["remote"] = observed["selector"].clone();
     }

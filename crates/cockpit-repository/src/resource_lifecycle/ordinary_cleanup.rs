@@ -3,7 +3,7 @@ mod binding_rule;
 #[path = "ordinary_cleanup_custody.rs"]
 mod custody;
 
-use binding_rule::{ordinary_cleanup_archive_matches, ordinary_cleanup_apply_binding_matches};
+use binding_rule::{ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches};
 
 use super::{
     Command, Contract, Deserialize, Digest, FinalizationErrorCode, MAX_EXTERNAL_EVIDENCE_BYTES,
@@ -991,7 +991,8 @@ fn execute_bound_local_cleanup(
         }
         if next_local_cleanup(&observe_bound_ordinary_resources(root, binding, Some(&selected))?.0)
             != LocalCleanupStep::RemoveWorktree
-            || ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest)) != Some(true)
+            || ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest))
+                != Some(true)
             || git_bytes(root, &["worktree", "remove", "--", &binding.worktree_path]).is_none()
         {
             return Err(cleanup_hold(

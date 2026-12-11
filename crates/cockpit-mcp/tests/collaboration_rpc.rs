@@ -249,14 +249,21 @@ fn coordination_rpc_projections_preserve_exact_persisted_store_bytes() {
 fn environment_drift_mcp_check_is_read_only_and_record_is_exact_and_idempotent() {
     let root = repository();
     run_git(root.path(), &["branch", "-M", "main"]);
-    run_git(root.path(), &["checkout", "-qb", "codex/wi-mcp-environment-drift"]);
+    run_git(
+        root.path(),
+        &["checkout", "-qb", "codex/wi-mcp-environment-drift"],
+    );
     attach(root.path()).expect("attach repository");
     start_work_item_with_options(
         root.path(),
         "WI-MCP",
         "MCP environment drift enrollment",
         "explicitly record only the currently observed provider environment",
-        &[".ai/**".into(), "Cargo.toml".into(), "target/api.json".into()],
+        &[
+            ".ai/**".into(),
+            "Cargo.toml".into(),
+            "target/api.json".into(),
+        ],
         &WorkItemStartOptions {
             authority: "authorized".into(),
             ..Default::default()
@@ -287,9 +294,15 @@ fn environment_drift_mcp_check_is_read_only_and_record_is_exact_and_idempotent()
             json!({"action":action,"workItemId":"WI-MCP","generation":generation}),
         )
     };
-    assert_eq!(observe("check", 1), json!({"pending":true,"writePerformed":false}));
+    assert_eq!(
+        observe("check", 1),
+        json!({"pending":true,"writePerformed":false})
+    );
     assert_eq!(coordination_snapshot(root.path()).as_ref(), Some(&before));
-    assert!(observe("record", 2).is_null(), "stale generation may not mutate");
+    assert!(
+        observe("record", 2).is_null(),
+        "stale generation may not mutate"
+    );
     assert_eq!(coordination_snapshot(root.path()).as_ref(), Some(&before));
 
     let recorded = observe("record", 1);
@@ -298,8 +311,14 @@ fn environment_drift_mcp_check_is_read_only_and_record_is_exact_and_idempotent()
     assert_eq!(event["workItemId"], "WI-MCP");
     assert_eq!(event["generation"], 1);
     assert_eq!(event["environmentChange"]["providerGeneration"], 1);
-    assert_eq!(event["environmentChange"]["previousEnvironmentDigest"], baseline);
-    assert_ne!(event["environmentChange"]["currentEnvironmentDigest"], baseline);
+    assert_eq!(
+        event["environmentChange"]["previousEnvironmentDigest"],
+        baseline
+    );
+    assert_ne!(
+        event["environmentChange"]["currentEnvironmentDigest"],
+        baseline
+    );
     assert!(event["environmentChange"]["currentEnvironmentDigest"].is_string());
     let after = coordination_snapshot(root.path()).expect("recorded coordination state");
     let events_path = |path: &&PathBuf| path.starts_with("v1/events");
@@ -311,10 +330,8 @@ fn environment_drift_mcp_check_is_read_only_and_record_is_exact_and_idempotent()
         "v1/events/{}.json",
         event["eventId"].as_str().expect("durable event identity")
     ));
-    let persisted: Value = serde_json::from_slice(
-        after.get(&path).expect("exact durable event"),
-    )
-    .expect("durable event JSON");
+    let persisted: Value = serde_json::from_slice(after.get(&path).expect("exact durable event"))
+        .expect("durable event JSON");
     assert_eq!(persisted, *event);
     assert_eq!(observe("record", 1)["result"], *event);
     assert_eq!(coordination_snapshot(root.path()), Some(after));
@@ -563,12 +580,18 @@ fn knowledge_query_separates_experience_reads_from_derived_index_materialization
     let index_query = || call(root, "knowledge_query", json!({}));
 
     assert!(experience()["coverage"].is_object());
-    assert!(!index.exists(), "experience observation must not write the index");
+    assert!(
+        !index.exists(),
+        "experience observation must not write the index"
+    );
 
     let first = index_query();
     assert_eq!(first["projection"]["materialization"], "created");
     assert_eq!(first["projection"]["authority"], "none");
-    assert_eq!(first["projection"]["writeBoundary"], "repository-local-derived");
+    assert_eq!(
+        first["projection"]["writeBoundary"],
+        "repository-local-derived"
+    );
     let expected = fs::read(&index).expect("derived index is materialized");
 
     let second = index_query();
@@ -580,7 +603,10 @@ fn knowledge_query_separates_experience_reads_from_derived_index_materialization
     assert_eq!(fs::read(&index).unwrap(), b"malformed synthetic cache");
     let repaired = index_query();
     assert_eq!(repaired["projection"]["materialization"], "rebuilt");
-    assert_eq!(repaired["projection"]["sourceDigest"], first["projection"]["sourceDigest"]);
+    assert_eq!(
+        repaired["projection"]["sourceDigest"],
+        first["projection"]["sourceDigest"]
+    );
     assert_eq!(fs::read(&index).unwrap(), expected);
 }
 
@@ -631,7 +657,8 @@ fn mcp_parallel_acquire_and_release_preserve_the_exact_replacement_lease() {
     };
     let acquire = |id| parallel(json!({"action":"acquire","workItemId":id}));
     let release = |id, lease| parallel(json!({"action":"release","workItemId":id,"leaseId":lease}));
-    let listed = || parallel(json!({"action":"list"}))["result"]["structuredContent"]["leases"].clone();
+    let listed =
+        || parallel(json!({"action":"list"}))["result"]["structuredContent"]["leases"].clone();
 
     let old = acquire("WI-OLD");
     assert_eq!(old["result"]["isError"], false, "{old}");
@@ -646,7 +673,12 @@ fn mcp_parallel_acquire_and_release_preserve_the_exact_replacement_lease() {
     assert_ne!(replacement["leaseId"], old["leaseId"]);
     assert_eq!(release("WI-OLD", old_lease)["result"]["isError"], true);
     assert_eq!(listed(), json!([replacement]));
-    let replacement_lease = replacement["leaseId"].as_str().expect("replacement identity");
-    assert_eq!(release("WI-NEW", replacement_lease)["result"]["isError"], false);
+    let replacement_lease = replacement["leaseId"]
+        .as_str()
+        .expect("replacement identity");
+    assert_eq!(
+        release("WI-NEW", replacement_lease)["result"]["isError"],
+        false
+    );
     assert_eq!(listed(), json!([]));
 }

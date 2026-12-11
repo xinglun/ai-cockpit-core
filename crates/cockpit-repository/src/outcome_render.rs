@@ -131,7 +131,14 @@ pub fn read_work_item_outcome(
     display_timezone: Option<&str>,
 ) -> Result<WorkItemOutcomeSnapshot, ObserverError> {
     super::lifecycle_lock_guard::read_committed(root, work_item_id, |root| {
-        work_item_outcome_in_view(root, work_item_id, runtime, language, view, display_timezone)
+        work_item_outcome_in_view(
+            root,
+            work_item_id,
+            runtime,
+            language,
+            view,
+            display_timezone,
+        )
     })
 }
 
@@ -144,7 +151,14 @@ pub fn observe_work_item_outcome(
     display_timezone: Option<&str>,
 ) -> Result<WorkItemOutcomeSnapshot, ObserverError> {
     super::lifecycle_lock_guard::observe_committed_outcome(root, work_item_id, |root| {
-        work_item_outcome_in_view(root, work_item_id, runtime, language, view, display_timezone)
+        work_item_outcome_in_view(
+            root,
+            work_item_id,
+            runtime,
+            language,
+            view,
+            display_timezone,
+        )
     })
 }
 
@@ -1924,7 +1938,10 @@ fn prepare_archive_outcome_transport_bound(
         legacy_outcome: input.legacy_outcome.clone(),
         error: None,
     };
-    Ok(ArchiveOutcomeTransport { delivery, allows_initial_host_dispatch })
+    Ok(ArchiveOutcomeTransport {
+        delivery,
+        allows_initial_host_dispatch,
+    })
 }
 
 fn archived_outcome_v2_value(legacy_outcome: &Value) -> Value {

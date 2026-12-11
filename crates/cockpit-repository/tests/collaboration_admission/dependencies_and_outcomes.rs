@@ -2272,22 +2272,31 @@ fn dependency_cycle_is_diagnosed_without_blocking_unrelated_work() {
             .allowed
     );
 
-    store.register(registration(
-        root.path(),
-        "WI-B",
-        2,
-        declaration(root.path(), &[("b", OutcomeStage::ComposableHead)], &[]),
-    )).expect("a new generation can remove its obsolete dependency");
+    store
+        .register(registration(
+            root.path(),
+            "WI-B",
+            2,
+            declaration(root.path(), &[("b", OutcomeStage::ComposableHead)], &[]),
+        ))
+        .expect("a new generation can remove its obsolete dependency");
     let corrected = collaboration_projection(&store).unwrap();
     assert!(corrected.cycles.is_empty(), "{corrected:?}");
-    assert!(corrected.blockers.values().flatten().all(|message| !message.starts_with("dependency_cycle:")));
+    assert!(
+        corrected
+            .blockers
+            .values()
+            .flatten()
+            .all(|message| !message.starts_with("dependency_cycle:"))
+    );
     for (id, generation) in [("WI-B", 2), ("WI-C", 1)] {
         assert!(
-            admit_collaboration_action(&store, id, generation, composition_action(id)).unwrap().allowed,
+            admit_collaboration_action(&store, id, generation, composition_action(id))
+                .unwrap()
+                .allowed,
             "{id} should be able to proceed after scoped correction"
         );
     }
-
 }
 
 #[test]

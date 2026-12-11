@@ -152,7 +152,9 @@ fn rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn()
     let (_, relative) = diagnostic
         .rsplit_once("; verification attempt persisted at ")
         .expect("MCP identifies a recorded attempt by repository-relative path");
-    let name = relative.strip_prefix(".ai/evidence/").expect("evidence path");
+    let name = relative
+        .strip_prefix(".ai/evidence/")
+        .expect("evidence path");
     assert!(name.starts_with(&format!("{id}.verification-attempt.")) && !name.contains('/'));
     let reported = root.join(relative);
     assert!(after.contains_key(&reported), "{diagnostic}");

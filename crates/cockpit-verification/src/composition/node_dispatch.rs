@@ -154,9 +154,8 @@ pub(super) fn execute_node(
             if node_id != gate_expected_node {
                 return Err("composition launch node identity changed".into());
             }
-            let pending = read_active_process_attempt(
-                &gate_state_dir, &gate_attempt_id, owner_pid, node_id,
-            );
+            let pending =
+                read_active_process_attempt(&gate_state_dir, &gate_attempt_id, owner_pid, node_id);
             let occupied = pending.as_ref().is_ok_and(|attempt| {
                 attempt.active_process_group_id.is_some()
                     || attempt.active_process_group_identity.is_some()
@@ -200,7 +199,10 @@ pub(super) fn execute_node(
         Ok(())
     };
     let receipt = execute_bounded_with_process_observer_and_start_gate(
-        vec![verification_command], 1, observer, checked_start,
+        vec![verification_command],
+        1,
+        observer,
+        checked_start,
     );
     let start_observed = start_observed.load(Ordering::Acquire);
     let custody = custody.get().cloned();

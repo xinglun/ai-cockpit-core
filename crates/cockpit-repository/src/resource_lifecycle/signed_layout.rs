@@ -1598,7 +1598,8 @@ pub(super) fn validate_layout_archive_manifest(
                 keys.iter().all(|key| object.contains_key(*key)),
                 extras.saturating_sub(usize::from(has_publication_authority)),
                 origin.is_some(),
-                origin.and_then(serde_json::Value::as_u64) == Some(OUTCOME_TRANSPORT_ORIGIN_VERSION)
+                origin.and_then(serde_json::Value::as_u64)
+                    == Some(OUTCOME_TRANSPORT_ORIGIN_VERSION)
             )
     });
     if !valid_shape

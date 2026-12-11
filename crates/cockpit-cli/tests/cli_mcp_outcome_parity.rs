@@ -2986,7 +2986,9 @@ fn failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries() {
     );
     for suffix in ["outcome.json", "task-report.json", "task-report.md"] {
         assert!(
-            !root.join(format!(".ai/work-items/active/{id}.{suffix}")).exists(),
+            !root
+                .join(format!(".ai/work-items/active/{id}.{suffix}"))
+                .exists(),
             "{suffix}"
         );
     }

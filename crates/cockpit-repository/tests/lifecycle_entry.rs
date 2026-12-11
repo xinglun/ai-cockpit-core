@@ -3379,7 +3379,9 @@ fn verification_record_rejects_an_unconfirmed_finish_projection_without_writes()
     )
     .expect_err("malformed Outcome must be rejected before projection");
     assert!(
-        error.to_string().contains("ordinary_finish_publication_prefix_unconfirmed"),
+        error
+            .to_string()
+            .contains("ordinary_finish_publication_prefix_unconfirmed"),
         "{error:?}"
     );
     assert_eq!(

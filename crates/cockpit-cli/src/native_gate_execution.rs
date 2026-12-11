@@ -591,19 +591,38 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     let receipt = if let Some(profile) =
         mixed_governance_paired_gate::selected(&gate.id, &gate.command)?
     {
-        match mixed_governance_paired_gate::run(profile, &repository, &capture_directory, request.timeout) {
+        match mixed_governance_paired_gate::run(
+            profile,
+            &repository,
+            &capture_directory,
+            request.timeout,
+        ) {
             Ok(receipt) => receipt,
             Err(error) => {
-                if let Some(stop) = error.downcast_ref::<mixed_governance_paired_gate::PhaseStop>() {
+                if let Some(stop) = error.downcast_ref::<mixed_governance_paired_gate::PhaseStop>()
+                {
                     if stop.cleanup_uncertain {
-                        write_unconfirmed_gate_result(&capture_directory, &gate.id, Some(124), stop.timed_out, None)?;
+                        write_unconfirmed_gate_result(
+                            &capture_directory,
+                            &gate.id,
+                            Some(124),
+                            stop.timed_out,
+                            None,
+                        )?;
                     } else {
-                        write_result(&capture_directory, &NativeGateResult {
-                            schema_version: 1, gate_id: &gate.id, spawned: true,
-                            exit_code: Some(if stop.interrupted { 130 } else { 124 }),
-                            timed_out: stop.timed_out, cleanup_uncertain: false,
-                            capture_complete: false, capture: None,
-                        })?;
+                        write_result(
+                            &capture_directory,
+                            &NativeGateResult {
+                                schema_version: 1,
+                                gate_id: &gate.id,
+                                spawned: true,
+                                exit_code: Some(if stop.interrupted { 130 } else { 124 }),
+                                timed_out: stop.timed_out,
+                                cleanup_uncertain: false,
+                                capture_complete: false,
+                                capture: None,
+                            },
+                        )?;
                     }
                     eprintln!("{error:#}");
                     return Ok(if stop.interrupted { 130 } else { 124 });

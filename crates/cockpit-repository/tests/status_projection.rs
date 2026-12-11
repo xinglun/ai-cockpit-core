@@ -780,9 +780,16 @@ fn assert_source_refresh_does_not_bypass_material_recovery_guards(case: &str) {
             "{status:#?}"
         );
         assert!(!status.safe_actions.contains(&"run_preflight".into()));
-        assert!(status.safe_actions.contains(&"preserve_local_candidate".into()));
+        assert!(
+            status
+                .safe_actions
+                .contains(&"preserve_local_candidate".into())
+        );
         assert_eq!(
-            status.action_explanation.as_ref().and_then(|view| view.recommended_action.as_deref()),
+            status
+                .action_explanation
+                .as_ref()
+                .and_then(|view| view.recommended_action.as_deref()),
             Some("preserve_local_candidate")
         );
         require_current_action_admission(root, id, "run_preflight", &runtime())

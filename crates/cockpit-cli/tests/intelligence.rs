@@ -144,7 +144,12 @@ fn read_only_projection_commands_leave_repository_bytes_unchanged() {
     .expect("fixture symlink");
     assert!(
         Command::new("git")
-            .args(["commit", "--allow-empty", "-qm", "make discovery stale without Cockpit"])
+            .args([
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "make discovery stale without Cockpit"
+            ])
             .current_dir(directory.path())
             .status()
             .expect("commit after the fixture start")

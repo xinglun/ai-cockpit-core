@@ -34,9 +34,14 @@ pub(super) fn run_verification_command(
         "retained verification record has no matching workflow intake; verification was not rerun"
     ))?;
     if record_only {
-        let attempt_id = record_existing_attempt.context("retained verification attempt is missing")?;
-        let work_item_id = work_item.as_deref().context("record-existing-attempt requires --work-item")?;
-        let attempt_id: cockpit_core::Digest = attempt_id.parse().context("invalid exact verification attempt digest")?;
+        let attempt_id =
+            record_existing_attempt.context("retained verification attempt is missing")?;
+        let work_item_id = work_item
+            .as_deref()
+            .context("record-existing-attempt requires --work-item")?;
+        let attempt_id: cockpit_core::Digest = attempt_id
+            .parse()
+            .context("invalid exact verification attempt digest")?;
         let output = cockpit_repository::record_existing_verification_attempt(
             &repo,
             work_item_id,

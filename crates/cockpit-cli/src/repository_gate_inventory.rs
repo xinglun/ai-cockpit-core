@@ -33,8 +33,8 @@ pub(crate) fn validate_hosted_registration(manifest: &GateManifest) -> Result<()
     Ok(())
 }
 mod cli_workflow_inventory;
-mod historical_artifact_handoff;
 mod coordination_listing;
+mod historical_artifact_handoff;
 pub(crate) use coordination_listing::{
     COMMAND as COORDINATION_PROCESS_GATE_COMMAND, GATE_ID as COORDINATION_PROCESS_GATE_ID,
 };

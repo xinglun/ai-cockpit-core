@@ -218,8 +218,9 @@ pub(super) fn run_with_hosts(
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
         CommandKind::Observe { repo } => {
-            let (root, observation, changed_paths) = cockpit_repository::observe_project_profile(&repo)
-                .context("observe repository profile inventory")?;
+            let (root, observation, changed_paths) =
+                cockpit_repository::observe_project_profile(&repo)
+                    .context("observe repository profile inventory")?;
             let (evolution, profile_update_proposal) =
                 cockpit_repository::observe_attached_profile(&root)
                     .ok()
@@ -416,10 +417,18 @@ pub(super) fn run_with_hosts(
                 Ok(receipt) => receipt,
                 Err(error) => {
                     let guidance = match (json, output_language(language.as_deref())) {
-                        (true, _) => "finish work item; recheck the same Work Item with work-item status --repo <REPO> --id <ID> --json and follow its admitted action",
-                        (false, "zh") => "🔴 当前完工未通过。用 work-item status --repo <REPO> --id <ID> --json 查看同一工作项可执行的下一步",
-                        (false, "ja") => "🔴 完了処理が拒否されました。work-item status --repo <REPO> --id <ID> --json で同じ作業項目の次の操作を確認してください",
-                        (false, _) => "🔴 Finish blocked. Recheck the same Work Item with work-item status --repo <REPO> --id <ID> --json and follow its admitted action",
+                        (true, _) => {
+                            "finish work item; recheck the same Work Item with work-item status --repo <REPO> --id <ID> --json and follow its admitted action"
+                        }
+                        (false, "zh") => {
+                            "🔴 当前完工未通过。用 work-item status --repo <REPO> --id <ID> --json 查看同一工作项可执行的下一步"
+                        }
+                        (false, "ja") => {
+                            "🔴 完了処理が拒否されました。work-item status --repo <REPO> --id <ID> --json で同じ作業項目の次の操作を確認してください"
+                        }
+                        (false, _) => {
+                            "🔴 Finish blocked. Recheck the same Work Item with work-item status --repo <REPO> --id <ID> --json and follow its admitted action"
+                        }
                     };
                     return Err(error).context(guidance);
                 }
@@ -1324,10 +1333,17 @@ pub(super) fn run_with_hosts(
                     println!("{}", serde_json::to_string_pretty(&ledger)?);
                 }
             },
-            WorkItemCommand::SettleArchive { repo, id, apply, settlement_binding_digest } => {
+            WorkItemCommand::SettleArchive {
+                repo,
+                id,
+                apply,
+                settlement_binding_digest,
+            } => {
                 require_compatible(&repo, &runtime_context)?;
                 if apply != settlement_binding_digest.is_some() {
-                    anyhow::bail!("archive settlement requires --apply and the exact plan digest together");
+                    anyhow::bail!(
+                        "archive settlement requires --apply and the exact plan digest together"
+                    );
                 }
                 let result = cockpit_repository::settle_protected_archive_journal(
                     &repo,
@@ -1430,7 +1446,9 @@ pub(super) fn run_with_hosts(
                     id,
                 } = command.workflow_intake()
                 else {
-                    anyhow::bail!("Work Item process cleanup has no approved workflow intake binding");
+                    anyhow::bail!(
+                        "Work Item process cleanup has no approved workflow intake binding"
+                    );
                 };
                 require_compatible(repo, &runtime_context)?;
                 let report = cockpit_repository::work_item_process_cleanup_with_caller(
@@ -2131,8 +2149,9 @@ pub(super) fn run_with_hosts(
             }
             ProfileCommand::Propose { repo } => {
                 require_compatible(&repo, &runtime_context)?;
-                let (root, observation, changed_paths) = cockpit_repository::observe_project_profile(&repo)
-                    .context("observe repository profile inventory")?;
+                let (root, observation, changed_paths) =
+                    cockpit_repository::observe_project_profile(&repo)
+                        .context("observe repository profile inventory")?;
                 let profile = cockpit_repository::observe_attached_profile(&root)
                     .context("read attached profile")?
                     .context("attached profile is missing")?;
@@ -2142,8 +2161,11 @@ pub(super) fn run_with_hosts(
                     tests: profile.tests.clone(),
                     build_systems: profile.build_systems.clone(),
                 };
-                let evolution =
-                    cockpit_repository::classify_profile_evolution(&projected, &observation, &changed_paths);
+                let evolution = cockpit_repository::classify_profile_evolution(
+                    &projected,
+                    &observation,
+                    &changed_paths,
+                );
                 let proposal = cockpit_repository::profile_update_proposal(&projected, &evolution);
                 let output = json!({
                     "kind": "project_profile_amendment",

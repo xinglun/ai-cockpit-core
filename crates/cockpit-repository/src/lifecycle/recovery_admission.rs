@@ -154,7 +154,11 @@ pub(crate) fn supersede_contract_matches(
     summary: &serde_json::Value,
 ) -> bool {
     supersede_recovery_binding_rule::supersede_contract_binding!(
-        receipt.current_contract_digest.as_ref().unwrap_or(&receipt.predecessor_contract_digest) == current,
+        receipt
+            .current_contract_digest
+            .as_ref()
+            .unwrap_or(&receipt.predecessor_contract_digest)
+            == current,
         receipt.current_contract_digest.is_some(),
         summary["checkpointContractDigest"].as_str()
             == Some(receipt.predecessor_contract_digest.to_string().as_str()),
@@ -334,8 +338,7 @@ pub(super) fn validate_recovery_bindings(
     } else {
         contract_binding == &expected_contract_digest
     };
-    if !bound && !retry_binding
-    {
+    if !bound && !retry_binding {
         return Err(recovery_decision_error(
             contract_path,
             "predecessor_contract_mismatch",

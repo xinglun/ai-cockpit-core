@@ -502,9 +502,8 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
         "tested impact not attached to hosted quality"
     );
-    let workspace = PathBuf::from(
-        std::env::var_os("GITHUB_WORKSPACE").context("runner workspace missing")?,
-    );
+    let workspace =
+        PathBuf::from(std::env::var_os("GITHUB_WORKSPACE").context("runner workspace missing")?);
     ensure!(
         workspace_matches(&prepared.repository, &workspace),
         "tested impact does not belong to the executing checkout"
@@ -535,11 +534,8 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         "trusted tested-impact binder bytes changed"
     );
     fchmod(&image, Mode::RUSR | Mode::XUSR)?;
-    let required_seals = SealFlags::WRITE
-        | SealFlags::GROW
-        | SealFlags::SHRINK
-        | SealFlags::EXEC
-        | SealFlags::SEAL;
+    let required_seals =
+        SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::EXEC | SealFlags::SEAL;
     fcntl_add_seals(&image, required_seals)?;
     ensure!(
         fcntl_get_seals(&image)?.contains(required_seals),
@@ -623,11 +619,19 @@ fn execute_registered_gate(
     if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
         let capture_root = prepared.repository.join("target");
         fs::create_dir_all(&capture_root)?;
-        ensure!(capture_root.canonicalize()? == capture_root, "paired hosted capture must remain source-local");
+        ensure!(
+            capture_root.canonicalize()? == capture_root,
+            "paired hosted capture must remain source-local"
+        );
         let capture = tempfile::Builder::new()
             .prefix(".native-paired-hosted-")
             .tempdir_in(capture_root)?;
-        let receipt = match paired::run(profile, &prepared.repository, capture.path(), VERIFICATION_NODE_TIMEOUT) {
+        let receipt = match paired::run(
+            profile,
+            &prepared.repository,
+            capture.path(),
+            VERIFICATION_NODE_TIMEOUT,
+        ) {
             Ok(receipt) => receipt,
             Err(error) => {
                 if let Some(stop) = error.downcast_ref::<paired::PhaseStop>() {

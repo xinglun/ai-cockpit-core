@@ -599,7 +599,11 @@ pub fn validate_scenario_coverage_values(
             .iter()
             .filter_map(|entry| entry.get("scenario").and_then(Value::as_str))
             .collect();
-        if !contract_required.keys().copied().eq(summary_names.iter().copied()) {
+        if !contract_required
+            .keys()
+            .copied()
+            .eq(summary_names.iter().copied())
+        {
             return (
                 "blocked".into(),
                 vec!["scenario_contract_summary_mismatch".into()],
@@ -1035,13 +1039,17 @@ pub fn validate_final_dimensions_value_with_runtime(
             "error",
         ));
     }
-    let (repository_mismatch, work_item_mismatch, runtime_version_mismatch, runtime_digest_mismatch) =
-        final_dimensions_context_drift!(
-            expected_repository_id.is_none_or(|expected| expected == receipt.repository_id),
-            expected_work_item_id.is_none_or(|expected| expected == receipt.work_item_id),
-            expected_runtime.is_none_or(|runtime| receipt.runtime_version == runtime.runtime_version),
-            expected_runtime.is_none_or(|runtime| receipt.runtime_digest == runtime.runtime_digest)
-        );
+    let (
+        repository_mismatch,
+        work_item_mismatch,
+        runtime_version_mismatch,
+        runtime_digest_mismatch,
+    ) = final_dimensions_context_drift!(
+        expected_repository_id.is_none_or(|expected| expected == receipt.repository_id),
+        expected_work_item_id.is_none_or(|expected| expected == receipt.work_item_id),
+        expected_runtime.is_none_or(|runtime| receipt.runtime_version == runtime.runtime_version),
+        expected_runtime.is_none_or(|runtime| receipt.runtime_digest == runtime.runtime_digest)
+    );
     if repository_mismatch {
         report.state = "blocked".into();
         report.findings.push(finding(
@@ -1350,7 +1358,9 @@ pub(super) fn record_work_item_governance_controls_without_caller(
             controls,
             Some(runtime),
             Some(mixed_governance_publication::Context {
-                lock: &_lifecycle_lock, runtime, caller: None,
+                lock: &_lifecycle_lock,
+                runtime,
+                caller: None,
             }),
         );
     }
@@ -1460,10 +1470,14 @@ pub fn record_work_item_governance_controls_with_caller(
         "record_governance_controls",
         runtime,
         caller,
-    ).map_err(|refusal| {
+    )
+    .map_err(|refusal| {
         if mixed_request {
             mixed_governance_publication::refine_admission_refusal(
-                &root, work_item_id, &_lifecycle_lock, refusal,
+                &root,
+                work_item_id,
+                &_lifecycle_lock,
+                refusal,
             )
         } else {
             refusal
@@ -1479,12 +1493,22 @@ pub fn record_work_item_governance_controls_with_caller(
         return crate::test_finding_review::record_unlocked(&root, work_item_id, value);
     }
     let mixed = if mixed_request {
-        Some(mixed_governance_publication::Context { lock: &_lifecycle_lock, runtime, caller })
+        Some(mixed_governance_publication::Context {
+            lock: &_lifecycle_lock,
+            runtime,
+            caller,
+        })
     } else {
         mixed_governance_publication::require_no_pending(&_lifecycle_lock, work_item_id)?;
         None
     };
-    record_work_item_governance_controls_unlocked(&root, work_item_id, controls, Some(runtime), mixed)
+    record_work_item_governance_controls_unlocked(
+        &root,
+        work_item_id,
+        controls,
+        Some(runtime),
+        mixed,
+    )
 }
 
 fn evidence_class_recording_state(
@@ -1512,7 +1536,9 @@ fn evidence_class_recording_state(
         Some(SummaryState::ImplementationActive | SummaryState::Checkpointed)
     );
     let boundary = if evidence_class_record_uses_verification!(
-        declared, implementation_phase, no_terminal_marker
+        declared,
+        implementation_phase,
+        no_terminal_marker
     ) {
         cockpit_protocol::EvidenceClassStage::Verification
     } else {
@@ -1847,7 +1873,8 @@ fn record_work_item_governance_controls_with_destinations(
                     .into_iter()
                     .filter(|finding| {
                         scenario_coverage_record_blocks!(
-                            finding.severity == "error", planned_scenarios_are_ready,
+                            finding.severity == "error",
+                            planned_scenarios_are_ready,
                             finding.code == "required_scenario_unverified"
                         )
                     })
@@ -1910,14 +1937,22 @@ fn record_work_item_governance_controls_with_destinations(
         if let Some(scope_contract) = knowledge_scope_candidate.as_ref()
             && matches!(summary["preflightState"].as_str(), Some("green" | "yellow"))
             && super::lifecycle::current_preflight_supports_knowledge_advice(
-                root, &contract_path, summary, evidence, runtime,
+                root,
+                &contract_path,
+                summary,
+                evidence,
+                runtime,
             )
         {
             let recommendation = super::execution_checklist::admit_knowledge_scope_recommendation(
-                root, work_item_id, summary, &evidence.contract_digest,
+                root,
+                work_item_id,
+                summary,
+                &evidence.contract_digest,
             );
             super::execution_checklist::record_admitted_knowledge_scope_baseline(
-                summary, scope_contract,
+                summary,
+                scope_contract,
             );
             recommendation
         } else {
@@ -2193,7 +2228,10 @@ fn validate_preflight_decision_evidence(
             message: error.to_string(),
         })?;
     match preflight_record_binding!(
-        matches!(summary["preflightState"].as_str(), Some("green" | "yellow" | "red")),
+        matches!(
+            summary["preflightState"].as_str(),
+            Some("green" | "yellow" | "red")
+        ),
         review_digest_matches!(
             summary["preflightContractDigest"].as_str(),
             Some(expected_contract_digest.to_string().as_str())

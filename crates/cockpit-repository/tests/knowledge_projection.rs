@@ -520,8 +520,14 @@ fn experience_scope_review_delegation_forwards_accepted_advice() {
     git(&["tag", "v1.1.3", "HEAD"]);
     let id = "WI-DELEGATED-SCOPE-ADVICE";
     let runtime = runtime();
-    start_work_item(&root, id, "reopened scope fixture", "projection goal", &[".ai/**".into()])
-        .expect("start");
+    start_work_item(
+        &root,
+        id,
+        "reopened scope fixture",
+        "projection goal",
+        &[".ai/**".into()],
+    )
+    .expect("start");
     cockpit_repository::plan_resource_finalization_with_runtime(
         &root,
         id,

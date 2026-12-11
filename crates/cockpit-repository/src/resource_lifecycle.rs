@@ -556,10 +556,13 @@ fn post_merge_observation_keeps_both_history_reasons_distinct_from_identity_mism
     let path = Path::new("synthetic.archive.json");
     let assert_code = |error, expected| {
         let observation = post_merge_finalization_observation_error(path, error);
-        assert!(matches!(
-            observation,
-            ObserverError::FinalizationObservation { code, .. } if code == expected
-        ), "{observation}");
+        assert!(
+            matches!(
+                observation,
+                ObserverError::FinalizationObservation { code, .. } if code == expected
+            ),
+            "{observation}"
+        );
     };
     assert_code(
         ObserverError::HistoricalArchiveAuthorityUnavailable { path: path.into() },
@@ -570,7 +573,10 @@ fn post_merge_observation_keeps_both_history_reasons_distinct_from_identity_mism
         FinalizationErrorCode::HistoricalMaterialRecipeUnsupported,
     );
     assert_code(
-        ObserverError::State { path: path.into(), message: "synthetic bad binding".into() },
+        ObserverError::State {
+            path: path.into(),
+            message: "synthetic bad binding".into(),
+        },
         FinalizationErrorCode::IdentityMismatch,
     );
 }

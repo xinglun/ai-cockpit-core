@@ -387,7 +387,10 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
     let outcome = root
         .join(".ai/work-items/archive")
         .join(format!("{work_item_id}.outcome.json"));
-    let outcome_value = match finish_bound_archive.as_ref().or(quarantined_archive.as_ref()) {
+    let outcome_value = match finish_bound_archive
+        .as_ref()
+        .or(quarantined_archive.as_ref())
+    {
         Some(verified) => verified.archived_outcome.clone(),
         None => read_json(&outcome)?,
     };
@@ -531,19 +534,17 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
             may_read_live_close_usage!(finish_usage.is_some(), quarantined_archive.is_some());
         let final_usage = match (finish_usage, read_live_usage) {
             (Some(finish), _) => finish,
-            (None, false) => {
-                match final_report.usage.as_ref() {
-                    Some(frozen) => {
-                        usage::validate_frozen_usage_snapshot(&root, frozen)?;
-                        frozen.clone()
-                    }
-                    None => cockpit_protocol::UsageSummary::unknown(
-                        work_item_id,
-                        usage::now_nanos(),
-                        "historical_usage_unavailable",
-                    ),
+            (None, false) => match final_report.usage.as_ref() {
+                Some(frozen) => {
+                    usage::validate_frozen_usage_snapshot(&root, frozen)?;
+                    frozen.clone()
                 }
-            }
+                None => cockpit_protocol::UsageSummary::unknown(
+                    work_item_id,
+                    usage::now_nanos(),
+                    "historical_usage_unavailable",
+                ),
+            },
             (None, true) => {
                 if let Some(frozen) = final_report.usage.as_ref() {
                     usage::validate_frozen_usage_snapshot(&root, frozen)?;

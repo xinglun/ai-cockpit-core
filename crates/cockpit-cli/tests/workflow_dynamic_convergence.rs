@@ -339,7 +339,10 @@ fn quality_revision_binding_blocks_unbound_route_before_package_launch() {
         .prefix("quality revision binder build ")
         .tempdir()
         .expect("isolated revision binder build directory");
-    let binder_target = binder_workspace.path().canonicalize().expect("fixture build directory");
+    let binder_target = binder_workspace
+        .path()
+        .canonicalize()
+        .expect("fixture build directory");
     assert!(!binder_target.starts_with(&source));
     let binder_manifest = source.join("tests/ci/gate-plan-artifact/Cargo.toml");
     let compile = Command::new(env!("CARGO"))

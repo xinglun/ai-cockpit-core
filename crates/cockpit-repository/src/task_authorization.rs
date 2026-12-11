@@ -1,8 +1,8 @@
+mod archived_recovery_decision_rule;
 mod batch_inspection_rule;
 mod batch_manifest_review_rule;
 mod batch_outcome_record_rule;
 mod batch_termination_rule;
-mod archived_recovery_decision_rule;
 mod local_owner_batch;
 
 use batch_inspection_rule::batch_inspection_route;
@@ -879,10 +879,7 @@ fn load_batch_member(
         .find(|grant| grant.work_item_id == work_item_id)
         .ok_or_else(|| error(root, "task_authorization_batch_child_grant_missing"))?;
     if grant.member != member || grant.manifest_digest != *manifest_digest {
-        return Err(error(
-            root,
-            "task_authorization_batch_child_grant_mismatch",
-        ));
+        return Err(error(root, "task_authorization_batch_child_grant_mismatch"));
     }
     Ok((receipt, member))
 }
@@ -2062,7 +2059,8 @@ pub(crate) fn archive_publication_authority(
     {
         return Err(error(root, "task_authorization_caller_mismatch"));
     }
-    let (current, owner) = assess_bound_grant_and_owner(root, wi, contract, &policy, runtime, true, None)?;
+    let (current, owner) =
+        assess_bound_grant_and_owner(root, wi, contract, &policy, runtime, true, None)?;
     let expected_state = match boundary {
         ArchiveAuthorityBoundary::OriginalPublication => "active",
         ArchiveAuthorityBoundary::CommittedJournalSettlement => "delivery_only",
@@ -2070,8 +2068,15 @@ pub(crate) fn archive_publication_authority(
     if current.state != expected_state {
         return Err(error(root, format!("task_authorization_{}", current.state)));
     }
-    if !policy.allowed_actions.iter().any(|action| action == "archive_when_reviewed") {
-        return Err(error(root, "archive_settlement_not_covered_by_original_policy"));
+    if !policy
+        .allowed_actions
+        .iter()
+        .any(|action| action == "archive_when_reviewed")
+    {
+        return Err(error(
+            root,
+            "archive_settlement_not_covered_by_original_policy",
+        ));
     }
     let unavailable = || error(root, "archive_settlement_owner_binding_unavailable");
     Ok(Some(ArchivePublicationAuthority {

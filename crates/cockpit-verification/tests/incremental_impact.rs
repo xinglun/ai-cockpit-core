@@ -410,7 +410,9 @@ fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
     let outcome = select_manifest_development_gates(
         &manifest,
         &required,
-        &[modified("crates/cockpit-repository/src/outcome_render/presentation.rs")],
+        &[modified(
+            "crates/cockpit-repository/src/outcome_render/presentation.rs",
+        )],
         false,
     );
     assert_eq!(outcome.mode, SelectionMode::Incremental);
@@ -450,7 +452,10 @@ fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
             .any(|gate| gate == "ci_hci_human_takeover_outcome_parity")
     );
     for (path, expected) in [
-        ("crates/cockpit-release/src/resume/receipt_replacement.rs", true),
+        (
+            "crates/cockpit-release/src/resume/receipt_replacement.rs",
+            true,
+        ),
         ("crates/cockpit-release/src/recovery.rs", true),
         ("docs/philosophy.zh-CN.md", false),
     ] {

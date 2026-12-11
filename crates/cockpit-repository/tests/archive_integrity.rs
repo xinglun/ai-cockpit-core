@@ -2165,7 +2165,9 @@ fn archive_requires_releasing_active_parallel_slot() {
         ConcurrencyBoundary {
             schema_version: 1,
             implementation_paths: vec!["src/other.rs".into()],
-            generated_evidence_paths: vec![".ai/evidence/WI-SIBLING-LEASE.verification.json".into()],
+            generated_evidence_paths: vec![
+                ".ai/evidence/WI-SIBLING-LEASE.verification.json".into(),
+            ],
             verification_output_paths: vec!["target/sibling-lease".into()],
             serialized_projection_paths: vec![".ai/work-items/active/WI-SIBLING-LEASE".into()],
             max_workers: 2,

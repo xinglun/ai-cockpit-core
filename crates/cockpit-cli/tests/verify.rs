@@ -2357,7 +2357,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
     );
     assert_eq!(first["nodesReused"], 0);
     let planned = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .args(["--plan-only"])
@@ -2435,7 +2435,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
         "2"
     );
     let changed_environment = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .env("AI_COCKPIT_WI33_ENV_MUTATION", "changed")
@@ -2451,7 +2451,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
         "3"
     );
     let fresh = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .arg("--fresh")
@@ -2524,7 +2524,10 @@ fn work_item_detected_command_uses_dynamic_profile_authorized_reuse() {
         vec!["profile", "confirm", "--repo"],
     ] {
         let mut command = Command::new(binary);
-        command.env("PATH", &fixture_path).args(&args).arg(&directory);
+        command
+            .env("PATH", &fixture_path)
+            .args(&args)
+            .arg(&directory);
         if args[0] == "profile" {
             command.args(["--program", "npm", "--args", "test"]);
         }
@@ -2538,7 +2541,7 @@ fn work_item_detected_command_uses_dynamic_profile_authorized_reuse() {
         );
     }
     let start = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args([
             "start",
             "--repo",
@@ -3000,7 +3003,10 @@ fn verification_rejects_uncommitted_command_side_effects_at_finish() {
         "finish must identify the material-review blocker, not a missing checkpoint: {finish_report}"
     );
     assert!(
-        String::from_utf8_lossy(&finish.stderr).lines().next().unwrap_or_default()
+        String::from_utf8_lossy(&finish.stderr)
+            .lines()
+            .next()
+            .unwrap_or_default()
             .contains("🔴"),
         "the failed finish itself must be presented as blocked, not as a green Outcome: {finish_report}"
     );

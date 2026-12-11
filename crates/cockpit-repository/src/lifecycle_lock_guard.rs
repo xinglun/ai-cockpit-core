@@ -17,8 +17,8 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 use writer_admission_rule::{WriterAttempt, WriterWaitRoute, writer_wait_route};
 pub(super) mod ordinary_finish;
-use verification_generation::RecordStore;
 pub(super) use verification_generation::OriginalVerificationRecording;
+use verification_generation::RecordStore;
 
 std::thread_local! {
     static HELD_SUBJECTS: RefCell<Vec<Weak<LockedSubject>>> = const { RefCell::new(Vec::new()) };
@@ -1241,9 +1241,11 @@ pub(super) fn acquire_for_existing_recording(
     root: &Path,
     work_item_id: &str,
 ) -> Result<LifecycleLockGuard, ObserverError> {
-    let unavailable = || ObserverError::State {
+    let unavailable = || {
+        ObserverError::State {
         path: root.join(".ai/locks"),
         message: "verification_record_recovery_attempt_unavailable: no existing verification lifecycle lock".into(),
+    }
     };
     acquire_existing_nonrepairing_writer(root, work_item_id, unavailable)
 }
@@ -1265,7 +1267,9 @@ fn acquire_existing_nonrepairing_writer(
     let path = ai_path.join("locks").join(&name);
     let lock = match read_lock_file(&locks, &name, &path) {
         Ok(lock) => lock,
-        Err(ObserverError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+        Err(ObserverError::Read { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Err(unavailable());
         }
         Err(error) => return Err(error),

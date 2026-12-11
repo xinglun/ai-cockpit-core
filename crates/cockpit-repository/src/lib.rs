@@ -115,8 +115,8 @@ mod material_source_inventory;
 mod observation_ledger;
 mod outcome_render;
 mod parallel_slot_rule;
-mod resource_claim_rule;
 mod project_governance;
+mod resource_claim_rule;
 mod resource_lifecycle;
 mod retirement_archive;
 mod review_ledger;
@@ -150,10 +150,10 @@ pub use task_authorization::{
     InitialOwnerBatchPlan, InitialOwnerBatchPlanRequest, InitialOwnerBatchReviewRequest,
     InitialOwnerBatchReviewResult, plan_initial_owner_batch, record_initial_owner_batch,
 };
+pub mod logical_retirement;
 mod repository_file_size;
 mod usage;
 mod usage_import;
-pub mod logical_retirement;
 pub mod verification_admission;
 mod verification_restart_rule;
 
@@ -368,14 +368,13 @@ pub(crate) use lifecycle::{
     validate_recovery_successor_binding, work_item_artifact_path,
 };
 pub use outcome_render::{
-    FinalizationProjection, HumanDecisionProjection, OUTCOME_DELIVERY_MAX_SEGMENT_CHARS,
-    OUTCOME_DELIVERY_SCHEMA_VERSION, OutcomeAssemblyMetadata, OutcomeRenderInput,
-    OutcomeRenderView, WorkItemOutcomeSnapshot, outcome_render_input,
-    outcome_render_input_from_outcome, outcome_render_input_with_runtime,
-    ArchiveOutcomeTransport, prepare_archive_outcome_delivery, prepare_archive_outcome_transport,
-    observe_work_item_outcome, read_work_item_outcome, render_collaboration_outcome,
-    render_full_human_outcome, render_human_outcome, render_human_outcome_with_timezone,
-    render_human_outcome_with_view,
+    ArchiveOutcomeTransport, FinalizationProjection, HumanDecisionProjection,
+    OUTCOME_DELIVERY_MAX_SEGMENT_CHARS, OUTCOME_DELIVERY_SCHEMA_VERSION, OutcomeAssemblyMetadata,
+    OutcomeRenderInput, OutcomeRenderView, WorkItemOutcomeSnapshot, observe_work_item_outcome,
+    outcome_render_input, outcome_render_input_from_outcome, outcome_render_input_with_runtime,
+    prepare_archive_outcome_delivery, prepare_archive_outcome_transport, read_work_item_outcome,
+    render_collaboration_outcome, render_full_human_outcome, render_human_outcome,
+    render_human_outcome_with_timezone, render_human_outcome_with_view,
 };
 pub use project_governance::*;
 pub use resource_lifecycle::{
@@ -1725,8 +1724,8 @@ fn atomic_json(path: &Path, value: &serde_json::Value) -> Result<(), ObserverErr
 }
 
 mod lifecycle_lock_guard;
-pub use lifecycle_lock_guard::archive_transaction::settle_protected_archive_journal;
 pub(crate) use lifecycle_lock_guard::LifecycleLockGuard;
+pub use lifecycle_lock_guard::archive_transaction::settle_protected_archive_journal;
 fn acquire_lifecycle_lock(
     root: &Path,
     work_item_id: &str,
@@ -1779,8 +1778,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ObserverError> {
 #[path = "repository_facade/repository_profile.rs"]
 mod repository_profile;
 pub use repository_profile::{
-    classify_evolution, classify_profile_evolution, confirm_profile_update, observe, observe_cached,
-    observe_attached_profile, observe_project_profile, profile_update_proposal,
+    classify_evolution, classify_profile_evolution, confirm_profile_update, observe,
+    observe_attached_profile, observe_cached, observe_project_profile, profile_update_proposal,
 };
 
 #[cfg(all(test, unix))]

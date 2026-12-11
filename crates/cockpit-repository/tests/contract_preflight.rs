@@ -413,7 +413,10 @@ fn explicit_operation_uses_only_a_valid_repository_mapping() {
         .expect("encode documentation policy"),
     )
     .expect("write documentation policy");
-    commit(directory.path(), "Record attached fixture and documentation policy");
+    commit(
+        directory.path(),
+        "Record attached fixture and documentation policy",
+    );
     start_work_item_with_options(
         directory.path(),
         "WI-CAPABILITY-MAPPED",

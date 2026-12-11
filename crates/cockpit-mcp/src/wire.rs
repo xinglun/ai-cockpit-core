@@ -436,7 +436,10 @@ pub(super) fn decode_tool_arguments(
                 }
                 _ => return Err("archive settlement requires explicit action=apply and the exact plan digest together".into()),
             };
-            Ok(DecodedTool { caller, call: ToolCall::WorkItemSettleArchive(id, binding) })
+            Ok(DecodedTool {
+                caller,
+                call: ToolCall::WorkItemSettleArchive(id, binding),
+            })
         }
         ToolName::WorkItemOrdinaryCleanup => {
             let id = require_string(object, "workItemId", name)?;
@@ -1200,10 +1203,15 @@ pub(super) enum VerifyInput<'a> {
 
 fn decode_verify(object: &serde_json::Map<String, Value>) -> Result<VerifyInput<'_>, String> {
     if let Some(attempt) = object.get("recordExistingAttempt") {
-        if super::VERIFY_RECORD_EXCLUSIVE.iter().any(|field| object.contains_key(*field)) {
+        if super::VERIFY_RECORD_EXCLUSIVE
+            .iter()
+            .any(|field| object.contains_key(*field))
+        {
             return Err("invalid arguments for verify: recordExistingAttempt is exclusive with verification execution and planning fields".into());
         }
-        let work_item_id = object.get("workItemId").and_then(Value::as_str)
+        let work_item_id = object
+            .get("workItemId")
+            .and_then(Value::as_str)
             .filter(|id| !id.trim().is_empty())
             .ok_or("invalid arguments for verify: recordExistingAttempt requires workItemId")?;
         let attempt_id = attempt.as_str().and_then(|digest| digest.parse().ok())

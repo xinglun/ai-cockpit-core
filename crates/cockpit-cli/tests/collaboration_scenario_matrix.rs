@@ -23,10 +23,10 @@ use sha2::{Digest as ShaDigest, Sha256};
 
 mod common;
 
-#[path = "collaboration_scenario_matrix/track_unknown.rs"]
-mod track_unknown;
 #[path = "collaboration_scenario_matrix/pause_unknown.rs"]
 mod pause_unknown;
+#[path = "collaboration_scenario_matrix/track_unknown.rs"]
+mod track_unknown;
 
 #[cfg(target_os = "linux")]
 fn lock_process_observer_fixture() -> std::sync::MutexGuard<'static, ()> {

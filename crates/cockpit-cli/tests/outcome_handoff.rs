@@ -1062,16 +1062,8 @@ fn outcome_command_defaults_to_summary_and_full_view_is_explicit() {
 fn blocked_finish_emits_persisted_handoff_and_remains_nonzero() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     for (language, id, prefix) in [
-        (
-            "en",
-            "WI-HANDOFF-BLOCKED-EN",
-            "🔴 Finish blocked.",
-        ),
-        (
-            "zh-CN",
-            "WI-HANDOFF-BLOCKED-ZH",
-            "🔴 当前完工未通过。",
-        ),
+        ("en", "WI-HANDOFF-BLOCKED-EN", "🔴 Finish blocked."),
+        ("zh-CN", "WI-HANDOFF-BLOCKED-ZH", "🔴 当前完工未通过。"),
         (
             "ja",
             "WI-HANDOFF-BLOCKED-JA",
@@ -1091,7 +1083,10 @@ fn blocked_finish_emits_persisted_handoff_and_remains_nonzero() {
         assert_handoff(
             &output.stderr,
             prefix,
-            &["verification_evidence_missing", "work-item status --repo <REPO> --id <ID> --json"],
+            &[
+                "verification_evidence_missing",
+                "work-item status --repo <REPO> --id <ID> --json",
+            ],
         );
         let persisted: serde_json::Value = serde_json::from_slice(
             &std::fs::read(

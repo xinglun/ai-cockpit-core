@@ -1,9 +1,9 @@
-#[path = "coordination_pause_request_rule.rs"]
-pub(crate) mod coordination_pause_request_rule;
 #[path = "coordination_acknowledge_rule.rs"]
 mod coordination_acknowledge_rule;
 #[path = "coordination_impact_binding_rule.rs"]
 mod coordination_impact_binding_rule;
+#[path = "coordination_pause_request_rule.rs"]
+pub(crate) mod coordination_pause_request_rule;
 #[path = "outcome_publication_binding_rule.rs"]
 mod outcome_publication_binding_rule;
 
@@ -893,7 +893,9 @@ impl CoordinationStore {
         use coordination_pause_request_rule::{PauseRequestEntry, pause_request_entry};
         match pause_request_entry!(
             request.state == CoordinationRequest::INITIAL_STATE,
-            request.request_id.starts_with(COMPOSITION_RECONCILIATION_PAUSE_PREFIX),
+            request
+                .request_id
+                .starts_with(COMPOSITION_RECONCILIATION_PAUSE_PREFIX),
             request.request_id.starts_with(COMPOSITION_TRACKING_PREFIX)
         ) {
             PauseRequestEntry::Ordinary => {}

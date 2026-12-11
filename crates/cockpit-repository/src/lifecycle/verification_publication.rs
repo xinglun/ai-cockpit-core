@@ -2,10 +2,10 @@ use super::*;
 
 pub(super) const MAX_VERIFICATION_ATTEMPT_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 
-#[path = "verification_retained_generation_rule.rs"]
-mod verification_retained_generation_rule;
 #[path = "verification_pending_hint_rule.rs"]
 mod verification_pending_hint_rule;
+#[path = "verification_retained_generation_rule.rs"]
+mod verification_retained_generation_rule;
 
 pub fn record_verification_with_snapshot(
     root: &Path,
@@ -115,9 +115,14 @@ pub fn record_existing_verification_attempt(
     let unavailable = || recording_unavailable(&root);
     let selected = serde_json::json!({"attemptId":attempt_id});
     load_recorded_attempt(&root, work_item_id, &selected).map_err(|_| unavailable())?;
-    let guard = super::super::lifecycle_lock_guard::acquire_for_existing_recording(&root, work_item_id)?;
+    let guard =
+        super::super::lifecycle_lock_guard::acquire_for_existing_recording(&root, work_item_id)?;
     super::super::task_authorization::require_task_caller(
-        &root, work_item_id, "run_verification", runtime, caller,
+        &root,
+        work_item_id,
+        "run_verification",
+        runtime,
+        caller,
     )?;
     let (recording, receipt, snapshot) =
         check_existing_recording(&root, work_item_id, &selected, runtime)?;
@@ -146,9 +151,13 @@ pub fn record_existing_verification_attempt(
     #[cfg(test)]
     publication_test_point(PublicationPoint::RestoredForRecording);
     let evidence = record_verification_internal(
-        &root, work_item_id, &receipt,
-        (&runtime.runtime_version, &runtime.runtime_digest), &snapshot,
-        Some(runtime), VerificationRecordingContext {
+        &root,
+        work_item_id,
+        &receipt,
+        (&runtime.runtime_version, &runtime.runtime_digest),
+        &snapshot,
+        Some(runtime),
+        VerificationRecordingContext {
             caller,
             attempt: Some(&selected),
             resumed_generation: Some(&guard),
@@ -171,15 +180,21 @@ fn check_existing_recording(
     work_item_id: &str,
     selected: &serde_json::Value,
     runtime: &RuntimeContext,
-) -> Result<(
-    super::super::lifecycle_lock_guard::OriginalVerificationRecording,
-    serde_json::Value,
-    RepositorySnapshot,
-), ObserverError> {
+) -> Result<
+    (
+        super::super::lifecycle_lock_guard::OriginalVerificationRecording,
+        serde_json::Value,
+        RepositorySnapshot,
+    ),
+    ObserverError,
+> {
     let unavailable = || recording_unavailable(root);
-    let recorded = super::super::verification_admission::load_recorded_attempt(root, work_item_id, selected)
-        .map_err(|_| unavailable())?;
-    let contract = root.join(format!(".ai/work-items/active/{work_item_id}.contract.json"));
+    let recorded =
+        super::super::verification_admission::load_recorded_attempt(root, work_item_id, selected)
+            .map_err(|_| unavailable())?;
+    let contract = root.join(format!(
+        ".ai/work-items/active/{work_item_id}.contract.json"
+    ));
     let current_scope = super::verification_attempt::contract_execution_scope_digest(&contract)?;
     if recorded["contractExecutionScopeDigest"] != serde_json::json!(current_scope) {
         return Err(unavailable());
@@ -188,11 +203,17 @@ fn check_existing_recording(
     let snapshot = cockpit_git::with_read_only_observation(|| {
         cockpit_git::GitRepository::discover(root).and_then(|git| git.snapshot())
     })
-    .map_err(|error| ObserverError::State { path: root.into(), message: error.to_string() })?;
+    .map_err(|error| ObserverError::State {
+        path: root.into(),
+        message: error.to_string(),
+    })?;
     let repository = repository_id(root).to_string();
     let receipt = bind_typed_verification_receipt(
-        &recorded["receipt"], work_item_id, &repository,
-        &runtime.runtime_version, &runtime.runtime_digest,
+        &recorded["receipt"],
+        work_item_id,
+        &repository,
+        &runtime.runtime_version,
+        &runtime.runtime_digest,
     )?
     .ok_or_else(unavailable)?;
     let receipt_digest = cockpit_protocol::digest_json(&receipt).map_err(|_| unavailable())?;
@@ -206,9 +227,8 @@ fn check_existing_recording(
         "receiptDigest":receipt_digest,
         "receipt":receipt,
     });
-    let recording =
-        original_verification_recording(root, work_item_id, &expected, selected)
-            .ok_or_else(unavailable)?;
+    let recording = original_verification_recording(root, work_item_id, &expected, selected)
+        .ok_or_else(unavailable)?;
     Ok((recording, receipt, snapshot))
 }
 
@@ -231,15 +251,26 @@ pub fn verification_pending_attempt_hint(
     super::super::lifecycle_lock_guard::inspect_pending_verification_recording(
         &root,
         work_item_id,
-        || super::super::task_authorization::require_task_caller(
-            &root, work_item_id, "run_verification", runtime, Some(caller),
-        ),
+        || {
+            super::super::task_authorization::require_task_caller(
+                &root,
+                work_item_id,
+                "run_verification",
+                runtime,
+                Some(caller),
+            )
+        },
         |bound| {
             let selected = serde_json::json!({"attemptId":bound.attempt_id});
-            let (current, _, _) = check_existing_recording(&root, work_item_id, &selected, runtime)?;
-            Ok(show_exact_pending_attempt!(true, current == *bound).then_some(bound.attempt_id.clone()))
+            let (current, _, _) =
+                check_existing_recording(&root, work_item_id, &selected, runtime)?;
+            Ok(show_exact_pending_attempt!(true, current == *bound)
+                .then_some(bound.attempt_id.clone()))
         },
-    ).ok().flatten().flatten()
+    )
+    .ok()
+    .flatten()
+    .flatten()
 }
 
 fn original_verification_recording(
@@ -265,10 +296,12 @@ fn original_verification_recording(
     }
     let attempt_id = exact_attempt(root, evidence, &recorded).ok()?;
     let receipt_digest = evidence["receiptDigest"].as_str()?.parse().ok()?;
-    Some(super::super::lifecycle_lock_guard::OriginalVerificationRecording {
-        attempt_id,
-        receipt_digest,
-    })
+    Some(
+        super::super::lifecycle_lock_guard::OriginalVerificationRecording {
+            attempt_id,
+            receipt_digest,
+        },
+    )
 }
 
 fn project_verification_json(
@@ -536,7 +569,11 @@ fn record_verification_internal(
     current_runtime: Option<&RuntimeContext>,
     context: VerificationRecordingContext<'_>,
 ) -> Result<serde_json::Value, ObserverError> {
-    let VerificationRecordingContext { caller, attempt, resumed_generation } = context;
+    let VerificationRecordingContext {
+        caller,
+        attempt,
+        resumed_generation,
+    } = context;
     let (runtime_version, runtime_digest) = runtime_identity;
     validate_work_item_id(work_item_id)?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
@@ -922,7 +959,10 @@ fn record_verification_internal(
                 &summary,
                 &parsed(&evidence_path)?,
                 &parsed(&outcome_path)?,
-                (transaction.original(&report_path)?, transaction.original(&markdown_path)?),
+                (
+                    transaction.original(&report_path)?,
+                    transaction.original(&markdown_path)?,
+                ),
             ))
         })();
         if replaceable != Some(true) {

@@ -388,12 +388,26 @@ fn changed_source_requires_fresh_preflight_and_stale_cas_remains_rejected() {
     )
     .expect("change source");
     assert!(amend(root.path(), &r).is_err(), "stale source preflight");
-    let contract = root.path().join(format!(".ai/work-items/active/{WI}.contract.json"));
+    let contract = root
+        .path()
+        .join(format!(".ai/work-items/active/{WI}.contract.json"));
     let dirty = preflight_work_item_with_runtime_report(root.path(), &contract, &runtime())
         .expect_err("dirty source cannot be rebound as the material candidate");
-    assert!(dirty.to_string().contains("material_review_projection_unavailable"), "{dirty}");
+    assert!(
+        dirty
+            .to_string()
+            .contains("material_review_projection_unavailable"),
+        "{dirty}"
+    );
     git(root.path(), &["add", "--", "README.md"]);
-    git(root.path(), &["commit", "-qm", "Record changed source before re-evaluating"]);
+    git(
+        root.path(),
+        &[
+            "commit",
+            "-qm",
+            "Record changed source before re-evaluating",
+        ],
+    );
     let result = preflight(root.path());
     assert!(
         result.decision.human_decision_request.is_none(),

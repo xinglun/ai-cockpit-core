@@ -132,7 +132,9 @@ fn windows_workflow_keeps_the_bounded_sibling_matrix() {
 fn windows_workflow_rejects_command_and_result_contract_drift() {
     let line = CI_WORKFLOW
         .split_inclusive('\n')
-        .find(|line| line.contains("check-command -- cargo test --locked -p cockpit-agent --all-targets"))
+        .find(|line| {
+            line.contains("check-command -- cargo test --locked -p cockpit-agent --all-targets")
+        })
         .expect("Windows agent command");
     let cases = [
         (

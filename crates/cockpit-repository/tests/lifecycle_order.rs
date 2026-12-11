@@ -319,9 +319,13 @@ fn verification_promotes_initial_yellow_preflight_and_allows_recovery() {
     let contract_path = contract(directory.path(), "WI-ORDER-RECOVER");
     preflight_work_item(directory.path(), &contract_path)
         .expect("refresh preflight for committed source");
-    let report_path = directory.path().join(".ai/work-items/active/WI-ORDER-RECOVER.task-report.md");
+    let report_path = directory
+        .path()
+        .join(".ai/work-items/active/WI-ORDER-RECOVER.task-report.md");
     let report = fs::read(&report_path).expect("prior recovery report");
-    let evidence_path = directory.path().join(".ai/evidence/WI-ORDER-RECOVER.verification.json");
+    let evidence_path = directory
+        .path()
+        .join(".ai/evidence/WI-ORDER-RECOVER.verification.json");
     let prior_evidence = fs::read(&evidence_path).expect("prior evidence");
     let changed_report = b"operator-preserved report
 ";
@@ -334,7 +338,12 @@ fn verification_promotes_initial_yellow_preflight_and_allows_recovery() {
         &Digest::sha256_bytes(b"runtime"),
     )
     .expect_err("a changed report is not replaceable");
-    assert!(rejected.to_string().contains("verification_recovery_projection_preserved"), "{rejected}");
+    assert!(
+        rejected
+            .to_string()
+            .contains("verification_recovery_projection_preserved"),
+        "{rejected}"
+    );
     assert_eq!(fs::read(&report_path).unwrap(), changed_report);
     assert_eq!(fs::read(evidence_path).unwrap(), prior_evidence);
     fs::write(report_path, report).unwrap();
@@ -347,15 +356,35 @@ fn verification_promotes_initial_yellow_preflight_and_allows_recovery() {
     )
     .expect("record current verification");
     let refreshed_summary: serde_json::Value = serde_json::from_slice(
-        &fs::read(directory.path().join(".ai/work-items/active/WI-ORDER-RECOVER.summary.json")).unwrap(),
-    ).unwrap();
+        &fs::read(
+            directory
+                .path()
+                .join(".ai/work-items/active/WI-ORDER-RECOVER.summary.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let refreshed_outcome: serde_json::Value = serde_json::from_slice(
-        &fs::read(directory.path().join(".ai/work-items/active/WI-ORDER-RECOVER.outcome.json")).unwrap(),
-    ).unwrap();
+        &fs::read(
+            directory
+                .path()
+                .join(".ai/work-items/active/WI-ORDER-RECOVER.outcome.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let refreshed_evidence: serde_json::Value = serde_json::from_slice(
-        &fs::read(directory.path().join(".ai/evidence/WI-ORDER-RECOVER.verification.json")).unwrap(),
-    ).unwrap();
-    let current_evidence_digest = cockpit_protocol::digest_json(&refreshed_evidence).unwrap().to_string();
+        &fs::read(
+            directory
+                .path()
+                .join(".ai/evidence/WI-ORDER-RECOVER.verification.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let current_evidence_digest = cockpit_protocol::digest_json(&refreshed_evidence)
+        .unwrap()
+        .to_string();
     assert_eq!(
         refreshed_summary["verificationRecoveryReconciled"], current_evidence_digest,
         "reverification must rebind the reconciliation marker"

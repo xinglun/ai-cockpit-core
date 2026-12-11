@@ -219,7 +219,10 @@ fn source_gate_checks_registered_manifest_execution_on_the_complete_candidate_tr
             let output = check(root, base, &head);
             assert!(!output.status.success(), "{command:?}: {output:?}");
             let diagnostic = String::from_utf8_lossy(&output.stderr);
-            assert!(diagnostic.contains("ci_dependency_direction"), "{diagnostic}");
+            assert!(
+                diagnostic.contains("ci_dependency_direction"),
+                "{diagnostic}"
+            );
         }
     }
 }

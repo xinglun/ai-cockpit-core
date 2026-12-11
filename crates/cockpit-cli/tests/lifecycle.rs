@@ -973,7 +973,9 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
     assert_eq!(fs::read(&marker).unwrap(), b"custom content\n");
 
     fs::write(&marker, initial_marker).unwrap();
-    let result_path = linked.join(".ai/work-items/active/.cockpit-transactions/.WI-LOCAL-LIFECYCLE.verification-result");
+    let result_path = linked.join(
+        ".ai/work-items/active/.cockpit-transactions/.WI-LOCAL-LIFECYCLE.verification-result",
+    );
     let retained_bytes = fs::read(&result_path).expect("retained Runtime recording");
     fs::write(&result_path, b"replaced recording").unwrap();
     let changed = mcp("work_item_ordinary_cleanup", binding);
@@ -982,15 +984,25 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
     assert!(linked.exists());
     fs::write(&result_path, &retained_bytes).unwrap();
     let custody_path = primary.join(".ai/locks").join(format!(
-        "cleanup-verification-{}.json", binding.strip_prefix("sha256:").unwrap()
+        "cleanup-verification-{}.json",
+        binding.strip_prefix("sha256:").unwrap()
     ));
     let status = run(binary, &status_args, &primary);
     assert!(!custody_path.exists(), "status cannot publish custody");
     let continuation = &status["ordinaryCleanupContinuation"];
     assert_eq!(
-        continuation["state"], "ready",
+        continuation["state"],
+        "ready",
         "{status}; worktree: {}",
-        git(&linked, &["status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"])
+        git(
+            &linked,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignored=matching"
+            ]
+        )
     );
     assert_eq!(mcp_status(), *continuation);
     assert_eq!(continuation["apply"]["workItemId"], "WI-LOCAL-LIFECYCLE");
@@ -1023,7 +1035,8 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
     );
     assert_eq!(mcp(suggested_tool, suggested_binding), verified);
     let custody: serde_json::Value =
-        serde_json::from_slice(&fs::read(custody_path).expect("durable recording custody")).unwrap();
+        serde_json::from_slice(&fs::read(custody_path).expect("durable recording custody"))
+            .unwrap();
     assert_eq!(custody["bindingDigest"], binding);
     assert_eq!(custody["binding"]["workItemId"], "WI-LOCAL-LIFECYCLE");
     assert_eq!(custody["records"].as_array().unwrap().len(), 3);

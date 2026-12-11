@@ -214,7 +214,12 @@ fn target_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-pub(super) fn exact_native_registered(file: &syn::File, gate: &str, selector: &str, command: &Value) -> bool {
+pub(super) fn exact_native_registered(
+    file: &syn::File,
+    gate: &str,
+    selector: &str,
+    command: &Value,
+) -> bool {
     let Some(command) = command.as_array() else {
         return false;
     };
@@ -434,8 +439,10 @@ pub(super) fn check(repo: &Path, manifest: &Value) -> Result<()> {
 }
 
 pub(super) fn check_historical_artifact_handoff(repo: &Path, manifest: &Value) -> Result<()> {
-    let native = syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
-    let proofs = syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
+    let native =
+        syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
+    let proofs =
+        syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
     super::historical_artifact_handoff::check(repo, manifest, &native, &proofs)
 }
 

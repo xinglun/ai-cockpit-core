@@ -3,7 +3,6 @@ mod coordination_confirmed_pause_rule;
 mod coordination_resume_rule;
 mod coordination_tracking_rule;
 mod dependency_cycle;
-use dependency_cycle::find_cycles;
 use crate::coordination_store::{
     COMPOSITION_RECONCILIATION_PAUSE_PREFIX, COMPOSITION_TRACKING_PREFIX, LockedCoordination,
 };
@@ -37,6 +36,7 @@ use cockpit_verification::{
     new_supervised_composition_attempt_id,
 };
 pub use composition_supervision::*;
+use dependency_cycle::find_cycles;
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -2720,7 +2720,11 @@ fn project_dependency_cycles(projection: &mut CollaborationProjection) {
     for cycle in find_cycles(&projection.registrations) {
         let diagnostic = format!("dependency_cycle:{}", cycle.witness[0]);
         for member in cycle.members {
-            projection.blockers.entry(member).or_default().push(diagnostic.clone());
+            projection
+                .blockers
+                .entry(member)
+                .or_default()
+                .push(diagnostic.clone());
         }
         projection.cycles.push(cycle.witness);
     }
