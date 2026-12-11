@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Command workflows"
+description: "Choose the next CLI action when verification needs preparation or recovery."
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Command workflows
 
 [Command reference](commands.md)

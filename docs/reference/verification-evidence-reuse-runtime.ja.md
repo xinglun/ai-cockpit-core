@@ -3,7 +3,7 @@ author: Ray
 title: Verification evidence reuse Runtime
 description: 保護された検証を弱めずに証拠再利用を計画・実行する Rust Runtime の境界。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/verification-evidence-reuse-runtime.md
 verificationGate: docs_acceptance

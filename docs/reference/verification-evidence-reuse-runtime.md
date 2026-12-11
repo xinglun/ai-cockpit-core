@@ -3,7 +3,7 @@ author: Ray
 title: Verification evidence reuse runtime
 description: How the Rust Runtime plans bounded evidence reuse without weakening protected verification.
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

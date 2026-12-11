@@ -6,7 +6,7 @@ audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/installed-lifecycle.md
 verificationGate: docs_acceptance

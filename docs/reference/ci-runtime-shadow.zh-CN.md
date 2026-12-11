@@ -6,7 +6,7 @@ audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

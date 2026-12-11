@@ -3,7 +3,7 @@ author: Ray
 title: "Lightweight verification and soft gates"
 description: "Proportional, evidence-bound verification without weakening mandatory governance controls."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

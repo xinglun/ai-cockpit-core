@@ -3,7 +3,7 @@ author: Ray
 title: Work Item Intelligence の統合境界
 description: source wire compatibility を主張しない Rust-native な Work Item Intelligence projection。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/wiii-v2-integration-audit.md
 verificationGate: docs_acceptance

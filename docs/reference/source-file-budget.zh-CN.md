@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Core 单文件规模标准"
+description: "查询 Core 各类文件的字节上限，判断何时需要拆分文件。"
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Core 单文件规模标准
 
 门禁按候选 Git 源码树中的未压缩字节数检查全部新旧文件，不以压缩包大小或

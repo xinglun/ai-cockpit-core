@@ -3,7 +3,7 @@ author: Ray
 title: "Work Item lifecycle state transitions"
 description: "Check what each lifecycle command reads or writes and which evidence permits the next Work Item transition."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

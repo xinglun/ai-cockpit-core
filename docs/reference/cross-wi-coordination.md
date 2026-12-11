@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Cross-Work-Item coordination"
+description: "Use the coordination store and exact evidence when linking Work Item dependencies."
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Cross-Work-Item coordination
 
 The Runtime owns the lifecycle and collaboration interfaces and reads and writes the coordination store.

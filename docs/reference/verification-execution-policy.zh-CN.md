@@ -3,7 +3,7 @@ author: Ray
 title: 验证执行缓存策略
 description: 让 Cargo 验证缓存可复用且占用可控。
 audience: [adopter, contributor, maintainer]
-status: in_progress
+status: current
 authority: explicit-user-authorization
 verificationGate: docs_acceptance
 ---

@@ -6,7 +6,7 @@ audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/implementation-knowledge.md
 verificationGate: docs_acceptance

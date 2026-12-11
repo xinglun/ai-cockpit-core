@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "跨 Work Item 协调"
+description: "连接工作项依赖时，确认协调存储和与目标绑定的证据如何使用。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 跨 Work Item 协调
 
 Runtime 负责生命周期和协作接口，并读写协作存储。

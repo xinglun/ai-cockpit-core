@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Work Item 間の調整"
+description: "調整ストアと対象に紐づく証拠を使い、WI 間の依存関係を設定します。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Work Item 間の調整
 
 Runtime は lifecycle と collaboration interface を担当し、coordination store を読み書きします。

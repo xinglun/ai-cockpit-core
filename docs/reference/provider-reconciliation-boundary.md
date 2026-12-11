@@ -3,7 +3,7 @@ author: Ray
 title: "Provider reconciliation boundary"
 description: "Historical provider inventories are evidence context, not current provider truth."
 audience: [maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

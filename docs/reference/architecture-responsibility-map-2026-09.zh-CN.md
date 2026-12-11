@@ -6,7 +6,7 @@ audience:
   - contributor
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: human:repository-owner
 verificationGate: docs_acceptance
 ---

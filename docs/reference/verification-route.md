@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification route"
+description: "Follow a verification stage from its selected checks to the receipt and CI boundary."
+audience: [adopter, contributor, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification route
 
 AI Cockpit routes verification facts through an explicit stage, policy plan,

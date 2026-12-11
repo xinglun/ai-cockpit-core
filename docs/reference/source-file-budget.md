@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Core source file budgets"
+description: "Find the byte limit for each Core file class and decide when to split the file."
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Core source file budgets
 
 The Core source gate checks every committed file in the selected source tree.

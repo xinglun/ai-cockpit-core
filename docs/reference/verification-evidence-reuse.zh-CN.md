@@ -3,7 +3,7 @@ author: Ray
 title: Verification 证据复用决策
 description: 安全且可测量的 Verification 复用边界。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/verification-evidence-reuse.md
 verificationGate: docs_acceptance

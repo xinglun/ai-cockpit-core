@@ -5,7 +5,7 @@ description: "对当前 Work Item、证据、终态决定和文档绑定执行 f
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

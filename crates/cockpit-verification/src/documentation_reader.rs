@@ -2,6 +2,7 @@
 mod current_release_documentation;
 #[path = "documentation_test_references.rs"]
 mod documentation_test_references;
+mod editorial_scope;
 mod editorial_values;
 mod publication_rules;
 mod rule_authority;
@@ -549,11 +550,11 @@ fn read_scoped_frontmatter(
                     path.display(),
                     "missing required Work Item frontmatter",
                 );
-            } else if core_document && ROOT_READMES.iter().any(|name| path == Path::new(name)) {
+            } else if core_document {
                 diagnostic(
                     missing,
                     path.display(),
-                    "missing required Core README frontmatter",
+                    "missing required Core documentation frontmatter",
                 );
             }
             return true;
@@ -572,8 +573,18 @@ fn read_scoped_frontmatter(
             diagnostic(missing, path.display(), format_args!("missing {key}:"));
         }
     }
-    if core_document && let Some(issue) = verification_gate_issue(head, mode) {
-        diagnostic(missing, path.display(), issue);
+    if core_document {
+        if let Some(issue) = verification_gate_issue(head, mode) {
+            diagnostic(missing, path.display(), issue);
+        }
+        if let Err(issue) = editorial_scope::check_audience(head) {
+            diagnostic(missing, path.display(), issue);
+        }
+        let statuses = frontmatter_scalars(head, mode)
+            .filter_map(|(key, value)| (key == "status").then_some(value));
+        if let Err(issue) = editorial_scope::check_status(statuses) {
+            diagnostic(missing, path.display(), issue);
+        }
     }
     if let Some(id) = id {
         let mut ids = frontmatter_scalars(head, mode)
@@ -727,7 +738,9 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
             check_core_editorial_values(&relative, &text, &mut missing, mode);
             public.push('\n');
         }
-        if !read_frontmatter(&relative, &text, &mut missing, mode) {
+        let historical_omission = editorial_scope::registered_historical_omission(&relative)
+            && mode.is_omission(&parity, &relative, &text);
+        if !historical_omission && !read_frontmatter(&relative, &text, &mut missing, mode) {
             continue;
         }
         for target in
@@ -1153,7 +1166,7 @@ mod markdown_link_tests {
 
     #[test]
     fn core_frontmatter_names_one_registered_gate_without_claiming_a_result() {
-        let base = "author: fixture\ntitle: Notes\ndescription: fixture\naudience: all\nstatus: draft\nauthority: example\n";
+        let base = "author: fixture\ntitle: Notes\ndescription: fixture\naudience: [maintainer]\nstatus: draft\nauthority: example\n";
         for path in ["README.md", "docs/current/README.zh-CN.md"] {
             for (declaration, valid) in [
                 ("verificationGate: docs_acceptance\n", true),
@@ -1186,6 +1199,93 @@ mod markdown_link_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn source_documentation_uses_core_editorial_scope() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        super::check(&root, ReaderMode::Runtime).unwrap();
+    }
+
+    #[test]
+    fn current_editorial_frontmatter_rejects_missing_and_mixed_fields() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = Path::new("docs/reference/source-file-budget.md");
+        let real = super::read(&root.join(path)).unwrap();
+        let mut findings = Vec::new();
+        assert!(read_frontmatter(
+            path,
+            &real,
+            &mut findings,
+            ReaderMode::Runtime
+        ));
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let (_, body) = real[4..].split_once("\n---\n").unwrap();
+        for (text, expected) in [
+            (
+                body.to_owned(),
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                real.replace("status: current", "status: passed"),
+                "documentation lifecycle value",
+            ),
+            (
+                real.replace("status: current", "status: current\nstatus: retired"),
+                "documentation lifecycle value",
+            ),
+            (
+                real.replace("contributor, maintainer, reviewer", "contributor, wrong"),
+                "known reader roles",
+            ),
+            (
+                real.replace(
+                    "contributor, maintainer, reviewer",
+                    "contributor, contributor",
+                ),
+                "repeat a reader role",
+            ),
+            (
+                real.replace(
+                    "audience: [contributor, maintainer, reviewer]",
+                    "audience: []",
+                ),
+                "known reader roles",
+            ),
+            (
+                real.replace("status: current", "audience: [maintainer]\nstatus: current"),
+                "appear exactly once",
+            ),
+        ] {
+            findings.clear();
+            assert!(read_frontmatter(
+                path,
+                &text,
+                &mut findings,
+                ReaderMode::Runtime
+            ));
+            assert!(
+                findings.iter().any(|finding| finding.contains(expected)),
+                "{findings:?}"
+            );
+        }
+
+        let policy = HistoricalParityPolicy::built_in().unwrap();
+        let historical = Path::new("docs/reference/reference-parity.md");
+        let stub = super::read(&root.join(historical)).unwrap();
+        assert!(ReaderMode::Runtime.is_omission(&policy, historical, &stub));
+        assert!(super::editorial_scope::registered_historical_omission(
+            historical
+        ));
+        assert!(!super::editorial_scope::registered_historical_omission(
+            path
+        ));
+        assert!(!ReaderMode::Runtime.is_omission(
+            &policy,
+            historical,
+            &(stub + "\n# Additional policy\n")
+        ));
     }
 
     #[test]

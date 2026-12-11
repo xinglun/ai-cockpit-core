@@ -5,7 +5,7 @@ description: "Fail-closed inventory of current Work Item records, evidence, term
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

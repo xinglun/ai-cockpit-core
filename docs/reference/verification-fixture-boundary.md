@@ -3,7 +3,7 @@ author: Ray
 title: Verification fixture boundary
 description: What an isolated repository fixture contains and what its evidence cannot prove.
 audience: [contributor, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

@@ -3,7 +3,7 @@ author: Ray
 title: Verification evidence reuse の判断
 description: 安全で測定可能な Verification 再利用の判断境界。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/verification-evidence-reuse.md
 verificationGate: docs_acceptance

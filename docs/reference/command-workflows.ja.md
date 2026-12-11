@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "コマンドの運用手順"
+description: "検証の準備や復旧が必要な場面で、次に実行する CLI コマンドを選べます。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # コマンドの運用手順
 
 [コマンドリファレンス](commands.ja.md)

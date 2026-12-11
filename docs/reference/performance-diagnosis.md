@@ -3,7 +3,7 @@ author: Ray
 title: "Performance diagnosis"
 description: "Evidence-only diagnosis of governance cost for one repository-bound Work Item."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

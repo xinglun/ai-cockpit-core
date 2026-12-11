@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "命令操作流程"
+description: "在验证需要准备或恢复时，判断接下来该执行哪个 CLI 命令。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 命令操作流程
 
 [命令参考](commands.zh-CN.md)

@@ -6,7 +6,7 @@ audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/how-to-read-cockpit-status.md
 verificationGate: docs_acceptance

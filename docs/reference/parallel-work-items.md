@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Govern parallel Work Items"
+description: "Set scope-bound worker limits and recover retained slots from the owning worktree."
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Govern parallel Work Items
 
 Attached linked worktrees of the same Git repository share one slot capacity and compare the active holder’s exact recorded scope. Release from the original worktree with the matching lease ID. Old checkout-local leases are not migrated or deleted; silently ignoring them would allow duplicate admission. If a holder or original lease cannot be verified, preserve the record and restore the original worktree/evidence before retrying. Independent Git repositories still use independent slots.

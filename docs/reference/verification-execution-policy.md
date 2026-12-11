@@ -3,7 +3,7 @@ author: Ray
 title: Verification execution cache policy
 description: Keep Cargo verification caches bounded and reusable across Work Items.
 audience: [adopter, contributor, maintainer]
-status: in_progress
+status: current
 authority: explicit-user-authorization
 verificationGate: docs_acceptance
 ---

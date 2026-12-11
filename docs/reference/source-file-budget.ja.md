@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Core のファイルサイズ予算"
+description: "Core のファイル種別ごとのバイト上限と、分割が必要な条件を確認します。"
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Core のファイルサイズ予算
 
 対象ソースツリーの新規・既存ファイルに同じ予算を適用します。圧縮後のサイズではなく、

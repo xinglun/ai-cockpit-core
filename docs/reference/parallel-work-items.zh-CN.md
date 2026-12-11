@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "并行 Work Item 边界"
+description: "设置受工作范围约束的并行上限，并从原工作树恢复保留的槽位。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 并行 Work Item 边界
 
 同一个 Git 仓库内已接入的关联工作树共享容量，并按实际持槽者记录的范围检查冲突。释放需要回到原工作树，并使用精确的 lease ID。旧工作树本地 lease 不会自动迁移、删除或忽略；无法验证时保留记录，恢复原工作树和证据后再试。独立 Git 仓库的槽位互不阻挡。

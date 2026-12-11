@@ -5,7 +5,7 @@ description: "current Work Item、evidence、terminal decision、文書 binding 
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

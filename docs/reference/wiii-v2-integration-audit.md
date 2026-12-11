@@ -3,7 +3,7 @@ author: Ray
 title: Work Item Intelligence integration boundary
 description: Auditable Rust-native projection for Work Item Intelligence without source wire compatibility claims.
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

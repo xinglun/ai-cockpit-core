@@ -3,7 +3,7 @@ author: Ray
 title: Verification fixture の境界
 description: 隔離 repository fixture の内容と、それが証明できないもの。
 audience: [contributor, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/verification-fixture-boundary.md
 verificationGate: docs_acceptance

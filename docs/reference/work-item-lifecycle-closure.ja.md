@@ -3,7 +3,7 @@ author: Ray
 title: Work Item ライフサイクルのクローズ
 description: archive、merge、正確な cleanup 後に reviewed Work Item を安全に閉じる。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/work-item-lifecycle-closure.md
 verificationGate: docs_acceptance

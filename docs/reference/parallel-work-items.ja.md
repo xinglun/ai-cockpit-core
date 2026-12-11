@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Parallel Work Item の境界"
+description: "範囲に紐づく並列上限を設定し、所有元の作業ツリーから残ったスロットを復旧します。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Parallel Work Item の境界
 
 同じ Git リポジトリで接続済みのリンク作業ツリーは枠数を共有し、実際の保持者の記録済み範囲と照合します。解放は元の作業ツリーと一致する lease ID で実行します。旧チェックアウト内のリースは移行・削除しません。保持者を確認できない場合は記録を保全し、元の作業ツリーと証跡を復元してから再試行します。別の Git リポジトリの枠は独立しています。

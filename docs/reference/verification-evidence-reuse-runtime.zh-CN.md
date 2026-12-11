@@ -3,7 +3,7 @@ author: Ray
 title: Verification 证据复用 Runtime
 description: Rust Runtime 如何在不削弱受保护验证的情况下规划有限的证据复用。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/verification-evidence-reuse-runtime.md
 verificationGate: docs_acceptance

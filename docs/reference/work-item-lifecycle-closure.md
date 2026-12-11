@@ -3,7 +3,7 @@ author: Ray
 title: Work Item lifecycle closure
 description: Safely close a reviewed Work Item after archive, merge, and exact cleanup.
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

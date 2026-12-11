@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "WI 間調整機能"
+description: "明示的に参加した依存関係を、宣言から人向け Outcome まで追跡します。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # WI 間調整機能
 
 この機能は、依存宣言、impact 報告、安全境界での調整、正確な composition 検証、

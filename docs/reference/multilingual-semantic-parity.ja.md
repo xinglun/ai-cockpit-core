@@ -3,7 +3,7 @@ author: Ray
 title: "多言語の意味的パリティ"
 description: "権威ある Contract の原文を翻訳せず、言語投影でガバナンス事実を保つ。"
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

@@ -3,7 +3,7 @@ author: Ray
 title: Work Item 生命周期关闭
 description: 在归档、合并和精确清理后安全关闭经过评审的 Work Item。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/work-item-lifecycle-closure.md
 verificationGate: docs_acceptance

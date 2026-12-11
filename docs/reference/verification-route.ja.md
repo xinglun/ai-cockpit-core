@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification route"
+description: "選ばれた検査から実行回執と CI の境界まで、各検証段階の流れを確認します。"
+audience: [adopter, contributor, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification route
 
 AI Cockpit は、明示的なステージ、ポリシー計画、依存/影響グラフ、実行、証拠レシート、CI 境界を通して検証事実を扱います。

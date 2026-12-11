@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification 语义"
+description: "分别理解验证手段的强度和实际观察到的执行结果。"
+audience: [adopter, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification 语义
 
 AI Cockpit 对 Verification 记录两个相互独立的问题：

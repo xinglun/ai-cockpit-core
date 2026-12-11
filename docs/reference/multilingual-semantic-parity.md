@@ -3,7 +3,7 @@ author: Ray
 title: "Multilingual semantic parity"
 description: "Language projections preserve governance facts without translating authoritative Contract text."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
 verificationGate: docs_acceptance
 ---

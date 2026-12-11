@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Native safety invariants"
+description: "Check native process ownership and filesystem assumptions before changing platform code."
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Native safety invariants
 
 Review these invariants when changing native process and filesystem calls.
