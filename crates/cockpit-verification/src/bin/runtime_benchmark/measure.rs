@@ -94,14 +94,16 @@ impl Sampler<'_> {
     }
     fn record(&mut self, op: &str, kind: &str, i: usize, args: &[&str]) -> (Value, Option<Value>) {
         let start = self.monotonic_ns();
-        let t = Instant::now();
         if kind == "warmup" {
             self.warmups += 1;
         } else {
             self.measured += 1;
         }
-        let out = self.invoke(args, true);
-        let elapsed = host::rounded(host::ms(t.elapsed()));
+        let ((out, elapsed), resources) = super::resources::measure(|| {
+            let t = Instant::now();
+            let out = self.invoke(args, true);
+            (out, host::rounded(host::ms(t.elapsed())))
+        });
         let data = out
             .and_then(|v| serde_json::from_slice::<Value>(&v).map_err(|_| "invalid_json".into()));
         let binding = if self.diagnose && data.is_ok() {
@@ -127,7 +129,7 @@ impl Sampler<'_> {
                  "runtimeInternal":host::unavailable("runtime_internal_counters_are_not_embedded_in_command_result"),
                  "executionNodes":counter("nodesExecuted","command_result_does_not_expose_execution_nodes"),"reusedNodes":counter("nodesReused","command_result_does_not_expose_reuse_nodes")},
             "kind":kind,"ordinal":i,"elapsedMs":elapsed,"processScope":if kind=="warmup"{"warmup"}else{"measured_command"},
-            "valid":data.is_ok(),"diagnosisBinding":binding});
+            "valid":data.is_ok(),"diagnosisBinding":binding,"childResourceUsage":resources});
         if let Err(e) = &data {
             record["invalidReason"] = json!(e);
         }

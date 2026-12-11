@@ -18,6 +18,8 @@ mod benchmark_io;
 mod host;
 #[path = "runtime_benchmark/measure.rs"]
 mod measure;
+#[path = "runtime_benchmark/resources.rs"]
+mod resources;
 fn usage() -> String {
     format!(
         "usage: cockpit-runtime-benchmark <runtime-binary> <repo> <output.json> [warm-samples>={MINIMUM_RELEASE_WARM_SAMPLES}] [work-item-id] [budgets.json]\n       cockpit-runtime-benchmark --summarize NAME RAW_JSON [VALID_WARM_JSON]"
