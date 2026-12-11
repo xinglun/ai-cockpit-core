@@ -1,0 +1,185 @@
+use super::*;
+use std::collections::BTreeMap;
+
+const OWN: [Section; 3] = [
+    Section {
+        path: "owner.md",
+        heading: "Rule One",
+    },
+    Section {
+        path: "owner.ja.md",
+        heading: "規則",
+    },
+    Section {
+        path: "owner.zh-CN.md",
+        heading: "规则",
+    },
+];
+const OLD: [Section; 3] = [
+    Section {
+        path: "old.md",
+        heading: "Old rule",
+    },
+    Section {
+        path: "old.ja.md",
+        heading: "旧規則",
+    },
+    Section {
+        path: "old.zh-CN.md",
+        heading: "旧规则",
+    },
+];
+const RULE: Rule = Rule {
+    id: "rule-one",
+    owner: OWN,
+    delegates: &[OLD],
+};
+
+fn run(rules: &[Rule], edit: impl FnOnce(&mut BTreeMap<&str, String>)) -> Vec<String> {
+    let mut docs = BTreeMap::new();
+    for (owner, link) in OWN.into_iter().zip(OLD) {
+        docs.insert(
+            owner.path,
+            format!(
+                "## {}\n\nRule ID: `rule-one`\n\nThe normative rule.\n",
+                owner.heading
+            ),
+        );
+        let anchor = owner.heading.to_lowercase().replace(' ', "-");
+        docs.insert(
+            link.path,
+            format!(
+                "## {}\n\n[Read the rule]({}#{anchor})\n",
+                link.heading, owner.path
+            ),
+        );
+    }
+    edit(&mut docs);
+    let mut findings = vec![];
+    check_loaded(
+        rules,
+        |path| docs.get(path).cloned().ok_or("missing".into()),
+        &mut findings,
+    );
+    findings
+}
+
+#[test]
+fn accepts_one_trilingual_authority_and_delegating_anchors() {
+    assert!(run(&[RULE], |_| {}).is_empty());
+}
+
+#[test]
+fn rejects_missing_duplicate_and_fenced_authority() {
+    for (bad, expected) in [
+        (
+            "## Other\nRule ID: `rule-one`\nActual rule.",
+            "missing owner heading",
+        ),
+        (
+            "## Rule One\nRule ID: `rule-one`\n",
+            "missing normative text",
+        ),
+        (
+            "## Rule One\n\n~~~\nRule ID: `rule-one`\n~~~\n",
+            "missing authority marker",
+        ),
+        (
+            "## Rule One\nRule ID: `rule-one`\nActual rule.\n## Other\nRule ID: `rule-one`\nSecond rule.",
+            "duplicate authority marker",
+        ),
+        (
+            "## Rule One\nRule ID: `rule-two`\nActual rule.",
+            "unregistered",
+        ),
+    ] {
+        let findings = run(&[RULE], |root| {
+            root.insert("owner.md", bad.into());
+        });
+        assert!(
+            findings.iter().any(|finding| finding.contains(expected)),
+            "{expected}: {findings:?}"
+        );
+    }
+    assert!(
+        run(&[RULE, RULE], |_| {})
+            .iter()
+            .any(|x| x.contains("duplicate rule ID"))
+    );
+}
+
+#[test]
+fn rejects_wrong_locale_fragment_and_unmarked_prose_in_a_navigation_stub() {
+    for bad in [
+        "## Old rule\n\n[Read](owner.ja.md#規則)\n",
+        "## Old rule\n\n[Read](owner.md#wrong-fragment)\n",
+        "## Old rule\n\n[Read](owner.md#rule-one)\n\nA second version of the rule.\n",
+        "## Old rule\n\n[Read](owner.md#rule-one)\n\n### Extra guidance\n\nA second version of the rule.\n",
+    ] {
+        assert!(
+            run(&[RULE], |root| {
+                root.insert("old.md", bad.into());
+            })
+            .iter()
+            .any(|finding| finding.contains("delegate directly to")),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn accepts_registered_nested_navigation_and_rejects_the_same_unregistered_subsection() {
+    const SECOND_OWN: [Section; 3] = [
+        Section {
+            path: OWN[0].path,
+            heading: "Second rule",
+        },
+        Section {
+            path: OWN[1].path,
+            heading: "第二規則",
+        },
+        Section {
+            path: OWN[2].path,
+            heading: "第二规则",
+        },
+    ];
+    const SECOND_OLD: [Section; 3] = [
+        Section {
+            path: OLD[0].path,
+            heading: "Another old rule",
+        },
+        Section {
+            path: OLD[1].path,
+            heading: "別の規則",
+        },
+        Section {
+            path: OLD[2].path,
+            heading: "另一个旧规则",
+        },
+    ];
+    const SECOND: Rule = Rule {
+        id: "rule-two",
+        owner: SECOND_OWN,
+        delegates: &[SECOND_OLD],
+    };
+    let edit = |docs: &mut BTreeMap<&str, String>| {
+        for (owner, old) in SECOND_OWN.into_iter().zip(SECOND_OLD) {
+            docs.get_mut(owner.path).unwrap().push_str(&format!(
+                "\n## {}\n\nRule ID: `rule-two`\n\nSecond normative rule.\n",
+                owner.heading
+            ));
+            docs.get_mut(old.path).unwrap().push_str(&format!(
+                "\n### {}\n\n[Read the second rule]({}#{})\n",
+                old.heading,
+                owner.path,
+                anchor(owner.heading)
+            ));
+        }
+    };
+    assert!(run(&[RULE, SECOND], edit).is_empty());
+    assert!(
+        run(&[RULE], edit)
+            .iter()
+            .any(|finding| finding.contains("delegate directly to"))
+    );
+}
