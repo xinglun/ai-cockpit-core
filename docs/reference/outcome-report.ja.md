@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - human_outcome_handoff
 ---

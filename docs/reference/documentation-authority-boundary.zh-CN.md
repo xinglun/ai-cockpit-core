@@ -5,7 +5,7 @@ description: "面向人和 Agent 的读者优先文档归属。"
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 文档权威边界

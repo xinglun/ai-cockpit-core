@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - multilingual_reader_coverage
 ---

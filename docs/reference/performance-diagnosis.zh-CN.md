@@ -5,7 +5,7 @@ description: "针对单个仓库 Work Item 的证据型治理成本诊断。"
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 性能诊断

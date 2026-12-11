@@ -8,7 +8,7 @@ audience:
   - adopter
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理 profile 与成本分离

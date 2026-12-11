@@ -5,7 +5,7 @@ description: Compatibility entry for the Rust-native shared Runtime upgrade guid
 audience: [adopter, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - runtime_upgrade
 ---

@@ -5,7 +5,7 @@ description: "Maps the ten collaboration-language semantic invariants to existin
 audience: [maintainer, reviewer, contributor]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Collaboration invariant coverage

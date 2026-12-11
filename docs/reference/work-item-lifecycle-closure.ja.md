@@ -6,7 +6,7 @@ audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: translation
 canonical: docs/reference/work-item-lifecycle-closure.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item ライフサイクルのクローズ

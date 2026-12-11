@@ -5,7 +5,7 @@ description: "Rust Runtime の projection を観測可能なまま governance au
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Derived artifact と authority boundary

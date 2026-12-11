@@ -5,7 +5,7 @@ description: "将十条协作语言语义不变量映射到既有的自动化测
 audience: [maintainer, reviewer, contributor]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 协作不变量覆盖情况

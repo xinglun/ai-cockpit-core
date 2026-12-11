@@ -5,7 +5,7 @@ description: "Check what each lifecycle command reads or writes and which eviden
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item lifecycle state transitions

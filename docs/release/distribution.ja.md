@@ -8,7 +8,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/release/distribution.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - release_distribution
 keywords: [ai-cockpit, installation, release, homebrew, mcp]

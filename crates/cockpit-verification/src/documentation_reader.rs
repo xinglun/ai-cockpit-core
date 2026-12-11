@@ -492,6 +492,9 @@ fn frontmatter_scalars(head: &str, mode: ReaderMode) -> impl Iterator<Item = (&s
     })
 }
 
+const LEGACY_VERIFIER_KEY: &str = "lastVerifiedBy";
+const VERIFICATION_GATE_KEY: &str = "verificationGate";
+
 pub const DOCUMENTATION_FRONTMATTER_KEYS: [&str; 7] = [
     "author",
     "title",
@@ -499,17 +502,44 @@ pub const DOCUMENTATION_FRONTMATTER_KEYS: [&str; 7] = [
     "audience",
     "status",
     "authority",
-    "lastVerifiedBy",
+    LEGACY_VERIFIER_KEY,
 ];
+
+pub(crate) fn verification_gate_issue(head: &str, mode: ReaderMode) -> Option<String> {
+    let gate = crate::gate_plan::DOCUMENTATION_ACCEPTANCE_ID;
+    if frontmatter_scalars(head, mode).any(|(key, _)| key == LEGACY_VERIFIER_KEY) {
+        return Some(format!(
+            "{LEGACY_VERIFIER_KEY} is a Work Item evidence field; use {VERIFICATION_GATE_KEY}: {gate} to declare the check, not a result"
+        ));
+    }
+    let mut declarations = frontmatter_scalars(head, mode)
+        .filter_map(|(key, value)| (key == VERIFICATION_GATE_KEY).then_some(value));
+    if declarations.next() != Some(gate) || declarations.next().is_some() {
+        return Some(format!(
+            "declare exactly one {VERIFICATION_GATE_KEY}: {gate}"
+        ));
+    }
+    None
+}
 
 pub fn work_item_frontmatter_findings(path: &Path, text: &str) -> Vec<String> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut findings = Vec::new();
-    read_frontmatter(path, &normalized, &mut findings, ReaderMode::Runtime);
+    read_scoped_frontmatter(path, &normalized, &mut findings, ReaderMode::Runtime, false);
     findings
 }
 
 fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: ReaderMode) -> bool {
+    read_scoped_frontmatter(path, text, missing, mode, !path.starts_with(WI_DOCS))
+}
+
+fn read_scoped_frontmatter(
+    path: &Path,
+    text: &str,
+    missing: &mut Vec<String>,
+    mode: ReaderMode,
+    core_document: bool,
+) -> bool {
     let id = name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id));
     let head = match markdown_frontmatter(text) {
         MarkdownFrontmatter::Missing => {
@@ -518,6 +548,12 @@ fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: Re
                     missing,
                     path.display(),
                     "missing required Work Item frontmatter",
+                );
+            } else if core_document && ROOT_READMES.iter().any(|name| path == Path::new(name)) {
+                diagnostic(
+                    missing,
+                    path.display(),
+                    "missing required Core README frontmatter",
                 );
             }
             return true;
@@ -529,9 +565,15 @@ fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: Re
         MarkdownFrontmatter::Scalars(head) => head,
     };
     for key in DOCUMENTATION_FRONTMATTER_KEYS {
+        if core_document && key == LEGACY_VERIFIER_KEY {
+            continue;
+        }
         if !frontmatter_scalars(head, mode).any(|(field, _)| field == key) {
             diagnostic(missing, path.display(), format_args!("missing {key}:"));
         }
+    }
+    if core_document && let Some(issue) = verification_gate_issue(head, mode) {
+        diagnostic(missing, path.display(), issue);
     }
     if let Some(id) = id {
         let mut ids = frontmatter_scalars(head, mode)
@@ -664,6 +706,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     for path in ROOT_READMES {
         let full = root.join(path);
         let text = read(&full)?;
+        read_frontmatter(Path::new(path), &text, &mut missing, mode);
         check_core_editorial_values(Path::new(path), &text, &mut missing, mode);
         for target in missing_markdown_links(root, &text) {
             diagnostic(&mut missing, path, target);
@@ -1103,6 +1146,43 @@ mod markdown_link_tests {
             ["missing.md", "missing.md", "another.md", "last.md"]
         );
         assert!(missing_markdown_links(Path::new(""), "[a](#x)").is_empty());
+    }
+
+    #[test]
+    fn core_frontmatter_names_one_registered_gate_without_claiming_a_result() {
+        let base = "author: fixture\ntitle: Notes\ndescription: fixture\naudience: all\nstatus: draft\nauthority: example\n";
+        for path in ["README.md", "docs/current/README.zh-CN.md"] {
+            for (declaration, valid) in [
+                ("verificationGate: docs_acceptance\n", true),
+                ("", false),
+                ("verificationGate: documentation-acceptance\n", false),
+                ("verificationGate: passed\n", false),
+                ("verificationGate: pending\n", false),
+                (
+                    "verificationGate: docs_acceptance\nverificationGate: docs_acceptance\n",
+                    false,
+                ),
+                ("lastVerifiedBy: documentation-acceptance\n", false),
+                (
+                    "verificationGate: docs_acceptance\nlastVerifiedBy: pending\n",
+                    false,
+                ),
+            ] {
+                let document = format!("---\n{base}{declaration}---\n");
+                let mut findings = Vec::new();
+                assert!(read_frontmatter(
+                    Path::new(path),
+                    &document,
+                    &mut findings,
+                    ReaderMode::Runtime,
+                ));
+                assert_eq!(
+                    findings.is_empty(),
+                    valid,
+                    "{path} {declaration:?}: {findings:?}"
+                );
+            }
+        }
     }
 
     #[test]

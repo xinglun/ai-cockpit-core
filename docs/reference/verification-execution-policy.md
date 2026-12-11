@@ -5,7 +5,7 @@ description: Keep Cargo verification caches bounded and reusable across Work Ite
 audience: [adopter, contributor, maintainer]
 status: in_progress
 authority: explicit-user-authorization
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification execution cache policy

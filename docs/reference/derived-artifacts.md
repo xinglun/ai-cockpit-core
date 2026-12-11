@@ -5,7 +5,7 @@ description: "How Rust Runtime projections remain observable without becoming go
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Derived artifacts and authority boundary

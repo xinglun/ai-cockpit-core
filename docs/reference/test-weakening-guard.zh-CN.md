@@ -9,7 +9,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/test-weakening-guard.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - test_weakening_detection
 ---

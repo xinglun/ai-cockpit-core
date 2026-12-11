@@ -9,7 +9,7 @@ audience:
 status: implemented
 authority: translation
 canonical: docs/reference/how-to-read-cockpit-status.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - human_outcome_handoff
 ---

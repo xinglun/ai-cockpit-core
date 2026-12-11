@@ -9,7 +9,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/test-architecture.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - layered_verification
 ---

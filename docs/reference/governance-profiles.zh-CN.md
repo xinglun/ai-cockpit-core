@@ -9,7 +9,7 @@ audience:
 status: implemented
 authority: translation
 canonical: docs/reference/governance-profiles.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - risk_based_quality_routing
 ---

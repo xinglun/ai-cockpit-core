@@ -5,7 +5,7 @@ description: "A state/transition-derived scenario matrix for collaboration-langu
 audience: [adopter, contributor, maintainer, reviewer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Collaboration scenario matrix

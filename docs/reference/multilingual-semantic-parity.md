@@ -5,7 +5,7 @@ description: "Language projections preserve governance facts without translating
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Multilingual semantic parity

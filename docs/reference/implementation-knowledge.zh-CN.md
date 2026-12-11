@@ -9,7 +9,7 @@ audience:
 status: implemented
 authority: translation
 canonical: docs/reference/implementation-knowledge.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - evidence_bound_knowledge
 ---

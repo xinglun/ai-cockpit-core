@@ -5,7 +5,7 @@ description: "人と Agent のための reader-first な documentation ownership
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Documentation authority boundary

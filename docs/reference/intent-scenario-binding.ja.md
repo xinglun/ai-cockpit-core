@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Intent、Scenario、Stage の束縛

@@ -9,7 +9,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/repository-workflow.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - repository_workflow
 ---

@@ -6,7 +6,7 @@ audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: translation
 canonical: docs/reference/verification-evidence-reuse-runtime.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification 证据复用 Runtime

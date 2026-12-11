@@ -8,7 +8,7 @@ audience:
   - adopter
 status: reference
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # ガバナンス複雑度の境界

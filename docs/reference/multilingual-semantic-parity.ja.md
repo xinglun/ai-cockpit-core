@@ -5,7 +5,7 @@ description: "権威ある Contract の原文を翻訳せず、言語投影で�
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 多言語の意味的パリティ

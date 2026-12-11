@@ -5,7 +5,7 @@ description: "历史 provider 清单是证据上下文，不是当前 provider �
 audience: [maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Provider 对账边界

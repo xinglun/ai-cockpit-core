@@ -5,7 +5,7 @@ description: "一つの repository-bound Work Item のガバナンスコスト�
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # パフォーマンス診断

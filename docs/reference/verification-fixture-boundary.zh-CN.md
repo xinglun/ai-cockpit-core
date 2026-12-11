@@ -6,7 +6,7 @@ audience: [contributor, maintainer, reviewer]
 status: implemented
 authority: translation
 canonical: docs/reference/verification-fixture-boundary.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification fixture 边界

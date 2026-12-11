@@ -5,7 +5,7 @@ description: "语言投影保持治理事实一致，不翻译权威 Contract �
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 多语言语义一致性

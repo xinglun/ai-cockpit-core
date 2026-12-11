@@ -9,7 +9,7 @@ audience:
   - auditor
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - typed_record_schemas
 ---

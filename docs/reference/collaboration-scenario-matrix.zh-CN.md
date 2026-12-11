@@ -5,7 +5,7 @@ description: "由状态与转换生成的协作语言场景矩阵，明确区分
 audience: [adopter, contributor, maintainer, reviewer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 协作场景矩阵

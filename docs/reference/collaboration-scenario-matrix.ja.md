@@ -5,7 +5,7 @@ description: "状態と遷移から生成した協作言語の場景行列。実
 audience: [adopter, contributor, maintainer, reviewer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 協作場景行列

@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: navigation
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Agent source publication

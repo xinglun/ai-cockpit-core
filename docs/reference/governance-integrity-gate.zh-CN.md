@@ -7,7 +7,7 @@ audience:
   - reviewer
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理完整性门

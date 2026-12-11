@@ -5,7 +5,7 @@ description: "過去の provider inventory は文脈であり、現在の provid
 audience: [maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Provider reconciliation の境界

@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - risk_based_quality_routing
 ---

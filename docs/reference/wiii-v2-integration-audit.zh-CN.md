@@ -6,7 +6,7 @@ audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: translation
 canonical: docs/reference/wiii-v2-integration-audit.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item Intelligence 集成边界

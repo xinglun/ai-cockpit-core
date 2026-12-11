@@ -5,7 +5,7 @@ description: Auditable Rust-native projection for Work Item Intelligence without
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item Intelligence integration boundary

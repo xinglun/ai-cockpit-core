@@ -5,7 +5,7 @@ description: "按比例选择验证强度，同时不削弱强制治理控制。
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 轻量验证与软门

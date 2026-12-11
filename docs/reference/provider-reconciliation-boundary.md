@@ -5,7 +5,7 @@ description: "Historical provider inventories are evidence context, not current 
 audience: [maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Provider reconciliation boundary

@@ -5,7 +5,7 @@ description: What an isolated repository fixture contains and what its evidence 
 audience: [contributor, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification fixture boundary

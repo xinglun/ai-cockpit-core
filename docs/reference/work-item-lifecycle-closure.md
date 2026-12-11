@@ -5,7 +5,7 @@ description: Safely close a reviewed Work Item after archive, merge, and exact c
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item lifecycle closure

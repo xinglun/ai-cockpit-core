@@ -5,7 +5,7 @@ description: How the Rust Runtime plans bounded evidence reuse without weakening
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification evidence reuse runtime

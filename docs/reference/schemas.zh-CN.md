@@ -10,7 +10,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/schemas.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - typed_record_schemas
 ---

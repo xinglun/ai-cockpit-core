@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: implemented
 authority: human:repository-owner
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # アーキテクチャ責任・依存関係マップ

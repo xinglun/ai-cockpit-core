@@ -5,7 +5,7 @@ description: "Evidence-only diagnosis of governance cost for one repository-boun
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Performance diagnosis

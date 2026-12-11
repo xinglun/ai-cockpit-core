@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: pending-clean-source-verification
+verificationGate: docs_acceptance
 ---
 
 # CI Contract-aware quality gates

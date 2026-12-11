@@ -5,7 +5,7 @@ description: "十の協作言語意味論的不変量を既存の自動テスト
 audience: [maintainer, reviewer, contributor]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 協作不変量カバレッジ

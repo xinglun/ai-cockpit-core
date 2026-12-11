@@ -1,3 +1,4 @@
+use crate::documentation_reader::{ReaderMode, verification_gate_issue};
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -100,12 +101,18 @@ pub fn check(root: &Path, mode: Mode) -> Result<(), CheckError> {
                 "audience:",
                 "status:",
                 "authority:",
-                "lastVerifiedBy:",
                 "capabilityClaims:",
             ] {
                 if !mode.has_frontmatter_key(frontmatter, key) {
                     failures.push(format!("{}: missing {key}", relative.display()));
                 }
+            }
+            let reader_mode = match mode {
+                Mode::Strict => ReaderMode::Runtime,
+                Mode::ColdCompatibility => ReaderMode::ColdCompatibility,
+            };
+            if let Some(issue) = verification_gate_issue(frontmatter, reader_mode) {
+                failures.push(format!("{}: {issue}", relative.display()));
             }
         }
     }

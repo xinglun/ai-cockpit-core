@@ -8,7 +8,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/upgrade.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - runtime_upgrade
 ---

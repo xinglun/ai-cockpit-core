@@ -5,7 +5,7 @@ description: "必須のガバナンス制御を弱めず、証拠に基づき検
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 軽量検証とソフトゲート

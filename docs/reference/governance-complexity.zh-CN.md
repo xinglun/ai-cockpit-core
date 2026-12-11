@@ -8,7 +8,7 @@ audience:
   - adopter
 status: reference
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理复杂度边界

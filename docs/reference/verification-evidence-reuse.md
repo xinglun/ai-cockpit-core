@@ -5,7 +5,7 @@ description: Source-backed decision boundary for safe, measurable verification r
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification evidence reuse decision

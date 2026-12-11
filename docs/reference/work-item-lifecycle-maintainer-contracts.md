@@ -5,7 +5,7 @@ description: "Match each lifecycle decision to the crate and maintainer contract
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item lifecycle maintainer contracts

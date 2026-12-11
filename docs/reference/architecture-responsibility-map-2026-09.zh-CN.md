@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: implemented
 authority: human:repository-owner
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 架构职责与依赖关系图

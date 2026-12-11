@@ -5,7 +5,7 @@ description: "Proportional, evidence-bound verification without weakening mandat
 audience: [adopter, maintainer, reviewer]
 status: implemented
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Lightweight verification and soft gates

@@ -5,7 +5,7 @@ description: "说明 Rust Runtime 的投影如何保持可观察但不成为治�
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 派生工件与权威边界
