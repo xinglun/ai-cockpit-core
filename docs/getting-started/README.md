@@ -13,7 +13,9 @@ capabilityClaims:
 
 # Getting started
 
-Use this route for a new adopter repository:
+Already set up? Give your agent an instruction as usual, such as “fix this typo in the README and leave everything else alone.” Let the agent follow AI Cockpit’s workflow and tell you what it is doing, what comes next, and when your decision is needed. You do not have to run the workflow commands yourself.
+
+## First-time setup
 
 1. [Install AI Cockpit](installation.md) from a verified public package for your platform. If none is available, stop here.
 2. Run `ai-cockpit inspect --repo /path/to/repository`, then `ai-cockpit attach --repo /path/to/repository`.

@@ -13,7 +13,9 @@ capabilityClaims:
 
 # 快速开始
 
-新 adopter repository 使用以下路线：
+已经接入？像平时一样给 Agent 发指示，比如「修一下 README 的这个错字，其他地方别动」。让 Agent 跟着 AI Cockpit 的流程走，并告诉你当前进度、下一步和需要你决定的地方。你不用自己逐条执行流程命令。
+
+## 第一次接入
 
 1. 按[安装步骤](installation.zh-CN.md)校验并安装适合本机的公开包。没有对应的公开包，就停在这一步。
 2. 运行 `ai-cockpit inspect --repo /path/to/repository`，再运行 `ai-cockpit attach --repo /path/to/repository`。

@@ -22,7 +22,7 @@ capabilityClaims:
 
 ## 开始前要学多少？
 
-不用先学一套流程。拿一个熟悉的小任务试一次：告诉代理哪里能改，做完看结果。术语用到时再认识。本地试用也不用搭服务器或配置团队 CI。
+不用先学。给仓库和 Agent 接好 AI Cockpit 后，像平时一样发指示。AI Cockpit 告诉 Agent 该走哪一步，Agent 告诉你现在在做什么、接下来做什么、什么时候需要你决定。跟着提示走就行。
 
 [首次使用指南](docs/getting-started/README.zh-CN.md) | [已有结果？先看要不要接手](docs/reference/how-to-read-cockpit-status.zh-CN.md)
 

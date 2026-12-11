@@ -22,7 +22,7 @@ Ask it to change one line of a README and leave the code alone. When it says “
 
 ## What do I need to learn?
 
-You don't need to learn a new workflow before trying it. Start with one familiar task: tell the agent what it can change, then check the result. The guide introduces new terms only when you need them. Trying it locally needs no server or team CI.
+No new workflow to learn first. Once AI Cockpit is set up for your repository and agent, give the agent instructions as usual. AI Cockpit tells it which step to take; the agent tells you what it's doing, what comes next, and when it needs a decision from you. Just follow the prompts.
 
 [Get started](docs/getting-started/README.md) | [Already have a result? See whether you need to step in](docs/reference/how-to-read-cockpit-status.md)
 

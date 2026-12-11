@@ -13,7 +13,9 @@ capabilityClaims:
 
 # Getting started
 
-新しい adopter repository では次の route を使います。
+設定が済んでいれば、「README のこの誤字だけ直して、ほかは変えないで」のように、いつもどおりエージェントに指示します。AI Cockpit の案内に沿って作業するエージェントが、現在の作業、次の手順、あなたの判断が必要な場面を伝えます。手順ごとのコマンドを自分で実行する必要はありません。
+
+## 初回設定
 
 1. [インストール手順](installation.ja.md)で、ご利用の OS・CPU 向けの公開パッケージを照合してインストールします。対応パッケージがなければ、ここで止めます。
 2. `ai-cockpit inspect --repo /path/to/repository`、続けて `ai-cockpit attach --repo /path/to/repository` を実行します。
