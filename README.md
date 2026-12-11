@@ -19,6 +19,8 @@ capabilityClaims:
 
 AI Cockpit helps you review work done by an AI coding agent: what it was allowed to change, which checks actually ran, and whether someone still needs to decide. It records those separately so “done” doesn't have to mean “take the agent's word for it.”
 
+**What does it take to start?** Local use needs no server and no team CI. Install a package for your platform when one is available; otherwise, build from source with Rust. You can inspect a repository without changing it before deciding to attach.
+
 **New here?** [Try it in a repository you control](docs/getting-started/README.md). You don't need to set up team CI or install an agent adapter first. [Already looking at a result? See how to tell whether to step in](docs/reference/how-to-read-cockpit-status.md).
 
 ## When an agent says “done”
