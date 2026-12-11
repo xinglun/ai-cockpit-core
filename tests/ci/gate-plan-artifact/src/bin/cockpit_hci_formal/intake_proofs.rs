@@ -1120,7 +1120,15 @@ const ORDINARY_CLEANUP_DRAFT_NEGATIVE: ProofRegistration = ProofRegistration {
     assertion: "assert(hidden)",
 };
 
+const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: WITHDRAWN_ARCHIVE_CLEANUP_OBSERVATION.path,
+    positive: WITHDRAWN_ARCHIVE_CLEANUP_OBSERVATION.positive,
+    negative: "withdrawn_archive_cleanup_observation::withdrawn_cleanup_without_confirmed_close_may_be_closed",
+    assertion: "preserve_withdrawn_archive_close!(true, false, false)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
     ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
     ("cockpit_verus_negative_ordinary_draft", "negativeMalformedCleanupDraft", &ORDINARY_CLEANUP_DRAFT_NEGATIVE),
