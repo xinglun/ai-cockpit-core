@@ -379,6 +379,7 @@ pub use outcome_render::{
 pub use project_governance::*;
 pub use resource_lifecycle::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
+    OrdinaryCleanupObservationOrigin,
     OrdinaryCleanupReceipt, OrdinaryCleanupResult, ReleaseArchiveProviderEvidence,
     historical_finalization_recovery_plan, ordinary_cleanup_continuation_with_caller,
     plan_resource_finalization, plan_resource_finalization_with_caller,

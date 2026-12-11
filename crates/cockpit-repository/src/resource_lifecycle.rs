@@ -1615,6 +1615,7 @@ mod ordinary_cleanup;
 pub(crate) use ordinary_cleanup::record_ordinary_cleanup_if_already_absent;
 pub use ordinary_cleanup::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
+    OrdinaryCleanupObservationOrigin,
     OrdinaryCleanupReceipt, OrdinaryCleanupResult, ordinary_cleanup_continuation_with_caller,
     record_ordinary_cleanup_with_caller, record_ordinary_cleanup_with_runtime,
     resume_ordinary_cleanup_with_caller,

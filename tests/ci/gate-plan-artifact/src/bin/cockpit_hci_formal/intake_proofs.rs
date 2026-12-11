@@ -283,6 +283,7 @@ pub(super) const ORDINARY_CLEANUP_APPLY_BINDING: ProofRegistration = ProofRegist
     assertion: "assert(bound || missing || changed_source || changed_revision)",
 };
 pub(super) const ORDINARY_CLEANUP_APPLY_BINDING_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/tests/ordinary_cleanup.rs",
     "crates/cockpit-cli/tests/support/automatic_absence.rs",
     "crates/cockpit-repository/src/cleanup_recheck.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard/authority_termination_startup_rule.rs",

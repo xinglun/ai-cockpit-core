@@ -345,6 +345,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup.rs",
     "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup_binding_rule.rs",
     "crates/cockpit-cli/tests/support/automatic_absence.rs",
+    "crates/cockpit-repository/tests/ordinary_cleanup.rs",
     PREFLIGHT_REVIEW_RECEIPT_BINDING.path,
     "crates/cockpit-repository/src/preflight_review_record_rule.rs",
     "crates/cockpit-repository/tests/preflight_review.rs",

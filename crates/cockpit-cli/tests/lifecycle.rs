@@ -1041,6 +1041,7 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
         b"unpreserved"
     );
     assert_eq!(mcp(suggested_tool, suggested_binding), verified);
+    automatic_absence::existing_explicit_unchanged(binary, fixture.path(), &primary, git);
     let custody: serde_json::Value =
         serde_json::from_slice(&fs::read(custody_path).expect("durable recording custody"))
             .unwrap();

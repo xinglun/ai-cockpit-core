@@ -145,6 +145,7 @@ pub(super) fn exercise(
     assert_eq!(evidence.len(), 1);
     let receipt: Value = serde_json::from_slice(&evidence[0]).unwrap();
     assert_eq!(receipt["result"]["state"], "verified");
+    assert_eq!(receipt["observationOrigin"], "observed_already_absent");
     assert_eq!(
         receipt["observation"],
         json!({"branch":"removed","worktree":"removed"})
@@ -152,4 +153,35 @@ pub(super) fn exercise(
     next(4);
     assert_eq!(receipts(repository), evidence);
     assert!(fixture.join("independent-cleanup-1").exists());
+}
+
+pub(super) fn existing_explicit_unchanged(
+    binary: &str,
+    fixture: &Path,
+    repository: &Path,
+    git: impl Fn(&Path, &[&str]) -> String,
+) {
+    let before = receipts(repository);
+    let current: Value = serde_json::from_slice(before.last().unwrap()).unwrap();
+    assert_eq!(current["result"]["state"], "verified");
+    assert!(current.get("observationOrigin").is_none());
+    let checkout = fixture.join("after-explicit-cleanup");
+    git(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "after-explicit-cleanup",
+            checkout.to_str().unwrap(),
+            "trunk",
+        ],
+    );
+    let result = prepared_start(binary, &checkout, "WI-AFTER-EXPLICIT-CLEANUP", true);
+    assert_eq!(result["state"], "checkpointed", "{result:#}");
+    assert_eq!(
+        receipts(repository),
+        before,
+        "ordinary auto observation cannot relabel earlier explicit deletion"
+    );
 }

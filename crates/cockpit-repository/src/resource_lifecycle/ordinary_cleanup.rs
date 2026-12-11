@@ -51,6 +51,12 @@ pub struct OrdinaryCleanupResult {
     pub failure_codes: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrdinaryCleanupObservationOrigin {
+    ObservedAlreadyAbsent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrdinaryCleanupReceipt {
@@ -69,6 +75,8 @@ pub struct OrdinaryCleanupReceipt {
     pub runtime_version: String,
     pub runtime_digest: Digest,
     pub observed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_origin: Option<OrdinaryCleanupObservationOrigin>,
     pub observation: OrdinaryCleanupObservation,
     pub result: OrdinaryCleanupResult,
 }
@@ -497,6 +505,11 @@ pub(crate) fn ordinary_cleanup_receipt_head(
             || receipt.head_revision != binding.head_revision
             || receipt.worktree_id != binding.worktree_id
             || !matches!(receipt.result.state.as_str(), "failed" | "verified")
+            || (receipt.observation_origin.is_some()
+                && (receipt.result.state != "verified"
+                    || !receipt.result.failure_codes.is_empty()
+                    || receipt.observation.branch != "removed"
+                    || receipt.observation.worktree != "removed"))
         {
             return Err(ObserverError::State {
                 path,
@@ -1347,6 +1360,8 @@ fn ordinary_cleanup_with_caller(
         runtime_version: runtime.runtime_version.clone(),
         runtime_digest: runtime.runtime_digest.clone(),
         observed_at,
+        observation_origin: already_absent_only
+            .then_some(OrdinaryCleanupObservationOrigin::ObservedAlreadyAbsent),
         observation,
         result: OrdinaryCleanupResult {
             state: state.into(),
