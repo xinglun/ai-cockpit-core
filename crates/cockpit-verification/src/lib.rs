@@ -16,6 +16,7 @@ pub mod promotion_receipt;
 pub mod reference_examples;
 pub mod resource_finalization_documents;
 pub mod runtime_benchmark_scenarios;
+pub mod serial_child_resource_usage;
 mod timeout_cleanup_reconciliation_rule;
 pub mod toml_source_comments;
 mod workflow_launch;

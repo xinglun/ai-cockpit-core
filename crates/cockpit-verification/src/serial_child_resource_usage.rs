@@ -44,7 +44,7 @@ impl Counters {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn measure<T>(operation: impl FnOnce() -> T) -> (T, Value) {
+pub fn measure_serial_child_resources<T>(operation: impl FnOnce() -> T) -> (T, Value) {
     let before = Counters::capture();
     let outcome = operation();
     let delta = before.and_then(|start| Counters::capture()?.delta(start));
@@ -67,7 +67,7 @@ pub(super) fn measure<T>(operation: impl FnOnce() -> T) -> (T, Value) {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(super) fn measure<T>(operation: impl FnOnce() -> T) -> (T, Value) {
+pub fn measure_serial_child_resources<T>(operation: impl FnOnce() -> T) -> (T, Value) {
     (
         operation(),
         json!({"available":false,"reason":"child_resource_counters_not_supported"}),

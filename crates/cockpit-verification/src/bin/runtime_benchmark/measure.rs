@@ -1,5 +1,6 @@
 use super::*;
 use cockpit_verification::benchmark_stats::{MINIMUM_RELEASE_WARM_SAMPLES, summarize};
+use cockpit_verification::serial_child_resource_usage::measure_serial_child_resources;
 use std::time::{Duration, Instant};
 
 pub struct Sampler<'a> {
@@ -99,7 +100,7 @@ impl Sampler<'_> {
         } else {
             self.measured += 1;
         }
-        let ((out, elapsed), resources) = super::resources::measure(|| {
+        let ((out, elapsed), resources) = measure_serial_child_resources(|| {
             let t = Instant::now();
             let out = self.invoke(args, true);
             (out, host::rounded(host::ms(t.elapsed())))
