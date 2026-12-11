@@ -5,11 +5,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-mod common;
 #[path = "support/automatic_absence.rs"]
 mod automatic_absence;
 #[path = "support/close_handoff.rs"]
 mod close_handoff;
+mod common;
 
 #[cfg(target_os = "linux")]
 #[path = "support/native_fixture.rs"]

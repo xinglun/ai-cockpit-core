@@ -379,17 +379,17 @@ pub use outcome_render::{
 pub use project_governance::*;
 pub use resource_lifecycle::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
-    OrdinaryCleanupObservationOrigin,
-    OrdinaryCleanupReceipt, OrdinaryCleanupResult, ReleaseArchiveProviderEvidence,
-    historical_finalization_recovery_plan, ordinary_cleanup_continuation_with_caller,
-    plan_resource_finalization, plan_resource_finalization_with_caller,
-    plan_resource_finalization_with_runtime, record_historical_finalization_recovery,
-    record_historical_finalization_recovery_with_caller, record_ordinary_cleanup_with_caller,
-    record_ordinary_cleanup_with_runtime, record_resource_finalization,
-    record_resource_finalization_with_caller, record_resource_finalization_with_gitlab_observer,
-    resume_ordinary_cleanup_with_caller, validate_local_archive_transition,
-    validate_release_archive_git_binding, validate_release_archive_transition,
-    verify_resource_finalization, verify_resource_finalization_with_caller,
+    OrdinaryCleanupObservationOrigin, OrdinaryCleanupReceipt, OrdinaryCleanupResult,
+    ReleaseArchiveProviderEvidence, historical_finalization_recovery_plan,
+    ordinary_cleanup_continuation_with_caller, plan_resource_finalization,
+    plan_resource_finalization_with_caller, plan_resource_finalization_with_runtime,
+    record_historical_finalization_recovery, record_historical_finalization_recovery_with_caller,
+    record_ordinary_cleanup_with_caller, record_ordinary_cleanup_with_runtime,
+    record_resource_finalization, record_resource_finalization_with_caller,
+    record_resource_finalization_with_gitlab_observer, resume_ordinary_cleanup_with_caller,
+    validate_local_archive_transition, validate_release_archive_git_binding,
+    validate_release_archive_transition, verify_resource_finalization,
+    verify_resource_finalization_with_caller,
 };
 pub(crate) use resource_lifecycle::{
     archived_contract_digest, capture_ordinary_cleanup_binding,
@@ -1509,9 +1509,9 @@ mod archive_transaction_tests;
 
 #[path = "repository_facade/close_usage_rule.rs"]
 mod close_usage_rule;
+mod retained_human_close_rule;
 #[path = "repository_facade/work_item_close.rs"]
 mod work_item_close;
-mod retained_human_close_rule;
 pub(crate) use work_item_close::*;
 pub use work_item_close::{
     close_work_item, close_work_item_with_decision, close_work_item_with_decision_and_runtime,
