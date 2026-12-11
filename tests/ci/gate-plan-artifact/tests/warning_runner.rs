@@ -112,3 +112,58 @@ fn outer_aborted() {
         }
     }
 }
+
+#[test]
+fn standalone_runner_requires_each_selected_cargo_exact_test() {
+    let scratch = tempfile::tempdir().unwrap();
+    fs::write(
+        scratch.path().join("Cargo.toml"),
+        "[package]\nname=\"exact-fixture\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[workspace]\n",
+    )
+    .unwrap();
+    fs::create_dir(scratch.path().join("src")).unwrap();
+    fs::write(
+        scratch.path().join("src/lib.rs"),
+        "#[test]\nfn present() {}\n#[test]\nfn second() {}\n",
+    )
+    .unwrap();
+    let runner = env!("CARGO_BIN_EXE_cockpit-ci-build-warning-runner");
+    for (selectors, should_pass) in [
+        (&["present"][..], true),
+        (&["present", "second"][..], true),
+        (&["missing"][..], false),
+        (&["present", "missing"][..], false),
+    ] {
+        let result = Command::new(runner)
+            .args([
+                "check-command",
+                "--",
+                "cargo",
+                "test",
+                "--offline",
+                "--lib",
+                "--",
+                "--exact",
+            ])
+            .args(selectors)
+            .current_dir(scratch.path())
+            .env("CARGO_TARGET_DIR", scratch.path().join("target"))
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(stdout.contains("test result: ok."), "{result:?}");
+        assert_eq!(
+            result.status.success(),
+            should_pass,
+            "{selectors:?}: {result:?}"
+        );
+        if !should_pass {
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains("exact Cargo test execution missing: missing"),
+                "{result:?}"
+            );
+        }
+    }
+}

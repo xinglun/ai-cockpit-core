@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -33,7 +34,14 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         eprintln!("a quality command is required");
         return 1;
     }
-    run_command(command, require_test_result)
+    let selectors = match cargo_exact_selectors(&command) {
+        Ok(selectors) => selectors,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    run_command(command, require_test_result, selectors)
 }
 
 fn check_log(mut arguments: impl Iterator<Item = OsString>) -> i32 {
@@ -98,7 +106,70 @@ fn scan_stdin(mut arguments: impl Iterator<Item = OsString>) -> i32 {
     }
 }
 
-fn run_command(command: Vec<OsString>, require_test_result: bool) -> i32 {
+pub(crate) fn exact_harness_selectors(
+    harness: &[String],
+) -> Result<Option<BTreeSet<String>>, &'static str> {
+    if !harness.iter().any(|argument| argument == "--exact") {
+        return Ok(None);
+    }
+    let mut selectors = BTreeSet::new();
+    for argument in harness {
+        if matches!(
+            argument.as_str(),
+            "--exact" | "--ignored" | "--include-ignored" | "--nocapture" | "--show-output"
+        ) || argument
+            .strip_prefix("--test-threads=")
+            .is_some_and(|count| count.parse::<usize>().is_ok_and(|count| count > 0))
+        {
+            continue;
+        }
+        if argument.starts_with('-') || argument.trim().is_empty() {
+            return Err("unsupported option or empty argument in exact Cargo test registration");
+        }
+        if !selectors.insert(argument.clone()) {
+            return Err("duplicate harness selector in exact Cargo test registration");
+        }
+    }
+    if selectors.is_empty() {
+        return Err("exact Cargo test must register its harness selector after --");
+    }
+    Ok(Some(selectors))
+}
+
+fn cargo_exact_selectors(command: &[OsString]) -> Result<Option<BTreeSet<String>>, &'static str> {
+    let cargo = Path::new(&command[0])
+        .file_name()
+        .is_some_and(|name| name == "cargo" || name == "cargo.exe");
+    if !cargo || !command.get(1).is_some_and(|arg| arg == "test") {
+        return Ok(None);
+    }
+    let Some((_, harness)) = command
+        .iter()
+        .position(|arg| arg == "--")
+        .map(|separator| command.split_at(separator + 1))
+    else {
+        return Ok(None);
+    };
+    if !harness.iter().any(|arg| arg == "--exact") {
+        return Ok(None);
+    }
+    let harness = harness
+        .iter()
+        .map(|arg| {
+            arg.clone()
+                .into_string()
+                .map_err(|_| "exact test registration must be UTF-8")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    exact_harness_selectors(&harness)
+}
+
+fn run_command(
+    command: Vec<OsString>,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> i32 {
+    let require_test_result = require_test_result || exact_selectors.is_some();
     let mut process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
@@ -113,9 +184,16 @@ fn run_command(command: Vec<OsString>, require_test_result: bool) -> i32 {
     };
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
-    let stdout_thread =
-        thread::spawn(move || relay(BufReader::new(stdout), io::stdout(), require_test_result));
-    let stderr_thread = thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false));
+    let stdout_thread = thread::spawn(move || {
+        relay(
+            BufReader::new(stdout),
+            io::stdout(),
+            require_test_result,
+            exact_selectors,
+        )
+    });
+    let stderr_thread =
+        thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false, None));
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
@@ -163,8 +241,10 @@ fn relay<R: Read, W: Write>(
     mut reader: BufReader<R>,
     mut writer: W,
     require_test_result: bool,
+    mut exact_selectors: Option<BTreeSet<String>>,
 ) -> io::Result<(Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
+    let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
     let mut final_test_result = false;
     let mut bytes = Vec::new();
     loop {
@@ -178,34 +258,53 @@ fn relay<R: Read, W: Write>(
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         diagnostics.extend(warning_diagnostics(line));
         if require_test_result && !line.trim().is_empty() {
+            let normalized = strip_ansi_csi(line);
+            let normalized = normalized.trim();
+            if let Some(selectors) = exact_selectors.as_mut()
+                && let Some(name) = normalized
+                    .strip_prefix("test ")
+                    .and_then(|result| result.strip_suffix(" ... ok"))
+            {
+                selectors.remove(name);
+            }
             final_test_result = bytes.ends_with(b"\n")
-                && complete_nonempty_test_result(strip_ansi_csi(line).trim());
+                && complete_nonempty_test_result(normalized)
+                    .is_some_and(|count| expected_count.is_none_or(|expected| count == expected));
         }
+    }
+    if let Some(selectors) = exact_selectors.filter(|remaining| !remaining.is_empty()) {
+        eprintln!(
+            "exact Cargo test execution missing: {}",
+            selectors.into_iter().collect::<Vec<_>>().join(", ")
+        );
+        final_test_result = false;
     }
     Ok((diagnostics, final_test_result))
 }
 
-fn complete_nonempty_test_result(line: &str) -> bool {
+fn complete_nonempty_test_result(line: &str) -> Option<usize> {
     let Some((count, rest)) = line
         .strip_prefix("test result: ok. ")
         .and_then(|rest| rest.split_once(" passed; 0 failed; "))
     else {
-        return false;
+        return None;
     };
     let Some((ignored, rest)) = rest.split_once(" ignored; ") else {
-        return false;
+        return None;
     };
     let Some((measured, rest)) = rest.split_once(" measured; ") else {
-        return false;
+        return None;
     };
     let Some((filtered, _)) = rest.split_once(" filtered out; finished in ") else {
-        return false;
+        return None;
     };
-    count.parse::<usize>().is_ok_and(|count| count > 0)
+    let count = count.parse::<usize>().ok()?;
+    (count > 0
         && [ignored, measured, filtered]
             .iter()
             .all(|field| field.parse::<usize>().is_ok())
-        && line.ends_with('s')
+        && line.ends_with('s'))
+    .then_some(count)
 }
 
 pub(crate) fn child_exit_code(status: &std::process::ExitStatus) -> i32 {

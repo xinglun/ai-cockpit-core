@@ -17,17 +17,9 @@ fn cargo_test_harness(command: &[String]) -> Option<(&[String], &[String])> {
         })
 }
 
-fn exact_selectors(harness: &[String]) -> impl Iterator<Item = &str> {
-    harness
-        .iter()
-        .map(String::as_str)
-        .filter(|arg| !arg.trim().is_empty() && !arg.starts_with('-'))
-}
-
 pub(crate) fn exact_selector_registered(command: &[String]) -> bool {
-    cargo_test_harness(command).is_none_or(|(_, harness)| {
-        !harness.iter().any(|arg| arg == "--exact") || exact_selectors(harness).next().is_some()
-    })
+    cargo_test_harness(command)
+        .is_none_or(|(_, harness)| crate::no_warnings::exact_harness_selectors(harness).is_ok())
 }
 
 pub(crate) fn require_execution(
@@ -57,7 +49,7 @@ pub(crate) fn require_execution(
                     owner: "registered Cargo command",
                     cause: cause.into(),
                 },
-                "Replace the inspection-only command with the required real test invocation in the source manifest. Do not drop the gate or relax its assertions.",
+                "Repair the registered invocation at its source: execute real tests and place every exact selector after --. Do not drop the gate or relax its assertions.",
             )
         } else if custom {
             (
@@ -125,14 +117,14 @@ pub(crate) fn require_execution(
             .lines()
             .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... ok"))
             .collect::<BTreeSet<_>>();
-        if !exact_selector_registered(command) {
-            return Err(failure(
-                "exact Cargo gate has no registered test selector".into(),
-                Some("exact Cargo command omitted its required selector"),
-                false,
-            ));
-        }
-        let missing = exact_selectors(harness)
+        let selectors = match crate::no_warnings::exact_harness_selectors(harness) {
+            Ok(Some(selectors)) => selectors,
+            Ok(None) => unreachable!("exact test mode was selected"),
+            Err(reason) => return Err(failure(reason.into(), Some(reason), false)),
+        };
+        let missing = selectors
+            .iter()
+            .map(String::as_str)
             .filter(|name| !observed.contains(name))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
