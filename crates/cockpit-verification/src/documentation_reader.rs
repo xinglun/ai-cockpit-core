@@ -535,8 +535,18 @@ pub fn work_item_frontmatter_findings(path: &Path, text: &str) -> Vec<String> {
     findings
 }
 
+fn projected_work_item_id(path: &Path) -> Option<&str> {
+    name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id))
+}
+
 fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: ReaderMode) -> bool {
-    read_scoped_frontmatter(path, text, missing, mode, !path.starts_with(WI_DOCS))
+    read_scoped_frontmatter(
+        path,
+        text,
+        missing,
+        mode,
+        projected_work_item_id(path).is_none(),
+    )
 }
 
 fn read_scoped_frontmatter(
@@ -546,7 +556,7 @@ fn read_scoped_frontmatter(
     mode: ReaderMode,
     core_document: bool,
 ) -> bool {
-    let id = name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id));
+    let id = projected_work_item_id(path);
     let head = match markdown_frontmatter(text) {
         MarkdownFrontmatter::Missing => {
             if id.is_some() {
@@ -735,7 +745,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     for relative in paths {
         let full = root.join(&relative);
         let text = read(&full)?;
-        if !relative.starts_with(WI_DOCS) {
+        if projected_work_item_id(&relative).is_none() {
             if !relative.starts_with("docs/archive") {
                 publication_rules::check_declared_rules(&relative, &text, &mut missing);
             }
@@ -1172,7 +1182,11 @@ mod markdown_link_tests {
     #[test]
     fn core_frontmatter_names_one_registered_gate_without_claiming_a_result() {
         let base = "author: fixture\ntitle: Notes\ndescription: fixture\naudience: [maintainer]\nstatus: draft\nauthority: example\n";
-        for path in ["README.md", "docs/current/README.zh-CN.md"] {
+        for path in [
+            "README.md",
+            "docs/current/README.zh-CN.md",
+            "docs/work-items/README.md",
+        ] {
             for (declaration, valid) in [
                 ("verificationGate: docs_acceptance\n", true),
                 ("", false),
@@ -1204,6 +1218,45 @@ mod markdown_link_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn work_item_directory_does_not_exempt_authored_docs() {
+        for (name, diagnosis) in [
+            (
+                "docs/work-items/README.md",
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                "docs/work-items/nested/guide.ja.md",
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                "docs/work-items/WI-1230.zh-CN.md",
+                "missing required Work Item frontmatter",
+            ),
+        ] {
+            let mut findings = Vec::new();
+            assert!(read_frontmatter(
+                Path::new(name),
+                "# Navigation",
+                &mut findings,
+                ReaderMode::Runtime,
+            ));
+            assert_eq!(findings.len(), 1, "{name}: {findings:?}");
+            assert!(findings[0].ends_with(diagnosis), "{findings:?}");
+        }
+        let projection = "---\nauthor: Ray\ntitle: Work\ndescription: A recorded task\naudience: agent\nstatus: implemented\nauthority: example\nlastVerifiedBy: fixture\nworkItemId: WI-1230\n---\n";
+        let mut findings = Vec::new();
+        let path = Path::new("docs/work-items/WI-1230.md");
+        assert!(read_frontmatter(
+            path,
+            projection,
+            &mut findings,
+            ReaderMode::Runtime
+        ));
+        assert!(findings.is_empty(), "{findings:?}");
+        assert!(super::work_item_frontmatter_findings(path, projection).is_empty());
     }
 
     #[test]

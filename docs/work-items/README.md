@@ -1,3 +1,15 @@
+---
+author: Ray
+title: Work Item 文書の案内
+description: このディレクトリに置く三言語の記録と、検証規則の参照先を案内します。
+audience:
+  - contributor
+  - maintainer
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Work Item 文書
 
 三言語の Work Item 文書を配置するディレクトリです。Work Item がなければ、この案内だけで構いません。
