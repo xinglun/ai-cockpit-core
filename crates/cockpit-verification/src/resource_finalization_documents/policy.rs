@@ -13,7 +13,6 @@ const PARITY: [&str; 3] = [
     "docs/reference/reference-parity.zh-CN.md",
 ];
 
-
 const ENTRY_README: &str = ".ai/README.md";
 const ORDINARY_GUIDE: &str = "agents/skills/ordinary-work-item.md";
 const PROVIDER_GUIDE: &str = "agents/skills/provider-resource-finalization.md";
