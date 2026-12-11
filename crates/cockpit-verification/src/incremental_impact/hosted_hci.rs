@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 #[path = "skip_rule.rs"]
 mod skip_rule;
 
-use skip_rule::{matches_hosted_impact_route, may_accept_unchanged_native_gate};
+use skip_rule::{
+    matches_hosted_impact_route, may_accept_unchanged_native_gate, may_use_hosted_workspace_subset,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct HostedHciImpact {
@@ -28,6 +30,18 @@ pub fn unchanged_hci_witness<'a>(
 
 pub fn supports_hosted_impact_stage(stage: &str) -> bool {
     matches!(stage, "pull_request" | "merge")
+}
+
+pub fn admits_hosted_workspace_subset(
+    stage: &str,
+    exact_ordinary_gate: bool,
+    same_tested_scope: bool,
+) -> bool {
+    may_use_hosted_workspace_subset!(
+        supports_hosted_impact_stage(stage),
+        exact_ordinary_gate,
+        same_tested_scope
+    )
 }
 
 fn source_impact_profile<'a>(
@@ -86,6 +100,15 @@ pub fn hosted_hci_impact(
     }
     let changes: Vec<ChangedPath> =
         serde_json::from_value(verified["observation"]["changes"].clone()).ok()?;
+    if !admits_hosted_workspace_subset(
+        stage,
+        route["contractPath"].is_null()
+            && route["contractDigest"].is_null()
+            && matches!(route["risk"].as_str(), Some("low" | "medium" | "normal")),
+        true,
+    ) {
+        return None;
+    }
     let profile = source_impact_profile(route, stage, &changes)?;
     let required = route["requiredGateIds"].as_array()?;
     let ids = required

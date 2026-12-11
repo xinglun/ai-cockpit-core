@@ -466,7 +466,7 @@ pub(super) fn execute_gate(
     execution: &HostedExecution,
 ) -> Result<GateExecution> {
     super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution)
+        execute_registered_gate(prepared, gate, execution, None)
     })
 }
 
@@ -613,10 +613,67 @@ pub(super) fn optional_impact(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn execute_workspace_subset(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    metadata: &[u8],
+    selected: &Value,
+    all: &Value,
+    tested: &Value,
+) -> Result<GateExecution> {
+    let Execution::Hosted(execution) = &prepared.execution else {
+        anyhow::bail!("workspace source impact requires the exact hosted Runtime");
+    };
+    ensure!(
+        gate.id == "workspace_package_tests"
+            && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+            && execution.verification.is_none()
+            && prepared.route.contract_path.is_none()
+            && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage
+            ),
+        "workspace source impact requires the ordinary non-Release workspace gate"
+    );
+    let mut inventory = tempfile::NamedTempFile::new()?;
+    inventory.write_all(metadata)?;
+    let result = super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
+        execute_registered_gate(prepared, gate, execution, Some(inventory.path()))
+    })?;
+    if result.exit_code == Some(0)
+        && !result.timed_out
+        && !result.interrupted
+        && !result.cleanup_uncertain
+    {
+        let coverage = resolve_repo_file(
+            &prepared.repository,
+            Path::new("target/workspace-package-coverage.json"),
+            "workspace package coverage",
+        )?;
+        let mut report =
+            super::read_json_regular::<Value>(&coverage, "workspace package coverage")?;
+        ensure!(
+            report["schemaVersion"] == 1
+                && report["state"] == "passed"
+                && report["complete"] == false
+                && report["coverage"] == "development_partial"
+                && &report["planned"] == selected
+                && &report["executed"] == selected
+                && report["executedByHostedRuntime"] == json!([]),
+            "the executed workspace packages do not match the independently verified source scope"
+        );
+        report["testedImpact"] = tested.clone();
+        report["allWorkspacePackages"] = all.clone();
+        super::write_json_atomically(&coverage, &report)?;
+    }
+    Ok(result)
+}
+
 fn execute_registered_gate(
     prepared: &Prepared,
     gate: &GateDefinition,
     execution: &HostedExecution,
+    workspace_metadata: Option<&Path>,
 ) -> Result<GateExecution> {
     use crate::native_gate_execution::mixed_governance_paired_gate as paired;
     if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
@@ -727,7 +784,11 @@ fn execute_registered_gate(
         }
         capture_gate(native)
     } else {
-        capture_gate(registered_command(prepared, gate, execution)?)
+        let mut command = registered_command(prepared, gate, execution)?;
+        if let Some(metadata) = workspace_metadata {
+            command.arg("--metadata").arg(metadata);
+        }
+        capture_gate(command)
     };
     let interrupted = interrupted();
     let (output, stop) = match capture {

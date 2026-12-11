@@ -684,6 +684,16 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         };
         #[cfg(not(target_os = "linux"))]
         let tested_impact: Option<Value> = None;
+        #[cfg(target_os = "linux")]
+        let (tested_impact, workspace_subset) = if hosted
+            && dependencies.is_empty()
+            && gate.id == "workspace_package_tests"
+            && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+        {
+            prepare_hosted_workspace_impact(prepared, hosted_impact.as_ref(), hosted_hci.as_ref())?
+        } else {
+            (tested_impact, None)
+        };
         hosted_optional_impact::dispatch(tested_impact, &mut result, |result| {
             if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
                 result["state"] = json!("not_applicable");
@@ -703,7 +713,16 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             } else {
                 launched.push(gate.id.clone());
                 let started = Instant::now();
-                match execute_gate(prepared, gate) {
+                let launch = || {
+                    #[cfg(target_os = "linux")]
+                    if let Some((metadata, selected, all, tested)) = workspace_subset.as_ref() {
+                        return hosted::execute_workspace_subset(
+                            prepared, gate, metadata, selected, all, tested,
+                        );
+                    }
+                    execute_gate(prepared, gate)
+                };
+                match launch() {
                     Ok(execution) if execution.cleanup_uncertain => {
                         cleanup_stopped = true;
                         interrupted = execution.interrupted;
@@ -911,6 +930,82 @@ fn with_hosted_gate_timing<T>(
     let elapsed = start.elapsed().as_millis();
     record(&format!("repository-gate {id:?} end elapsed_ms={elapsed}"));
     result
+}
+
+#[cfg(target_os = "linux")]
+type HostedWorkspaceSubset = (Vec<u8>, Value, Value, Value);
+
+#[cfg(target_os = "linux")]
+fn prepare_hosted_workspace_impact(
+    prepared: &Prepared,
+    verified: Option<&Result<Value>>,
+    impact: Option<&cockpit_verification::incremental_impact::HostedHciImpact>,
+) -> Result<(Option<Value>, Option<HostedWorkspaceSubset>)> {
+    use crate::workspace_package_runner::hosted_source_impact::{Selection, plan};
+
+    let Some(verified) = verified else {
+        return Ok((None, None));
+    };
+    let (Ok(verified), Some(impact)) = (verified, impact) else {
+        return Ok((
+            Some(json!({"state":"full_fallback","reason":"trusted_workspace_impact_unavailable"})),
+            None,
+        ));
+    };
+    if !cockpit_verification::incremental_impact::admits_hosted_workspace_subset(
+        &prepared.route.stage,
+        prepared.route.contract_path.is_none() && prepared.route.contract_digest.is_none(),
+        hosted::verified_hosted_impact(prepared).is_ok_and(|current| current == *verified),
+    ) {
+        return Ok((
+            Some(
+                json!({"state":"full_fallback","reason":"tested_checkout_changed_before_workspace_gate"}),
+            ),
+            None,
+        ));
+    }
+    let changes: Vec<cockpit_verification::incremental_impact::ChangedPath> =
+        serde_json::from_value(verified["observation"]["changes"].clone())
+            .context("verified workspace change facts are invalid")?;
+    let digest = verified["receiptDigest"]
+        .as_str()
+        .context("verified workspace impact has no digest")?;
+    let mut tested = impact.witness.clone();
+    match plan(&prepared.repository, &changes, digest) {
+        Selection::NoChange => {
+            let path = resolve_target_output(
+                &prepared.repository,
+                Path::new("target/workspace-package-coverage.json"),
+            )?;
+            write_json_atomically(
+                &path,
+                &json!({
+                    "schemaVersion":1, "state":"not_applicable", "complete":false,
+                    "coverage":"development_partial", "planned":[], "executed":[],
+                    "processesSpawned":0, "testedImpact":tested
+                }),
+            )?;
+            Ok((Some(tested), None))
+        }
+        Selection::Partial {
+            metadata,
+            selected,
+            all,
+        } => {
+            tested["state"] = json!("confirmed_subset");
+            tested["selectedPackages"] = selected.clone();
+            Ok((
+                Some(tested.clone()),
+                Some((metadata, selected, all, tested)),
+            ))
+        }
+        Selection::Full(reason) => Ok((
+            Some(json!({
+                "state":"full_fallback", "reason":reason, "receiptDigest":digest
+            })),
+            None,
+        )),
+    }
 }
 
 fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecution> {
