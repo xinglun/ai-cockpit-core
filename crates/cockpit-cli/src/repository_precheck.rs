@@ -173,9 +173,9 @@ fn run_source_workflow_convergence(root: &Path, run_policy: impl FnOnce(&Path) -
             "cockpit-cli",
             "--test",
             "impact_plan",
-            "workflow_convergence_exercises_native_local_gate_reports",
             "--",
             "--exact",
+            "workflow_convergence_exercises_native_local_gate_reports",
             "--test-threads=1",
         ],
     ];
@@ -3058,9 +3058,9 @@ fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i3
             "cockpit-cli",
             "--test",
             "workflow_dynamic_convergence",
-            test_name,
             "--",
             "--exact",
+            test_name,
             "--test-threads=1",
         ])
         .current_dir(root);

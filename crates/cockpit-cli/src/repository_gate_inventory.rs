@@ -119,7 +119,16 @@ pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<GateManifest> {
             }
         }
     }
-    serde_json::from_value(object).context("gate manifest fields do not match schemaVersion 2")
+    let manifest: GateManifest =
+        serde_json::from_value(object).context("gate manifest fields do not match schemaVersion 2")?;
+    for gate in &manifest.gates {
+        ensure!(
+            crate::cargo_test_evidence::exact_selector_registered(&gate.command),
+            "{}: exact Cargo test must register its harness selector after --",
+            gate.id
+        );
+    }
+    Ok(manifest)
 }
 
 fn inventory(options: &Options) -> Result<Value> {
@@ -520,6 +529,19 @@ mod tests {
                            "merge":"standard","release":"strict"},
             "unknownProfile":"strict"
         })
+    }
+
+    #[test]
+    fn manifest_rejects_exact_cargo_test_without_a_harness_selector() {
+        let mut source = manifest();
+        source["gates"][0]["command"] =
+            json!(["cargo", "test", "--test", "suite", "case", "--", "--exact"]);
+        let error = parse_manifest(&serde_json::to_vec(&source).unwrap()).unwrap_err();
+        assert!(error.to_string().contains("ci_a"));
+        assert!(error.to_string().contains("harness selector"));
+        source["gates"][0]["command"] =
+            json!(["cargo", "test", "--test", "suite", "--", "--exact", "case"]);
+        assert!(parse_manifest(&serde_json::to_vec(&source).unwrap()).is_ok());
     }
 
     #[test]

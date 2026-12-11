@@ -1,25 +1,43 @@
 use crate::gate_root_diagnostic::{GateRootDiagnostic, RootCause};
 use std::collections::BTreeSet;
 
+fn cargo_test_harness(command: &[String]) -> Option<(&[String], &[String])> {
+    command
+        .iter()
+        .take(2)
+        .map(String::as_str)
+        .eq(["cargo", "test"])
+        .then(|| {
+            command
+                .iter()
+                .position(|arg| arg == "--")
+                .map_or((command, &[][..]), |split| {
+                    (&command[..split], &command[split + 1..])
+                })
+        })
+}
+
+fn exact_selectors(harness: &[String]) -> impl Iterator<Item = &str> {
+    harness
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| !arg.trim().is_empty() && !arg.starts_with('-'))
+}
+
+pub(crate) fn exact_selector_registered(command: &[String]) -> bool {
+    cargo_test_harness(command).is_none_or(|(_, harness)| {
+        !harness.iter().any(|arg| arg == "--exact") || exact_selectors(harness).next().is_some()
+    })
+}
+
 pub(crate) fn require_execution(
     gate_id: &str,
     command: &[String],
     stdout: &str,
 ) -> Result<(), Box<GateRootDiagnostic>> {
-    if !command
-        .iter()
-        .take(2)
-        .map(String::as_str)
-        .eq(["cargo", "test"])
-    {
+    let Some((cargo, harness)) = cargo_test_harness(command) else {
         return Ok(());
-    }
-    let (cargo, harness) = command
-        .iter()
-        .position(|arg| arg == "--")
-        .map_or((command, &[][..]), |split| {
-            (&command[..split], &command[split + 1..])
-        });
+    };
     let registry = "tests/ci/repository_gate_manifest.json";
     let failure = |fact: String, known: Option<&str>, custom: bool| {
         let evidence_command = if known.is_none() && !custom {
@@ -107,21 +125,15 @@ pub(crate) fn require_execution(
             .lines()
             .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... ok"))
             .collect::<BTreeSet<_>>();
-        let names = harness
-            .iter()
-            .filter(|arg| !arg.starts_with('-'))
-            .collect::<Vec<_>>();
-        if names.is_empty() {
+        if !exact_selector_registered(command) {
             return Err(failure(
                 "exact Cargo gate has no registered test selector".into(),
                 Some("exact Cargo command omitted its required selector"),
                 false,
             ));
         }
-        let missing = names
-            .into_iter()
-            .filter(|name| !observed.contains(name.as_str()))
-            .map(String::as_str)
+        let missing = exact_selectors(harness)
+            .filter(|name| !observed.contains(name))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
             return Err(failure(
