@@ -462,10 +462,7 @@ pub(crate) fn attach_with_initial_development_base(
                 }
                 return Ok(profile);
             }
-            let snapshot = git
-                .snapshot()
-                .map_err(|error| linked_attachment_error(&root, error))?;
-            let observation = observe(&root, &snapshot)?;
+            let observation = super::repository_profile::observe_initial_profile(&git, &root)?;
             let require_current = || {
                 let current = git
                     .topology()
@@ -501,23 +498,27 @@ pub(crate) fn attach_with_initial_development_base(
             ))
         });
     }
-    let snapshot = git.snapshot().map_err(|error| ObserverError::State {
-        path: root.clone(),
-        message: error.to_string(),
-    })?;
-    let observation = observe(&root, &snapshot)?;
     let ai = root.join(".ai");
     let config_path = ai.join("cockpit.toml");
     let legacy_id = path_derived_repository_id(&root).to_string();
     let mut id = new_repository_id().to_string();
     let mut development_base = initial_development_base;
-    if config_path.is_file() {
-        let existing =
-            read_governance_text(&config_path).map_err(|source| ObserverError::Read {
-                path: config_path.clone(),
-                source,
+    let directory = LinkedAttachmentDirectory::open(&root)?;
+    if let Some(storage) = directory.ai()?
+        && let Some(existing) = read_attachment_artifact(&storage, &ai, "cockpit.toml")?
+    {
+        let existing = std::str::from_utf8(&existing)
+            .map_err(|error| linked_attachment_error(&config_path, error))?;
+        let config = current_repository_config(&config_path, existing)?;
+        if let Some(profile) = read_attachment_artifact(&storage, &ai, "project.json")?
+            && serde_json::from_slice::<AttachedProfile>(&profile)
+                .is_ok_and(|profile| profile.state == "calibrated")
+        {
+            let (_, current) = directory.binding(false)?.ok_or_else(|| {
+                linked_attachment_error(&root, "calibrated attachment is unavailable")
             })?;
-        let config = current_repository_config(&config_path, &existing)?;
+            return Ok(current);
+        }
         development_base = config.development_base;
         if config.repository_id == legacy_id {
         } else if config.repository_id.parse::<Digest>().is_ok() {
@@ -529,6 +530,7 @@ pub(crate) fn attach_with_initial_development_base(
             });
         }
     }
+    let observation = super::repository_profile::observe_initial_profile(&git, &root)?;
     for directory in [
         ai.join("work-items/active"),
         ai.join("work-items/archive"),

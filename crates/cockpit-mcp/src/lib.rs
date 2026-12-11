@@ -1646,34 +1646,36 @@ fn require_compatible(
 }
 
 fn repository_observe(repo: &Path) -> Result<Value, String> {
-    let git = cockpit_git::GitRepository::discover(repo).map_err(|error| error.to_string())?;
-    let snapshot = git.snapshot().map_err(|error| error.to_string())?;
-    let observation = cockpit_repository::observe(&snapshot.root, &snapshot)
+    let (root, observation, changed_paths) = cockpit_repository::observe_project_profile(repo)
         .map_err(|error| error.to_string())?;
-    let (evolution, profile_update_proposal) = if let Ok(profile_bytes) =
-        fs::read(snapshot.root.join(".ai/project.json"))
-    {
-        let profile: cockpit_repository::AttachedProfile =
-            serde_json::from_slice(&profile_bytes).map_err(|error| error.to_string())?;
+    let profile = cockpit_repository::observe_attached_profile(&root)
+        .map_err(|error| error.to_string())?;
+    let (evolution, profile_update_proposal) = if let Some(profile) = profile {
         let profile = cockpit_protocol::ProjectProfile {
             profile_version: profile.profile_version,
             repository_id: profile.repository_id,
             tests: profile.tests,
             build_systems: profile.build_systems,
         };
-        let evolution = cockpit_repository::classify_evolution(&profile, &observation, &snapshot);
+        let evolution = cockpit_repository::classify_profile_evolution(
+            &profile, &observation, &changed_paths,
+        );
         let proposal = cockpit_repository::profile_update_proposal(&profile, &evolution);
         (evolution, proposal)
     } else {
         (Vec::new(), None)
     };
-    serde_json::to_value(json!({
-        "snapshot": snapshot,
+    Ok(json!({
+        "snapshot": {
+            "kind": "profile_inventory",
+            "root": root,
+            "profileInventoryDigest": observation.snapshot_digest,
+            "changedPaths": changed_paths,
+        },
         "observation": observation,
         "evolution": evolution,
         "profileUpdateProposal": profile_update_proposal,
     }))
-    .map_err(|error| error.to_string())
 }
 
 fn decision_items(

@@ -59,6 +59,12 @@ fn profile_propose_is_candidate_only_and_does_not_change_baseline() {
     assert_eq!(proposal["state"], "candidate");
     assert_eq!(proposal["status"], "proposed");
     assert_eq!(proposal["formalBaselineChanged"], false);
+    assert!(
+        proposal["profileInventoryDigest"]
+            .as_str()
+            .is_some_and(|digest| digest.starts_with("sha256:"))
+    );
+    assert!(proposal.get("repositorySnapshotDigest").is_none());
     assert!(proposal["proposal"].is_object());
     assert_eq!(
         fs::read(project_path).expect("baseline after proposal"),

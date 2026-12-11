@@ -566,18 +566,13 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow_structure::test_fixtures::{pattern, replace as changed};
 
     const CI: &str = include_str!("../../../../.github/workflows/ci.yml");
     const RELEASE: &str = include_str!("../../../../.github/workflows/release.yml");
     const CI_DISPATCH: &str = "target/release/ai-cockpit __ci-quality-route run-hosted-gates";
     const RELEASE_DISPATCH: &str =
         "target/release/ai-cockpit __release-source-quality-preflight dispatch-quality";
-
-    fn changed(source: &str, from: &str, to: &str) -> String {
-        let result = source.replacen(from, to, 1);
-        assert_ne!(result, source, "{from}");
-        result
-    }
 
     #[test]
     fn actual_ci_and_release_deadlines_accept_equivalent_yaml_layout_and_names() {
@@ -744,8 +739,10 @@ mod tests {
             &format!("run: >-\n          {MAC_SUITE}\n        'timeout-minutes': 45"),
         );
         assert_eq!(check_mac_suite_configuration(&mac), Ok(()));
-        let (before, rest) = CI.split_once("\n  macos-workspace:\n").unwrap();
-        let (mac, after) = rest.split_once("\n  v1-behavioral-oracle:\n").unwrap();
+        let mac_start = pattern(CI, "\n  macos-workspace:\n");
+        let mac_end = pattern(CI, "\n  v1-behavioral-oracle:\n");
+        let (before, rest) = CI.split_once(mac_start.as_ref()).unwrap();
+        let (mac, after) = rest.split_once(mac_end.as_ref()).unwrap();
         let temp_step =
             format!("      - name: Use canonical Mac test temp\n        run: '{MAC_TEMP}'\n");
         let compile_step = format!(
@@ -805,9 +802,7 @@ mod tests {
                 "preparation order",
             ),
         ] {
-            let invalid = format!(
-                "{before}\n  macos-workspace:\n{invalid}\n  v1-behavioral-oracle:\n{after}"
-            );
+            let invalid = format!("{before}{mac_start}{invalid}{mac_end}{after}");
             assert!(
                 check_mac_suite_configuration(&invalid)
                     .unwrap_err()

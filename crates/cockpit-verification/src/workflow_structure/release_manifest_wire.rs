@@ -347,6 +347,8 @@ fn ordered(indices: &[usize]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow_structure::test_fixtures::replace;
+
     const RELEASE: &str = include_str!("../../../../.github/workflows/release.yml");
 
     #[test]
@@ -396,8 +398,7 @@ mod tests {
                 "AI_COCKPIT_GOVERNANCE_RELEASE_PLAN_DIGEST",
             ),
         ] {
-            assert!(RELEASE.contains(before), "{before}");
-            let changed = RELEASE.replacen(before, after, 1);
+            let changed = replace(RELEASE, before, after);
             let error = validate_release_manifest_wiring(&changed).unwrap_err();
             assert!(error.contains(diagnostic), "{before}: {error}");
         }

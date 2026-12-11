@@ -559,6 +559,9 @@ mod tests {
 }
 
 #[cfg(test)]
+mod test_fixtures;
+
+#[cfg(test)]
 #[path = "workflow_structure/cargo_lock_regressions.rs"]
 mod cargo_lock_regressions;
 

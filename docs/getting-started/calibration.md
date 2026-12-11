@@ -18,6 +18,8 @@ Attachment detects possible build systems but does not decide which command is
 the repository's quality baseline. Inspect the current profile and ask the
 Runtime for a read-only candidate:
 
+The initial inventory uses regular Git-tracked files and a bounded set of recognized root configuration files. It does not walk ignored or untracked dependency trees or follow links outside the repository. An unrecognized stack can still attach and confirm its own validation command. Re-observation updates repository facts, not an already confirmed command or existing Work Item records.
+
 ```bash
 repo=/path/to/repository
 ai-cockpit status --repo "$repo"

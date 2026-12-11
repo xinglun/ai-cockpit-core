@@ -11,6 +11,8 @@ pub use local_candidate::*;
 mod bounded_process;
 use bounded_process::*;
 mod remote_ref_observation;
+mod profile_inventory;
+pub use profile_inventory::{ProfileInventory, TrackedProfileEntry};
 pub use remote_ref_observation::{RemoteBranchObservation, RemoteBranchUnknown};
 
 use serde::{Deserialize, Serialize};

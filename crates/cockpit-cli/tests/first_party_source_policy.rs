@@ -173,7 +173,13 @@ fn source_gate_checks_registered_manifest_execution_on_the_complete_candidate_tr
             "../../../tests/ci/repository_gate_manifest.json"
         ))
         .unwrap();
-        original["gates"][0]["command"] = serde_json::json!(command);
+        let gate = original["gates"]
+            .as_array_mut()
+            .expect("registered gates")
+            .iter_mut()
+            .find(|gate| gate["id"] == "ci_dependency_direction")
+            .expect("registered dependency direction gate");
+        gate["command"] = serde_json::json!(command);
         fs::write(&manifest, serde_json::to_vec(&original).unwrap()).unwrap();
     };
     write_manifest(&["python3", "-m", "pytest"]);
@@ -212,7 +218,8 @@ fn source_gate_checks_registered_manifest_execution_on_the_complete_candidate_tr
         for base in [&clean, &head] {
             let output = check(root, base, &head);
             assert!(!output.status.success(), "{command:?}: {output:?}");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("ci_dependency_direction"));
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(diagnostic.contains("ci_dependency_direction"), "{diagnostic}");
         }
     }
 }

@@ -17,6 +17,8 @@ capabilityClaims:
 Attach は候補 build system を検出できますが、repository の quality baseline command を
 決定しません。現在の profile と read-only candidate を確認します。
 
+初回の観測は、Git が追跡する通常ファイルと、対象を限定したルート設定ファイルに基づきます。無視対象や未追跡の依存ディレクトリを走査せず、リポジトリ外へのリンクもたどりません。技術構成を検出できなくても接続し、プロジェクト固有の検証コマンドを確認できます。再観測はリポジトリの事実を更新しますが、確認済みのコマンドや既存の Work Item 記録は変更しません。
+
 ```bash
 repo=/path/to/repository
 ai-cockpit status --repo "$repo"

@@ -436,6 +436,8 @@ pub struct RepositoryObservation {
     pub ci_surfaces: Vec<String>,
     pub critical_domains: Vec<String>,
     pub files_read: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_configuration: Vec<String>,
     #[serde(default)]
     pub cache_hit: bool,
 }
@@ -1759,7 +1761,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ObserverError> {
 #[path = "repository_facade/repository_profile.rs"]
 mod repository_profile;
 pub use repository_profile::{
-    classify_evolution, confirm_profile_update, observe, observe_cached, profile_update_proposal,
+    classify_evolution, classify_profile_evolution, confirm_profile_update, observe, observe_cached,
+    observe_attached_profile, observe_project_profile, profile_update_proposal,
 };
 
 #[cfg(all(test, unix))]

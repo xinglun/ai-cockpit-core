@@ -22,6 +22,9 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_repository_profile_adoption",
+    "ci_hci_repository_profile_reobservation",
+    "ci_hci_repository_profile_trust",
     CHECKLIST_PREPARATION_GATE,
     FILE_SIZE_NATIVE_GATE,
     HUMAN_TAKEOVER_OUTCOME_GATE,
@@ -33,6 +36,18 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    (
+        "ci_hci_repository_profile_trust",
+        &["repository_material_is_data_and_cannot_change_observer_commands"],
+    ),
+    (
+        "ci_hci_repository_profile_adoption",
+        &["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"],
+    ),
+    (
+        "ci_hci_repository_profile_reobservation",
+        &["observer_detects_rust_and_cargo_without_rescanning_per_checker"],
+    ),
     (
         super::FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE,
         &[

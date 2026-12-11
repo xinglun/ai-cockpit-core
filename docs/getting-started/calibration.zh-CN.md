@@ -17,6 +17,8 @@ capabilityClaims:
 Attach 可以检测候选 build system，但不会决定哪个命令是 repository 的质量基线。
 先检查当前 profile，再让 Runtime 给出只读候选：
 
+初次盘点以 Git 跟踪的普通文件和有限的根目录配置文件为依据，不遍历被忽略或未跟踪的依赖目录，也不沿链接访问仓库外。即使没识别出技术栈，也可以接入并确认项目自己的验证命令。重新观察会更新仓库事实，不会改写已确认的命令或既有 Work Item 记录。
+
 ```bash
 repo=/path/to/repository
 ai-cockpit status --repo "$repo"

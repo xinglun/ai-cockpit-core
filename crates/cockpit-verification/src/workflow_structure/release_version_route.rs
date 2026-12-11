@@ -13,6 +13,7 @@ pub(super) const VERSIONS: &str =
 const WRITER_BUILD: &str = "cargo build --locked --release --manifest-path target/release-version-evidence-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close";
 const VERIFY: &str = "\"$RUNNER_TEMP/release-version-evidence-writer/release/cockpit-ci-release-close\" verify-version";
 const RESTORE: &str = "\"$RUNNER_TEMP/release-version-evidence-writer/release/cockpit-ci-release-close\" restore-version-rerun";
+const RESTORE_IF: &str = "github.run_attempt > 1 && !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')";
 const RECEIPT: &str =
     "post-release-version-consistency-${{ github.run_id }}-${{ github.run_attempt }}";
 const RELEASE_INPUT: &str =
@@ -288,7 +289,7 @@ fn scan_post(jobs: &Fields<'_>) -> Result<[usize; 5], String> {
     )?;
     let restore = run(steps, RESTORE)?;
     deny(restore.1, &["working-directory"])?;
-    assert_value(restore.1, "if", "github.run_attempt > 1")?;
+    assert_value(restore.1, "if", RESTORE_IF)?;
     exact_mapping(restore.1, "env", &[("GH_TOKEN", "${{ github.token }}")])?;
     let verify = run(steps, VERIFY)?;
     deny(verify.1, &["if", "working-directory"])?;

@@ -218,28 +218,23 @@ pub(super) fn run_with_hosts(
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
         CommandKind::Observe { repo } => {
-            let git = GitRepository::discover(&repo).context("discover repository")?;
-            let snapshot = git.snapshot().context("create repository snapshot")?;
-            let observation = cockpit_repository::observe(&snapshot.root, &snapshot)
-                .context("observe repository")?;
+            let (root, observation, changed_paths) = cockpit_repository::observe_project_profile(&repo)
+                .context("observe repository profile inventory")?;
             let (evolution, profile_update_proposal) =
-                std::fs::read(snapshot.root.join(".ai/project.json"))
+                cockpit_repository::observe_attached_profile(&root)
                     .ok()
-                    .and_then(|bytes| {
-                        serde_json::from_slice::<cockpit_repository::AttachedProfile>(&bytes)
-                            .ok()
-                            .map(|profile| cockpit_protocol::ProjectProfile {
-                                profile_version: profile.profile_version,
-                                repository_id: profile.repository_id,
-                                tests: profile.tests,
-                                build_systems: profile.build_systems,
-                            })
+                    .flatten()
+                    .map(|profile| cockpit_protocol::ProjectProfile {
+                        profile_version: profile.profile_version,
+                        repository_id: profile.repository_id,
+                        tests: profile.tests,
+                        build_systems: profile.build_systems,
                     })
                     .map(|profile| {
-                        let evolution = cockpit_repository::classify_evolution(
+                        let evolution = cockpit_repository::classify_profile_evolution(
                             &profile,
                             &observation,
-                            &snapshot,
+                            &changed_paths,
                         );
                         let proposal =
                             cockpit_repository::profile_update_proposal(&profile, &evolution);
@@ -2136,15 +2131,11 @@ pub(super) fn run_with_hosts(
             }
             ProfileCommand::Propose { repo } => {
                 require_compatible(&repo, &runtime_context)?;
-                let git = GitRepository::discover(&repo).context("discover repository")?;
-                let snapshot = git.snapshot().context("create repository snapshot")?;
-                let observation = cockpit_repository::observe(&snapshot.root, &snapshot)
-                    .context("observe repository")?;
-                let profile_path = snapshot.root.join(".ai/project.json");
-                let profile: cockpit_repository::AttachedProfile = serde_json::from_slice(
-                    &std::fs::read(&profile_path).context("read attached profile")?,
-                )
-                .context("parse attached profile")?;
+                let (root, observation, changed_paths) = cockpit_repository::observe_project_profile(&repo)
+                    .context("observe repository profile inventory")?;
+                let profile = cockpit_repository::observe_attached_profile(&root)
+                    .context("read attached profile")?
+                    .context("attached profile is missing")?;
                 let projected = cockpit_protocol::ProjectProfile {
                     profile_version: profile.profile_version,
                     repository_id: profile.repository_id.clone(),
@@ -2152,7 +2143,7 @@ pub(super) fn run_with_hosts(
                     build_systems: profile.build_systems.clone(),
                 };
                 let evolution =
-                    cockpit_repository::classify_evolution(&projected, &observation, &snapshot);
+                    cockpit_repository::classify_profile_evolution(&projected, &observation, &changed_paths);
                 let proposal = cockpit_repository::profile_update_proposal(&projected, &evolution);
                 let output = json!({
                     "kind": "project_profile_amendment",
@@ -2160,7 +2151,7 @@ pub(super) fn run_with_hosts(
                     "status": "proposed",
                     "repositoryId": profile.repository_id,
                     "baseProfileDigest": profile.profile_digest,
-                    "repositorySnapshotDigest": cockpit_repository::snapshot_digest(&snapshot)?,
+                    "profileInventoryDigest": observation.snapshot_digest,
                     "evolution": evolution,
                     "proposal": proposal,
                     "formalBaselineChanged": false,
