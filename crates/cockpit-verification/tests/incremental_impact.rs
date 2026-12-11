@@ -291,6 +291,10 @@ fn production_manifest_conservatively_omits_only_independent_gates() {
         })
         .map(|gate| gate.id.clone())
         .collect::<BTreeSet<_>>();
+    expected_selected.extend([
+        "ci_hci_checkpoint_recovery_cli".to_owned(),
+        "ci_hci_dependency_audit_cli".to_owned(),
+    ]);
     loop {
         let prerequisites = manifest
             .gates
