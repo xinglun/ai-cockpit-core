@@ -146,6 +146,17 @@ pub(crate) fn validate_direct_launch(input: &str) -> Result<(), String> {
             if let ["check-command", "--", "cargo", command @ ..] = args.as_slice() {
                 return cargo(command);
             }
+            if program
+                == "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe"
+                && let ["check-command", "--require-test-result", "--", command @ ..] =
+                    args.as_slice()
+            {
+                return crate::workflow_structure::WINDOWS_REPOSITORY_LIBRARY_SHARDS
+                    .iter()
+                    .any(|(_, shard)| shard.split_ascii_whitespace().eq(command.iter().copied()))
+                    .then_some(())
+                    .ok_or_else(|| "unregistered guarded Windows repository-library shard".into());
+            }
             matches!(args.as_slice(), ["check-macos-scanner", _])
         }
         "$RELEASE_CLOSE_DEADLINE"
@@ -238,6 +249,21 @@ mod tests {
             format!("{valid} ; cargo test"),
         ] {
             assert!(validate_direct_launch(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn guarded_windows_native_launch_only_admits_the_exact_two_repository_shards() {
+        let runner =
+            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe""#;
+        for (_, command) in crate::workflow_structure::WINDOWS_REPOSITORY_LIBRARY_SHARDS {
+            let valid = format!("{runner} check-command --require-test-result -- {command}");
+            assert_eq!(validate_direct_launch(&valid), Ok(()));
+            assert!(validate_direct_launch(&valid.replace("lifecycle::", "wrong::")).is_err());
+            assert!(
+                validate_direct_launch(&valid.replace(runner, r#""$CI_MAC_WARNING_RUNNER""#))
+                    .is_err()
+            );
         }
     }
 

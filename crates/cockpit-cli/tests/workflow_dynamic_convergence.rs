@@ -1737,6 +1737,63 @@ fn workflow_windows_repository_library_isolates_fixture_git_config() {
 }
 
 #[test]
+fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards() {
+    let (_fixture, root) = static_policy_fixture();
+    let path = root.join(".github/workflows/ci.yml");
+    let original = fs::read_to_string(&path).unwrap();
+    let start = original
+        .find("      - name: verify remaining Windows repository library behavior")
+        .unwrap();
+    let end = start
+        + original[start..]
+            .find("\n      - name: verify Windows preflight")
+            .unwrap()
+        + 1;
+    let shard = &original[start..end];
+    for changed in [
+        original.replacen(shard, "", 1),
+        original.replacen(shard, &shard.repeat(2), 1),
+        original.replacen(
+            " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
+            " --exact no_such_test",
+            1,
+        ),
+        original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
+        original.replacen(
+            shard,
+            &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
+            1,
+        ),
+        original.replacen(
+            "      - name: Record successful Windows suite\n        if: success()",
+            "      - name: Record successful Windows suite\n        if: always()",
+            1,
+        ),
+        original.replacen(
+            "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
+            "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
+            1,
+        ),
+        original.replacen(
+            "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
+            "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
+            1,
+        ),
+    ] {
+        assert_ne!(changed, original);
+        fs::write(&path, changed).unwrap();
+        let result = policy(&root);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("Windows repository-library")
+                || error.contains("verify remaining Windows repository library behavior"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn workflow_windows_aggregate_requires_both_successful_suites() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();

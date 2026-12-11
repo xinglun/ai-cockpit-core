@@ -617,7 +617,7 @@ jobs:
     runs-on: windows-2025
     permissions:
       contents: read
-    timeout-minutes: 75
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -676,12 +676,21 @@ jobs:
       - name: verify Windows complete staged MCP start
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc mcp_staged_start_preserves_the_complete_plan_without_checkpointing -- --exact --test-threads=1'
-      - name: verify Windows directory-handle containment regressions
+      - name: verify Windows repository lifecycle, Contract and archived reopen
+        id: repository_library_first
         if: matrix.suite == 'repository-library'
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: NUL
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- cargo test --locked -p cockpit-repository --lib -- lifecycle:: contract_amendment:: archived_reopen::'
+        timeout-minutes: 35
+      - name: verify remaining Windows repository library behavior
+        id: repository_library_second
+        if: matrix.suite == 'repository-library'
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: NUL
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- cargo test --locked -p cockpit-repository --lib -- --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::'
         timeout-minutes: 35
       - name: verify Windows preflight lifecycle-lock admission
         if: matrix.suite == 'boundaries'
@@ -693,11 +702,14 @@ jobs:
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit -- --exact --test-threads=1 explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes evaluation_writes_generic_report_paths_and_configured_selectors check_mode_preserves_existing_evidence_for_synthetic_archive_selectors'
       - name: Record successful Windows suite
+        if: success()
         env:
           SUITE: ${{ matrix.suite }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}
+          WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success'
       - name: upload Windows revision binding
         if: always()

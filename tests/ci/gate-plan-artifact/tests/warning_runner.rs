@@ -51,3 +51,64 @@ fn standalone_runner_preserves_output_warning_failure_and_child_status() {
         );
     }
 }
+
+#[test]
+fn standalone_runner_requires_real_nonempty_outer_libtest_completion() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("suite.rs");
+    let executable = scratch
+        .path()
+        .join(format!("suite{}", env::consts::EXE_SUFFIX));
+    fs::write(
+        &source,
+        r#"#[test]
+fn leaf() {}
+
+#[test]
+fn outer() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "leaf"])
+        .status()
+        .unwrap();
+    assert!(child.success());
+}
+
+#[test]
+fn outer_aborted() {
+    outer();
+    std::process::exit(23);
+}"#,
+    )
+    .unwrap();
+    let build = Command::new("rustc")
+        .args(["--test"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let runner = env!("CARGO_BIN_EXE_cockpit-ci-build-warning-runner");
+    for (filter, expected) in [("outer", 0), ("empty", 1), ("outer_aborted", 23)] {
+        let result = Command::new(runner)
+            .args(["check-command", "--require-test-result", "--"])
+            .arg(&executable)
+            .args(["--exact", "--nocapture", filter])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected), "{result:?}");
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        match filter {
+            "outer" => assert_eq!(stdout.matches("test result: ok. 1 passed").count(), 2),
+            "empty" => {
+                assert!(stdout.contains("test result: ok. 0 passed"));
+                assert!(
+                    String::from_utf8(result.stderr)
+                        .unwrap()
+                        .contains("nonempty")
+                );
+            }
+            _ => assert_eq!(stdout.matches("test result: ok. 1 passed").count(), 1),
+        }
+    }
+}

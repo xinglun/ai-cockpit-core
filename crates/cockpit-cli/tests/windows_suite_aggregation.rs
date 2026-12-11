@@ -15,7 +15,9 @@ const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 #[path = "../src/windows_workflow_commands.rs"]
 mod windows_workflow_commands;
-use windows_workflow_commands::{WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command};
+use windows_workflow_commands::{
+    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
+};
 
 fn check_windows_workflow(workflow: &str) -> Result<(), String> {
     let workflow = workflow.replace("\r\n", "\n").replace('\r', "\n");
@@ -52,15 +54,13 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
     for step in suites.split("\n      - ") {
         let mut matches = step.lines().filter_map(|line| {
             let command = line.strip_prefix("        run: ")?;
-            let (runner, args) = command.split_once(" check-command -- cargo ")?;
-            (!runner.is_empty() && !args.is_empty()).then_some(command)
+            (command.contains(" check-command ") && command.contains(" -- cargo "))
+                .then_some(command)
         });
         if let Some(command) = matches.next() {
-            let suite = if command.ends_with("cockpit-repository --lib'") {
-                "repository-library"
-            } else {
-                "boundaries"
-            };
+            let suite = windows_workflow_suite(
+                windows_workflow_cargo_command(command).ok_or("expected native warning runner")?,
+            );
             if !step.contains(&format!("if: matrix.suite == '{suite}'")) {
                 return Err(format!(
                     "Windows command is outside suite {suite}: {command}"
@@ -600,6 +600,63 @@ fn suite_result_writer_binds_the_current_pr_and_workflow_attempt() {
     assert_eq!(result, expected);
     assert!(!write("2", TESTED).status.success());
     assert_eq!(fs::read(output).unwrap(), bytes);
+}
+
+#[test]
+fn repository_receipt_requires_both_actual_shard_outcomes_before_any_write() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(
+        target.join("ci-revision-binding.json"),
+        serde_json::to_vec(&binding("pull_request")).unwrap(),
+    )
+    .unwrap();
+    let write = |first: Option<&str>, second: Option<&str>, tested: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        command
+            .args(["__windows-suite-aggregate", "--record-success"])
+            .current_dir(root.path())
+            .env("SUITE", "repository-library")
+            .env("EVENT_NAME", "pull_request")
+            .env("GITHUB_SHA", tested)
+            .env("PR_HEAD_SHA", SOURCE)
+            .env("PR_BASE_SHA", BASE)
+            .env("GITHUB_REPOSITORY", "fixture/repo")
+            .env("GITHUB_RUN_ID", "1234")
+            .env("GITHUB_RUN_ATTEMPT", "1");
+        for (key, value) in [
+            ("WINDOWS_REPOSITORY_LIBRARY_FIRST", first),
+            ("WINDOWS_REPOSITORY_LIBRARY_SECOND", second),
+        ] {
+            if let Some(value) = value {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
+        command.output().unwrap()
+    };
+    let receipt = target.join("windows-suite-result.json");
+    for bad in [None, Some("failure"), Some("cancelled"), Some("skipped")] {
+        for outcomes in [(bad, Some("success")), (Some("success"), bad)] {
+            assert_single_failure(
+                write(outcomes.0, outcomes.1, TESTED),
+                "Windows repository-library shards did not both complete successfully",
+            );
+            assert!(!receipt.exists());
+        }
+    }
+    assert_single_failure(
+        write(Some("success"), Some("success"), SOURCE),
+        "Windows source/tested/event binding differs",
+    );
+    assert!(!receipt.exists());
+    let accepted = write(Some("success"), Some("success"), TESTED);
+    assert!(accepted.status.success(), "{accepted:?}");
+    let record: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+    assert_eq!(record["state"], "passed");
+    assert_eq!(record["suite"], "repository-library");
 }
 
 #[test]

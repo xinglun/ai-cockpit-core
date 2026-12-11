@@ -10,6 +10,11 @@ use std::{
 };
 use zip::read::ZipArchive;
 
+#[path = "windows_suite_receipt_rule.rs"]
+mod windows_suite_receipt_rule;
+
+use windows_suite_receipt_rule::may_record_windows_suite;
+
 const SUITES: [&str; 2] = ["boundaries", "repository-library"];
 const MEMBERS: [&str; 2] = ["ci-revision-binding.json", "windows-suite-result.json"];
 const MEMBER_LIMIT: u64 = 16_384;
@@ -340,7 +345,19 @@ fn record_success() -> Result<(), AggregationFailure> {
     )?;
     let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .map_err(|error| fail(&error))?;
-    RevisionContext::read()?.validate(&binding)?;
+    let revision = RevisionContext::read()?.validate(&binding);
+    let repo_shards = suite == "repository-library";
+    let admitted = may_record_windows_suite!(
+        revision.is_ok(),
+        repo_shards,
+        env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST").as_deref() == Ok("success"),
+        env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND").as_deref() == Ok("success")
+    );
+    revision?;
+    require(
+        admitted,
+        "Windows repository-library shards did not both complete successfully",
+    )?;
     let receipt = json!({
         "schemaVersion": 1,
         "state": "passed",

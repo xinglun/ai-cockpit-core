@@ -18,7 +18,12 @@ const CORPUS_PATH: &str =
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
 #[path = "windows_workflow_commands.rs"]
 mod windows_workflow_commands;
-use windows_workflow_commands::{WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command};
+use windows_workflow_commands::{
+    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
+};
+
+mod windows_shard_policy;
+pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
 
 mod hosted_runner_policy;
 use hosted_runner_policy::{
@@ -2245,13 +2250,20 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success"#,
         "Windows suite records must use the standalone receipt writer",
     )?;
-    for (job, runner) in [(mac, mac_runner), (windows, windows_runner)] {
+    for (job, runner, is_windows) in [(mac, mac_runner, false), (windows, windows_runner, true)] {
         for line in job
             .lines()
             .filter(|line| line.contains("cargo test ") || line.contains("cargo clippy "))
         {
+            let guarded_windows_shard = is_windows
+                && line
+                    .strip_prefix("        run: ")
+                    .and_then(windows_workflow_cargo_command)
+                    .is_some_and(|command| windows_workflow_suite(command) == "repository-library");
             ensure!(
-                line.contains(runner) || line.contains("--test revision_binding"),
+                line.contains(runner)
+                    || line.contains("--test revision_binding")
+                    || guarded_windows_shard,
                 "native test commands must use the standalone warning scanner"
             );
         }
@@ -2782,24 +2794,6 @@ fn check_fixed_corpus_source(root: &Path) -> Result<()> {
     Ok(())
 }
 
-const WINDOWS_REPOSITORY_LIBRARY_GIT_ISOLATION: &str = concat!(
-    "      - name: verify Windows directory-handle containment regressions\n",
-    "        if: matrix.suite == 'repository-library'\n",
-    "        env:\n",
-    "          GIT_CONFIG_NOSYSTEM: \"1\"\n",
-    "          GIT_CONFIG_GLOBAL: NUL\n",
-    r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'"#,
-    "\n",
-);
-
-pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Result<()> {
-    require_contains(
-        suites,
-        WINDOWS_REPOSITORY_LIBRARY_GIT_ISOLATION,
-        "Windows repository-library test Git configuration isolation",
-    )
-}
-
 fn check_windows_split_policy(ci: &str) -> Result<()> {
     let suites = job_block(ci, "windows-runtime-suites")?;
     check_windows_repository_library_registration(suites)?;
@@ -2997,17 +2991,13 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
     else {
         return Ok(());
     };
-    if !command.contains(" check-command -- cargo ") {
+    if !command.contains(" check-command ") || !command.contains(" -- cargo ") {
         return Ok(());
     }
     let normalized = windows_workflow_cargo_command(command).ok_or_else(|| {
         anyhow::anyhow!("Windows gate command must use the native warning runner")
     })?;
-    let suite = if normalized.ends_with("cockpit-repository --lib") {
-        "repository-library"
-    } else {
-        "boundaries"
-    };
+    let suite = windows_workflow_suite(normalized);
     require_contains(
         step,
         &format!("if: matrix.suite == '{suite}'"),

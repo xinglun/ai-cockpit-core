@@ -19,8 +19,13 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         return scan_stdin(arguments);
     }
 
+    let require_test_result = first == "--require-test-result";
+    if require_test_result && arguments.next().as_deref() != Some(std::ffi::OsStr::new("--")) {
+        eprintln!("--require-test-result requires -- and one test command");
+        return 1;
+    }
     let mut command = Vec::new();
-    if first != "--" {
+    if first != "--" && !require_test_result {
         command.push(first);
     }
     command.extend(arguments);
@@ -28,7 +33,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         eprintln!("a quality command is required");
         return 1;
     }
-    run_command(command)
+    run_command(command, require_test_result)
 }
 
 fn check_log(mut arguments: impl Iterator<Item = OsString>) -> i32 {
@@ -93,7 +98,7 @@ fn scan_stdin(mut arguments: impl Iterator<Item = OsString>) -> i32 {
     }
 }
 
-fn run_command(command: Vec<OsString>) -> i32 {
+fn run_command(command: Vec<OsString>, require_test_result: bool) -> i32 {
     let mut process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
@@ -108,8 +113,9 @@ fn run_command(command: Vec<OsString>) -> i32 {
     };
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
-    let stdout_thread = thread::spawn(move || relay(BufReader::new(stdout), io::stdout()));
-    let stderr_thread = thread::spawn(move || relay(BufReader::new(stderr), io::stderr()));
+    let stdout_thread =
+        thread::spawn(move || relay(BufReader::new(stdout), io::stdout(), require_test_result));
+    let stderr_thread = thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false));
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
@@ -125,9 +131,17 @@ fn run_command(command: Vec<OsString>) -> i32 {
     }
     let mut diagnostics = Vec::new();
     let mut relay_failed = false;
-    for result in [stdout_result, stderr_result] {
+    for (index, result) in [stdout_result, stderr_result].into_iter().enumerate() {
         match result {
-            Ok(Ok(mut found)) => diagnostics.append(&mut found),
+            Ok(Ok((mut found, test_result))) => {
+                diagnostics.append(&mut found);
+                if index == 0 && require_test_result && !test_result {
+                    eprintln!(
+                        "quality command requires one complete, nonempty passing test result"
+                    );
+                    relay_failed = true;
+                }
+            }
             Ok(Err(error)) => {
                 eprintln!("relay quality command output: {error}");
                 relay_failed = true;
@@ -145,8 +159,13 @@ fn run_command(command: Vec<OsString>) -> i32 {
     0
 }
 
-fn relay<R: Read, W: Write>(mut reader: BufReader<R>, mut writer: W) -> io::Result<Vec<String>> {
+fn relay<R: Read, W: Write>(
+    mut reader: BufReader<R>,
+    mut writer: W,
+    require_test_result: bool,
+) -> io::Result<(Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
+    let mut final_test_result = false;
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
@@ -158,8 +177,35 @@ fn relay<R: Read, W: Write>(mut reader: BufReader<R>, mut writer: W) -> io::Resu
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         diagnostics.extend(warning_diagnostics(line));
+        if require_test_result && !line.trim().is_empty() {
+            final_test_result = bytes.ends_with(b"\n")
+                && complete_nonempty_test_result(strip_ansi_csi(line).trim());
+        }
     }
-    Ok(diagnostics)
+    Ok((diagnostics, final_test_result))
+}
+
+fn complete_nonempty_test_result(line: &str) -> bool {
+    let Some((count, rest)) = line
+        .strip_prefix("test result: ok. ")
+        .and_then(|rest| rest.split_once(" passed; 0 failed; "))
+    else {
+        return false;
+    };
+    let Some((ignored, rest)) = rest.split_once(" ignored; ") else {
+        return false;
+    };
+    let Some((measured, rest)) = rest.split_once(" measured; ") else {
+        return false;
+    };
+    let Some((filtered, _)) = rest.split_once(" filtered out; finished in ") else {
+        return false;
+    };
+    count.parse::<usize>().is_ok_and(|count| count > 0)
+        && [ignored, measured, filtered]
+            .iter()
+            .all(|field| field.parse::<usize>().is_ok())
+        && line.ends_with('s')
 }
 
 pub(crate) fn child_exit_code(status: &std::process::ExitStatus) -> i32 {

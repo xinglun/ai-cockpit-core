@@ -1703,7 +1703,34 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/lifecycle_entry.rs",
 ];
 
+const WINDOWS_REPOSITORY_SHARD_RECEIPT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs",
+    positive: "windows_repository_shard_receipt::receipt_requires_current_binding_and_both_repository_shards",
+    negative: "windows_repository_shard_receipt::one_successful_shard_cannot_create_a_repository_receipt",
+    assertion: "assert(admitted)",
+};
+
+const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
+    ".github/workflows/ci.yml",
+    "crates/cockpit-cli/src/no_warnings.rs",
+    "crates/cockpit-cli/src/repository_precheck/windows_shard_policy.rs",
+    "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/windows_suite_aggregation.rs",
+    "crates/cockpit-cli/src/windows_suite_receipt_rule.rs",
+    "crates/cockpit-cli/src/windows_workflow_commands.rs",
+    "crates/cockpit-cli/src/zip_directory.rs",
+    "crates/cockpit-cli/tests/windows_suite_aggregation.rs",
+    "crates/cockpit-cli/tests/workflow_dynamic_convergence.rs",
+    "crates/cockpit-verification/src/workflow_launch.rs",
+    "crates/cockpit-verification/src/workflow_structure.rs",
+    "crates/cockpit-verification/src/workflow_structure/deadlines.rs",
+    "tests/ci/gate-plan-artifact/src/build_warning_runner.rs",
+    "tests/ci/gate-plan-artifact/src/windows_main.rs",
+    "tests/ci/gate-plan-artifact/tests/warning_runner.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
     ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
     ("exactCloseReplay", &EXACT_CLOSE_REPLAY, EXACT_CLOSE_REPLAY_INPUTS),
     ("supervisorRegistrationName", &SUPERVISOR_REGISTRATION_NAME, SUPERVISOR_REGISTRATION_NAME_INPUTS),

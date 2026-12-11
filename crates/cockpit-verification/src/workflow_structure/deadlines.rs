@@ -7,6 +7,8 @@ type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 const TIMEOUT: &str = "timeout-minutes";
 const MAX_WORKFLOW_JOB_MINUTES: u16 = 90;
 const MIN_CLEANUP_MINUTES: u16 = 10;
+const WINDOWS_REPOSITORY_JOB: &str = "windows-runtime-suites";
+const WINDOWS_REPOSITORY_CONDITION: &str = "matrix.suite == 'repository-library'";
 const MAC: &str = "macos-workspace";
 const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
 const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
@@ -108,6 +110,29 @@ struct Deadline {
     limit: u16,
 }
 
+macro_rules! windows_repository_command_2 {
+    () => {
+        "cargo test --locked -p cockpit-repository --lib -- --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::"
+    };
+}
+
+macro_rules! windows_repository_command_1 {
+    () => {
+        "cargo test --locked -p cockpit-repository --lib -- lifecycle:: contract_amendment:: archived_reopen::"
+    };
+}
+
+pub const WINDOWS_REPOSITORY_LIBRARY_SHARDS: [(&str, &str); 2] = [
+    (
+        "verify Windows repository lifecycle, Contract and archived reopen",
+        windows_repository_command_1!(),
+    ),
+    (
+        "verify remaining Windows repository library behavior",
+        windows_repository_command_2!(),
+    ),
+];
+
 const CI_DEADLINES: &[Deadline] = &[
     Deadline {
         job: RepositoryGateDispatch::Ci.job(),
@@ -124,12 +149,23 @@ const CI_DEADLINES: &[Deadline] = &[
         limit: MAC_SUITE_MINUTES,
     },
     Deadline {
-        job: "windows-runtime-suites",
-        command: StepCommand::Exact(
-            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib"#,
-        ),
-        condition: Some("matrix.suite == 'repository-library'"),
-        label: "Windows repository library containment suite",
+        job: WINDOWS_REPOSITORY_JOB,
+        command: StepCommand::Exact(concat!(
+            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
+            windows_repository_command_1!(),
+        )),
+        condition: Some(WINDOWS_REPOSITORY_CONDITION),
+        label: "Windows repository-library shard 1",
+        limit: 35,
+    },
+    Deadline {
+        job: WINDOWS_REPOSITORY_JOB,
+        command: StepCommand::Exact(concat!(
+            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
+            windows_repository_command_2!(),
+        )),
+        condition: Some(WINDOWS_REPOSITORY_CONDITION),
+        label: "Windows repository-library shard 2",
         limit: 35,
     },
 ];
@@ -213,6 +249,7 @@ fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(),
             ));
         }
     }
+    let mut repository_library_budget = 0_u16;
     for deadline in deadlines {
         let invalid = || {
             format!(
@@ -232,6 +269,20 @@ fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(),
         {
             return Err(invalid());
         }
+        if deadline.job == WINDOWS_REPOSITORY_JOB
+            && deadline.condition == Some(WINDOWS_REPOSITORY_CONDITION)
+        {
+            repository_library_budget = repository_library_budget.saturating_add(minutes);
+        }
+    }
+    if repository_library_budget != 0
+        && timeout(jobs[WINDOWS_REPOSITORY_JOB].map()?).is_none_or(|job_limit| {
+            job_limit.saturating_sub(repository_library_budget) < MIN_CLEANUP_MINUTES
+        })
+    {
+        return Err(format!(
+            "Windows repository-library shards must jointly leave at least {MIN_CLEANUP_MINUTES} minutes of job budget for preparation and receipts"
+        ));
     }
     Ok(())
 }
@@ -575,6 +626,17 @@ mod tests {
         "target/release/ai-cockpit __release-source-quality-preflight dispatch-quality";
 
     #[test]
+    fn windows_repository_shards_jointly_reserve_preparation_and_receipt_time() {
+        assert_eq!(check_ci_timeouts(CI), Ok(()));
+        let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 79");
+        let error = check_ci_timeouts(&partial_reserve).unwrap_err();
+        assert!(
+            error.contains("Windows repository-library shards must jointly leave"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn actual_ci_and_release_deadlines_accept_equivalent_yaml_layout_and_names() {
         assert_eq!(check_ci_timeouts(CI), Ok(()));
         assert_eq!(check_release_timeouts(RELEASE), Ok(()));
@@ -596,7 +658,7 @@ mod tests {
         );
         let ci = changed(
             &ci,
-            "name: verify Windows directory-handle containment regressions",
+            "name: verify remaining Windows repository library behavior",
             "name: Repository directory checks",
         );
         let release = changed(RELEASE, "\njobs:\n", "\n\"jobs\":\n");
@@ -700,11 +762,7 @@ mod tests {
                 "{invalid}"
             );
         }
-        let ci_bypass = changed(
-            CI,
-            "check-command -- cargo test --locked -p cockpit-repository --lib",
-            "replacement",
-        );
+        let ci_bypass = changed(CI, windows_repository_command_1!(), "replacement");
         assert!(check_ci_timeouts(&ci_bypass).is_err());
         let release_bypass = changed(
             RELEASE,
