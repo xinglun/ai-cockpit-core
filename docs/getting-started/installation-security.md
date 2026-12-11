@@ -24,8 +24,7 @@ The boundaries are explicit:
 
 - a private mirror needs its own independently protected metadata, artifacts,
   digests, and owner; the Runtime does not attest that operator;
-- a local source build is contributor evidence, not a substitute for the
-  installed immutable public Release used by adopter acceptance;
+- if there is no matching published package, do not install; a preview is not a release;
 - an SBOM is an inventory, while provenance is a separate source/build claim;
 - neither local repository evidence nor an Agent prompt proves enterprise
   identity, isolation, compliance, or provider controls.

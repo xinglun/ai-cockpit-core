@@ -2,9 +2,9 @@ use super::rule_authority::{self, Rule, Section};
 use std::path::Path;
 
 const RELEASE: [&str; 3] = [
-    "docs/release/distribution.md",
-    "docs/release/distribution.ja.md",
-    "docs/release/distribution.zh-CN.md",
+    "docs/release/maintainer-publication.md",
+    "docs/release/maintainer-publication.ja.md",
+    "docs/release/maintainer-publication.zh-CN.md",
 ];
 
 const CLOSURE: [&str; 3] = [
@@ -203,9 +203,139 @@ const RULES: &[Rule] = &[
     },
 ];
 
+const READER_INSTALLATION_ROUTES: [&str; 5] = [
+    "getting-started/README",
+    "getting-started/installation",
+    "getting-started/installation-security",
+    "release/distribution",
+    "release/installation-examples",
+];
+
+const DEVELOPER_MARKERS: &[&str] = &[
+    "cargo install",
+    "cargo uninstall",
+    "rustup",
+    "brew tap",
+    "brew untap",
+    "$TAP/ai-cockpit",
+    "OWNER/REPOSITORY",
+    "<exact-archive-filename>",
+    "v<version>",
+    "#build-and-install-from-source",
+    "#ソースから-build--install",
+    "#从源码构建和安装",
+];
+
+const MAINTAINER_MARKERS: &[&str] = &[
+    "git tag -a",
+    "gh workflow run",
+    "source_only_preview",
+    "__candidate-preflight",
+    "staged_adopter_acceptance",
+    "Rule ID: release.clean-source",
+];
+
+const UNVERIFIED_MARKERS: &[&str] = &[
+    "brew install",
+    "gh release download",
+    "Get-FileHash",
+    "sha256sum ",
+    "shasum -a 256",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReaderPublication {
+    Pending,
+    Declared,
+}
+
+fn check_reader_text(
+    route: &str,
+    suffix: &str,
+    path: &Path,
+    text: &str,
+    publication: ReaderPublication,
+    findings: &mut Vec<String>,
+) {
+    for marker in DEVELOPER_MARKERS.iter().chain(MAINTAINER_MARKERS).chain(
+        if publication == ReaderPublication::Pending {
+            UNVERIFIED_MARKERS
+        } else {
+            &[]
+        },
+    ) {
+        if text.contains(marker) {
+            findings.push(format!(
+                "{}: reader installation must not contain {marker:?}",
+                path.display()
+            ));
+        }
+    }
+    if route != "release/installation-examples" || publication != ReaderPublication::Pending {
+        return;
+    }
+    let windows = match suffix {
+        ".ja" => {
+            "Windows のインストーラーは、公開済みのリリースで動作確認できた後にダウンロードリンクを掲載します。"
+        }
+        ".zh-CN" => "Windows 安装程序下载链接将在公开发布后验证，通过后会更新在这里。",
+        _ => {
+            "The Windows installer download link will be added here after that installer has been verified against a public release."
+        }
+    };
+    if text.matches(windows).count() != 1 {
+        findings.push(format!(
+            "{}: Windows needs one pending installer-download notice",
+            path.display()
+        ));
+    }
+    for platform in ["macOS", "Linux"] {
+        let placeholder = match suffix {
+            ".ja" => format!(
+                "{platform} のインストールコマンドは、公開済みのリリースで確認できた後にここに掲載します。"
+            ),
+            ".zh-CN" => format!("{platform} 安装命令待公开发布后验证，通过后会更新在这里。"),
+            _ => format!(
+                "The {platform} installation command will be added here after it has been verified against a public release."
+            ),
+        };
+        if text.matches(&placeholder).count() != 1 {
+            findings.push(format!(
+                "{}: {platform} needs one pending public-installation notice",
+                path.display()
+            ));
+        }
+    }
+}
+
+fn check_reader_routes(root: &Path, findings: &mut Vec<String>) {
+    let declaration = root.join(super::current_release_documentation::DECLARATION);
+    let publication = if declaration
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file())
+    {
+        ReaderPublication::Declared
+    } else {
+        ReaderPublication::Pending
+    };
+    for suffix in ["", ".ja", ".zh-CN"] {
+        for route in READER_INSTALLATION_ROUTES {
+            let relative = format!("docs/{route}{suffix}.md");
+            let path = Path::new(&relative);
+            match std::fs::read_to_string(root.join(path)) {
+                Ok(text) => check_reader_text(route, suffix, path, &text, publication, findings),
+                Err(error) => findings.push(format!(
+                    "{relative}: cannot read installation guidance: {error}"
+                )),
+            }
+        }
+    }
+}
+
 pub(super) fn check(root: &Path, findings: &mut Vec<String>) {
     rule_authority::check(root, RULES, findings);
     rule_authority::check_compatibility_entry(root, UPGRADE_NAVIGATION, UPGRADE[0], findings);
+    check_reader_routes(root, findings);
 }
 
 pub(super) fn check_declared_rules(path: &Path, text: &str, findings: &mut Vec<String>) {
@@ -215,6 +345,65 @@ pub(super) fn check_declared_rules(path: &Path, text: &str, findings: &mut Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_rules_distinguish_unpublished_commands_from_permanent_maintenance_boundaries() {
+        let mut findings = Vec::new();
+        let path = Path::new("docs/getting-started/installation.md");
+        let route = "getting-started/installation";
+        check_reader_text(
+            route,
+            "",
+            path,
+            "brew install xinglun/tap/ai-cockpit",
+            ReaderPublication::Pending,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 1);
+        findings.clear();
+        check_reader_text(
+            route,
+            "",
+            path,
+            "brew install xinglun/tap/ai-cockpit",
+            ReaderPublication::Declared,
+            &mut findings,
+        );
+        assert!(findings.is_empty());
+        check_reader_text(
+            route,
+            "",
+            path,
+            "git tag -a
+cargo install cockpit-cli",
+            ReaderPublication::Declared,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 2);
+    }
+
+    #[test]
+    fn pending_installer_download_cannot_be_replaced_by_a_windows_console_command() {
+        let path = Path::new("docs/release/installation-examples.md");
+        let mut findings = Vec::new();
+        let incomplete = "The macOS installation command will be added here after it has been verified against a public release.
+The Linux installation command will be added here after it has been verified against a public release.
+Get-FileHash";
+        check_reader_text(
+            "release/installation-examples",
+            "",
+            path,
+            incomplete,
+            ReaderPublication::Pending,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .any(|issue| issue.contains("pending installer-download notice"))
+        );
+    }
 
     #[test]
     fn source_publication_and_closure_have_one_authority_each() {

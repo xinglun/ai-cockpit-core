@@ -15,14 +15,14 @@ capabilityClaims:
 
 Use this route for a new adopter repository:
 
-1. Follow [Release and distribution](../release/distribution.md) to install an immutable public Release and verify its digest.
+1. [Install AI Cockpit](installation.md) from a verified public package for your platform. If none is available, stop here.
 2. Run `ai-cockpit inspect --repo /path/to/repository`, then `ai-cockpit attach --repo /path/to/repository`.
 3. Run `ai-cockpit status --repo /path/to/repository` and `ai-cockpit doctor --repo /path/to/repository`.
 4. Install an Agent adapter only when needed; `attach` does not edit Agent or global MCP configuration.
-5. Create a `not_ready` skeleton with `ai-cockpit work-item new --repo /path/to/repository --id <id> --mode code`.
-6. Review the read-only profile candidate and complete [First calibration](first-calibration.md).
-7. Complete the external review/security/CI decisions in [Adopter configuration](adopter-configuration.md).
-8. Run the complete Runtime-native [First Work Item](first-work-item.md).
+5. Ask the project owner to confirm one project-owned check in [First calibration](first-calibration.md).
+6. [Run a first small Work Item](first-work-item.md) in that repository. Continue the same item if you already prepared it; otherwise start directly.
+
+Before enabling external review, hosted CI or use in your organization, follow [Adopter configuration](adopter-configuration.md). Those decisions are separate from a small local trial.
 
 Installation is a shared Runtime operation. Repository attachment is explicit and
 creates repository-local `.ai/` state; one Runtime can serve many repositories without
@@ -33,8 +33,7 @@ sharing their Work Items, evidence, or active context.
 The first-use route has four different decisions. Do not treat a successful earlier
 stage as approval for a later one:
 
-1. **Installation:** obtain an immutable public Release and verify its digest; see
-   [Installation](installation.md).
+1. **Installation:** choose the matching public package and verify it before [installation](installation.md).
 2. **Repository attach:** inspect the target and create its repository-local `.ai/`
    state; attach does not approve work or install global Agent settings.
 3. **Calibration:** review the read-only profile candidate and confirm the

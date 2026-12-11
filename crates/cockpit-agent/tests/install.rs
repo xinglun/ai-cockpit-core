@@ -156,7 +156,7 @@ fn first_start_and_workflow_guidance_remain_in_canonical_documents() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(publication.contains("../release/distribution.md#source-only-publication"));
+    assert!(publication.contains("../release/maintainer-publication.md#source-only-publication"));
     assert!(
         publication
             .contains("work-item-lifecycle-closure.md#managed-release-tag-transition-ordering")

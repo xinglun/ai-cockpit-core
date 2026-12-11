@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-const DECLARATION: &str = "docs/release/current-release.json";
+pub(super) const DECLARATION: &str = "docs/release/current-release.json";
 const MAX_DECLARATION_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]

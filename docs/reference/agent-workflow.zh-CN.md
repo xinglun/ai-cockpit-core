@@ -162,7 +162,7 @@ resolution，并保留原事件。
 
 ## 干净源码发布
 
-[发布与分发](../release/distribution.zh-CN.md#干净源码发布)
+[维护者发布手册](../release/maintainer-publication.zh-CN.md#干净源码发布)
 
 ## Work Item 受管发布的标签顺序
 

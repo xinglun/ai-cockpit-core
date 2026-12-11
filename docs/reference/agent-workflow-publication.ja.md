@@ -17,7 +17,7 @@ verificationGate: docs_acceptance
 
 ## クリーンな公開ソースのリリース
 
-[リリースと配布](../release/distribution.ja.md#クリーンな公開ソースのリリース)
+[メンテナー向けリリース手順](../release/maintainer-publication.ja.md#クリーンな公開ソースのリリース)
 
 ## Work Item 管理経路のリリースタグ順序
 

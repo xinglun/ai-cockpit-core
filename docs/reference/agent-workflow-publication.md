@@ -17,7 +17,7 @@ verificationGate: docs_acceptance
 
 ## Source-only publication
 
-[Release and Distribution](../release/distribution.md#source-only-publication)
+[Maintainer release procedures](../release/maintainer-publication.md#source-only-publication)
 
 ## Managed release-tag transition ordering
 

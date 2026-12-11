@@ -15,14 +15,14 @@ capabilityClaims:
 
 新 adopter repository 使用以下路线：
 
-1. 按[发布与分发](../release/distribution.zh-CN.md)安装不可变公开 Release 并验证 digest。
+1. 按[安装步骤](installation.zh-CN.md)校验并安装适合本机的公开包。没有对应的公开包，就停在这一步。
 2. 运行 `ai-cockpit inspect --repo /path/to/repository`，再运行 `ai-cockpit attach --repo /path/to/repository`。
 3. 运行 `ai-cockpit status --repo /path/to/repository` 与 `ai-cockpit doctor --repo /path/to/repository`。
 4. 只有在需要时才安装 Agent adapter；`attach` 不修改 Agent 文件或全局 MCP 配置。
-5. 用 `ai-cockpit work-item new --repo /path/to/repository --id <id> --mode code` 创建 `not_ready` 骨架。
-6. 检查只读 profile candidate，并完成[首次校准](first-calibration.zh-CN.md)。
-7. 完成[采用方配置](adopter-configuration.zh-CN.md)中的外部审查、安全与 CI 决定。
-8. 运行完整 Runtime 原生[首个 Work Item](first-work-item.zh-CN.md)。
+5. 请项目负责人在[首次校准](first-calibration.zh-CN.md)中确认一条本项目检查。
+6. 在同一仓库[试跑一个小工作项](first-work-item.zh-CN.md)。已准备工作项就继续用同一个，没有就直接开始。
+
+准备启用外部评审、托管 CI 或在组织内推广时，再见[采用方配置](adopter-configuration.zh-CN.md)。这些决定不属于一次小范围的本机试跑。
 
 安装是共享 Runtime 操作；repository attach 是显式操作，会创建 repository-local `.ai/`。
 一份 Runtime 可以服务多个 repository，但不会共享它们的 Work Item、evidence 或 active context。
@@ -31,7 +31,7 @@ capabilityClaims:
 
 首次使用路线包含四种不同的决定。前一个阶段成功，不代表后一个阶段已经获批：
 
-1. **安装：** 获取不可变的公开 Release 并验证 digest，参见[安装](installation.zh-CN.md)。
+1. **安装：** 选择适合本机的公开包，先校验，再按[步骤安装](installation.zh-CN.md)。
 2. **Repository attach：** 检查目标并创建 repository-local `.ai/` 状态；attach 不批准工作，
    也不安装全局 Agent 设置。
 3. **校准：** 检查只读 profile candidate，并确认项目自有的质量命令，参见

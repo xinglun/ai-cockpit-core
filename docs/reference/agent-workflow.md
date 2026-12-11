@@ -291,7 +291,7 @@ Read this section in [Pending parity registration](agent-workflow-parity.md#pend
 
 ## Source-only publication
 
-[Release and Distribution](../release/distribution.md#source-only-publication)
+[Maintainer release procedures](../release/maintainer-publication.md#source-only-publication)
 
 ## Managed release-tag transition ordering
 

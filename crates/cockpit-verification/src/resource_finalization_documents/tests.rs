@@ -75,7 +75,7 @@ fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) ->
         ] {
             fixture.copy(&format!("docs/reference/{stem}{suffix}.md"));
         }
-        fixture.copy(&format!("docs/release/distribution{suffix}.md"));
+        fixture.copy(&format!("docs/release/maintainer-publication{suffix}.md"));
     }
     fixture
 }

@@ -38,6 +38,28 @@ fn fixture() -> tempfile::TempDir {
         );
     }
     for path in [
+        "docs/release/maintainer-publication.md",
+        "docs/release/maintainer-publication.ja.md",
+        "docs/release/maintainer-publication.zh-CN.md",
+    ] {
+        write_file(
+            root.path(),
+            path,
+            "Target-specific release receipt: x86_64-unknown-linux-gnu\n",
+        );
+    }
+    for path in [
+        "docs/release/maintainer-package-verification.md",
+        "docs/release/maintainer-package-verification.ja.md",
+        "docs/release/maintainer-package-verification.zh-CN.md",
+    ] {
+        write_file(
+            root.path(),
+            path,
+            "Example archive for v<version>: ai-cockpit-v<version>-x86_64-unknown-linux-gnu\n",
+        );
+    }
+    for path in [
         "docs/architecture/release-distribution.md",
         "docs/architecture/release-distribution.ja.md",
         "docs/architecture/release-distribution.zh-CN.md",
@@ -67,7 +89,7 @@ fn fixture() -> tempfile::TempDir {
         write_file(
             root.path(),
             path,
-            "Current operator target: x86_64-unknown-linux-gnu\n",
+            "Choose the public package for your target.\n",
         );
     }
     root
@@ -104,7 +126,7 @@ fn validates_candidate_without_promoting_it_to_stable_installation() {
     let report = validate_source(root.path()).expect("strict prerelease candidate");
     assert_eq!(report.version, "1.2.4-rc.2");
     assert_eq!(report.tag, "v1.2.4-rc.2");
-    assert_eq!(report.checked_document_count, 12);
+    assert_eq!(report.checked_document_count, 18);
 }
 
 #[test]
@@ -190,7 +212,7 @@ fn validates_source_version_identity_and_document_baselines() {
     assert_eq!(report.version, "1.2.3");
     assert_eq!(report.tag, "v1.2.3");
     assert_eq!(report.workspace_package_count, 1);
-    assert_eq!(report.checked_document_count, 12);
+    assert_eq!(report.checked_document_count, 18);
 }
 
 #[test]
@@ -516,4 +538,14 @@ fn worktree_cli_reports_the_existing_source_consistency_result() {
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
         expected
     );
+}
+
+#[test]
+fn maintains_the_target_requirement_outside_the_reader_operations_page() {
+    let root = fixture();
+    let path = "docs/release/maintainer-publication.ja.md";
+    write_file(root.path(), path, "Target receipt missing.\n");
+    let error = validate_source(root.path()).unwrap_err().to_string();
+    assert!(error.contains(path), "{error}");
+    assert!(error.contains("x86_64-unknown-linux-gnu"), "{error}");
 }

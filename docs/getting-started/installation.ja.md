@@ -13,9 +13,9 @@ capabilityClaims:
 
 # AI Cockpit をインストールする
 
-AI Cockpit は各 project に governance tree をコピーする方式ではなく、外部の共有 Runtime
-です。[Release と配布](../release/distribution.ja.md)に従って immutable な public Release
-を選び、正確な target の artifact を取得し、install 前に SHA-256 を検証します。
+AI Cockpit は各プロジェクトにコピーせず、共用する実行プログラムとして導入します。
+
+[macOS](../release/installation-examples.ja.md#macos-のインストールapple-siliconintel)・[Linux](../release/installation-examples.ja.md#linux-gnu-installarm64x86_64)・[Windows](../release/installation-examples.ja.md#windows-x86_64-install)の提供状況を確認します。対応するインストール手段が未確認なら、リポジトリの設定には進まず待ってください。
 
 Install 済み executable は別に確認します。
 
@@ -27,11 +27,7 @@ Install だけでは `.ai/` の作成、project quality command の選択、Agen
 hosted CI の証明、production readiness の判断は行いません。これらは独立した reviewable
 な repository 操作です。
 
-この Rust Runtime は reference template の 10 段階 Interactive Installer Wizard を意図的に
-提供しません。Install は immutable Release の境界であり、repository onboarding は `inspect`、
-`attach`、profile の proposal/confirmation、`doctor` を使って明示的かつ非暗黙に行います。
-Provider や Agent adapter は独自の conversation UI を提供できますが、これらの repository-bound
-operation を呼び出す必要があり、preview や prompt だけで approval を作ることはできません。
+インストール後に、使うリポジトリを別途設定します。`inspect`、`attach`、`doctor` で確認して接続します。インストールで作業が承認されるわけではありません。
 
 Install 後は read-only-first route を使います。
 

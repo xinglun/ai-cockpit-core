@@ -17,6 +17,16 @@ const RELEASE_DISTRIBUTION_DOCS: [&str; 3] = [
     "docs/release/distribution.ja.md",
     "docs/release/distribution.zh-CN.md",
 ];
+const MAINTAINER_PUBLICATION_DOCS: [&str; 3] = [
+    "docs/release/maintainer-publication.md",
+    "docs/release/maintainer-publication.ja.md",
+    "docs/release/maintainer-publication.zh-CN.md",
+];
+const MAINTAINER_PACKAGE_DOCS: [&str; 3] = [
+    "docs/release/maintainer-package-verification.md",
+    "docs/release/maintainer-package-verification.ja.md",
+    "docs/release/maintainer-package-verification.zh-CN.md",
+];
 const ARCHITECTURE_RELEASE_DOCS: [&str; 3] = [
     "docs/architecture/release-distribution.md",
     "docs/architecture/release-distribution.ja.md",
@@ -135,9 +145,14 @@ pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, Re
     let tag = format!("v{version}");
     let mut checked_document_count = 0;
     for (paths, required) in [
+        (RELEASE_DISTRIBUTION_DOCS, &[][..]),
         (
-            RELEASE_DISTRIBUTION_DOCS,
+            MAINTAINER_PACKAGE_DOCS,
             &["v<version>", "ai-cockpit-v<version>-"][..],
+        ),
+        (
+            MAINTAINER_PUBLICATION_DOCS,
+            &["x86_64-unknown-linux-gnu"][..],
         ),
         (ARCHITECTURE_RELEASE_DOCS, &["Cargo.toml"][..]),
         (VERSIONING_DOCS, &["Cargo.toml", "ai-cockpit --version"][..]),
@@ -161,7 +176,6 @@ pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, Re
     }
     for path in OPERATIONS_DOCS {
         let text = read_document(&repository, path)?;
-        require_contains(path, &text, "x86_64-unknown-linux-gnu")?;
         if contains_version_token(&text) {
             return Err(invalid(format!(
                 "{path} hard-codes a release version in the current operations baseline"

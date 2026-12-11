@@ -2486,7 +2486,10 @@ fn quality_route_docs_preserve_boundary_facts() {
     };
     for (document, extra_facts) in [
         ("docs/reference/ci-runtime-shadow", &[][..]),
-        ("docs/release/distribution", release_facts.as_slice()),
+        (
+            "docs/release/maintainer-publication",
+            release_facts.as_slice(),
+        ),
     ] {
         let facts = route_facts
             .iter()

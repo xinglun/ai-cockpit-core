@@ -13,10 +13,9 @@ capabilityClaims:
 
 # Install AI Cockpit
 
-AI Cockpit is one shared external Runtime, not a governance tree copied into
-every project. Follow [Release and distribution](../release/distribution.md) to
-select an immutable public Release, download the artifact for the exact target,
-and verify its SHA-256 before installing it.
+AI Cockpit is installed once as a shared Runtime, not copied into each project.
+
+Check the installation status for [macOS](../release/installation-examples.md#macos-installation-apple-silicon-and-intel), [Linux](../release/installation-examples.md#linux-gnu-installation-arm64-and-x86_64), or [Windows](../release/installation-examples.md#windows-x86_64-installation). If the installation is not available for your platform yet, wait; do not continue to repository setup.
 
 Confirm the installed executable separately:
 
@@ -28,12 +27,7 @@ Installation alone does not create `.ai/`, choose project quality commands,
 install an Agent adapter, prove hosted CI, or make a repository production
 ready. Those are separate, reviewable repository actions.
 
-This Rust Runtime intentionally does not ship the reference template's
-ten-stage interactive Installer Wizard. Installation is an immutable Release
-boundary; repository onboarding is explicit and non-implicit through
-`inspect`, `attach`, profile proposal/confirmation, and `doctor`. A provider
-or Agent adapter may offer its own conversation UI, but it must call these
-repository-bound operations and cannot turn a preview or prompt into approval.
+Set up the repository separately after installing. Use `inspect`, `attach`, and `doctor` to check and connect that repository. Installation does not approve any work.
 
 After installation, use the read-only-first route:
 

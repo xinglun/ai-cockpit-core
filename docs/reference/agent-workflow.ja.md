@@ -181,7 +181,7 @@ amendment/drift action の admission 前に、明示された capability を確�
 
 ## クリーンな公開ソースのリリース
 
-[リリースと配布](../release/distribution.ja.md#クリーンな公開ソースのリリース)
+[メンテナー向けリリース手順](../release/maintainer-publication.ja.md#クリーンな公開ソースのリリース)
 
 ## Work Item 管理経路のリリースタグ順序
 

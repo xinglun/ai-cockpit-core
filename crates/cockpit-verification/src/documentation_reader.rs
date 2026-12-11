@@ -42,17 +42,17 @@ const COMPARISON_DOCUMENTS: &[&str] = &[
 ];
 const RELEASE_BASELINES: &[(&str, &str, &str)] = &[
     (
-        "docs/release/distribution.md",
+        "docs/release/maintainer-publication.md",
         "Persisted adopter acceptance baseline: `aarch64-apple-darwin`",
         "For the release under review, hosted Linux (`x86_64-unknown-linux-gnu`) and Apple Silicon (`aarch64-apple-darwin`) each require their own target-specific acceptance receipt.",
     ),
     (
-        "docs/release/distribution.zh-CN.md",
+        "docs/release/maintainer-publication.zh-CN.md",
         "持久化 adopter acceptance 基线：`aarch64-apple-darwin`",
         "验收当次发布时，托管 Linux（`x86_64-unknown-linux-gnu`）和 Apple Silicon（`aarch64-apple-darwin`）各自需要与该目标对应的验收回执。",
     ),
     (
-        "docs/release/distribution.ja.md",
+        "docs/release/maintainer-publication.ja.md",
         "永続化された adopter acceptance baseline: `aarch64-apple-darwin`",
         "対象リリースの受け入れ検証では、ホスト型 Linux（`x86_64-unknown-linux-gnu`）と Apple Silicon（`aarch64-apple-darwin`）のそれぞれに、そのターゲットに対応する受け入れ記録が必要です。",
     ),
@@ -908,6 +908,13 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     }
     for (path, _, _) in RELEASE_BASELINES {
         let text = read(&root.join(path))?;
+        if !text.contains("x86_64-unknown-linux-gnu") {
+            diagnostic(
+                &mut missing,
+                path,
+                "maintainer target-specific acceptance evidence is missing",
+            );
+        }
         if !text.contains(TARGET) {
             diagnostic(
                 &mut missing,
@@ -966,13 +973,6 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
         "docs/operations/README.ja.md",
     ] {
         let text = read(&root.join(path))?;
-        if !text.contains("x86_64-unknown-linux-gnu") {
-            diagnostic(
-                &mut missing,
-                path,
-                "current adopter baseline target is missing",
-            );
-        }
         if text
             .match_indices('v')
             .any(|(start, _)| version_tail(&text[start..]).is_some())

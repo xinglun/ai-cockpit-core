@@ -80,6 +80,9 @@ fn local_version_gate_and_policy_use_rust_consumers() {
     for literal in [
         "docs/release/distribution.ja.md",
         "docs/release/distribution.zh-CN.md",
+        "docs/release/maintainer-publication.md",
+        "docs/release/maintainer-publication.ja.md",
+        "docs/release/maintainer-publication.zh-CN.md",
         "docs/architecture/release-distribution.ja.md",
         "docs/architecture/release-distribution.zh-CN.md",
         "validate_generated_region_versions",
@@ -110,15 +113,15 @@ fn local_version_gate_and_policy_use_rust_consumers() {
     }
     for (file, literals) in [
         (
-            "docs/release/distribution.md",
+            "docs/release/maintainer-publication.md",
             &["git tag -a", "gh release create"][..],
         ),
         (
-            "docs/release/distribution.ja.md",
+            "docs/release/maintainer-publication.ja.md",
             &["git tag -a", "gh release create"][..],
         ),
         (
-            "docs/release/distribution.zh-CN.md",
+            "docs/release/maintainer-publication.zh-CN.md",
             &["git tag -a", "gh release create"][..],
         ),
     ] {

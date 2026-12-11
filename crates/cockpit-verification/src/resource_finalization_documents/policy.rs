@@ -165,7 +165,7 @@ impl MarkerAudit<'_> {
             let publication = format!("docs/reference/agent-workflow-publication{suffix}.md");
             let closure = ORDERING[8 + index];
             let source_link = format!(
-                "../release/distribution{suffix}.md#{}",
+                "../release/maintainer-publication{suffix}.md#{}",
                 heading_anchor(source)
             );
             let closure_link = |heading| {
