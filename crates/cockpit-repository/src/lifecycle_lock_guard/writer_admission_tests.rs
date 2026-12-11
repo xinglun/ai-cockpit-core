@@ -517,4 +517,17 @@ fn writer_measurement_distinguishes_held_lock_from_uncontended_acquisition() {
     assert!(!waits[0].acquired);
     assert!(!waits[1].contended);
     assert!(waits[1].acquired);
+    println!(
+        "{}",
+        serde_json::json!({
+            "kind": "core_live_writer_lock_evidence",
+            "scenario": "controlled_contention",
+            "performanceDecision": "needs_comparable_baseline_and_approved_budget",
+            "measurements": waits.iter().map(|wait| serde_json::json!({
+                "elapsedMicros": wait.elapsed.as_micros(),
+                "contended": wait.contended,
+                "acquired": wait.acquired
+            })).collect::<Vec<_>>()
+        })
+    );
 }
