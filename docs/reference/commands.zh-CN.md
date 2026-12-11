@@ -387,7 +387,7 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
 - `work-item boundary --repo <path> --id <id> --file <boundary.json>` 将可选的
   `concurrencyBoundary` 绑定到 Contract。四类路径和 `maxWorkers` 会被验证；后者是 slot 容量，
   不等于 `verify --workers`。
-- `work-item slot acquire|release|list` 管理 `.ai/parallel/leases/` 下的独占 lease。lease 绑定
+- `work-item slot acquire|release|list` 管理 Git 共享目录中的独占 lease。lease 绑定
   repository 与 Work Item；缺失、格式错误、含糊或过期状态都会 fail closed，不存在全局 current Work Item。
 - `start` 要求 `--id`、`--intent`、`--goal`；要得到 green governed flow 需要 `--authority authorized`。
 - `start` 或 `work-item new` 前，Runtime 检查治理范围外的改动、detached HEAD，以及准确的 scope 和资源冲突。优先使用已配置的开发基线；无法核实时，不自动回退。没配置时才解析适用的默认或本地基线。新的普通工作分支必须从获准的基线修订开始。

@@ -1735,7 +1735,29 @@ const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/tests/warning_runner.rs",
 ];
 
+const SHARED_PARALLEL_SLOT_STORE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+    positive: "shared_parallel_slot_store::shared_slot_requires_resolved_legacy_and_a_vacant_index",
+    negative: "shared_parallel_slot_store::occupied_shared_index_cannot_be_admitted_by_a_second_worktree",
+    assertion: "assert(admitted)",
+};
+
+const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/legacy_closeout_source.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/tests/parallel_boundary.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("sharedParallelSlotStore", &SHARED_PARALLEL_SLOT_STORE, SHARED_PARALLEL_SLOT_STORE_INPUTS),
     ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
     ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
     ("exactCloseReplay", &EXACT_CLOSE_REPLAY, EXACT_CLOSE_REPLAY_INPUTS),

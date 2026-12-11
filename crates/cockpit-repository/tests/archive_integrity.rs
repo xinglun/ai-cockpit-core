@@ -2193,7 +2193,10 @@ fn archive_requires_releasing_active_parallel_slot() {
         path.join(".ai/work-items/active/WI-LEASE-ARCHIVE.contract.json")
             .is_file()
     );
-    let sibling_path = path.join(format!(".ai/parallel/leases/slot-{}.json", sibling.slot_id));
+    let sibling_path = path.join(format!(
+        ".git/.ai-cockpit/parallel-slots/v1/leases/slot-{}.json",
+        sibling.slot_id
+    ));
     let contract = path.join(".ai/work-items/active/WI-LEASE-ARCHIVE.contract.json");
     let before_archive = fs::read(&contract).expect("original contract");
     let sibling_bytes = fs::read(&sibling_path).expect("original sibling lease");

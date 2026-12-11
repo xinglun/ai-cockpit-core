@@ -790,7 +790,7 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   `maxWorkers` are validated; `maxWorkers` is a slot capacity and is distinct
   from `verify --workers`.
 - `work-item slot acquire|release|list` manages exclusive leases under
-  `.ai/parallel/leases/`. Leases carry repository and Work Item identity. A
+  the Git common directory’s AI Cockpit slot store. Leases carry repository and Work Item identity. A
   missing, malformed, ambiguous, unsafe, or stale lease/boundary fails closed;
   there is no implicit expiry or global current Work Item.
 - `start` requires `--id`, `--intent`, and `--goal`; `--authority authorized`

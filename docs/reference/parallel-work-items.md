@@ -1,5 +1,9 @@
 # Govern parallel Work Items
 
+Attached linked worktrees of the same Git repository share one slot capacity and compare the active holder’s exact recorded scope. Release from the original worktree with the matching lease ID. Old checkout-local leases are not migrated or deleted; silently ignoring them would allow duplicate admission. If a holder or original lease cannot be verified, preserve the record and restore the original worktree/evidence before retrying. Independent Git repositories still use independent slots.
+
+Before using these slots after an upgrade, stop older Runtime processes for the same repository. Earlier versions do not participate in the shared lock and can still pass the compatibility check when the repository schema is unchanged. An otherwise complete inventory is not proof of a safe mixed-version quota. Unknown historical occupations are never reclaimed automatically.
+
 Parallel execution is Contract-bound. A boundary JSON contains the additive
 `concurrencyBoundary` object with `implementationPaths`,
 `generatedEvidencePaths`, `verificationOutputPaths`,
@@ -24,7 +28,7 @@ and all four path classes are compared conservatively. Missing, malformed,
 unsupported, absolute, parent, or ambiguous paths serialize execution and
 cannot authorize a slot. `maxWorkers` controls these repository-local slots;
 it is not `verify --workers`, which only bounds one verification run. Leases
-are exclusive files under `.ai/parallel/leases/`, carry repository and Work
+are exclusive files under the Git common directory’s AI Cockpit slot store, carry repository and Work
 Item identity, and have no implicit expiry. MCP exposes the same bounded
 surface as `work_item_parallel` with explicit `inspect`, `acquire`, `release`,
 and `list` actions. If a slot record is quarantined, CLI and MCP `inspect`

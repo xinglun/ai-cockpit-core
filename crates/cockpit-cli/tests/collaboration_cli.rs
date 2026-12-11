@@ -993,7 +993,7 @@ fn quarantined_parallel_slot_does_not_hide_healthy_inspection_or_authorize_acqui
     };
     let bad = acquire("WI-BAD");
     let good = acquire("WI-GOOD");
-    let leases = root.join(".ai/parallel/leases");
+    let leases = root.join(".git/.ai-cockpit/parallel-slots/v1/leases");
     let bad_path = leases.join(format!("slot-{}.json", bad["slotId"]));
     let good_path = leases.join(format!("slot-{}.json", good["slotId"]));
     let bad_bytes = fs::read(&bad_path).unwrap();
@@ -1536,10 +1536,12 @@ fn killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact
     let good = acquire("WI-INDEPENDENT");
     assert_eq!(bad["result"]["isError"], false, "{bad}");
     assert_eq!(good["result"]["isError"], false, "{good}");
-    let damaged = root.join(".ai/parallel/leases").join(format!(
-        "slot-{}.json",
-        bad["result"]["structuredContent"]["slotId"]
-    ));
+    let damaged = root
+        .join(".git/.ai-cockpit/parallel-slots/v1/leases")
+        .join(format!(
+            "slot-{}.json",
+            bad["result"]["structuredContent"]["slotId"]
+        ));
     let original = fs::read(&damaged).unwrap();
     fs::write(&damaged, b"initial synthetic damage").unwrap();
     let staging = tempfile::tempdir().unwrap();
@@ -1746,7 +1748,7 @@ fn withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrel
     assert_eq!(old["workItemId"], ID);
     assert_ne!(old["leaseId"], cli_lease["leaseId"]);
     let old_bytes = fs::read(
-        root.join(".ai/parallel/leases")
+        root.join(".git/.ai-cockpit/parallel-slots/v1/leases")
             .join(format!("slot-{}.json", old["slotId"])),
     )
     .unwrap();
@@ -1810,7 +1812,7 @@ fn withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrel
     assert_eq!(status()["taskAuthorization"]["state"], "withdrawn");
     assert_eq!(
         fs::read(
-            root.join(".ai/parallel/leases")
+            root.join(".git/.ai-cockpit/parallel-slots/v1/leases")
                 .join(format!("slot-{}.json", old["slotId"]))
         )
         .unwrap(),

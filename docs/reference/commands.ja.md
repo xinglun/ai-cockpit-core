@@ -413,7 +413,7 @@ Agent は次の順序で capability を発見します。repository-bound の st
 - `work-item boundary --repo <path> --id <id> --file <boundary.json>` は optional な
   `concurrencyBoundary` を Contract に bind します。4 種類の path と `maxWorkers` を検証しますが、
   `maxWorkers` は slot 容量であり `verify --workers` とは別です。
-- `work-item slot acquire|release|list` は `.ai/parallel/leases/` の exclusive lease を管理します。
+- `work-item slot acquire|release|list` は Git 共通ディレクトリにある exclusive lease を管理します。
   lease は repository と Work Item に bind され、欠落・壊れた boundary、曖昧な path、stale state は fail closed
   になります。global な current Work Item は作りません。
 - `start` は `--id`、`--intent`、`--goal` が必須です。green governed flow には `--authority authorized` が必要です。

@@ -1,6 +1,9 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    SHARED_PARALLEL_SLOT_STORE.path,
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
     COMMITTED_CLOSE_OUTCOME_HANDOFF.path,
     "crates/cockpit-cli/src/close_outcome_handoff_rule.rs",
     "crates/cockpit-cli/tests/closeout_recovery.rs",

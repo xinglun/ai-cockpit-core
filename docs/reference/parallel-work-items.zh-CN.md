@@ -1,5 +1,9 @@
 # 并行 Work Item 边界
 
+同一个 Git 仓库内已接入的关联工作树共享容量，并按实际持槽者记录的范围检查冲突。释放需要回到原工作树，并使用精确的 lease ID。旧工作树本地 lease 不会自动迁移、删除或忽略；无法验证时保留记录，恢复原工作树和证据后再试。独立 Git 仓库的槽位互不阻挡。
+
+升级后启用并行槽位前，先停止同一仓库的旧版 Runtime。旧版不会使用这把共享锁，在仓库 schema 未变时仍可通过兼容检查。因此，即使当前清单完整，也不能证明混用版本时配额安全。无法确认的历史占用不自动回收。
+
 并行执行由 Contract 明确授权。可用 `work-item boundary --repo <path> --id <id> --file <boundary.json>`
 写入可选的 `concurrencyBoundary`，包含 `implementationPaths`、`generatedEvidencePaths`、
 `verificationOutputPaths`、`serializedProjectionPaths`、`reason`、`schemaVersion` 和 `maxWorkers`。
@@ -7,7 +11,7 @@
 所有路径类别都要保守比较。缺失、格式错误、绝对路径、父路径或无法判定的 glob 都会序列化并 fail closed。
 `maxWorkers` 是 repository-local slot 容量，与单次 `verify --workers` 不同。
 
-使用 `work-item slot acquire|release|list --repo <path>` 管理 `.ai/parallel/leases/` 下的绑定 lease。
+使用 `work-item slot acquire|release|list --repo <path>` 管理 Git 共享目录中的绑定 lease。
 lease 包含 repositoryId、workItemId、slot 和唯一 leaseId，没有自动过期；不同 repository 的状态完全隔离。
 MCP 的 `work_item_parallel` 提供同样的 `inspect`、`acquire`、`release`、`list` 操作。
 

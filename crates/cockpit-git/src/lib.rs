@@ -1604,6 +1604,44 @@ impl GitRepository {
         })
     }
 
+    pub fn registered_worktree_paths_bounded(
+        &self,
+        max_output_bytes: usize,
+    ) -> Result<Vec<PathBuf>, GitError> {
+        with_read_only_observation(|| {
+            let result =
+                self.output_bounded(["worktree", "list", "--porcelain", "-z"], max_output_bytes)?;
+            if !result.success {
+                return Err(command_error(&result.stderr));
+            }
+            let mut paths = Vec::new();
+            let mut at_start = true;
+            for field in result.stdout.split(|byte| *byte == 0) {
+                if field.is_empty() {
+                    at_start = true;
+                    continue;
+                }
+                if !at_start {
+                    continue;
+                }
+                let path = field
+                    .strip_prefix(b"worktree ")
+                    .ok_or_else(|| GitError::InvalidTopology(self.root.clone()))?;
+                let path =
+                    PathBuf::from(std::str::from_utf8(path).map_err(|_| GitError::InvalidUtf8)?);
+                if !path.is_absolute() {
+                    return Err(GitError::InvalidTopology(path));
+                }
+                paths.push(path);
+                at_start = false;
+            }
+            if paths.is_empty() || !result.stdout.ends_with(b"\0\0") {
+                return Err(GitError::InvalidTopology(self.root.clone()));
+            }
+            Ok(paths)
+        })
+    }
+
     pub fn topology(&self) -> Result<GitTopology, GitError> {
         let repository_root = std::fs::canonicalize(&self.root)
             .map_err(|_| GitError::InvalidTopology(self.root.clone()))?;
