@@ -12,11 +12,8 @@ fn receipts(repo: &Path) -> Vec<Vec<u8>> {
         .unwrap()
         .map(|item| item.unwrap().path())
         .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with(&format!("{OLD_WI}.cleanup."))
+            let name = path.file_name().unwrap().to_str().unwrap();
+            name.starts_with(&format!("{OLD_WI}.cleanup.")) && name.ends_with(".json")
         })
         .map(|path| fs::read(path).unwrap())
         .collect();
@@ -132,6 +129,22 @@ pub(super) fn exercise(
     assert!(git(repository, &["rev-parse", "refs/heads/task/ordinary"]).len() >= 40);
 
     git(repository, &["branch", branch_flag, "task/ordinary"]);
+    let draft_stem = repository
+        .join(".ai/decisions")
+        .join(format!("{OLD_WI}.cleanup.000001.{}", "a".repeat(64)));
+    let drafts = [
+        draft_stem.with_file_name(format!(
+            "{}.json.receipt-tmp-123-0",
+            draft_stem.file_name().unwrap().to_string_lossy()
+        )),
+        draft_stem.with_file_name(format!(
+            "{}.tmp-123-1",
+            draft_stem.file_name().unwrap().to_string_lossy()
+        )),
+    ];
+    for draft in &drafts {
+        fs::write(draft, b"interrupted before receipt publication").unwrap();
+    }
     let complete = next(3);
     let item = complete["cleanupRecheck"]["items"]
         .as_array()
@@ -152,6 +165,12 @@ pub(super) fn exercise(
     );
     next(4);
     assert_eq!(receipts(repository), evidence);
+    for draft in &drafts {
+        assert_eq!(
+            fs::read(draft).unwrap(),
+            b"interrupted before receipt publication"
+        );
+    }
     assert!(fixture.join("independent-cleanup-1").exists());
 }
 

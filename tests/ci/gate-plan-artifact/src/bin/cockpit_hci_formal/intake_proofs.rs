@@ -1112,9 +1112,17 @@ const ORDINARY_CLEANUP_ABSENCE_NEGATIVE: ProofRegistration = ProofRegistration {
     assertion: "assert(partial || unbound)",
 };
 
+const ORDINARY_CLEANUP_DRAFT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: ORDINARY_CLEANUP_APPLY_BINDING.path,
+    positive: "ordinary_cleanup_apply_binding::only_exact_unpublished_names_can_be_skipped",
+    negative: "ordinary_cleanup_apply_binding::a_malformed_marker_cannot_hide_a_receipt",
+    assertion: "assert(hidden)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
     ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
+    ("cockpit_verus_negative_ordinary_draft", "negativeMalformedCleanupDraft", &ORDINARY_CLEANUP_DRAFT_NEGATIVE),
     ("cockpit_verus_negative_ordinary_absence", "negativePartialOrUnauthorizedAbsence", &ORDINARY_CLEANUP_ABSENCE_NEGATIVE),
     ("cockpit_verus_cleanup_budget_negative", "negativeExpiredCleanupObservation", &START_CLEANUP_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),

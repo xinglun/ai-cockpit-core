@@ -5,7 +5,7 @@ mod custody;
 
 use binding_rule::{
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
-    ordinary_cleanup_may_record_observed_absence,
+    ordinary_cleanup_may_record_observed_absence, ordinary_cleanup_receipt_is_unpublished_draft,
 };
 
 use super::{
@@ -420,6 +420,29 @@ pub(crate) fn ordinary_cleanup_binding_from_decision(
     Ok(Some(binding))
 }
 
+fn is_unpublished_cleanup_draft(suffix: &str) -> bool {
+    let Some((stem, draft)) = suffix
+        .split_once(".json.receipt-tmp-")
+        .or_else(|| suffix.split_once(".tmp-"))
+    else {
+        return false;
+    };
+    let Some((sequence, digest)) = stem.split_once('.') else {
+        return false;
+    };
+    let Some((pid, write_id)) = draft.split_once('-') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let valid_stem = sequence.len() >= 6
+        && digits(sequence)
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    ordinary_cleanup_receipt_is_unpublished_draft!(valid_stem, digits(pid), digits(write_id))
+}
+
 pub(crate) fn ordinary_cleanup_receipt_head(
     root: &Path,
     work_item_id: &str,
@@ -442,7 +465,10 @@ pub(crate) fn ordinary_cleanup_receipt_head(
             source,
         })?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(&prefix) {
+        let Some(suffix) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        if is_unpublished_cleanup_draft(suffix) {
             continue;
         }
         let path = entry.path();

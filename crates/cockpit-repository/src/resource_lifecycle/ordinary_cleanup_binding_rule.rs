@@ -28,3 +28,11 @@ macro_rules! ordinary_cleanup_may_record_observed_absence {
 }
 
 pub(super) use ordinary_cleanup_may_record_observed_absence;
+
+macro_rules! ordinary_cleanup_receipt_is_unpublished_draft {
+    ($valid_stem:expr, $valid_pid:expr, $valid_write_id:expr) => {
+        $valid_stem && $valid_pid && $valid_write_id
+    };
+}
+
+pub(super) use ordinary_cleanup_receipt_is_unpublished_draft;
