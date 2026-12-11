@@ -13,22 +13,15 @@ capabilityClaims:
 
 # Features
 
-完全な利用者向け index は[Capabilities and boundaries](../capabilities.ja.md)です。主な path は次のとおりです。
+目的に合う機能を選ぶためのページです。操作が止まった場合は [トラブルシューティング](../reference/troubleshooting.ja.md) を参照してください。
 
-- repository を attach して observe する;
-- human decision を発明せず governance skeleton を作る;
-- bounded verification と evidence reuse で Work Item lifecycle を実行する;
-- evidence-bound の [Task Outcome レポート](task-outcome-report.ja.md) と
-  [Human Benefit レポート](human-benefit-report.ja.md) を読む;
-- Agent または repository-bound MCP service を明示的に接続する;
-- Outcome、knowledge、status、diagnosis、recovery signal を読む。
+- [できることと制約を確認する](../capabilities.ja.md)
+- [リポジトリ自身の検証を確認する](../getting-started/calibration.ja.md)
+- [並行作業の調整を理解する](cross-wi-coordination.ja.md)
+- [実装知識を参照する](../reference/implementation-knowledge.ja.md)
+- [Task Outcome を理解する](task-outcome-report.ja.md)
+- [Human Benefit Report を理解する](human-benefit-report.ja.md)
 
-AI Cockpit は Repository Governance Layer です。Agent Runtime、identity provider、security sandbox、
-workflow scheduler、外部 audit system ではありません。MCP の `work_item_outcome` は Runtime が生成・検証した
-人間向け projection も返します。Agent または conversation layer は handoff を選択・表示・伝達しますが、
-projection をガバナンス権限に変えてはならず、unknown と decision boundary を保持してください。Release acceptance は
-typed isolation manifest と digest も記録し、Runtime write root として
-許可されるのは TMPDIR と CARGO_HOME だけです。
+AI Cockpit はリポジトリのガバナンスを記録します。Agent の実行環境、本人確認基盤、本番の隔離環境、スケジューラ、外部監査サービスではありません。
 
-[Getting started](../getting-started/README.ja.md) | [Operations](../operations/README.ja.md) |
-[Reference](../reference/README.ja.md) | [English](README.md) | [中文](README.zh-CN.md)
+[文書ホーム](../README.ja.md) | [English](README.md) | [简体中文](README.zh-CN.md)
