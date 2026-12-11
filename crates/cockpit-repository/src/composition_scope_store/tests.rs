@@ -59,8 +59,13 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
     let recovered = storage.attempt_lock(&running.attempt_id).unwrap().unwrap();
     let persisted = storage.claims().unwrap().pop().unwrap();
     assert_eq!(persisted, running);
-    assert!(storage.may_have_released(&persisted).unwrap());
-    assert!(!may_reconcile_composition_scope!(true, true, false));
+    let may_have_released = storage.may_have_released(&persisted).unwrap();
+    assert!(may_have_released);
+    assert!(!may_reconcile_composition_scope!(
+        true,
+        may_have_released,
+        false
+    ));
     let independent = sample("WI-C");
     assert!(independent.conflict(&persisted).is_none());
     let mut overlap = sample("WI-B");
@@ -69,7 +74,11 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
         overlap.conflict(&persisted).as_deref(),
         Some("participant WI-A")
     );
-    assert!(may_reconcile_composition_scope!(true, true, true));
+    assert!(may_reconcile_composition_scope!(
+        true,
+        may_have_released,
+        true
+    ));
     storage.remove(&persisted).unwrap();
     drop(recovered);
     assert!(storage.claims().unwrap().is_empty());

@@ -2580,7 +2580,7 @@ fn linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not() {
     let shared = linked("shared");
     let store = store(root.path());
     let stage = OutcomeStage::ComposableHead;
-    let mut provider_declaration = declaration(&provider, &[("api", stage.clone())], &[]);
+    let mut provider_declaration = declaration(&provider, &[("api", stage)], &[]);
     let claim = cockpit_protocol::ResourceClaim {
         resource_id: "shared-fixture-cache".into(),
         mode: cockpit_protocol::ResourceClaimMode::Exclusive,
@@ -2598,8 +2598,8 @@ fn linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not() {
             "WI-CONSUMER",
             declaration(
                 &consumer,
-                &[("derived", stage.clone())],
-                &[("WI-PROVIDER", "api", stage.clone())],
+                &[("derived", stage)],
+                &[("WI-PROVIDER", "api", stage)],
             ),
         ),
         (
