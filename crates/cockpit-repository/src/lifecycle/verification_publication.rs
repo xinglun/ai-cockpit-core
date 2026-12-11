@@ -966,9 +966,17 @@ fn record_verification_internal(
             ))
         })();
         if replaceable != Some(true) {
+            let message = if [&outcome_path, &report_path, &markdown_path]
+                .into_iter()
+                .all(|path| transaction.original(path).is_none())
+            {
+                "verification_recovery_projection_preserved: the old recovery binding claims an Outcome projection, but no bound projection was found. Preserve the exact Work Item. Restore only independently verified originals or ask an authorized person to retire the active Work Item. Repeated verification cannot restore the missing binding. Unrelated Work Items can continue."
+            } else {
+                "verification_recovery_projection_preserved: the prior verification, Outcome and reports must match before renewal; restore the exact matching artifacts or use authorized retirement"
+            };
             return Err(ObserverError::State {
                 path: outcome_path,
-                message: "verification_recovery_projection_preserved: the prior verification, Outcome and reports must match before renewal; restore the exact matching artifacts or use authorized retirement".into(),
+                message: message.into(),
             });
         }
         stable_repeat = false;
@@ -1005,12 +1013,23 @@ fn record_verification_internal(
         let has_projection = [&outcome_path, &report_path, &markdown_path]
             .into_iter()
             .any(|path| transaction.original(path).is_some());
-        let reconcile_blocked_outcome = super::finish::verification_reconciles_projection!(
+        let request_reconciliation = super::finish::verification_reconciles_projection!(
             recovery_retry_pending,
             contract_amendment_pending,
             rebind_reconciled_projection,
             !prior_evidence_present && decision.state != DecisionState::Red,
             has_projection
+        );
+        let outcome_present = transaction.original(&outcome_path).is_some();
+        if request_reconciliation && !outcome_present && has_projection {
+            return Err(ObserverError::State {
+                path: outcome_path.clone(),
+                message: "verification_recovery_projection_preserved: reports exist without their bound Outcome; restore the exact matching artifacts or use authorized retirement".into(),
+            });
+        }
+        let reconcile_blocked_outcome = super::finish::reconciliation_publishes_projection!(
+            request_reconciliation,
+            outcome_present
         );
         let mut summary: serde_json::Value = read_json(&summary_path)?;
         project_verification_summary(
@@ -1391,39 +1410,39 @@ fn project_verification_summary(
         .into();
     summary["preflightRepositorySnapshotDigest"] = refreshed_snapshot_digest.to_string().into();
     summary["preflightContractDigest"] = current_contract_digest.to_string().into();
-    if reconcile_blocked_outcome {
-        if recovery_retry_pending {
-            let decision_path = summary["recoveryRetryDecisionPath"]
-                .as_str()
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| ObserverError::State {
-                    path: summary_path.to_path_buf(),
-                    message: "pending retry is missing its exact decision path".into(),
-                })?;
-            let decision_digest = summary["recoveryRetryDecisionDigest"]
-                .as_str()
-                .filter(|value| valid_sha256_digest(value))
-                .ok_or_else(|| ObserverError::State {
-                    path: summary_path.to_path_buf(),
-                    message: "pending retry is missing its exact decision digest".into(),
-                })?;
-            let verification_evidence_digest =
-                cockpit_protocol::digest_json(evidence).map_err(|error| ObserverError::State {
-                    path: evidence_path.to_path_buf(),
-                    message: error.to_string(),
-                })?;
-            summary["recoveryRetryConsumed"] = serde_json::json!({
-                "schemaVersion": 1,
-                "decisionPath": decision_path,
-                "decisionDigest": decision_digest,
-                "contractDigest": current_contract_digest.to_string(),
-                "verificationEvidenceDigest": verification_evidence_digest.to_string(),
-                "repositorySnapshotDigest": evidence["repositorySnapshotDigest"],
-                "runtimeVersion": evidence["runtimeVersion"],
-                "runtimeDigest": evidence["runtimeDigest"],
-                "consumedAt": timestamp(),
-            });
-        }
+    if recovery_retry_pending {
+        let decision_path = summary["recoveryRetryDecisionPath"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| ObserverError::State {
+                path: summary_path.to_path_buf(),
+                message: "pending retry is missing its exact decision path".into(),
+            })?;
+        let decision_digest = summary["recoveryRetryDecisionDigest"]
+            .as_str()
+            .filter(|value| valid_sha256_digest(value))
+            .ok_or_else(|| ObserverError::State {
+                path: summary_path.to_path_buf(),
+                message: "pending retry is missing its exact decision digest".into(),
+            })?;
+        let verification_evidence_digest =
+            cockpit_protocol::digest_json(evidence).map_err(|error| ObserverError::State {
+                path: evidence_path.to_path_buf(),
+                message: error.to_string(),
+            })?;
+        summary["recoveryRetryConsumed"] = serde_json::json!({
+            "schemaVersion": 2,
+            "decisionPath": decision_path,
+            "decisionDigest": decision_digest,
+            "contractDigest": current_contract_digest.to_string(),
+            "verificationEvidenceDigest": verification_evidence_digest.to_string(),
+            "repositorySnapshotDigest": evidence["repositorySnapshotDigest"],
+            "runtimeVersion": evidence["runtimeVersion"],
+            "runtimeDigest": evidence["runtimeDigest"],
+            "consumedAt": timestamp(),
+        });
+    }
+    if recovery_retry_pending || reconcile_blocked_outcome {
         let summary_object = summary
             .as_object_mut()
             .expect("Work Item Summary is an object");
@@ -1432,6 +1451,8 @@ fn project_verification_summary(
         summary_object.remove("recoveryRetryDecisionPath");
         summary_object.remove("recoveryRetryDecisionDigest");
         summary_object.remove("recoveryRetryContractDigest");
+    }
+    if reconcile_blocked_outcome {
         summary["verificationRecoveryReconciled"] = cockpit_protocol::digest_json(evidence)
             .map_err(|error| ObserverError::State {
                 path: summary_path.to_path_buf(),
@@ -1704,9 +1725,6 @@ pub(super) fn refresh_active_outcome_after_recovery_verification(
     guard.require_subject(root, work_item_id)?;
     let active = root.join(".ai/work-items/active");
     let outcome_path = active.join(format!("{work_item_id}.outcome.json"));
-    if fs::symlink_metadata(&outcome_path).is_err() {
-        return Ok(());
-    }
     if !is_regular_non_symlink(&outcome_path)? {
         return Err(ObserverError::State {
             path: outcome_path,

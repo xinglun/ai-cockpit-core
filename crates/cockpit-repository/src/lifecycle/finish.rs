@@ -4,7 +4,10 @@ use super::*;
 mod finish_reopen_predecessor;
 #[path = "finish_report_protection_rule.rs"]
 mod finish_report_protection_rule;
-pub(super) use finish_report_protection_rule::verification_reconciles_projection;
+pub(super) use finish_report_protection_rule::{
+    reconciliation_publishes_projection, verification_reconciles_projection,
+    verification_retry_consumption_matches,
+};
 
 const UNJOURNALED_REPORT: &str = "finish_unjournaled_report_preserved";
 

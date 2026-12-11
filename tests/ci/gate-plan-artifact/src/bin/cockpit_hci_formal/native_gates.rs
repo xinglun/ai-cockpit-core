@@ -281,7 +281,10 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_exact_target_snapshot", &["collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target"]),
     ("ci_hci_configured_finish_recovery", &["configured_finish::configured_finish_preserves_unjournaled_reports_and_stops_retrying"]),
     ("ci_hci_ordinary_verification_without_projection", &["failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries"]),
-    ("ci_hci_finish_reverification_projection", &["verification_promotes_initial_yellow_preflight_and_allows_recovery"]),
+    ("ci_hci_finish_reverification_projection", &[
+        "verification_promotes_initial_yellow_preflight_and_allows_recovery",
+        "lifecycle::recovery_retry_consumption_tests::consumed_retry_receipt_remains_valid_after_verification",
+    ]),
     ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result"]),
     ("ci_hci_coordination_committed_receipt_projection", &["committed_coordination_registration_survives_projection_io_failure_in_cli_and_mcp", "coordination_cli_and_mcp_queries_preserve_store_bytes_across_processes"]),
     ("ci_hci_preparatory_probe_retry", &["workspace_package_runner::probe_tests::workspace_metadata_rejects_output_beyond_the_read_only_probe_budget", "workspace_package_runner::probe_tests::preparatory_capture_reports_deadline_and_bound_diagnostics_without_replay", "dependency_audit::tests::registered_audit_handler_preserves_facts_and_only_retries_with_a_bound_host"]),

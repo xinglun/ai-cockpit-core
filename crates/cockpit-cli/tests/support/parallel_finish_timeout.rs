@@ -241,6 +241,18 @@ fn timeout_custody_is_local_and_does_not_block_an_independent_archive() {
         timed_out["executionRecords"][0]["commandDigest"]
     );
     assert_eq!(success["executionRecords"][0]["timedOut"], false);
+    let summary_path = a.join(format!(".ai/work-items/active/{first}.summary.json"));
+    let summary_before: Value = serde_json::from_slice(&fs::read(&summary_path).unwrap()).unwrap();
+    assert!(summary_before["verificationRecoveryReconciled"].is_null());
+    fs::remove_file(&release).unwrap();
+    let second_timeout = invoke(&a, &verify, false);
+    assert_eq!(second_timeout["executionRecords"][0]["timedOut"], true);
+    assert_eq!(fs::read(&b_manifest).unwrap(), b_bytes);
+    fs::write(&release, b"resume again").unwrap();
+    let second_success = invoke(&a, &verify, true);
+    assert_eq!(second_success["executionRecords"][0]["timedOut"], false);
+    let summary_after: Value = serde_json::from_slice(&fs::read(&summary_path).unwrap()).unwrap();
+    assert!(summary_after["verificationRecoveryReconciled"].is_null());
     invoke(&a, &["finish", "--id", first], true);
     let archived_a = invoke(&a, &["archive", "--id", first], true);
     assert!(archived_a.to_string().contains("Ask an authorized person"));
@@ -258,8 +270,12 @@ fn timeout_custody_is_local_and_does_not_block_an_independent_archive() {
     )
     .unwrap();
     let entries = summary["processCleanup"]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert_ne!(entries[0]["executionId"], entries[1]["executionId"]);
+    assert_eq!(entries.len(), 4);
+    let unique_ids = entries
+        .iter()
+        .map(|entry| entry["executionId"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(unique_ids.len(), 4);
     assert_eq!(
         entries[0]["executionId"],
         local["entries"][0]["executionId"]

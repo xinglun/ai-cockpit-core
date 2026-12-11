@@ -524,7 +524,7 @@ fn retry_recovery_binding_matches(
             || CONSUMED_FIELDS
                 .iter()
                 .any(|field| !object.contains_key(*field))
-            || consumed["schemaVersion"] != serde_json::json!(1)
+            || !matches!(consumed["schemaVersion"].as_u64(), Some(1 | 2))
         {
             return Ok(false);
         }
@@ -547,19 +547,22 @@ fn retry_recovery_binding_matches(
                 message: error.to_string(),
             })?;
         let current_contract_digest = contract_digest(contract_path)?;
-        if summary["verificationRecoveryReconciled"]
-            != serde_json::json!(evidence_digest.to_string())
-            || consumed["verificationEvidenceDigest"]
-                != serde_json::json!(evidence_digest.to_string())
-            || consumed["contractDigest"] != serde_json::json!(current_contract_digest.to_string())
-            || consumed["repositorySnapshotDigest"] != evidence["repositorySnapshotDigest"]
-            || consumed["runtimeVersion"] != evidence["runtimeVersion"]
-            || consumed["runtimeDigest"] != evidence["runtimeDigest"]
-            || evidence["workItemId"] != serde_json::json!(work_item_id)
-            || evidence["repositoryId"] != serde_json::json!(repository_id(root).to_string())
-            || evidence["contractDigest"] != serde_json::json!(current_contract_digest.to_string())
-            || evidence["passed"] != serde_json::json!(true)
-        {
+        let exact_consumption = consumed["verificationEvidenceDigest"]
+            == serde_json::json!(evidence_digest.to_string())
+            && consumed["contractDigest"] == serde_json::json!(current_contract_digest.to_string())
+            && consumed["repositorySnapshotDigest"] == evidence["repositorySnapshotDigest"]
+            && consumed["runtimeVersion"] == evidence["runtimeVersion"]
+            && consumed["runtimeDigest"] == evidence["runtimeDigest"]
+            && evidence["workItemId"] == serde_json::json!(work_item_id)
+            && evidence["repositoryId"] == serde_json::json!(repository_id(root).to_string())
+            && evidence["contractDigest"] == serde_json::json!(current_contract_digest.to_string())
+            && evidence["passed"] == serde_json::json!(true);
+        if !super::finish::verification_retry_consumption_matches!(
+            consumed["schemaVersion"] == serde_json::json!(1),
+            summary["verificationRecoveryReconciled"]
+                == serde_json::json!(evidence_digest.to_string()),
+            exact_consumption
+        ) {
             return Ok(false);
         }
         (

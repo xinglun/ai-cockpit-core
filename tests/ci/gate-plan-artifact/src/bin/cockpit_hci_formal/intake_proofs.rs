@@ -385,7 +385,16 @@ const FINISH_REPORT_PROTECTION: ProofRegistration = ProofRegistration {
     assertion: "assert(can_replace)",
 };
 
+const PHANTOM_RECOVERY_PROJECTION_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: FINISH_REPORT_PROTECTION.path,
+    positive: "finish_report_protection::admitting_retry_is_not_publication",
+    negative: "finish_report_protection::retry_with_no_outcome_can_claim_publication",
+    assertion: "reconciliation_publishes_projection!(true, false)",
+};
+
 const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/lifecycle/recovery_admission.rs",
+    "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs",
     "crates/cockpit-cli/tests/cli_mcp_outcome_parity.rs",
     "crates/cockpit-repository/src/lifecycle/verification_publication.rs",
     "crates/cockpit-repository/tests/lifecycle_order.rs",
@@ -1177,6 +1186,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
     ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
     ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),

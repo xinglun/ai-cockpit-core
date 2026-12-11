@@ -327,6 +327,24 @@ fn verification_promotes_initial_yellow_preflight_and_allows_recovery() {
         .path()
         .join(".ai/evidence/WI-ORDER-RECOVER.verification.json");
     let prior_evidence = fs::read(&evidence_path).expect("prior evidence");
+    fs::remove_file(&report_path).expect("remove only the synthetic markdown member");
+    let missing = record_verification(
+        directory.path(),
+        "WI-ORDER-RECOVER",
+        &serde_json::json!({"passed": true, "nodesPlanned": 1}),
+        "0.2.8",
+        &Digest::sha256_bytes(b"runtime"),
+    )
+    .expect_err("one missing report cannot turn a publication into a fresh projection");
+    assert!(
+        missing
+            .to_string()
+            .contains("verification_recovery_projection_preserved"),
+        "{missing}"
+    );
+    assert!(!report_path.exists());
+    assert_eq!(fs::read(&evidence_path).unwrap(), prior_evidence);
+    fs::write(&report_path, &report).unwrap();
     let changed_report = b"operator-preserved report
 ";
     fs::write(&report_path, changed_report).unwrap();
@@ -393,6 +411,18 @@ fn verification_promotes_initial_yellow_preflight_and_allows_recovery() {
         refreshed_outcome["evidenceDigest"], current_evidence_digest,
         "reverification must refresh the exact replaceable projection"
     );
+    for (name, claim) in [
+        ("task-report.json", "taskReportDigest"),
+        ("task-report.md", "taskReportMarkdownDigest"),
+    ] {
+        let path = directory
+            .path()
+            .join(format!(".ai/work-items/active/WI-ORDER-RECOVER.{name}"));
+        assert_eq!(
+            refreshed_outcome[claim],
+            Digest::sha256_bytes(&fs::read(path).unwrap()).to_string()
+        );
+    }
     finish_work_item(directory.path(), "WI-ORDER-RECOVER").expect("finish after recovery");
     let finished_summary: serde_json::Value = serde_json::from_slice(
         &fs::read(
