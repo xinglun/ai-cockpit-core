@@ -2639,8 +2639,8 @@ fn linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not() {
             .stale_head_registrations
             .contains_key("WI-PROVIDER")
     );
-    let independent = check("WI-INDEPENDENT");
-    assert!(independent.allowed, "{independent:?}");
+    let independent_admission = check("WI-INDEPENDENT");
+    assert!(independent_admission.allowed, "{independent_admission:?}");
     for id in ["WI-CONSUMER", "WI-TRANSITIVE", "WI-SHARED"] {
         let affected = check(id);
         assert!(!affected.allowed, "{affected:?}");
