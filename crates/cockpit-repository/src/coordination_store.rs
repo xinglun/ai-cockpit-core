@@ -81,6 +81,16 @@ pub enum CoordinationError {
         "registration HEAD changed for {work_item_id}: refresh that Work Item registration with its current HEAD"
     )]
     RegistrationHeadChanged { work_item_id: String },
+    #[error(
+        "composition_scope_conflict: {subject} is held by {owning_work_item_id} attempt {owning_attempt_id}; inspect the owning Work Item Outcome; do not retry automatically"
+    )]
+    CompositionScopeConflict {
+        subject: String,
+        owning_work_item_id: String,
+        owning_attempt_id: String,
+        owning_worktree: String,
+        human_action_required: bool,
+    },
     #[error("coordination record requires recovery: {0}")]
     RecoveryRequired(String),
     #[error("coordination request transition is invalid: {from:?} -> {to:?}")]

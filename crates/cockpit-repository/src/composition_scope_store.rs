@@ -28,6 +28,7 @@ pub(crate) struct CompositionScopeClaim {
     pub(crate) attempt_id: String,
     pub(crate) run_nonce: String,
     pub(crate) owner_work_item_id: String,
+    owner_worktree: String,
     pub(crate) generation: u64,
     pub(crate) binding: CompositionBinding,
     resources: Vec<ResourceClaim>,
@@ -62,6 +63,7 @@ impl CompositionScopeClaim {
             return Err(state("the exact composition scope cannot be observed"));
         }
         let mut resources = Vec::new();
+        let mut owner_worktree = None;
         for (index, id) in binding.participant_work_items.iter().enumerate() {
             let registered = store.read_composition_scope_registration(id)?;
             if registered.work_item_id != *id
@@ -75,12 +77,17 @@ impl CompositionScopeClaim {
                 )));
             }
             resources.extend(registered.declaration.resource_claims.iter().cloned());
+            if id == owner_work_item_id {
+                owner_worktree = Some(registered.worktree_path);
+            }
         }
         Ok(Self {
             schema_version: 1,
             attempt_id,
             run_nonce,
             owner_work_item_id: owner_work_item_id.to_owned(),
+            owner_worktree: owner_worktree
+                .ok_or_else(|| state("missing composition owner worktree"))?,
             generation,
             binding,
             resources,
@@ -268,17 +275,24 @@ impl<'a> CompositionScopeLease<'a> {
                 ) {
                     storage.remove(&occupied)?;
                 } else {
-                    return Err(state(&format!(
-                        "composition_scope_conflict: {conflict} is held by {} attempt {}; this request has not started. Inspect the owning Work Item's Outcome and wait for its verified completion or exact stop recovery; do not retry automatically",
-                        occupied.owner_work_item_id, occupied.attempt_id
-                    )));
+                    return Err(CoordinationError::CompositionScopeConflict {
+                        subject: conflict,
+                        owning_work_item_id: occupied.owner_work_item_id,
+                        owning_attempt_id: occupied.attempt_id,
+                        owning_worktree: occupied.owner_worktree,
+                        human_action_required: attempt_lock.is_some() && armed,
+                    });
                 }
             }
-            let attempt_lock = storage.attempt_lock(&claim.attempt_id)?
+            let attempt_lock = storage
+                .attempt_lock(&claim.attempt_id)?
                 .ok_or_else(|| state("the exact composition attempt already has an owner"))?;
             storage.write(&claim_name(&claim.attempt_id), &encode(&claim)?)?;
             Ok(Self {
-                store, storage, claim, _attempt_lock: attempt_lock,
+                store,
+                storage,
+                claim,
+                _attempt_lock: attempt_lock,
                 _compatibility_lock: compatibility,
             })
         })

@@ -184,14 +184,23 @@ pub(super) fn run_composition_command(
     }
     input.repository_root = repo.clone();
     let store = collaboration_store(&repo, runtime, true)?;
-    let attempt = cockpit_repository::run_admitted_composition_with_retry(
+    let attempt = match cockpit_repository::run_admitted_composition_with_retry(
         &store,
         &work_item_id,
         generation,
         input,
         retry_attempt,
-    )
-    .context("run admitted composition")?;
+    ) {
+        Ok(attempt) => attempt,
+        Err(error) => {
+            if let Some(response) =
+                cockpit_repository::composition_scope_conflict_response(&error, &work_item_id)
+            {
+                println!("{}", serde_json::to_string_pretty(&response)?);
+            }
+            return Err(error).context("run admitted composition");
+        }
+    };
     let response =
         cockpit_repository::composition_mutation_response(&store, &attempt, &work_item_id)
             .context("encode composition invocation result")?;

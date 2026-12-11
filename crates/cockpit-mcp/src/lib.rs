@@ -504,14 +504,19 @@ fn work_item_composition(
     }
     input.repository_root = repo.to_path_buf();
     let store = collaboration_store(repo, runtime, true)?;
-    let attempt = cockpit_repository::run_admitted_composition_with_retry(
+    let attempt = match cockpit_repository::run_admitted_composition_with_retry(
         &store,
         work_item_id,
         generation,
         input,
         retry,
-    )
-    .map_err(|error| error.to_string())?;
+    ) {
+        Ok(attempt) => attempt,
+        Err(error) => {
+            return cockpit_repository::composition_scope_conflict_response(&error, work_item_id)
+                .ok_or_else(|| error.to_string());
+        }
+    };
     cockpit_repository::composition_mutation_response(&store, &attempt, work_item_id)
         .map_err(|error| error.to_string())
 }

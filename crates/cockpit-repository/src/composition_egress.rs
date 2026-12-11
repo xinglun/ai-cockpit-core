@@ -96,6 +96,56 @@ pub fn composition_mutation_response(
     Ok(response)
 }
 
+pub fn composition_scope_conflict_response(
+    error: &crate::CollaborationExecutionError,
+    work_item_id: &str,
+) -> Option<Value> {
+    let crate::CollaborationExecutionError::Coordination(
+        crate::CoordinationError::CompositionScopeConflict {
+            subject,
+            owning_work_item_id,
+            owning_attempt_id,
+            owning_worktree,
+            human_action_required,
+        },
+    ) = error
+    else {
+        return None;
+    };
+    let (en, ja, zh) = if *human_action_required {
+        (
+            "The occupying run could not be confirmed stopped. Review its Outcome and follow its authorized recovery options. Do not retry automatically.",
+            "占有側の実行停止を確認できません。占有側の Outcome を確認し、許可された復旧手順に従ってください。自動再試行はしないでください。",
+            "无法确认占用方已经停止。查看占用方的 Outcome，按其中允许的恢复选项处理。不要自动重试。",
+        )
+    } else {
+        (
+            "This request did not start. No handoff is needed now. Check the occupying Work Item Outcome after it finishes. Do not retry automatically.",
+            "この要求は開始していません。今は引き継ぎ不要です。占有側の完了後に、その WI の Outcome を確認してください。自動再試行はしないでください。",
+            "本次请求未启动，现在不用接手。等占用方结束后，查看它的 Outcome。不要自动重试。",
+        )
+    };
+    Some(serde_json::json!({
+        "invocationStatus": {
+            "state": "blocked_before_execution",
+            "signal": "red",
+            "reason": "composition_scope_conflict",
+            "workItemId": work_item_id,
+            "owningWorkItemId": owning_work_item_id,
+            "owningAttemptId": owning_attempt_id,
+            "subject": subject,
+            "humanActionRequired": human_action_required,
+            "automaticRetry": false,
+            "nextAction": "inspect_owning_work_item_outcome",
+            "outcomeCliArgs": ["work-item", "outcome", "--repo", owning_worktree, "--id", owning_work_item_id, "--json"],
+            "outcomeMcpTool": "work_item_outcome",
+            "outcomeMcpRepo": owning_worktree,
+            "outcomeMcpArguments": {"workItemId": owning_work_item_id},
+            "guidance": {"en": en, "ja": ja, "zh": zh}
+        }
+    }))
+}
+
 pub fn composition_invocation_refused(response: &Value) -> bool {
     response
         .pointer("/invocationStatus/state")

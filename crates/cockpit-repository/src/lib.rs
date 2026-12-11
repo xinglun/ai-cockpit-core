@@ -80,7 +80,10 @@ mod authorization_rules;
 mod ci_admission;
 mod collaboration;
 mod composition_egress;
-pub use composition_egress::{composition_invocation_refused, composition_mutation_response};
+pub use composition_egress::{
+    composition_invocation_refused, composition_mutation_response,
+    composition_scope_conflict_response,
+};
 mod coordination_egress;
 pub use coordination_egress::coordination_mutation_response;
 mod composition_scope_rule;

@@ -8,6 +8,7 @@ fn sample(id: &str) -> CompositionScopeClaim {
         attempt_id: format!("attempt-{id}"),
         run_nonce: format!("nonce-{id}"),
         owner_work_item_id: id.into(),
+        owner_worktree: "fixture-path".into(),
         generation: 1,
         binding: CompositionBinding {
             schema_version: 1,
@@ -72,4 +73,51 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
     storage.remove(&persisted).unwrap();
     drop(recovered);
     assert!(storage.claims().unwrap().is_empty());
+}
+
+#[test]
+fn composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff() {
+    for human_action_required in [false, true] {
+        let error = CoordinationError::CompositionScopeConflict {
+            subject: "participant WI-A".into(),
+            owning_work_item_id: "WI-A".into(),
+            owning_attempt_id: "A-running-attempt".into(),
+            owning_worktree: "owner/worktree with spaces".into(),
+            human_action_required,
+        };
+        let response = crate::composition_scope_conflict_response(&error.into(), "WI-B").unwrap();
+        assert!(crate::composition_invocation_refused(&response));
+        assert!(response.get("result").is_none());
+        let status = &response["invocationStatus"];
+        assert_eq!(status["reason"], "composition_scope_conflict");
+        assert_eq!(status["signal"], "red");
+        assert_eq!(status["workItemId"], "WI-B");
+        assert_eq!(status["owningWorkItemId"], "WI-A");
+        assert_eq!(status["owningAttemptId"], "A-running-attempt");
+        assert_eq!(status["humanActionRequired"], human_action_required);
+        assert_eq!(status["automaticRetry"], false);
+        assert_eq!(status["nextAction"], "inspect_owning_work_item_outcome");
+        assert_eq!(
+            status["outcomeCliArgs"],
+            serde_json::json!([
+                "work-item",
+                "outcome",
+                "--repo",
+                "owner/worktree with spaces",
+                "--id",
+                "WI-A",
+                "--json"
+            ]),
+        );
+        assert_eq!(status["outcomeMcpRepo"], "owner/worktree with spaces");
+        assert_eq!(status["outcomeMcpArguments"]["workItemId"], "WI-A");
+        for language in ["en", "ja", "zh"] {
+            assert!(
+                status["guidance"][language]
+                    .as_str()
+                    .unwrap()
+                    .contains("Outcome")
+            );
+        }
+    }
 }
