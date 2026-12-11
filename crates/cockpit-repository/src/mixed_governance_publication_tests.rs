@@ -195,7 +195,11 @@ fn interrupt(root: &Path, phase: &str) {
         .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker);
     let (stdout, stderr) = capture_fixture_worker(&mut command, &root.join(".git"));
     let diagnostics = || fixture_worker_diagnostics(&stdout, &stderr);
-    let mut child = Running(command.spawn().expect("start mixed-publication fixture worker"));
+    let mut child = Running(
+        command
+            .spawn()
+            .expect("start mixed-publication fixture worker"),
+    );
     let deadline = Instant::now() + Duration::from_secs(20);
     while !marker.exists() {
         assert!(
