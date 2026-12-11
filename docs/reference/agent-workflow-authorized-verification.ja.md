@@ -30,6 +30,8 @@ verificationGate: docs_acceptance
 
 ## 範囲を限定したタスク認可
 
+Rule ID: `authorization.bounded-task`
+
 完全なネイティブ `governanceProfile.taskAuthorization` を明示して選択します。従来モードと strict モードは変更しません。CLI `start --task-authorization <policy.json>` または MCP `work_item_start.taskAuthorization` で型付き宣言を保存します。新しい所有者判断が必要な場合は staged 起項（MCP `prepare:false`、CLI は `--prepare` を省略）でシナリオ・コマンド・入力参照を先に保存し、その後 preflight、実際のレビュー、checkpoint を行います。MCP の既存既定値 `prepare:true` は互換です。
 
 ポリシーは `schemaVersion:1`、明示的な `agentActor`、`authoritySource`、有限の `allowedActions` とその部分集合 `closeoutActions`、任意の RFC3339 `expiresAt` を含みます。公開操作には `publicTarget` の `provider`、`repository`、`baseBranch` が必要です。ネイティブ所有者判断は repository・WI・目標・ファイル・操作・検証基準を束縛します。caller ファイルや actor 文字列は人間／外部の本人認証ではなく、ホストや provider の権限を与えません。
@@ -40,8 +42,9 @@ verificationGate: docs_acceptance
 
 認可は交付完了・撤回・期限の最初の事象で終了します。controls の `taskAuthorizationTermination` に `schemaVersion:1`、現在の `grantId`、`decision:"withdrawn"` または `"completed"`、明示 caller、reason を記録します。不変の記録は冪等で、権限を狭めるだけであり、認可復活や業務成功を作りません。各境界で期限を確認し、残り時間が不変の宣言済み予算より短い場合は子プロセスを開始しません。実行中の操作は安全な境界で観測し、盲目的にロールバックしません。
 
-archive 後は宣言済み残余交付／資源操作だけが可能です。別途有効なネイティブの人間 close 後は、事前認可済み closeout 公開と補助資源整理だけを許し、ソース作業を再開できません。交付完了時は completed を記録し、撤回や期限で停止します。人間 close は別判断です。本 WI はこの機能で自己承認せず、共有 Runtime・外部 B・本番権限を有効化しません。
+archive 後は宣言済み残余交付／資源操作だけが可能です。別途有効なネイティブの人間 close 後は、事前認可済み closeout 公開と補助資源整理だけを許し、ソース作業を再開できません。交付完了時は completed を記録し、撤回や期限で停止します。人間 close は別判断です。この機能は明示的に選択するもので、自己承認、共有 Runtime の置換、外部や本番への権限付与は行いません。
 
+Contract の `scope` には正確なパス、`src/**` のような対応済みディレクトリ接頭辞、または固定ディレクトリ下のファイル名コンポーネント内の `*` を指定できます。`*` は `/` をまたぎません。authorization request の `paths` は引き続き正確な相対パスです。Runtime は具体的なパスの membership と pattern 同士の overlap を分けて判定します。危険な形式や未対応形式は unknown のままで認可しません。`outOfScope` に一致する場合、または非該当を確認できない場合も拒否します。同じ WI の digest receipt は限定された filename pattern で扱えるため、digest ごとに scope を追加する必要はありません。
 
 ## 管理された軽量事前検査エントリ
 

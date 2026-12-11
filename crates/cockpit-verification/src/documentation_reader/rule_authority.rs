@@ -21,6 +21,33 @@ pub(super) fn check(root: &Path, rules: &[Rule], findings: &mut Vec<String>) {
     check_loaded(rules, |path| read_page(root, path), findings);
 }
 
+pub(super) fn check_declared_rules(
+    path: &Path,
+    text: &str,
+    rules: &[Rule],
+    findings: &mut Vec<String>,
+) {
+    if !text.contains("Rule ID:") {
+        return;
+    }
+    for (line, heading) in Parsed::new(text).markers {
+        let admitted = marker(line).is_some_and(|id| {
+            rules.iter().any(|rule| {
+                rule.id == id
+                    && rule.owner.iter().any(|section| {
+                        Path::new(section.path) == path && Some(section.heading) == heading
+                    })
+            })
+        });
+        if !admitted {
+            findings.push(format!(
+                "{}: {line:?} is outside its registered owner section; register a unique trilingual owner or link to it, then rerun documentation acceptance",
+                path.display(),
+            ));
+        }
+    }
+}
+
 fn read_page(root: &Path, relative: &str) -> Result<String, String> {
     let mut path = root.to_owned();
     let components = Path::new(relative).components();

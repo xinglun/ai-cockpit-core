@@ -836,15 +836,15 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
 
 ## 完整起项与显式受托开发审阅
 
-[查看操作流程](command-workflows.zh-CN.md#完整起项与显式受托开发审阅).
+[查看规则](command-workflows.zh-CN.md#完整起项与显式受托开发审阅)
 
 ## 限定任务授权
 
-[查看操作流程](command-workflows.zh-CN.md#限定任务授权).
+[查看规则](agent-workflow-authorized-verification.zh-CN.md#限定任务授权)
 
 ### 追加式批量授权生命周期
 
-[查看操作流程](command-workflows.zh-CN.md#追加式批量授权生命周期).
+[查看规则](command-workflows.zh-CN.md#追加式批量授权生命周期)
 
 ### 显式用量来源导入
 

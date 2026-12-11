@@ -881,15 +881,15 @@ Agent は次の順序で capability を発見します。repository-bound の st
 
 ## 完全な開始計画と明示的な委任開発レビュー
 
-[運用手順を読む](command-workflows.ja.md#完全な開始計画と明示的な委任開発レビュー).
+[規則を読む](command-workflows.ja.md#完全な開始計画と明示的な委任開発レビュー)
 
 ## 範囲を限定したタスク認可
 
-[運用手順を読む](command-workflows.ja.md#範囲を限定したタスク認可).
+[規則を読む](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可)
 
 ### 追記専用の一括認可ライフサイクル
 
-[運用手順を読む](command-workflows.ja.md#追記専用の一括認可ライフサイクル).
+[規則を読む](command-workflows.ja.md#追記専用の一括認可ライフサイクル)
 
 ### 明示的な使用量ソースの取込み
 

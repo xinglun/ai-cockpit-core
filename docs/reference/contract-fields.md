@@ -136,58 +136,8 @@ authorization decision.
 
 ## Complete initial plans and explicit delegated development review
 
-`start --scenario-coverage <json-file>` accepts an array of the existing typed
-`ScenarioCoverageEntry` values. MCP `work_item_start.scenarioCoverage` uses the
-same type and repository validator. Initial entries must be unverified with
-empty evidence; invalid input creates no lifecycle records. Plans are saved
-before the first preflight. Omitted options preserve the legacy shape.
-
-`start --development-review <json-file>` and MCP `developmentReview` select an
-explicit Work Item policy stored at `governanceProfile.developmentReview`.
-Absence remains strict. The exact baseline containing this opt-in still needs
-its formal native owner preflight review. Merely claiming an actor, source or
-an arbitrary approval file does not establish delegation.
-
-```json
-{"schemaVersion":1,"reviewerActor":"agent:reviewer","authoritySource":"user:explicit-bounded-delegation","allowedChanges":["append_scenarios","fill_verification_plan","append_verification"],"preapprovedCommands":["cargo test --locked"]}
-```
-
-A typed amendment may supply optional `developmentReview` AuthorityEvidence:
-explicit agent/source, `assurance=self_declared`, and the sole operation
-`review_development_amendment`. The finite allowlist permits only adding a
-required unverified scenario with empty evidence and an exact declared or
-preapproved check, filling an empty existing verification plan with such a
-check, or appending an exact owner-preapproved command. Existing order and
-checks remain. Scope, permissions, risk, policy, acceptance and arbitrary
-command changes remain on the normal human/deny path.
-
-The Runtime captures a separate `delegatedReview` in the native prepared and
-committed amendment chain under the lifecycle lock. It binds the owner
-baseline/receipt, policy, repository/WI, request/change set, before/after
-Contract, source snapshot and Runtime. Missing, renamed, altered, foreign or
-partial records reject. The old owner receipt is immutable, and agent review
-never becomes `decisionEvidence` or discharges close, findings, failed checks,
-stronger explicit human/provider policies or host/GitHub approval.
-
-This is local provenance, not external identity authentication or protection
-against an actor rewriting all local writable records. Shared Runtime and
-production configuration are unchanged. Production use requires separate
-explicit owner opt-in and a fresh owner review; delegated technical judgment
-can be wrong. Cross-WI goal expiry/revocation and external B remain outside
-this slice. A reduced number of prompts in an isolated test is not measured
-real-world benefit.
-
+[Read the rule](command-workflows.md#complete-initial-plans-and-explicit-delegated-development-review)
 
 ## Bounded task authorization
 
-Opt in with a complete native `governanceProfile.taskAuthorization` policy; legacy and strict mode remain unchanged. Initial CLI `start --task-authorization <policy.json>` and MCP `work_item_start` with `taskAuthorization` save this typed policy. For a new owner decision, use staged start (`prepare:false` in MCP; omit CLI `--prepare`) so all declarations and source references are present before preflight, actual owner review and checkpoint. MCP's existing prepared default remains `true`.
-
-The policy contains `schemaVersion:1`, an explicit `agentActor`, `authoritySource`, finite `allowedActions`, a subset `closeoutActions`, optional RFC3339 `expiresAt`, and an explicit `publicTarget` (`provider`, `repository`, `baseBranch`) when public actions are included. The native owner decision binds repository, Work Item, goal, paths, actions and verification standard. A caller file, actor string, or self-declared source is not human or external identity authentication. No host/provider approval is granted by this local mechanism.
-
-For supported operations pass the actual typed caller (`schemaVersion`, `actor`, `authoritySource`, `assurance:"self_declared"`) using CLI `--task-caller <caller.json>` or MCP `taskCaller`. The Runtime repeats the current boundary checks under the Work Item lock, including at actual verification process spawn and cache-drift fallback. Calls without context do not inherit the configured actor. Unsupported Task-mode legacy closeout registration is refused explicitly. Resource targets currently require an exact GitHub PR URL matching the owner-bound repository and base; bind a new resource after archive without rewriting the owner Contract.
-
-Resume with per-WI CLI `work-item status --json --authorization-request <request.json>` or MCP `work_item_status.authorizationRequest`. The strict request contains `schemaVersion:1`, `caller`, `action`, exact relative `paths`, and optional `publicTarget`. It is incompatible with all-WI queries. The response separates authority, evidence freshness, current action admission and `nextAction`: continue, reverify, resolve the current gate, check the native operation boundary (`check_operation_boundary`), check the host boundary, or stop. A query result is not a cached permit. Normal in-scope source commits preserve the grant; they can invalidate test evidence and require actual revalidation. New scope, permission, goal or acceptance/command changes still use the existing owner/mechanical-review rules.
-
-Authority ends on delivery completion, withdrawal or the declared deadline, whichever happens first. To narrow the exact current grant, record `taskAuthorizationTermination` through controls with `schemaVersion:1`, current `grantId`, `decision:"withdrawn"` or `"completed"`, explicit `caller` and `reason`. The immutable bound record is idempotent and cannot restore authority or manufacture business success. Expiry is checked again at each boundary; a child is not started when the remaining time cannot fit its immutable declared budget. An already running effect is observed at its safe boundary, not blindly rolled back.
-
-Archived work permits only declared remaining delivery/resource actions. After a separately valid native human close, only explicitly preauthorized native closeout publication and auxiliary cleanup remain eligible; source work cannot reopen. Mark delivery completed when these duties finish, or stop at withdrawal/deadline. Human close remains separate. This feature is opt-in source functionality; this Work Item does not enable it for itself, replace the shared Runtime, enable external B, or activate production permissions.
+[Read the rule](agent-workflow-authorized-verification.md#bounded-task-authorization)

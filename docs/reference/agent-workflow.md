@@ -331,7 +331,7 @@ substitute for the reviewed branch/PR workflow.
 
 ## Bounded task authorization
 
-Read this section in [Bounded task authorization](agent-workflow-authorized-verification.md#bounded-task-authorization).
+[Read the rule](agent-workflow-authorized-verification.md#bounded-task-authorization)
 
 ## Managed cheap-first verification entry
 

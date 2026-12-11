@@ -198,7 +198,7 @@ archive 等生成文件必须由 Runtime 生成，不得手工编辑。
 
 ## 限定任务授权
 
-本节见 [限定任务授权](agent-workflow-authorized-verification.zh-CN.md#限定任务授权).
+[查看规则](agent-workflow-authorized-verification.zh-CN.md#限定任务授权)
 
 ## 受管的廉价前检入口
 

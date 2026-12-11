@@ -13,11 +13,6 @@ const PARITY: [&str; 3] = [
     "docs/reference/reference-parity.zh-CN.md",
 ];
 
-const PROVIDER: [&str; 3] = [
-    "docs/reference/provider-reconciliation-boundary.md",
-    "docs/reference/provider-reconciliation-boundary.zh-CN.md",
-    "docs/reference/provider-reconciliation-boundary.ja.md",
-];
 
 const ENTRY_README: &str = ".ai/README.md";
 const ORDINARY_GUIDE: &str = "agents/skills/ordinary-work-item.md";
@@ -164,7 +159,6 @@ impl MarkerAudit<'_> {
             "projected",
             "absent",
         ];
-        self.require_markers(PROVIDER, &layout_fields);
         for (index, (suffix, source, tag, workflow_resource, resource, layout)) in
             SOURCE_ROUTES.into_iter().enumerate()
         {

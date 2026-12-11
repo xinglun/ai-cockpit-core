@@ -183,3 +183,23 @@ fn accepts_registered_nested_navigation_and_rejects_the_same_unregistered_subsec
             .any(|finding| finding.contains("delegate directly to"))
     );
 }
+
+#[test]
+fn declaration_in_an_unregistered_page_is_red_but_a_fenced_example_is_not_authority() {
+    let mut findings = Vec::new();
+    let page = Path::new("not-in-the-registry.md");
+    check_declared_rules(
+        page,
+        "## Example\n\n```md\nRule ID: `rule-one`\n```\n",
+        &[RULE],
+        &mut findings,
+    );
+    assert!(findings.is_empty());
+    check_declared_rules(
+        page,
+        "## Second owner\n\nRule ID: `rule-one`\n",
+        &[RULE],
+        &mut findings,
+    );
+    assert!(findings[0].contains("outside its registered owner section"));
+}

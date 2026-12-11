@@ -220,7 +220,7 @@ records です。`docs/archive/**` と reference material は、人または Con
 
 ## 範囲を限定したタスク認可
 
-移動先: [範囲を限定したタスク認可](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可).
+[規則を読む](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可)
 
 ## 管理された軽量事前検査エントリ
 

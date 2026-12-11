@@ -60,6 +60,54 @@ const LAYOUT: [&str; 3] = [
     "显式生命周期布局证据",
 ];
 
+const AUTHORIZATION: [&str; 3] = [
+    "docs/reference/agent-workflow-authorized-verification.md",
+    "docs/reference/agent-workflow-authorized-verification.ja.md",
+    "docs/reference/agent-workflow-authorized-verification.zh-CN.md",
+];
+
+const COMMAND_WORKFLOWS: [&str; 3] = [
+    "docs/reference/command-workflows.md",
+    "docs/reference/command-workflows.ja.md",
+    "docs/reference/command-workflows.zh-CN.md",
+];
+
+const COMMANDS: [&str; 3] = [
+    "docs/reference/commands.md",
+    "docs/reference/commands.ja.md",
+    "docs/reference/commands.zh-CN.md",
+];
+
+const CONTRACT_FIELDS: [&str; 3] = [
+    "docs/reference/contract-fields.md",
+    "docs/reference/contract-fields.ja.md",
+    "docs/reference/contract-fields.zh-CN.md",
+];
+
+const PROVIDER_BOUNDARY: [&str; 3] = [
+    "docs/reference/provider-reconciliation-boundary.md",
+    "docs/reference/provider-reconciliation-boundary.ja.md",
+    "docs/reference/provider-reconciliation-boundary.zh-CN.md",
+];
+
+const BOUNDED_TASK: [&str; 3] = [
+    "Bounded task authorization",
+    "範囲を限定したタスク認可",
+    "限定任务授权",
+];
+
+const BATCH_LIFECYCLE: [&str; 3] = [
+    "Append-only batch authorization lifecycle",
+    "追記専用の一括認可ライフサイクル",
+    "追加式批量授权生命周期",
+];
+
+const DELEGATED_PLAN: [&str; 3] = [
+    "Complete initial plans and explicit delegated development review",
+    "完全な開始計画と明示的な委任開発レビュー",
+    "完整起项与显式受托开发审阅",
+];
+
 const fn sections(paths: [&'static str; 3], headings: [&'static str; 3]) -> [Section; 3] {
     [
         Section {
@@ -78,6 +126,29 @@ const fn sections(paths: [&'static str; 3], headings: [&'static str; 3]) -> [Sec
 }
 
 const RULES: &[Rule] = &[
+    Rule {
+        id: "authorization.bounded-task",
+        owner: sections(AUTHORIZATION, BOUNDED_TASK),
+        delegates: &[
+            sections(WORKFLOW, BOUNDED_TASK),
+            sections(COMMAND_WORKFLOWS, BOUNDED_TASK),
+            sections(COMMANDS, BOUNDED_TASK),
+            sections(CONTRACT_FIELDS, BOUNDED_TASK),
+        ],
+    },
+    Rule {
+        id: "authorization.batch-lifecycle",
+        owner: sections(COMMAND_WORKFLOWS, BATCH_LIFECYCLE),
+        delegates: &[sections(COMMANDS, BATCH_LIFECYCLE)],
+    },
+    Rule {
+        id: "authorization.delegated-development-plan",
+        owner: sections(COMMAND_WORKFLOWS, DELEGATED_PLAN),
+        delegates: &[
+            sections(COMMANDS, DELEGATED_PLAN),
+            sections(CONTRACT_FIELDS, DELEGATED_PLAN),
+        ],
+    },
     Rule {
         id: "release.clean-source",
         owner: sections(RELEASE, SOURCE_RELEASE),
@@ -107,12 +178,19 @@ const RULES: &[Rule] = &[
     Rule {
         id: "work-item.lifecycle-layout",
         owner: sections(CLOSURE, LAYOUT),
-        delegates: &[sections(WORKFLOW, LAYOUT)],
+        delegates: &[
+            sections(WORKFLOW, LAYOUT),
+            sections(PROVIDER_BOUNDARY, LAYOUT),
+        ],
     },
 ];
 
 pub(super) fn check(root: &Path, findings: &mut Vec<String>) {
     rule_authority::check(root, RULES, findings);
+}
+
+pub(super) fn check_declared_rules(path: &Path, text: &str, findings: &mut Vec<String>) {
+    rule_authority::check_declared_rules(path, text, RULES, findings);
 }
 
 #[cfg(test)]

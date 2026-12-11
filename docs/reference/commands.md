@@ -1154,15 +1154,15 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
 
 ## Complete initial plans and explicit delegated development review
 
-[Read the workflow](command-workflows.md#complete-initial-plans-and-explicit-delegated-development-review).
+[Read the rule](command-workflows.md#complete-initial-plans-and-explicit-delegated-development-review)
 
 ## Bounded task authorization
 
-[Read the workflow](command-workflows.md#bounded-task-authorization).
+[Read the rule](agent-workflow-authorized-verification.md#bounded-task-authorization)
 
 ### Append-only batch authorization lifecycle
 
-[Read the workflow](command-workflows.md#append-only-batch-authorization-lifecycle).
+[Read the rule](command-workflows.md#append-only-batch-authorization-lifecycle)
 
 ### Explicit usage-source import
 

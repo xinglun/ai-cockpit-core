@@ -94,16 +94,16 @@ fn marker_diagnostics_keep_policy_sequence() {
         "资源收尾边界",
         "收尾边界",
     );
-    let provider_ja = "docs/reference/provider-reconciliation-boundary.ja.md";
+    let closure_ja = "docs/reference/work-item-lifecycle-closure.ja.md";
     fixture.replace(
-        provider_ja,
+        closure_ja,
         "postMergeSync.documentation",
         "postMergeSync.docs",
     );
     assert_eq!(
         check(&fixture.0),
         Err(format!(
-            "resource finalization policy failed:\n - .ai/README.md: missing required finalization rule: (../agents/skills/ordinary-work-item.md)\n - {provider_ja}: missing required finalization rule: postMergeSync.documentation\n - docs/reference/agent-workflow.zh-CN.md: missing required finalization rule: 资源收尾边界\n"
+            "resource finalization policy failed:\n - .ai/README.md: missing required finalization rule: (../agents/skills/ordinary-work-item.md)\n - {closure_ja}: missing required finalization rule: postMergeSync.documentation\n - docs/reference/agent-workflow.zh-CN.md: missing required finalization rule: 资源收尾边界\n"
         ))
     );
 }
