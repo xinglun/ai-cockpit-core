@@ -940,7 +940,7 @@ fn persist_supervisor_registration(
             .map_err(|error| format!("restrict supervisor registration directory: {error}"))?;
     }
     let path = supervisor_registration_path(&directory, &receipt.attempt_id);
-    let temporary = path.with_extension(format!("{}.tmp", new_composition_run_nonce()));
+    let temporary = supervisor_registration_staging_path(&path, &new_composition_run_nonce());
     let bytes = serde_json::to_vec_pretty(receipt)
         .map_err(|error| format!("encode supervisor registration: {error}"))?;
     let mut file = fs::OpenOptions::new()
@@ -996,11 +996,25 @@ fn read_supervisor_registration(
     Ok(Some(registered))
 }
 
+fn supervisor_registration_staging_path(path: &Path, nonce: &str) -> std::path::PathBuf {
+    let nonce = portable_supervisor_digest_component(nonce);
+    path.with_extension(format!("{nonce}.tmp"))
+}
+
 fn supervisor_registration_path(directory: &Path, attempt_id: &str) -> std::path::PathBuf {
-    let stem = Digest::sha256_bytes(attempt_id.as_bytes())
-        .to_string()
-        .replace(':', "-");
+    let digest = Digest::sha256_bytes(attempt_id.as_bytes());
+    let stem = portable_supervisor_digest_component(digest.as_str());
     directory.join(format!("{stem}.json"))
+}
+
+mod supervisor_registration_name_rule;
+
+fn portable_supervisor_digest_component(digest: &str) -> String {
+    digest
+        .bytes()
+        .map(|byte| supervisor_registration_name_rule::portable_supervisor_digest_byte!(byte))
+        .map(char::from)
+        .collect()
 }
 
 mod backend_rule;

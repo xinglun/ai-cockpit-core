@@ -894,6 +894,22 @@ fn observation_directory_replacement_is_not_a_successful_publication() {
 }
 
 #[test]
+fn supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name() {
+    let directory = Path::new("fixture/supervisors");
+    let path = supervisor_registration_path(directory, "composition-sha256:attempt");
+    let nonce = new_composition_run_nonce();
+    let temporary = supervisor_registration_staging_path(&path, &nonce);
+    let hex = nonce.strip_prefix("sha256:").unwrap();
+    let digest = Digest::sha256_bytes(b"composition-sha256:attempt");
+    let stem = digest.as_str().replacen(':', "-", 1);
+    assert_eq!(
+        temporary,
+        directory.join(format!("{stem}.sha256-{hex}.tmp"))
+    );
+    assert_eq!(path, directory.join(format!("{stem}.json")));
+}
+
+#[test]
 fn composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target() {
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
@@ -998,6 +1014,19 @@ fn composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target() {
     let receipt = build_supervisor_receipt(&input, &launch, &ready, &[], deadline()).unwrap();
     persist_supervisor_registration(&input.state_dir, &receipt).unwrap();
     let expected = read_supervisor_registration(&input.state_dir, &receipt.attempt_id).unwrap();
+    assert_eq!(expected.as_ref(), Some(&receipt));
+    let directory = input.state_dir.join("supervisors");
+    let entries: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(
+        entries,
+        [supervisor_registration_path(
+            &directory,
+            &receipt.attempt_id
+        )]
+    );
     let check_release = |snapshot_deadline| {
         validate_supervisor_release(
             &launch,
