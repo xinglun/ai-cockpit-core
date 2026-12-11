@@ -945,9 +945,9 @@ fn localized_summary_next_action(
     if input.archived_unclosed {
         if matches!(finalization.state.as_str(), "not_observed" | "not_required") {
             return match language {
-                "zh" => "审阅归档证据后记录明确的人工 close 决定；完成 close 前不得开始下一个 Work Item。".into(),
-                "ja" => "アーカイブ evidence を確認して明示的な人間の close 判断を記録してください。close 完了前に次の Work Item を開始しないでください。".into(),
-                _ => "Review the archive evidence and record the explicit human close decision; do not start another Work Item until close is complete.".into(),
+                "zh" => "请真人审阅归档证据并明确决定是否关闭这个 WI。无关 WI 可继续。".into(),
+                "ja" => "担当者がアーカイブの証跡を確認し、この WI のクローズを判断してください。無関係な WI は継続できます。".into(),
+                _ => "Ask an authorized person to review the archive and decide whether to close this Work Item. Unrelated work can continue.".into(),
             };
         }
         return localized_finalization_action(finalization, language);
@@ -1165,6 +1165,13 @@ fn localized_finalization_action(projection: &FinalizationProjection, language: 
             _ => "This Runtime cannot verify the historical material receipt. Preserve the original evidence; do not retry, clean up, or close this Work Item. Independent work can start under a fresh Work Item with normal authorization.".into(),
         };
     }
+    if projection.action == "request_human_close_with_retained_resources" {
+        return match language {
+            "zh" => "资源按已验证的回执保留，不要删除。仅当其他关闭条件均满足时，请有权的人决定是否关闭这个 WI，记录保留原因并引用精确回执摘要。Agent 不代签，无关 WI 可继续。".into(),
+            "ja" => "検証済みレシートに基づきリソースを保持し、削除しないでください。他のクローズ条件を満たす場合に限り、権限のある人にクローズの可否を確認し、保持理由と正確なレシートのダイジェストを記録します。エージェントによる代理承認は不可です。無関係な WI は継続できます。".into(),
+            _ => "Keep the resources; do not delete them. Only if the other close checks pass, ask an authorized person whether to close this Work Item, record why the resources are retained, and cite the exact receipt digest. The agent must not approve on their behalf. Unrelated work can continue.".into(),
+        };
+    }
     if projection.action == "obtain_bound_provider_cleanup_observation" {
         return match language {
             "zh" => "本机已核对保留凭据，远端状态与主机可用性尚未确认。请用已配置且获授权的只读主机核对同一合并请求、分支引用和清理计划。在取得证据前不要删除或关闭这个工作项，可以继续独立工作。重复运行本地 finalize-verify 不会取得远端证据。".into(),
@@ -1178,11 +1185,11 @@ fn localized_finalization_action(projection: &FinalizationProjection, language: 
         .unwrap_or(FinalizationObservationState::Unknown);
     match (language, action, state) {
         ("zh", Some(FinalizationActionId::PreserveHistoricalEvidence), _)
-        | ("zh", _, FinalizationObservationState::VerifiedRetained) => "receipt 确认资源按计划保留；不要删除，记录或检查 Runtime 允许的 close 决定。".into(),
+        | ("zh", _, FinalizationObservationState::VerifiedRetained) => "receipt 确认资源按计划保留，不要删除。如果其他关闭条件均满足，请有权的人决定是否关闭并记录理由。已关闭时无需追加决定；无关 WI 可继续。".into(),
         ("ja", Some(FinalizationActionId::PreserveHistoricalEvidence), _)
-        | ("ja", _, FinalizationObservationState::VerifiedRetained) => "receipt は plan に従う resource 保持を確認しています。削除せず、Runtime が許可する close 判断を記録または確認します。".into(),
+        | ("ja", _, FinalizationObservationState::VerifiedRetained) => "receipt は計画どおりのリソース保持を確認しています。削除せず、他の条件を満たせば権限のある人にクローズ可否と理由の記録を依頼してください。すでにクローズ済みなら追加判断は不要で、無関係な WI は継続できます。".into(),
         (_, Some(FinalizationActionId::PreserveHistoricalEvidence), _)
-        | (_, _, FinalizationObservationState::VerifiedRetained) => "The receipt confirms resources are retained by plan; do not delete them, and record or check the Runtime-permitted close decision.".into(),
+        | (_, _, FinalizationObservationState::VerifiedRetained) => "The receipt confirms resources are retained by plan; do not delete them. If the other close checks pass, ask an authorized person whether to close and record why. No new decision is needed if already closed. Unrelated work can continue.".into(),
         ("zh", Some(FinalizationActionId::RecordCloseDecision), FinalizationObservationState::VerifiedDeleted | FinalizationObservationState::VerifiedAbandoned)
         | ("zh", _, FinalizationObservationState::VerifiedDeleted | FinalizationObservationState::VerifiedAbandoned) => "finalization 已验证；仅记录必需的人工 close 决定，不能把该建议当作授权。".into(),
         ("ja", Some(FinalizationActionId::RecordCloseDecision), FinalizationObservationState::VerifiedDeleted | FinalizationObservationState::VerifiedAbandoned)
@@ -1402,9 +1409,9 @@ pub(super) fn render_full_outcome(
             "not_observed" | "not_required"
         ) {
             next = match language {
-                "zh" => "审阅归档证据后记录明确的人工 close 决定；完成 close 前不得开始下一个 Work Item。",
-                "ja" => "アーカイブ evidence を確認して明示的な人間の close 判断を記録してください。close 完了前に次の Work Item を開始しないでください。",
-                _ => "Review the archive evidence and record the explicit human close decision; do not start another Work Item until close is complete.",
+                "zh" => "请真人审阅归档证据并明确决定是否关闭这个 WI。无关 WI 可继续。",
+                "ja" => "担当者がアーカイブの証跡を確認し、この WI のクローズを判断してください。無関係な WI は継続できます。",
+                _ => "Ask an authorized person to review the archive and decide whether to close this Work Item. Unrelated work can continue.",
             }
             .into();
         } else {

@@ -791,42 +791,83 @@ pub(crate) fn require_durable_finish_bound_close(
     pinned.require_current()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VerifiedResourceCloseRoute {
+    HumanDecision,
+    HumanDecisionCitingRetainedReceipt,
+    CleanupPending,
+}
+
+pub(crate) fn verified_resource_close_route(
+    result: &serde_json::Value,
+) -> VerifiedResourceCloseRoute {
+    use crate::retained_human_close_rule::retained_cleanup_may_request_human_close;
+    use VerifiedResourceCloseRoute::*;
+    let disposition = result["disposition"].as_str();
+    let historical_kind = result["receipt"]["historical"]["kind"].as_str();
+    let recovered_historical_kind = result["historicalKind"].as_str();
+    let historical_retained = disposition == Some("retained")
+        && (matches!(
+            historical_kind,
+            Some("shared_worktree_retained" | "direct_merge_no_pr")
+        ) || matches!(
+            recovered_historical_kind,
+            Some("shared_worktree_retained" | "contract_amendment_revalidation")
+        ));
+    if matches!(disposition, Some("deleted" | "abandoned")) || historical_retained {
+        HumanDecision
+    } else if retained_cleanup_may_request_human_close!(
+        disposition == Some("retained"),
+        result["receipt"]["after"]["pullRequest"] == "merged",
+        result["receipt"]["after"]["branch"] == "present",
+        result["headDigest"].as_str().is_some()
+    ) {
+        HumanDecisionCitingRetainedReceipt
+    } else {
+        CleanupPending
+    }
+}
+
+pub(crate) fn verified_retained_cleanup_close_reference(
+    root: &Path,
+    work_item_id: &str,
+    result: &serde_json::Value,
+) -> Option<String> {
+    if verified_resource_close_route(result)
+        != VerifiedResourceCloseRoute::HumanDecisionCitingRetainedReceipt
+    {
+        return None;
+    }
+    let digest = result["headDigest"].as_str()?;
+    let decision_path = resource_finalization_decision_path(root, work_item_id);
+    Some(format!(
+        "{}@{digest}",
+        repository_relative_path(root, &decision_path)
+    ))
+}
+
 pub(crate) fn require_resource_finalization_for_close(
     root: &Path,
     work_item_id: &str,
     runtime: Option<&RuntimeContext>,
     human_decision: &HumanDecision,
 ) -> Result<serde_json::Value, ObserverError> {
+    use VerifiedResourceCloseRoute::*;
     let result = verify_resource_finalization_internal(root, work_item_id, runtime)?;
-    let disposition = result["disposition"].as_str().unwrap_or_default();
-    let historical_kind = result["receipt"]["historical"]["kind"].as_str();
-    let recovered_historical_kind = result["historicalKind"].as_str();
-    let decision_path = resource_finalization_decision_path(root, work_item_id);
-    let cited_head = result["headDigest"].as_str().map(|digest| {
-        format!(
-            "{}@{digest}",
-            repository_relative_path(root, &decision_path)
-        )
-    });
-    let retained_legacy_runtime_authorized = disposition == "retained"
-        && matches!(human_decision.decision.as_str(), "approved" | "confirmed")
-        && result["receipt"]["after"]["pullRequest"] == "merged"
-        && result["receipt"]["after"]["branch"] == "present"
-        && cited_head.as_ref().is_some_and(|expected| {
-            human_decision
-                .evidence_refs
-                .iter()
-                .any(|reference| reference == expected)
-        });
-    let historical_retained = disposition == "retained"
-        && (historical_kind == Some("shared_worktree_retained")
-            || recovered_historical_kind == Some("shared_worktree_retained")
-            || historical_kind == Some("direct_merge_no_pr")
-            || recovered_historical_kind == Some("contract_amendment_revalidation")
-            || retained_legacy_runtime_authorized);
-    if !matches!(disposition, "deleted" | "abandoned") && !historical_retained {
+    let route = verified_resource_close_route(&result);
+    let allowed = match route {
+        HumanDecision => true,
+        HumanDecisionCitingRetainedReceipt => {
+            matches!(human_decision.decision.as_str(), "approved" | "confirmed")
+                && verified_retained_cleanup_close_reference(root, work_item_id, &result)
+                    .is_some_and(|expected| human_decision.evidence_refs.contains(&expected))
+        }
+        CleanupPending => false,
+    };
+    if !allowed {
+        let disposition = result["disposition"].as_str().unwrap_or_default();
         return Err(ObserverError::State {
-            path: decision_path,
+            path: resource_finalization_decision_path(root, work_item_id),
             message: format!(
                 "close requires resource finalization disposition deleted or abandoned; retained resources require cleanup before close, got {disposition}"
             ),

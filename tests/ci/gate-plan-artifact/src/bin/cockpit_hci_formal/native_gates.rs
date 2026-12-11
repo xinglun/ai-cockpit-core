@@ -180,6 +180,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "foreign_or_stale_preflight_decision_evidence_is_rejected_without_writes",
     ]),
     ("ci_hci_mcp_ordinary_cleanup_binding", &["ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt", "ordinary_cleanup_verifies_manually_removed_resources_after_merge"]),
+    ("ci_hci_retained_resource_human_close", &["runtime_accepts_explicitly_abandoned_unmerged_cleanup", "cli_appends_governance_bound_merge_observation_and_cleanup"]),
     ("ci_hci_material_review_intent_resume", &[
         "material_review::material_review_record_recovery_tests::material_review_resumes_exact_intent_after_a_real_process_cut",
         "material_review::material_review_record_recovery_tests::material_review_cuts_preserve_an_unjournaled_sidecar_and_a_committed_receipt",

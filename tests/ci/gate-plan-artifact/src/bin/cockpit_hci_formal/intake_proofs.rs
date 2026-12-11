@@ -1560,8 +1560,24 @@ const SUPERVISOR_REGISTRATION_NAME_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/collaboration/composition_supervision/composition_parent_observation_tests.rs",
 ];
 
+const RETAINED_RESOURCE_HUMAN_CLOSE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/retained_human_close.rs",
+    positive: "retained_human_close::retained_close_requires_merged_exact_resource_facts",
+    negative: "retained_human_close::missing_merge_or_receipt_cannot_request_retained_close",
+    assertion: "assert(unmerged || missing)",
+};
+const RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/retained_human_close_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+    "crates/cockpit-repository/src/outcome_render/presentation.rs",
+    "crates/cockpit-cli/tests/resource_finalization.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("supervisorRegistrationName", &SUPERVISOR_REGISTRATION_NAME, SUPERVISOR_REGISTRATION_NAME_INPUTS),
+    ("retainedResourceHumanClose", &RETAINED_RESOURCE_HUMAN_CLOSE, RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS),
     ("reservationLifetime", &RESERVATION_LIFETIME, &["crates/cockpit-repository/src/coordination_store.rs", "crates/cockpit-repository/src/reservation_lifetime_rule.rs", "crates/cockpit-repository/tests/coordination_store.rs"]),
     ("outcomeHostIo", &OUTCOME_HOST_IO, OUTCOME_HOST_IO_INPUTS),
     ("environmentDriftRecord", &ENVIRONMENT_DRIFT_RECORD, ENVIRONMENT_DRIFT_INPUTS),

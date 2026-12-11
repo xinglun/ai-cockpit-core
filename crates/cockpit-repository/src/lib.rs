@@ -1511,6 +1511,7 @@ mod archive_transaction_tests;
 mod close_usage_rule;
 #[path = "repository_facade/work_item_close.rs"]
 mod work_item_close;
+mod retained_human_close_rule;
 pub(crate) use work_item_close::*;
 pub use work_item_close::{
     close_work_item, close_work_item_with_decision, close_work_item_with_decision_and_runtime,

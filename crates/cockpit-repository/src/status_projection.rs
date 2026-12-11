@@ -1436,7 +1436,8 @@ fn work_item_status_snapshot_with_snapshot(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchivedFinalizationAdvice {
-    Deleted,
+    HumanClose,
+    HumanCloseWithRetentionCitation,
     Retained,
     Missing,
     Invalid,
@@ -1447,10 +1448,16 @@ fn archived_finalization_advice(
     result: Result<serde_json::Value, ObserverError>,
 ) -> ArchivedFinalizationAdvice {
     match result {
-        Ok(value) if value["disposition"].as_str() == Some("deleted") => {
-            ArchivedFinalizationAdvice::Deleted
+        Ok(value) => {
+            use crate::work_item_close::VerifiedResourceCloseRoute;
+            match crate::work_item_close::verified_resource_close_route(&value) {
+                VerifiedResourceCloseRoute::HumanDecision => ArchivedFinalizationAdvice::HumanClose,
+                VerifiedResourceCloseRoute::HumanDecisionCitingRetainedReceipt => {
+                    ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation
+                }
+                VerifiedResourceCloseRoute::CleanupPending => ArchivedFinalizationAdvice::Retained,
+            }
         }
-        Ok(_) => ArchivedFinalizationAdvice::Retained,
         Err(ObserverError::FinalizationObservation {
             code: cockpit_protocol::FinalizationErrorCode::CleanupPending,
             ..
@@ -1497,10 +1504,39 @@ fn archived_finalization_status_distinguishes_held_history_from_ordinary_closeou
         archived_finalization_advice(Err(refusal(FinalizationErrorCode::CleanupPending))),
         ArchivedFinalizationAdvice::Retained
     );
+    use serde_json::json;
+    for verified in [
+        json!({"disposition":"deleted"}),
+        json!({"disposition":"abandoned"}),
+        json!({"disposition":"retained","receipt":{"historical":{"kind":"shared_worktree_retained"}}}),
+        json!({"disposition":"retained","receipt":{"historical":{"kind":"direct_merge_no_pr"}}}),
+        json!({"disposition":"retained","historicalKind":"contract_amendment_revalidation"}),
+    ] {
+        assert_eq!(
+            archived_finalization_advice(Ok(verified)),
+            ArchivedFinalizationAdvice::HumanClose
+        );
+    }
+    let retained = |merge: &str, include_digest: bool| {
+        let mut result = json!({
+            "disposition":"retained",
+            "receipt":{"after":{"pullRequest":merge,"branch":"present"}}
+        });
+        if include_digest {
+            result["headDigest"] = json!("synthetic_verified_digest");
+        }
+        result
+    };
     assert_eq!(
-        archived_finalization_advice(Ok(serde_json::json!({"disposition":"deleted"}))),
-        ArchivedFinalizationAdvice::Deleted
+        archived_finalization_advice(Ok(retained("merged", true))),
+        ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation
     );
+    for not_ready in [retained("unmerged", true), retained("merged", false)] {
+        assert_eq!(
+            archived_finalization_advice(Ok(not_ready)),
+            ArchivedFinalizationAdvice::Retained
+        );
+    }
 }
 
 fn work_item_status_in_view(
@@ -2263,7 +2299,8 @@ fn work_item_status_in_view(
                         historical_closeout_hold = code.historical_unverifiable_reason();
                     }
                 }
-                ArchivedFinalizationAdvice::Deleted => {
+                ArchivedFinalizationAdvice::HumanClose
+                | ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation => {
                     actions.extend(["finalize_verify", "close"].into_iter().map(str::to_owned))
                 }
                 ArchivedFinalizationAdvice::Retained => actions.extend(

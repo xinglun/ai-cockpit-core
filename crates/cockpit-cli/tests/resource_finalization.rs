@@ -1735,6 +1735,14 @@ fn runtime_accepts_explicitly_abandoned_unmerged_cleanup() {
     let verified = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
     assert_eq!(verified["state"], "verified");
     assert_eq!(verified["disposition"], "abandoned");
+    let ready = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        ready["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{ready}"
+    );
 
     let closed = run(
         binary,
@@ -1922,6 +1930,14 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
         )["state"],
         "recorded"
     );
+    let pending = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        !pending["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{pending}"
+    );
     let canonical = format!(".ai/decisions/{id}.finalize.json");
     assert_success(
         &Command::new("git")
@@ -1991,4 +2007,45 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
     let verified = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
     assert_eq!(verified["sequence"], 1);
     assert_eq!(verified["disposition"], "retained");
+    let ready = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        ready["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{ready}"
+    );
+    let reference = format!("{canonical}@{}", verified["headDigest"].as_str().unwrap());
+    let reason = "retain the already-merged delivery resources; only cleanup remains";
+    let closed = run(
+        binary,
+        &[
+            "close",
+            "--id",
+            id,
+            "--human-decision",
+            "approved",
+            "--actor",
+            "human:test",
+            "--authority-source",
+            "test-policy",
+            "--reason",
+            reason,
+            "--evidence-ref",
+            &reference,
+            "--decided-at",
+            "2026-08-23T00:00:00Z",
+        ],
+        root,
+    );
+    assert_success(
+        &closed,
+        "close with a human reason while retaining resources",
+    );
+    let path = root.join(format!(".ai/decisions/{id}.close.json"));
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["structuredDecision"]["reason"], reason);
+    let after = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
+    assert_eq!(after["disposition"], "retained");
+    assert_eq!(after["headDigest"], verified["headDigest"]);
 }
