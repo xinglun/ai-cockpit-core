@@ -21,7 +21,9 @@ fn fixture_git(root: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(
         output.status.success(),
-        "git {args:?}: {}",
+        "git {args:?}: {}; stdout={}; stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
@@ -84,30 +86,19 @@ fn synthetic_ai_checkout_preserves_exact_bytes_with_both_attribute_sources() {
 
 fn repository() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("tempdir");
-    assert!(
-        Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(directory.path())
-            .status()
-            .expect("git init")
-            .success()
-    );
-    assert!(
-        Command::new("git")
-            .args([
-                "-c",
-                "user.name=AI Cockpit Test",
-                "-c",
-                "user.email=ai-cockpit-test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "fixture baseline",
-            ])
-            .current_dir(directory.path())
-            .status()
-            .expect("git baseline commit")
-            .success()
+    fixture_git(directory.path(), &["init", "-q"]);
+    fixture_git(
+        directory.path(),
+        &[
+            "-c",
+            "user.name=AI Cockpit Test",
+            "-c",
+            "user.email=ai-cockpit-test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture baseline",
+        ],
     );
     cockpit_repository::attach(directory.path()).expect("attach");
     directory
@@ -334,29 +325,18 @@ fn synthetic_predecessor_material_references_never_grant_successor_review_author
 }
 
 fn commit_fixture_source(path: &std::path::Path, source: &str) {
-    assert!(
-        Command::new("git")
-            .args(["add", "--", source])
-            .current_dir(path)
-            .status()
-            .expect("git add fixture source")
-            .success()
-    );
-    assert!(
-        Command::new("git")
-            .args([
-                "-c",
-                "user.name=AI Cockpit Test",
-                "-c",
-                "user.email=ai-cockpit-test@example.invalid",
-                "commit",
-                "-m",
-                "fixture source baseline",
-            ])
-            .current_dir(path)
-            .status()
-            .expect("git commit fixture source")
-            .success()
+    fixture_git(path, &["add", "--", source]);
+    fixture_git(
+        path,
+        &[
+            "-c",
+            "user.name=AI Cockpit Test",
+            "-c",
+            "user.email=ai-cockpit-test@example.invalid",
+            "commit",
+            "-m",
+            "fixture source baseline",
+        ],
     );
 }
 

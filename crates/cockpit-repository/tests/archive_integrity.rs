@@ -29,11 +29,24 @@ use std::{
 
 static NEXT_REPOSITORY_ID: AtomicU64 = AtomicU64::new(0);
 
+fn require_fixture_git(command: &mut Command, action: &str) {
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("{action}: {command:?}: {error}"));
+    assert!(
+        output.status.success(),
+        "{action}: {command:?}: {}; stdout={}; stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn git_commit(path: &std::path::Path, files: &[&str], message: &str) {
     if !files.is_empty() {
         let mut add = Command::new("git");
         add.args(["add", "--"]).args(files).current_dir(path);
-        assert!(add.status().expect("git add fixture").success());
+        require_fixture_git(&mut add, "git add fixture");
     }
 
     let mut commit = Command::new("git");
@@ -49,13 +62,7 @@ fn git_commit(path: &std::path::Path, files: &[&str], message: &str) {
     if files.is_empty() {
         commit.arg("--allow-empty");
     }
-    assert!(
-        commit
-            .args(["-m", message])
-            .status()
-            .expect("git commit fixture")
-            .success()
-    );
+    require_fixture_git(commit.args(["-m", message]), "git commit fixture");
 }
 
 fn repository() -> std::path::PathBuf {
@@ -69,11 +76,10 @@ fn repository() -> std::path::PathBuf {
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("directory");
-    Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&path)
-        .status()
-        .expect("git init");
+    require_fixture_git(
+        Command::new("git").args(["init", "-q"]).current_dir(&path),
+        "git init fixture",
+    );
     git_commit(&path, &[], "fixture baseline");
     attach(&path).expect("attach");
     path
