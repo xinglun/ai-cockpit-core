@@ -187,17 +187,7 @@ pub fn initialize_composition_supervisor_backend() -> Result<CompositionSupervis
                 std::io::Error::last_os_error()
             ));
         }
-        let mut enabled: libc::c_int = 0;
-        let get_result = unsafe {
-            libc::prctl(
-                libc::PR_GET_CHILD_SUBREAPER,
-                &mut enabled as *mut libc::c_int,
-                0,
-                0,
-                0,
-            )
-        };
-        if get_result != 0 || enabled != 1 {
+        if !linux_child_subreaper_is_active() {
             return Err("Linux child subreaper state could not be verified".into());
         }
         Ok(CompositionSupervisorBackend::LinuxSubreaper)
@@ -209,6 +199,27 @@ pub fn initialize_composition_supervisor_backend() -> Result<CompositionSupervis
     #[cfg(windows)]
     {
         Ok(CompositionSupervisorBackend::WindowsProcessGroup)
+    }
+}
+
+fn linux_child_subreaper_is_active() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mut enabled: libc::c_int = 0;
+        let result = unsafe {
+            libc::prctl(
+                libc::PR_GET_CHILD_SUBREAPER,
+                &mut enabled as *mut libc::c_int,
+                0,
+                0,
+                0,
+            )
+        };
+        result == 0 && enabled == 1
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
     }
 }
 

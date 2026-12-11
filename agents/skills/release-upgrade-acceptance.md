@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Release and upgrade acceptance"
+description: "Guide authorized release and upgrade acceptance without substituting local or historical results."
+audience: [agent, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Release and upgrade acceptance
 
 ## Applicability

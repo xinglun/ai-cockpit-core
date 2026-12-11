@@ -1,12 +1,13 @@
 use super::assessment::{BatchAssessment, BatchReport};
 use super::registration::PlannedGate;
+use crate::gate_root_diagnostic::GateRootDiagnostic;
 use anyhow::{Result, anyhow};
 use cockpit_verification::gate_plan::{
     GateDefinition, REPOSITORY_PRECHECKS_REGRESSION_ID, WORKFLOW_CONVERGENCE_ID,
 };
 
 const PRECHECK_BARRIER: &str = "ci_repository_prechecks";
-type GateResult = (bool, Vec<String>, bool);
+pub(super) type GateResult = (bool, Vec<String>, bool, Option<Box<GateRootDiagnostic>>);
 
 fn overlap_indices(gates: &[PlannedGate]) -> Vec<usize> {
     let Some(first) = gates.first() else {
@@ -74,7 +75,7 @@ pub(super) fn execute(
         let mut results = None;
         for (index, planned) in gates.iter().enumerate() {
             if assessment.needs_execution(planned) {
-                let (passed, tail, spawned) = match &results {
+                let (passed, tail, spawned, diagnostic) = match &results {
                     Some(receiver) if indices.contains(&index) => {
                         let receiver: &std::sync::mpsc::Receiver<_> = receiver;
                         receiver
@@ -83,7 +84,12 @@ pub(super) fn execute(
                     }
                     _ => run(&planned.gate)?,
                 };
-                assessment.record_execution(&planned.gate, passed, tail, spawned);
+                let diagnostic = if let Some(diagnostic) = diagnostic {
+                    Some((diagnostic.code, serde_json::to_value(diagnostic)?))
+                } else {
+                    None
+                };
+                assessment.record_execution(&planned.gate, passed, tail, spawned, diagnostic);
                 if index == 0 && passed && !indices.is_empty() {
                     let (sender, receiver) = std::sync::mpsc::channel();
                     let run = &run;
@@ -144,6 +150,42 @@ mod tests {
     }
 
     #[test]
+    fn candidate_batch_preserves_the_trusted_zero_test_diagnostic_and_blocks_dependents() {
+        let gates = [planned("gate_a", &[]), planned("gate_b", &["gate_a"])];
+        let report = execute(&gates, false, |gate| {
+            assert_eq!(gate.id, "gate_a");
+            let command = ["cargo", "test", "--", "--exact", "missing"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let issue = crate::cargo_test_evidence::require_execution(
+                &gate.id,
+                &command,
+                "test result: ok. 0 passed; 0 failed;",
+            )
+            .unwrap_err();
+            Ok((false, Vec::new(), true, Some(issue)))
+        })
+        .unwrap();
+        assert_eq!(report.gates[0]["result"], "failed");
+        assert_eq!(
+            report.gates[0]["failureCode"],
+            "gate_test_execution_unconfirmed"
+        );
+        assert_eq!(
+            report.gates[0]["diagnostic"]["rootCause"]["state"],
+            "not_located"
+        );
+        assert_eq!(
+            report.gates[0]["diagnostic"]["evidenceCommand"][3],
+            "--list"
+        );
+        assert_eq!(report.gates[1]["result"], "skipped");
+        assert_eq!(report.gates[1]["because"], json!(["gate_a"]));
+        assert_eq!(report.launched, ["gate_a"]);
+    }
+
+    #[test]
     fn independent_regression_overlaps_after_barrier_but_report_keeps_route_order() {
         let ready = AtomicBool::new(false);
         let arrived = (Mutex::new(0), Condvar::new());
@@ -164,12 +206,12 @@ mod tests {
                         "candidate gates did not run concurrently"
                     );
                     if gate.id == REPOSITORY_PRECHECKS_REGRESSION_ID {
-                        return Ok((false, vec!["fixture timeout".into()], true));
+                        return Ok((false, vec!["fixture timeout".into()], true, None));
                     }
                 }
                 _ => panic!("failed regression must block its consumer"),
             }
-            Ok((true, Vec::new(), true))
+            Ok((true, Vec::new(), true, None))
         })
         .unwrap();
         assert_eq!(
@@ -209,7 +251,7 @@ mod tests {
                 "consumer" => assert!(convergence_done.load(Ordering::Acquire)),
                 _ => {}
             }
-            Ok((true, Vec::new(), true))
+            Ok((true, Vec::new(), true, None))
         })
         .unwrap();
         assert_eq!(
@@ -232,7 +274,7 @@ mod tests {
         gates[4].deferral = Some("fixture remains hosted");
         let report = execute(&gates, true, |gate| {
             assert_eq!(gate.id, PRECHECK_BARRIER);
-            Ok((false, vec!["precheck unavailable".into()], true))
+            Ok((false, vec!["precheck unavailable".into()], true, None))
         })
         .unwrap();
         assert_eq!(report.launched, [PRECHECK_BARRIER]);
@@ -258,7 +300,7 @@ mod tests {
         let invoked = Mutex::new(Vec::new());
         let report = execute(&gates, true, |gate| {
             invoked.lock().unwrap().push(gate.id.clone());
-            Ok((true, Vec::new(), true))
+            Ok((true, Vec::new(), true, None))
         })
         .unwrap();
         assert_eq!(*invoked.lock().unwrap(), report.launched);

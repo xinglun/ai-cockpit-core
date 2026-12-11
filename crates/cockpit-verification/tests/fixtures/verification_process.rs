@@ -26,6 +26,16 @@ fn run(args: &[String]) -> io::Result<u8> {
             ));
             0
         }
+        [action, seconds] if action == "announce-and-sleep" => {
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "ready before timeout")?;
+            stdout.flush()?;
+            drop(stdout);
+            thread::sleep(Duration::from_secs(
+                seconds.parse().map_err(io::Error::other)?,
+            ));
+            0
+        }
         [action, key, expected] if action == "env-equals" => {
             u8::from(std::env::var(key).ok().as_deref() != Some(expected.as_str()))
         }

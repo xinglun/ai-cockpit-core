@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 升级
 description: 升级共享 Runtime 和仓库绑定，但不把它误认为项目已就绪。
 audience:
@@ -8,7 +8,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/upgrade.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - runtime_upgrade
 ---
@@ -20,6 +20,10 @@ capabilityClaims:
 已安装 Runtime 的升级和仓库 schema migration 是两种不同操作。Runtime-only upgrade 通常只改变机器上的共享 binary，不改变仓库 `.ai/` bytes。Migration 是显式、经过评审的仓库 Work Item，需要计划、备份/回滚证据和人工决定。
 
 ## Runtime 升级
+
+Rule ID: `runtime.upgrade`
+
+保留旧 Runtime 是为了在需要时由操作人选择并恢复已验证的旧二进制。仓库迁移只能按另行评审的备份和恢复计划回退。本版本不承诺自动回滚，也不承诺所有升级失败都能恢复。
 
 安装前使用不可变公开 Release archive，并验证 manifest、SHA-256 和 Runtime identity。保留当前 Runtime 以便回滚，直到新 binary 通过 doctor 和 release acceptance。安装后每个仓库仍需显式 attach 和 request-scoped 命令：
 

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Troubleshooting と recovery"
 description: "AI Cockpit の代表的な stop state と安全な次の action。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - recovery
 ---

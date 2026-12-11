@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Intent scenario and stage binding
 description: Explain how human contract facts are bound to policy-derived verification routing.
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Intent scenario and stage binding

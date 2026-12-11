@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Final replacement acceptance"
 description: "The reproducible acceptance boundary proving the Rust Runtime replaces the reference runtime."
 audience:
@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - final_replacement_acceptance
 ---

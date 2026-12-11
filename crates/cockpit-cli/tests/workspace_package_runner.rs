@@ -469,6 +469,17 @@ fn direct_runner(
     report: &Path,
     timeout: Option<&str>,
 ) -> Output {
+    direct_runner_command(repository, metadata, report, timeout)
+        .output()
+        .expect("run Rust package runner")
+}
+
+fn direct_runner_command(
+    repository: &::std::path::Path,
+    metadata: &Path,
+    report: &Path,
+    timeout: Option<&str>,
+) -> Command {
     let mut command = fixture_runtime();
     command.args([
         "__workspace-package-tests",
@@ -483,7 +494,7 @@ fn direct_runner(
     if let Some(timeout) = timeout {
         command.env("WORKSPACE_TEST_TIMEOUT_SECONDS", timeout);
     }
-    command.output().expect("run Rust package runner")
+    command
 }
 
 #[cfg(target_os = "linux")]
@@ -2224,4 +2235,131 @@ fn owner_cancellation_reports_started_and_unscheduled_groups_and_preserves_unown
 
     let _ = foreign.0.kill();
     let _ = foreign.0.wait();
+}
+
+#[test]
+fn runner_records_the_process_fixture_as_build_only_and_runs_its_integration() {
+    let (_temporary, repository, metadata) = cargo_workspace(
+        r#"#[test] fn original_library_checks_still_run() {
+    assert_eq!(2 + 2, 4);
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::env::var_os("AI_COCKPIT_PROCESS_OBSERVER_LOCK").expect("the fixture must bind its own observer lock");
+        let peer = std::fs::OpenOptions::new().read(true).write(true).open(path).expect("inner observer lock is missing");
+        assert!(matches!(peer.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)), "the inner observer must hold its exclusive lock");
+    }
+}"#,
+        None,
+    );
+    let package = repository.join("crates/cockpit-verification");
+    fs::create_dir_all(package.parent().unwrap()).unwrap();
+    fs::rename(repository.join("alpha"), &package).unwrap();
+    fs::write(
+        repository.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/cockpit-verification\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        package.join("Cargo.toml"),
+        concat!(
+            "[package]\nname = \"cockpit-verification\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[features]\ntest-support = []\n",
+            "[dev-dependencies]\ncockpit-verification = { path = \".\", features = [\"test-support\"] }\n",
+            "[[bin]]\nname = \"cockpit-verification-process-fixture\"\n",
+            "path = \"tests/fixtures/verification_process.rs\"\n",
+            "required-features = [\"test-support\"]\ntest = false\nbench = false\n",
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(package.join("tests/fixtures")).unwrap();
+    fs::write(
+        package.join("tests/fixtures/verification_process.rs"),
+        r#"#[cfg(not(feature = "test-support"))] compile_error!("exact test-support feature required");
+fn main() { println!("verified test helper"); }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("tests/execution.rs"),
+        r#"#[test] fn executes_the_build_only_helper() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-verification-process-fixture")).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "verified test helper");
+}
+"#,
+    )
+    .unwrap();
+    let lock = Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&repository)
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let fresh = Command::new("cargo")
+        .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
+        .current_dir(&repository)
+        .output()
+        .unwrap();
+    assert!(fresh.status.success(), "{fresh:?}");
+    fs::write(&metadata, fresh.stdout).unwrap();
+    let report = repository.join("target/reviewed-process-fixture.json");
+    let fixture_lock = repository.join("nested-process-fixture-observer.lock");
+    let run_fixture = |report: &Path| {
+        direct_runner_command(&repository, &metadata, report, None)
+            .env("AI_COCKPIT_PROCESS_OBSERVER_LOCK", &fixture_lock)
+            .output()
+            .expect("run package tests with the fixture-local observer lock")
+    };
+    let outcome = run_fixture(&report);
+    assert!(outcome.status.success(), "{outcome:?}");
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["state"], "passed", "{report}");
+    let fixture = report["targetInventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["name"] == "cockpit-verification-process-fixture")
+        .expect("reviewed helper stays in the target inventory");
+    assert_eq!(fixture["selected"], false, "{fixture}");
+    assert_eq!(
+        fixture["reason"], "cargo_test_helper_dependency",
+        "{fixture}"
+    );
+    assert_eq!(
+        fixture["buildDependencyOf"], "cockpit-verification/test/execution",
+        "{fixture}"
+    );
+    let groups = report["groups"].as_array().unwrap();
+    assert!(!groups.iter().any(
+        |group| group["id"] == "cockpit-verification/bin/cockpit-verification-process-fixture"
+    ));
+    let integration = groups
+        .iter()
+        .find(|group| group["id"] == "cockpit-verification/test/execution")
+        .unwrap();
+    assert_eq!(integration["state"], "passed", "{integration}");
+    assert_eq!(
+        report["processesSpawned"], 2,
+        "only library and integration are test groups"
+    );
+
+    fs::remove_file(package.join("tests/execution.rs")).unwrap();
+    let fresh = Command::new("cargo")
+        .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
+        .current_dir(&repository)
+        .output()
+        .unwrap();
+    assert!(fresh.status.success(), "{fresh:?}");
+    fs::write(&metadata, fresh.stdout).unwrap();
+    let blocked_report = repository.join("target/missing-verifying-integration.json");
+    let blocked = run_fixture(&blocked_report);
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let wire: Value = serde_json::from_slice(&fs::read(blocked_report).unwrap()).unwrap();
+    assert_eq!(wire["groups"], json!([]));
+    assert!(
+        wire["failureDiagnosticTail"]
+            .as_str()
+            .unwrap()
+            .contains("required-feature target selection cannot be proven")
+    );
 }

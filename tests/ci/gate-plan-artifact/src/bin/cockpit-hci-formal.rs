@@ -22,7 +22,7 @@ mod gate_scope_matching;
 mod selection;
 #[path = "../../../../../crates/cockpit-verification/src/incremental_impact/hosted_hci.rs"]
 mod hosted_hci;
-use hosted_hci::{HostedHciImpact, hosted_hci_impact, unchanged_hci_witness};
+use hosted_hci::{HostedHciImpact, hosted_hci_impact, supports_hosted_impact_stage, unchanged_hci_witness};
 
 #[cfg(test)]
 #[path = "cockpit_hci_formal/bounded_phase_tests.rs"]
@@ -51,7 +51,7 @@ mod mixed_governance_paired_contract;
 
 #[path = "cockpit_hci_formal/native_gates.rs"]
 mod native_gates;
-use native_gates::GATES;
+use native_gates::{EXPLICIT_EXACT_GATES, GATES};
 #[path = "cockpit_hci_formal/intake_proofs.rs"]
 mod intake_proofs;
 use intake_proofs::*;
@@ -152,6 +152,7 @@ const ORDINARY_FINISH_TERMINAL: ProofRegistration = ProofRegistration {
 };
 const ORDINARY_FINISH_GATE: &str = "ci_hci_ordinary_finish_terminal_restart";
 const ORDINARY_FINISH_WITHDRAWAL_GATE: &str = "ci_hci_ordinary_finish_withdrawal";
+#[cfg(test)]
 const ORDINARY_FINISH_SELECTOR: &str = "ordinary_finish_";
 const ORDINARY_FINISH_WITHDRAWAL_NATIVE: &str =
     "authority_withdrawal_keeps_an_exact_pending_finish_unpublished";
@@ -220,6 +221,10 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/tests/task_authorization.rs",
 ];
 const VERIFICATION_RESTART_PRODUCERS: &[&str] = &[
+    "crates/cockpit-repository/src/lifecycle/processes.rs",
+    "crates/cockpit-repository/src/repository_facade/verification_execution.rs",
+    "crates/cockpit-repository/src/repository_facade/verification_restart_admission_tests.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes.rs",
     "crates/cockpit-repository/src/lib.rs",
     "crates/cockpit-repository/src/lifecycle.rs",
     "crates/cockpit-repository/src/verification_restart_rule.rs",
@@ -450,6 +455,7 @@ fn selected_proofs(
                 | "crates/cockpit-mcp/src/lib.rs"
                 | "crates/cockpit-mcp/src/tool_schema.rs"
                 | "crates/cockpit-mcp/src/wire.rs"
+                | "crates/cockpit-interface/src/mcp_input.rs"
                 | "crates/cockpit-verification/src/gate_plan.rs"
                 | "crates/cockpit-verification/src/gate_scope_matching.rs"
                 | "crates/cockpit-verification/src/incremental_impact.rs"
@@ -758,10 +764,27 @@ fn independently_verified_native_impact_until(
     quality: &Value,
     deadline: Deadline,
 ) -> Result<Option<HostedHciImpact>> {
+    let event = (quality["eventName"] == "push")
+        .then(|| tested_impact::trusted_push_event(revision)).flatten();
+    independently_verified_native_impact_from_event(source, revision, plan, manifest, quality, event.as_ref(), deadline)
+}
+
+fn independently_verified_native_impact_from_event(
+    source: &Path,
+    revision: &str,
+    plan: &Value,
+    manifest: &Value,
+    quality: &Value,
+    push_event: Option<&Value>,
+    deadline: Deadline,
+) -> Result<Option<HostedHciImpact>> {
+    if !plan["stage"].as_str().is_some_and(supports_hosted_impact_stage) {
+        return Ok(None);
+    }
     let Ok(verified) = read_json(source, "target/ci-tested-impact.json") else {
         return Ok(None);
     };
-    let Some(changes) = bounded_tested_changes(source, revision, plan, quality, None, deadline)? else {
+    let Some(changes) = bounded_tested_changes(source, revision, plan, quality, push_event, deadline)? else {
         return Ok(None);
     };
     Ok((|| {
@@ -854,6 +877,7 @@ fn passed_gate(receipt: &Value, manifest: &Value, id: &str) -> Result<Vec<String
 
 const HOSTED_PROOF_PHASE_GATE: &str = "ci_hci_hosted_proof_phase_completion";
 const HOSTED_ACTIVE_NOTICE_GATE: &str = "ci_hci_hosted_active_availability_notice";
+const FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE: &str = "ci_hci_first_source_release_public_rerun";
 const STANDALONE_PHASE_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
 
 fn named_native_gate_tests(id: &str) -> Option<&'static [&'static str]> {
@@ -870,16 +894,17 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
         );
         return Ok(());
     }
-    let standalone_binary = match id {
-        HOSTED_PROOF_PHASE_GATE => Some("cockpit-hci-formal"),
-        HOSTED_ACTIVE_NOTICE_GATE => Some("cockpit-ci-select-route"),
+    let standalone_target = match id {
+        HOSTED_PROOF_PHASE_GATE => Some(("--bin", "cockpit-hci-formal")),
+        HOSTED_ACTIVE_NOTICE_GATE => Some(("--bin", "cockpit-ci-select-route")),
+        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => Some(("--test", "public_rerun")),
         _ => None,
     };
-    if let Some(binary) = standalone_binary {
+    if let Some((target_kind, target_name)) = standalone_target {
         let canonical = named_native_gate_tests(id).context("no named standalone native tests")?;
         let expected = [
             "cargo", "test", "--locked", "--offline", "--manifest-path",
-            STANDALONE_PHASE_MANIFEST, "--bin", binary, "--", "--exact",
+            STANDALONE_PHASE_MANIFEST, target_kind, target_name, "--", "--exact",
         ]
         .into_iter()
         .chain(canonical.iter().copied())
@@ -902,6 +927,10 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
     let mut cargo = command[2..].splitn(2, |argument| argument == "--");
     let cargo_side = cargo.next().unwrap_or_default();
     let libtest_side = cargo.next();
+    ensure!(
+        !EXPLICIT_EXACT_GATES.contains(&id) || libtest_side.is_some(),
+        "{id}: critical behavior requires explicit exact native Cargo filters"
+    );
     let name = |value: &str| {
         !value.is_empty()
             && value
@@ -1257,6 +1286,119 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_authority_binds_exact_proof_and_pending_native_producers() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gates = manifest["gates"].as_array().unwrap();
+        for id in ["ci_hci_parallel_slot_authority", "ci_hci_parallel_slot_pending_authority"] {
+            let gate = gates.iter().find(|gate| gate["id"] == id).unwrap();
+            let (_, expected_tests) = GATES.iter().find(|(name, _)| *name == id).unwrap();
+            let command = gate["command"].as_array().unwrap();
+            let separator = command.iter().position(|part| part == "--").unwrap();
+            assert_eq!(command.last().unwrap(), "--exact");
+            assert_eq!(
+                command[separator + 1..command.len() - 1]
+                    .iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>(),
+                *expected_tests,
+            );
+            let inputs = gate["impactInputs"].as_array().unwrap();
+            for path in PARALLEL_SLOT_AUTHORITY_INPUTS {
+                assert!(inputs.iter().any(|input| input.as_str() == Some(*path)));
+                assert!(BOUND_FILES.contains(path));
+            }
+        }
+        let proof = "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs".to_owned();
+        assert_eq!(
+            selected_proofs(Route::Quality, Some(&[proof]))
+                .iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["parallelSlotAuthority"],
+        );
+    }
+
+    #[test]
+    fn parallel_admission_binds_release_scope_and_dependency_producers() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gate = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == "ci_hci_parallel_slot_admission")
+            .unwrap();
+        let inputs = gate["impactInputs"].as_array().unwrap();
+        for path in PARALLEL_SLOT_ADMISSION_INPUTS {
+            assert!(inputs.iter().any(|input| input.as_str() == Some(*path)));
+            assert!(BOUND_FILES.contains(path));
+        }
+        assert!(EXPLICIT_EXACT_GATES.contains(&"ci_hci_parallel_slot_admission"));
+        let core_scope_blocker = "crates/cockpit-core/src/scope_path_classification.rs";
+        let selected = selected_proofs(Route::Quality, Some(&[core_scope_blocker.to_owned()]));
+        assert_eq!(
+            selected.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["currentScopeAdmission"],
+        );
+        for id in [
+            "ci_hci_parallel_slot_admission",
+            "ci_hci_parallel_scope_observation",
+            "ci_hci_parallel_slot_quarantine_observation",
+        ] {
+            let inputs = manifest["gates"].as_array().unwrap()
+                .iter().find(|gate| gate["id"] == id).unwrap()["impactInputs"].as_array().unwrap();
+            assert!(!inputs.iter().any(|input| input.as_str() == Some(core_scope_blocker)));
+        }
+        assert!(
+            selected_proofs(Route::Quality, Some(&["crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs".into()]))
+                .iter().any(|(name, _)| *name == "parallelSlotAdmission")
+        );
+        for (cfg, assertion) in [
+            ("cockpit_verus_negative_parallel_scope_held", "assert(accepted)"),
+            ("cockpit_verus_negative_parallel_old_lease", "assert(allowed.1)"),
+        ] {
+            assert!(ADDITIONAL_NEGATIVES.iter().any(|(actual, _, proof)| {
+                *actual == cfg && proof.assertion == assertion
+            }));
+        }
+    }
+
+    #[test]
+    fn parallel_observation_registers_sorted_exact_native_and_bound_formal_evidence() {
+        let actual: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gates = actual["gates"].as_array().unwrap();
+        assert!(gates.iter().map(|item| item["id"].as_str().unwrap()).is_sorted());
+        for name in ["ci_hci_parallel_scope_observation", "ci_hci_parallel_slot_quarantine_observation"] {
+            let gate = gates.iter().find(|item| item["id"] == name).unwrap();
+            let (_, tests) = GATES.iter().find(|(id, _)| *id == name).unwrap();
+            let command = gate["command"].as_array().unwrap();
+            assert_eq!(command[7], "collaboration_cli");
+            assert_eq!(command.last().unwrap(), "--exact");
+            assert_eq!(
+                command[9..command.len() - 1]
+                    .iter()
+                    .map(|item| item.as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                *tests
+            );
+            for input in PARALLEL_SCOPE_OBSERVATION_INPUTS {
+                assert!(gate["impactInputs"].as_array().unwrap().iter().any(|path| path.as_str() == Some(*input)));
+                assert!(BOUND_FILES.contains(input));
+            }
+        }
+        let roots = PROOF_IMPACT.iter()
+            .map(|(_, proof, _)| proof.path.to_owned())
+            .collect::<BTreeSet<_>>();
+        validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, BOUND_FILES).unwrap();
+        let producer = "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs";
+        let without_producer = BOUND_FILES.iter().copied().filter(|path| *path != producer).collect::<Vec<_>>();
+        assert!(validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, &without_producer).is_err());
+        assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, _, proof)| {
+            *cfg == "cockpit_verus_negative_slot_observation"
+                && proof.positive == "parallel_slot_quarantine::observe_inventory"
+                && proof.assertion == "assert(observed.1)"
+        }));
+    }
+
+    #[test]
     fn prerequisite_recovery_must_bind_native_evidence_and_its_producers() {
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
@@ -1314,6 +1456,34 @@ mod tests {
             validate_native_gate_command(id, &command, expected)
                 .unwrap_or_else(|error| panic!("{id}: {command:?}: {error:#}"));
         }
+    }
+
+    #[test]
+    fn first_source_public_rerun_requires_exact_suite_and_executed_receipt() {
+        let id = FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE;
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gate = exact_named_gate(&manifest, id).unwrap();
+        let command: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+        let expected = named_native_gate_tests(id).unwrap();
+        assert!(validate_native_gate_command(id, &command, expected).is_ok());
+
+        let mut bad = command.clone();
+        bad[5] = "Cargo.toml".into();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad.pop();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad[6] = "--bin".into();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+
+        let receipt = json!({
+            "gates": [{"id":id,"command":command,"state":"passed","exitCode":0}],
+            "route":{"requiredGateIds":[id]},
+            "launchedGateIds":[]
+        });
+        assert!(passed_gate(&receipt, &manifest, id).is_err());
     }
 
     #[test]
@@ -1918,7 +2088,10 @@ mod required_composition_outcome_regression {
             .iter()
             .find(|(_, tests)| tests.contains(&test))
             .expect("formal verification must require composition outcome adapter coverage");
-        assert_eq!(expected.len(), 5);
+        assert_eq!(expected.len(), 6);
+        assert!(expected.contains(
+            &"composition::composition_outcome_adapter_tests::only_unmixed_descendant_fallback_can_enter_managed_reconciliation"
+        ));
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
         let gate = manifest["gates"]
@@ -2310,21 +2483,24 @@ mod required_archived_verification_derivative_regression {
                 .find(|gate| gate["id"] == id)
                 .unwrap();
             assert_eq!(gate["minimumProfile"], "light");
-            assert_eq!(gate["impactInputs"], json!(["**"]));
-            assert_eq!(
-                gate["command"],
-                json!([
-                    "cargo",
-                    "test",
-                    "--locked",
-                    "--offline",
-                    "-p",
-                    "cockpit-cli",
-                    "--test",
-                    "committed_scope_admission",
-                    name,
-                ])
-            );
+            let mut command = vec![
+                "cargo",
+                "test",
+                "--locked",
+                "--offline",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "committed_scope_admission",
+            ];
+            let mut impact = vec!["**"];
+            if id == SCOPE_OLD_GREEN_GATE {
+                impact.push(CURRENT_SCOPE_ADMISSION.path);
+                command.extend(["--", "--exact"]);
+            }
+            command.push(name);
+            assert_eq!(gate["impactInputs"], json!(impact));
+            assert_eq!(gate["command"], json!(command));
             let listed = format!("{name}: test");
             assert!(check_inventory(id, &[name], &listed, "").is_ok());
             assert!(check_inventory(id, &[name], "", "").is_err());
@@ -2346,7 +2522,11 @@ mod required_archived_verification_derivative_regression {
             assert_eq!(
                 selected.iter().map(|item| item.0).collect::<Vec<_>>(),
                 if path == "crates/cockpit-cli/tests/committed_scope_admission.rs" {
-                    vec!["fileSizeExit", "currentScopeAdmission"]
+                    vec![
+                        "executionChecklistEffectiveScope",
+                        "fileSizeExit",
+                        "currentScopeAdmission",
+                    ]
                 } else {
                     vec!["currentScopeAdmission"]
                 }
@@ -2457,6 +2637,50 @@ mod required_archived_verification_derivative_regression {
         assert_eq!(keys(Route::Quality, MANIFEST), all);
         assert_eq!(keys(Route::Release, proof.path), all);
         assert!(all.contains("batchAuthorityInheritance"));
+    }
+}
+
+#[cfg(test)]
+mod critical_behavior_regression {
+    use super::*;
+
+    #[test]
+    fn prepared_checkpoint_behavior_gate_requires_its_explicit_registered_cases() {
+        let id = "ci_hci_prepared_start_cli";
+        let required = named_native_gate_tests(id).unwrap();
+        let broad = [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "governance_reachability",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert!(
+            validate_native_gate_command(id, &broad, required).is_err(),
+            "an unfiltered run must not certify the critical cases"
+        );
+        let mut exact = broad;
+        exact.extend(["--", "--exact"].into_iter().map(str::to_owned));
+        exact.extend(required.iter().map(|name| (*name).to_owned()));
+        assert!(validate_native_gate_command(id, &exact, required).is_ok());
+        exact.retain(|name| !name.starts_with("idle_checkpoint::"));
+        assert!(validate_native_gate_command(id, &exact, required).is_err());
+        let inventory = required
+            .iter()
+            .map(|name| format!("{name}: test\n"))
+            .collect::<String>();
+        assert!(check_inventory(id, required, &inventory, "").is_ok());
+        let incomplete = inventory
+            .lines()
+            .filter(|line| !line.starts_with("idle_checkpoint::"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(check_inventory(id, required, &incomplete, "").is_err());
     }
 }
 

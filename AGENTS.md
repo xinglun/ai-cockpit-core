@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "AI Cockpit Core contributor guide"
+description: "Tell contributors and coding agents where to find the repository rules and how to hand work back."
+audience: [agent, contributor]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # AI Cockpit Core contributor guide
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for the Rust engineering rules and

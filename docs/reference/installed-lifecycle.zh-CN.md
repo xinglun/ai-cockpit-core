@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 已安装 Runtime 生命周期
 description: 安装、repository attach、升级、回滚和卸载的边界。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/installed-lifecycle.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - shared_runtime_lifecycle
 ---

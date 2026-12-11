@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification evidence reuse decision
 description: Source-backed decision boundary for safe, measurable verification reuse.
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification evidence reuse decision

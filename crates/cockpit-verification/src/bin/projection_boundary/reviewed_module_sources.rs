@@ -5,6 +5,36 @@ use syn::{Expr, ItemMacro, ItemMod, Lit, MacroDelimiter, Meta};
 
 const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
     (
+        "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
+        "collaboration::registration_head_scope::registration_head_scope_rule",
+        "head_drift_blocks_current_action",
+        "34e2962d8e0fa9a847547e126ade0219b4fb036722a60ed5386ab552885066d9",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
+        "collaboration::registration_head_scope::registration_head_scope_rule",
+        "registration_scope_allows_action",
+        "6119543865fc2e759eddd4c9de59c45126ea13e0d688cdf7fc7e629a21bfe5c5",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "may_reconcile_composition_scope",
+        "bd9ef347d5ae1ed61dc986046c08f7a1a13fa602a876f93193ee43d0f97f528c",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "scopes_require_isolation",
+        "1dd3762ae99a233c91772189d641c384a8d248ccf0e7fd0123d442016a16bb4a",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "scope_custody_needs_review",
+        "721fb1e26001ca1aa02c16c0e5f167d367033f78fdfe99eb77a7262cfa354fea",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/coordination_confirmed_pause_rule.rs",
         "collaboration::coordination_confirmed_pause_rule",
         "pause_after_exact_stop_receipt",
@@ -53,10 +83,34 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "1db60bdb51111f5b20b2ac53e2dc4ec5e6f7d8c981ddb4577ed6cb3168be4646",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
+        "collaboration::dependency_cycle_rule",
+        "dependency_cycle_reaches_consumer",
+        "4a9c2dc6c32ba76ece9a2884b1187a9f42c7b73fd8cfb519af556d4708a677a2",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
+        "collaboration::dependency_cycle::rule",
+        "dependency_cycle_reaches_consumer",
+        "4a9c2dc6c32ba76ece9a2884b1187a9f42c7b73fd8cfb519af556d4708a677a2",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs",
+        "collaboration::composition_registered_scope::rule",
+        "registered_composition_scope_is_current",
+        "e702746acd81cf621ded61aee72011ac9083db21e51bbee9abbbf2b69c611b99",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/composition_supervision/backend_rule.rs",
         "collaboration::composition_supervision::backend_rule",
         "supports_full_composition_supervision",
         "56ad2ec3a32d95fa8288a1b5d1131b4d0860413b329bab03b4039d30ef68eb0a",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs",
+        "collaboration::composition_supervision::supervisor_registration_name_rule",
+        "portable_supervisor_digest_byte",
+        "b0ca555ecc50387fb7a077eb972c7fd4adc34e11f8494a634e4d0c91c10ee0e4",
     ),
     (
         "crates/cockpit-repository/src/coordination_store/logical_retirement_commit_rule.rs",
@@ -392,5 +446,124 @@ pub(super) fn explicit_child(parent: &str, item: &ItemMod) -> Option<(&'static s
                 (!test && parent == source && item.ident == name && path == exact)
                     .then_some((file, name))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_cycle_consumer_macro_requires_exact_scope_and_tokens() {
+        let relative = "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scope = [
+            "collaboration".into(),
+            "dependency_cycle".into(),
+            "rule".into(),
+        ];
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let parse = |text: &str| {
+            syn::parse_file(text)
+                .unwrap()
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    syn::Item::Macro(item)
+                        if item
+                            .ident
+                            .as_ref()
+                            .is_some_and(|name| name == "dependency_cycle_reaches_consumer") =>
+                    {
+                        Some(item)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let exact = parse(&source);
+        assert!(
+            reviewed_macro(relative, &scope, &exact),
+            "audited macro enrollment requires canonical digest {}",
+            canonical_macro_digest(&exact)
+        );
+        let substituted = source.replace(
+            "$is_consumed_edge && $provider_reaches_cycle",
+            "$is_consumed_edge || $provider_reaches_cycle",
+        );
+        assert_ne!(source, substituted);
+        assert!(!reviewed_macro(relative, &scope, &parse(&substituted)));
+        let directory_scope = ["collaboration".into(), "dependency_cycle_rule".into()];
+        assert!(reviewed_macro(relative, &directory_scope, &exact));
+        assert!(!reviewed_macro(
+            relative,
+            &directory_scope,
+            &parse(&substituted)
+        ));
+        assert!(!reviewed_macro(relative, &scope[..2], &exact));
+    }
+
+    #[test]
+    fn registration_name_macro_has_only_its_reviewed_source_and_tokens() {
+        let relative = "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scope = [
+            "collaboration".into(),
+            "composition_supervision".into(),
+            "supervisor_registration_name_rule".into(),
+        ];
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let registered = |text: &str| {
+            let parsed = syn::parse_file(text).unwrap();
+            let syn::Item::Macro(item) = &parsed.items[0] else {
+                panic!("fixture is not an item macro");
+            };
+            (
+                reviewed_macro(relative, &scope, item),
+                canonical_macro_digest(item),
+            )
+        };
+        let (allowed, digest) = registered(&source);
+        assert!(
+            allowed,
+            "audited macro enrollment requires canonical digest {digest}"
+        );
+        let altered = source.replace("b'-'", "b'_'");
+        assert_ne!(altered, source);
+        assert!(
+            !registered(&altered).0,
+            "altered macro must not gain the registration"
+        );
+    }
+    #[test]
+    fn composition_generation_macro_only_allows_the_reviewed_exact_facts() {
+        let relative =
+            "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let scope = [
+            "collaboration".into(),
+            "composition_registered_scope".into(),
+            "rule".into(),
+        ];
+        let allowed = |text: &str, module: &[String]| {
+            let parsed = syn::parse_file(text).unwrap();
+            let syn::Item::Macro(item) = &parsed.items[0] else {
+                panic!("expected production rule");
+            };
+            assert_eq!(
+                canonical_macro_digest(item),
+                "e702746acd81cf621ded61aee72011ac9083db21e51bbee9abbbf2b69c611b99"
+            );
+            reviewed_macro(relative, module, item)
+        };
+        assert!(allowed(&source, &scope));
+        assert!(!allowed(&source, &scope[..2]));
+        let altered = source.replacen("$recorded && $observed", "$recorded || $observed", 1);
+        let parsed = syn::parse_file(&altered).unwrap();
+        let syn::Item::Macro(item) = &parsed.items[0] else {
+            panic!("expected altered rule");
+        };
+        assert!(!reviewed_macro(relative, &scope, item));
     }
 }

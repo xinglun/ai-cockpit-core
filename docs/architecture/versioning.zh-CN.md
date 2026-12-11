@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "版本策略"
 description: "Runtime 和 Repository Protocol 的版本 identity 与迁移边界。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - versioning
 ---

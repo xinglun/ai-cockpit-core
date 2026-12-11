@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Provider 交接与收尾恢复"
-description: "Provider 交接与收尾恢复"
+description: "选择托管方交接入口，跨检出目录恢复收尾，或安全处理已被替代的评审。"
 audience:
   - adopter
   - contributor
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Provider 交接与收尾恢复

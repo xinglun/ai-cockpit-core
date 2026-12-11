@@ -249,7 +249,13 @@ pub(super) fn enforce_policy(workflow: &Path) -> Result<i32> {
         .arg("__first-party-script-policy")
         .arg("--repo")
         .arg(source)
-        .args(["--base", &baseline, "--head", head])
+        .args([
+            "--base",
+            &baseline,
+            "--head",
+            head,
+            "--require-green-file-sizes",
+        ])
         .status()?;
     if policy.code() == Some(crate::first_party_script_policy::SOURCE_BUDGET_EXIT) {
         return record(

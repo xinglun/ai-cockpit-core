@@ -21,10 +21,9 @@ fn workflow_sources(root: &Path) {
     assert!(!route_dispatch.contains("tests/ci/quality_route.py"));
     let ci_route =
         fs::read_to_string(root.join("crates/cockpit-cli/src/ci_quality_route.rs")).unwrap();
-    let dispatch = fs::read_to_string(
-        root.join("crates/cockpit-cli/src/ci_quality_route/dispatch.rs"),
-    )
-    .unwrap();
+    let dispatch =
+        fs::read_to_string(root.join("crates/cockpit-cli/src/ci_quality_route/dispatch.rs"))
+            .unwrap();
     assert!(ci_route.contains("Err(contract_gate_command("));
     assert!(ci_route.contains("Err(hosted_gate_command("));
     assert!(dispatch.contains("--route-receipt"));

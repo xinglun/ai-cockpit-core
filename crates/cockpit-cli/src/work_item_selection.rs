@@ -61,9 +61,13 @@ struct Options {
     release_source_revision: String,
 }
 
+#[path = "work_item_selection/conflict_handoff.rs"]
+pub(crate) mod conflict_handoff;
+
 struct Failure {
     code: String,
     message: String,
+    conflicting_active_items: Vec<String>,
 }
 
 impl Failure {
@@ -71,6 +75,7 @@ impl Failure {
         Self {
             code: code.into(),
             message: message.into(),
+            conflicting_active_items: Vec::new(),
         }
     }
 }
@@ -516,6 +521,39 @@ impl Context<'_> {
                 ));
             }
         }
+        if chosen.len() > 1 && archived.is_empty() {
+            let mut ids = chosen
+                .iter()
+                .map(|path| contract_id(path))
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.len() > 1
+                && ids.iter().all(|id| is_work_item(id))
+                && self.repository_id().is_ok_and(|repository_id| {
+                    chosen.iter().all(|path| {
+                        self.validate_contract(
+                            path,
+                            contract_id(path),
+                            "contract",
+                            false,
+                            &repository_id,
+                        )
+                        .is_ok()
+                    })
+                })
+            {
+                let mut failure = Failure::new(
+                    conflict_handoff::CODE,
+                    format!(
+                        "multiple active Contracts are bound to this event: {}",
+                        ids.join(", ")
+                    ),
+                );
+                failure.conflicting_active_items = ids.into_iter().map(str::to_owned).collect();
+                return Err(failure);
+            }
+        }
         if chosen.is_empty() {
             return self.select_pr_branch(active);
         }
@@ -799,14 +837,25 @@ fn run_with_options(options: &Options) -> io::Result<i32> {
         Ok(report) => (report, 0),
         Err(failure) => {
             eprintln!("{}: {}", failure.code, failure.message);
-            (
-                json!({
-                    "schemaVersion": 1, "kind": "work_item_selection", "state": "failed",
-                    "failureCode": failure.code, "message": failure.message,
-                    "event": options.event, "headRevision": options.head,
-                }),
-                2,
-            )
+            let mut report = json!({
+                "schemaVersion": 1, "kind": "work_item_selection", "state": "failed",
+                "failureCode": failure.code, "message": failure.message,
+                "event": options.event, "headRevision": options.head,
+            });
+            if !failure.conflicting_active_items.is_empty() {
+                report["conflictingWorkItemIds"] = json!(failure.conflicting_active_items);
+                report["prHeadRef"] = json!(options.pr_head_ref);
+                report["prUrl"] = json!(options.pr_url);
+                report["humanDecisionRequired"] = json!(true);
+                report["nextAction"] = json!(conflict_handoff::ACTION);
+                report["remediation"] = json!(conflict_handoff::REMEDIATION);
+                report["automaticRetry"] = json!(false);
+                report["automaticRebind"] = json!(false);
+                if conflict_handoff::matches(&report, &options.event, &options.head) {
+                    eprintln!("{}", conflict_handoff::REMEDIATION);
+                }
+            }
+            (report, 2)
         }
     };
     let mut bytes = serde_json::to_vec_pretty(&report)?;

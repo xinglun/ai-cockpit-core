@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "历史 Work Item 恢复"
-description: "历史 Work Item 恢复"
+description: "复核旧 Work Item 的证据，并在保留原始记录的前提下选择恢复入口。"
 audience:
   - adopter
   - contributor
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 历史 Work Item 恢复

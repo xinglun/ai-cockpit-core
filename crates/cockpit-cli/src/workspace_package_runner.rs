@@ -1,5 +1,7 @@
 pub(crate) mod development_json;
 mod hosted_cargo_context;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod hosted_source_impact;
 mod hosted_target_mapping;
 mod package_selection;
 #[cfg(test)]

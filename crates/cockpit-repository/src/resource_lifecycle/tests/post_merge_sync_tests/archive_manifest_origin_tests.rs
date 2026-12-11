@@ -107,7 +107,10 @@ fn native_protected_archive_cannot_be_relabelled_as_origin_only() {
             "removing authority and optional origin cannot relabel a genuine protected Contract",
         );
         assert!(
-            matches!(error, crate::ObserverError::HistoricalArchiveAuthorityUnavailable { .. }),
+            matches!(
+                error,
+                crate::ObserverError::HistoricalArchiveAuthorityUnavailable { .. }
+            ),
             "{error}"
         );
     }

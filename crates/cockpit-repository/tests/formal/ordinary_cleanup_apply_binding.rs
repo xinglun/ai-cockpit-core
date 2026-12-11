@@ -4,7 +4,8 @@ use vstd::prelude::*;
 mod rule;
 use rule::{
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
-    ordinary_cleanup_custody_matches,
+    ordinary_cleanup_custody_matches, ordinary_cleanup_may_record_observed_absence,
+    ordinary_cleanup_receipt_is_unpublished_draft,
 };
 
 verus! {
@@ -33,6 +34,39 @@ verus! {
         ensures allowed == (copy_read_back && exact_source && exact_revision),
     {
         ordinary_cleanup_custody_matches!(copy_read_back, exact_source, exact_revision)
+    }
+
+    fn only_exact_proven_absence_may_produce_the_observation_receipt(
+        authorized: bool, landed: bool, branch_absent: bool, worktree_absent: bool,
+    ) -> (allowed: bool)
+        ensures allowed == (authorized && landed && branch_absent && worktree_absent),
+    {
+        ordinary_cleanup_may_record_observed_absence!(authorized, landed, branch_absent, worktree_absent)
+    }
+
+    fn only_exact_unpublished_names_can_be_skipped(
+        valid_stem: bool, valid_pid: bool, valid_write_id: bool,
+    ) -> (ignored: bool)
+        ensures ignored == (valid_stem && valid_pid && valid_write_id),
+    {
+        ordinary_cleanup_receipt_is_unpublished_draft!(valid_stem, valid_pid, valid_write_id)
+    }
+
+    #[cfg(cockpit_verus_negative_ordinary_draft)]
+    fn a_malformed_marker_cannot_hide_a_receipt() {
+        let hidden = only_exact_unpublished_names_can_be_skipped(true, false, true);
+        proof {
+            assert(hidden);
+        }
+    }
+
+    #[cfg(cockpit_verus_negative_ordinary_absence)]
+    fn partial_absence_or_unbound_authority_cannot_be_recorded_as_complete() {
+        let partial = only_exact_proven_absence_may_produce_the_observation_receipt(true, true, false, true);
+        let unbound = only_exact_proven_absence_may_produce_the_observation_receipt(false, true, true, true);
+        proof {
+            assert(partial || unbound);
+        }
     }
 
     #[cfg(cockpit_verus_negative)]

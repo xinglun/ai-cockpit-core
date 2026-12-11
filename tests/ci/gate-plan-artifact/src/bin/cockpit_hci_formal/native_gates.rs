@@ -19,7 +19,98 @@ use super::{
     SCOPE_RECOVERY_NATIVE,
 };
 
+const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
+
+pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_dependency_cycle_consumers",
+    "ci_hci_composition_registered_scope",
+    "ci_hci_composition_registered_scope_custody",
+    "ci_hci_composition_registered_scope_transition",
+    "ci_hci_parallel_slot_authority",
+    "ci_hci_parallel_slot_pending_authority",
+    "ci_hci_parallel_slot_publication_identity",
+    "ci_hci_parallel_slot_identity",
+    "ci_hci_shared_parallel_slot_store",
+    "ci_hci_parallel_slot_admission",
+    "ci_hci_parallel_pr_conflict_handoff",
+    "ci_hci_windows_repository_shard_receipt",
+    "ci_hci_parallel_wi_candidate_impact",
+    "ci_hci_parallel_scope_observation",
+    "ci_hci_parallel_slot_quarantine_observation",
+    "ci_hci_composition_supervisor_registration_portable_staging",
+    "ci_hci_repository_profile_adoption",
+    "ci_hci_repository_profile_reobservation",
+    "ci_hci_repository_profile_trust",
+    CHECKLIST_PREPARATION_GATE,
+    FILE_SIZE_NATIVE_GATE,
+    HUMAN_TAKEOVER_OUTCOME_GATE,
+    "ci_hci_human_takeover_outcome_parity",
+    "ci_hci_human_takeover_outcome_trilingual",
+    "ci_hci_prepared_start_cli",
+    "ci_hci_resource_quarantine_projection",
+    "ci_hci_object_file_size_advisory_outcome",
+];
+
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_shared_parallel_slot_store", &["linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks", "linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate", "linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption"]),
+    ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
+    ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards"]),
+    ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once"]),
+    ("ci_hci_committed_close_outcome_handoff", &["committed_close_survives_outcome_read_failure"]),
+    ("ci_hci_exact_close_replay", &["close_rejects_missing_projection_before_writing_a_close_decision"]),
+    (
+        "ci_hci_composition_supervisor_registration_portable_staging",
+        &[
+            "collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target",
+            "collaboration::composition_supervision::composition_parent_observation_tests::supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name",
+        ],
+    ),
+    (
+        "ci_hci_repository_profile_trust",
+        &["repository_material_is_data_and_cannot_change_observer_commands"],
+    ),
+    (
+        "ci_hci_repository_profile_adoption",
+        &["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"],
+    ),
+    (
+        "ci_hci_repository_profile_reobservation",
+        &["observer_detects_rust_and_cargo_without_rescanning_per_checker"],
+    ),
+    (
+        super::FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE,
+        &[
+            "same_tag_first_release_rerun_uses_earliest_handoff_when_no_later_handoff_exists",
+            "missing_first_release_install_receipt_allows_fresh_read_only_acceptance",
+            "existing_partial_install_identity_cannot_be_discarded_and_complete_identity_can_resume",
+            "release_workflow_first_source_rerun_orders_staged_install_and_refreshes_public_evidence",
+        ],
+    ),
+    (
+        HUMAN_TAKEOVER_OUTCOME_GATE,
+        &[
+            "human_renderer_separates_verification_lifecycle_and_human_decision",
+            "default_summary_is_four_part_and_full_view_retains_audit_sections",
+        ],
+    ),
+    (
+        "ci_hci_human_takeover_outcome_parity",
+        &[
+            "ordinary_outcome_without_coordination_does_not_suggest_dependency_work",
+            "cli_subprocess_and_mcp_handler_agree_on_the_same_outcome",
+        ],
+    ),
+    (
+        "ci_hci_human_takeover_outcome_trilingual",
+        &[
+            "human_outcome_projects_structured_decision_in_all_supported_languages",
+            "malformed_or_foreign_decision_records_are_visible_as_unknown",
+        ],
+    ),
+    (
+        "ci_hci_object_file_size_advisory_outcome",
+        &["object_file_size_is_advisory_even_with_legacy_block_configuration"],
+    ),
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",
@@ -27,7 +118,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_outcome_host_entry", &[
         "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp",
         "archive_uses_configured_host_command_and_reports_actual_display_receipts",
-        "interrupted_host_delivery_is_retried_from_persisted_progress_without_rearchive",
+        "interrupted_host_effect_remains_pending_without_resend_or_rearchive",
+        "outcome_host_registrations_name_actual_nonignored_native_tests",
     ]),
     ("ci_hci_start_cleanup_cli_checkpoint", &["draft_then_checkpoint_schedules_local_cleanup_discovery"]),
     ("ci_hci_outcome_host_io", &[
@@ -54,6 +146,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged",
         "process_cleanup_reports_only_this_work_items_unowned_processes",
         "wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item",
+        "parallel_finish_timeout::timeout_custody_is_local_and_does_not_block_an_independent_archive",
     ]),
     ("ci_hci_mcp_derived_knowledge_cache", &[
         "repository_bound_mcp_knowledge_query_reports_derived_write_boundary",
@@ -72,6 +165,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "workflow_intake::all_mcp_workflow_intakes_are_enrolled",
         "workflow_intake::missing_native_gate_for_a_real_record_intake_is_rejected",
         "workflow_intake::conditional_modes_follow_the_actual_mcp_decoder",
+        "workflow_intake::authority_gate::actual_authority_rejects_missing_evidence_and_conflicting_owners",
+        "workflow_intake::authority_gate::thin_adapters_and_multiple_real_entries_may_share_the_same_authority_evidence",
     ]),
     ("ci_hci_strict_delegated_reopen_mcp", &["delegated_reopen_mcp_uses_only_the_host_observer_and_exact_decision_bytes"]),
     ("ci_hci_strict_delegated_reopen_witness", &["archived_reopen::strict_delegated::tests::strict_delegated_reopen_neutral_target_exact_resume_and_drift"]),
@@ -109,7 +204,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_preflight_review_receipt_binding", &[
         "foreign_or_stale_preflight_decision_evidence_is_rejected_without_writes",
     ]),
-    ("ci_hci_mcp_ordinary_cleanup_binding", &["ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt"]),
+    ("ci_hci_mcp_ordinary_cleanup_binding", &["ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt", "ordinary_cleanup_verifies_manually_removed_resources_after_merge"]),
+    ("ci_hci_retained_resource_human_close", &["runtime_accepts_explicitly_abandoned_unmerged_cleanup", "cli_appends_governance_bound_merge_observation_and_cleanup"]),
     ("ci_hci_material_review_intent_resume", &[
         "material_review::material_review_record_recovery_tests::material_review_resumes_exact_intent_after_a_real_process_cut",
         "material_review::material_review_record_recovery_tests::material_review_cuts_preserve_an_unjournaled_sidecar_and_a_committed_receipt",
@@ -153,7 +249,11 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_activates_an_empty_scaffold_with_initial_sources_not_an_amendment",
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
-    ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope"]),
+    ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
+    (
+        "ci_hci_verified_no_change_development",
+        &["historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates"],
+    ),
     ("ci_hci_mcp_batch_manifest_review", &["explicit_batch_authorization_manifest_has_cli_mcp_parity"]),
     ("ci_hci_mcp_explicit_verification_admission", &["repository_bound_verify_rejects_missing_custom_evidence_before_spawning"]),
     ("ci_hci_mcp_detected_verification_native", &["mcp_detected_cargo_test_reports_success_without_minting_unproved_reuse"]),
@@ -167,7 +267,12 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         super::mixed_governance_paired_contract::Profile::ArchiveOutput.tests(),
     ),
     ("ci_hci_mixed_governance_native_dispatch", &["mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state"]),
-    ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked"]),
+    ("ci_hci_dependency_cycle_consumers", &["real_cycle_members_and_dependents_are_blocked_but_unrelated_work_item_can_continue"]),
+    ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_only_reachable_consumers_are_blocked"]),
+    ("ci_hci_composition_registered_scope", &["collaboration::composition_registered_scope::tests::current_scope_requires_each_participant_current_and_known"]),
+    ("ci_hci_composition_registered_scope_custody", &["composition::composition_execution_digest_tests::scoped_child_receipt_requires_matching_initial_registration"]),
+    ("ci_hci_composition_registered_scope_transition", &["generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt"]),
+    ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
     ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller"]),
     ("ci_hci_ordinary_archive_manifest_origin", &[
@@ -192,8 +297,11 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_exact_target_snapshot", &["collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target"]),
     ("ci_hci_configured_finish_recovery", &["configured_finish::configured_finish_preserves_unjournaled_reports_and_stops_retrying"]),
     ("ci_hci_ordinary_verification_without_projection", &["failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries"]),
-    ("ci_hci_finish_reverification_projection", &["verification_promotes_initial_yellow_preflight_and_allows_recovery"]),
-    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result"]),
+    ("ci_hci_finish_reverification_projection", &[
+        "verification_promotes_initial_yellow_preflight_and_allows_recovery",
+        "lifecycle::recovery_retry_consumption_tests::consumed_retry_receipt_remains_valid_after_verification",
+    ]),
+    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "proof_impact_regressions::release_version_writer_sources_select_the_formal_route_and_remain_bound", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result"]),
     ("ci_hci_coordination_committed_receipt_projection", &["committed_coordination_registration_survives_projection_io_failure_in_cli_and_mcp", "coordination_cli_and_mcp_queries_preserve_store_bytes_across_processes"]),
     ("ci_hci_preparatory_probe_retry", &["workspace_package_runner::probe_tests::workspace_metadata_rejects_output_beyond_the_read_only_probe_budget", "workspace_package_runner::probe_tests::preparatory_capture_reports_deadline_and_bound_diagnostics_without_replay", "dependency_audit::tests::registered_audit_handler_preserves_facts_and_only_retries_with_a_bound_host"]),
     ("ci_hci_exact_review_close", &["superseded_review::tests::observation_only_host_never_claims_or_sends_even_with_matching_head", "superseded_review::tests::a_capable_host_requires_independently_approved_head_before_claiming", "superseded_review::tests::an_atomic_adapter_rejects_a_head_change_after_the_last_observation", "hosted_review_api::tests::builtin_review_adapters_are_observation_only"]),
@@ -202,6 +310,12 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence"]),
     ("ci_hci_retained_verification_generation", &["lifecycle::verification_publication::verification_retained_generation_tests::explicit_full_capture_recovers_first_record_without_rerunning_verification"]),
     ("ci_hci_outcome_receipt_route", &["mcp_return_only_outcome_does_not_reflect_client_claimed_host_acknowledgement"]),
+    ("ci_hci_parallel_slot_authority", &["withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrelated_work_continue"]),
+    ("ci_hci_parallel_slot_publication_identity", &["parallel_slot_leases::publication_tests::publication_rejects_changed_topology_without_granting_or_erasing_a_slot"]),
+    ("ci_hci_parallel_slot_pending_authority", &["lifecycle_lock_guard::writer_admission_tests::withdrawn_parallel_acquire_keeps_a_real_pending_generation_and_the_original_recovery_boundary"]),
+    ("ci_hci_parallel_slot_admission", &["killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release", "parallel_dependency_requires_the_exact_successfully_closed_archive_before_refill", "parallel_slot_concurrent_overlap_is_rejected_and_only_the_holder_blocks_refill"]),
+    ("ci_hci_parallel_scope_observation", &["parallel_declare_rejects_malformed_reference_ids_without_replacing_existing_declaration", "parallel_inspect_distinguishes_native_case_aliases_from_distinct_files", "parallel_inspect_keeps_proven_conflicts_and_marks_an_unreadable_sibling_unknown"]),
+    ("ci_hci_parallel_slot_quarantine_observation", &["quarantined_parallel_slot_does_not_hide_healthy_inspection_or_authorize_acquire"]),
     ("ci_hci_parallel_slot_quarantine_release", &["exact_healthy_slot_can_release_without_freeing_an_unreadable_sibling"]),
     ("ci_hci_parallel_slot_quarantine_archive", &["archive_requires_releasing_active_parallel_slot"]),
     ("ci_hci_status_publication_observation", &["public_status_preserves_interrupted_verification_in_cli_and_mcp"]),
@@ -276,10 +390,14 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "legacy_resource_projection::legacy_reservation_is_visible_without_mutating_or_blocking_unrelated_work",
     ]),
     ("ci_hci_composition_launch_custody", &["persistence_error_after_worktree_creation_cleans_the_temporary_worktree"]),
+    ("ci_hci_composition_timed_out_cleanup", &["timed_out_node_is_durable_and_reports_cleanup"]),
+    ("ci_hci_composition_scope_handoff", &["parallel_handoff::parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup"]),
+    ("ci_hci_composition_scope_custody", &["composition_scope_store::tests::durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock", "composition_scope_store::tests::composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff"]),
     ("ci_hci_mcp_composition_backend_admission", &["cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes"]),
     ("ci_hci_quarantined_close_usage", &["supersede_quarantines_a_bound_optional_archive_report_mismatch", "supersede_accepts_a_successor_bound_before_a_predecessor_amendment"]),
     ("ci_hci_advisory_usage_archive", &["optional_fresh_usage_failure_does_not_block_native_archive_after_finish"]),
     ("ci_hci_mcp_start_cleanup_discovery", &["tests::cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint"]),
+    ("ci_hci_cleanup_discovery_deadline", &["stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint"]),
     ("ci_hci_start_cleanup_discovery", &["archive_is_not_blocked_by_the_live_cleanup_discovery_publisher"]),
     (
         "ci_hci_parallel_slot_identity",
@@ -373,6 +491,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "composition::composition_outcome_adapter_tests::runtime_record_uncertainty_is_not_a_conclusive_command_failure",
             "composition::composition_outcome_adapter_tests::finish_notification_does_not_clear_validated_process_custody",
             "composition::composition_outcome_adapter_tests::known_failure_keeps_uncertain_cleanup_in_a_separate_axis",
+            "composition::composition_outcome_adapter_tests::only_unmixed_descendant_fallback_can_enter_managed_reconciliation",
         ],
     ),
     (
@@ -414,5 +533,11 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (ATTEMPT_ADVISORY_GATE, &[ATTEMPT_ADVISORY_NATIVE]),
     (FILE_SIZE_NATIVE_GATE, &[FILE_SIZE_NATIVE]),
     (PUBLISHED_PREDECESSOR_GATE, &[PUBLISHED_PREDECESSOR_NATIVE]),
-    (CHECKLIST_PREPARATION_GATE, &[CHECKLIST_PREPARATION_NATIVE]),
+    (
+        CHECKLIST_PREPARATION_GATE,
+        &[
+            CHECKLIST_PREPARATION_NATIVE,
+            "wi_checklist_tracks_effective_scope_amendments_at_same_head_in_cli_and_mcp",
+        ],
+    ),
 ];

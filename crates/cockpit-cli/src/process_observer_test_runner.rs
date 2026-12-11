@@ -111,7 +111,6 @@ fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) ->
         return true;
     }
     match (name, arguments) {
-        ("cockpit-resource-finalization-markers", [mode]) => mode == "--regression",
         ("ai-cockpit", [command, option, repository]) => {
             command == "__source-repository-prechecks"
                 && option == "--repo"

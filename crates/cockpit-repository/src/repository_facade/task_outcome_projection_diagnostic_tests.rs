@@ -404,7 +404,9 @@ fn current_archive_projection_does_not_consume_a_coherent_path_swap_after_outer_
     let control = outcome_v2_internal_with_archive_hook(root.path(), &work_item_id, &mut || {})
         .expect("unchanged archive Outcome projection");
     assert_eq!(control.state, OutcomeState::Verified);
-    let expected_delivery = control.task_outcome_report.expect("unchanged archive report");
+    let expected_delivery = control
+        .task_outcome_report
+        .expect("unchanged archive report");
     assert_eq!(expected_delivery.status, expected.status);
 
     let mut replace_finish_artifacts = || {
@@ -477,7 +479,9 @@ fn current_archive_projection_uses_the_captured_snapshot_when_each_file_is_swapp
         let control = outcome_v2_internal_with_archive_hook(root.path(), &work_item_id, &mut || {})
             .expect("unchanged archive Outcome projection");
         assert_eq!(control.state, OutcomeState::Verified);
-        let expected_delivery = control.task_outcome_report.expect("unchanged archive report");
+        let expected_delivery = control
+            .task_outcome_report
+            .expect("unchanged archive report");
         assert_eq!(expected_delivery.status, expected.status);
 
         let mut replace_one_artifact = || match artifact {
@@ -1085,11 +1089,14 @@ fn close_projection_consumes_the_captured_final_report_after_path_replacement() 
     let usage = expected.usage.as_ref().expect("final usage");
     assert_eq!(usage.receipt_refs.len(), 1);
     assert_eq!(usage.totals.input_tokens, Some(10));
-    let all_receipts = crate::usage::read_work_item_usage_receipts(root.path(), &work_item_id, None)
-        .expect("all receipts remain independently queryable");
+    let all_receipts =
+        crate::usage::read_work_item_usage_receipts(root.path(), &work_item_id, None)
+            .expect("all receipts remain independently queryable");
     assert_eq!(all_receipts.len(), 2);
     assert!(
-        all_receipts.iter().any(|receipt| receipt.request.source_event_id == "after-archive")
+        all_receipts
+            .iter()
+            .any(|receipt| receipt.request.source_event_id == "after-archive")
     );
 
     let close_path = root

@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Repository agent guide"
+description: "Map common repository tasks to the entry point an agent should use."
+audience: [agent, contributor]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Repository agent guide
 
 Discover the public CLI with `ai-cockpit help --format json`.

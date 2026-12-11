@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Operations"
 description: "AI Cockpit repository の運用、verify、recovery、upgrade、acceptance route。"
 audience:
@@ -7,27 +7,28 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - repository_operations
 ---
 
 # Operations
 
+## 次の行動を選ぶ
+
+- 何を続けられるかは[状態の読み方](../reference/how-to-read-cockpit-status.ja.md)で確認します。
+- 人の判断が必要かは[最新の Outcome](../reference/outcome-report.ja.md)で確認します。
+- 警告や失敗が出た場合は[トラブルシューティング](../reference/troubleshooting.ja.md)で次の手順を探します。
 - [Capabilities and boundaries](../capabilities.ja.md) で governed Work Item sequence と stop condition を確認します。
 - 正確な command と recovery の詳細は [Reference](../reference/README.ja.md) を参照します。
-- immutable Release の verify、upgrade、rollback、post-release adopter acceptance は [Release と配布](../release/distribution.ja.md) を参照します。
+- 更新や切り戻しには [Runtime の更新手順](../reference/upgrade.ja.md#runtime-upgrade)、インストールする配布物の照合には [公開パッケージの確認](../release/distribution.ja.md)を使います。
 - [バージョニング](../architecture/versioning.ja.md) で shared Runtime upgrade と明示的な repository migration を区別します。
 - 測定または negative evidence は [パフォーマンス受入れ](../../tests/performance/README.ja.md) と [敵対的検証](../security/adversarial-validation.ja.md) を参照します。
+- 旧リソースが隔離され、使用していた処理の停止を確認できない場合は、[誰の判断が必要で、何を続けられるか](../reference/cross-wi-coordination.ja.md#旧リソース予約の隔離)を確認してください。
 
-現在の public adopter acceptance baseline が完全に通過した target は `x86_64-unknown-linux-gnu` のみです。
-release consistency gate は baseline version を Cargo workspace metadata から解決します。他の Release target は、
-別の acceptance run が記録されない限り build または smoke evidence です。Legacy evidence は過去の記録であり、
-新しい green verification に昇格させません。
+公開パッケージのインストールが受け入れ確認済みかは、同じ配布物と対象環境の記録で判断します。記録がなければ確認待ちです。ソースからのビルドや簡易動作確認とは別です。
 
-MCP で結果を渡すときは human handoff 用に `work_item_outcome`、machine lookup 用に `work_item_get` を使います。
-Release adopter receipt には typed isolation manifest と cleanup proof を含め、許可される temporary write は明示的に
-isolated な TMPDIR と CARGO_HOME に限定します。
+MCP では、人が次に何をするかは `work_item_outcome` で確認します。`work_item_get` は作業項目の機械処理向けデータです。
 
 [Current route](../current/README.ja.md) | [Getting started](../getting-started/README.ja.md) |
 [English](README.md) | [中文](README.zh-CN.md)

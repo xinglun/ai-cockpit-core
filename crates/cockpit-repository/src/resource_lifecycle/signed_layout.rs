@@ -1598,7 +1598,8 @@ pub(super) fn validate_layout_archive_manifest(
                 keys.iter().all(|key| object.contains_key(*key)),
                 extras.saturating_sub(usize::from(has_publication_authority)),
                 origin.is_some(),
-                origin.and_then(serde_json::Value::as_u64) == Some(OUTCOME_TRANSPORT_ORIGIN_VERSION)
+                origin.and_then(serde_json::Value::as_u64)
+                    == Some(OUTCOME_TRANSPORT_ORIGIN_VERSION)
             )
     });
     if !valid_shape
@@ -1758,7 +1759,16 @@ fn validate_layout_finish_semantics_with_replay(
     let isolated = &checkout.repository;
     if manifest_kind == SignedArchiveManifestKind::Protected {
         archived_authority::verify_if_protected(
-            root, isolated, id, parent, finish, archive, combined, &manifest,
+            root,
+            isolated,
+            id,
+            archived_authority::ArchiveRevisions {
+                parent,
+                finish,
+                archive,
+                combined,
+            },
+            &manifest,
         )?;
     }
     let contract_path = isolated.join(format!("{active}.contract.json"));

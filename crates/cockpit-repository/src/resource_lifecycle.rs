@@ -556,10 +556,13 @@ fn post_merge_observation_keeps_both_history_reasons_distinct_from_identity_mism
     let path = Path::new("synthetic.archive.json");
     let assert_code = |error, expected| {
         let observation = post_merge_finalization_observation_error(path, error);
-        assert!(matches!(
-            observation,
-            ObserverError::FinalizationObservation { code, .. } if code == expected
-        ), "{observation}");
+        assert!(
+            matches!(
+                observation,
+                ObserverError::FinalizationObservation { code, .. } if code == expected
+            ),
+            "{observation}"
+        );
     };
     assert_code(
         ObserverError::HistoricalArchiveAuthorityUnavailable { path: path.into() },
@@ -570,7 +573,10 @@ fn post_merge_observation_keeps_both_history_reasons_distinct_from_identity_mism
         FinalizationErrorCode::HistoricalMaterialRecipeUnsupported,
     );
     assert_code(
-        ObserverError::State { path: path.into(), message: "synthetic bad binding".into() },
+        ObserverError::State {
+            path: path.into(),
+            message: "synthetic bad binding".into(),
+        },
         FinalizationErrorCode::IdentityMismatch,
     );
 }
@@ -1606,11 +1612,12 @@ use signed_layout::{
 use signed_layout::{validate_layout_finish_semantics, validate_post_merge_layout_stages};
 
 mod ordinary_cleanup;
+pub(crate) use ordinary_cleanup::record_ordinary_cleanup_if_already_absent;
 pub use ordinary_cleanup::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
-    OrdinaryCleanupReceipt, OrdinaryCleanupResult, ordinary_cleanup_continuation_with_caller,
-    record_ordinary_cleanup_with_caller, record_ordinary_cleanup_with_runtime,
-    resume_ordinary_cleanup_with_caller,
+    OrdinaryCleanupObservationOrigin, OrdinaryCleanupReceipt, OrdinaryCleanupResult,
+    ordinary_cleanup_continuation_with_caller, record_ordinary_cleanup_with_caller,
+    record_ordinary_cleanup_with_runtime, resume_ordinary_cleanup_with_caller,
 };
 pub(crate) use ordinary_cleanup::{
     capture_ordinary_cleanup_binding, git_worktree_records, ordinary_cleanup_binding_from_decision,

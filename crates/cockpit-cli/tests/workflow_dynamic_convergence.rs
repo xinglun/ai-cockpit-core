@@ -339,11 +339,14 @@ fn quality_revision_binding_blocks_unbound_route_before_package_launch() {
         .prefix("quality revision binder build ")
         .tempdir()
         .expect("isolated revision binder build directory");
-    let binder_target = binder_workspace.path().canonicalize().expect("fixture build directory");
+    let binder_target = binder_workspace
+        .path()
+        .canonicalize()
+        .expect("fixture build directory");
     assert!(!binder_target.starts_with(&source));
     let binder_manifest = source.join("tests/ci/gate-plan-artifact/Cargo.toml");
     let compile = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "--offline", "--manifest-path"])
+        .args(["build", "--locked", "--manifest-path"])
         .arg(&binder_manifest)
         .args([
             "--bin",
@@ -1160,7 +1163,7 @@ fn workflow_validation_fanout_checks_the_complete_declaration_read_only() {
     let directory = fixture.path().join(".github/workflows");
     fs::create_dir_all(&directory).unwrap();
     let workflow = directory.join("ci.yml");
-    let input = "jobs:\n  route:\n    runs-on: ubuntu-24.04\n  quality:\n    needs: route\n  windows-runtime-suites:\n    needs: route\n  macos-workspace:\n    needs: route\n  v1-behavioral-oracle:\n    needs: route\n";
+    let input = include_str!("../../../.github/workflows/ci.yml");
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
             .args(["__workflow-source-facts", "--repo"])
@@ -1180,7 +1183,7 @@ fn workflow_validation_fanout_checks_the_complete_declaration_read_only() {
     assert_eq!(failed.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&failed.stderr)
-            .contains("independent CI validation must not wait for quality")
+            .contains("validation jobs must not wait for quality")
     );
     assert_eq!(fs::read_to_string(&workflow).unwrap(), broken);
     fs::remove_file(&workflow).unwrap();
@@ -1197,12 +1200,28 @@ fn workflow_prechecks_precede_build_and_inspect_the_release_source() {
     let ci = root.join(".github/workflows/ci.yml");
     let release = root.join(".github/workflows/release.yml");
     let precheck = "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo";
-    let ci_good = format!("jobs:\n  route:\n    run: {precheck} .\n    run: cargo build\n");
+    let route_precheck = r#"cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE""#;
+    let ci_good = format!("jobs:\n  route:\n    run: {route_precheck}\n    run: cargo build\n");
     let release_good = format!(
         "jobs:\n  release_input_preflight:\n    run: {precheck} .\n    run: cargo run --bin cockpit-ci-verify-release-helper -- seal-release-resolver\n  release_preflight:\n    run: {precheck} \"$GITHUB_WORKSPACE/release-source\"\n    run: cargo build\n"
     );
     for (ci_text, release_text, diagnostic) in [
         (ci_good.clone(), release_good.clone(), None),
+        (
+            ci_good.replace(route_precheck, precheck),
+            release_good.clone(),
+            Some("canonical cheap prechecks must precede cargo build"),
+        ),
+        (
+            ci_good.replace(
+                "    run: cargo build",
+                &format!("    run: {precheck} .\n    run: cargo build"),
+            ),
+            release_good.clone(),
+            Some(
+                "development route must run only its source-only precheck; full prechecks belong to the quality gate",
+            ),
+        ),
         (
             ci_good.replace("cargo build", "cargo check"),
             release_good.clone(),
@@ -1690,9 +1709,9 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
         ),
         ("needs: route", "needs: validation", "route dependency"),
         (
-            "needs.route.outputs.profile != 'light'",
-            "needs.route.outputs.profile != 'strict'",
-            "heavy jobs excluded from light routes",
+            "needs.platform-impact.outputs.windows_any != 'false'",
+            "needs.platform-impact.outputs.windows_any != 'true'",
+            "platform plan must govern native Windows fanout",
         ),
     ] {
         let changed = workflow.replace(before, after);
@@ -1734,6 +1753,94 @@ fn workflow_windows_repository_library_isolates_fixture_git_config() {
 }
 
 #[test]
+fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards() {
+    let (_fixture, root) = static_policy_fixture();
+    let path = root.join(".github/workflows/ci.yml");
+    let original = fs::read_to_string(&path).unwrap();
+    let start = original
+        .find("      - name: verify remaining Windows repository library behavior")
+        .unwrap();
+    let end = start
+        + original[start..]
+            .find("\n      - name: verify Windows preflight")
+            .unwrap()
+        + 1;
+    let shard = &original[start..end];
+    let budget_rejection = "Windows repository-library shard 2 needs a bounded timeout";
+    let receipt_rejection =
+        "Windows repository-library receipt must read each native shard outcome";
+    for (case, changed, diagnostic) in [
+        (
+            "missing shard",
+            original.replacen(shard, "", 1),
+            budget_rejection,
+        ),
+        (
+            "duplicate shard",
+            original.replacen(shard, &shard.repeat(2), 1),
+            budget_rejection,
+        ),
+        (
+            "no real selector",
+            original.replacen(
+                " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
+                " --exact no_such_test",
+                1,
+            ),
+            "native test commands must use the standalone warning scanner",
+        ),
+        (
+            "missing checked result",
+            original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
+            budget_rejection,
+        ),
+        (
+            "changed shard timeout",
+            original.replacen(
+                shard,
+                &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
+                1,
+            ),
+            "exact shard command changed: verify remaining Windows repository library behavior",
+        ),
+        (
+            "unconditional success",
+            original.replacen(
+                "      - name: Record successful Windows suite\n        if: success()",
+                "      - name: Record successful Windows suite\n        if: always()",
+                1,
+            ),
+            "Windows suite receipt requires success of both repository-library shards",
+        ),
+        (
+            "duplicate shard receipt",
+            original.replacen(
+                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
+                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
+                1,
+            ),
+            receipt_rejection,
+        ),
+        (
+            "fixed shard receipt",
+            original.replacen(
+                "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
+                "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
+                1,
+            ),
+            receipt_rejection,
+        ),
+    ] {
+        assert_ne!(changed, original, "{case}");
+        fs::write(&path, changed).unwrap();
+        let result = policy(&root);
+        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains(diagnostic), "{case}: {error}");
+    }
+}
+
+#[test]
 fn workflow_windows_aggregate_requires_both_successful_suites() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
@@ -1760,7 +1867,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
     for (phase, original, changed, diagnostic) in [
         (
             "windows-aggregate-route",
-            "needs: [route, windows-runtime-suites]",
+            "needs: [route, platform-impact, windows-runtime-suites]",
             "needs: route",
             "Windows aggregate dependencies",
         ),

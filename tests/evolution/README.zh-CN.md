@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "仓库演进夹具"
+description: "查找用于确认仓库变更对既有行为影响的测试场景。"
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # 仓库演进夹具
 
 `cockpit-repository` 测试覆盖 L0 内容变化、自动吸收的新测试 L1、需要确认提案的新框架 L2，

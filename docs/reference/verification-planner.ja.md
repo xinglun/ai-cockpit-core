@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Policy 駆動 Verification Planner
 description: Policy と Stage から追跡可能な Verification plan を作る境界を説明します。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Policy 駆動 Verification Planner

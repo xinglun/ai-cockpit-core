@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "First calibration"
 description: "A reviewable first confirmation of one repository quality command."
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - configuration
 ---

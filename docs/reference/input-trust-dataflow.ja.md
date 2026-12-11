@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Input trust data flow
 description: Repository content、tool output、generated interpretation の provenance-aware な扱い。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/input-trust-dataflow.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - provenance_aware_observation
 ---

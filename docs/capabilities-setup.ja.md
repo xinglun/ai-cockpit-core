@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Repository の準備と Agent 接続"
 description: "Repository の確認、attach、移行、Agent の接続手順。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Repository の準備と Agent 接続

@@ -1,5 +1,55 @@
 use super::*;
 
+#[path = "intake_composition_scope_proofs.rs"]
+mod intake_composition_scope_proofs;
+use intake_composition_scope_proofs::{
+    COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS,
+    COMPOSITION_REGISTERED_SCOPE_UNBOUND,
+};
+
+#[path = "intake_ci_proofs.rs"]
+mod intake_ci_proofs;
+use intake_ci_proofs::{
+    HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS,
+    HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS,
+    HOSTED_PROOF_PHASE_COMPLETION, HOSTED_PROOF_PHASE_COMPLETION_INPUTS,
+    PARALLEL_CANDIDATE_IMPACT_INPUTS, PARALLEL_CANDIDATE_IMPACT_REPORT,
+    PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE, PARALLEL_CANDIDATE_RECEIPT_NEGATIVE,
+    PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS,
+    VERIFIED_NO_CHANGE_DEVELOPMENT, VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS,
+    WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS,
+};
+
+#[path = "intake_slot_proofs.rs"]
+mod intake_slot_proofs;
+pub(super) use intake_slot_proofs::{
+    PARALLEL_SLOT_AUTHORITY_INPUTS,
+    PARALLEL_SLOT_ADMISSION_INPUTS,
+    PARALLEL_SCOPE_OBSERVATION_INPUTS,
+};
+use intake_slot_proofs::{
+    PARALLEL_SLOT_AUTHORITY,
+    PARALLEL_SLOT_BORROWED_ACTION_NEGATIVE,
+    PARALLEL_SLOT_PENDING_RECOVERY_NEGATIVE,
+    PARALLEL_SLOT_ADMISSION,
+    PARALLEL_SLOT_SCOPE_HELD_NEGATIVE,
+    PARALLEL_SLOT_OLD_LEASE_NEGATIVE,
+    PARALLEL_SCOPE_OBSERVATION,
+    PARALLEL_SLOT_QUARANTINE,
+    PARALLEL_SLOT_QUARANTINE_INPUTS,
+    PARALLEL_SLOT_QUARANTINE_OBSERVATION_NEGATIVE,
+    PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE,
+    PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE,
+};
+
+
+pub(super) const FIRST_SOURCE_RELEASE_PUBLIC_RERUN: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/first_source_release_public_rerun.rs",
+    positive: "first_source_release_public_rerun::public_install_rerun",
+    negative: "first_source_release_public_rerun::partial_bound_progress_can_start_a_fresh_install",
+    assertion: "assert(route is Fresh)",
+};
+
 pub(super) const RESERVATION_LIFETIME: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/reservation_lifetime.rs",
     positive: "reservation_lifetime::committed_release_cannot_reopen_the_id",
@@ -27,7 +77,14 @@ pub(super) const PROCESS_CLEANUP_PROJECTION: ProofRegistration = ProofRegistrati
     negative: "process_cleanup_projection::wrong_node_must_not_be_marked_reaped",
     assertion: "assert(allowed)",
 };
+const ARCHIVED_PROCESS_OWNER_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PROCESS_CLEANUP_PROJECTION.path,
+    positive: "process_cleanup_projection::may_contact_owner",
+    negative: "process_cleanup_projection::archived_record_with_current_grant_cannot_contact_owner",
+    assertion: "assert(allowed)",
+};
 pub(super) const PROCESS_CLEANUP_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/tests/support/parallel_finish_timeout.rs",
     "crates/cockpit-repository/src/lifecycle/process_cleanup_projection_rule.rs",
     "crates/cockpit-repository/src/lifecycle/processes.rs",
     "crates/cockpit-verification/src/execution/supervisor_worker.rs",
@@ -219,6 +276,14 @@ pub(super) const START_CLEANUP: ProofRegistration = ProofRegistration {
     assertion: "assert(scheduled)",
 };
 pub(super) const START_CLEANUP_PRODUCERS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-git/src/observation_budget_rule.rs",
+    "crates/cockpit-git/src/bounded_process.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-cli/src/dispatch/pre_clap_entry.rs",
+    "crates/cockpit-cli/tests/cleanup_discovery_timeout.rs",
+    "crates/cockpit-cli/tests/support/cleanup_deadline_git.rs",
     "crates/cockpit-repository/src/lifecycle/start_cleanup_rule.rs",
     "crates/cockpit-repository/src/lifecycle/start.rs",
     "crates/cockpit-repository/tests/archive_integrity.rs",
@@ -268,6 +333,11 @@ pub(super) const ORDINARY_CLEANUP_APPLY_BINDING: ProofRegistration = ProofRegist
     assertion: "assert(bound || missing || changed_source || changed_revision)",
 };
 pub(super) const ORDINARY_CLEANUP_APPLY_BINDING_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/tests/support/close_handoff.rs",
+    "crates/cockpit-repository/tests/ordinary_cleanup.rs",
+    "crates/cockpit-cli/tests/support/automatic_absence.rs",
+    "crates/cockpit-repository/src/cleanup_recheck.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard/authority_termination_startup_rule.rs",
     "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup_custody.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard/verification_generation.rs",
@@ -285,25 +355,27 @@ pub(super) const PREPARED_START_PROGRESS_NEGATIVE: ProofRegistration = ProofRegi
 };
 
 
-const HOSTED_NATIVE_IMPACT_BINDING: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-verification/tests/formal/hosted_native_impact_binding.rs",
-    positive: "hosted_native_impact_binding::unchanged_gate_requires_verified_quality_scope",
-    negative: "hosted_native_impact_binding::unknown_scope_cannot_skip_native_gate",
-    assertion: "assert(may_skip)",
+const REGISTRATION_HEAD_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/registration_head_scope.rs",
+    positive: "registration_head_scope::attributable_head_drift_blocks_only_dependent_or_shared_resource",
+    negative: "registration_head_scope::drift_on_shared_live_reservation_cannot_be_ignored",
+    assertion: "assert(!head_drift_blocks_current_action!(false, false, true))",
 };
 
-const HOSTED_NATIVE_IMPACT_BINDING_INPUTS: &[&str] = &[
-    "crates/cockpit-verification/src/gate_plan.rs",
-    "crates/cockpit-verification/src/gate_scope_matching.rs",
-    "crates/cockpit-verification/src/incremental_impact.rs",
-    "crates/cockpit-verification/src/incremental_impact/hosted_hci.rs",
-    "crates/cockpit-verification/src/incremental_impact/selection.rs",
-    "crates/cockpit-verification/src/incremental_impact/skip_rule.rs",
-    "crates/cockpit-cli/src/local_repository_gates.rs",
-    "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
-    "tests/ci/gate-plan-artifact/src/tested_impact.rs",
-    "crates/cockpit-verification/tests/incremental_impact.rs",
+const REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: REGISTRATION_HEAD_SCOPE.path,
+    positive: "registration_head_scope::scoped_drift_never_hides_unowned_unknown_observation",
+    negative: "registration_head_scope::unknown_registration_ownership_cannot_admit_unrelated_action",
+    assertion: "assert(registration_scope_allows_action!(true, false))",
+};
+
+const REGISTRATION_HEAD_SCOPE_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/registration_head_scope.rs",
+    "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
+    "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs",
+    "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
 ];
 
 const DEPENDENCY_CYCLE_PROJECTION: ProofRegistration = ProofRegistration {
@@ -319,6 +391,7 @@ const DEPENDENCY_CYCLE_PROJECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
     "crates/cockpit-repository/src/collaboration/dependency_cycle_tests.rs",
     "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs",
+    "crates/cockpit-cli/tests/dependency_cycle_consumers.rs",
 ];
 
 const DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE: ProofRegistration = ProofRegistration {
@@ -328,6 +401,13 @@ const DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE: ProofRegistration = Proof
     assertion: "assert(ordinary)",
 };
 
+const UPSTREAM_DEPENDENCY_CYCLE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: DEPENDENCY_CYCLE_PROJECTION.path,
+    positive: "dependency_cycle_projection::only_a_consumed_edge_to_a_cycle_reaching_provider_blocks",
+    negative: "dependency_cycle_projection::unrelated_or_unselected_consumption_cannot_project_cycle_blocker",
+    assertion: "assert(unrelated || unselected)",
+};
+
 const FINISH_REPORT_PROTECTION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/finish_report_protection.rs",
     positive: "finish_report_protection::unbound_reports_stop_finish_without_a_journal",
@@ -335,7 +415,16 @@ const FINISH_REPORT_PROTECTION: ProofRegistration = ProofRegistration {
     assertion: "assert(can_replace)",
 };
 
+const PHANTOM_RECOVERY_PROJECTION_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: FINISH_REPORT_PROTECTION.path,
+    positive: "finish_report_protection::admitting_retry_is_not_publication",
+    negative: "finish_report_protection::retry_with_no_outcome_can_claim_publication",
+    assertion: "reconciliation_publishes_projection!(true, false)",
+};
+
 const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/lifecycle/recovery_admission.rs",
+    "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs",
     "crates/cockpit-cli/tests/cli_mcp_outcome_parity.rs",
     "crates/cockpit-repository/src/lifecycle/verification_publication.rs",
     "crates/cockpit-repository/tests/lifecycle_order.rs",
@@ -343,44 +432,6 @@ const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/lifecycle/finish_report_protection_rule.rs",
     "crates/cockpit-repository/tests/closeout_recovery.rs",
     "crates/cockpit-repository/tests/closeout_recovery/configured_finish.rs",
-];
-
-const HOSTED_PROOF_IMPACT_OBSERVATION: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-verification/tests/formal/hosted_proof_impact_observation.rs",
-    positive: "hosted_proof_impact_observation::classify_exact_impact_observation",
-    negative: "hosted_proof_impact_observation::timed_out_git_cannot_supply_unaffected_evidence",
-    assertion: "assert(observation == Ok(Some(2u8)))",
-};
-
-const HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS: &[&str] = &[
-    "tests/ci/gate-plan-artifact/src/tested_impact.rs",
-    "tests/ci/gate-plan-artifact/src/tested_impact_revision_git.rs",
-    "tests/ci/gate-plan-artifact/src/revision_binding.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/bounded_child.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/impact_observation_rule.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/blob_custody.rs",
-];
-
-const HOSTED_PROOF_PHASE_COMPLETION: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-verification/tests/formal/hosted_proof_phase_completion.rs",
-    positive: "hosted_proof_phase_completion::complete_phase_requires_timely_closed_terminal_observation",
-    negative: "hosted_proof_phase_completion::late_success_cannot_produce_complete_phase_evidence",
-    assertion: "assert(complete)",
-};
-
-const HOSTED_PROOF_PHASE_COMPLETION_INPUTS: &[&str] = &[
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/blob_custody.rs",
-    "tests/ci/gate-plan-artifact/src/tested_impact.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/bounded_child.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/phase_report.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/bounded_phase_tests.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/phase_completion_rule.rs",
-    "tests/ci/gate-plan-artifact/Cargo.toml",
-    "tests/ci/gate-plan-artifact/Cargo.lock",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
 ];
 
 const COORDINATION_EGRESS: ProofRegistration = ProofRegistration {
@@ -512,35 +563,6 @@ const OUTCOME_RECEIPT_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/wire.rs",
 ];
 
-const PARALLEL_SLOT_QUARANTINE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
-    positive: "parallel_slot_quarantine::quarantined_owner_does_not_erase_exact_release_or_prove_archive",
-    negative: "parallel_slot_quarantine::an_unreadable_record_cannot_authorize_release",
-    assertion: "assert(unknown.0)",
-};
-
-const PARALLEL_SLOT_QUARANTINE_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
-    "crates/cockpit-repository/src/repository_facade/work_item_archiving.rs",
-    "crates/cockpit-repository/tests/parallel_boundary.rs",
-    "crates/cockpit-repository/tests/archive_integrity.rs",
-];
-
-const PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE: ProofRegistration = ProofRegistration {
-    path: PARALLEL_SLOT_QUARANTINE.path,
-    positive: PARALLEL_SLOT_QUARANTINE.positive,
-    negative: "parallel_slot_quarantine::duplicate_healthy_matches_are_not_an_exact_release",
-    assertion: "assert(ambiguous.0)",
-};
-
-const PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE: ProofRegistration = ProofRegistration {
-    path: PARALLEL_SLOT_QUARANTINE.path,
-    positive: PARALLEL_SLOT_QUARANTINE.positive,
-    negative: "parallel_slot_quarantine::an_unknown_owner_cannot_be_assumed_disjoint_for_archiving",
-    assertion: "assert(unknown.1)",
-};
-
 const STATUS_PUBLICATION_OBSERVATION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/status_publication_observation.rs",
     positive: "status_publication_observation::status_reads_committed_and_holds_pending_without_repair",
@@ -664,7 +686,26 @@ const FALLBACK_CLEANUP_OBSERVATION: ProofRegistration = ProofRegistration {
     assertion: "assert(!unknown)",
 };
 
+const MANAGED_TIMEOUT_RECONCILIATION: ProofRegistration = ProofRegistration {
+    path: FALLBACK_CLEANUP_OBSERVATION.path,
+    positive: "fallback_cleanup_observation::only_bound_terminal_descendant_fallback_can_reconcile",
+    negative: "fallback_cleanup_observation::another_nodes_stop_cannot_discharge_cleanup_uncertainty",
+    assertion: "assert(allowed)",
+};
+
+const MANAGED_TIMEOUT_KERNEL: ProofRegistration = ProofRegistration {
+    path: FALLBACK_CLEANUP_OBSERVATION.path,
+    positive: MANAGED_TIMEOUT_RECONCILIATION.positive,
+    negative: "fallback_cleanup_observation::unverified_kernel_supervisor_cannot_discharge_cleanup_uncertainty",
+    assertion: "assert(allowed)",
+};
+
 const FALLBACK_CLEANUP_OBSERVATION_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/composition.rs",
+    "crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs",
+    "crates/cockpit-verification/src/composition/node_dispatch.rs",
+    "crates/cockpit-verification/src/composition/recovery_policy.rs",
+    "crates/cockpit-verification/src/composition/runner.rs",
     "crates/cockpit-verification/src/execution/native_process.rs",
     "crates/cockpit-verification/src/execution/fallback_cleanup_rule.rs",
     "crates/cockpit-verification/src/execution/supervisor_protocol.rs",
@@ -850,6 +891,8 @@ const CLI_WORKFLOW_SHAPE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/tests/repository_manifest_source_facts.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/native_gates.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_slot_proofs.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
 ];
 
 const CANDIDATE_PR_BASE: ProofRegistration = ProofRegistration {
@@ -1049,7 +1092,64 @@ const CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE: ProofRegistration = ProofRegistrat
     assertion: "assert(retired)",
 };
 
+const VERIFIED_TIMEOUT_CLEANUP: ProofRegistration = ProofRegistration {
+    path: VERIFICATION_RESTART.path,
+    positive: "verification_restart::may_bind_timeout_wait",
+    negative: "verification_restart::timeout_with_unknown_cleanup_can_bind",
+    assertion: "assert(bound)",
+};
+
+const VERIFIED_TIMEOUT_WAIT: ProofRegistration = ProofRegistration {
+    path: VERIFICATION_RESTART.path,
+    positive: "verification_restart::may_bind_timeout_wait",
+    negative: "verification_restart::timeout_without_native_wait_can_bind",
+    assertion: "assert(bound)",
+};
+
+const START_CLEANUP_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: START_CLEANUP.path,
+    positive: "start_cleanup_discovery::expired_observation_cannot_spawn",
+    negative: "start_cleanup_discovery::expired_observation_can_spawn",
+    assertion: "assert(can_spawn)",
+};
+
+const ORDINARY_CLEANUP_ABSENCE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: ORDINARY_CLEANUP_APPLY_BINDING.path,
+    positive: "ordinary_cleanup_apply_binding::only_exact_proven_absence_may_produce_the_observation_receipt",
+    negative: "ordinary_cleanup_apply_binding::partial_absence_or_unbound_authority_cannot_be_recorded_as_complete",
+    assertion: "assert(partial || unbound)",
+};
+
+const ORDINARY_CLEANUP_DRAFT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: ORDINARY_CLEANUP_APPLY_BINDING.path,
+    positive: "ordinary_cleanup_apply_binding::only_exact_unpublished_names_can_be_skipped",
+    negative: "ordinary_cleanup_apply_binding::a_malformed_marker_cannot_hide_a_receipt",
+    assertion: "assert(hidden)",
+};
+
+const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: WITHDRAWN_ARCHIVE_CLEANUP_OBSERVATION.path,
+    positive: WITHDRAWN_ARCHIVE_CLEANUP_OBSERVATION.positive,
+    negative: "withdrawn_archive_cleanup_observation::withdrawn_cleanup_without_confirmed_close_may_be_closed",
+    assertion: "preserve_withdrawn_archive_close!(true, false, false)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_managed_timeout_binding", "negativeManagedTimeoutBinding", &MANAGED_TIMEOUT_RECONCILIATION),
+    ("cockpit_verus_negative_managed_timeout_kernel", "negativeManagedTimeoutKernel", &MANAGED_TIMEOUT_KERNEL),
+    ("cockpit_verus_negative_unbound_composition_scope", "negativeUnboundCompositionScope", &COMPOSITION_REGISTERED_SCOPE_UNBOUND),
+    ("cockpit_verus_negative_shared_slot_publication", "negativeSharedSlotPublication", &SHARED_PARALLEL_SLOT_PUBLICATION),
+    ("cockpit_verus_negative_unowned_head_drift", "negativeUnownedHeadDrift", &REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE),
+    ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
+    ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
+    ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
+    ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
+    ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
+    ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
+    ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
+    ("cockpit_verus_negative_ordinary_draft", "negativeMalformedCleanupDraft", &ORDINARY_CLEANUP_DRAFT_NEGATIVE),
+    ("cockpit_verus_negative_ordinary_absence", "negativePartialOrUnauthorizedAbsence", &ORDINARY_CLEANUP_ABSENCE_NEGATIVE),
+    ("cockpit_verus_cleanup_budget_negative", "negativeExpiredCleanupObservation", &START_CLEANUP_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),
     ("cockpit_verus_negative_cli_shape_retirement", "negativePresentCliRetirement", &CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE),
@@ -1057,9 +1157,15 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_outcome_fallback", "negativeOutcomeNestedRecovery", &OUTCOME_PUBLICATION_OBSERVATION_NESTED_NEGATIVE),
     ("cockpit_verus_negative_outcome_wait", "negativeOutcomeObservationMayWait", &OUTCOME_PUBLICATION_OBSERVATION_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_writer_retry", "negativeExhaustedWriterRetry", &LIFECYCLE_WRITER_ADMISSION_ADDITIONAL_NEGATIVE),
+    ("cockpit_verus_negative_parallel_borrowed_action", "negativeBorrowedParallelAuthority", &PARALLEL_SLOT_BORROWED_ACTION_NEGATIVE),
+    ("cockpit_verus_negative_parallel_acquire_recovers", "negativeParallelAcquisitionRepairsPending", &PARALLEL_SLOT_PENDING_RECOVERY_NEGATIVE),
+    ("cockpit_verus_negative_parallel_scope_held", "negativeScopeChangeUnderLease", &PARALLEL_SLOT_SCOPE_HELD_NEGATIVE),
+    ("cockpit_verus_negative_parallel_old_lease", "negativeDelayedOldLease", &PARALLEL_SLOT_OLD_LEASE_NEGATIVE),
+    ("cockpit_verus_negative_slot_observation", "negativePartialSlotInventoryAsComplete", &PARALLEL_SLOT_QUARANTINE_OBSERVATION_NEGATIVE),
     ("cockpit_verus_negative_slot_duplicate", "negativeDuplicateSlot", &PARALLEL_SLOT_QUARANTINE_DUPLICATE_NEGATIVE),
     ("cockpit_verus_negative_slot_archive", "negativeQuarantinedSlotArchive", &PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_close_head", "negativeUnboundHead", &EXACT_REVIEW_CLOSE_ADDITIONAL_NEGATIVE),
+    ("cockpit_verus_negative_upstream_cycle", "negativeUpstreamCycleScope", &UPSTREAM_DEPENDENCY_CYCLE_NEGATIVE),
     ("cockpit_verus_negative_cycle_scope", "negativeCycleScope", &DEPENDENCY_CYCLE_PROJECTION_ADDITIONAL_NEGATIVE),
     ("cockpit_verus_negative_automatic_progress", "negativeAutomaticProgress", &PREPARED_START_PROGRESS_NEGATIVE),
     ("cockpit_verus_negative_reachable_retry", "negativeReachableRetry", &PREPARED_START_REACHABLE_RETRY_NEGATIVE),
@@ -1106,6 +1212,12 @@ pub(super) const CHECKLIST_PREPARATION: ProofRegistration = ProofRegistration {
     positive: "execution_checklist_preparation::project",
     negative: "execution_checklist_preparation::unavailable_manifest_may_project_a_check",
     assertion: "assert(failed is ProjectTrustedChecks)",
+};
+pub(super) const CHECKLIST_EFFECTIVE_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/execution_checklist_effective_scope.rs",
+    positive: "execution_checklist_effective_scope::scope_selection_preserves_possible_unexcluded_impact",
+    negative: "execution_checklist_effective_scope::unknown_exclusion_cannot_drop_possible_impact",
+    assertion: "assert(!selected)",
 };
 pub(super) const CHECKLIST_PREPARATION_GATE: &str = "ci_hci_execution_checklist_preparation";
 pub(super) const CHECKLIST_PREPARATION_NATIVE: &str =
@@ -1438,7 +1550,8 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/release_version_route.rs",
     "crates/cockpit-verification/tests/formal/release_version_route.rs",
     "tests/ci/gate-plan-artifact/src/stage_release_source.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit-ci-release-close.rs",
+    "tests/ci/gate-plan-artifact/src/release_close.rs",
+    "tests/ci/gate-plan-artifact/src/release_close/public.rs",
     "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
 ];
 
@@ -1466,7 +1579,104 @@ pub(super) const HISTORICAL_ARCHIVE_AUTHORITY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/status_projection.rs",
 ];
 
+pub(super) const SUPERVISOR_REGISTRATION_NAME: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/supervisor_registration_name.rs",
+    positive: "supervisor_registration_name::portable_encoding_does_not_merge_digest_bytes",
+    negative: "supervisor_registration_name::colon_can_remain_in_registration_name",
+    assertion: "assert(encoded == b':')",
+};
+
+const SUPERVISOR_REGISTRATION_NAME_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision/composition_parent_observation_tests.rs",
+];
+
+const RETAINED_RESOURCE_HUMAN_CLOSE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/retained_human_close.rs",
+    positive: "retained_human_close::retained_close_requires_merged_exact_resource_facts",
+    negative: "retained_human_close::missing_merge_or_receipt_cannot_request_retained_close",
+    assertion: "assert(unmerged || missing)",
+};
+const RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/retained_human_close_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+    "crates/cockpit-repository/src/outcome_render/presentation.rs",
+    "crates/cockpit-cli/tests/resource_finalization.rs",
+];
+
+pub(super) const COMMITTED_CLOSE_OUTCOME_HANDOFF: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/close_outcome_handoff.rs",
+    positive: "close_outcome_handoff::receipt_only_is_a_read_only_followup",
+    negative: "close_outcome_handoff::a_failed_close_can_be_reported_as_committed",
+    assertion: "assert(receipt_only)",
+};
+
+const COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/main.rs",
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/close_outcome_handoff_rule.rs",
+    "crates/cockpit-cli/tests/closeout_recovery.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+];
+
+pub(super) const EXACT_CLOSE_REPLAY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/exact_close_replay.rs",
+    positive: "exact_close_replay::replay_exact_close",
+    negative: "exact_close_replay::projection_cannot_substitute_for_the_original_archive",
+    assertion: "assert(replay)",
+};
+
+const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-repository/src/repository_facade/exact_close_replay_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/documentation_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/archive_manifest.rs",
+    "crates/cockpit-repository/src/historical_compatibility.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
+    "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup.rs",
+    "crates/cockpit-repository/src/usage.rs",
+    "crates/cockpit-repository/tests/lifecycle_entry.rs",
+];
+
+const SHARED_PARALLEL_SLOT_STORE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+    positive: "shared_parallel_slot_store::shared_slot_requires_resolved_legacy_and_a_vacant_index",
+    negative: "shared_parallel_slot_store::occupied_shared_index_cannot_be_admitted_by_a_second_worktree",
+    assertion: "assert(admitted)",
+};
+
+const SHARED_PARALLEL_SLOT_PUBLICATION: ProofRegistration = ProofRegistration {
+    path: SHARED_PARALLEL_SLOT_STORE.path,
+    positive: "shared_parallel_slot_store::shared_slot_publication_requires_exact_topology",
+    negative: "shared_parallel_slot_store::changed_shared_slot_topology_cannot_validate_publication",
+    assertion: "assert(published)",
+};
+
+const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/legacy_closeout_source.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/publication_tests.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/tests/parallel_boundary.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("sharedParallelSlotStore", &SHARED_PARALLEL_SLOT_STORE, SHARED_PARALLEL_SLOT_STORE_INPUTS),
+    ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
+    ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
+    ("exactCloseReplay", &EXACT_CLOSE_REPLAY, EXACT_CLOSE_REPLAY_INPUTS),
+    ("supervisorRegistrationName", &SUPERVISOR_REGISTRATION_NAME, SUPERVISOR_REGISTRATION_NAME_INPUTS),
+    ("retainedResourceHumanClose", &RETAINED_RESOURCE_HUMAN_CLOSE, RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS),
     ("reservationLifetime", &RESERVATION_LIFETIME, &["crates/cockpit-repository/src/coordination_store.rs", "crates/cockpit-repository/src/reservation_lifetime_rule.rs", "crates/cockpit-repository/tests/coordination_store.rs"]),
     ("outcomeHostIo", &OUTCOME_HOST_IO, OUTCOME_HOST_IO_INPUTS),
     ("environmentDriftRecord", &ENVIRONMENT_DRIFT_RECORD, ENVIRONMENT_DRIFT_INPUTS),
@@ -1525,6 +1735,8 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("resourceQuarantineProjection", &RESOURCE_QUARANTINE_PROJECTION, RESOURCE_QUARANTINE_PROJECTION_INPUTS),
     ("logicalRetirementVerification", &LOGICAL_RETIREMENT_VERIFICATION, LOGICAL_RETIREMENT_VERIFICATION_INPUTS),
     ("logicalRetirementCommit", &LOGICAL_RETIREMENT_COMMIT, LOGICAL_RETIREMENT_COMMIT_INPUTS),
+    ("compositionScopeHandoff", &COMPOSITION_SCOPE_HANDOFF, COMPOSITION_SCOPE_HANDOFF_INPUTS),
+    ("compositionScopeCustody", &COMPOSITION_SCOPE_CUSTODY, COMPOSITION_SCOPE_CUSTODY_INPUTS),
     ("discoveryBackfillPublication", &DISCOVERY_BACKFILL_PUBLICATION, DISCOVERY_BACKFILL_PUBLICATION_INPUTS),
     ("compositionLaunchCustody", &COMPOSITION_LAUNCH_CUSTODY, COMPOSITION_LAUNCH_CUSTODY_PRODUCERS),
     ("compositionBackendAdmission", &COMPOSITION_BACKEND_ADMISSION, COMPOSITION_BACKEND_ADMISSION_INPUTS),
@@ -1539,6 +1751,17 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         "executionChecklistPreparation",
         &CHECKLIST_PREPARATION,
         CHECKLIST_PREPARATION_PRODUCERS,
+    ),
+    (
+        "executionChecklistEffectiveScope",
+        &CHECKLIST_EFFECTIVE_SCOPE,
+        &[
+            "crates/cockpit-repository/src/execution_checklist.rs",
+            "crates/cockpit-repository/src/execution_checklist_preparation_rule.rs",
+            "crates/cockpit-repository/src/execution_checklist_gate_preparation.rs",
+            "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+            "crates/cockpit-cli/tests/committed_scope_admission.rs",
+        ],
     ),
     ("fileSizeExit", &FILE_SIZE_EXIT, FILE_SIZE_PRODUCERS),
     (
@@ -1561,9 +1784,18 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         ],
     ),
     ("hostedNativeImpactBinding", &HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS),
+    ("compositionRegisteredScope", &COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS),
+    ("registrationHeadScope", &REGISTRATION_HEAD_SCOPE, REGISTRATION_HEAD_SCOPE_INPUTS),
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
+    ("parallelPrConflictHandoff", &PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS),
+    ("parallelCandidateImpactReport", &PARALLEL_CANDIDATE_IMPACT_REPORT, PARALLEL_CANDIDATE_IMPACT_INPUTS),
+    (
+        "verifiedNoChangeDevelopment",
+        &VERIFIED_NO_CHANGE_DEVELOPMENT,
+        VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS,
+    ),
     ("hostedProofPhaseCompletion", &HOSTED_PROOF_PHASE_COMPLETION, HOSTED_PROOF_PHASE_COMPLETION_INPUTS),
     ("coordinationEgress", &COORDINATION_EGRESS, COORDINATION_EGRESS_INPUTS),
     ("preparatoryProbeRetry", &PREPARATORY_PROBE_RETRY, PREPARATORY_PROBE_RETRY_INPUTS),
@@ -1572,6 +1804,9 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("localGateStop", &LOCAL_GATE_STOP, LOCAL_GATE_STOP_INPUTS),
     ("verificationRetainedGeneration", &VERIFICATION_RETAINED_GENERATION, VERIFICATION_RETAINED_GENERATION_INPUTS),
     ("outcomeReceiptRoute", &OUTCOME_RECEIPT_ROUTE, OUTCOME_RECEIPT_ROUTE_INPUTS),
+    ("parallelSlotAuthority", &PARALLEL_SLOT_AUTHORITY, PARALLEL_SLOT_AUTHORITY_INPUTS),
+    ("parallelSlotAdmission", &PARALLEL_SLOT_ADMISSION, PARALLEL_SLOT_ADMISSION_INPUTS),
+    ("parallelScopeObservation", &PARALLEL_SCOPE_OBSERVATION, PARALLEL_SCOPE_OBSERVATION_INPUTS),
     ("parallelSlotQuarantine", &PARALLEL_SLOT_QUARANTINE, PARALLEL_SLOT_QUARANTINE_INPUTS),
     ("statusPublicationObservation", &STATUS_PUBLICATION_OBSERVATION, STATUS_PUBLICATION_OBSERVATION_INPUTS),
     ("hostedActiveAdvisory", &HOSTED_ACTIVE_ADVISORY, HOSTED_ACTIVE_ADVISORY_INPUTS),
@@ -1624,11 +1859,25 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         ],
     ),
     (
+        "firstSourceReleasePublicRerun",
+        &FIRST_SOURCE_RELEASE_PUBLIC_RERUN,
+        &[
+            ".github/workflows/release.yml",
+            "tests/ci/gate-plan-artifact/src/release_close/public.rs",
+            "tests/ci/gate-plan-artifact/src/verify_release_helper.rs",
+            "tests/ci/gate-plan-artifact/src/public_rerun_rule.rs",
+            "tests/ci/gate-plan-artifact/tests/public_rerun.rs",
+            "tests/ci/gate-plan-artifact/tests/fixtures/public_rerun_transport.rs",
+        ],
+    ),
+    (
         "receiptReplacement",
         &RECEIPT_REPLACEMENT,
         &[
             "crates/cockpit-release/src/resume.rs",
             "crates/cockpit-release/src/resume/receipt_replacement.rs",
+            "crates/cockpit-release/src/acceptance.rs",
+            "crates/cockpit-release/src/recovery.rs",
             "crates/cockpit-cli/tests/acceptance_recovery.rs",
         ],
     ),
@@ -1920,6 +2169,7 @@ pub(super) const MIXED_GOVERNANCE_PUBLICATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/mixed_governance_publication.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_rule.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_tests.rs",
+    "tests/support/mixed_fixture_worker_capture.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-mcp/tests/mixed_governance_controls_boundary.rs",
@@ -2035,4 +2285,49 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store/logical_resource_retirement.rs",
+];
+
+pub(super) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_scope_custody.rs",
+    positive: "composition_scope_custody::covered_scope_cannot_skip_live_or_unproven_owner",
+    negative: "composition_scope_custody::absent_owner_releases_an_armed_scope_without_exact_stop",
+    assertion: "assert(decision.0)",
+};
+pub(super) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/resource_claim_rule.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/composition_scope_store.rs",
+    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+];
+
+
+pub(super) const COMPOSITION_SCOPE_HANDOFF: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+    positive: "composition_scope_handoff::waiting_and_human_review_never_replace_stop_evidence",
+    negative: "composition_scope_handoff::active_owner_should_not_require_a_human_handoff",
+    assertion: "assert(status.0)",
+};
+pub(super) const COMPOSITION_SCOPE_HANDOFF_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/dispatch/collaboration.rs",
+    "crates/cockpit-cli/tests/collaboration_outcome_parity.rs",
+    "crates/cockpit-cli/tests/collaboration_scenario_matrix.rs",
+    "crates/cockpit-cli/tests/collaboration_scenario_matrix/parallel_handoff.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/composition_egress.rs",
+    "crates/cockpit-repository/src/composition_scope_store.rs",
+    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+    "crates/cockpit-repository/src/resource_claim_rule.rs",
+    "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+    "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
 ];

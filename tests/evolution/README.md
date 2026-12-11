@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Repository evolution fixtures"
+description: "Locate fixture scenarios for testing how repository changes affect existing behavior."
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Repository evolution fixtures
 
 `cockpit-repository` tests cover L0 content changes, L1 new tests with automatic

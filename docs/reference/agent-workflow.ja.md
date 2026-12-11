@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent ワークフローとレビュー境界"
 description: "今後の AI Cockpit Work Item が継承する repository-local の運用規則。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - agent_workflow_boundaries
 ---
@@ -169,30 +169,11 @@ amendment/drift action の admission 前に、明示された capability を確�
 
 ## Resource finalization の境界
 
-新しい Work Item は `close` の前に provider 側の branch と worktree の cleanup を
-完了しなければなりません。`retained`、`blocked`、`unknown` の finalization result は
-terminal success ではありません。明示的に close された未 merge の失敗 delivery は、
-failure code が `unmerged_pull_request`、branch と worktree が削除済みで、merge commit
-を claim しない場合に限り `abandoned` を使えます。これは merge 済みの成功ではなく、
-失敗の terminal record です。Runtime は legacy library entry point と Runtime-bound
-CLI の両方で条件を満たさない順序を拒否します。旧 Runtime が作った immutable な履歴については、
-`work-item finalize` が close 後に identity-bound な deleted transition を 1 件だけ
-append できます。これは限定された reconciliation であり、closed root digest を束縛し、
-元の close bytes を保持し、PR の merge、branch の削除、worktree の除去を証明しなければ
-なりません。新しい Work Item を認可したり、通常の cleanup-before-close ルールを弱めたり
-するものではありません。
-
-Finalization evidence は append-only chain です。canonical `<id>.finalize.json` は不変の chain root であり、後続の provider observation は predecessor digest と sequence を束縛した `<id>.finalize.<digest>.json` に保存されます。archived Contract は `baseRevision` を凍結します。provider PR receipt の `pullRequest.baseRevision` は実際の比較基準を保持し、`contractBaseRevision` のない旧 receipt は Contract base と完全一致しなければなりません。新しい receipt は `contractBaseRevision` を持てますが、その値は不変な Contract base に束縛されます。archive 前の rebase では active Contract の binding と review を更新し、archive 後の rebase は禁止して record を書き換えず fail-closed recovery を行います。`finalize-verify` と `close` は一意な線形 head を要求し、stale predecessor、fork、malformed record、symlink、Contract-base binding の欠落または不一致、identity drift は fail closed になります。pre-merge blocked root は連続する merge observation（`retained`）と cleanup（`deleted`）transition で進みます。canonical governance receipt の commit により PR head が進む場合、最初の unmerged-to-merged observation だけが `governanceAppendRevision` を宣言できます。PR、branch、worktree の各 head は同時に変わり、Git は旧 head が新 head の ancestor であることを証明します。この append 区間には、同一 Work Item の通常 finalization receipt と、Runtime が生成した完全な post-finalize evidence bundle だけを追加できます。bundle の path は `.ai/evidence/<id>/quality-route-post-finalize.json` と `.ai/evidence/<id>/repository-gates-post-finalize.json` に限定されます。受理される各 path は Git の `A`-only change で、tree entry は `100644` regular blob でなければなりません。両 evidence file は固定 schema に従い、archived Contract、PR base、bounded head、route receipt digest、manifest digest、selected profile、および passed required gates を束縛しなければなりません。これらは束縛済み observation であって、それ自体が authority ではなく、区間には引き続き finalization receipt の追加が必要です。bundle の欠落、別 Work Item または filename、malformed/duplicate-key JSON、binding mismatch、削除、変更、rename、symlink、無関係な変更、非 merge または後続の head drift は拒否されます。archive bytes は書き換えません。cleanup は受理済み head を保持します。
+[Work Item クローズガイド](work-item-lifecycle-closure.ja.md#外部リソースに紐づく手順)
 
 ### セッション再開時にホスト統合の引継ぎを確認する
 
-ホスト側リソースを明示した検証済みの終了準備状態の Work Item は、通常の PR/MR 統合の前に、元の worktree で確認済み HEAD を登録します。
-
-```text
-ai-cockpit work-item hosted-handoff-register --repo <original-worktree> --id <work-item>
-```
-
-MCP では同じ Work Item を `work_item_hosted_handoff_register` に渡します。Runtime は未統合のレビューを、検証済みソースと設定済みの統合先に照合します。登録するのはローカルの非公開の手掛かりであり、統合の証跡や権限ではありません。次に準備付きで Work Item を開始すると、未アーカイブでも元の項目を確認します。プラットフォームの統合事実と、追跡先の Git 履歴の着地が一致した場合のみ、既存のアーカイブ手順を案内します。最新のホスト照会ができない場合も、同じバインディングで確認済みの着地は保持し、正確な Git 追跡 ref と再照合します。照会結果は `latestProbe` で別に示します。追跡先が未同期または書き換えられた場合は未確認のままにし、拒否された応答は着地の証明にしません。この処理は統合、閉鎖、削除を実行しません。公開用ソースのみの配布でも、非公開の Work Item は閉じません。
+[Work Item クローズガイド](work-item-lifecycle-closure.ja.md#セッション再開時にホスト統合の引継ぎを確認する)
 
 ## Pending parity 登録
 
@@ -200,11 +181,11 @@ MCP では同じ Work Item を `work_item_hosted_handoff_register` に渡しま�
 
 ## クリーンな公開ソースのリリース
 
-移動先: [クリーンな公開ソースのリリース](agent-workflow-publication.ja.md#クリーンな公開ソースのリリース).
+[メンテナー向けリリース手順](../release/maintainer-publication.ja.md#クリーンな公開ソースのリリース)
 
 ## Work Item 管理経路のリリースタグ順序
 
-移動先: [Work Item 管理経路のリリースタグ順序](agent-workflow-publication.ja.md#work-item-管理経路のリリースタグ順序).
+[Work Item クローズガイド](work-item-lifecycle-closure.ja.md#work-item-管理経路のリリースタグ順序)
 
 ## Agent provider surface
 
@@ -235,16 +216,11 @@ records です。`docs/archive/**` と reference material は、人または Con
 
 ## 明示的なライフサイクル配置の証拠
 
-Schema-v3 の resource finalization は `postMergeSync.lifecycleLayout`（`separate` または `combined`）と `postMergeSync.documentation`（`projected` または `absent`）を使用します。schema-v1/v2 の規則は維持します。`combined` は実際の parent→commit の finish/archive 遷移を束縛し、中間 commit を作りません。Runtime は正規の Summary、Outcome、report、events、archive manifest、verification を一緒に検証します。凍結 report の履歴 active パスは有効です。既存 verification と失敗 attempt は元のバイト列と Runtime identity を保持し、新規 attempt は実行証拠に束縛されます。
-
-元の PR identity は不変です。sync PR は実際の base、head、merge に束縛され、base は source merge を含みます。Runtime は競合のない Git merge 結果を証明し、競合や merge への追加内容を拒否します。merge tree と sync head tree が同一とは仮定しません。sync branch の変更は当該 WI の lifecycle artifact と必要な文書に限定します。
-
-`absent` は文書免除ではなく明示的な証拠です。source head、lifecycle parent、archive、sync base/head、merge に WI ページ、parity 行、文書の active 参照がなく、Contract も欠席を許容する必要があります。履歴 evidence/report の参照は有効です。provider identity、新鮮度、曖昧性の確認、同じ Git common directory の残存 control checkout、Retained → Deleted、finalize-verify、独立した実際の Human close Decision を引き続き必須とします。
-
+[Work Item クローズガイド](work-item-lifecycle-closure.ja.md#明示的なライフサイクル配置の証拠)
 
 ## 範囲を限定したタスク認可
 
-移動先: [範囲を限定したタスク認可](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可).
+[規則を読む](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可)
 
 ## 管理された軽量事前検査エントリ
 

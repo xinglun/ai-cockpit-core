@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "仓库准备与 Agent 接入"
 description: "检查、Attach、迁移仓库和显式接入 Agent 的操作说明。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 仓库准备与 Agent 接入

@@ -1630,7 +1630,9 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/release-version-evidence-writer
         run: cargo build --locked --release --manifest-path target/release-version-evidence-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close
       - name: Restore version consistency receipt on rerun
-        if: github.run_attempt > 1
+        if: >-
+          github.run_attempt > 1 &&
+          !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')
         env:
           GH_TOKEN: ${{ github.token }}
         run: '"$RUNNER_TEMP/release-version-evidence-writer/release/cockpit-ci-release-close" restore-version-rerun'
@@ -1658,6 +1660,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1705,6 +1708,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-handoff'
       - name: Restore public install receipt on rerun
@@ -1712,6 +1717,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-install'
       - name: Run public Release adopter acceptance
@@ -1719,6 +1726,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           COCKPIT_RELEASE_BIN: ${{ github.workspace }}/tools/cockpit-release
           ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
           RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
@@ -1776,7 +1785,10 @@ jobs:
           name: post-release-helper
           path: tools
       - name: Download publication handoff for tag recovery
-        if: (needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') || needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery'
+        if: >-
+          (needs.release_input_preflight.outputs.plan_mode == 'normal_release' ||
+           (needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag != '') ||
+           needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1808,7 +1820,9 @@ jobs:
           HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-selected-handoff'
       - name: Restore public upgrade receipt on rerun
-        if: github.run_attempt > 1
+        if: >-
+          github.run_attempt > 1 &&
+          !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

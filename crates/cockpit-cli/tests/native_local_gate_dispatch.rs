@@ -140,6 +140,108 @@ fn workspace_package_fixture(test_body: &str) -> tempfile::TempDir {
     root
 }
 
+#[test]
+fn cargo_gate_refuses_native_zero_tests_and_accepts_the_exact_executed_test() {
+    let root = workspace_package_fixture("assert_eq!(2 + 2, 4);");
+    let manifest_path = root.path().join("tests/ci/repository_gate_manifest.json");
+    for (selector, expected_pass) in [("tests::missing", false), ("tests::fixture_case", true)] {
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        manifest["gates"] = json!([{
+            "category":"ci",
+            "command":["cargo","test","--locked","--offline","-p","fixture-package","--lib","--target-dir","target/zero-proof-cargo","--","--exact",selector],
+            "id":"gate_a",
+            "minimumProfile":"light",
+            "impactInputs":["**"]
+        }]);
+        fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        git(
+            root.path(),
+            &["add", "tests/ci/repository_gate_manifest.json"],
+        );
+        git(root.path(), &["commit", "-qm", "select the fixture case"]);
+        let label = if expected_pass {
+            "executed"
+        } else {
+            "zero-execution"
+        };
+        let (output, _summary, report) = run_rust_local_gates_with_tools(
+            &root,
+            label,
+            "HEAD~1",
+            &manifest_path,
+            100,
+            &[
+                "cargo",
+                "rustc",
+                "cc",
+                "ld",
+                "ar",
+                "id",
+                #[cfg(target_os = "macos")]
+                "xcrun",
+            ],
+            None,
+        );
+        assert_eq!(
+            output.status.success(),
+            expected_pass,
+            "{output:?}: {report}"
+        );
+        let gate = &report["gates"][0];
+        if expected_pass {
+            assert_eq!(gate["state"], "passed", "{report}");
+        } else {
+            assert_eq!(gate["state"], "failed", "{report}");
+            assert_eq!(gate["processExitCode"], 0, "{report}");
+            assert_eq!(
+                gate["failureCode"], "gate_test_execution_unconfirmed",
+                "{report}"
+            );
+            let diagnostic = &gate["diagnostic"];
+            assert_eq!(
+                diagnostic["checkpoint"],
+                "after_native_exit_before_gate_pass"
+            );
+            assert_eq!(diagnostic["rootCause"]["state"], "not_located");
+            assert!(
+                diagnostic["blockingFact"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no passing test")
+            );
+            assert!(
+                diagnostic["nextAction"]
+                    .as_str()
+                    .unwrap()
+                    .contains("repair the target")
+            );
+            assert!(
+                diagnostic["authoritySource"]
+                    .as_str()
+                    .unwrap()
+                    .contains("complete captured Cargo stdout")
+            );
+            assert_eq!(
+                diagnostic["evidenceCommand"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+                "--list"
+            );
+            assert_eq!(
+                diagnostic["verificationCommand"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+                selector
+            );
+        }
+    }
+}
+
 fn run_workspace_package_local_gate(
     root: &tempfile::TempDir,
     label: &str,
@@ -958,6 +1060,62 @@ fn rust_gate_report_aggregates_checkpoint_receipt_and_terminal_status() {
             .expect("final report JSON");
     assert_eq!(final_report["state"], "partial");
     assert!(final_report.get("failureRoots").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn local_hosted_fixture_is_pending_on_mac_and_does_not_satisfy_dependents() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ci/repository_gate_manifest.json");
+    let manifest: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    let event_command = manifest["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["id"] == "ci_governance_integrity_native_event_metadata_regression")
+        .unwrap()["command"]
+        .clone();
+    let root = fixture_with_gate_commands(
+        event_command.clone(),
+        json!(["git", "--version"]),
+        "fixtures/change.txt",
+        false,
+    );
+    let fixture_manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, summary, report) =
+        run_rust_local_gates(&root, "unsupported", "HEAD~1", &fixture_manifest, 30, None);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(summary["passed"], false);
+    assert_eq!(summary["coverageClaimed"], false);
+    assert_eq!(summary["nativePlatformPendingGateIds"], json!(["gate_a"]));
+    assert_eq!(report["launchedGateIds"], json!([]));
+    assert_eq!(report["gates"][0]["state"], "not_applicable");
+    assert_eq!(
+        report["gates"][0]["notApplicableReason"],
+        "native_hosted_gate_session_unavailable"
+    );
+    assert_eq!(report["gates"][0]["coverageClaimed"], false);
+    assert!(report["gates"][0].get("exitCode").is_none());
+    assert_eq!(report["gates"][1]["state"], "blocked");
+    assert_eq!(report["gates"][1]["blockedBy"], json!(["gate_a"]));
+
+    let root = fixture_with_gate_commands(
+        json!(["git", "--version"]),
+        event_command,
+        "fixtures/change.txt",
+        false,
+    );
+    let fixture_manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, summary, report) =
+        run_rust_local_gates(&root, "incomplete", "HEAD~1", &fixture_manifest, 30, None);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(summary["passed"], false);
+    assert_eq!(summary["coverageClaimed"], false);
+    assert_eq!(report["state"], "partial");
+    assert_eq!(summary["nativePlatformPendingGateIds"], json!(["gate_b"]));
+    assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
+    assert_eq!(report["gates"][0]["state"], "passed");
+    assert_eq!(report["gates"][1]["state"], "not_applicable");
 }
 
 #[test]

@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Pending parity and historical source"
-description: "Pending parity and historical source"
+description: "Register temporarily missing parity entries and check older source without claiming implementation is complete."
 audience:
   - adopter
   - contributor
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Pending parity and historical source

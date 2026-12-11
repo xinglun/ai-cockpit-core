@@ -8,9 +8,17 @@ use crate::gate_plan::{GateManifest, GatePlan, canonical_execution_order};
 #[path = "incremental_impact/selection.rs"]
 mod selection;
 
+#[path = "incremental_impact/verified_no_change_rule.rs"]
+mod verified_no_change_rule;
+
+const VERIFIED_NO_CHANGE: &str = "verified_no_change";
+
 #[path = "incremental_impact/hosted_hci.rs"]
 mod hosted_hci;
-pub use hosted_hci::{HostedHciImpact, hosted_hci_impact, unchanged_hci_witness};
+pub use hosted_hci::{
+    HostedHciImpact, admits_hosted_workspace_subset, hosted_hci_impact,
+    supports_hosted_impact_stage, unchanged_hci_witness,
+};
 pub use selection::{
     ChangeKind, ChangedPath, GateInputs, GateSelection, SelectionMode, select_development_gates,
 };
@@ -39,20 +47,39 @@ impl DevelopmentImpactReceipt {
         route: &GatePlan,
         changed_paths: Vec<ChangedPath>,
         final_candidate: bool,
+        clean_unchanged_checkout: bool,
     ) -> Result<Self, serde_json::Error> {
-        let policy_full = route.selected_profile == "strict"
-            || ["high", "critical", "destructive"]
-                .iter()
-                .any(|risk| route.risk.trim().eq_ignore_ascii_case(risk));
-        let mut selected = select_manifest_development_gates(
-            manifest,
-            &route.required_gate_ids,
-            &changed_paths,
-            final_candidate || policy_full,
+        let high_risk = ["high", "critical", "destructive"]
+            .iter()
+            .any(|risk| route.risk.trim().eq_ignore_ascii_case(risk));
+        let policy_full = route.selected_profile == "strict" || high_risk;
+        let verified_empty = verified_no_change_rule::skip_verified_no_change!(
+            clean_unchanged_checkout
+                && route.base_revision == route.head_revision
+                && changed_paths.is_empty(),
+            matches!(route.stage.as_str(), "task" | "pre_ci"),
+            final_candidate,
+            route.contract_path.is_some() || route.contract_digest.is_some(),
+            high_risk || route.requested_profile.as_deref() == Some("strict")
         );
-        if policy_full && !final_candidate {
-            selected.reason = "strict profile or high risk requires full verification".into();
-        }
+        let selected = if verified_empty {
+            GateSelection {
+                mode: SelectionMode::Incremental,
+                gate_ids: Vec::new(),
+                reason: VERIFIED_NO_CHANGE.into(),
+            }
+        } else {
+            let mut selected = select_manifest_development_gates(
+                manifest,
+                &route.required_gate_ids,
+                &changed_paths,
+                final_candidate || policy_full,
+            );
+            if policy_full && !final_candidate {
+                selected.reason = "strict profile or high risk requires full verification".into();
+            }
+            selected
+        };
         let execution_order = canonical_execution_order(manifest, &selected.gate_ids);
         let mut receipt = Self {
             schema_version: 2,
@@ -72,6 +99,24 @@ impl DevelopmentImpactReceipt {
         receipt.receipt_digest = Digest::sha256_bytes(&serde_json::to_vec(&receipt)?).to_string();
         Ok(receipt)
     }
+
+    pub fn is_verified_no_change(&self) -> bool {
+        self.reason == VERIFIED_NO_CHANGE
+            && !self.final_candidate
+            && self.mode == SelectionMode::Incremental
+            && self.base_revision == self.head_revision
+            && self.changed_paths.is_empty()
+            && self.selected_gate_ids.is_empty()
+            && self.execution_order.is_empty()
+    }
+}
+
+pub fn has_declared_gate_input(gate: &crate::gate_plan::GateDefinition, path: &str) -> bool {
+    gate.impact_inputs.as_ref().is_some_and(|inputs| {
+        inputs
+            .iter()
+            .any(|input| crate::gate_scope_matching::wildcard_match(input, path))
+    })
 }
 
 pub fn select_manifest_development_gates(

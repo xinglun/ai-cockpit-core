@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Command reference"
 description: "現在の CLI command surface と mutation/evidence boundary。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - cli_commands
 ---
@@ -413,7 +413,7 @@ Agent は次の順序で capability を発見します。repository-bound の st
 - `work-item boundary --repo <path> --id <id> --file <boundary.json>` は optional な
   `concurrencyBoundary` を Contract に bind します。4 種類の path と `maxWorkers` を検証しますが、
   `maxWorkers` は slot 容量であり `verify --workers` とは別です。
-- `work-item slot acquire|release|list` は `.ai/parallel/leases/` の exclusive lease を管理します。
+- `work-item slot acquire|release|list` は Git 共通ディレクトリにある exclusive lease を管理します。
   lease は repository と Work Item に bind され、欠落・壊れた boundary、曖昧な path、stale state は fail closed
   になります。global な current Work Item は作りません。
 - `start` は `--id`、`--intent`、`--goal` が必須です。green governed flow には `--authority authorized` が必要です。
@@ -881,15 +881,15 @@ Agent は次の順序で capability を発見します。repository-bound の st
 
 ## 完全な開始計画と明示的な委任開発レビュー
 
-[運用手順を読む](command-workflows.ja.md#完全な開始計画と明示的な委任開発レビュー).
+[規則を読む](command-workflows.ja.md#完全な開始計画と明示的な委任開発レビュー)
 
 ## 範囲を限定したタスク認可
 
-[運用手順を読む](command-workflows.ja.md#範囲を限定したタスク認可).
+[規則を読む](agent-workflow-authorized-verification.ja.md#範囲を限定したタスク認可)
 
 ### 追記専用の一括認可ライフサイクル
 
-[運用手順を読む](command-workflows.ja.md#追記専用の一括認可ライフサイクル).
+[規則を読む](command-workflows.ja.md#追記専用の一括認可ライフサイクル)
 
 ### 明示的な使用量ソースの取込み
 

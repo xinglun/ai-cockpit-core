@@ -1,5 +1,5 @@
-use super::{Digest, ObserverError, OrdinaryCleanupBinding, Path, Serialize};
 use super::binding_rule::ordinary_cleanup_custody_matches;
+use super::{Digest, ObserverError, OrdinaryCleanupBinding, Path, Serialize};
 use crate::{evidence_store, legacy_closeout_source, lifecycle_lock_guard};
 
 pub(super) fn ready_for_cleanup(
@@ -15,7 +15,9 @@ pub(super) fn ready_for_cleanup(
         format!(".ai/work-items/active/.cockpit-transactions/.{id}.verification-result"),
     ];
     if observed.len() != expected.len()
-        || !expected.iter().all(|path| observed.contains(&path.as_str()))
+        || !expected
+            .iter()
+            .all(|path| observed.contains(&path.as_str()))
     {
         return Ok(false);
     }
@@ -26,7 +28,10 @@ pub(super) fn ready_for_cleanup(
     let contract_path = format!(".ai/work-items/archive/{id}.contract.json");
     let evidence_path = format!(".ai/evidence/{id}.verification.json");
     let git = cockpit_git::GitRepository::discover(root).map_err(|_| fault(&contract_path))?;
-    let committed_head = || git.committed_head_bounded().map_err(|_| fault(&contract_path));
+    let committed_head = || {
+        git.committed_head_bounded()
+            .map_err(|_| fault(&contract_path))
+    };
     let revision = committed_head()?;
     let read_landed = |relative: &str| {
         let bytes = legacy_closeout_source::optional_read(root, relative)?
@@ -45,9 +50,7 @@ pub(super) fn ready_for_cleanup(
     let evidence = read_landed(&evidence_path)?;
     let worktree = Path::new(&binding.worktree_path);
     let capture = || {
-        lifecycle_lock_guard::observe_retained_cleanup_record(
-            worktree, id, &contract, &evidence,
-        )
+        lifecycle_lock_guard::observe_retained_cleanup_record(worktree, id, &contract, &evidence)
     };
     let records = capture()?.ok_or_else(|| fault(&evidence_path))?;
     let Some(digest) = preserve else {

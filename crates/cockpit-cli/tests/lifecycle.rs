@@ -5,6 +5,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "support/automatic_absence.rs"]
+mod automatic_absence;
+#[path = "support/close_handoff.rs"]
+mod close_handoff;
+use close_handoff::close_local_work_item;
 mod common;
 
 #[cfg(target_os = "linux")]
@@ -711,15 +716,20 @@ fn ordinary_cleanup_verifies_manually_removed_resources_after_merge() {
             assert_eq!(git(&linked, &["rev-parse", "HEAD"]), topic);
             assert!(linked.is_dir());
         }
-        git(&repo, &["worktree", "remove", linked_path]);
-        match merge {
-            Merge::PreservesTopic => {
-                git(&repo, &["branch", "-d", "task/ordinary"]);
-            }
-            Merge::Squash => {
-                git(&repo, &["branch", "-D", "task/ordinary"]);
-            }
-        }
+        let automatic = match remote_url {
+            None => Some(false),
+            Some("https://github.com/example/adopter.git") => Some(true),
+            _ => None,
+        };
+        automatic_absence::exercise(
+            binary,
+            fixture.path(),
+            &repo,
+            linked_path,
+            base,
+            (matches!(merge, Merge::Squash), automatic),
+            git,
+        );
         let close_decision: serde_json::Value = serde_json::from_slice(
             &fs::read(repo.join(".ai/decisions/WI-LOCAL-LIFECYCLE.close.json")).unwrap(),
         )
@@ -973,7 +983,9 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
     assert_eq!(fs::read(&marker).unwrap(), b"custom content\n");
 
     fs::write(&marker, initial_marker).unwrap();
-    let result_path = linked.join(".ai/work-items/active/.cockpit-transactions/.WI-LOCAL-LIFECYCLE.verification-result");
+    let result_path = linked.join(
+        ".ai/work-items/active/.cockpit-transactions/.WI-LOCAL-LIFECYCLE.verification-result",
+    );
     let retained_bytes = fs::read(&result_path).expect("retained Runtime recording");
     fs::write(&result_path, b"replaced recording").unwrap();
     let changed = mcp("work_item_ordinary_cleanup", binding);
@@ -982,15 +994,25 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
     assert!(linked.exists());
     fs::write(&result_path, &retained_bytes).unwrap();
     let custody_path = primary.join(".ai/locks").join(format!(
-        "cleanup-verification-{}.json", binding.strip_prefix("sha256:").unwrap()
+        "cleanup-verification-{}.json",
+        binding.strip_prefix("sha256:").unwrap()
     ));
     let status = run(binary, &status_args, &primary);
     assert!(!custody_path.exists(), "status cannot publish custody");
     let continuation = &status["ordinaryCleanupContinuation"];
     assert_eq!(
-        continuation["state"], "ready",
+        continuation["state"],
+        "ready",
         "{status}; worktree: {}",
-        git(&linked, &["status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching"])
+        git(
+            &linked,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignored=matching"
+            ]
+        )
     );
     assert_eq!(mcp_status(), *continuation);
     assert_eq!(continuation["apply"]["workItemId"], "WI-LOCAL-LIFECYCLE");
@@ -1022,8 +1044,10 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
         b"unpreserved"
     );
     assert_eq!(mcp(suggested_tool, suggested_binding), verified);
+    automatic_absence::existing_explicit_unchanged(binary, fixture.path(), &primary, git);
     let custody: serde_json::Value =
-        serde_json::from_slice(&fs::read(custody_path).expect("durable recording custody")).unwrap();
+        serde_json::from_slice(&fs::read(custody_path).expect("durable recording custody"))
+            .unwrap();
     assert_eq!(custody["bindingDigest"], binding);
     assert_eq!(custody["binding"]["workItemId"], "WI-LOCAL-LIFECYCLE");
     assert_eq!(custody["records"].as_array().unwrap().len(), 3);
@@ -1141,33 +1165,9 @@ fn archive_local_work_item(repo: &std::path::Path, required_evidence: &str) {
     prepare_local_work_item_for_finish(repo, required_evidence);
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     run(binary, &["finish", "--id", "WI-LOCAL-LIFECYCLE"], repo);
-    let archived = run(binary, &["archive", "--id", "WI-LOCAL-LIFECYCLE"], repo);
+    let archived = close_handoff::archive_and_check(binary, repo);
     assert_eq!(archived["outcome"]["verification"]["status"], "verified");
     commit_baseline(repo);
-}
-
-fn close_local_work_item(repo: &std::path::Path) -> std::process::Output {
-    run_output(
-        env!("CARGO_BIN_EXE_ai-cockpit"),
-        &[
-            "close",
-            "--id",
-            "WI-LOCAL-LIFECYCLE",
-            "--human-decision",
-            "approved",
-            "--actor",
-            "human:fixture-owner",
-            "--authority-source",
-            "synthetic-fixture-scope",
-            "--reason",
-            "The exact scoped README change has local verification",
-            "--evidence-ref",
-            ".ai/evidence/WI-LOCAL-LIFECYCLE.verification.json",
-            "--decided-at",
-            "2026-09-15T00:00:00Z",
-        ],
-        repo,
-    )
 }
 
 #[test]

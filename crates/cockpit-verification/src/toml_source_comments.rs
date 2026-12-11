@@ -110,7 +110,7 @@ last = 1 # no ending newline"####;
             "''''' # close with two retained quotes\r\n",
             "# top-level\r\n",
         );
-        assert_eq!(toml_comment_lines(&source).unwrap(), [4, 7, 8]);
+        assert_eq!(toml_comment_lines(source).unwrap(), [4, 7, 8]);
     }
 
     #[test]

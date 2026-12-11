@@ -11,3 +11,10 @@ macro_rules! allow_archive_slot_inventory {
     };
 }
 pub(super) use allow_archive_slot_inventory;
+
+macro_rules! slot_inventory_is_complete {
+    ($quarantined_records:expr) => {
+        $quarantined_records == 0
+    };
+}
+pub(super) use slot_inventory_is_complete;

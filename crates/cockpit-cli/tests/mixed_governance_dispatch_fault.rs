@@ -10,6 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../../tests/support/mixed_fixture_worker_capture.rs"]
+mod fixture_worker_capture;
+use fixture_worker_capture::{capture_fixture_worker, fixture_worker_diagnostics};
+
 const WI: &str = "WI-MIXED-INTENT";
 const CLI: &str = env!("CARGO_BIN_EXE_ai-cockpit");
 const WORKER_TEST: &str =
@@ -159,7 +163,7 @@ impl Fixture {
         ))
     }
 
-    fn from_mcp(&self, controls: &Value) -> Value {
+    fn submit_via_mcp(&self, controls: &Value) -> Value {
         mcp(
             &self.cli,
             self.root(),
@@ -170,7 +174,7 @@ impl Fixture {
         )
     }
 
-    fn from_cli(&self, controls: &Value) -> Output {
+    fn submit_via_cli(&self, controls: &Value) -> Output {
         let input = self.root().join(".git/cli-fixture-controls.json");
         let identity = self.root().join(".git/cli-fixture-caller.json");
         fs::write(&input, serde_json::to_vec(controls).unwrap()).unwrap();
@@ -210,21 +214,21 @@ impl Fixture {
 #[test]
 fn mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state() {
     let fixture = Fixture::new();
-    let published = expect_mcp_success(fixture.from_mcp(&fixture.request));
+    let published = expect_mcp_success(fixture.submit_via_mcp(&fixture.request));
     assert_eq!(
         published["decisionEvidence"],
         fixture.request["decisionEvidence"]
     );
     let receipt = fs::read(fixture.suffix()).unwrap();
     fs::write(&fixture.summary, &fixture.original_summary).unwrap();
-    let mcp = fixture.from_mcp(&fixture.request);
+    let mcp = fixture.submit_via_mcp(&fixture.request);
     assert_eq!(mcp["isError"], true, "{mcp}");
     assert!(
         mcp.to_string()
             .contains("mixed_governance_legacy_receipt_unbound"),
         "{mcp}"
     );
-    let cli = fixture.from_cli(&fixture.request);
+    let cli = fixture.submit_via_cli(&fixture.request);
     assert!(!cli.status.success(), "{cli:?}");
     assert!(
         String::from_utf8_lossy(&cli.stderr).contains("mixed_governance_legacy_receipt_unbound"),
@@ -255,26 +259,35 @@ fn stop_test_worker_at(fixture: &Fixture, worker: &Path, phase: &str) {
     if marker.exists() {
         fs::remove_file(&marker).unwrap();
     }
-    let mut child = Worker(
-        Command::new(worker)
-            .args(["--exact", WORKER_TEST, "--nocapture"])
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_CUT", phase)
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker)
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new(worker);
+    command
+        .args(["--exact", WORKER_TEST, "--nocapture"])
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_CUT", phase)
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker);
+    let (stdout, stderr) = capture_fixture_worker(&mut command, &root.join(".git"));
+    let diagnostics = || fixture_worker_diagnostics(&stdout, &stderr);
+    let mut child = Worker(command.spawn().expect("start paired fixture worker"));
     let deadline = Instant::now() + Duration::from_secs(60);
     while fs::read_to_string(&marker).ok().as_deref() != Some(phase) {
         assert!(
             child.0.try_wait().unwrap().is_none(),
-            "worker exited before {phase}"
+            "worker exited before {phase}: {}",
+            diagnostics()
         );
-        assert!(Instant::now() < deadline, "worker did not reach {phase}");
+        assert!(
+            Instant::now() < deadline,
+            "worker did not reach {phase}: {}",
+            diagnostics()
+        );
         thread::sleep(Duration::from_millis(15));
     }
     child.0.kill().unwrap();
-    assert!(!child.0.wait().unwrap().success());
+    assert!(
+        !child.0.wait().unwrap().success(),
+        "worker unexpectedly succeeded after {phase}: {}",
+        diagnostics()
+    );
     fs::remove_file(marker).unwrap();
 }
 
@@ -308,11 +321,11 @@ fn mixed_governance_native_dispatch_resumes_real_repository_child_cut() {
             assert_eq!(fs::read(fixture.suffix()).unwrap(), before);
         }
         let resolved = if use_cli {
-            let output = fixture.from_cli(&fixture.request);
+            let output = fixture.submit_via_cli(&fixture.request);
             assert!(output.status.success(), "{phase}: {output:?}");
             serde_json::from_slice::<Value>(&output.stdout).unwrap()
         } else {
-            expect_mcp_success(fixture.from_mcp(&fixture.request))
+            expect_mcp_success(fixture.submit_via_mcp(&fixture.request))
         };
         assert_eq!(
             resolved["decisionEvidence"],
@@ -328,7 +341,7 @@ fn mixed_governance_native_dispatch_resumes_real_repository_child_cut() {
         );
         let summary = fs::read(&fixture.summary).unwrap();
         let receipt = fs::read(fixture.suffix()).unwrap();
-        let replay = expect_mcp_success(fixture.from_mcp(&fixture.request));
+        let replay = expect_mcp_success(fixture.submit_via_mcp(&fixture.request));
         assert_eq!(replay, resolved, "{phase}");
         assert_eq!(fs::read(&fixture.summary).unwrap(), summary);
         assert_eq!(fs::read(fixture.suffix()).unwrap(), receipt);
@@ -355,10 +368,10 @@ fn mixed_governance_native_terminal_receipt_loss_reports_safe_exit_without_writi
         .unwrap()
     };
     let intent = read_intent();
-    let refusal = fixture.from_mcp(&fixture.request);
+    let refusal = fixture.submit_via_mcp(&fixture.request);
     assert_eq!(refusal["isError"], true, "{refusal}");
     let mcp = refusal["content"][0]["text"].as_str().unwrap();
-    let refusal = fixture.from_cli(&fixture.request);
+    let refusal = fixture.submit_via_cli(&fixture.request);
     assert!(!refusal.status.success(), "{refusal:?}");
     let cli = String::from_utf8(refusal.stderr).unwrap();
     for diagnostic in [mcp, &cli] {

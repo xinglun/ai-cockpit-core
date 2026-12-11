@@ -1,9 +1,12 @@
 use std::{
     fs,
-    process::Command,
+    io::Write,
+    process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+mod common;
 
 static NEXT_REPOSITORY_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -30,6 +33,14 @@ fn observe_returns_languages_build_systems_and_evolution() {
         .current_dir(&directory)
         .status()
         .expect("git init");
+    assert!(
+        Command::new("git")
+            .args(["add", "--", "lib.rs"])
+            .current_dir(&directory)
+            .status()
+            .expect("track source")
+            .success()
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .args(["observe", "--repo"])
         .arg(&directory)
@@ -99,4 +110,232 @@ fn observe_accepts_the_attached_profile_wrapper() {
     let json: serde_json::Value = serde_json::from_slice(&observe.stdout).expect("JSON");
     assert!(json.get("evolution").is_some());
     fs::remove_dir_all(directory).expect("cleanup");
+}
+
+#[test]
+fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let root = fixture.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    fs::write(
+        root.join(".gitignore"),
+        "node_modules/\n/playwright.config.ts\n",
+    )
+    .unwrap();
+    fs::write(root.join("main.dart"), "void main() {}\n").unwrap();
+    fs::write(root.join("tracked.dart"), "void other() {}\n").unwrap();
+    git(&["add", "--", ".gitignore", "main.dart", "tracked.dart"]);
+    git(&[
+        "commit",
+        "-qm",
+        "tracked project with no supported build manifest",
+    ]);
+    let generated = root.join("node_modules/generated");
+    fs::create_dir_all(&generated).unwrap();
+    for i in 0..256 {
+        fs::write(generated.join(format!("authorization-{i}.py")), "generated").unwrap();
+    }
+    let outside = fixture.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("payment.go"), "package external").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, root.join("external")).unwrap();
+        git(&["add", "--", "external"]);
+        fs::write(outside.join("Cargo.toml"), "[package]\nname='external'\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("Cargo.toml"), root.join("Cargo.toml")).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        fs::write(root.join(".gitattributes"), "tracked.dart filter=trap\n").unwrap();
+        git(&["add", "--", ".gitattributes"]);
+        git(&[
+            "config",
+            "filter.trap.clean",
+            "touch .git/unexpected-profile-filter; cat",
+        ]);
+        fs::write(root.join("tracked.dart"), "void alter() {}\n").unwrap();
+    }
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let run = |args: &[&str]| -> serde_json::Value {
+        let output = Command::new(binary)
+            .args(args)
+            .arg("--repo")
+            .arg(&root)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert!(!root.join(".ai").exists());
+    let observed = run(&["observe"]);
+    assert_eq!(observed["languages"], serde_json::json!([]));
+    assert_eq!(observed["buildSystems"], serde_json::json!([]));
+    assert_eq!(observed["qualityCommands"], serde_json::json!([]));
+    assert_eq!(observed["criticalDomains"], serde_json::json!([]));
+    assert_eq!(observed["filesRead"], 0);
+    assert!(!root.join(".ai").exists());
+    let attached = run(&["attach"]);
+    assert_eq!(attached["state"], "calibration_required");
+    assert!(
+        attached["repositoryId"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("sha256:"))
+    );
+    assert_eq!(attached["tests"], serde_json::json!([]));
+    for artifact in [
+        ".ai/cockpit.toml",
+        ".ai/project.json",
+        ".ai/agent-interface.json",
+    ] {
+        assert!(root.join(artifact).is_file(), "{artifact}");
+    }
+    let mcp_observe = || {
+        let mut child = Command::new(binary)
+            .args(["mcp", "--repo"])
+            .arg(&root)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start MCP stdio");
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            serde_json::json!({
+                "jsonrpc":"2.0", "id":1, "method":"tools/call",
+                "params":{"name":"repository_observe", "arguments":{}}
+            })
+        )
+        .unwrap();
+        let response = child.wait_with_output().unwrap();
+        assert!(response.status.success(), "{response:?}");
+        let json: serde_json::Value = serde_json::from_slice(&response.stdout).unwrap();
+        assert_eq!(json["result"]["isError"], false, "{json}");
+        json["result"]["structuredContent"].clone()
+    };
+    let structured = mcp_observe();
+    assert_eq!(structured["snapshot"]["kind"], "profile_inventory");
+    assert!(structured["snapshot"].get("treeDigest").is_none());
+    assert_eq!(
+        structured["observation"]["snapshotDigest"],
+        observed["snapshotDigest"]
+    );
+    for field in [
+        "languages",
+        "buildSystems",
+        "filesRead",
+        "criticalDomains",
+        "skippedConfiguration",
+    ] {
+        assert_eq!(observed[field], structured["observation"][field], "{field}");
+    }
+    assert!(!root.join(".git/unexpected-profile-filter").exists());
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            observed["skippedConfiguration"],
+            serde_json::json!(["Cargo.toml"])
+        );
+        fs::remove_file(root.join("Cargo.toml")).unwrap();
+        git(&["config", "--unset", "filter.trap.clean"]);
+    }
+
+    fs::write(
+        root.join("playwright.config.ts"),
+        "throw new Error('not a probe');\n",
+    )
+    .unwrap();
+    let proposal = run(&["profile", "propose"]);
+    assert_eq!(proposal["formalBaselineChanged"], false);
+    assert_eq!(proposal["proposal"]["candidate"], "playwright.config.ts");
+    let configured = run(&["observe"]);
+    assert_eq!(configured["filesRead"], 1);
+    assert_ne!(configured["snapshotDigest"], observed["snapshotDigest"]);
+
+    git(&["add", "--", "tracked.dart"]);
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "settle synthetic profile inputs",
+    ]);
+    let calibrated = run(&[
+        "profile",
+        "confirm",
+        "--program",
+        "git",
+        "--args",
+        "rev-parse,--is-inside-work-tree",
+    ]);
+    assert_eq!(calibrated["state"], "calibrated");
+    let id = "WI-PROFILE-SCAN";
+    run(&[
+        "start",
+        "--id",
+        id,
+        "--intent",
+        "adopt tracked project",
+        "--goal",
+        "run the explicitly approved project command",
+        "--scope",
+        "main.dart",
+        "--authority",
+        "authorized",
+        "--acceptance",
+        "project command completes",
+        "--required-evidence",
+        "verification",
+        "--verification",
+        "git rev-parse --is-inside-work-tree",
+    ]);
+    common::plan(binary, &root, id);
+    let contract = ".ai/work-items/active/WI-PROFILE-SCAN.contract.json";
+    run(&["preflight", "--contract", contract]);
+    run(&["checkpoint", "--id", id]);
+    let verification = run(&["verify", "--work-item", id]);
+    assert_eq!(verification["passed"], true, "{verification}");
+    assert_eq!(verification["processesSpawned"], 1, "{verification}");
+    let receipt_path = root.join(".ai/evidence/WI-PROFILE-SCAN.verification.json");
+    assert!(receipt_path.is_file(), "{verification}");
+    let preserved = [
+        root.join(".ai/project.json"),
+        root.join(contract),
+        root.join(".ai/work-items/active/WI-PROFILE-SCAN.summary.json"),
+        receipt_path,
+    ];
+    let before: Vec<_> = preserved
+        .iter()
+        .map(|path| fs::read(path).unwrap())
+        .collect();
+    fs::write(generated.join("more-auth.py"), "more unrelated noise").unwrap();
+    run(&["observe"]);
+    run(&["profile", "propose"]);
+    mcp_observe();
+    assert_eq!(run(&["attach"])["state"], "calibrated");
+    for (path, bytes) in preserved.iter().zip(before) {
+        assert_eq!(fs::read(path).unwrap(), bytes, "{}", path.display());
+    }
+    assert!(!root.join(".git/unexpected-profile-filter").exists());
 }

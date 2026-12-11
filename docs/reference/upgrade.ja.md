@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Upgrade
 description: shared Runtime と repository attachment を更新する境界。project readiness とは別です。
 audience:
@@ -8,7 +8,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/upgrade.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - runtime_upgrade
 ---
@@ -20,6 +20,10 @@ capabilityClaims:
 Installed Runtime の upgrade と repository schema migration は別の操作です。Runtime-only upgrade は通常、マシンの shared binary だけを変更し、repository の `.ai/` bytes は変更しません。Migration は plan、backup/rollback evidence、human decision を伴う明示的な reviewed repository Work Item です。
 
 ## Runtime upgrade
+
+Rule ID: `runtime.upgrade`
+
+旧 Runtime を残すのは、必要に応じて検証済みの旧バイナリーを運用者が選んで戻すためです。repository migration の復旧は、別途レビューしたバックアップと復旧計画に従う場合に限ります。自動 rollback や、あらゆる upgrade 失敗からの一律の復旧は保証しません。
 
 インストール前に immutable public Release archive を使い、manifest、SHA-256、runtime identity を検証します。新 binary が doctor と release acceptance を通るまで、rollback 用に現在の Runtime を残します。インストール後も各 repository には明示的な attach と request-scoped command が必要です。
 

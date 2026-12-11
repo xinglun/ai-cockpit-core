@@ -1,6 +1,10 @@
 mod discovery;
 pub mod hosted_handoff;
+mod page_visit_rule;
 mod pending;
+mod presentation;
+use page_visit_rule::{PageVisit, cleanup_observation_page_visit};
+use presentation::CleanupReasonText;
 
 use crate::resource_lifecycle::cleanup_observation::BoundCleanupObservation;
 use cockpit_protocol::{RuntimeContext, TaskAuthorizationCaller};
@@ -32,7 +36,20 @@ enum NetworkObservation {
 pub(super) struct CleanupRecheckReport {
     state: ScanState,
     network_observation: NetworkObservation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<LocalScanReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason_text: Option<CleanupReasonText>,
     items: Vec<CleanupRecheckItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LocalScanReason {
+    AnotherCleanupScanOwnsTheLock,
+    CleanupObservationBudgetExhausted,
+    CandidateObservationDeferred,
+    CleanupScanCouldNotReadRepository,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +61,8 @@ struct CleanupRecheckItem {
     remote_confirmation: Option<pending::Confirmation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_observation_reason: Option<LocalObservationReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_observation_reason_text: Option<CleanupReasonText>,
     safe_actions: Vec<String>,
 }
 
@@ -52,11 +71,36 @@ struct CleanupRecheckItem {
 enum LocalObservationReason {
     AwaitingRetainedReceipt,
     LocalBindingBlocked,
+    OrdinaryCleanupOriginalAuthorityUnavailable,
+    OrdinaryCleanupCloseoutUnconfirmed,
+    OrdinaryCleanupIdentityUnconfirmed,
+    OrdinaryCleanupResourcesStillPresent,
+    OrdinaryCleanupWriterBusy,
+    OrdinaryCleanupReceiptNotRecorded,
+    OrdinaryCleanupObservationBudgetExhausted,
+}
+
+fn ordinary_cleanup_hold_reason(error: &super::ObserverError) -> LocalObservationReason {
+    use LocalObservationReason::*;
+    match error {
+        super::ObserverError::State { message, .. } => match message.as_str() {
+            "ordinary_cleanup_original_authority_unavailable" => {
+                OrdinaryCleanupOriginalAuthorityUnavailable
+            }
+            "ordinary_cleanup_closeout_unconfirmed" => OrdinaryCleanupCloseoutUnconfirmed,
+            "ordinary_cleanup_identity_unconfirmed" => OrdinaryCleanupIdentityUnconfirmed,
+            "ordinary_cleanup_resources_still_present" => OrdinaryCleanupResourcesStillPresent,
+            "optional_cleanup_observation_writer_busy" => OrdinaryCleanupWriterBusy,
+            _ => OrdinaryCleanupReceiptNotRecorded,
+        },
+        _ => OrdinaryCleanupReceiptNotRecorded,
+    }
 }
 
 #[derive(Clone, Copy)]
 enum CleanupCandidate {
     Other,
+    OrdinaryClosed,
     ResourceBound,
     AwaitingFirstReceipt,
 }
@@ -64,7 +108,7 @@ enum CleanupCandidate {
 impl CleanupCandidate {
     fn blocked_reason(self) -> Option<LocalObservationReason> {
         match self {
-            Self::Other => None,
+            Self::Other | Self::OrdinaryClosed => None,
             Self::ResourceBound | Self::AwaitingFirstReceipt => {
                 Some(LocalObservationReason::LocalBindingBlocked)
             }
@@ -75,14 +119,6 @@ impl CleanupCandidate {
 enum BindingHold {
     AwaitingFirstReceipt,
     Unconfirmed,
-}
-
-#[derive(Clone, Copy)]
-enum PageVisit {
-    Continue,
-    Defer,
-    Attempted,
-    Stop,
 }
 
 fn scan_page<T>(ids: Vec<T>, mut visit: impl FnMut(T) -> PageVisit) -> bool {
@@ -135,16 +171,40 @@ pub(super) fn after_prepared_start_with(
         Duration,
     ) -> cockpit_git::RemoteBranchObservation,
 ) -> Option<CleanupRecheckReport> {
-    after_checkpoint(state, || {
+    after_prepared_start_before(
+        root,
+        current_work_item,
+        runtime,
+        caller,
+        state,
+        Instant::now() + SCAN_BUDGET,
+        observe,
+    )
+}
+
+pub(super) fn after_prepared_start_before(
+    root: &Path,
+    current_work_item: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    state: &str,
+    deadline: Instant,
+    observe: impl Fn(
+        &cockpit_git::GitRepository,
+        &BoundCleanupObservation,
+        Duration,
+    ) -> cockpit_git::RemoteBranchObservation,
+) -> Option<CleanupRecheckReport> {
+    let scan = || {
         let Ok(layout) = super::status_projection::discover_worktree_layout(root) else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let primary = &layout.primary;
         let directory = primary.join(".ai/work-items/archive");
         match directory.symlink_metadata() {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            _ => return Some(unavailable()),
+            _ => return Some(unavailable(deadline)),
         }
         let _scan = match try_repo_scan_lock(primary) {
             Ok(Some(lock)) => lock,
@@ -152,29 +212,30 @@ pub(super) fn after_prepared_start_with(
                 return Some(CleanupRecheckReport {
                     state: ScanState::AlreadyChecking,
                     network_observation: NetworkObservation::NotAttempted,
+                    reason: Some(LocalScanReason::AnotherCleanupScanOwnsTheLock),
+                    reason_text: Some(LocalScanReason::AnotherCleanupScanOwnsTheLock.text()),
                     items: Vec::new(),
                 });
             }
-            Err(()) => return Some(unavailable()),
+            Err(()) => return Some(unavailable(deadline)),
         };
-        let deadline = Instant::now() + SCAN_BUDGET;
         let Ok(git) = cockpit_git::GitRepository::discover(primary) else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let Ok(topology) = git.topology() else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let Some(store) = pending::PendingStore::open(&topology.common_dir) else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let Ok(live) = DiscoveryStore::open(&topology.common_dir, Lane::Live) else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let Ok(backfill) = DiscoveryStore::open(&topology.common_dir, Lane::Backfill) else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let Ok(prefer_live) = store.rotate_discovery_lane() else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let (first, alternate) = if prefer_live {
             (&live, &backfill)
@@ -182,11 +243,11 @@ pub(super) fn after_prepared_start_with(
             (&backfill, &live)
         };
         let Ok(first_page) = first.next_page() else {
-            return Some(unavailable());
+            return Some(unavailable(deadline));
         };
         let (candidate_store, hints) = if first_page.is_empty() {
             let Ok(other_page) = alternate.next_page() else {
-                return Some(unavailable());
+                return Some(unavailable(deadline));
             };
             (alternate, other_page)
         } else {
@@ -244,7 +305,14 @@ pub(super) fn after_prepared_start_with(
                                     .safe_actions
                                     .iter()
                                     .any(|action| action == "finalize_verify");
-                            let candidate = if !resource_bound {
+                            let candidate = if status.lifecycle_phase == "closed"
+                                && status
+                                    .safe_actions
+                                    .iter()
+                                    .any(|action| action == "cleanup_auxiliary_resources")
+                            {
+                                CleanupCandidate::OrdinaryClosed
+                            } else if !resource_bound {
                                 CleanupCandidate::Other
                             } else if recorded == "pending" && status.verification == "verified" {
                                 CleanupCandidate::AwaitingFirstReceipt
@@ -260,6 +328,47 @@ pub(super) fn after_prepared_start_with(
                 Ok(None) => return PageVisit::Continue,
                 Err(_) => return PageVisit::Defer,
             };
+            if matches!(candidate, CleanupCandidate::OrdinaryClosed) {
+                use LocalObservationReason::OrdinaryCleanupObservationBudgetExhausted;
+                let reason = if Instant::now() >= deadline {
+                    Some(OrdinaryCleanupObservationBudgetExhausted)
+                } else {
+                    match super::resource_lifecycle::record_ordinary_cleanup_if_already_absent(
+                        primary, &id, runtime,
+                    ) {
+                        Ok(_) => None,
+                        Err(_) if Instant::now() >= deadline => {
+                            Some(OrdinaryCleanupObservationBudgetExhausted)
+                        }
+                        Err(error) => Some(ordinary_cleanup_hold_reason(&error)),
+                    }
+                };
+                let complete = reason.is_none();
+                items.push(CleanupRecheckItem {
+                    work_item_id: id,
+                    recorded_cleanup: if complete {
+                        "verified".into()
+                    } else {
+                        recorded
+                    },
+                    confirmation: if complete {
+                        "observed_already_absent"
+                    } else {
+                        "unconfirmed"
+                    },
+                    remote_confirmation: None,
+                    local_observation_reason: reason,
+                    local_observation_reason_text: reason
+                        .as_ref()
+                        .map(LocalObservationReason::text),
+                    safe_actions: if complete {
+                        vec!["read_status".into()]
+                    } else {
+                        actions
+                    },
+                });
+                return PageVisit::Continue;
+            }
             let (confirmation, attempted, local_observation_reason) = if Instant::now() < deadline {
                 let (observed, attempted, local_reason) =
                     observe_pending(&context, &id, candidate, &store, deadline, &observe);
@@ -273,18 +382,24 @@ pub(super) fn after_prepared_start_with(
                 confirmation: "unconfirmed",
                 remote_confirmation: confirmation,
                 local_observation_reason,
+                local_observation_reason_text: local_observation_reason
+                    .as_ref()
+                    .map(LocalObservationReason::text),
                 safe_actions: actions,
             });
-            if attempted {
-                network_attempted = true;
-                PageVisit::Attempted
-            } else {
-                PageVisit::Continue
-            }
+            network_attempted |= attempted;
+            cleanup_observation_page_visit!(Instant::now() >= deadline, attempted)
         });
         if items.is_empty() && !deferred {
             return None;
         }
+        let reason = deferred.then(|| {
+            if Instant::now() >= deadline {
+                LocalScanReason::CleanupObservationBudgetExhausted
+            } else {
+                LocalScanReason::CandidateObservationDeferred
+            }
+        });
         Some(CleanupRecheckReport {
             state: if deferred {
                 ScanState::LocalScanIncomplete
@@ -296,8 +411,13 @@ pub(super) fn after_prepared_start_with(
             } else {
                 NetworkObservation::NotAttempted
             },
+            reason_text: reason.as_ref().map(LocalScanReason::text),
+            reason,
             items,
         })
+    };
+    after_checkpoint(state, || {
+        cockpit_git::with_observation_deadline(deadline, scan)
     })
 }
 
@@ -325,7 +445,7 @@ fn primary_discovery_location(
 }
 
 pub(crate) fn cleanup_discovery_needs_refresh(root: &Path) -> bool {
-    cockpit_git::with_read_only_observation(|| {
+    cockpit_git::with_observation_deadline(Instant::now() + SCAN_BUDGET, || {
         let (primary, git, common) = primary_discovery_location(root).ok()?;
         let archive = primary.join(ARCHIVE_RELATIVE_PATH);
         if !archive.symlink_metadata().ok()?.file_type().is_dir() {
@@ -376,10 +496,12 @@ pub(crate) fn refresh_cleanup_discovery(root: &Path) -> Result<(), super::Observ
         });
         store.publish_snapshot(observation, head, ids)
     };
-    cockpit_git::with_read_only_observation(discover).map_err(|error| super::ObserverError::State {
-        path: root.to_path_buf(),
-        message: format!("local cleanup discovery is not complete: {error:?}"),
-    })
+    cockpit_git::with_observation_deadline(Instant::now() + SCAN_BUDGET, discover).map_err(
+        |error| super::ObserverError::State {
+            path: root.to_path_buf(),
+            message: format!("local cleanup discovery is not complete: {error:?}"),
+        },
+    )
 }
 
 fn publish_cleanup_candidate(root: &Path, work_item_id: &str) -> Result<(), discovery::StoreError> {
@@ -643,10 +765,17 @@ fn after_checkpoint<T>(state: &str, scan: impl FnOnce() -> Option<T>) -> Option<
     }
 }
 
-fn unavailable() -> CleanupRecheckReport {
+fn unavailable(deadline: Instant) -> CleanupRecheckReport {
+    let reason = if Instant::now() >= deadline {
+        LocalScanReason::CleanupObservationBudgetExhausted
+    } else {
+        LocalScanReason::CleanupScanCouldNotReadRepository
+    };
     CleanupRecheckReport {
         state: ScanState::LocalScanUnavailable,
         network_observation: NetworkObservation::NotAttempted,
+        reason_text: Some(reason.text()),
+        reason: Some(reason),
         items: Vec::new(),
     }
 }
@@ -673,8 +802,13 @@ mod tests {
             );
         }
         assert_eq!(
-            serde_json::to_value(after_checkpoint("checkpointed", || Some(unavailable())).unwrap())
-                .unwrap()["networkObservation"],
+            serde_json::to_value(
+                after_checkpoint("checkpointed", || Some(unavailable(
+                    Instant::now() + SCAN_BUDGET
+                )))
+                .unwrap()
+            )
+            .unwrap()["networkObservation"],
             "not_attempted"
         );
     }

@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Security policy"
+description: "Explain where to report a security concern and what details to include."
+audience: [security, contributor, user]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Security policy
 
 AI Cockpit provides repository-bound governance, bounded verification, and

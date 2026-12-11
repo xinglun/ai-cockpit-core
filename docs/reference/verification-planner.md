@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Policy-driven verification planner
 description: Explain how policy and stage requirements become a traceable verification plan.
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Policy-driven verification planner

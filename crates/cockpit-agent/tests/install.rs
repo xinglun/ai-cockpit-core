@@ -152,12 +152,20 @@ fn first_start_and_workflow_guidance_remain_in_canonical_documents() {
             .contains("do not ask archive to accept evidence that only a later stage can produce")
     );
     assert!(workflow_flat.contains("local merge cannot replace required hosted review"));
-    assert!(workflow_flat.contains("Silent branch deletion is forbidden."));
     let publication = include_str!("../../../docs/reference/agent-workflow-publication.md")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(publication.contains("may act only on the exact merged branch/worktree"));
+    assert!(publication.contains("../release/maintainer-publication.md#source-only-publication"));
+    assert!(
+        publication
+            .contains("work-item-lifecycle-closure.md#managed-release-tag-transition-ordering")
+    );
+    let closure = include_str!("../../../docs/reference/work-item-lifecycle-closure.md");
+    assert!(closure.contains("An authorized operator checks the exact merged PR"));
+    assert!(closure.contains("Silent branch deletion is forbidden."));
+    assert!(closure.contains("`finalize` records cleanup evidence; `finalize-verify` revalidates"));
+    assert!(closure.contains("`decisionPath@headDigest`"));
     assert!(
         workflow_flat.contains("Preserve worktree identity if delivery or cleanup is unconfirmed")
     );

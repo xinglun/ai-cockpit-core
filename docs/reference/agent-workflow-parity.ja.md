@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Pending parity と過去のソース"
-description: "Pending parity と過去のソース"
+description: "未登録の parity 項目を一時管理し、実装済みとみなさずに旧ソースを確認する。"
 audience:
   - adopter
   - contributor
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Pending parity と過去のソース

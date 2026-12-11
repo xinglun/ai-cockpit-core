@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Verification 成本观测
 description: 说明如何在不削弱治理的前提下记录 Verification 成本估计与执行事实。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Verification 成本观测

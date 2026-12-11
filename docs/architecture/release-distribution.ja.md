@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Release Distribution Architecture"
 description: "検証済み Rust build を install 可能な AI Cockpit runtime にする方法と、installation と attach の境界。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - release_distribution
 keywords: [ai-cockpit, release, homebrew, distribution, provenance]

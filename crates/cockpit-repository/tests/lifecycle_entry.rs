@@ -2856,29 +2856,25 @@ fn close_rejects_missing_projection_before_writing_a_close_decision() {
     .expect("verification");
     finish_work_item(directory.path(), work_item_id).expect("finish");
     archive_work_item(directory.path(), work_item_id).expect("archive");
-    fs::remove_file(
-        directory
-            .path()
-            .join(format!("docs/work-items/{work_item_id}.md")),
-    )
-    .expect("remove projection page");
-    commit_fixture_baseline(directory.path());
+    let root = directory.path();
+    let page = root.join(format!("docs/work-items/{work_item_id}.md"));
+    let original_page = fs::read(&page).expect("original projection");
+    fs::remove_file(&page).expect("remove projection page");
+    commit_fixture_baseline(root);
 
-    let error = close_work_item_with_structured_decision(
-        directory.path(),
-        work_item_id,
-        &HumanDecision {
-            decision: "approved".into(),
-            actor: "test-human".into(),
-            authority_source: "test".into(),
-            reason: "projection close regression".into(),
-            evidence_refs: Vec::new(),
-            policy_refs: Vec::new(),
-            decided_at: "2026-09-14T00:00:00Z".into(),
-            resume_condition: None,
-        },
-    )
-    .expect_err("close must stop before writing terminal state");
+    let decision_path = root.join(format!(".ai/decisions/{work_item_id}.close.json"));
+    let decision = HumanDecision {
+        decision: "approved".into(),
+        actor: "test-human".into(),
+        authority_source: "test".into(),
+        reason: "projection close regression".into(),
+        evidence_refs: Vec::new(),
+        policy_refs: Vec::new(),
+        decided_at: "2026-09-14T00:00:00Z".into(),
+        resume_condition: None,
+    };
+    let error = close_work_item_with_structured_decision(root, work_item_id, &decision)
+        .expect_err("close must stop before writing terminal state");
     assert!(
         error
             .to_string()
@@ -2889,12 +2885,38 @@ fn close_rejects_missing_projection_before_writing_a_close_decision() {
             .to_string()
             .contains(&format!("docs/work-items/{work_item_id}.md"))
     );
-    assert!(
-        !directory
-            .path()
-            .join(format!(".ai/decisions/{work_item_id}.close.json"))
-            .exists()
-    );
+    assert!(!decision_path.exists());
+
+    fs::write(&page, &original_page).expect("restore exact verified projection");
+    commit_fixture_baseline(root);
+    let original_receipt = close_work_item_with_structured_decision(root, work_item_id, &decision)
+        .expect("close the same work item after restoring its exact projection");
+    let decision_bytes = fs::read(&decision_path).expect("durable original close decision");
+
+    fs::remove_file(&page).expect("lose reader projection after close");
+    let terminal = root.join(format!("docs/work-items/{work_item_id}.ja.md"));
+    let bytes = fs::read_to_string(&terminal)
+        .expect("pre-terminal reader page")
+        .replace("status: in_progress", "status: implemented");
+    fs::write(&terminal, &bytes).unwrap();
+    let confirmed = close_work_item_with_structured_decision(root, work_item_id, &decision)
+        .expect("exact structured Close retry must read the original committed receipt");
+    assert_eq!(confirmed, original_receipt);
+    assert_eq!(fs::read(&decision_path).unwrap(), decision_bytes);
+    assert!(!page.exists());
+    assert_eq!(fs::read_to_string(&terminal).unwrap(), bytes);
+
+    let mut other_decision = decision.clone();
+    other_decision.actor = "different-human".into();
+    assert!(close_work_item_with_structured_decision(root, work_item_id, &other_decision).is_err());
+    assert_eq!(fs::read(&decision_path).unwrap(), decision_bytes);
+
+    let outcome_path = root.join(format!(
+        ".ai/work-items/archive/{work_item_id}.outcome.json"
+    ));
+    fs::write(outcome_path, b"{}").expect("break immutable archive binding");
+    assert!(close_work_item_with_structured_decision(root, work_item_id, &decision).is_err());
+    assert_eq!(fs::read(&decision_path).unwrap(), decision_bytes);
 }
 
 #[test]
@@ -3379,7 +3401,9 @@ fn verification_record_rejects_an_unconfirmed_finish_projection_without_writes()
     )
     .expect_err("malformed Outcome must be rejected before projection");
     assert!(
-        error.to_string().contains("ordinary_finish_publication_prefix_unconfirmed"),
+        error
+            .to_string()
+            .contains("ordinary_finish_publication_prefix_unconfirmed"),
         "{error:?}"
     );
     assert_eq!(

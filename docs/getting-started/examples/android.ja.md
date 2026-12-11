@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Android profile start"
 description: "SDK、Gradle、device、signing、CI facts を推測せず Android quality route を見つける。"
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---

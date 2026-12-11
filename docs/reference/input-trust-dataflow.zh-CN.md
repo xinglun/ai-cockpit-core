@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 输入信任数据流
 description: 对仓库内容、工具输出和生成解释进行来源感知处理。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/input-trust-dataflow.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - provenance_aware_observation
 ---

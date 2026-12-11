@@ -208,7 +208,7 @@ pub fn unchanged_hosted_hci_gates(
     risk: &str,
     contract_bound: bool,
 ) -> BTreeSet<String> {
-    if stage != "pull_request"
+    if !matches!(stage, "pull_request" | "merge")
         || !matches!(selected_profile, "light" | "standard")
         || !matches!(risk, "low" | "medium" | "normal")
         || contract_bound

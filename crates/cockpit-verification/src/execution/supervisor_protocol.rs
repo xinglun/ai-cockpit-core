@@ -33,6 +33,9 @@ pub(super) fn observed_command_result(outcome: &ExecutionOutcome) -> ObservedCom
     ObservedCommandResult::Unknown
 }
 
+pub(crate) const FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED: &str =
+    "fallback_descendant_cleanup_unconfirmed";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CleanupUncertainty {

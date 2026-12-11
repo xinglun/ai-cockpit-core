@@ -1,4 +1,6 @@
 mod archived_destination;
+mod platform_ci;
+use platform_ci::VerifiedSkippedJobs;
 
 pub(crate) use archived_destination::{bound_archive_source, observe_current_archived_destination};
 
@@ -109,9 +111,20 @@ struct Job {
     name: String,
     status: String,
     conclusion: Option<String>,
+    #[serde(flatten)]
+    provider: JobProviderIdentity,
 }
 
-fn verify_required_jobs(result: &Jobs) -> Result<()> {
+#[derive(Default, Deserialize)]
+struct JobProviderIdentity {
+    id: Option<NonZeroU64>,
+    run_id: Option<NonZeroU64>,
+    run_attempt: Option<NonZeroU64>,
+    head_sha: Option<String>,
+    steps: Option<Vec<serde_json::Value>>,
+}
+
+fn verify_required_jobs(result: &Jobs, skipped: Option<&VerifiedSkippedJobs>) -> Result<()> {
     ensure!(
         result.jobs.len() == result.total_count,
         "CI job results are incomplete"
@@ -122,7 +135,9 @@ fn verify_required_jobs(result: &Jobs) -> Result<()> {
         .filter(|name| {
             let mut observed = result.jobs.iter().filter(|job| job.name == *name);
             !observed.next().is_some_and(|job| {
-                job.status == "completed" && job.conclusion.as_deref() == Some("success")
+                job.status == "completed"
+                    && (job.conclusion.as_deref() == Some("success")
+                        || skipped.is_some_and(|verified| verified.admits(job)))
             }) || observed.next().is_some()
         })
         .collect::<Vec<_>>();
@@ -375,13 +390,9 @@ fn read_revision_binding(
         .current_dir(root)
         .args(["run", "download"])
         .arg(run_id.to_string())
-        .args([
-            "--repo",
-            repository,
-            "--name",
-            "ci-quality-revision-binding",
-            "--dir",
-        ])
+        .arg("--repo")
+        .arg(format!("github.com/{repository}"))
+        .args(["--name", "ci-quality-revision-binding", "--dir"])
         .arg(directory.path())
         .status()
         .context("read CI revision binding from its recorded run")?;
@@ -422,7 +433,7 @@ pub(super) fn observe_and_verify(
             run.run_attempt,
         ),
     )?;
-    verify_required_jobs(&jobs)?;
+    let attempt = run.run_attempt;
     let binding = read_revision_binding(root, repository, ci_run)?;
     let tested_id = object_id(binding.tested_revision())?;
     let tested = github_json(root, &format!("{endpoint}/git/commits/{tested_id}"))?;
@@ -434,7 +445,7 @@ pub(super) fn observe_and_verify(
         pull_request,
         required_workflow: workflow.id,
     };
-    verify_provider_source(
+    let evidence = verify_provider_source(
         &target,
         ci_run,
         ObservedSource {
@@ -446,7 +457,32 @@ pub(super) fn observe_and_verify(
             binding,
             tested,
         },
-    )
+    )?;
+    if verify_required_jobs(&jobs, None).is_err() {
+        let skipped = platform_ci::verify_omissions(root, repository, attempt, &evidence)
+            .context("an omitted PR CI suite requires independently verified impact")?;
+        verify_required_jobs(&jobs, Some(&skipped))?;
+        let current: Run = github_json(root, &format!("{endpoint}/actions/runs/{ci_run}"))?;
+        ensure!(
+            current.id == ci_run
+                && current.workflow_id == evidence.target.required_workflow
+                && current.run_attempt == attempt
+                && current.repository.id == evidence.target.repository_id
+                && current.path == CI_PATH
+                && current.head_sha == evidence.reviewed_revision
+                && current.event == "pull_request"
+                && current.status == "completed"
+                && current.conclusion.as_deref() == Some("success"),
+            "PR CI attempt changed during omission validation"
+        );
+        for job in jobs.jobs.iter().filter(|job| skipped.admits(job)) {
+            eprintln!(
+                "PR CI run {ci_run} attempt {attempt}, job {}: not_run_confirmed_unaffected (not a test pass)",
+                job.name
+            );
+        }
+    }
+    Ok(evidence)
 }
 
 fn tag_state(root: &std::path::Path, tag: &str, source: &str) -> Result<&'static str> {

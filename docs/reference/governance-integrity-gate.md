@@ -1,13 +1,13 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance integrity gate
 description: "Fail-closed inventory of current Work Item records, evidence, terminal decisions, and documentation bindings."
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Governance integrity gate

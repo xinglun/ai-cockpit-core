@@ -205,16 +205,18 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
     } else {
         &prepared.route.base_revision
     };
-    let policy = session::capture(
-        Command::new(&prepared.binary)
-            .arg("__first-party-script-policy")
-            .arg("--repo")
-            .arg(&prepared.repository)
-            .args(["--base", comparison_base, "--head", &policy_head])
-            .current_dir(&prepared.repository)
-            .stdin(Stdio::null()),
-        Some(VERIFICATION_NODE_TIMEOUT),
-    );
+    let mut command = Command::new(&prepared.binary);
+    command
+        .arg("__first-party-script-policy")
+        .arg("--repo")
+        .arg(&prepared.repository)
+        .args(["--base", comparison_base, "--head", &policy_head])
+        .current_dir(&prepared.repository)
+        .stdin(Stdio::null());
+    if prepared.route.stage == "release" {
+        command.arg("--require-green-file-sizes");
+    }
+    let policy = session::capture(&mut command, Some(VERIFICATION_NODE_TIMEOUT));
     let (code, error) = match policy {
         Ok((output, None)) if output.status.success() => {
             eprint!("{}", String::from_utf8_lossy(&output.stderr));
@@ -464,7 +466,7 @@ pub(super) fn execute_gate(
     execution: &HostedExecution,
 ) -> Result<GateExecution> {
     super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution)
+        execute_registered_gate(prepared, gate, execution, None)
     })
 }
 
@@ -490,9 +492,10 @@ fn require_completed_capture(stop: Option<session::Stop>, label: &str) -> Result
 pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
     use super::hosted_optional_impact::{copy_verified_image, route_matches, workspace_matches};
 
-    if prepared.route.stage != "pull_request"
-        || prepared.route.contract_path.is_some()
-        || prepared.route.selected_profile == "strict"
+    if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+        &prepared.route.stage,
+    ) || prepared.route.contract_path.is_some()
+        || (prepared.route.stage != "merge" && prepared.route.selected_profile == "strict")
     {
         anyhow::bail!("hosted route requires full impact verification");
     }
@@ -500,9 +503,8 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
         "tested impact not attached to hosted quality"
     );
-    let workspace = PathBuf::from(
-        std::env::var_os("GITHUB_WORKSPACE").context("runner workspace missing")?,
-    );
+    let workspace =
+        PathBuf::from(std::env::var_os("GITHUB_WORKSPACE").context("runner workspace missing")?);
     ensure!(
         workspace_matches(&prepared.repository, &workspace),
         "tested impact does not belong to the executing checkout"
@@ -533,11 +535,8 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         "trusted tested-impact binder bytes changed"
     );
     fchmod(&image, Mode::RUSR | Mode::XUSR)?;
-    let required_seals = SealFlags::WRITE
-        | SealFlags::GROW
-        | SealFlags::SHRINK
-        | SealFlags::EXEC
-        | SealFlags::SEAL;
+    let required_seals =
+        SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::EXEC | SealFlags::SEAL;
     fcntl_add_seals(&image, required_seals)?;
     ensure!(
         fcntl_get_seals(&image)?.contains(required_seals),
@@ -581,7 +580,9 @@ pub(super) fn optional_impact(
     if let Some(witness) = cockpit_verification::incremental_impact::unchanged_hci_witness(
         hci,
         &gate.id,
-        prepared.route.stage == "pull_request",
+        cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+            &prepared.route.stage,
+        ),
     ) {
         return Some(witness.clone());
     }
@@ -612,20 +613,85 @@ pub(super) fn optional_impact(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn execute_workspace_subset(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    metadata: &[u8],
+    selected: &Value,
+    all: &Value,
+    tested: &Value,
+) -> Result<GateExecution> {
+    let Execution::Hosted(execution) = &prepared.execution else {
+        anyhow::bail!("workspace source impact requires the exact hosted Runtime");
+    };
+    ensure!(
+        gate.id == "workspace_package_tests"
+            && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+            && execution.verification.is_none()
+            && prepared.route.contract_path.is_none()
+            && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage
+            ),
+        "workspace source impact requires the ordinary non-Release workspace gate"
+    );
+    let mut inventory = tempfile::NamedTempFile::new()?;
+    inventory.write_all(metadata)?;
+    let result = super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
+        execute_registered_gate(prepared, gate, execution, Some(inventory.path()))
+    })?;
+    if result.exit_code == Some(0)
+        && !result.timed_out
+        && !result.interrupted
+        && !result.cleanup_uncertain
+    {
+        let coverage = resolve_repo_file(
+            &prepared.repository,
+            Path::new("target/workspace-package-coverage.json"),
+            "workspace package coverage",
+        )?;
+        let mut report =
+            super::read_json_regular::<Value>(&coverage, "workspace package coverage")?;
+        ensure!(
+            report["schemaVersion"] == 1
+                && report["state"] == "passed"
+                && report["complete"] == false
+                && report["coverage"] == "development_partial"
+                && &report["planned"] == selected
+                && &report["executed"] == selected
+                && report["executedByHostedRuntime"] == json!([]),
+            "the executed workspace packages do not match the independently verified source scope"
+        );
+        report["testedImpact"] = tested.clone();
+        report["allWorkspacePackages"] = all.clone();
+        super::write_json_atomically(&coverage, &report)?;
+    }
+    Ok(result)
+}
+
 fn execute_registered_gate(
     prepared: &Prepared,
     gate: &GateDefinition,
     execution: &HostedExecution,
+    workspace_metadata: Option<&Path>,
 ) -> Result<GateExecution> {
     use crate::native_gate_execution::mixed_governance_paired_gate as paired;
     if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
         let capture_root = prepared.repository.join("target");
         fs::create_dir_all(&capture_root)?;
-        ensure!(capture_root.canonicalize()? == capture_root, "paired hosted capture must remain source-local");
+        ensure!(
+            capture_root.canonicalize()? == capture_root,
+            "paired hosted capture must remain source-local"
+        );
         let capture = tempfile::Builder::new()
             .prefix(".native-paired-hosted-")
             .tempdir_in(capture_root)?;
-        let receipt = match paired::run(profile, &prepared.repository, capture.path(), VERIFICATION_NODE_TIMEOUT) {
+        let receipt = match paired::run(
+            profile,
+            &prepared.repository,
+            capture.path(),
+            VERIFICATION_NODE_TIMEOUT,
+        ) {
             Ok(receipt) => receipt,
             Err(error) => {
                 if let Some(stop) = error.downcast_ref::<paired::PhaseStop>() {
@@ -718,7 +784,11 @@ fn execute_registered_gate(
         }
         capture_gate(native)
     } else {
-        capture_gate(registered_command(prepared, gate, execution)?)
+        let mut command = registered_command(prepared, gate, execution)?;
+        if let Some(metadata) = workspace_metadata {
+            command.arg("--metadata").arg(metadata);
+        }
+        capture_gate(command)
     };
     let interrupted = interrupted();
     let (output, stop) = match capture {

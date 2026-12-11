@@ -173,7 +173,13 @@ fn source_gate_checks_registered_manifest_execution_on_the_complete_candidate_tr
             "../../../tests/ci/repository_gate_manifest.json"
         ))
         .unwrap();
-        original["gates"][0]["command"] = serde_json::json!(command);
+        let gate = original["gates"]
+            .as_array_mut()
+            .expect("registered gates")
+            .iter_mut()
+            .find(|gate| gate["id"] == "ci_dependency_direction")
+            .expect("registered dependency direction gate");
+        gate["command"] = serde_json::json!(command);
         fs::write(&manifest, serde_json::to_vec(&original).unwrap()).unwrap();
     };
     write_manifest(&["python3", "-m", "pytest"]);
@@ -212,7 +218,11 @@ fn source_gate_checks_registered_manifest_execution_on_the_complete_candidate_tr
         for base in [&clean, &head] {
             let output = check(root, base, &head);
             assert!(!output.status.success(), "{command:?}: {output:?}");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("ci_dependency_direction"));
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                diagnostic.contains("ci_dependency_direction"),
+                "{diagnostic}"
+            );
         }
     }
 }
@@ -404,5 +414,170 @@ fn gate_rejects_inherited_first_party_yaml_comments_but_preserves_scalar_data() 
         String::from_utf8(invalid.stderr)
             .unwrap()
             .contains("YAML comment policy could not analyze config/source.yaml")
+    );
+}
+
+#[test]
+fn committed_core_source_policy_enforces_git_process_budget() {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    const RUST_OBJECTS: usize = 257;
+    const MAX_CAT_FILE_STARTS: usize = 6;
+    const MAX_GIT_STARTS: usize = 12;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("core with spaces");
+    fs::create_dir(&root).unwrap();
+    let configure = |command: &mut Command| {
+        command
+            .env("GIT_CONFIG_GLOBAL", temp.path().join("empty-global-config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            .env_remove("GIT_INDEX_FILE");
+    };
+    let fixture_git = |root: &Path, args: &[&str]| {
+        let mut command = Command::new("git");
+        configure(&mut command);
+        let output = command.current_dir(root).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let init = |root: &Path| {
+        fixture_git(root, &["init", "-q", "--template="]);
+        fixture_git(root, &["config", "user.name", "Performance fixture"]);
+        fixture_git(root, &["config", "user.email", "fixture@example.invalid"]);
+        fixture_git(root, &["config", "core.autocrlf", "false"]);
+    };
+    let fixture_commit = |root: &Path| {
+        fixture_git(root, &["add", "."]);
+        fixture_git(root, &["commit", "-qm", "source performance fixture"]);
+        fixture_git(root, &["rev-parse", "HEAD"])
+    };
+    init(&root);
+    for name in ["cockpit-cli", "cockpit-verification"] {
+        let package = root.join("crates").join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\n"),
+        )
+        .unwrap();
+    }
+    let manifest = root.join("tests/ci/repository_gate_manifest.json");
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest,
+        include_str!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .unwrap();
+    let populate = |root: &Path| {
+        fs::create_dir(root.join("src")).unwrap();
+        for index in 0..RUST_OBJECTS {
+            let content = format!(
+                "pub const FIXTURE_{index}: &str = r#\"{} /* literal */\"#;\n",
+                "x".repeat(8 * 1024)
+            );
+            fs::write(root.join(format!("src/source-{index:03}.rs")), content).unwrap();
+        }
+    };
+    populate(&root);
+    let head = fixture_commit(&root);
+
+    let measure = |root: &Path, head: &str, trace_name: &str| {
+        let trace = temp.path().join(trace_name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        configure(&mut command);
+        let output = command
+            .args(["__first-party-script-policy", "--repo"])
+            .arg(root)
+            .args(["--base", head, "--head", head])
+            .env("GIT_TRACE2_EVENT", &trace)
+            .output()
+            .unwrap();
+        let mut started = BTreeSet::new();
+        let mut completed = BTreeSet::new();
+        let mut cat_file = BTreeSet::new();
+        for line in fs::read_to_string(trace)
+            .expect("Git Trace2 is required")
+            .lines()
+        {
+            let event: Value = serde_json::from_str(line).expect("complete Git Trace2 record");
+            let sid = event["sid"].as_str().expect("Git process session ID");
+            match event["event"].as_str() {
+                Some("start") => assert!(started.insert(sid.to_owned())),
+                Some("exit") => assert!(completed.insert(sid.to_owned())),
+                Some("cmd_name") if event["name"] == "cat-file" => {
+                    assert!(cat_file.insert(sid.to_owned()));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(started, completed, "incomplete process trace");
+        assert!(!cat_file.is_empty(), "no observed Git blob reads");
+        assert!(cat_file.is_subset(&started), "unmatched Git blob read");
+        (output, (started.len(), cat_file.len()))
+    };
+    let enforce_budget = |(git_starts, cat_file_starts)| {
+        if git_starts <= MAX_GIT_STARTS && cat_file_starts <= MAX_CAT_FILE_STARTS {
+            Ok(())
+        } else {
+            Err(format!(
+                "committed Core source policy: observed {git_starts} Git and {cat_file_starts} git cat-file starts; at most {MAX_GIT_STARTS} and {MAX_CAT_FILE_STARTS} respectively allowed for {RUST_OBJECTS} Rust objects"
+            ))
+        }
+    };
+    let (green, core_starts) = measure(&root, &head, "core.jsonl");
+    assert!(green.status.success(), "{green:?}");
+    assert!(
+        String::from_utf8_lossy(&green.stdout).contains("Rust comment policy passed"),
+        "{green:?}"
+    );
+    enforce_budget(core_starts).unwrap();
+
+    let object = temp.path().join("unbatched control");
+    fs::create_dir(&object).unwrap();
+    init(&object);
+    populate(&object);
+    let object_head = fixture_commit(&object);
+    let (unbatched, unbatched_starts) = measure(&object, &object_head, "unbatched.jsonl");
+    assert!(unbatched.status.success(), "{unbatched:?}");
+    assert!(
+        String::from_utf8_lossy(&unbatched.stdout).contains("Rust comment policy passed"),
+        "{unbatched:?}"
+    );
+    assert!(
+        enforce_budget(unbatched_starts).is_err(),
+        "the same payload through the unbatched path must exceed the Core budget"
+    );
+
+    for index in 0..RUST_OBJECTS {
+        let path = root.join(format!("src/source-{index:03}.rs"));
+        let source = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{} // regression probe\n", source.trim_end())).unwrap();
+    }
+    let red_head = fixture_commit(&root);
+    let (red, red_starts) = measure(&root, &red_head, "red.jsonl");
+    assert!(!red.status.success(), "{red:?}");
+    let diagnostic = String::from_utf8_lossy(&red.stderr);
+    assert!(
+        diagnostic.contains("Rust source comment detected"),
+        "{diagnostic}"
+    );
+    for index in 0..RUST_OBJECTS {
+        assert!(
+            diagnostic.contains(&format!("src/source-{index:03}.rs:1")),
+            "{diagnostic}"
+        );
+    }
+    enforce_budget(red_starts).unwrap();
+    eprintln!(
+        "Git starts (total, cat-file): Core {core_starts:?}, red policy {red_starts:?}, unbatched control {unbatched_starts:?}; Core limits ({MAX_GIT_STARTS}, {MAX_CAT_FILE_STARTS})"
     );
 }

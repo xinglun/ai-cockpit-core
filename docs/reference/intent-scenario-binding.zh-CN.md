@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Intent、Scenario 与 Stage 绑定
 description: 说明如何把 Contract 人类事实绑定到 Policy 驱动的 Verification routing。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Intent、Scenario 与 Stage 绑定

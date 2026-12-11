@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit 维护者
+author: Ray
 title: 治理配置级别
 description: 面向 Light、Standard、Strict Work Item 的风险质量路由。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/governance-profiles.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - risk_based_quality_routing
 ---

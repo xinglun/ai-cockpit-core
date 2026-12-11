@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Adopter configuration"
 description: "Repository-owned review, security, recovery, profile, and CI decisions required for adoption."
 audience:
@@ -7,7 +7,7 @@ audience:
   - security
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---
@@ -64,4 +64,4 @@ yellow_bytes = 26215
 red_bytes = 32768
 ```
 
-Set `red_action = "block"` for a hard gate. Optionally set `debt_baseline` under `[file_size]` to the full object ID of the accepted baseline commit. An existing red file may remain only if its size does not increase at the same path and the comparison base still contains it as red. Do not move the baseline forward just to clear findings. A hard red lists the file, size, limit and green target; fix it and rerun verification in the same work item.
+Target repositories use this check for warnings only; it does not block verification or closeout. Existing `red_action = "block"` settings are accepted for compatibility but treated as advisory. A `debt_baseline` can distinguish existing debt from new findings. Core has its own mandatory [source file budgets](../reference/source-file-budget.md).

@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Java profile start"
 description: "JDK、build tool、module、service、CI facts を推測せず Java quality route を見つける。"
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---

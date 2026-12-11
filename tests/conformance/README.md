@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Conformance harness"
+description: "Explain how to run the shared conformance checks and interpret their evidence."
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Conformance harness
 
 Committed offline semantic tests use synthetic fixtures and do not fetch or

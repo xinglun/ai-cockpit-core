@@ -80,9 +80,13 @@ mod authorization_rules;
 mod ci_admission;
 mod collaboration;
 mod composition_egress;
-pub use composition_egress::{composition_invocation_refused, composition_mutation_response};
+pub use composition_egress::{
+    composition_invocation_refused, composition_mutation_response,
+    composition_scope_conflict_response,
+};
 mod coordination_egress;
 pub use coordination_egress::coordination_mutation_response;
+mod composition_scope_store;
 mod contract_amendment;
 mod coordination_store;
 mod documentation_status;
@@ -115,8 +119,8 @@ mod material_source_inventory;
 mod observation_ledger;
 mod outcome_render;
 mod parallel_slot_rule;
-mod resource_claim_rule;
 mod project_governance;
+mod resource_claim_rule;
 mod resource_lifecycle;
 mod retirement_archive;
 mod review_ledger;
@@ -150,12 +154,30 @@ pub use task_authorization::{
     InitialOwnerBatchPlan, InitialOwnerBatchPlanRequest, InitialOwnerBatchReviewRequest,
     InitialOwnerBatchReviewResult, plan_initial_owner_batch, record_initial_owner_batch,
 };
+pub mod logical_retirement;
 mod repository_file_size;
 mod usage;
 mod usage_import;
-pub mod logical_retirement;
 pub mod verification_admission;
 mod verification_restart_rule;
+
+pub(crate) fn bound_linux_timeout_wait(
+    record: &cockpit_verification::VerificationExecutionRecord,
+) -> bool {
+    verification_restart_rule::owned_timeout_wait_is_bound!(
+        cfg!(target_os = "linux") && !record.unmanaged_descendants_unproved,
+        record.timed_out,
+        record.spawned
+            && !record.passed
+            && record.command_result.is_none_or(|result| {
+                result == cockpit_verification::ObservedCommandResult::Failed
+            }),
+        record.exit_code.is_none(),
+        record.termination_signal.is_some_and(|signal| signal > 0),
+        record.cleanup_uncertainty.is_none()
+    )
+}
+
 pub use repository_file_size::assess_repository_file_sizes;
 mod verification_use_case;
 #[cfg(windows)]
@@ -350,28 +372,28 @@ pub(crate) use lifecycle::{
     validate_recovery_successor_binding, work_item_artifact_path,
 };
 pub use outcome_render::{
-    FinalizationProjection, HumanDecisionProjection, OUTCOME_DELIVERY_MAX_SEGMENT_CHARS,
-    OUTCOME_DELIVERY_SCHEMA_VERSION, OutcomeAssemblyMetadata, OutcomeRenderInput,
-    OutcomeRenderView, WorkItemOutcomeSnapshot, outcome_render_input,
-    outcome_render_input_from_outcome, outcome_render_input_with_runtime,
-    ArchiveOutcomeTransport, prepare_archive_outcome_delivery, prepare_archive_outcome_transport,
-    observe_work_item_outcome, read_work_item_outcome, render_collaboration_outcome,
-    render_full_human_outcome, render_human_outcome, render_human_outcome_with_timezone,
-    render_human_outcome_with_view,
+    ArchiveOutcomeTransport, FinalizationProjection, HumanDecisionProjection,
+    OUTCOME_DELIVERY_MAX_SEGMENT_CHARS, OUTCOME_DELIVERY_SCHEMA_VERSION, OutcomeAssemblyMetadata,
+    OutcomeRenderInput, OutcomeRenderView, WorkItemOutcomeSnapshot, observe_work_item_outcome,
+    outcome_render_input, outcome_render_input_from_outcome, outcome_render_input_with_runtime,
+    prepare_archive_outcome_delivery, prepare_archive_outcome_transport, read_work_item_outcome,
+    render_collaboration_outcome, render_full_human_outcome, render_human_outcome,
+    render_human_outcome_with_timezone, render_human_outcome_with_view,
 };
 pub use project_governance::*;
 pub use resource_lifecycle::{
     OrdinaryCleanupContinuation, OrdinaryCleanupInvocation, OrdinaryCleanupObservation,
-    OrdinaryCleanupReceipt, OrdinaryCleanupResult, ReleaseArchiveProviderEvidence,
-    historical_finalization_recovery_plan, ordinary_cleanup_continuation_with_caller,
-    plan_resource_finalization, plan_resource_finalization_with_caller,
-    plan_resource_finalization_with_runtime, record_historical_finalization_recovery,
-    record_historical_finalization_recovery_with_caller, record_ordinary_cleanup_with_caller,
-    record_ordinary_cleanup_with_runtime, record_resource_finalization,
-    record_resource_finalization_with_caller, record_resource_finalization_with_gitlab_observer,
-    resume_ordinary_cleanup_with_caller, validate_local_archive_transition,
-    validate_release_archive_git_binding, validate_release_archive_transition,
-    verify_resource_finalization, verify_resource_finalization_with_caller,
+    OrdinaryCleanupObservationOrigin, OrdinaryCleanupReceipt, OrdinaryCleanupResult,
+    ReleaseArchiveProviderEvidence, historical_finalization_recovery_plan,
+    ordinary_cleanup_continuation_with_caller, plan_resource_finalization,
+    plan_resource_finalization_with_caller, plan_resource_finalization_with_runtime,
+    record_historical_finalization_recovery, record_historical_finalization_recovery_with_caller,
+    record_ordinary_cleanup_with_caller, record_ordinary_cleanup_with_runtime,
+    record_resource_finalization, record_resource_finalization_with_caller,
+    record_resource_finalization_with_gitlab_observer, resume_ordinary_cleanup_with_caller,
+    validate_local_archive_transition, validate_release_archive_git_binding,
+    validate_release_archive_transition, verify_resource_finalization,
+    verify_resource_finalization_with_caller,
 };
 pub(crate) use resource_lifecycle::{
     archived_contract_digest, capture_ordinary_cleanup_binding,
@@ -436,6 +458,8 @@ pub struct RepositoryObservation {
     pub ci_surfaces: Vec<String>,
     pub critical_domains: Vec<String>,
     pub files_read: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_configuration: Vec<String>,
     #[serde(default)]
     pub cache_hit: bool,
 }
@@ -1489,6 +1513,7 @@ mod archive_transaction_tests;
 
 #[path = "repository_facade/close_usage_rule.rs"]
 mod close_usage_rule;
+mod retained_human_close_rule;
 #[path = "repository_facade/work_item_close.rs"]
 mod work_item_close;
 pub(crate) use work_item_close::*;
@@ -1565,7 +1590,11 @@ pub(crate) use documentation_projection::*;
 #[path = "repository_facade/parallel_slot_leases.rs"]
 mod parallel_slot_leases;
 pub(crate) use parallel_slot_leases::*;
-pub use parallel_slot_leases::{acquire_parallel_slot, list_parallel_slots, release_parallel_slot};
+pub use parallel_slot_leases::{
+    ParallelSlotObservation, ParallelSlotObservationStatus, acquire_parallel_slot,
+    acquire_parallel_slot_with_caller, list_parallel_slots, observe_parallel_slots,
+    release_parallel_slot,
+};
 
 #[path = "repository_facade/scope_compatibility.rs"]
 mod scope_compatibility;
@@ -1705,8 +1734,9 @@ fn atomic_json(path: &Path, value: &serde_json::Value) -> Result<(), ObserverErr
 }
 
 mod lifecycle_lock_guard;
-pub use lifecycle_lock_guard::archive_transaction::settle_protected_archive_journal;
 pub(crate) use lifecycle_lock_guard::LifecycleLockGuard;
+pub use lifecycle_lock_guard::archive_transaction::settle_protected_archive_journal;
+pub use lifecycle_lock_guard::{WriterWaitCapture, WriterWaitSample, collect_writer_waits};
 fn acquire_lifecycle_lock(
     root: &Path,
     work_item_id: &str,
@@ -1759,7 +1789,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ObserverError> {
 #[path = "repository_facade/repository_profile.rs"]
 mod repository_profile;
 pub use repository_profile::{
-    classify_evolution, confirm_profile_update, observe, observe_cached, profile_update_proposal,
+    classify_evolution, classify_profile_evolution, confirm_profile_update, observe,
+    observe_attached_profile, observe_cached, observe_project_profile, profile_update_proposal,
 };
 
 #[cfg(all(test, unix))]

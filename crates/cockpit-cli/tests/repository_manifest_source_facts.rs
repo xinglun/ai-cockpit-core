@@ -264,6 +264,93 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
     let passed = run(&source_repo);
     assert!(passed.status.success(), "{passed:?}");
 
+    for (gate_id, direct_source) in [
+        (
+            "ci_hci_dependency_cycle_admission",
+            "crates/cockpit-repository/tests/collaboration_admission.rs",
+        ),
+        (
+            "ci_hci_registration_head_scope",
+            "crates/cockpit-repository/tests/collaboration_admission.rs",
+        ),
+        (
+            "ci_hci_verified_no_change_development",
+            "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+        ),
+    ] {
+        let mut missing: Value = serde_json::from_slice(&production).unwrap();
+        let gate = missing["gates"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gate| gate["id"] == gate_id)
+            .unwrap();
+        gate["impactInputs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|input| input != direct_source);
+        fs::write(&manifest, serde_json::to_vec(&missing).unwrap()).unwrap();
+        let rejected = run(&source_repo);
+        let message = String::from_utf8_lossy(&rejected.stderr);
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        let diagnostic = message
+            .lines()
+            .find_map(|line| serde_json::from_str::<Value>(line).ok())
+            .unwrap_or_else(|| panic!("expected structured edit guidance: {message}"));
+        assert_eq!(diagnostic["code"], "gate_test_source_impact_unregistered");
+        assert_eq!(
+            diagnostic["checkpoint"],
+            "before_accepting_production_gate_registration"
+        );
+        assert_eq!(diagnostic["gateId"], gate_id);
+        assert_eq!(diagnostic["rootCause"]["state"], "located");
+        assert_eq!(
+            diagnostic["rootCause"]["owner"],
+            "production gate impact registration"
+        );
+        assert!(
+            diagnostic["authoritySource"]
+                .as_str()
+                .unwrap()
+                .contains(direct_source)
+        );
+        assert!(
+            diagnostic["blockingFact"]
+                .as_str()
+                .unwrap()
+                .contains(direct_source)
+        );
+        let action = diagnostic["nextAction"].as_str().unwrap();
+        assert!(
+            action.contains(direct_source)
+                && action.contains("impactInputs")
+                && action.contains("do not add a catch-all")
+        );
+        assert_eq!(diagnostic["verificationCommand"][2], "source-assertions");
+    }
+
+    let mut bad_target: Value = serde_json::from_slice(&production).unwrap();
+    let gate = bad_target["gates"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|gate| gate["id"] == "ci_hci_dependency_cycle_admission")
+        .unwrap();
+    let target = gate["command"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|argument| *argument == "collaboration_admission")
+        .unwrap();
+    *target = json!("no_such_admission_target");
+    fs::write(&manifest, serde_json::to_vec(&bad_target).unwrap()).unwrap();
+    let rejected = run(&source_repo);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let bad_target: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(bad_target["code"], "gate_cargo_target_source_unconfirmed");
+    assert_eq!(bad_target["rootCause"]["state"], "not_located");
+    assert_eq!(bad_target["evidenceCommand"][1], "metadata");
+
     let mut drifted: Value = serde_json::from_slice(&production).unwrap();
     let precheck = drifted["gates"]
         .as_array_mut()
@@ -289,14 +376,86 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/native_gates.rs",
         "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
         "crates/cockpit-cli/examples/coordination_worktree_processes/current_interface_report.rs",
+        "crates/cockpit-repository/src/archived_reopen.rs",
+        "crates/cockpit-repository/src/lifecycle/finish_reopen_predecessor.rs",
         "tests/ci/development-check/src/main.rs",
     ] {
         let target = fixture.path().join(relative);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::copy(source_repo.join(relative), target).unwrap();
     }
+    fn copy_cargo_structure(from: &std::path::Path, to: &std::path::Path) {
+        for item in fs::read_dir(from).unwrap() {
+            let item = item.unwrap();
+            let path = item.path();
+            let destination = to.join(item.file_name());
+            let kind = item.file_type().unwrap();
+            if kind.is_dir() && item.file_name() != "target" {
+                fs::create_dir_all(&destination).unwrap();
+                copy_cargo_structure(&path, &destination);
+            } else if kind.is_file()
+                && (item.file_name() == "Cargo.toml"
+                    || path.extension().is_some_and(|ext| ext == "rs"))
+            {
+                fs::copy(&path, &destination).unwrap();
+            }
+        }
+    }
+    fs::copy(
+        source_repo.join("Cargo.toml"),
+        fixture.path().join("Cargo.toml"),
+    )
+    .unwrap();
+    for dir in ["crates", "tests/ci"] {
+        let destination = fixture.path().join(dir);
+        fs::create_dir_all(&destination).unwrap();
+        copy_cargo_structure(&source_repo.join(dir), &destination);
+    }
     let workflow = fixture.path().join(".github/workflows/ci.yml");
     let text = fs::read_to_string(&workflow).unwrap();
+    let scalar = "    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
+    let folded = "    if: >-\n      always() && github.event_name != 'workflow_dispatch' &&\n      (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
+    let equivalent = text.replacen(scalar, folded, 1);
+    assert_ne!(equivalent, text);
+    fs::write(&workflow, &equivalent).unwrap();
+    let accepted = run(fixture.path());
+    assert!(accepted.status.success(), "{accepted:?}");
+    let obsolete_profile_condition = format!(
+        "{scalar} && (needs.route.result != 'success' || needs.route.outputs.profile != 'light')"
+    );
+    for (source, replacement, reason) in [
+        (
+            scalar,
+            obsolete_profile_condition.as_str(),
+            "workflow expression differs at if",
+        ),
+        (
+            "    needs: [route, platform-impact, windows-runtime-suites]",
+            "    needs: [route, windows-runtime-suites]",
+            "workflow dependencies differ",
+        ),
+        (
+            "windows-check-result'\n",
+            "windows-check-result || true'\n",
+            "workflow value differs at run",
+        ),
+        (
+            "      - name: Verify complete same-run Windows suite receipts\n        working-directory:",
+            "      - name: Verify complete same-run Windows suite receipts\n        if: false\n        working-directory:",
+            "required acceptance command can be skipped",
+        ),
+    ] {
+        let changed = text.replacen(source, replacement, 1);
+        assert_ne!(changed, text);
+        fs::write(&workflow, &changed).unwrap();
+        let rejected = run(fixture.path());
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains(reason),
+            "{rejected:?}"
+        );
+    }
+
     let changed = text.replace(
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact"#,
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --help"#,

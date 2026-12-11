@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Android profile 起点"
 description: "不猜测 SDK、Gradle、device、signing 或 CI 事实，发现 Android 质量路线。"
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---

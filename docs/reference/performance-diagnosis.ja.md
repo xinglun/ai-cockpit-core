@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "パフォーマンス診断"
 description: "一つの repository-bound Work Item のガバナンスコストを証拠だけで診断する。"
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # パフォーマンス診断

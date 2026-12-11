@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Task Outcome 报告"
 description: "说明 Work Item 完成、发现、停止和留给人审阅的 evidence-bound 报告。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - task_outcome_report
 ---

@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Intent、Scenario、Stage の束縛
 description: Contract の人間定義の事実を Policy 駆動の Verification routing に束縛する境界を説明します。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Intent、Scenario、Stage の束縛

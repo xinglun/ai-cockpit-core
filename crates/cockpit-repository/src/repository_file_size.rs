@@ -82,24 +82,19 @@ pub fn assess_repository_file_sizes(
     }
     let report = match evaluate_committed(&git, &policy, candidate, comparison_base) {
         Ok(report) => report,
-        Err(error)
-            if select_file_size_exit(policy.red_action, false, false) == FileSizeExit::Continue =>
-        {
-            RepositoryFileSizeReport {
-                candidate: candidate.into(),
-                comparison_base: comparison_base.into(),
-                policy_digest: Digest::sha256_bytes(
-                    &serde_json::to_vec(&policy).map_err(|error| state(root, error))?,
-                ),
-                unavailable: Some(error.to_string()),
-                blocked: 0,
-                warnings: 0,
-                advisory_red: 0,
-                grandfathered: 0,
-                findings: Vec::new(),
-            }
-        }
-        Err(error) => return Err(state(root, error)),
+        Err(error) => RepositoryFileSizeReport {
+            candidate: candidate.into(),
+            comparison_base: comparison_base.into(),
+            policy_digest: Digest::sha256_bytes(
+                &serde_json::to_vec(&policy).map_err(|error| state(root, error))?,
+            ),
+            unavailable: Some(error.to_string()),
+            blocked: 0,
+            warnings: 0,
+            advisory_red: 0,
+            grandfathered: 0,
+            findings: Vec::new(),
+        },
     };
     if tracked_development_base::read_project_config(&primary)?.as_deref() != Some(stored.as_str())
     {
@@ -166,7 +161,7 @@ fn evaluate_committed(
         candidate,
         comparison_base,
         Digest::sha256_bytes(&serde_json::to_vec(policy)?),
-        policy.red_action,
+        FileSizeRedAction::ReportOnly,
         |path| limits_for(path, policy),
         |path, limits| {
             debt.as_ref().and_then(|(baseline, previous)| {
@@ -337,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn attached_checkout_report_distinguishes_old_debt_and_a_new_blocker() {
+    fn attached_checkout_reports_old_debt_and_new_sizes_without_blocking() {
         let repo = tempfile::tempdir().unwrap();
         let run = |args: &[&str]| {
             let output = std::process::Command::new("git")
@@ -379,13 +374,25 @@ mod tests {
         };
         let config = ai.join("cockpit.toml");
         std::fs::write(&config, policy("block")).unwrap();
-        let blocked = assess_repository_file_sizes(repo.path(), &head, &base)
+        let legacy = assess_repository_file_sizes(repo.path(), &head, &base)
             .unwrap()
             .unwrap();
-        assert_eq!((blocked.blocked, blocked.grandfathered), (1, 1));
-        assert_eq!(blocked.findings[0].path, "new.rs");
-        assert!(blocked.to_string().contains("same work item"));
-        assert!(blocked.to_string().contains("green <= 49"));
+        assert_eq!(
+            (legacy.blocked, legacy.advisory_red, legacy.grandfathered),
+            (0, 1, 1)
+        );
+        assert_eq!(
+            legacy
+                .findings
+                .iter()
+                .find(|finding| finding.path == "new.rs")
+                .unwrap()
+                .disposition,
+            FileSizeDisposition::RedReported
+        );
+        enforce_file_size_report(repo.path(), &legacy)
+            .expect("objects report red without blocking");
+        assert!(legacy.to_string().contains("green <= 49"));
         std::fs::write(config, policy("report_only")).unwrap();
         let indicated = assess_repository_file_sizes(repo.path(), &head, &base)
             .unwrap()
@@ -398,7 +405,7 @@ mod tests {
             ),
             (0, 1, 1)
         );
-        assert_ne!(indicated.policy_digest, blocked.policy_digest);
+        assert_ne!(indicated.policy_digest, legacy.policy_digest);
     }
 
     #[test]

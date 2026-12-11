@@ -14,6 +14,8 @@ use std::{
     process::{Command, ExitStatus, Stdio},
 };
 
+#[cfg(unix)]
+mod public_rerun_rule;
 mod release_handoff;
 mod release_preflight;
 
@@ -243,9 +245,36 @@ fn dispatch_public(root: &Path, operation: PublicAcceptance) -> Result<i32> {
         .arg("--source-repo")
         .arg(root.join("release-source"))
         .arg("--output")
-        .arg(output);
+        .arg(&output);
     if env::var("GITHUB_RUN_ATTEMPT")?.parse::<u64>()? > 1 {
-        command.arg("--resume");
+        if matches!(operation, PublicAcceptance::Install)
+            && env::var("RELEASE_PLAN_MODE").as_deref() == Ok("source_only_release")
+            && env::var("INPUT_FROM_TAG").as_deref() == Ok("")
+        {
+            use public_rerun_rule::{FreshInstallRoute, fresh_install_route};
+            let regular = |name| -> Result<bool> {
+                match fs::symlink_metadata(output.as_path().join(name)) {
+                    Ok(metadata) if metadata.is_file() => Ok(true),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                    Ok(_) => bail!("public phase evidence must be a regular file: {name}"),
+                    Err(error) => Err(error.into()),
+                }
+            };
+            let identity = regular("phase-identity.json")?;
+            let receipts = regular("phase-receipts.json")?;
+            match fresh_install_route!(true, identity, receipts) {
+                FreshInstallRoute::Fresh => {}
+                FreshInstallRoute::Resume => {
+                    command.arg("--resume");
+                }
+                FreshInstallRoute::Blocked => {
+                    bail!("public install recovery contains incomplete phase identity");
+                }
+
+            }
+        } else {
+            command.arg("--resume");
+        }
     }
     Err(command.exec()).context("cannot launch the verified public acceptance helper")
 }

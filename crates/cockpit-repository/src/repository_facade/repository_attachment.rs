@@ -462,10 +462,7 @@ pub(crate) fn attach_with_initial_development_base(
                 }
                 return Ok(profile);
             }
-            let snapshot = git
-                .snapshot()
-                .map_err(|error| linked_attachment_error(&root, error))?;
-            let observation = observe(&root, &snapshot)?;
+            let observation = super::repository_profile::observe_initial_profile(&git, &root)?;
             let require_current = || {
                 let current = git
                     .topology()
@@ -501,23 +498,27 @@ pub(crate) fn attach_with_initial_development_base(
             ))
         });
     }
-    let snapshot = git.snapshot().map_err(|error| ObserverError::State {
-        path: root.clone(),
-        message: error.to_string(),
-    })?;
-    let observation = observe(&root, &snapshot)?;
     let ai = root.join(".ai");
     let config_path = ai.join("cockpit.toml");
     let legacy_id = path_derived_repository_id(&root).to_string();
     let mut id = new_repository_id().to_string();
     let mut development_base = initial_development_base;
-    if config_path.is_file() {
-        let existing =
-            read_governance_text(&config_path).map_err(|source| ObserverError::Read {
-                path: config_path.clone(),
-                source,
+    let directory = LinkedAttachmentDirectory::open(&root)?;
+    if let Some(storage) = directory.ai()?
+        && let Some(existing) = read_attachment_artifact(&storage, &ai, "cockpit.toml")?
+    {
+        let existing = std::str::from_utf8(&existing)
+            .map_err(|error| linked_attachment_error(&config_path, error))?;
+        let config = current_repository_config(&config_path, existing)?;
+        if let Some(profile) = read_attachment_artifact(&storage, &ai, "project.json")?
+            && serde_json::from_slice::<AttachedProfile>(&profile)
+                .is_ok_and(|profile| profile.state == "calibrated")
+        {
+            let (_, current) = directory.binding(false)?.ok_or_else(|| {
+                linked_attachment_error(&root, "calibrated attachment is unavailable")
             })?;
-        let config = current_repository_config(&config_path, &existing)?;
+            return Ok(current);
+        }
         development_base = config.development_base;
         if config.repository_id == legacy_id {
         } else if config.repository_id.parse::<Digest>().is_ok() {
@@ -529,6 +530,7 @@ pub(crate) fn attach_with_initial_development_base(
             });
         }
     }
+    let observation = super::repository_profile::observe_initial_profile(&git, &root)?;
     for directory in [
         ai.join("work-items/active"),
         ai.join("work-items/archive"),
@@ -729,10 +731,42 @@ pub(crate) fn initialize_repository_guide_anchored(
 
     let guide = if has_template {
         let agents = open_cap_directory_nofollow_strict(root_dir, "agents", &agents_path)?;
-        read_cap_file_nofollow_bounded(&agents, template_name, &template_path, 16 * 1024)?
+        let template =
+            read_cap_file_nofollow_bounded(&agents, template_name, &template_path, 16 * 1024)?;
+        repository_guide_bytes(&template).to_vec()
     } else {
         b"# AI Cockpit\n\nDiscover the public CLI with `ai-cockpit help --format json`.\n".to_vec()
     };
     evidence_store::write_cap_immutable(ai, "README.md", &guide_path, &guide)?;
     Ok(())
+}
+
+fn repository_guide_bytes(template: &[u8]) -> &[u8] {
+    let Some(start) = template
+        .strip_prefix(b"---\n")
+        .or_else(|| template.strip_prefix(b"---\r\n"))
+    else {
+        return template;
+    };
+    let mut consumed = 0;
+    let mut source_metadata = false;
+    for line in start.split_inclusive(|byte| *byte == b'\n') {
+        consumed += line.len();
+        match line {
+            b"guideTemplate: source-without-metadata\n"
+            | b"guideTemplate: source-without-metadata\r\n" => source_metadata = true,
+            b"---\n" | b"---\r\n" => {
+                return if source_metadata {
+                    let body = &start[consumed..];
+                    body.strip_prefix(b"\r\n")
+                        .or_else(|| body.strip_prefix(b"\n"))
+                        .unwrap_or(body)
+                } else {
+                    template
+                };
+            }
+            _ => {}
+        }
+    }
+    template
 }

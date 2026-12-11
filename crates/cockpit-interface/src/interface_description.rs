@@ -1172,6 +1172,7 @@ pub fn mcp_task_caller_tool(name: &str) -> bool {
         "verify",
         "work_item_controls",
         "work_item_ordinary_cleanup",
+        "work_item_parallel",
         "work_item_settle_archive",
         "work_item_material_review_record",
         "work_item_recover",

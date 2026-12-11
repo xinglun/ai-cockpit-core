@@ -856,6 +856,94 @@ mod hardened_tests {
     }
 
     #[test]
+    fn composition_scope_admits_only_the_exact_reviewed_pure_rules() {
+        let scope = ["collaboration", "composition_scope_rule"];
+        let path = "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs";
+        let actual = include_str!(
+            "../../../../cockpit-repository/src/collaboration/composition_scope_rule.rs"
+        );
+        let check = |source: &str, scope: &[&str], path: &str| {
+            check_source_at(source, COLLABORATION_APPLICATION, scope, Some(path))
+        };
+        assert!(check(actual, &scope, path).is_ok());
+        let formatted = actual.replace("$common_participant ||", "$common_participant   ||");
+        assert!(check(&formatted, &scope, path).is_ok());
+        for modified in [
+            actual.replace("(!$may_have_released || $exact_stop_proof)", "true"),
+            actual.replace(
+                "$common_participant || $conflicting_resource",
+                "$common_participant",
+            ),
+            actual.replace(
+                "$common_participant || $conflicting_resource",
+                "include!(external_path)",
+            ),
+        ] {
+            assert_ne!(modified, actual);
+            assert!(
+                check(&modified, &scope, path)
+                    .unwrap_err()
+                    .contains("generated module source")
+            );
+        }
+        assert!(
+            check(actual, &scope[..1], path)
+                .unwrap_err()
+                .contains("generated module source")
+        );
+        assert!(
+            check(
+                actual,
+                &scope,
+                "crates/cockpit-repository/src/collaboration/alternate.rs",
+            )
+            .unwrap_err()
+            .contains("generated module source")
+        );
+        assert!(
+            check(&format!("{actual}\n{actual}"), &scope, path)
+                .unwrap_err()
+                .contains("duplicate registered macro")
+        );
+    }
+
+    #[test]
+    fn registration_head_scope_rejects_unreviewed_rule_changes_and_aliases() {
+        let scope = [
+            "collaboration",
+            "registration_head_scope",
+            "registration_head_scope_rule",
+        ];
+        let path = "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs";
+        let actual = include_str!(
+            "../../../../cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs"
+        );
+        let check = |source: &str, scope: &[&str], path: &str| {
+            check_source_at(source, COLLABORATION_APPLICATION, scope, Some(path))
+        };
+        assert!(check(actual, &scope, path).is_ok());
+        for altered in [
+            actual.replace(
+                "$dependent || $shared_declaration || $shared_reservation",
+                "false",
+            ),
+            actual.replace("!$unowned_or_unknown && !$blocking_impact", "true"),
+        ] {
+            assert_ne!(altered, actual);
+            assert!(
+                check(&altered, &scope, path)
+                    .unwrap_err()
+                    .contains("generated module source")
+            );
+        }
+        assert!(
+            check(actual, &scope[..2], path)
+                .unwrap_err()
+                .contains("generated module source")
+        );
+    }
+
+    #[test]
     fn explicit_local_modules_are_checked_as_sources_and_cannot_escape() {
         let repo = tempfile::tempdir().unwrap();
         for source in [

@@ -291,6 +291,10 @@ fn production_manifest_conservatively_omits_only_independent_gates() {
         })
         .map(|gate| gate.id.clone())
         .collect::<BTreeSet<_>>();
+    expected_selected.extend([
+        "ci_hci_checkpoint_recovery_cli".to_owned(),
+        "ci_hci_dependency_audit_cli".to_owned(),
+    ]);
     loop {
         let prerequisites = manifest
             .gates
@@ -385,6 +389,104 @@ fn declared_manifest_inputs_can_select_a_subset() {
     );
     assert_eq!(selected.mode, SelectionMode::Incremental);
     assert_eq!(selected.gate_ids, vec!["policy", "cli_tests"]);
+}
+
+#[test]
+fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let outcome_gates = [
+        "ci_hci_human_takeover_outcome",
+        "ci_hci_human_takeover_outcome_parity",
+        "ci_hci_human_takeover_outcome_trilingual",
+    ];
+    let unaffected = [
+        "ci_hci_prepared_start_cli",
+        "ci_hci_resource_quarantine_projection",
+    ];
+    let outcome = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified(
+            "crates/cockpit-repository/src/outcome_render/presentation.rs",
+        )],
+        false,
+    );
+    assert_eq!(outcome.mode, SelectionMode::Incremental);
+    for id in outcome_gates {
+        assert!(outcome.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    for id in unaffected {
+        assert!(!outcome.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    let unrelated = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-git/src/committed_file_sizes.rs")],
+        false,
+    );
+    assert_eq!(unrelated.mode, SelectionMode::Incremental);
+    assert!(
+        unrelated
+            .gate_ids
+            .iter()
+            .any(|gate| gate == "ci_hci_file_size_native_feedback")
+    );
+    for id in outcome_gates {
+        assert!(!unrelated.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    let collaboration = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-repository/src/collaboration.rs")],
+        false,
+    );
+    assert_eq!(collaboration.mode, SelectionMode::Incremental);
+    assert!(
+        collaboration
+            .gate_ids
+            .iter()
+            .any(|gate| gate == "ci_hci_human_takeover_outcome_parity")
+    );
+    for (path, expected) in [
+        (
+            "crates/cockpit-release/src/resume/receipt_replacement.rs",
+            true,
+        ),
+        ("crates/cockpit-release/src/recovery.rs", true),
+        ("docs/philosophy.zh-CN.md", false),
+    ] {
+        let selection =
+            select_manifest_development_gates(&manifest, &required, &[modified(path)], false);
+        assert_eq!(selection.mode, SelectionMode::Incremental, "{path}");
+        for id in [
+            "ci_hci_receipt_replacement_completed",
+            "ci_hci_receipt_replacement_retry",
+        ] {
+            assert_eq!(
+                selection.gate_ids.iter().any(|gate| gate == id),
+                expected,
+                "{path}: {id}"
+            );
+        }
+    }
+    let delivery_gate = "ci_hci_outcome_host_entry";
+    let delivery_proof = "crates/cockpit-agent/tests/formal/outcome_host_io.rs";
+    let delivery =
+        select_manifest_development_gates(&manifest, &required, &[modified(delivery_proof)], false);
+    assert_eq!(delivery.mode, SelectionMode::Incremental);
+    assert!(delivery.gate_ids.iter().any(|gate| gate == delivery_gate));
+    assert!(!unrelated.gate_ids.iter().any(|gate| gate == delivery_gate));
+    let release = select_manifest_development_gates(&manifest, &required, &[], true);
+    assert_eq!(release.mode, SelectionMode::Full);
+    assert_eq!(release.gate_ids, required);
 }
 
 #[test]
@@ -574,6 +676,171 @@ fn shared_hosted_hci_selection_rejects_missing_or_final_scope() {
     assert_eq!(skipped["receiptDigest"], witnessed["receiptDigest"]);
     assert!(unchanged_hci_witness(Some(&impact), "ci_hci_unaffected", false).is_none());
     assert!(unchanged_hci_witness(None, "ci_hci_unaffected", true).is_none());
+    let mut push_route = route.clone();
+    push_route["stage"] = json!("merge");
+    push_route["baseRevision"] = json!("fixture-before");
+    let mut push = witnessed.clone();
+    push["eventName"] = json!("push");
+    push["testedRevision"] = push_route["headRevision"].clone();
+    push["observation"]["baseRevision"] = push_route["baseRevision"].clone();
+    let impact = hosted_hci_impact(&manifest, &push_route, &push)
+        .expect("ordinary quality push has the same verified impact semantics");
+    assert!(unchanged_hci_witness(Some(&impact), "ci_hci_changed", true).is_none());
+    assert!(unchanged_hci_witness(Some(&impact), "ci_hci_unaffected", true).is_some());
+    assert!(hosted_hci_impact(&manifest, &route, &push).is_none());
+    let mut release = push_route.clone();
+    release["stage"] = json!("release");
+    assert!(hosted_hci_impact(&manifest, &release, &push).is_none());
+    push["observation"]["baseRevision"] = json!("another-before");
+    assert!(hosted_hci_impact(&manifest, &push_route, &push).is_none());
+    push["observation"]["baseRevision"] = push_route["baseRevision"].clone();
+    push["observation"]["changes"] = json!([]);
+    let unchanged = hosted_hci_impact(&manifest, &push_route, &push).unwrap();
+    assert_eq!(unchanged.unchanged_gate_ids.len(), 2);
+    let production = include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+    let manifest_json = serde_json::from_slice(production).unwrap();
+    let production = cockpit_verification::gate_plan::load_manifest(production).unwrap();
+    let input = cockpit_verification::gate_plan::GatePlanInput {
+        base_revision: "fixture-before".into(),
+        head_revision: "fixture-head".into(),
+        stage: "merge".into(),
+        risk: "normal".into(),
+        requested_profile: None,
+        changed_paths: vec!["docs/unrelated.md".into()],
+        manifest_digest: "sha256:fixture".into(),
+        contract_path: None,
+        contract_digest: None,
+        contract_risk: None,
+    };
+    let actual = cockpit_verification::gate_plan::plan_gate_route(&production, &input).unwrap();
+    assert_eq!(actual.selected_profile, "strict");
+    let actual = serde_json::to_value(actual).unwrap();
+    push["observation"]["changes"] = json!([{"path":"docs/unrelated.md","kind":"modified"}]);
+    let bound = hosted_hci_impact(&manifest_json, &actual, &push).unwrap();
+    assert!(
+        bound
+            .unchanged_gate_ids
+            .contains("ci_hci_receipt_replacement_retry")
+    );
+    let mut explicitly_strict = actual.clone();
+    explicitly_strict["requestedProfile"] = json!("strict");
+    assert!(hosted_hci_impact(&manifest_json, &explicitly_strict, &push).is_none());
+    let mut security_path = actual.clone();
+    security_path["pathDecisions"][0]["profile"] = json!("strict");
+    assert!(hosted_hci_impact(&manifest_json, &security_path, &push).is_none());
     witnessed["observation"]["state"] = json!("unknown");
     assert!(hosted_hci_impact(&manifest, &route, &witnessed).is_none());
+}
+
+#[test]
+fn work_item_process_cleanup_follows_the_receipt_producer_and_reap_rule() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    for (path, mode) in [
+        (
+            "crates/cockpit-repository/src/verification_restart_rule.rs",
+            SelectionMode::Incremental,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/native_process.rs",
+            SelectionMode::Full,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/receipt.rs",
+            SelectionMode::Full,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/scheduler.rs",
+            SelectionMode::Full,
+        ),
+    ] {
+        let selected =
+            select_manifest_development_gates(&manifest, &required, &[modified(path)], false);
+        assert_eq!(selected.mode, mode, "{path}");
+        assert!(
+            selected
+                .gate_ids
+                .iter()
+                .any(|id| id == "ci_hci_work_item_process_cleanup"),
+            "direct process cleanup consumer omitted: {path}",
+        );
+    }
+}
+
+#[test]
+fn parallel_boundary_registration_partitions_candidate_coverage_without_loss() {
+    let manifest: cockpit_verification::gate_plan::GateManifest = serde_json::from_str(
+        include_str!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .unwrap();
+    let partition = [
+        "ci_hci_parallel_slot_identity",
+        "ci_hci_parallel_slot_quarantine_release",
+        "ci_hci_shared_parallel_slot_store",
+    ];
+    let mut tests = BTreeSet::new();
+    for (id, count) in partition.into_iter().zip([8, 1, 3]) {
+        let gate = manifest.gates.iter().find(|gate| gate.id == id).unwrap();
+        let args = gate
+            .command
+            .splitn(2, |arg| arg == "--")
+            .nth(1)
+            .expect("parallel boundary gate must not run unfiltered");
+        assert!(args.iter().any(|arg| arg == "--exact"), "{id}");
+        assert_eq!(args.len(), count + 1, "{id}");
+        for name in args.iter().filter(|arg| *arg != "--exact") {
+            assert!(tests.insert(name), "{name} is registered twice");
+        }
+    }
+
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let selected = |paths: &[ChangedPath], final_candidate| {
+        let selection =
+            select_manifest_development_gates(&manifest, &required, paths, final_candidate);
+        let selected = partition.map(|id| selection.gate_ids.iter().any(|gate| gate == id));
+        (selection.mode, selected)
+    };
+    let cases = [
+        (
+            "crates/cockpit-repository/src/parallel_slot_rule.rs",
+            [true; 3],
+        ),
+        (
+            "crates/cockpit-repository/tests/parallel_boundary.rs",
+            [true; 3],
+        ),
+        (
+            "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
+            [false, true, false],
+        ),
+        (
+            "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+            [false, false, true],
+        ),
+        ("crates/cockpit-cli/src/main.rs", [false; 3]),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(
+            selected(&[modified(path)], false),
+            (SelectionMode::Incremental, expected),
+            "{path}"
+        );
+    }
+    assert_eq!(selected(&[], false), (SelectionMode::Full, [true; 3]));
+    assert_eq!(
+        selected(&[modified("unknown/icon.svg")], false),
+        (SelectionMode::Full, [true; 3])
+    );
+    assert_eq!(selected(&[], true), (SelectionMode::Full, [true; 3]));
 }

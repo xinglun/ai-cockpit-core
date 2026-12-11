@@ -1,28 +1,30 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Getting started"
 description: "共有 Runtime を install し、最初の repository を安全に attach する route。"
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---
 
 # Getting started
 
-新しい adopter repository では次の route を使います。
+設定が済んでいれば、「README のこの誤字だけ直して、ほかは変えないで」のように、いつもどおりエージェントに指示します。AI Cockpit の案内に沿って作業するエージェントが、現在の作業、次の手順、あなたの判断が必要な場面を伝えます。手順ごとのコマンドを自分で実行する必要はありません。
 
-1. [Release と配布](../release/distribution.ja.md)に従い、immutable な public Release を install して digest を検証します。
+## 初回設定
+
+1. [インストール手順](installation.ja.md)で、ご利用の OS・CPU 向けの公開パッケージを照合してインストールします。対応パッケージがなければ、ここで止めます。
 2. `ai-cockpit inspect --repo /path/to/repository`、続けて `ai-cockpit attach --repo /path/to/repository` を実行します。
 3. `ai-cockpit status --repo /path/to/repository` と `ai-cockpit doctor --repo /path/to/repository` を実行します。
 4. 必要な場合だけ Agent adapter を install します。`attach` は Agent file や global MCP configuration を変更しません。
-5. `ai-cockpit work-item new --repo /path/to/repository --id <id> --mode code` で `not_ready` skeleton を作成します。
-6. Read-only profile candidate を review し、[最初の calibration](first-calibration.ja.md)を完了します。
-7. [Adopter configuration](adopter-configuration.ja.md)で external review、security、CI decision を完了します。
-8. 完全な Runtime-native [最初の Work Item](first-work-item.ja.md)を実行します。
+5. [最初の確認](first-calibration.ja.md)に従い、プロジェクトの責任者がそのプロジェクトのチェックを一つ確認します。
+6. そのリポジトリで[最初の小さな Work Item](first-work-item.ja.md)を試します。準備済みなら同じ項目を続け、なければそのまま開始します。
+
+外部レビューやホスト型 CI、組織での利用を始める前に[導入時の設定](adopter-configuration.ja.md)を確認します。手元で小さく試すための手順とは別です。
 
 Install は共有 Runtime の操作で、repository attach は明示的な操作です。attach は repository-local
 `.ai/` を作成します。1 つの Runtime は複数 repository を扱えますが、Work Item、evidence、active context は共有しません。
@@ -32,7 +34,7 @@ Install は共有 Runtime の操作で、repository attach は明示的な操作
 最初の route には 4 つの異なる decision があります。前の段階が成功しても、次の段階の
 approval にはなりません。
 
-1. **Installation:** immutable な public Release を取得し digest を検証します。[Installation](installation.ja.md)を参照してください。
+1. **インストール:** 対応する公開パッケージを選び、照合してから[インストール](installation.ja.md)します。
 2. **Repository attach:** target を inspect して repository-local `.ai/` state を作ります。attach は work を
    approve せず、global Agent settings も install しません。
 3. **Calibration:** read-only profile candidate を review し、project-owned quality command を確認します。

@@ -67,6 +67,7 @@ impl<'a> BatchAssessment<'a> {
         passed: bool,
         tail: Vec<String>,
         spawned: bool,
+        diagnostic: Option<(&str, Value)>,
     ) {
         if spawned {
             self.report.launched.push(gate.id.clone());
@@ -77,9 +78,12 @@ impl<'a> BatchAssessment<'a> {
                 .push(json!({"id": gate.id, "result": "passed"}));
             Outcome::Passed
         } else {
-            self.report
-                .gates
-                .push(json!({"id": gate.id, "result": "failed", "tail": tail}));
+            let mut failure = json!({"id": gate.id, "result": "failed", "tail": tail});
+            if let Some((code, diagnostic)) = diagnostic {
+                failure["failureCode"] = json!(code);
+                failure["diagnostic"] = diagnostic;
+            }
+            self.report.gates.push(failure);
             Outcome::Failed
         };
         self.outcomes.insert(&gate.id, outcome);

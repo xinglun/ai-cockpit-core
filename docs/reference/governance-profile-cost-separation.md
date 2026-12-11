@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance profile and cost separation
 description: How profile intensity, verification strength, assurance, and operation-specific escalation remain distinct.
 audience:
   - contributor
   - maintainer
   - adopter
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Governance profile and cost separation

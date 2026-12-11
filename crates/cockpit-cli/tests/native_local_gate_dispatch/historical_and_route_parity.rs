@@ -2560,6 +2560,90 @@ fn registered_source_policy_observes_candidate_metadata_without_dispatch() {
 }
 
 #[test]
+fn exact_clean_no_change_development_does_not_launch_gates() {
+    let root = fixture(
+        "printf launched > target/gate-started",
+        "true",
+        "Cargo.toml",
+    );
+    let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, summary, report) =
+        run_rust_local_gates(&root, "verified-no-change", "HEAD", &manifest, 30, None);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(summary["gateReportState"], "not_applicable");
+    assert_eq!(summary["passed"], false);
+    assert_eq!(summary["complete"], false);
+    assert_eq!(report["notApplicableReason"], "verified_no_change");
+    let handoff = &report["impactHandoff"];
+    let omissions = handoff["omittedGates"].as_array().unwrap();
+    assert!(!omissions.is_empty());
+    assert!(
+        omissions
+            .iter()
+            .all(|gate| gate["reason"] == "verified_no_change")
+    );
+    assert_eq!(summary["omittedGates"], handoff["omittedGates"]);
+    assert!(report["route"].get("omittedGates").is_none());
+    assert_eq!(report["launchedGateIds"], json!([]));
+    assert_eq!(report["gates"], json!([]));
+    assert!(!root.path().join("target/gate-started").exists());
+
+    let mut development = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+    clear_governance_hosted_context(&mut development);
+    local_test_environment::isolate(&mut development);
+    let output = development
+        .args(["__development-impact", "--repo"])
+        .arg(root.path())
+        .args(["--base", "HEAD", "--manifest"])
+        .arg(&manifest)
+        .args(["--binary", env!("CARGO_BIN_EXE_ai-cockpit"), "--output-dir"])
+        .arg(root.path().join("target/verified-development"))
+        .arg("--result")
+        .arg(root.path().join("target/verified-development-result.json"))
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let development: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(development["gateReportState"], "not_applicable");
+    assert_eq!(development["noTestsNeeded"], true);
+    assert_eq!(development["coverageClaimed"], false);
+    assert_eq!(development["passed"], false);
+    assert!(!root.path().join("target/gate-started").exists());
+
+    let dirty = root.path().join("not-committed.txt");
+    fs::write(&dirty, "uncommitted input").unwrap();
+    let (output, summary, _) =
+        run_rust_local_gates(&root, "dirty-not-no-change", "HEAD", &manifest, 30, None);
+    assert_eq!(output.status.code(), Some(1));
+    assert_ne!(summary["noTestsNeeded"], true);
+    assert!(!root.path().join("target/gate-started").exists());
+    fs::remove_file(dirty).unwrap();
+
+    let action = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(["local-gates", "--repo"])
+        .arg(root.path())
+        .arg("--manifest")
+        .arg(&manifest)
+        .args([
+            "--base",
+            "HEAD",
+            "--final-candidate",
+            "--report",
+            "target/final-candidate.json",
+        ])
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(action.status.success(), "{action:?}");
+    let final_report: Value =
+        serde_json::from_slice(&fs::read(root.path().join("target/final-candidate.json")).unwrap())
+            .unwrap();
+    assert_eq!(final_report["launchedGateIds"], json!(["gate_a", "gate_b"]));
+    assert!(root.path().join("target/gate-started").exists());
+}
+
+#[test]
 fn missing_impact_reports_the_validated_local_route_without_launching() {
     let root = fixture(
         "printf launched > target/gate-started",

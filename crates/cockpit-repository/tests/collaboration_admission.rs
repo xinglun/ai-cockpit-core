@@ -1621,6 +1621,7 @@ fn assert_bound_composition_tracking(
             attempt_id: attempt_id.clone(),
             run_nonce: nonce.clone(),
             generation,
+            registered_scope: None,
             owner: process_identity.clone(),
             supervisor: process_identity.clone(),
             linux_boot_id: None,
@@ -2917,7 +2918,9 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
 
     let executable = std::env::current_exe().expect("controlled test helper path");
     let mut unsafe_input = input.clone();
-    unsafe_input.commands[0].input_paths.push("README.md".into());
+    unsafe_input.commands[0]
+        .input_paths
+        .push("README.md".into());
     unsafe_input.identity.command_digest = composition_commands_digest(&unsafe_input.commands);
     let refusal = run_admitted_composition_with_supervisor_environment(
         &store,

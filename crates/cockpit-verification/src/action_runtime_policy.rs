@@ -200,8 +200,8 @@ fn validate_sbom_gate(ci: &str, release: &str) -> Result<(), String> {
         require(build, shared)?;
     }
     for invariant in [
-        "needs: route",
-        "if: github.event_name == 'pull_request' && needs.route.outputs.profile != 'light'",
+        "needs: [route, platform-impact]",
+        r#"if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.linux_sbom_smoke != 'false')""#,
         "runs-on: ubuntu-24.04",
         "contents: read",
         "persist-credentials: false",
@@ -295,6 +295,10 @@ mod tests {
         );
         for (original, drift) in [
             ("bind-build-sbom --target", "echo"),
+            (
+                "outputs.linux_sbom_smoke != 'false'",
+                "outputs.linux_sbom_smoke != 'true'",
+            ),
             (
                 "upload-release-assets: false",
                 "upload-release-assets: true",

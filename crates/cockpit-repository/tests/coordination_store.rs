@@ -1371,15 +1371,18 @@ fn corrupt_reservation_is_not_treated_as_free() {
 fn resource_release_rejects_an_invalid_identity_without_removing_the_reservation() {
     let root = repository();
     let store = store(root.path());
-    store.register(registration(root.path(), "WI-A", 1)).expect("register");
-    let reservation = reserve_resources(
-        &store,
-        reservation(root.path(), "WI-A", "r-a", &["src/a"]),
-    )
-    .expect("reserve resource");
+    store
+        .register(registration(root.path(), "WI-A", 1))
+        .expect("register");
+    let reservation =
+        reserve_resources(&store, reservation(root.path(), "WI-A", "r-a", &["src/a"]))
+            .expect("reserve resource");
     assert!(release_resources(&store, "", "WI-A", 1).is_err());
     assert!(release_resources(&store, "r-a", "WI-A", 0).is_err());
-    assert_eq!(store.inspect().expect("inspect").reservations, [reservation]);
+    assert_eq!(
+        store.inspect().expect("inspect").reservations,
+        [reservation]
+    );
     release_resources(&store, "r-a", "WI-A", 1).expect("current exact release");
     assert!(store.inspect().expect("inspect").reservations.is_empty());
 }
@@ -1408,12 +1411,15 @@ fn stale_generation_cannot_release_an_existing_resource_reservation() {
     ));
     assert_eq!(store.inspect().expect("inspect").reservations.len(), 1);
     let recovery = store.recover().expect("inspect recovery");
-    assert!(recovery.unknowns.iter().any(|entry| {
-        entry.contains("resource_stop_evidence_required")
-            && entry.contains("r-a")
-            && entry.contains("WI-A")
-            && entry.contains("src/a")
-    }), "{recovery:?}");
+    assert!(
+        recovery.unknowns.iter().any(|entry| {
+            entry.contains("resource_stop_evidence_required")
+                && entry.contains("r-a")
+                && entry.contains("WI-A")
+                && entry.contains("src/a")
+        }),
+        "{recovery:?}"
+    );
 
     store
         .register(registration(root.path(), "WI-B", 1))
@@ -1425,7 +1431,8 @@ fn stale_generation_cannot_release_an_existing_resource_reservation() {
     let unrelated = reserve_resources(
         &store,
         reservation(root.path(), "WI-B", "r-b-disjoint", &["src/b"]),
-    ).expect("unrelated resource proceeds");
+    )
+    .expect("unrelated resource proceeds");
     assert_eq!(unrelated.reservation_id, "r-b-disjoint");
     release_resources(&store, &unrelated.reservation_id, "WI-B", 1)
         .expect("unrelated resource closes normally");

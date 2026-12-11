@@ -109,18 +109,24 @@ pub(super) fn plan_targets(
                 .transpose()?
                 .cloned()
                 .unwrap_or_default();
-            if !required_features.is_empty() {
+            let kind = classify_target(&kinds)?;
+            let named_process_helper = package_name == "cockpit-verification"
+                && name == "cockpit-verification-process-fixture";
+            let test_helper = named_process_helper
+                && reviewed_test_helper(repository, package, target, &kind, &required_features);
+            if (named_process_helper || !required_features.is_empty()) && !test_helper {
                 bail!("required-feature target selection cannot be proven from no-deps metadata")
             }
-            let kind = classify_target(&kinds)?;
             if !seen.insert((kind.clone(), name.to_string()))
                 || (kind == "lib" && seen.iter().filter(|(found, _)| found == "lib").count() > 1)
             {
                 bail!("metadata target inventory has duplicate targets")
             }
-            let mut selected = kind != "custom-build";
+            let mut selected = kind != "custom-build" && !test_helper;
             let mut reason = if selected {
                 "explicit_all_targets_selection"
+            } else if test_helper {
+                "cargo_test_helper_dependency"
             } else {
                 "cargo_build_dependency"
             };
@@ -130,14 +136,19 @@ pub(super) fn plan_targets(
                     reason = "test_and_bench_disabled";
                 }
             }
-            inventory.push(json!({
+            let mut inventory_row = json!({
                 "package": package_name,
                 "kind": kind,
                 "name": name,
                 "test": tested,
                 "selected": selected,
                 "reason": reason,
-            }));
+            });
+            if test_helper {
+                inventory_row["buildDependencyOf"] =
+                    json!(format!("{package_name}/test/execution"));
+            }
+            inventory.push(inventory_row);
             if selected {
                 let args = if kind == "lib" {
                     vec!["--lib".to_string()]
@@ -176,6 +187,68 @@ pub(super) fn plan_targets(
         metadata_digest: format!("sha256:{digest:x}"),
         complete,
     })
+}
+
+fn reviewed_test_helper(
+    repository: &Path,
+    package: &Value,
+    target: &Value,
+    kind: &str,
+    required: &[Value],
+) -> bool {
+    const FEATURE: &str = "test-support";
+    const PACKAGE: &str = "cockpit-verification";
+    let package_root = repository.join("crates").join(PACKAGE);
+    let path_is = |field: &Value, expected: &Path| {
+        fs::symlink_metadata(expected).is_ok_and(|metadata| metadata.file_type().is_file())
+            && field
+                .as_str()
+                .and_then(|path| Path::new(path).canonicalize().ok())
+                .zip(expected.canonicalize().ok())
+                .is_some_and(|(observed, expected)| {
+                    observed == expected && observed.starts_with(&package_root)
+                })
+    };
+    let feature_bound = package["dependencies"]
+        .as_array()
+        .is_some_and(|dependencies| {
+            dependencies.iter().any(|dependency| {
+                dependency["name"] == PACKAGE
+                    && dependency["kind"] == "dev"
+                    && dependency["rename"].is_null()
+                    && dependency["target"].is_null()
+                    && dependency["source"].is_null()
+                    && dependency["optional"] == false
+                    && dependency["features"] == json!([FEATURE])
+                    && dependency["path"]
+                        .as_str()
+                        .and_then(|path| Path::new(path).canonicalize().ok())
+                        .is_some_and(|path| path == package_root)
+            })
+        });
+    let integration_present = package["targets"].as_array().is_some_and(|targets| {
+        targets.iter().any(|test| {
+            test["name"] == "execution"
+                && test["kind"] == json!(["test"])
+                && test["test"] == true
+                && path_is(&test["src_path"], &package_root.join("tests/execution.rs"))
+        })
+    });
+    kind == "bin"
+        && target["test"] == false
+        && target["doctest"] == false
+        && required.len() == 1
+        && required[0] == FEATURE
+        && package["features"][FEATURE]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && path_is(&package["manifest_path"], &package_root.join("Cargo.toml"))
+        && path_is(
+            &target["src_path"],
+            &package_root.join("tests/fixtures/verification_process.rs"),
+        )
+        && feature_bound
+        && integration_present
 }
 
 fn validate_package_manifest(repository: &Path, package: &Value) -> Result<()> {

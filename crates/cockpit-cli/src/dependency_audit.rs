@@ -1701,6 +1701,7 @@ mod tests {
                     "--exact",
                     "dependency_audit::tests::trusted_audit_dispatch_child",
                     "--nocapture",
+                    "--format=terse",
                 ])
                 .current_dir(&repo)
                 .env("AUDIT_FIXTURE_ACTION", action)
@@ -1721,11 +1722,19 @@ mod tests {
                 "{action}: {output:?}"
             );
             let stdout = String::from_utf8(output.stdout).unwrap();
-            if action == "continue-approved" {
-                let disposition: serde_json::Value = stdout
+            let audit_disposition = || {
+                stdout
                     .lines()
-                    .find_map(|line| serde_json::from_str(line).ok())
-                    .unwrap();
+                    .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{action}: expected a structured audit disposition on stdout; stdout={stdout:?}; stderr={:?}",
+                            String::from_utf8_lossy(&output.stderr)
+                        )
+                    })
+            };
+            if action == "continue-approved" {
+                let disposition = audit_disposition();
                 assert_eq!(
                     fs::read_to_string(&ledger).unwrap(),
                     disposition["recoveryDecision"]["scopeDigest"]
@@ -1750,10 +1759,7 @@ mod tests {
                 );
                 assert!(!scans.exists());
             } else if expected_exit == 3 || action == "continue-incomplete-report" {
-                let pause: serde_json::Value = stdout
-                    .lines()
-                    .find_map(|line| serde_json::from_str(line).ok())
-                    .unwrap();
+                let pause = audit_disposition();
                 assert_eq!(pause["scanState"], "unknown");
                 assert_eq!(pause["disposition"], "paused");
                 assert_eq!(pause["mayContinue"], false);

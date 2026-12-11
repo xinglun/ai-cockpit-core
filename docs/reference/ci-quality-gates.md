@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: CI Contract-aware quality gates
 description: The dynamic CI route and its Rust-native Contract gate.
 audience:
@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: pending-clean-source-verification
+verificationGate: docs_acceptance
 ---
 
 # CI Contract-aware quality gates

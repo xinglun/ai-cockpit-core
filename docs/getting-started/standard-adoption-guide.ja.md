@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Standard adoption guide"
 description: "Verified Runtime から最初の closed Work Item までの reader-first route。"
 audience:
   - adopter
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---

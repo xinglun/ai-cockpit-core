@@ -9,6 +9,20 @@ pub(crate) struct CommittedArchiveCleanup {
     pub(crate) active_duplicates: u64,
 }
 
+impl CommittedArchiveCleanup {
+    pub(crate) fn preserves_close(
+        &self,
+        confirmed_close: bool,
+        invalid_frozen_usage: bool,
+    ) -> bool {
+        observation_rule::preserve_withdrawn_archive_close!(
+            self.phase == "archived",
+            confirmed_close,
+            invalid_frozen_usage
+        )
+    }
+}
+
 pub(crate) fn observe_withdrawn_committed_cleanup(
     root: &Path,
     wi: &str,

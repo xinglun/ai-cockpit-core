@@ -16,6 +16,8 @@ pub mod promotion_receipt;
 pub mod reference_examples;
 pub mod resource_finalization_documents;
 pub mod runtime_benchmark_scenarios;
+pub mod serial_child_resource_usage;
+mod timeout_cleanup_reconciliation_rule;
 pub mod toml_source_comments;
 mod workflow_launch;
 pub mod workflow_structure;
@@ -27,10 +29,10 @@ pub use composition::{
     CompositionParentCatalog, CompositionParentCleanup, CompositionParentEvent,
     CompositionParentIdentity, CompositionParentObservation, CompositionParentObservationFacts,
     CompositionParentView, CompositionPrecondition, CompositionProcessIdentity,
-    CompositionSupervisorBackend, CompositionSupervisorControl, CompositionSupervisorLaunch,
-    CompositionSupervisorReady, CompositionSupervisorReceipt, CompositionSupervisorReply,
-    OwnerInterruptionGuard, ReuseDecision, ReuseDecisionKind, classify_reuse,
-    composition_attempt_record_name_matches, composition_commands_digest,
+    CompositionRegisteredScope, CompositionSupervisorBackend, CompositionSupervisorControl,
+    CompositionSupervisorLaunch, CompositionSupervisorReady, CompositionSupervisorReceipt,
+    CompositionSupervisorReply, OwnerInterruptionGuard, ReuseDecision, ReuseDecisionKind,
+    classify_reuse, composition_attempt_record_name_matches, composition_commands_digest,
     composition_linux_boot_id, current_composition_process_identity, execution_records_digest,
     initialize_composition_supervisor_backend, new_composition_run_nonce,
     new_supervised_composition_attempt_id, observe_composition_process_identity,

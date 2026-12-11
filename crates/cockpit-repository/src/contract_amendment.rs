@@ -1329,6 +1329,29 @@ pub fn apply_work_item_contract_amendment(
     apply_work_item_contract_amendment_with_legacy_input(root, work_item_id, request, runtime, None)
 }
 
+fn require_parallel_scope_amendment_exit(
+    root: &Path,
+    work_item_id: &str,
+    previous: &Value,
+    next: &Value,
+) -> Result<(), ObserverError> {
+    let scope_changed = ["scope", "outOfScope"]
+        .into_iter()
+        .any(|field| previous[field] != next[field]);
+    let boundary_changed = previous["concurrencyBoundary"] != next["concurrencyBoundary"];
+    if !scope_changed && !boundary_changed {
+        return Ok(());
+    }
+    super::require_no_parallel_slot_for_scope_change(root, work_item_id)?;
+    if scope_changed && !previous["concurrencyBoundary"].is_null() && !boundary_changed {
+        return Err(state_error(
+            root.join(".ai/work-items/active"),
+            "parallel_scope_amendment_requires_boundary_review: clear the old concurrencyBoundary for serial continuation, or explicitly amend the boundary for the new Scope in this same request",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
     root: &Path,
     work_item_id: &str,
@@ -1385,6 +1408,12 @@ pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
             work_item_id,
             &history,
             Some(&pending.prepared.previous_contract_digest),
+        )?;
+        require_parallel_scope_amendment_exit(
+            &root,
+            work_item_id,
+            &pending.prepared.previous_contract,
+            &pending.prepared.new_contract,
         )?;
         finish_prepared(&root, &pending)?;
         (history, _) = load_history(&root, work_item_id, false)?;
@@ -1458,6 +1487,7 @@ pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
     let next_contract = apply_typed_amendment(&previous_contract, request)
         .and_then(apply_runtime_capability_requirements)
         .map_err(|errors| state_error(&contract_path, amendment_error_message(&errors)))?;
+    require_parallel_scope_amendment_exit(&root, work_item_id, &previous_contract, &next_contract)?;
     let required_evidence_classes = next_contract["requiredEvidenceClasses"]
         .as_array()
         .into_iter()
@@ -1895,7 +1925,7 @@ pub(crate) use resource_transition::{
     resource_transition_verify_preflight_proof,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use activation_custody::ACTIVATION_HISTORY_FAILURE;
 
 #[cfg(test)]

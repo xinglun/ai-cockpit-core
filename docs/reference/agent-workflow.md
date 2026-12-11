@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Agent workflow and review boundaries"
 description: "Repository-local operating rules inherited by future AI Cockpit Work Items."
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - agent_workflow_boundaries
 ---
@@ -279,32 +279,11 @@ checks.
 
 ## Resource finalization boundary
 
-New Work Items must complete provider-side branch and worktree cleanup before
-`close`: a `retained`, `blocked`, or `unknown` finalization result is not a
-terminal success. An explicitly closed unmerged failed delivery may use
-`abandoned` only when its failure code is `unmerged_pull_request`, its branch
-and worktree are removed, and no merge commit is claimed; this remains a
-terminal failure record rather than a merged success. The Runtime rejects that
-ordering in both the legacy library entry point and the Runtime-bound CLI path.
-For immutable historical records
-created by an older Runtime, `work-item finalize` may append one identity-bound
-deleted transition after close. This is a bounded reconciliation only: it
-must bind the closed root digest, preserve the original close bytes, and prove
-the exact merged-PR, deleted-branch, and removed-worktree postconditions. It
-does not authorize a new Work Item or weaken the normal cleanup-before-close
-rule.
-
-Finalization evidence is append-only. The canonical `<id>.finalize.json` is the immutable chain root; later provider observations use `<id>.finalize.<digest>.json` and bind the predecessor digest and sequence. The archived Contract freezes its `baseRevision`. A provider PR receipt keeps `pullRequest.baseRevision` as the actual comparison base; legacy receipts without `contractBaseRevision` must still equal the Contract base, while new receipts may carry `contractBaseRevision` and must bind it to that immutable value. Rebase before archive requires a fresh active Contract binding and review; rebase after archive is prohibited and requires fail-closed recovery instead of rewriting either record. `finalize-verify` and `close` require one unique linear head. Stale predecessors, forks, malformed records, symlinks, missing or wrong Contract-base binding, and identity drift fail closed. A pre-merge blocked root advances through continuous merge-observation (`retained`) and cleanup (`deleted`) transitions. If committing the canonical governance receipt advances the PR head, only the first unmerged-to-merged observation may declare `governanceAppendRevision`: all PR, branch, and worktree heads must move together, and Git must prove the old head is its ancestor. That append range may add regular same-Work-Item finalization receipts and the complete Runtime-generated post-finalize evidence bundle at exactly `.ai/evidence/<id>/quality-route-post-finalize.json` and `.ai/evidence/<id>/repository-gates-post-finalize.json`. Every accepted path is an `A`-only Git change whose tree entry is a `100644` regular blob. The evidence files must have their fixed schemas and bind the archived Contract, PR base and bounded head, route receipt digest, manifest digest, selected profile, and passing required gates. They are bound observations, not authority by themselves, and the range must still contain a finalization receipt addition. Missing bundle members, another Work Item or filename, malformed or duplicate-key JSON, mismatched bindings, deletion, modification, rename, symlink, unrelated change, non-merge drift, or later head drift is rejected. Archive bytes are never rewritten. Cleanup retains the accepted head.
+[Work Item closure guide](work-item-lifecycle-closure.md#resource-bound-route)
 
 ### Resume a hosted handoff after a restart
 
-For a verified, finished Work Item with an explicit hosted resource context, register the reviewed head in the original worktree before using the team's normal PR or MR merge flow:
-
-```text
-ai-cockpit work-item hosted-handoff-register --repo <original-worktree> --id <work-item>
-```
-
-MCP uses `work_item_hosted_handoff_register` with the same Work Item. The Runtime checks that the open review matches the verified source revision and configured target. This writes a private local hint, not a merge receipt or permission to merge. After a later prepared Work Item start, it can find the registered original item even before archive. It suggests resuming at the existing archive gate only when the platform reports the exact review merged and Git confirms its landing on the tracked target. If the latest host probe is unavailable, keep any previously confirmed landing for the same binding and check it again against the exact Git tracking ref. `latestProbe` reports the probe result separately. An unsynchronized or rewritten target stays unconfirmed, and a rejected provider response cannot establish landing. The check never merges, closes, or deletes resources, and source-only publication does not close a private Work Item.
+[Work Item closure guide](work-item-lifecycle-closure.md#resume-a-hosted-handoff-after-a-restart)
 
 ## Pending parity registration
 
@@ -312,11 +291,11 @@ Read this section in [Pending parity registration](agent-workflow-parity.md#pend
 
 ## Source-only publication
 
-Read this section in [Source-only publication](agent-workflow-publication.md#source-only-publication).
+[Maintainer release procedures](../release/maintainer-publication.md#source-only-publication)
 
 ## Managed release-tag transition ordering
 
-Read this section in [Managed release-tag transition ordering](agent-workflow-publication.md#managed-release-tag-transition-ordering).
+[Work Item closure guide](work-item-lifecycle-closure.md#managed-release-tag-transition-ordering)
 
 ## Agent provider surfaces
 
@@ -348,16 +327,11 @@ substitute for the reviewed branch/PR workflow.
 
 ## Explicit lifecycle layout evidence
 
-Schema-v3 resource finalization uses `postMergeSync.lifecycleLayout` (`separate` or `combined`) and `postMergeSync.documentation` (`projected` or `absent`). Schema-v1 and schema-v2 retain their original rules. `combined` binds one real parent-to-commit finish/archive transition; it never invents an intermediate commit. The Runtime validates the canonical Summary, Outcome, reports, events, archive manifest and verification bindings together. Frozen reports may retain historical active paths. Existing verification and failed attempts keep their original bytes and Runtime identity; newly added attempts require execution bindings.
-
-The source PR identity remains immutable. The sync PR binds its actual base, head and merge; its base must contain the source merge. Runtime proves the conflict-free Git merge result, rejecting conflicts and additional merge content instead of assuming the merge tree equals the sync head tree. Only this Work Item's lifecycle artifacts and required documentation may change on the sync branch.
-
-`absent` is explicit evidence, not a documentation waiver: the source head, lifecycle parent, archive, sync base/head and merge must have no Work Item page, parity entry or active documentation reference, and the Contract must permit that absence. Historical evidence and report references remain valid. Provider identity, freshness and ambiguity checks, a surviving control checkout in the same Git common directory, Retained → Deleted, finalize-verify and a distinct real human close decision remain mandatory.
-
+[Work Item closure guide](work-item-lifecycle-closure.md#explicit-lifecycle-layout-evidence)
 
 ## Bounded task authorization
 
-Read this section in [Bounded task authorization](agent-workflow-authorized-verification.md#bounded-task-authorization).
+[Read the rule](agent-workflow-authorized-verification.md#bounded-task-authorization)
 
 ## Managed cheap-first verification entry
 

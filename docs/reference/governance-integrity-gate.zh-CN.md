@@ -1,13 +1,13 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理完整性门
 description: "对当前 Work Item、证据、终态决定和文档绑定执行 fail-closed 的动态盘点。"
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理完整性门

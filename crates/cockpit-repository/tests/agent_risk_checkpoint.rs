@@ -346,8 +346,13 @@ fn checkpoint_lifecycle_records_before_edit_evidence_for_strict_policy() {
     for arguments in [
         vec!["add", "."],
         vec![
-            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "commit", "-qm", "Commit attached fixture before registering its Work Item",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Commit attached fixture before registering its Work Item",
         ],
     ] {
         let output = Command::new("git")
@@ -389,7 +394,11 @@ fn checkpoint_lifecycle_records_before_edit_evidence_for_strict_policy() {
     )
     .expect("contract amendment");
     let preflight = preflight_work_item(directory.path(), &contract_path).expect("preflight");
-    assert_ne!(preflight.state, cockpit_core::DecisionState::Red, "{preflight:?}");
+    assert_ne!(
+        preflight.state,
+        cockpit_core::DecisionState::Red,
+        "{preflight:?}"
+    );
     checkpoint_work_item(directory.path(), "WI-CHECKPOINT").expect("checkpoint");
     let summary: serde_json::Value = serde_json::from_slice(
         &fs::read(

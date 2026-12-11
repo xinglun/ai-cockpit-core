@@ -1,3 +1,14 @@
+---
+author: Ray
+title: Repository guide template
+description: Supply the starting guide used when a repository opts into a local AI Cockpit setup.
+audience: [agent, contributor, maintainer]
+status: current
+authority: example
+verificationGate: docs_acceptance
+guideTemplate: source-without-metadata
+---
+
 # Repository agent guide
 
 Discover the public CLI with `ai-cockpit help --format json`.

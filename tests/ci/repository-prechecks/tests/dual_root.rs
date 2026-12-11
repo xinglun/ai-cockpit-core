@@ -61,10 +61,14 @@ fn main() {
     writeln!(log).unwrap();
     let failing_binary = env::var("PRECHECK_FAIL_BINARY").unwrap_or_default();
     if args[0] == "test" {
-        let passed = u8::from(failing_binary != "zero");
-        println!("test result: ok. {passed} passed; 0 failed;");
+        let candidate = args.get(5).is_some_and(|argument| argument.starts_with("gate_plan::"));
+        let passed = u8::from(failing_binary != if candidate { "zero-candidate" } else { "zero" });
+        if candidate && passed == 1 {
+            println!("test {} ... ok", args[5]);
+        }
+        println!("test result: ok. {passed} passed; 0 failed; 0 ignored;");
     }
-    if failing_binary == args[6] {
+    if failing_binary == args[6] || (args[0] == "test" && failing_binary == args[5]) {
         std::io::stdout().flush().unwrap();
         process::exit(31);
     }
@@ -117,6 +121,26 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn source_only_checks_root_and_workflow_without_launching_child_cargo() {
+    let fixture = Fixture::new();
+    let mode = Path::new("source-only");
+    let option = Path::new("--repo");
+    let safe = fixture.run(&[mode, option, &fixture.target], None);
+    assert!(safe.status.success(), "{safe:?}");
+    let nested = fixture.target.join(".github");
+    let not_root = fixture.run(&[mode, option, &nested], None);
+    assert_eq!(not_root.status.code(), Some(2), "{not_root:?}");
+    let workflow = fixture.target.join(".github/workflows/ci.yml");
+    fs::remove_file(&workflow).unwrap();
+    let missing = fixture.run(&[mode, option, &fixture.target], None);
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    symlink(fixture.root.join("outside"), &workflow).unwrap();
+    let linked = fixture.run(&[mode, option, &fixture.target], None);
+    assert_eq!(linked.status.code(), Some(2), "{linked:?}");
+    assert!(!fixture.root.join("commands").exists());
+}
+
+#[test]
 fn bootstraps_readers_in_tool_checkout_and_convergence_in_target_checkout() {
     let fixture = Fixture::new();
     let output = fixture.run(&[Path::new("--repo"), &fixture.target], None);
@@ -133,6 +157,10 @@ fn bootstraps_readers_in_tool_checkout_and_convergence_in_target_checkout() {
             ),
             format!(
                 "{target}|test|--locked|--quiet|-p|cockpit-verification|--lib|resource_finalization_documents::tests::bounded_current_registration_is_accepted_but_historical_claim_is_not|--|--exact",
+                target = target.display()
+            ),
+            format!(
+                "{target}|test|--locked|-p|cockpit-verification|--lib|gate_plan::tests::canonical_candidate_checks_keep_their_local_coverage|--|--exact",
                 target = target.display()
             ),
             format!(
@@ -199,4 +227,40 @@ fn refuses_to_treat_an_empty_crlf_regression_as_green() {
             .contains("CRLF regression must pass exactly one test")
     );
     assert_eq!(fixture.commands().lines().count(), 2);
+}
+
+#[test]
+fn refuses_to_treat_an_empty_candidate_registration_as_green() {
+    let fixture = Fixture::new();
+    let result = fixture.run(
+        &[Path::new("--repo"), &fixture.target],
+        Some("zero-candidate"),
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("candidate registration regression must pass exactly one named test")
+    );
+    assert_eq!(fixture.commands().lines().count(), 3);
+}
+
+#[test]
+fn failed_candidate_registration_points_to_the_authority_and_retry_entry() {
+    let fixture = Fixture::new();
+    let test = "gate_plan::tests::canonical_candidate_checks_keep_their_local_coverage";
+    let result = fixture.run(&[Path::new("--repo"), &fixture.target], Some(test));
+    assert_eq!(result.status.code(), Some(31), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains(
+            "Fix its authoritative registration in tests/ci/repository_gate_manifest.json"
+        )
+    );
+    assert!(
+        error.contains(
+            "restore the required coverage there instead of copying a second command list"
+        )
+    );
+    assert!(error.contains("cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml"));
+    assert_eq!(fixture.commands().lines().count(), 3);
 }

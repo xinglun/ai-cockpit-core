@@ -1314,13 +1314,37 @@ fn fresh_retained_receipt_closes_only_with_digest_bound_citation() {
         );
         assert!(!close_path.exists());
     }
+    let reference = format!("{canonical}@{head}");
+    let before =
+        cockpit_repository::outcome_render_input_with_runtime(directory.path(), ID, &runtime())
+            .expect("retained finalization outcome");
+    let next = before
+        .finalization
+        .next_action
+        .as_ref()
+        .expect("human-only close option");
+    assert_eq!(
+        next.authorization,
+        cockpit_protocol::FinalizationAuthorization::HumanRequired
+    );
+    assert!(next.evidence_refs.contains(&reference));
+    let rendered = cockpit_repository::render_human_outcome(&before, "en");
+    assert!(rendered.contains("ask an authorized person"), "{rendered}");
+    assert!(
+        rendered.contains("Unrelated work can continue"),
+        "{rendered}"
+    );
+
+    let decision = close_decision(vec![reference]);
     close_work_item_with_structured_decision_and_runtime(
         directory.path(),
         ID,
-        &close_decision(vec![format!("{canonical}@{head}")]),
+        &decision,
         &runtime(),
     )
     .expect("digest-bound retained close for a merged PR");
+    let persisted: Value = serde_json::from_slice(&std::fs::read(close_path).unwrap()).unwrap();
+    assert_eq!(persisted["structuredDecision"]["reason"], decision.reason);
     let verified = verify_resource_finalization(directory.path(), ID, &runtime()).unwrap();
     assert_eq!(verified["disposition"], "retained");
 }

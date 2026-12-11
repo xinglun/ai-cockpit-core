@@ -1,9 +1,11 @@
+mod composition_registered_scope;
+pub(crate) mod composition_scope_rule;
 mod composition_supervision;
 mod coordination_confirmed_pause_rule;
 mod coordination_resume_rule;
 mod coordination_tracking_rule;
 mod dependency_cycle;
-use dependency_cycle::find_cycles;
+mod registration_head_scope;
 use crate::coordination_store::{
     COMPOSITION_RECONCILIATION_PAUSE_PREFIX, COMPOSITION_TRACKING_PREFIX, LockedCoordination,
 };
@@ -30,13 +32,15 @@ use cockpit_protocol::{
 use cockpit_verification::{
     CompositionAttempt, CompositionCleanupDisposition, CompositionError,
     CompositionExecutionOutcome, CompositionInput, CompositionPrecondition,
-    CompositionSupervisorBackend, CompositionSupervisorControl, CompositionSupervisorLaunch,
-    CompositionSupervisorReady, CompositionSupervisorReceipt, CompositionSupervisorReply,
-    ProcessAdmissionCheck, ProcessStartGate, composition_linux_boot_id,
+    CompositionRegisteredScope, CompositionSupervisorBackend, CompositionSupervisorControl,
+    CompositionSupervisorLaunch, CompositionSupervisorReady, CompositionSupervisorReceipt,
+    CompositionSupervisorReply, ProcessAdmissionCheck, ProcessStartGate, composition_linux_boot_id,
     current_composition_process_identity, execution_records_digest, new_composition_run_nonce,
     new_supervised_composition_attempt_id,
 };
 pub use composition_supervision::*;
+use dependency_cycle::{dependency_cycle_reaches_consumer, find_cycles};
+use registration_head_scope::{registration_head_drift_blockers, registration_scope_allows_action};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -62,6 +66,10 @@ pub struct CollaborationProjection {
     pub blockers: BTreeMap<String, Vec<String>>,
     pub cycles: Vec<Vec<String>>,
     pub unknowns: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stale_head_registrations: BTreeMap<String, WorktreeRegistration>,
+    #[serde(skip)]
+    live_reservations: Vec<ResourceReservation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unresolved_resource_reservations: Vec<UnresolvedResourceReservation>,
 }
@@ -191,6 +199,8 @@ pub struct CollaborationOutcomeProjection {
     pub blockers: Vec<String>,
     pub unknowns: Vec<String>,
     pub human_decision_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custody_handoff: Option<crate::composition_egress::CompositionCustodyHandoff>,
     pub next_action: String,
 }
 
@@ -275,7 +285,7 @@ impl UnresolvedResourceReservation {
 pub fn collaboration_projection(
     store: &CoordinationStore,
 ) -> Result<CollaborationProjection, CoordinationError> {
-    let inspection = store.inspect()?;
+    let inspection = store.inspect_collaboration()?;
     let unresolved_resource_reservations = inspection
         .unresolved_resource_reservations()
         .map(|(reservation, current_generation)| {
@@ -292,6 +302,8 @@ pub fn collaboration_projection(
         recoveries,
         requests,
         unknowns: inspection.unknowns,
+        stale_head_registrations: inspection.stale_head_registrations,
+        live_reservations: inspection.reservations,
         unresolved_resource_reservations,
         ..CollaborationProjection::default()
     };
@@ -709,6 +721,7 @@ pub fn collaboration_outcome_projection(
         blockers: Vec::new(),
         unknowns: vec![reason],
         human_decision_required: false,
+        custody_handoff: None,
         next_action: "resolve collaboration capability or recovery unknowns".into(),
     };
     let binding = RuntimeCapabilityBinding {
@@ -822,11 +835,17 @@ pub fn collaboration_outcome_projection(
             admission_unknowns = admission.unknowns;
             admission.blockers
         }
-        None => Vec::new(),
+        None => registration_head_drift_blockers(
+            &projection.registrations,
+            &projection.stale_head_registrations,
+            &projection.live_reservations,
+            work_item_id,
+        ),
     };
     let mut unknowns = projection.unknowns.clone();
     unknowns.extend(admission_unknowns);
     let mut recovery_next_action = None;
+    let mut custody_handoff = None;
     let composition_attempt = if projection.registrations.is_empty()
         && projection.events.is_empty()
         && projection.recoveries.is_empty()
@@ -840,6 +859,15 @@ pub fn collaboration_outcome_projection(
     };
     let (composition, composition_applicability) = match composition_attempt {
         Ok(Some(view)) => {
+            match crate::composition_scope_store::observe_custody_handoff(
+                &store,
+                work_item_id,
+                &view.attempt_id,
+                |occupied| scope_observed_stop_verified(&view, occupied),
+            ) {
+                Ok(observed) => custody_handoff = observed,
+                Err(error) => unknowns.push(format!("composition_custody_observation:{error}")),
+            }
             let tracker_id = composition_tracking_id(&view.attempt_id);
             let tracked = current.is_some_and(|registration| {
                 projection.requests.iter().any(|request| {
@@ -917,7 +945,11 @@ pub fn collaboration_outcome_projection(
                         false,
                     )
                 } else {
-                    composition_recovery_guidance(&view, None, current)
+                    let retry_scope_current = view.parent_context_valid
+                        && view.child_attempt.as_ref().is_some_and(|attempt| {
+                            attempt_registered_scope_current(attempt, &projection) == Some(true)
+                        });
+                    composition_recovery_guidance(&view, None, current, retry_scope_current)
                 });
             } else if tracked {
                 recovery_next_action = Some((
@@ -941,7 +973,11 @@ pub fn collaboration_outcome_projection(
                     }
                     (
                         facts,
-                        composition_applicability(store.root(), attempt, &projection),
+                        if view.parent_context_valid {
+                            composition_applicability(store.root(), attempt, &projection)
+                        } else {
+                            "unknown".into()
+                        },
                     )
                 }
                 None => {
@@ -974,10 +1010,26 @@ pub fn collaboration_outcome_projection(
     } else {
         "allowed"
     };
+    if recovery_next_action.is_none()
+        && unknowns.is_empty()
+        && blockers.iter().any(|reason| is_cycle_blocker(reason))
+    {
+        recovery_next_action = Some((
+            "The owners of the affected dependency cycle must agree which declared dependency should change. Apply only an authorized correction, register the corrected generation, and revalidate its current Outcomes before resuming this dependent action. Do not retry the unchanged graph or reuse the prior Outcome.".into(),
+            true,
+        ));
+    }
     let next_action = if !unknowns.is_empty() {
         "resolve collaboration recovery unknowns before dependent action"
+    } else if blockers
+        .iter()
+        .any(|blocker| blocker.starts_with(registration_head_scope::HEAD_DRIFT_BLOCKER))
+    {
+        "refresh the named Work Item registration to its current HEAD and generation before retrying this action"
     } else if !blockers.is_empty() {
         "refresh affected dependency and composition evidence"
+    } else if composition_applicability == "stale" {
+        "preserve the previous composition evidence and run composition for the current target and participant generations"
     } else if !unhandled_requests.is_empty() {
         "acknowledge or safely pause at the next boundary"
     } else {
@@ -1028,6 +1080,7 @@ pub fn collaboration_outcome_projection(
         human_decision_required: recovery_next_action
             .as_ref()
             .is_some_and(|(_, manual)| *manual),
+        custody_handoff,
         next_action: recovery_next_action.map_or_else(|| next_action.into(), |(action, _)| action),
     }
 }
@@ -1151,6 +1204,7 @@ fn composition_recovery_guidance(
     view: &cockpit_verification::CompositionParentView,
     retry_denial: Option<&str>,
     registration: Option<&WorktreeRegistration>,
+    retry_scope_current: bool,
 ) -> (String, bool) {
     use cockpit_verification::composition::{CompositionRecoveryState, composition_recovery_state};
     let state = composition_recovery_state(view);
@@ -1180,6 +1234,7 @@ fn composition_recovery_guidance(
         ),
         CompositionRecoveryState::StoppedUnknown
             if retry_denial.is_none()
+                && retry_scope_current
                 && view.child_attempt.as_ref().is_some_and(
                     cockpit_verification::composition::composition_has_safe_retry_record,
                 ) =>
@@ -1393,7 +1448,32 @@ fn composition_applicability(
             return "stale".into();
         }
     }
-    "current".into()
+    match attempt_registered_scope_current(attempt, projection) {
+        Some(true) => "current",
+        Some(false) => "stale",
+        None => "unknown",
+    }
+    .into()
+}
+
+fn attempt_registered_scope_current(
+    attempt: &CompositionAttempt,
+    projection: &CollaborationProjection,
+) -> Option<bool> {
+    let receipt = attempt.supervisor_receipt.as_ref()?;
+    let prior = receipt.registered_scope.as_ref()?;
+    if !prior.matches_binding(&attempt.binding, receipt.generation) {
+        return None;
+    }
+    let current = composition_registered_scope::observe_scope(
+        &attempt.binding,
+        &prior.owner_work_item_id,
+        projection.registrations.iter(),
+    )?;
+    Some(composition_registered_scope::scope_evidence_matches(
+        Some(prior),
+        Some(&current),
+    ))
 }
 
 fn recovery_consumed(
@@ -1638,9 +1718,15 @@ fn evaluate_collaboration_action_from_projection(
         .unwrap_or_default();
     if action.kind == CollaborationActionKind::ResourceRelease {
         blockers.retain(|blocker| {
-            !is_outcome_dependency_blocker(blocker) && !blocker.starts_with("dependency_cycle:")
+            !is_outcome_dependency_blocker(blocker) && !is_cycle_blocker(blocker)
         });
     }
+    blockers.extend(registration_head_drift_blockers(
+        &projection.registrations,
+        &projection.stale_head_registrations,
+        &projection.live_reservations,
+        work_item_id,
+    ));
     let mut unknowns = projection.unknowns.clone();
     unknowns.append(&mut extra_unknowns);
     if registration.is_none() {
@@ -1690,7 +1776,18 @@ fn evaluate_collaboration_action_from_projection(
                 Some(&selected),
                 &invalidated_outcomes,
             );
-            blockers.retain(|blocker| !is_outcome_dependency_blocker(blocker));
+            blockers.retain(|blocker| {
+                if let Some(provider) = upstream_cycle_provider(blocker) {
+                    dependency_cycle_reaches_consumer!(
+                        selected
+                            .iter()
+                            .any(|key| key.provider_work_item_id == provider),
+                        true
+                    )
+                } else {
+                    !is_outcome_dependency_blocker(blocker)
+                }
+            });
             blockers.extend(outcome_blockers);
         }
         for request in &projection.requests {
@@ -1713,7 +1810,7 @@ fn evaluate_collaboration_action_from_projection(
     CollaborationAdmission {
         work_item_id: work_item_id.into(),
         generation,
-        allowed: blockers.is_empty() && unknowns.is_empty(),
+        allowed: registration_scope_allows_action(!unknowns.is_empty(), !blockers.is_empty()),
         affected,
         blockers,
         unknowns,
@@ -1730,10 +1827,17 @@ fn validate_composition_identity_for_process_start(
     work_item_id: &str,
     generation: u64,
     input: &CompositionInput,
+    expected_scope: &CompositionRegisteredScope,
 ) -> Result<(), String> {
     let mut current_input = input.clone();
-    let blockers = verify_composition_identity(store, work_item_id, generation, &mut current_input)
-        .map_err(|error| error.to_string())?;
+    let blockers = verify_composition_identity(
+        store,
+        work_item_id,
+        generation,
+        &mut current_input,
+        Some(expected_scope),
+    )
+    .map_err(|error| error.to_string())?;
     if blockers.is_empty() {
         Ok(())
     } else {
@@ -1881,18 +1985,35 @@ fn verify_composition_identity(
     work_item_id: &str,
     generation: u64,
     input: &mut CompositionInput,
+    expected_scope: Option<&CompositionRegisteredScope>,
 ) -> Result<Vec<String>, CoordinationError> {
-    let inspection = store.inspect()?;
+    let inspection = store.inspect_collaboration()?;
     let mut blockers = inspection
         .unknowns
         .into_iter()
         .map(|unknown| format!("coordination_unknown:{unknown}"))
         .collect::<Vec<_>>();
+    blockers.extend(registration_head_drift_blockers(
+        &inspection.registrations,
+        &inspection.stale_head_registrations,
+        &inspection.reservations,
+        work_item_id,
+    ));
     let registrations = inspection
         .registrations
         .into_iter()
         .map(|registration| (registration.work_item_id.clone(), registration))
         .collect::<BTreeMap<_, _>>();
+    if let Some(expected) = expected_scope {
+        let actual = composition_registered_scope::observe_scope(
+            &input.binding,
+            work_item_id,
+            registrations.values(),
+        );
+        if !composition_registered_scope::scope_evidence_matches(Some(expected), actual.as_ref()) {
+            blockers.push("composition_registered_generation_changed: recheck Outcome and prepare a new exact composition".into());
+        }
+    }
     let Some(target) = registrations.get(work_item_id) else {
         blockers.push(format!("registration_missing:{work_item_id}"));
         return Ok(blockers);
@@ -2352,6 +2473,17 @@ where
             projection.unknowns.join(", ")
         )));
     }
+    if !projection.stale_head_registrations.is_empty() {
+        return Err(CoordinationError::RecoveryRequired(format!(
+            "refresh the current registrations before publishing an outcome: {}",
+            projection
+                .stale_head_registrations
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+        )));
+    }
     let provider = projection
         .registrations
         .iter()
@@ -2596,9 +2728,8 @@ pub fn pause_unknown_composition(
     work_item_id: &str,
     attempt_id: &str,
 ) -> Result<CoordinationRequest, CoordinationError> {
-    let _composition_lock = store.try_begin_composition()?;
-    let catalog = load_native_composition_parent_catalog(store.root())
-        .map_err(CoordinationError::RecoveryRequired)?;
+    let catalog = read_stable_composition_parent_catalog(store.root())
+        .map_err(|error| CoordinationError::RecoveryRequired(error.to_string()))?;
     let view = catalog
         .latest_for_work_item(work_item_id)
         .filter(|view| view.attempt_id == attempt_id)
@@ -2615,32 +2746,73 @@ pub fn pause_unknown_composition(
     )
     .map_err(|reason| {
         CoordinationError::RecoveryRequired(
-            composition_recovery_guidance(&view, Some(&reason), None).0,
+            composition_recovery_guidance(&view, Some(&reason), None, false).0,
         )
-    });
-    coordination_confirmed_pause_rule::pause_after_exact_stop_receipt!(validated_receipt, receipt => store.record_confirmed_composition_pause(
-        CoordinationRequest {
-            schema_version: cockpit_protocol::COLLABORATION_SCHEMA_VERSION,
-            request_id: composition_reconciliation_pause_id(&view.attempt_id),
-            repository_id: receipt.repository_id.clone(),
-            target_work_item_id: work_item_id.into(),
-            target_generation: receipt.generation,
-            intent: CoordinationIntent::RequestSafePause,
-            state: CoordinationRequestState::SafelyPaused,
-            reason: format!("Preserve unknown result for stopped composition attempt {}", view.attempt_id),
+    })?;
+    let state_dir = store.root().join("compositions");
+    let pause_nonce = cockpit_verification::new_composition_run_nonce();
+    let pause_lease = crate::composition_scope_store::CompositionScopeLease::begin(
+        store,
+        work_item_id,
+        validated_receipt.generation,
+        format!("pause-{pause_nonce}"),
+        pause_nonce,
+        view.binding.clone(),
+        |occupied| {
+            composition_supervision::scope_stop_verified(
+                &catalog,
+                occupied,
+                Some(attempt_id),
+                &state_dir,
+            )
         },
-        |registration| {
-            if !coordination_confirmed_pause_rule::may_record_pause_for_current_owner!(
-                receipt.attempt_id == view.attempt_id,
-                composition_pause_matches_registration(&view, registration)
-            ) {
-                return Err(CoordinationError::RecoveryRequired(
-                    "the stopped attempt does not bind the current integration owner registration; recheck Outcome".into(),
-                ));
-            }
-            Ok(())
-        },
-    ))
+    )?;
+    let result = (|| {
+        let fresh = read_stable_composition_parent_catalog(store.root())
+            .map_err(|error| CoordinationError::RecoveryRequired(error.to_string()))?;
+        let fresh_view = fresh
+            .latest_for_work_item(work_item_id)
+            .filter(|current| current.attempt_id == attempt_id)
+            .ok_or_else(|| {
+                CoordinationError::RecoveryRequired(
+                    "a newer composition exists; inspect the owning Work Item Outcome".into(),
+                )
+            })?;
+        let validated_receipt =
+            cockpit_verification::composition::stopped_unknown_composition_receipt(
+                &fresh,
+                &fresh_view,
+                &state_dir,
+            )
+            .map_err(CoordinationError::RecoveryRequired);
+        coordination_confirmed_pause_rule::pause_after_exact_stop_receipt!(validated_receipt, receipt => store.record_confirmed_composition_pause(
+            CoordinationRequest {
+                schema_version: cockpit_protocol::COLLABORATION_SCHEMA_VERSION,
+                request_id: composition_reconciliation_pause_id(&fresh_view.attempt_id),
+                repository_id: receipt.repository_id.clone(),
+                target_work_item_id: work_item_id.into(),
+                target_generation: receipt.generation,
+                intent: CoordinationIntent::RequestSafePause,
+                state: CoordinationRequestState::SafelyPaused,
+                reason: format!("Preserve unknown result for stopped composition attempt {}", fresh_view.attempt_id),
+            },
+            |registration| {
+                if !coordination_confirmed_pause_rule::may_record_pause_for_current_owner!(
+                    receipt.attempt_id == fresh_view.attempt_id,
+                    composition_pause_matches_registration(&fresh_view, registration)
+                ) {
+                    return Err(CoordinationError::RecoveryRequired(
+                        "the stopped attempt does not bind the current integration owner registration; recheck Outcome".into(),
+                    ));
+                }
+                Ok(())
+            },
+        ))
+    })();
+    if let Err(error) = pause_lease.finish() {
+        eprintln!("composition pause scope retained: {error}");
+    }
+    result
 }
 
 pub fn request_safe_pause(
@@ -2716,13 +2888,42 @@ fn event_invalidates(event: &CoordinationEvent) -> bool {
     )
 }
 
+const CYCLE_MEMBER_BLOCKER: &str = "dependency_cycle:";
+const UPSTREAM_CYCLE_BLOCKER: &str = "dependency_cycle_upstream:";
+
+fn upstream_cycle_provider(blocker: &str) -> Option<&str> {
+    blocker
+        .strip_prefix(UPSTREAM_CYCLE_BLOCKER)?
+        .split_once(':')
+        .map(|(provider, _)| provider)
+}
+
+fn is_cycle_blocker(blocker: &str) -> bool {
+    blocker.starts_with(CYCLE_MEMBER_BLOCKER) || upstream_cycle_provider(blocker).is_some()
+}
+
 fn project_dependency_cycles(projection: &mut CollaborationProjection) {
-    for cycle in find_cycles(&projection.registrations) {
-        let diagnostic = format!("dependency_cycle:{}", cycle.witness[0]);
+    let graph = find_cycles(&projection.registrations);
+    for cycle in graph.cycles {
+        let diagnostic = format!("{CYCLE_MEMBER_BLOCKER}{}", cycle.witness[0]);
         for member in cycle.members {
-            projection.blockers.entry(member).or_default().push(diagnostic.clone());
+            projection
+                .blockers
+                .entry(member)
+                .or_default()
+                .push(diagnostic.clone());
         }
         projection.cycles.push(cycle.witness);
+    }
+    for affected in graph.upstream {
+        projection
+            .blockers
+            .entry(affected.consumer)
+            .or_default()
+            .push(format!(
+                "{UPSTREAM_CYCLE_BLOCKER}{}:{}",
+                affected.direct_provider, affected.cycle_anchor
+            ));
     }
 }
 

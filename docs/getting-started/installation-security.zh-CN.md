@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "严格安装安全"
 description: "共享 AI Cockpit Runtime 安装的供应链边界。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - release_distribution
 ---
@@ -21,7 +21,7 @@ archive 文件名、target、SHA-256 条目、release manifest、tag 与可选 p
 边界如下：
 
 - private mirror 必须由其 owner 独立保护 metadata、artifact 与 digest；Runtime 不为镜像运营者背书；
-- local source build 是 contributor 证据，不能替代 adopter acceptance 使用的不可变公开 Release；
+- 没有匹配的公开包时不要安装。预演制品不是正式发布包；
 - SBOM 是组件清单，provenance 是另外的 source/build 声明；
 - repository-local 证据与 Agent prompt 都不能证明企业身份、隔离、合规或 provider 控制。
 

@@ -1,7 +1,7 @@
 #[path = "activation_recovery_decision_rule.rs"]
 mod decision_rule;
 
-use decision_rule::{activation_response_source_matches, activation_recovery_publication_matches};
+use decision_rule::{activation_recovery_publication_matches, activation_response_source_matches};
 
 use super::{
     ACTIVATION_CONTINUITY_CAPABILITY, ACTIVATION_RECOVERY_ASSURANCE,

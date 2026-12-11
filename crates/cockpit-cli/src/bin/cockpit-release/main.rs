@@ -735,7 +735,6 @@ fn write_candidate_manifest(
     fs::write(formula_dir.join("ai-cockpit.rb"), formula)?;
     let manifest = ReleaseManifest::parse_str(&fs::read_to_string(&manifest_path)?)?;
     write_checksums(&manifest, dist)?;
-    manifest.validate_staged(dist)?;
     let manifest = ReleaseManifest::parse_str(&fs::read_to_string(manifest_path)?)?;
     let validated = manifest.validate_staged(dist)?;
     println!("validated {} files", validated.files.len());

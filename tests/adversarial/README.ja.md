@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "敵対的検証サーフェス"
+description: "拒否と異常時の振る舞いを確認するためのテストを探せます。"
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # 敵対的検証サーフェス
 
 v2 conformance corpus は 15 個の semantic case を含み、各言語（英語、日本語、中国語）で各 case に

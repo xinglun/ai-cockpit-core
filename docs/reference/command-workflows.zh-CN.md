@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "命令操作流程"
+description: "在验证需要准备或恢复时，判断接下来该执行哪个 CLI 命令。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 命令操作流程
 
 [命令参考](commands.zh-CN.md)
@@ -109,6 +119,8 @@ MCP 通过同一服务提供 `work_item_activation_recovery_plan`（`workItemId`
 
 ## 完整起项与显式受托开发审阅
 
+Rule ID: `authorization.delegated-development-plan`
+
 CLI `start --scenario-coverage <json-file>` 接收既有 typed
 `ScenarioCoverageEntry` 数组；MCP `work_item_start.scenarioCoverage` 使用同一类型及仓库校验。
 初始场景必须未验证、证据为空，在首次 preflight 前保存。无效输入不创建生命周期记录；省略选项保持旧形状。
@@ -136,22 +148,13 @@ Runtime 在原生命周期锁内，将独立 `delegatedReview` 绑定到原生 p
 本项不替换共享 Runtime、不启用生产配置。生产使用须另行显式选择并取得新所有者审阅，代理技术判断可能出错。
 跨 WI 授权期限／撤销与外部 B 不在本片；隔离测试减少请求次数不等于已测量实际收益。
 
-
 ## 限定任务授权
 
-通过完整的原生 `governanceProfile.taskAuthorization` 显式选择；旧模式和严格模式不变。CLI `start --task-authorization <policy.json>` 或 MCP `work_item_start.taskAuthorization` 保存类型化声明。新任务需要本人审阅时，先分阶段起项（MCP `prepare:false`；CLI 不传 `--prepare`），完整保存场景、命令与来源，再 preflight、真实审阅、checkpoint。MCP 原有默认 `prepare:true` 保持兼容。
-
-策略包括 `schemaVersion:1`、明确的 `agentActor`、`authoritySource`、有限 `allowedActions`、其子集 `closeoutActions`、可选 RFC3339 `expiresAt`；包含公开操作时必须给出 `publicTarget` 的 `provider`、`repository`、`baseBranch`。原生审阅绑定仓库、WI、目标、文件、操作和验证标准。调用者文件、actor 字符串或自声明来源不等于真人或外部身份认证，也不授予宿主／provider 权限。
-
-支持的操作传入真实类型化调用者（`schemaVersion`、`actor`、`authoritySource`、`assurance:"self_declared"`）：CLI `--task-caller <caller.json>`，MCP `taskCaller`。Runtime 在同一 WI 锁内重新检查，包括验证子进程实际启动和缓存漂移回退；无上下文调用不得继承配置中的 actor。Task 模式尚不支持的旧收尾登记明确拒绝。资源目标目前要求与预授权仓库及 base 一致的 GitHub PR URL；归档后绑定新资源，不改写原授权 Contract。
-
-恢复会话时使用单 WI 的 CLI `work-item status --json --authorization-request <request.json>` 或 MCP `work_item_status.authorizationRequest`。严格请求含 `schemaVersion:1`、`caller`、`action`、精确相对 `paths` 和可选 `publicTarget`，不能与查询全部 WI 混用。响应分别说明授权、证据新鲜度、当前操作准入及 `nextAction`：继续、重验、解决当前门禁、由专用入口核验输入与阶段（`check_operation_boundary`）、检查宿主边界或停止。查询不是可缓存的许可证。范围内普通提交保留授权，但可能使测试证据过期；扩范围、权限、目标或验收／命令变化仍走原有本人或受限机械审阅规则。
-
-Contract `scope` 可使用精确路径、`目录/**` 前缀，或在固定目录下的文件名组件中使用 `*`。`*` 不跨越 `/`；授权请求中的 `paths` 仍须是精确相对路径。Runtime 将具体路径成员判断与 pattern 重叠判断分开处理。危险或不支持的成员关系保持 unknown，不能授予授权；任何 `outOfScope` 匹配或无法排除的规则都会拒绝该路径。这样，同一 WI 的不同 digest 收据可由受限文件名模式覆盖，无须逐个把精确路径加入 scope。
-
-交付完成、撤回或截止时间最早发生时结束授权。通过 controls 记录 `taskAuthorizationTermination`，含 `schemaVersion:1`、当前 `grantId`、`decision:"withdrawn"` 或 `"completed"`、明确 `caller`、`reason`。不可变绑定记录幂等，只缩小权限，不恢复授权、不制造业务成功。每个边界检查期限；剩余时间不足以容纳不可变的声明预算时，不启动子进程。已运行的操作在安全边界观察处理，不盲目回滚。
+[查看规则](agent-workflow-authorized-verification.zh-CN.md#限定任务授权)
 
 ### 追加式批量授权生命周期
+
+Rule ID: `authorization.batch-lifecycle`
 
 要为多个已准备的 WI 记录一次本地决定，先用 `work-item authorization-manifest initial-plan --repo <repo> --input <request.json>`。请求为 `{"schemaVersion":1,"members":[{"checkout":"<工作树>","workItemId":"<ID>"}]}`。请逐项审核目标、包含和排除的范围、许可操作、目标位置及到期时间。本人确认这份清单后，用 `work-item authorization-manifest initial-review --repo <repo> --input <review.json>` 原样提交清单：`{"schemaVersion":1,"plan":<清单>,"review":{"planDigest":"<摘要>","decision":"confirm_review","recordedBy":"<本地记录者>","reason":"<理由>"}}`。
 
@@ -163,7 +166,7 @@ Contract `scope` 可使用精确路径、`目录/**` 前缀，或在固定目录
 
 每个请求采用对应的严格 `TaskAuthorizationBatch*` JSON schema。成员、预算、操作、caller、目标及期限都绑定到清单；一个决定不能增加成员或转移授权。成员结果独立记录，只有所有必需成员和检查都实际满足时聚合结果才成功。这些自声明 caller 字段不是真人或宿主身份认证。
 
-归档后仅允许已声明的剩余交付／资源操作；真实原生真人 close 后，只保留预授权的原生收尾发布和辅助清理，不能重新修改业务源码。收尾交付结束应记录 completed，撤回或到期则停止。真人关闭单独决定。本能力显式选择，本 WI 不用它自批、不替换共享 Runtime、不启用外部 B 或生产权限。
+[查看规则](agent-workflow-authorized-verification.zh-CN.md#限定任务授权)
 
 ### 显式用量来源导入
 

@@ -131,7 +131,14 @@ pub fn read_work_item_outcome(
     display_timezone: Option<&str>,
 ) -> Result<WorkItemOutcomeSnapshot, ObserverError> {
     super::lifecycle_lock_guard::read_committed(root, work_item_id, |root| {
-        work_item_outcome_in_view(root, work_item_id, runtime, language, view, display_timezone)
+        work_item_outcome_in_view(
+            root,
+            work_item_id,
+            runtime,
+            language,
+            view,
+            display_timezone,
+        )
     })
 }
 
@@ -144,7 +151,14 @@ pub fn observe_work_item_outcome(
     display_timezone: Option<&str>,
 ) -> Result<WorkItemOutcomeSnapshot, ObserverError> {
     super::lifecycle_lock_guard::observe_committed_outcome(root, work_item_id, |root| {
-        work_item_outcome_in_view(root, work_item_id, runtime, language, view, display_timezone)
+        work_item_outcome_in_view(
+            root,
+            work_item_id,
+            runtime,
+            language,
+            view,
+            display_timezone,
+        )
     })
 }
 
@@ -743,7 +757,16 @@ fn finalization_projection(
         Ok(value) => {
             let disposition = value["disposition"].as_str().map(str::to_owned);
             let state = value["state"].as_str().unwrap_or("verified");
+            let retained_close_reference =
+                crate::work_item_close::verified_retained_cleanup_close_reference(
+                    root,
+                    work_item_id,
+                    &value,
+                );
             let action = match disposition.as_deref() {
+                Some("retained") if retained_close_reference.is_some() => {
+                    "request_human_close_with_retained_resources"
+                }
                 Some("retained") => "retain_resources_and_follow_close_rules",
                 Some("deleted" | "abandoned") => "record_close_decision_if_required",
                 _ => "inspect_finalization_result",
@@ -759,6 +782,11 @@ fn finalization_projection(
                 diagnostic: None,
             });
             projection.cleanup = finalization_cleanup_projection(&value);
+            if let (Some(next), Some(reference)) =
+                (&mut projection.next_action, retained_close_reference)
+            {
+                next.evidence_refs.push(reference);
+            }
             projection
         }
         Err(error) => {
@@ -1228,7 +1256,9 @@ fn finalization_action_projection_for_context(
                 work_item_id.into(),
             ]),
         ),
-        "record_close_decision_if_required" | "human_decision_or_lifecycle" => (
+        "record_close_decision_if_required"
+        | "human_decision_or_lifecycle"
+        | "request_human_close_with_retained_resources" => (
             FinalizationActionId::RecordCloseDecision,
             FinalizationAuthorization::HumanRequired,
             FinalizationSafety::HumanDecisionOnly,
@@ -1924,7 +1954,10 @@ fn prepare_archive_outcome_transport_bound(
         legacy_outcome: input.legacy_outcome.clone(),
         error: None,
     };
-    Ok(ArchiveOutcomeTransport { delivery, allows_initial_host_dispatch })
+    Ok(ArchiveOutcomeTransport {
+        delivery,
+        allows_initial_host_dispatch,
+    })
 }
 
 fn archived_outcome_v2_value(legacy_outcome: &Value) -> Value {

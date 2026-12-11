@@ -290,7 +290,11 @@ fn explicitly_selected_verifier_executes_and_records_evidence_in_a_non_rust_repo
         git(repo, &["add", "."]);
         git(
             repo,
-            &["commit", "-qm", "record attached repository and expected reservation baseline"],
+            &[
+                "commit",
+                "-qm",
+                "record attached repository and expected reservation baseline",
+            ],
         );
         start_fixture_work_item(repo, vec!["cmp reservations.txt expected.txt".into()]);
 

@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Installed Runtime lifecycle
 description: Installation、repository attach、upgrade、rollback、uninstall の境界。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/installed-lifecycle.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - shared_runtime_lifecycle
 ---

@@ -40,24 +40,12 @@ pub(crate) fn run_coordination_acceptance(arguments: impl Iterator<Item = OsStri
 fn check_coordination_cli_help(binary: &std::path::Path) -> Result<serde_json::Value> {
     let coordination_help = rendered_help(binary, &["work-item", "coordination", "--help"])?;
     let coordination_commands = rendered_subcommands(&coordination_help);
-    let expected_coordination_commands = [
-        "acknowledge",
-        "check-environment-drift",
-        "help",
-        "inspect",
-        "pause-unknown-composition",
-        "publish-outcome",
-        "record-environment-drift",
-        "recover",
-        "register",
-        "report-impact",
-        "request-pause",
-        "resume",
-        "track-unknown-composition",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<BTreeSet<_>>();
+    let expected_coordination_commands =
+        cockpit_cli::cross_wi_acceptance::REQUIRED_COORDINATION_COMMANDS
+            .iter()
+            .copied()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
     ensure!(
         coordination_commands == expected_coordination_commands,
         "candidate coordination CLI subcommands differ: {coordination_help}"
@@ -72,20 +60,15 @@ fn check_coordination_cli_help(binary: &std::path::Path) -> Result<serde_json::V
     let slot_help = rendered_help(binary, &["work-item", "slot", "--help"])?;
     let slot_commands = rendered_subcommands(&slot_help);
     ensure!(
-        ["acquire", "release", "list"]
-            .into_iter()
+        cockpit_cli::cross_wi_acceptance::REQUIRED_SLOT_COMMANDS
+            .iter()
+            .copied()
             .all(|command| slot_commands.contains(command)),
         "candidate slot CLI omitted required commands: {slot_help}"
     );
 
     let composition_help = rendered_help(binary, &["work-item", "composition", "--help"])?;
-    let composition_arguments = [
-        "--repo",
-        "--id",
-        "--generation",
-        "--input",
-        "--retry-attempt",
-    ];
+    let composition_arguments = cockpit_cli::cross_wi_acceptance::REQUIRED_COMPOSITION_ARGUMENTS;
     ensure!(
         composition_arguments
             .iter()

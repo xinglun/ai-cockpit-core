@@ -1,6 +1,5 @@
 use cockpit_agent::gitlab_observation::{
-    GitlabObservationHost, OBSERVE_ABOUT, OBSERVE_IID, OBSERVE_TOOL,
-    observe_host_merge,
+    GitlabObservationHost, OBSERVE_ABOUT, OBSERVE_IID, OBSERVE_TOOL, observe_host_merge,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as ShaDigest, Sha256};
@@ -17,13 +16,13 @@ mod delegated_reopen;
 mod tool_schema;
 mod wire;
 
-use tool_schema::{digest_schema, mcp_tool_schema, object_schema, string_property};
 #[cfg(test)]
 use tool_schema::{capability_parameter_properties, capability_parameter_required};
+use tool_schema::{digest_schema, mcp_tool_schema, object_schema, string_property};
 
 use wire::{
-    CoordinationInput, EnvironmentDriftMode, FreezeInput, KnowledgeInput, OutcomeInput, ParallelInput, PreflightSelector,
-    StatusInput, ToolCall, VerifyInput, decode_tool_arguments,
+    CoordinationInput, EnvironmentDriftMode, FreezeInput, KnowledgeInput, OutcomeInput,
+    ParallelInput, PreflightSelector, StatusInput, ToolCall, VerifyInput, decode_tool_arguments,
 };
 
 const WI_ID_KEYS: &[&str] = &["workItemId", "id"];
@@ -132,7 +131,9 @@ macro_rules! workflow_enrollment {
 }
 
 #[cfg(test)]
-use cockpit_interface::recovery_workflow::{PROTECTED_ARCHIVE_SETTLEMENT, RETAINED_VERIFICATION_RECORD};
+use cockpit_interface::recovery_workflow::{
+    PROTECTED_ARCHIVE_SETTLEMENT, RETAINED_VERIFICATION_RECORD,
+};
 #[cfg(test)]
 mod workflow_intake;
 #[cfg(test)]
@@ -503,14 +504,19 @@ fn work_item_composition(
     }
     input.repository_root = repo.to_path_buf();
     let store = collaboration_store(repo, runtime, true)?;
-    let attempt = cockpit_repository::run_admitted_composition_with_retry(
+    let attempt = match cockpit_repository::run_admitted_composition_with_retry(
         &store,
         work_item_id,
         generation,
         input,
         retry,
-    )
-    .map_err(|error| error.to_string())?;
+    ) {
+        Ok(attempt) => attempt,
+        Err(error) => {
+            return cockpit_repository::composition_scope_conflict_response(&error, work_item_id)
+                .ok_or_else(|| error.to_string());
+        }
+    };
     cockpit_repository::composition_mutation_response(&store, &attempt, work_item_id)
         .map_err(|error| error.to_string())
 }
@@ -973,14 +979,18 @@ fn handle_request_for_repo_with_cleanup_discovery(
             }),
         ToolCall::WorkItemReopen(request) => require_compatible(repo, runtime)
             .and_then(|_| delegated_reopen::dispatch(repo, runtime, request, reopen_observer)),
-        ToolCall::WorkItemSettleArchive(work_item_id, apply) => {
-            require_compatible(repo, runtime).and_then(|_| {
+        ToolCall::WorkItemSettleArchive(work_item_id, apply) => require_compatible(repo, runtime)
+            .and_then(|_| {
                 validate_id(work_item_id)?;
                 cockpit_repository::settle_protected_archive_journal(
-                    repo, work_item_id, apply.as_ref().map(|apply| &apply.binding), runtime, decoded.caller.as_ref(),
-                ).map_err(|error| error.to_string())
-            })
-        }
+                    repo,
+                    work_item_id,
+                    apply.as_ref().map(|apply| &apply.binding),
+                    runtime,
+                    decoded.caller.as_ref(),
+                )
+                .map_err(|error| error.to_string())
+            }),
         ToolCall::WorkItemOrdinaryCleanup(work_item_id, binding) => {
             require_compatible(repo, runtime).and_then(|_| {
                 validate_id(work_item_id)?;
@@ -1013,9 +1023,8 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 )
             }),
         ToolCall::Verify(input) => verify_for_repo(repo, input, decoded.caller.as_ref(), runtime),
-        ToolCall::WorkItemParallel(input) => {
-            require_compatible(repo, runtime).and_then(|_| work_item_parallel(repo, input))
-        }
+        ToolCall::WorkItemParallel(input) => require_compatible(repo, runtime)
+            .and_then(|_| work_item_parallel(repo, input, runtime, decoded.caller.as_ref())),
         ToolCall::WorkItemCoordination(input) => work_item_coordination(repo, input, runtime),
         ToolCall::WorkItemComposition {
             id,
@@ -1041,6 +1050,11 @@ fn handle_request_for_repo_with_cleanup_discovery(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned()
+            } else if name == "work_item_composition"
+                && let Some(guidance) =
+                    value["invocationStatus"]["guidance"][requested_language(None)].as_str()
+            {
+                guidance.to_owned()
             } else {
                 serde_json::to_string(&value).unwrap_or_default()
             };
@@ -1048,8 +1062,8 @@ fn handle_request_for_repo_with_cleanup_discovery(
             if let Some(prompt) = activation_recovery_prompt {
                 content.push(json!({"type":"text","text":prompt}));
             }
-            let is_error =
-                (name == "work_item_ordinary_cleanup" && value["result"]["state"] != "verified")
+            let is_error = (name == "work_item_ordinary_cleanup"
+                && value["result"]["state"] != "verified")
                 || (name == "work_item_composition"
                     && cockpit_repository::composition_invocation_refused(&value));
             json!({"jsonrpc":"2.0","id":id,"result":{"content":content,"structuredContent":value,"isError":is_error}})
@@ -1069,24 +1083,31 @@ fn ordinary_cleanup_binding_argument(arguments: &Value) -> Result<cockpit_core::
         .map_err(|error| format!("invalid applyBinding: {error}"))
 }
 
-fn work_item_parallel(repo: &Path, input: ParallelInput<'_>) -> Result<Value, String> {
+fn work_item_parallel(
+    repo: &Path,
+    input: ParallelInput<'_>,
+    runtime: &cockpit_protocol::RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Result<Value, String> {
     match input {
         ParallelInput::Inspect(id) => {
             validate_id(id)?;
             let compatibility = cockpit_repository::work_item_compatibility(repo, id)
                 .map_err(|error| error.to_string())?;
-            let leases =
-                cockpit_repository::list_parallel_slots(repo).map_err(|error| error.to_string())?;
+            let slots = cockpit_repository::observe_parallel_slots(repo)
+                .map_err(|error| error.to_string())?;
             Ok(json!({
                 "workItemId": id,
                 "compatibility": compatibility,
-                "leases": leases,
+                "leases": slots.observed_leases,
+                "parallelSlotInventory": slots.status,
             }))
         }
         ParallelInput::Acquire(id) => {
             validate_id(id)?;
-            let lease = cockpit_repository::acquire_parallel_slot(repo, id)
-                .map_err(|error| error.to_string())?;
+            let lease =
+                cockpit_repository::acquire_parallel_slot_with_caller(repo, id, runtime, caller)
+                    .map_err(|error| error.to_string())?;
             serde_json::to_value(lease).map_err(|error| error.to_string())
         }
         ParallelInput::Release(id, lease_id) => {
@@ -1260,7 +1281,8 @@ const VERIFY_NODE_REQUIRED: [&str; 2] = ["workItemId", "planOnly"];
 const VERIFY_NODE_EXCLUSIVE: [&str; 3] = ["command", "args", "timeoutSeconds"];
 const VERIFY_NODE_NON_WHITESPACE_PATTERN: &str = cockpit_interface::mcp_input::NON_BLANK_PATTERN;
 
-const VERIFY_RECORD_EXCLUSIVE: [&str; 5] = ["nodeId", "command", "args", "timeoutSeconds", "planOnly"];
+const VERIFY_RECORD_EXCLUSIVE: [&str; 5] =
+    ["nodeId", "command", "args", "timeoutSeconds", "planOnly"];
 
 fn declared_verify_selector(
     arguments: &serde_json::Map<String, Value>,
@@ -1299,10 +1321,19 @@ fn verify_for_repo(
     require_compatible(repo, runtime)?;
     let root = fs::canonicalize(repo).map_err(|error| error.to_string())?;
     let (work_item_id, explicit_program, supplied_args, plan_only, timeout_seconds) = match input {
-        VerifyInput::RecordExisting { work_item_id, attempt_id, .. } => {
+        VerifyInput::RecordExisting {
+            work_item_id,
+            attempt_id,
+            ..
+        } => {
             return cockpit_repository::record_existing_verification_attempt(
-                &root, work_item_id, &attempt_id, runtime, caller,
-            ).map_err(|error| error.to_string());
+                &root,
+                work_item_id,
+                &attempt_id,
+                runtime,
+                caller,
+            )
+            .map_err(|error| error.to_string());
         }
         VerifyInput::Declared {
             work_item_id,
@@ -1386,7 +1417,9 @@ fn verify_for_repo(
         cockpit_repository::LocalVerificationRequestSchedule {
             stage: None,
             runtime_digest: &runtime_digest,
-            base_commit: route.as_ref().and_then(|route| route.base_revision.as_deref()),
+            base_commit: route
+                .as_ref()
+                .and_then(|route| route.base_revision.as_deref()),
             workers: 2,
             work_item_id,
             timeout_seconds,
@@ -1646,34 +1679,35 @@ fn require_compatible(
 }
 
 fn repository_observe(repo: &Path) -> Result<Value, String> {
-    let git = cockpit_git::GitRepository::discover(repo).map_err(|error| error.to_string())?;
-    let snapshot = git.snapshot().map_err(|error| error.to_string())?;
-    let observation = cockpit_repository::observe(&snapshot.root, &snapshot)
-        .map_err(|error| error.to_string())?;
-    let (evolution, profile_update_proposal) = if let Ok(profile_bytes) =
-        fs::read(snapshot.root.join(".ai/project.json"))
-    {
-        let profile: cockpit_repository::AttachedProfile =
-            serde_json::from_slice(&profile_bytes).map_err(|error| error.to_string())?;
+    let (root, observation, changed_paths) =
+        cockpit_repository::observe_project_profile(repo).map_err(|error| error.to_string())?;
+    let profile =
+        cockpit_repository::observe_attached_profile(&root).map_err(|error| error.to_string())?;
+    let (evolution, profile_update_proposal) = if let Some(profile) = profile {
         let profile = cockpit_protocol::ProjectProfile {
             profile_version: profile.profile_version,
             repository_id: profile.repository_id,
             tests: profile.tests,
             build_systems: profile.build_systems,
         };
-        let evolution = cockpit_repository::classify_evolution(&profile, &observation, &snapshot);
+        let evolution =
+            cockpit_repository::classify_profile_evolution(&profile, &observation, &changed_paths);
         let proposal = cockpit_repository::profile_update_proposal(&profile, &evolution);
         (evolution, proposal)
     } else {
         (Vec::new(), None)
     };
-    serde_json::to_value(json!({
-        "snapshot": snapshot,
+    Ok(json!({
+        "snapshot": {
+            "kind": "profile_inventory",
+            "root": root,
+            "profileInventoryDigest": observation.snapshot_digest,
+            "changedPaths": changed_paths,
+        },
         "observation": observation,
         "evolution": evolution,
         "profileUpdateProposal": profile_update_proposal,
     }))
-    .map_err(|error| error.to_string())
 }
 
 fn decision_items(
@@ -1815,10 +1849,7 @@ fn work_item_status(
         })?;
     let mut status = serde_json::to_value(&snapshot).map_err(|error| error.to_string())?;
     if let Some(continuation) = cockpit_repository::ordinary_cleanup_continuation_with_caller(
-        repo,
-        &snapshot,
-        runtime,
-        caller,
+        repo, &snapshot, runtime, caller,
     ) {
         status["ordinaryCleanupContinuation"] =
             serde_json::to_value(continuation).map_err(|error| error.to_string())?;
@@ -1941,7 +1972,8 @@ fn tool_error_response(id: Value, message: &str) -> Value {
 fn read_rpc_line(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     const MAX_RPC_LINE_BYTES: u64 = 16 * 1024 * 1024;
     let mut bytes = Vec::new();
-    let count = std::io::Read::take(reader, MAX_RPC_LINE_BYTES + 1).read_until(b'\n', &mut bytes)?;
+    let count =
+        std::io::Read::take(reader, MAX_RPC_LINE_BYTES + 1).read_until(b'\n', &mut bytes)?;
     if count == 0 {
         return Ok(None);
     }

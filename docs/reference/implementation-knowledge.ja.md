@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 実装 Knowledge
 description: 完了した Work Item のための決定的で evidence-bound な Knowledge record。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/implementation-knowledge.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - evidence_bound_knowledge
 ---

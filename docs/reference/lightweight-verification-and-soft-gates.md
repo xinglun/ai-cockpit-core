@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Lightweight verification and soft gates"
 description: "Proportional, evidence-bound verification without weakening mandatory governance controls."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Lightweight verification and soft gates

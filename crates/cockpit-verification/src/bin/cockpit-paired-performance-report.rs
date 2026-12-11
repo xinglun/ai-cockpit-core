@@ -11,7 +11,14 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: cockpit-paired-performance-report --baseline CAPTURE --candidate CAPTURE --output REPORT [--noise-budget-ms NUMBER] [--diagnostics-off CAPTURE --diagnostics-on CAPTURE]";
+#[path = "paired_performance/calibration.rs"]
+mod calibration;
+#[path = "paired_performance/core_budget_policy.rs"]
+mod core_budget_policy;
+#[path = "paired_performance/resources.rs"]
+mod resources;
+
+const USAGE: &str = "usage: cockpit-paired-performance-report --baseline CAPTURE --candidate CAPTURE --output REPORT [--noise-budget-ms NUMBER | --core-budget-policy PATH --core-budget-policy-sha256 DIGEST] [--calibration-repeat CAPTURE] [--propose-core-budget PATH --budget-change-reason TEXT] [--diagnostics-off CAPTURE --diagnostics-on CAPTURE]";
 
 #[derive(Default)]
 struct Arguments {
@@ -21,6 +28,11 @@ struct Arguments {
     diagnostics_on: Vec<PathBuf>,
     output: Option<PathBuf>,
     noise_budget: Option<f64>,
+    core_budget_policy: Option<PathBuf>,
+    core_budget_policy_sha256: Option<String>,
+    calibration_repeats: Vec<PathBuf>,
+    proposed_core_budget: Option<PathBuf>,
+    budget_change_reason: Option<String>,
 }
 
 fn parse(values: Vec<OsString>) -> Result<Arguments, String> {
@@ -39,6 +51,11 @@ fn parse(values: Vec<OsString>) -> Result<Arguments, String> {
                 | "--diagnostics-on"
                 | "--output"
                 | "--noise-budget-ms"
+                | "--core-budget-policy"
+                | "--core-budget-policy-sha256"
+                | "--calibration-repeat"
+                | "--propose-core-budget"
+                | "--budget-change-reason"
         ) {
             return Err(format!("unknown argument: {flag}"));
         }
@@ -54,7 +71,39 @@ fn parse(values: Vec<OsString>) -> Result<Arguments, String> {
             "--candidate" => result.candidate.push(value.into()),
             "--diagnostics-off" => result.diagnostics_off.push(value.into()),
             "--diagnostics-on" => result.diagnostics_on.push(value.into()),
+            "--calibration-repeat" => result.calibration_repeats.push(value.into()),
+            "--propose-core-budget" => {
+                if result.proposed_core_budget.replace(value.into()).is_some() {
+                    return Err("only one Core budget proposal can be evaluated at a time".into());
+                }
+            }
+            "--budget-change-reason" => {
+                let reason = value
+                    .into_string()
+                    .ok()
+                    .map(|reason| reason.trim().to_owned())
+                    .filter(|reason| !reason.is_empty())
+                    .ok_or("a Core budget proposal needs a recorded reason")?;
+                if result.budget_change_reason.replace(reason).is_some() {
+                    return Err("duplicate Core budget change reason".into());
+                }
+            }
             "--output" => result.output = Some(value.into()),
+            "--core-budget-policy" => {
+                if result.core_budget_policy.replace(value.into()).is_some() {
+                    return Err("duplicate Core performance policy path".into());
+                }
+            }
+            "--core-budget-policy-sha256" => {
+                let input = value
+                    .into_string()
+                    .ok()
+                    .filter(|digest| core_budget_policy::valid_binding(digest))
+                    .ok_or("Core performance policy digest must be canonical SHA-256")?;
+                if result.core_budget_policy_sha256.replace(input).is_some() {
+                    return Err("duplicate Core performance policy digest".into());
+                }
+            }
             "--noise-budget-ms" => {
                 let number = value
                     .to_string_lossy()
@@ -69,6 +118,25 @@ fn parse(values: Vec<OsString>) -> Result<Arguments, String> {
     }
     if result.baseline.is_empty() || result.candidate.is_empty() || result.output.is_none() {
         return Err("--baseline, --candidate, and --output are required".into());
+    }
+    if result.core_budget_policy.is_some() && result.noise_budget.is_some() {
+        return Err("Core performance policy cannot be overridden by --noise-budget-ms".into());
+    }
+    if result.core_budget_policy.is_some() != result.core_budget_policy_sha256.is_some() {
+        return Err(
+            "Core performance policy requires both its path and trusted SHA-256 digest".into(),
+        );
+    }
+    if result.proposed_core_budget.is_some() && result.budget_change_reason.is_none() {
+        return Err("a Core budget proposal needs a recorded reason".into());
+    }
+    if result.budget_change_reason.is_some()
+        && (result.core_budget_policy.is_none() || result.proposed_core_budget.is_none())
+    {
+        return Err(
+            "a budget change reason needs both a trusted Core policy and a separate proposal"
+                .into(),
+        );
     }
     Ok(result)
 }
@@ -263,16 +331,16 @@ fn compare(
             ));
         }
         for (operation, left_sample) in left_samples {
-            let left = warm(
+            let left_warm = warm(
                 left_sample,
                 &format!("{before_label}:{scenario}:{operation}"),
             )?;
-            let right = warm(
+            let right_warm = warm(
                 right_samples[operation],
                 &format!("{after_label}:{scenario}:{operation}"),
             )?;
-            let left_q = percentiles(&left);
-            let right_q = percentiles(&right);
+            let left_q = percentiles(&left_warm);
+            let right_q = percentiles(&right_warm);
             let delta = left_q
                 .iter()
                 .map(|(&key, value)| (key, round_ms(right_q[key] - value)))
@@ -280,15 +348,20 @@ fn compare(
             if diagnostics {
                 comparisons.push(json!({
                     "scenario": scenario, "operation": operation,
-                    "rawWarmSamplesMs": {"off":left,"on":right},
+                    "rawWarmSamplesMs": {"off":left_warm,"on":right_warm},
                     "p50P95Ms": {"off":left_q,"on":right_q}, "overheadMs": delta,
                 }));
             } else {
                 let (decision, reason) = decision(&delta, noise);
+                let child_resource_usage = resources::compare(
+                    resources::summarize(left, left_sample, &left_warm),
+                    resources::summarize(right, right_samples[operation], &right_warm),
+                );
                 comparisons.push(json!({
                     "scenario": scenario, "operation": operation,
-                    "validWarmSampleCount": {"baseline":left.len(),"candidate":right.len()},
-                    "rawWarmSamplesMs": {"baseline":left,"candidate":right},
+                    "validWarmSampleCount": {"baseline":left_warm.len(),"candidate":right_warm.len()},
+                    "rawWarmSamplesMs": {"baseline":left_warm,"candidate":right_warm},
+                    "childResourceUsage":child_resource_usage,
                     "p50P95Ms": {"baseline":left_q,"candidate":right_q},
                     "deltaMs": delta, "decisionPercentiles":["p50Ms","p95Ms"],
                     "decision": decision, "reason": reason,
@@ -319,21 +392,43 @@ fn decision(delta: &BTreeMap<&str, f64>, noise: Option<f64>) -> (&'static str, &
 fn build_report(args: &Arguments) -> Result<Value, String> {
     let baseline = read_captures(&args.baseline)?;
     let candidate = read_captures(&args.candidate)?;
+    let mut repeats = Vec::new();
+    for path in &args.calibration_repeats {
+        repeats.extend(read_captures(std::slice::from_ref(path))?);
+    }
+    let calibration = calibration::suggest(&baseline, &repeats)?;
     let diagnostics_off = read_captures(&args.diagnostics_off)?;
     let diagnostics_on = read_captures(&args.diagnostics_on)?;
     let ComparisonSet {
         identity,
-        comparisons,
+        mut comparisons,
     } = compare(&baseline, &candidate, args.noise_budget, false)?;
-    let status = if comparisons
+    let (status, core_policy, proposal) = if let (Some(path), Some(digest)) =
+        (&args.core_budget_policy, &args.core_budget_policy_sha256)
+    {
+        let policy = core_budget_policy::EffectiveBudgets::read(path, digest)?;
+        let (status, report) = policy.annotate(&mut comparisons);
+        let proposal = match (&args.proposed_core_budget, &args.budget_change_reason) {
+            (Some(proposed), Some(reason)) if status != "needs_evidence" => {
+                let evidence = json!({"identity":identity,"comparisons":comparisons.iter().map(|row| json!({
+                    "scenario":row["scenario"],"operation":row["operation"],
+                    "p50P95Ms":row["p50P95Ms"],"deltaMs":row["deltaMs"],"validWarmSampleCount":row["validWarmSampleCount"]
+                })).collect::<Vec<_>>()});
+                policy.proposal(proposed, reason, &evidence)?
+            }
+            (Some(_), Some(_)) => json!({"state":"needs_evidence","effectiveBudgetChanged":false}),
+            _ => Value::Null,
+        };
+        (status, report, proposal)
+    } else if comparisons
         .iter()
         .any(|item| item["decision"] == "regressed")
     {
-        "regressed"
+        ("regressed", Value::Null, Value::Null)
     } else if comparisons.iter().any(|item| item["decision"] == "unknown") {
-        "unknown"
+        ("unknown", Value::Null, Value::Null)
     } else {
-        "compared"
+        ("compared", Value::Null, Value::Null)
     };
     let overhead = match (diagnostics_off.is_empty(), diagnostics_on.is_empty()) {
         (true, true) => {
@@ -356,7 +451,8 @@ fn build_report(args: &Arguments) -> Result<Value, String> {
     Ok(json!({
         "schemaVersion":1,"kind":"paired-performance-comparison","status":status,
         "validWarmSampleMinimum":MINIMUM_RELEASE_WARM_SAMPLES,"noiseBudgetMs":args.noise_budget,
-        "identity":identity,"scenarios":scenarios,"comparisons":comparisons,
+        "identity":identity,"scenarios":scenarios,"comparisons":comparisons,"coreBudgetPolicy":core_policy,"budgetProposal":proposal,
+        "calibration":calibration,
         "cacheInvalidationReasons":{
             "baseline":project(&baseline,|v| &v["cacheInvalidationReasons"]),
             "candidate":project(&candidate,|v| &v["cacheInvalidationReasons"]),
@@ -407,7 +503,12 @@ fn main() -> ExitCode {
         .expect("report comparisons")
         .len();
     println!(r#"{{"comparisons": {comparisons}, "state": "{state}"}}"#);
-    if state == "regressed" {
+    if matches!(state, "needs_investigation" | "target_warning") {
+        eprintln!(
+            "Performance: {state}. Investigate the recorded comparison before proposing a budget change; only a human can approve a new budget."
+        );
+    }
+    if matches!(state, "regressed" | "needs_evidence") {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -434,6 +535,137 @@ mod tests {
                 "samples":[{"name":"status","validWarmSamplesMs":values}],
             }),
         }
+    }
+
+    #[test]
+    fn core_policy_comparison_rejects_manual_override() {
+        let values = [
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--output",
+            "report.json",
+            "--core-budget-policy",
+            "approved.json",
+            "--noise-budget-ms",
+            "9999",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(
+            matches!(parse(values), Err(error) if error == "Core performance policy cannot be overridden by --noise-budget-ms")
+        );
+    }
+
+    #[test]
+    fn core_policy_comparison_accepts_policy_without_manual_budget() {
+        let values = [
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--output",
+            "report.json",
+            "--core-budget-policy",
+            "approved.json",
+            "--core-budget-policy-sha256",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(parse(values).is_ok());
+    }
+
+    #[test]
+    fn calibration_accepts_separate_actual_capture_inputs() {
+        let values = [
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--output",
+            "report.json",
+            "--calibration-repeat",
+            "a-a-1.json",
+            "--calibration-repeat",
+            "a-a-2.json",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(parse(values).is_ok());
+    }
+
+    fn calibration_capture(start: u64, adjustment: f64) -> Capture {
+        let mut input = capture(100, adjustment);
+        input.document["source"] = json!("explicit-external-binary");
+        input.document["binaryDigest"] = json!("same-reference-binary");
+        input.document["runtimeDigest"] = json!("same-reference-runtime");
+        let records: Vec<_> = (0_u64..100).map(|ordinal| json!({
+            "kind":"warm",
+            "valid":true,
+            "elapsedMs":(ordinal as f64 + 1.0 + adjustment).max(0.0),
+            "phase":{"startNs":start+ordinal,"endNs":start+ordinal+1},
+            "runtime":{"digest":"same-reference-runtime","binaryDigest":"same-reference-binary"}
+        })).collect();
+        input.document["samples"][0]["measurementRecords"] = json!(records);
+        input
+    }
+
+    #[test]
+    fn calibration_suggests_but_does_not_apply_and_rejects_copied_evidence() {
+        let baseline = [calibration_capture(10, 0.0)];
+        let repeat = [
+            calibration_capture(200, -2.0),
+            calibration_capture(400, 3.0),
+        ];
+        let result = calibration::suggest(&baseline, &repeat).unwrap();
+        assert_eq!(result["state"], "suggested");
+        assert_eq!(result["requiresHumanApproval"], true);
+        assert_eq!(result["effectiveBudgetChanged"], false);
+        assert_eq!(
+            result["scenarios"][0]["suggestions"][0]["observedP50SpreadMs"],
+            5.0
+        );
+        let short = calibration::suggest(&baseline, &repeat[..1]).unwrap();
+        assert_eq!(short["state"], "needs_more_evidence");
+        assert!(calibration::suggest(&baseline, &[calibration_capture(10, 0.0)]).is_err());
+    }
+
+    #[test]
+    fn proposed_core_budget_requires_reason_and_never_supplants_trusted_policy() {
+        let mut args: Vec<_> = [
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--output",
+            "report.json",
+            "--core-budget-policy",
+            "approved.json",
+            "--core-budget-policy-sha256",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--propose-core-budget",
+            "proposed.json",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(
+            matches!(parse(args.clone()), Err(error) if error == "a Core budget proposal needs a recorded reason")
+        );
+        args.extend(
+            [
+                "--budget-change-reason",
+                "Higher I/O cost buys verified archive integrity",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+        assert!(parse(args).is_ok());
     }
 
     #[test]

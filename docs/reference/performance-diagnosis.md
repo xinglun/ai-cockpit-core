@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Performance diagnosis"
 description: "Evidence-only diagnosis of governance cost for one repository-bound Work Item."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Performance diagnosis

@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Performance acceptance fixtures"
+description: "Choose representative workloads and interpret diagnostic results without claiming release acceptance."
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Performance acceptance fixtures
 
 These benchmarks are intentionally reproducible and architecture-oriented. Run

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Enterprise Deployment Boundary"
 description: "Shared Runtime と repository-local Protocol の提供範囲、enterprise が外部に用意する範囲。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - enterprise_deployment_boundary
 ---

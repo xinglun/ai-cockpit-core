@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Work Item 間の調整"
+description: "調整ストアと対象に紐づく証拠を使い、WI 間の依存関係を設定します。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Work Item 間の調整
 
 Runtime は lifecycle と collaboration interface を担当し、coordination store を読み書きします。
@@ -62,6 +72,8 @@ evidence bytes に束縛した `OutcomePublished` event を追加します。rea
 verification dependency を満たせません。
 
 ### 旧リソース予約の隔離
+
+**待つのは、このリソースが必要な作業項目だけです。** その作業を進める必要がある場合は、隔離を続けるか、その ID を今後の割当てから外すかを権限のある人が判断します。報告だけを根拠に再利用や削除をしないでください。単体の CLI と MCP は状態を報告するだけです。
 
 CLI と MCP の点検は、旧世代または現行登録との対応が確認できない予約を隔離として表示します。
 リソース ID はファイルパスとして解釈せず、保持者の停止も確認済みとはみなしません。

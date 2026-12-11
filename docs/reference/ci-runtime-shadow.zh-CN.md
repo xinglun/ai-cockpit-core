@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: CI Runtime Verification Shadow
 description: 使用类型化仓库质量路由，并以固定不可变 Runtime 执行 shadow 验证。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # CI Runtime Verification Shadow

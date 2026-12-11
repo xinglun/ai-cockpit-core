@@ -1,5 +1,6 @@
 use super::*;
 
+pub(super) use rule::dependency_cycle_reaches_consumer;
 use rule::{dependency_component_blocks, dependency_graph_claim};
 
 #[path = "dependency_cycle_rule.rs"]
@@ -10,7 +11,18 @@ pub(super) struct DependencyCycle {
     pub(super) witness: Vec<String>,
 }
 
-pub(super) fn find_cycles(registrations: &[WorktreeRegistration]) -> Vec<DependencyCycle> {
+pub(super) struct DependencyGraphCycles {
+    pub(super) cycles: Vec<DependencyCycle>,
+    pub(super) upstream: Vec<UpstreamCycle>,
+}
+
+pub(super) struct UpstreamCycle {
+    pub(super) consumer: String,
+    pub(super) direct_provider: String,
+    pub(super) cycle_anchor: String,
+}
+
+pub(super) fn find_cycles(registrations: &[WorktreeRegistration]) -> DependencyGraphCycles {
     let source = registrations
         .iter()
         .map(|registration| (registration.work_item_id.as_str(), registration))
@@ -99,7 +111,62 @@ pub(super) fn find_cycles(registrations: &[WorktreeRegistration]) -> Vec<Depende
         });
     }
     result.sort_unstable_by(|left, right| left.members.cmp(&right.members));
-    result
+    let upstream = propagate_to_consumers(&ids, &indices, &graph, &reverse, &result);
+    DependencyGraphCycles {
+        cycles: result,
+        upstream,
+    }
+}
+
+fn propagate_to_consumers(
+    ids: &[&str],
+    indices: &BTreeMap<&str, usize>,
+    graph: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    cycles: &[DependencyCycle],
+) -> Vec<UpstreamCycle> {
+    if cycles.is_empty() {
+        return Vec::new();
+    }
+    let mut pending = VecDeque::new();
+    let mut cycle_anchor = vec![None; ids.len()];
+    for cycle in cycles {
+        let anchor = indices[cycle.witness[0].as_str()];
+        for member in &cycle.members {
+            let member = indices[member.as_str()];
+            cycle_anchor[member] = Some(anchor);
+            pending.push_back(member);
+        }
+    }
+    let is_member = cycle_anchor.iter().map(Option::is_some).collect::<Vec<_>>();
+    while let Some(provider) = pending.pop_front() {
+        for &consumer in &reverse[provider] {
+            measure_step();
+            if cycle_anchor[consumer].is_none()
+                && dependency_cycle_reaches_consumer!(true, cycle_anchor[provider].is_some())
+            {
+                cycle_anchor[consumer] = cycle_anchor[provider];
+                pending.push_back(consumer);
+            }
+        }
+    }
+    let mut upstream = Vec::new();
+    for (consumer, dependencies) in graph.iter().enumerate() {
+        if is_member[consumer] || cycle_anchor[consumer].is_none() {
+            continue;
+        }
+        for &provider in dependencies {
+            measure_step();
+            if let Some(anchor) = cycle_anchor[provider] {
+                upstream.push(UpstreamCycle {
+                    consumer: ids[consumer].into(),
+                    direct_provider: ids[provider].into(),
+                    cycle_anchor: ids[anchor].into(),
+                });
+            }
+        }
+    }
+    upstream
 }
 
 fn claim(seen: &mut bool) -> bool {

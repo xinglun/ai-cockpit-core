@@ -22,8 +22,7 @@ use std::time::Duration;
 
 pub(super) const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 const FORMAT_GATE: &str = "workspace_format";
-pub(super) const REGISTERED_GATES: &[u8] =
-    include_bytes!("../../../../tests/ci/repository_gate_manifest.json");
+pub(super) use cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST as REGISTERED_GATES;
 
 #[derive(Parser)]
 struct CandidateRequest {
@@ -256,7 +255,7 @@ impl CandidatePlan {
         gate: &GateDefinition,
         timeout: Duration,
         shadow: Option<&ShadowPolicy<'_>>,
-    ) -> Result<(bool, Vec<String>, bool)> {
+    ) -> Result<scheduling::GateResult> {
         let (program, arguments) = gate
             .command
             .split_first()
@@ -288,7 +287,7 @@ impl CandidatePlan {
                             .into(),
                     ],
                 ),
-                Err(error) => return Ok((false, vec![format!("{error:#}")], false)),
+                Err(error) => return Ok((false, vec![format!("{error:#}")], false, None)),
             }
         } else {
             (program.as_str(), arguments.to_vec())
@@ -327,19 +326,21 @@ impl CandidatePlan {
             record.node_id == gate.id,
             "candidate gate execution record does not match the plan"
         );
-        let (passed, tail) = if record.timed_out {
+        let (passed, tail, diagnostic) = if record.timed_out {
             let seconds = crate::native_gate_execution::format_local_gate_timeout(timeout);
             let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
-            (false, vec![format!("timed out after {seconds}s")])
+            (false, vec![format!("timed out after {seconds}s")], None)
         } else if !record.spawned {
             (
                 false,
                 vec!["could not start registered candidate gate".into()],
+                None,
             )
         } else if record.cleanup_uncertainty.is_some() {
             (
                 false,
                 vec!["candidate gate process cleanup is uncertain".into()],
+                None,
             )
         } else {
             let output = record.task_output_capture.as_ref().with_context(|| {
@@ -368,10 +369,18 @@ impl CandidatePlan {
                 &output.stderr,
                 output.max_bytes,
             )?;
-            let tail = candidate_capture_tail(&stdout, &stderr, record.passed)?;
-            (record.passed, tail)
+            let issue = if record.passed {
+                let stdout =
+                    std::str::from_utf8(&stdout).context("candidate gate stdout is not UTF-8")?;
+                crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, stdout).err()
+            } else {
+                None
+            };
+            let passed = record.passed && issue.is_none();
+            let tail = candidate_capture_tail(&stdout, &stderr, passed)?;
+            (passed, tail, issue)
         };
-        Ok((passed, tail, record.spawned))
+        Ok((passed, tail, record.spawned, diagnostic))
     }
 
     pub(super) fn route(&self) -> &GatePlan {
@@ -384,7 +393,7 @@ impl CandidatePlan {
             .iter()
             .find(|planned| planned.gate.id == FORMAT_GATE && planned.deferral.is_none())
             .context("candidate format gate was not selected")?;
-        let (passed, tail, _) =
+        let (passed, tail, _, _) =
             self.execute_gate(&planned.gate, Duration::from_secs(timeout_seconds), None)?;
         Ok(json!({"result": if passed { "passed" } else { "failed" }, "tail": tail}))
     }
@@ -534,6 +543,24 @@ mod tests {
             .command
             .push("unexpected".into());
         assert!(registered_plan(&drift, &route).is_err());
+
+        let mut truncated = manifest.clone();
+        let command = &mut truncated
+            .gates
+            .iter_mut()
+            .find(|gate| gate.id == cockpit_verification::gate_plan::MANIFEST_REGRESSION_ID)
+            .expect("registered manifest regression")
+            .command;
+        assert_eq!(command.pop().as_deref(), Some("--test-threads=1"));
+        assert!(command.pop().is_some());
+        command.push("--test-threads=1".into());
+        let error = registered_plan(&truncated, &route)
+            .err()
+            .expect("reject truncated command");
+        assert_eq!(
+            error.to_string(),
+            "candidate gate ci_manifest_regression differs from the trusted local gate registration"
+        );
 
         let mut downstream = BTreeSet::new();
         for PlannedGate { gate, .. } in &planned {

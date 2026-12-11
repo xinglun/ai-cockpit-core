@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Task Outcome Report"
 description: "Evidence-bound report sections for what a Work Item delivered, found, stopped, and leaves for human review."
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - task_outcome_report
 ---

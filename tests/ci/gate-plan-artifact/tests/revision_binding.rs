@@ -616,3 +616,145 @@ fn shared_pr_impact_uses_only_the_runner_owned_bounded_event() {
         .success()
     );
 }
+
+#[test]
+fn verified_platform_selection_requires_current_run_and_unchanged_protected_policy() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let runner = fixture.path().join("runner");
+    let repo = fixture.path().join("repo");
+    fs::create_dir(&runner).unwrap();
+    fs::create_dir(&repo).unwrap();
+    let runner = runner.canonicalize().unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.name", "Fixture"]);
+    git(&repo, &["config", "user.email", "fixture@example.invalid"]);
+    fs::write(repo.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(repo.join("README.md"), "before\n").unwrap();
+    let policy = [
+        ".github/workflows/ci.yml",
+        "tests/ci/gate-plan-artifact/src/platform_impact.rs",
+        "tests/ci/gate-plan-artifact/src/platform_impact_output.rs",
+        "tests/ci/gate-plan-artifact/src/revision_binding.rs",
+        "tests/ci/gate-plan-artifact/src/tested_impact.rs",
+        "tests/ci/gate-plan-artifact/src/tested_impact_revision_git.rs",
+        "tests/ci/gate-plan-artifact/Cargo.toml",
+        "tests/ci/gate-plan-artifact/Cargo.lock",
+    ];
+    for relative in policy {
+        let path = repo.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "immutable selector policy fixture").unwrap();
+    }
+    let manifest = b"{\"gates\":[]}\n";
+    fs::write(
+        repo.join("tests/ci/repository_gate_manifest.json"),
+        manifest,
+    )
+    .unwrap();
+    let digest = format!("sha256:{:x}", Sha256::digest(manifest));
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "trusted base"]);
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("README.md"), "after\n").unwrap();
+    git(&repo, &["commit", "-qam", "only reviewed file"]);
+    fs::create_dir(repo.join("target")).unwrap();
+    fs::write(
+        repo.join("target/quality-selection.json"),
+        json!({
+            "selectionMethod": "ordinary_repository_route", "contractPath":null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let event = runner.join("event.json");
+    let outputs = runner.join("output");
+    let impact = repo.join("target/ci-tested-impact.json");
+    let selection = repo.join("target/ci-platform-selection.json");
+    let invoke = |mode, after: &str, attempt| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-ci-revision-binding"))
+            .arg(mode)
+            .env("EVENT_NAME", "push")
+            .env("GITHUB_EVENT_NAME", "push")
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_WORKSPACE", &repo)
+            .env("GITHUB_EVENT_PATH", &event)
+            .env("CI_QUALITY_EVENT_PATH", &event)
+            .env("RUNNER_TEMP", &runner)
+            .env("GITHUB_OUTPUT", &outputs)
+            .env("GITHUB_REPOSITORY", "fixture/repo")
+            .env("GITHUB_RUN_ID", "42")
+            .env("GITHUB_RUN_ATTEMPT", attempt)
+            .env("GITHUB_WORKFLOW_SHA", &base)
+            .env("GITHUB_SHA", after)
+            .output()
+            .unwrap()
+    };
+    let observe = |expect_full, changed_paths| {
+        let after = git(&repo, &["rev-parse", "HEAD"]);
+        fs::write(&event, json!({"before":base,"after":after}).to_string()).unwrap();
+        fs::write(&outputs, "").unwrap();
+        fs::write(repo.join("target/quality-route.json"), json!({
+            "headRevision":after,"baseRevision":base,"stage":"merge","selectedProfile":"standard",
+            "risk":"low","contractPath":null,"manifestDigest":digest
+        }).to_string()).unwrap();
+        let output = invoke("--record-tested-impact", &after, "1");
+        assert!(output.status.success(), "{output:?}");
+        let stale = invoke("--select-platform-impact", &after, "2");
+        assert!(!stale.status.success(), "{stale:?}");
+        assert!(!selection.exists());
+        assert!(fs::read(&outputs).unwrap().is_empty());
+        let actual = invoke("--select-platform-impact", &after, "1");
+        assert!(actual.status.success(), "{actual:?}");
+        let value: Value = serde_json::from_slice(&fs::read(&selection).unwrap()).unwrap();
+        let measured: Value = serde_json::from_slice(&fs::read(&impact).unwrap()).unwrap();
+        assert_eq!(measured["observation"]["state"], "confirmed");
+        assert_eq!(measured["observation"]["baseRevision"], base);
+        assert_eq!(measured["observation"]["changes"].as_array().unwrap().len(), changed_paths);
+        assert_eq!(value["testedImpactDigest"], measured["receiptDigest"]);
+        assert_eq!(value["testedRevision"], after);
+        assert_eq!(value["testedTree"], measured["testedTree"]);
+        assert_eq!(value["runAttempt"], "1");
+        assert_eq!(value["selection"]["full"], expect_full);
+        assert_eq!(value["selection"]["windowsBoundaries"], expect_full);
+        assert_eq!(
+            value["selection"]["macWorkspace"], false,
+            "push remains PR-only for Mac"
+        );
+        let written = fs::read_to_string(&outputs).unwrap();
+        let suites = if expect_full {
+            r#"windows=["boundaries","repository-library"]"#
+        } else {
+            "windows=[]"
+        };
+        assert!(written.lines().any(|line| line == suites), "{written}");
+        fs::remove_file(&impact).unwrap();
+        fs::remove_file(&selection).unwrap();
+    };
+    observe(false, 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let readme = repo.join("README.md");
+        git(&repo, &["config", "core.filemode", "true"]);
+        fs::set_permissions(&readme, fs::Permissions::from_mode(0o755)).unwrap();
+        git(
+            &repo,
+            &["commit", "-qam", "reviewed name became executable"],
+        );
+        observe(true, 1);
+        fs::set_permissions(&readme, fs::Permissions::from_mode(0o644)).unwrap();
+        git(&repo, &["commit", "-qam", "restore regular file mode"]);
+    }
+    fs::write(repo.join("README.md"), "before\n").unwrap();
+    git(&repo, &["commit", "-qam", "restore exact base content"]);
+    observe(false, 0);
+    fs::write(
+        repo.join(policy[1]),
+        "candidate tried to modify omission policy",
+    )
+    .unwrap();
+    git(&repo, &["commit", "-qam", "invalidated selector policy"]);
+    observe(true, 1);
+}

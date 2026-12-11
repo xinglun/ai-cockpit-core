@@ -1,13 +1,8 @@
 use super::*;
+use crate::workflow_structure::test_fixtures::replace as mutate;
 
 const RELEASE: &str = include_str!("../../../../../.github/workflows/release.yml");
 const SOURCE_VERSION: &str = "      - name: Verify source workspace versions\n        env:\n          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}\n        run: target/release/ai-cockpit __release-source-quality-preflight workspace-versions\n";
-
-fn mutate(source: &str, from: &str, to: &str) -> String {
-    let changed = source.replacen(from, to, 1);
-    assert_ne!(source, changed, "{from}");
-    changed
-}
 
 #[test]
 fn actual_release_yaml_requires_both_version_routes() {
@@ -36,10 +31,11 @@ fn deceptive_version_wiring_is_rejected() {
     let source_run = format!("run: {VERSIONS}");
     let verify_run = format!("run: '{VERIFY}'");
     let restore_run = format!("run: '{RESTORE}'");
-    let after_dispatch = RELEASE.replacen(SOURCE_VERSION, "", 1).replacen(
-        "        run: target/release/ai-cockpit __release-source-quality-preflight dispatch-quality\n",
-        &format!("        run: target/release/ai-cockpit __release-source-quality-preflight dispatch-quality\n{SOURCE_VERSION}"),
-        1,
+    let dispatch = "        run: target/release/ai-cockpit __release-source-quality-preflight dispatch-quality\n";
+    let after_dispatch = mutate(
+        &mutate(RELEASE, SOURCE_VERSION, ""),
+        dispatch,
+        &format!("{dispatch}{SOURCE_VERSION}"),
     );
     let cases = [
         (mutate(RELEASE, SOURCE_VERSION, ""), "workspace-versions"),
@@ -141,5 +137,31 @@ fn deceptive_version_wiring_is_rejected() {
             error.contains(diagnostic),
             "expected {diagnostic}, got {error}"
         );
+    }
+    assert_rerun_restore_keeps_first_release_and_first_attempt_guards();
+}
+
+fn assert_rerun_restore_keeps_first_release_and_first_attempt_guards() {
+    let restore_step = concat!(
+        "      - name: Restore version consistency receipt on rerun\n",
+        "        if: >-\n",
+        "          github.run_attempt > 1 &&\n",
+        "          !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')\n",
+    );
+    assert_eq!(validate_release_version_route(RELEASE), Ok(()));
+    for condition in [
+        "github.run_attempt > 1",
+        "!(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')",
+        "github.run_attempt > 1 && !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag != '')",
+    ] {
+        let changed = mutate(
+            RELEASE,
+            restore_step,
+            &format!(
+                "      - name: Restore version consistency receipt on rerun\n        if: >-\n          {condition}\n"
+            ),
+        );
+        let error = validate_release_version_route(&changed).unwrap_err();
+        assert!(error.contains("incorrect if"), "{condition}: {error}");
     }
 }

@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "跨 Work Item 协调"
+description: "连接工作项依赖时，确认协调存储和与目标绑定的证据如何使用。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 跨 Work Item 协调
 
 Runtime 负责生命周期和协作接口，并读写协作存储。
@@ -55,6 +65,8 @@ workItemId 与安全 target 完全一致，然后才核验 registration facts �
 不会发布、修复或消费事件；发布后若证据字节改变，该绑定失效，不能满足验证依赖。
 
 ### 旧资源预约隔离
+
+**只有依赖这项资源的工作项需要等，无关工作可照常继续。** 如果受影响的工作必须继续推进，由有权的人员决定保留隔离，还是把这一个资源 ID 从今后的分配中停用。不要仅凭报告复用或删除资源；独立运行的 CLI 和 MCP 只报状态。
 
 CLI 和 MCP 检查会把旧世代或无法与当前登记对应的预约显示为已隔离。资源 ID 不当作文件路径解释，
 也不能据此证明占用者已停止。报告标明具体预约，分别显示占用时和当前的世代。不复用原 ID，

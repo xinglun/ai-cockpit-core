@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 
-fn proof() -> (SourceReleaseTarget, NonZeroU64, ObservedSource) {
+pub(super) fn proof() -> (SourceReleaseTarget, NonZeroU64, ObservedSource) {
     let base = "a".repeat(40);
     let head = "b".repeat(40);
     let merge = "c".repeat(40);
@@ -96,15 +96,16 @@ fn refuses_a_green_run_with_an_omitted_or_skipped_required_job() {
                 name: (*name).to_owned(),
                 status: "completed".into(),
                 conclusion: Some("success".into()),
+                provider: JobProviderIdentity::default(),
             })
             .collect(),
     };
-    verify_required_jobs(&result).unwrap();
+    verify_required_jobs(&result, None).unwrap();
     result.jobs[0].conclusion = Some("skipped".into());
-    assert!(verify_required_jobs(&result).is_err());
+    assert!(verify_required_jobs(&result, None).is_err());
     result.jobs.remove(0);
     result.total_count -= 1;
-    assert!(verify_required_jobs(&result).is_err());
+    assert!(verify_required_jobs(&result, None).is_err());
 }
 
 #[test]
@@ -115,4 +116,88 @@ fn refuses_same_repository_wrong_workflow_and_wrong_run() {
 
     let (target, _, facts) = proof();
     assert!(verify_provider_source(&target, NonZeroU64::new(99).unwrap(), facts).is_err());
+}
+
+#[test]
+fn verified_impact_only_admits_exact_completed_unstarted_optional_jobs() {
+    let (_, _, facts) = proof();
+    let mut result = Jobs {
+        total_count: REQUIRED_CI_JOBS.len(),
+        jobs: REQUIRED_CI_JOBS
+            .iter()
+            .map(|name| Job {
+                name: (*name).to_owned(),
+                status: "completed".into(),
+                conclusion: Some("success".into()),
+                provider: JobProviderIdentity::default(),
+            })
+            .collect(),
+    };
+    let authorization = VerifiedSkippedJobs {
+        run_id: facts.run.id,
+        run_attempt: facts.run.run_attempt,
+        reviewed_revision: facts.run.head_sha,
+        tested_revision: facts.tested.sha,
+        names: ["macos-workspace"].into_iter().collect(),
+    };
+    let confirmation = Some(&authorization);
+    verify_required_jobs(&result, None).unwrap();
+    let mac = result
+        .jobs
+        .iter()
+        .position(|job| job.name == "macos-workspace")
+        .unwrap();
+    result.jobs[mac].conclusion = Some("skipped".into());
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "status alone cannot establish an unstarted job"
+    );
+    result.jobs[mac].provider = JobProviderIdentity {
+        id: NonZeroU64::new(81),
+        run_id: Some(authorization.run_id),
+        run_attempt: Some(authorization.run_attempt),
+        head_sha: Some(authorization.tested_revision.clone()),
+        steps: Some(Vec::new()),
+    };
+    assert!(
+        verify_required_jobs(&result, None).is_err(),
+        "an actual skip is not approval to skip"
+    );
+    verify_required_jobs(&result, confirmation).unwrap();
+    result.jobs[mac].provider.run_attempt = NonZeroU64::new(100);
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "stale attempt"
+    );
+    result.jobs[mac].provider.run_attempt = None;
+    verify_required_jobs(&result, confirmation).unwrap();
+    result.jobs[mac].provider.steps = Some(vec![json!({"name":"actually started"})]);
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "a partially executed job cannot count as omitted"
+    );
+    result.jobs[mac].provider.steps = Some(Vec::new());
+    result.jobs[mac].conclusion = Some("cancelled".into());
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "cancellation is not omission"
+    );
+    result.jobs[mac].conclusion = Some("skipped".into());
+    result.jobs[0].conclusion = Some("skipped".into());
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "mandatory route cannot be skipped"
+    );
+    result.jobs[0].conclusion = Some("success".into());
+    result.total_count += 1;
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "incomplete attempt job listing"
+    );
+    result.jobs.remove(mac);
+    result.total_count = result.jobs.len();
+    assert!(
+        verify_required_jobs(&result, confirmation).is_err(),
+        "missing job is not an exact skip"
+    );
 }

@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "協作場景行列"
 description: "状態と遷移から生成した協作言語の場景行列。実際に観測した事例、既存文書に基づく事例、人工的に構成した事例を明確に区別する。"
 audience: [adopter, contributor, maintainer, reviewer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 協作場景行列

@@ -182,8 +182,13 @@ fn verified_outcome_fixture() -> tempfile::TempDir {
     for arguments in [
         vec!["add", "."],
         vec![
-            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "commit", "-qm", "Record attached Outcome fixture baseline",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Record attached Outcome fixture baseline",
         ],
     ] {
         let output = Command::new("git")

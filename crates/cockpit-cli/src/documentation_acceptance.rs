@@ -16,21 +16,34 @@ fn child_exit(command: &mut Command) -> Result<i32> {
     Ok(child_exit_code(&status))
 }
 
-fn reference_regression(selection: &[&str]) -> Result<i32> {
-    child_exit(
-        Command::new("cargo")
+fn reference_regression(selection: &[&str], onboarding_root: Option<&Path>) -> i32 {
+    let mut command = Command::new("cargo");
+    if let Some(root) = onboarding_root {
+        command
+            .env("AI_COCKPIT_COLD_ONBOARDING_DIRECTORY", "")
+            .env("AI_COCKPIT_COLD_ONBOARDING_REPO", root);
+    } else {
+        command
             .env_remove("AI_COCKPIT_COLD_ONBOARDING_DIRECTORY")
-            .env_remove("AI_COCKPIT_COLD_ONBOARDING_REPO")
-            .args([
-                "test",
-                "--locked",
-                "--offline",
-                "-p",
-                "cockpit-verification",
-                "--test",
-                "reference_comparison_docs",
-            ])
-            .args(selection),
+            .env_remove("AI_COCKPIT_COLD_ONBOARDING_REPO");
+    }
+    command
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-verification",
+            "--test",
+            "reference_comparison_docs",
+        ])
+        .args(selection);
+    repository_precheck::cargo_regression::run(
+        "docs_acceptance",
+        file!(),
+        "documentation reference comparison",
+        None,
+        &mut command,
     )
 }
 
@@ -93,7 +106,7 @@ pub(crate) fn run_status(mut arguments: impl Iterator<Item = OsString>) -> i32 {
 
 fn accept(receipt: &Path) -> Result<i32> {
     let root = std::env::current_dir().context("resolve documentation repository")?;
-    let code = reference_regression(&["historical_parity::"])?;
+    let code = reference_regression(&["historical_parity::"], None);
     if code != 0 {
         return Ok(code);
     }
@@ -107,7 +120,7 @@ fn accept(receipt: &Path) -> Result<i32> {
     repository_precheck::emit_documentation_budget(&root)?;
     documentation_reader::check(&root)?;
     check_status(&root, pull_request, unattached)?;
-    let code = reference_regression(&["--", "--skip", "historical_parity::"])?;
+    let code = reference_regression(&["--", "--skip", "historical_parity::"], None);
     if code != 0 {
         return Ok(code);
     }
@@ -167,23 +180,7 @@ pub(crate) fn run_preloaded_runtime(mut arguments: impl Iterator<Item = OsString
                 &root,
             );
         check_status(&root, pull_request, status_unattached)?;
-        let code = child_exit(
-            Command::new("cargo")
-                .env("AI_COCKPIT_COLD_ONBOARDING_DIRECTORY", "")
-                .env("AI_COCKPIT_COLD_ONBOARDING_REPO", &root)
-                .args([
-                    "test",
-                    "--locked",
-                    "--offline",
-                    "-p",
-                    "cockpit-verification",
-                    "--test",
-                    "reference_comparison_docs",
-                    "--",
-                    "--skip",
-                    "historical_parity::",
-                ]),
-        )?;
+        let code = reference_regression(&["--", "--skip", "historical_parity::"], Some(&root));
         if code != 0 {
             return Ok(code);
         }
@@ -202,7 +199,7 @@ pub(crate) fn run_preloaded_runtime(mut arguments: impl Iterator<Item = OsString
 
 fn shared_accept(arguments: impl Iterator<Item = OsString>) -> Result<i32> {
     let root = std::env::current_dir().context("resolve documentation repository")?;
-    let code = reference_regression(&["historical_parity::"])?;
+    let code = reference_regression(&["historical_parity::"], None);
     if code != 0 {
         return Ok(code);
     }
@@ -284,23 +281,7 @@ fn accept_checks(
                 return Ok(code);
             }
         }
-        let code = child_exit(
-            Command::new("cargo")
-                .env("AI_COCKPIT_COLD_ONBOARDING_DIRECTORY", "")
-                .env("AI_COCKPIT_COLD_ONBOARDING_REPO", root)
-                .args([
-                    "test",
-                    "--locked",
-                    "--offline",
-                    "-p",
-                    "cockpit-verification",
-                    "--test",
-                    "reference_comparison_docs",
-                    "--",
-                    "--skip",
-                    "historical_parity::",
-                ]),
-        )?;
+        let code = reference_regression(&["--", "--skip", "historical_parity::"], Some(root));
         if code != 0 {
             return Ok(code);
         }

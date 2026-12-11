@@ -2038,8 +2038,17 @@ fn supersede_accepts_a_successor_bound_before_a_predecessor_amendment() {
     wrong_current["currentContractDigest"] = historical_contract_digest.clone();
     let rejected = record_recovery_decision(root, "WI-BLOCKED", &wrong_current, &runtime)
         .expect_err("explicit stale current Contract must not fall back to checkpoint identity");
-    assert!(rejected.to_string().contains("revalidation_binding_invalid"), "{rejected}");
-    assert!(!root.join(".ai/work-items/archive/WI-BLOCKED.archive.json").exists());
+    assert!(
+        rejected
+            .to_string()
+            .contains("revalidation_binding_invalid"),
+        "{rejected}"
+    );
+    assert!(
+        !root
+            .join(".ai/work-items/archive/WI-BLOCKED.archive.json")
+            .exists()
+    );
     assert_eq!(fs::read(&contract_path).unwrap(), amended_contract);
 
     record_recovery_decision(root, "WI-BLOCKED", &supersede, &runtime)

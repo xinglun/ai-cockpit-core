@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "性能验收夹具"
+description: "说明如何选择代表性负载，以及如何区分性能诊断与正式发布验收。"
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # 性能验收夹具
 
 运行 `cargo test -p cockpit-cli --test performance -- --nocapture`，测量温热

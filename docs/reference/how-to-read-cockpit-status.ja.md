@@ -1,15 +1,15 @@
 ---
 title: Cockpit Status の読み方
 description: 生成された status と Outcome を、範囲を限定した人の判断に変換する。
-author: AI Cockpit maintainers
+author: Ray
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/how-to-read-cockpit-status.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - human_outcome_handoff
 ---

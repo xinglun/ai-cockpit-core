@@ -479,3 +479,42 @@ fn exact_unresolved_started_node_is_held_after_reentry_but_observation_remains_a
         "exact scoped restart redispatched an already-started unresolved verifier: {diagnostic}"
     );
 }
+
+#[test]
+fn verification_restart_admission_timeout_wait_rejects_unconfirmed_or_conflicting_custody() {
+    let complete = serde_json::json!({
+        "nodeId": "project-command-0", "commandDigest": "synthetic",
+        "spawned": true, "passed": false, "timedOut": true, "timeoutSeconds": 1,
+        "exitCode": null, "terminationSignal": 9, "elapsedMs": 1001,
+        "stdout": "", "stderr": "", "stdoutTruncated": false, "stderrTruncated": false
+    });
+    let classify = |record: serde_json::Value| {
+        let record = serde_json::from_value(record).unwrap();
+        crate::bound_linux_timeout_wait(&record)
+    };
+    assert_eq!(classify(complete.clone()), cfg!(target_os = "linux"));
+
+    for (field, invalid) in [
+        ("terminationSignal", serde_json::Value::Null),
+        ("terminationSignal", serde_json::json!(0)),
+        ("exitCode", serde_json::json!(0)),
+        ("spawned", serde_json::json!(false)),
+        ("passed", serde_json::json!(true)),
+        ("commandResult", serde_json::json!("unknown")),
+        ("unmanagedDescendantsUnproved", serde_json::json!(true)),
+        (
+            "cleanupUncertainty",
+            serde_json::json!({
+                "phase": "owner_confirmation_missing", "reason": "synthetic",
+                "remainingPids": [], "remainingPidsTruncated": false
+            }),
+        ),
+    ] {
+        let mut variant = complete.clone();
+        variant[field] = invalid;
+        assert!(
+            !classify(variant),
+            "unconfirmed or conflicting field: {field}"
+        );
+    }
+}

@@ -489,7 +489,7 @@ fn cap_read_options() -> CapOpenOptions {
     options
 }
 
-fn open_cap_existing_nofollow(
+pub(super) fn open_cap_existing_nofollow(
     parent: &Dir,
     name: &str,
     display_path: &Path,

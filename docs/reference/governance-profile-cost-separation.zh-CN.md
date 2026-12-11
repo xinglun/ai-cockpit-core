@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理 profile 与成本分离
 description: 保持 profile 强度、verification strength、assurance 与操作级升级彼此独立。
 audience:
   - contributor
   - maintainer
   - adopter
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理 profile 与成本分离

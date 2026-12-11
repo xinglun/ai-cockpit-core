@@ -193,10 +193,10 @@ fn validate_manifest_binding(
         )
     };
     let files = manifest["files"].as_object().ok_or_else(fail)?;
-    let state_is_valid = match (manifest["state"].as_str(), plan.receipt.is_some()) {
-        (Some("archived" | "superseded"), false) | (Some("retired" | "replaced"), true) => true,
-        _ => false,
-    };
+    let state_is_valid = matches!(
+        (manifest["state"].as_str(), plan.receipt.is_some()),
+        (Some("archived" | "superseded"), false) | (Some("retired" | "replaced"), true)
+    );
     if manifest["workItemId"].as_str() != Some(subject.work_item_id.as_str())
         || !state_is_valid
         || files.len() != plan.inventory.len() * 2

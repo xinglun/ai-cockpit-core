@@ -1,124 +1,90 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "首个 Work Item"
-description: "从 authorized Contract 到 reviewed close 的完整 Runtime 原生路线。"
+description: "验证首项已获授权的改动，展示当前证据，并明确谁接手、下一步是什么。"
 audience:
   - adopter
   - contributor
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - cli_lifecycle
 ---
 
-# 首个 Work Item
+# 完成第一个工作项
 
-一个 Work Item 对应一项有明确边界的变更。团队仓库已有远端时，在主 worktree
-接入时选择实际存在的远端跟踪开发分支，例如 `origin:main`、`origin:master` 或
-`origin:develop`。用 `ai-cockpit attach --repo <clone> --list-development-bases`
-查看候选，再用 `ai-cockpit attach --repo <clone> --development-base origin:develop`
-指定分支。同步所选跟踪 ref，并从该精确提交创建专用任务分支与 worktree。
-接入默认值和无远端流程见[工作项生命周期收尾](../reference/work-item-lifecycle-closure.zh-CN.md)。
-每条仓库命令都显式指定 `--repo`。
+**目标：** 做一项范围小、已获授权的改动，运行这个项目事先约定的检查，并让负责人一眼看出检查了什么、下一步是谁做。在本地做这次练习，不用另建后端、接团队 CI、发布或批准结果。本地检查通过，只能证明这次检查的结果。
 
-本教程以普通流程为主。Contract 显式绑定外部资源时，请按
-[外部资源绑定流程](../reference/work-item-lifecycle-closure.zh-CN.md#外部资源绑定流程)
-安排合并、验收、归档与关闭的顺序。
+- **第一次练习：** 选已接入、且你有权修改的仓库，[由项目负责人确认确切的检查命令](first-calibration.zh-CN.md)。尚未获准时，只检查现状，或按下文保留待确认的草稿。
+- **团队正式采用：** 另走[采用方配置](adopter-configuration.zh-CN.md)，处理评审策略、安全和 CI。不要把这些组织操作塞进第一次练习。
+- **已有工作项 ID：** [继续原工作项](#continue-the-same-work-item)。暂停或执行失败不是另开一项的理由。
 
-## 准备 Contract 并验证变更
+## 1. 先约定工作，再改文件
 
-使用实际人工授权、范围和验收条件。`start --prepare` 记录 Contract，运行 preflight，
-并在无需人工决策时创建 checkpoint。
+一个工作项就是一次改动和它的证据。写清为什么改、哪几个路径能改、哪些不动、怎样才算达标、负责人确认的检查命令。Runtime 会把这个约定存为 Contract，不需要手写文件。约定 Runtime 需要决策时由谁决定。团队仓库如绑定开发分支，应从实际跟踪的基线启用专用任务分支和工作树。没有远端时按[工作树和基线规则](../reference/work-item-lifecycle-closure.zh-CN.md)，不编造远端。下面每条命令都显式指向同一工作树。
+
+还在等决定、想先留草稿时，执行 `ai-cockpit work-item new --repo "$repo" --id "$id" --mode code`。它保存的是**未就绪**框架，不授予权限。不需要草稿就跳过。事实和决定齐备后，用同一工作树、**同一 ID** 提交正式启动；已经执行过准备启动的工作项应走当前续办指引，不要换一套内容重跑启动命令。
+
+下面的变量请替换为真实约定。其中 `project_check` 是负责人确认的完整命令，包含参数；`authority` 仅记录实际授权状态，填写它不能获得权限。
 
 ```bash
-repo=/path/to/task-worktree
-id=WI-990001-example
 ai-cockpit start --prepare --repo "$repo" --id "$id" \
-  --intent "完成有边界的示例变更。" --goal "交付经过评审的示例。" \
-  --scope 'docs/**' --out-of-scope 'src/**' --risk normal --authority authorized \
-  --acceptance "示例与声明的检查通过。" --required-evidence verification
+  --intent "$intent" --goal "$goal" --scope "$allowed_paths" \
+  --out-of-scope "$excluded_paths" --risk "$risk" --authority "$authority" \
+  --acceptance "$acceptance" --verification "$project_check" \
+  --required-evidence verification
 ```
 
-审查生成的 Contract，核对实际来源、范围、排除项、验收条件、验证和授权。
-检查记录的基线提交。使用远端跟踪开发分支时，还要核对固定的远端与 refs。
-生成的 Summary、证据、Outcome、归档和决定记录由 Runtime 管理。
+核对生成的工作约定（Contract）、基线和检查命令。只有另有已批准的检查才重复加 `--verification`。项目校准不会替你填这条声明；省略时可能落到 Rust 默认命令，也可能没有检查。**等 Runtime 保存编辑前的检查点，并允许开始实施后再改。** 看到需要决策或缺证据时走下一节；命令成功退出不等于已获准。
 
-建立 checkpoint 后，完成范围内的改动，在本地提交本次要验证的源文件。材料评审读取已提交的文件；如果 `.ai/` 之外还有已暂存、未暂存或未跟踪的改动，就无法生成评审请求。生成的工作项记录由 Runtime 管理。用以下命令查看材料，并针对这次提交刷新 preflight。
+<a id="continue-the-same-work-item"></a>
+
+## 2. 继续原工作项：等待、请人决定、修复或接着做
+
+先读 Runtime 的本次结果；不清楚时查同一工作项：
+
+```bash
+ai-cockpit work-item status --repo "$repo" --id "$id"
+```
+
+| 现在看到什么 | 下一步 |
+| --- | --- |
+| 准备启动已暂停，有续办指引 | 保留 ID。只补当前评审要求的内容，按指引续做启动检查或检查点，不重跑 `start`。 |
+| `verification_pending`，没有要求人工决定 | 只收集 Runtime 当前准许的、已声明证据。不要补造批准，也不要报完成。 |
+| 另一工作项仍占冲突槽位或执行资源 | 等待并查看持有者的状态。停止或归属说不清时，检查保留证据；不盲重试、不释放他人的租约、不要求一揽子批准。无关工作独立。 |
+| 要求人工决定 | 把实际问题、证据和恢复条件发给有权人。评审请求、颜色、工具成功都不是批准。 |
+| 原范围或检查已不合适 | 在越界改动或运行未批准命令前停下。可修订时保留 ID；手上有并行槽位时先按[暂停与精确释放规则](../reference/parallel-work-items.zh-CN.md)办理。用 `work-item amend --request` 及当前 Contract 摘要提交已获准的修改；不要手改生命周期证据。重新运行启动检查和受影响的验证，以新清单为准；需要时重新获取槽位。参见[修订字段与权限](../reference/contract-fields.zh-CN.md)。 |
+| 某步失败，或不知道它是否生效 | 保留证据，查同一工作项的状态或结果。在原范围内修根因；只在当前获准时回到失败步骤。若 Runtime 要求显式恢复，走绑定当前证据的[恢复决定](../reference/command-workflows.zh-CN.md)，不要盲目重跑。实质范围、授权或基线确实改变时由负责人决定下一步，不私建无承接关系的新项。 |
+
+代理使用同一份事实：通过 CLI 或 MCP `work_item_status` 查准确 ID。只把真正需要的决策呈现给人，不倾倒工具 JSON。详见[代理工作流](../reference/agent-workflow.zh-CN.md)和[命令与 MCP 参考](../reference/commands.zh-CN.md)。
+
+## 3. 运行已声明的检查，交付可见结果
+
+完成获准改动并在本地提交要检查的源文件。材料评审读取提交内容；`.ai/` 之外有暂存、未暂存或未跟踪改动时无法生成请求。生成记录由 Runtime 管理。针对这个提交查看材料并刷新启动检查：
 
 ```bash
 ai-cockpit work-item material-review plan --repo "$repo" --id "$id"
 ai-cockpit preflight --repo "$repo" --contract "$repo/.ai/work-items/active/$id.contract.json"
 ```
 
-核对只读计划中的路径、发现和未知项。仅在当前 preflight 允许 `run_verification` 时执行已声明的验证。如果需要决策，请停下并按 Runtime 的指引处理。
+核对路径、发现和未知项。当前检查允许 `run_verification` 时，运行 **Contract 声明的检查**，不传 `--command` 或 `--args`。想先预览实际计划、不启动验证，可先用 `--plan-only`。根据验证结果决定是否执行 `finish`。
 
 ```bash
-ai-cockpit verify --repo "$repo" --work-item "$id" --command cargo --args test,--workspace --workers 1
+ai-cockpit verify --repo "$repo" --work-item "$id"
+```
+
+```bash
 ai-cockpit finish --repo "$repo" --id "$id"
+ai-cockpit work-item outcome --repo "$repo" --id "$id" --language zh-CN
 ```
 
-使用 Contract 声明的工程命令。Cargo 只是示例。范围明确、有真实改动且基础检查完成时
-可进入评审。只有所需验证、授权和当前证据均满足时才可合并。Draft PR 或 MR 用于发起评审。
-验证、团队合并批准和 Runtime 的关闭决定各有独立的证据要求。
+把 `Outcome: 🟢` / `Outcome: 🟡` / `Outcome: 🔴` 作为本人可见的独立消息交付，也可用 MCP `work_item_outcome` 渲染。不能拿折叠的工具输出或原始 JSON 代替。讲清检查了什么、还有何未知、是否要人接手及下一步。`finish` 失败时保留原错误，也把已记录的结果展示给人。绿色只允许前进到当前获准步骤：**可评审不等于可合并，检查通过不等于批准或关闭。**
 
-Preflight 若需要人类决定，展示 Runtime review，只请求该具体决定；`verification_pending` 只能继续
-收集声明证据，剩余 unknown 由 Runtime 保留。
+## 4. 按适用流程关闭，不代替人批准
 
-## 展示可见 Outcome
+练习可以在交付可见结果并标出待决事项后结束。若要交付普通改动，只有 Runtime 准许才运行 `ai-cockpit archive --repo "$repo" --id "$id"`；把归档与[有权人实际作出的关闭决定](../reference/work-item-lifecycle-closure.zh-CN.md#record-authorized-close)提交后，再通过团队现有的评审 PR 或 MR 交付。不要照抄一个批准，不根据本地检查推断已合并或已清理。
 
-把面向人的交接作为独立可见消息输出：
+无远端时按[普通本地流程](../reference/work-item-lifecycle-closure.zh-CN.md#普通本地流程)；若 Contract 明确绑定外部资源，按[外部资源绑定流程](../reference/work-item-lifecycle-closure.zh-CN.md#外部资源绑定流程)。顺序和证据均以对应参考为准。保全证据的唯一副本。
 
-```bash
-AI_COCKPIT_LANGUAGE=zh-CN ai-cockpit work-item outcome --repo "$repo" --id "$id"
-```
-
-交接以 `Outcome: 🟢`、`Outcome: 🟡` 或 `Outcome: 🔴` 开始，并包含状态、unknown、证据、
-human decision 与 next action。只有 current green Outcome 可以继续。JSON lookup 或 folded tool
-result 不能替代交接。
-
-## 归档并交付普通变更
-
-```bash
-ai-cockpit archive --repo "$repo" --id "$id"
-```
-
-1. 在本地提交归档。Runtime 允许关闭且有权人已作出明确决定时，
-   [记录关闭决定](#记录人工关闭决定)，并在推送前提交生成的关闭记录。
-2. 团队仓库有远端时，推送任务分支，通过团队已有的评审 PR 或 MR 合并到所选开发分支。遵循团队要求的检查。
-   Contract 明确要求的托管证据须通过相应托管检查收集。无远端的仓库参见
-   [普通本地流程](../reference/work-item-lifecycle-closure.zh-CN.md#普通本地流程)。
-3. 确认任务分支的精确 head 已合并到预定目标，归档和关闭记录也已进入目标。
-   squash 或 rebase 后以团队确认的合并记录为准。同步目标分支后，按团队现有 Git 流程
-   只清理本次的 worktree、本地任务分支和远端任务分支。唯一证据仍在 worktree 或合并
-   尚未核实时，保留 worktree。清理后从仍存在的 checkout 运行仓库命令。
-
-## 显式绑定外部资源时收尾
-
-遵循[外部资源绑定流程的顺序及证据要求](../reference/work-item-lifecycle-closure.zh-CN.md#外部资源绑定流程)。
-完成要求的合并与验收后，按该流程归档、同步指定基线，并按已接受的计划准确清理
-provider 资源。在取得所需清理证据前保留分支。使用仍存在的 checkout 记录绑定身份的
-观察，并在记录关闭决定前验证终态回执。
-
-```bash
-repo=/path/to/synchronized-surviving-checkout
-ai-cockpit work-item finalize --repo "$repo" --id "$id" --input /path/to/provider-receipt.json
-ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
-```
-
-## 记录人工关闭决定
-
-按上方适用流程确定何时记录关闭决定。填写实际决定人、适用策略、理由、
-当前证据和决定时间。下例展示明确批准。
-
-```bash
-decision_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-ai-cockpit close --repo "$repo" --id "$id" --human-decision approved --actor human:repository-owner --authority-source repository-review-policy --reason "已审查的范围和当前证据支持关闭决定。" --evidence-ref ".ai/evidence/WI-990001-example.verification.json" --policy-ref "repository-review-policy" --decided-at "$decision_time" --resume-condition none
-```
-
-## 如何解读完成证据
-
-分别核对验证记录与人工关闭决定。绑定外部资源的工作还应核对 provider 收尾记录。
-失败或未知的迁移保持开放，保留证据与恢复条件。既有记录保持原样，未声明的用户可见收益保持未知。
-
-[标准采用指南](standard-adoption-guide.zh-CN.md) | [English](first-work-item.md) | [日本語](first-work-item.ja.md)
+[快速开始](README.zh-CN.md) | [English](first-work-item.md) | [日本語](first-work-item.ja.md)

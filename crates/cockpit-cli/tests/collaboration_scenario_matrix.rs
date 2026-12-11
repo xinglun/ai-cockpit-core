@@ -23,10 +23,22 @@ use sha2::{Digest as ShaDigest, Sha256};
 
 mod common;
 
-#[path = "collaboration_scenario_matrix/track_unknown.rs"]
-mod track_unknown;
+#[cfg(target_os = "linux")]
+#[path = "collaboration_scenario_matrix/parallel_handoff.rs"]
+mod parallel_handoff;
+
+#[cfg(not(target_os = "linux"))]
+mod parallel_handoff {
+    #[test]
+    fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
+        super::cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes();
+    }
+}
+
 #[path = "collaboration_scenario_matrix/pause_unknown.rs"]
 mod pause_unknown;
+#[path = "collaboration_scenario_matrix/track_unknown.rs"]
+mod track_unknown;
 
 #[cfg(target_os = "linux")]
 fn lock_process_observer_fixture() -> std::sync::MutexGuard<'static, ()> {
@@ -111,11 +123,6 @@ fn composition_fixture_with_command(
     program: &str,
     args: &[&str],
 ) -> (String, CompositionInput) {
-    let check = std::iter::once(program)
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let work_item_id = "WI-CLI-MCP-COMPOSITION".to_owned();
     run_git(root, &["config", "user.email", "test@example.invalid"]);
     run_git(root, &["config", "user.name", "Test"]);
     fs::write(root.join("README.md"), "composition fixture\n").expect("fixture README");
@@ -123,6 +130,25 @@ fn composition_fixture_with_command(
     run_git(root, &["commit", "-qm", "composition fixture"]);
     run_git(root, &["branch", "-M", "main"]);
     attach(root).expect("attach composition fixture");
+    let id = "WI-CLI-MCP-COMPOSITION";
+    (
+        id.into(),
+        register_composition_fixture(root, id, program, args, None),
+    )
+}
+
+fn register_composition_fixture(
+    root: &Path,
+    id: &str,
+    program: &str,
+    args: &[&str],
+    exclusive_resource: Option<&str>,
+) -> CompositionInput {
+    let check = std::iter::once(program)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let work_item_id = id.to_owned();
     start_work_item_with_options(
         root,
         &work_item_id,
@@ -166,6 +192,14 @@ fn composition_fixture_with_command(
             reusable_nodes: vec!["check".into()],
             ..CompositionVerification::default()
         },
+        resource_claims: exclusive_resource
+            .map(|resource_id| cockpit_protocol::ResourceClaim {
+                resource_id: resource_id.into(),
+                mode: cockpit_protocol::ResourceClaimMode::Exclusive,
+                serial: false,
+            })
+            .into_iter()
+            .collect(),
         ..CollaborationDeclaration::default()
     };
     let store = CoordinationStore::open(&git, runtime.clone()).expect("open test coordination");
@@ -202,29 +236,26 @@ fn composition_fixture_with_command(
         command_digest: composition_commands_digest(&commands),
         ..Default::default()
     };
-    (
-        work_item_id.clone(),
-        CompositionInput {
-            repository_root: root.to_path_buf(),
-            state_dir: root.join("unused-composition-state"),
-            binding: CompositionBinding {
-                schema_version: 1,
-                repository_id: repository_id(root),
-                binding_id: "cli-mcp-composition".into(),
-                target_branch: "main".into(),
-                target_sha: head.clone(),
-                participant_work_items: vec![work_item_id],
-                participant_heads: vec![head],
-                contract_digests: vec![contract_digest],
-                verifier: runtime,
-            },
-            identity,
-            commands,
-            reusable_node_ids: vec!["check".into()],
-            preconditions: vec![CompositionPrecondition::satisfied("identity-bound")],
-            timeout_seconds: 30,
+    CompositionInput {
+        repository_root: root.to_path_buf(),
+        state_dir: root.join("unused-composition-state"),
+        binding: CompositionBinding {
+            schema_version: 1,
+            repository_id: repository_id(root),
+            binding_id: "cli-mcp-composition".into(),
+            target_branch: "main".into(),
+            target_sha: head.clone(),
+            participant_work_items: vec![work_item_id],
+            participant_heads: vec![head],
+            contract_digests: vec![contract_digest],
+            verifier: runtime,
         },
-    )
+        identity,
+        commands,
+        reusable_node_ids: vec!["check".into()],
+        preconditions: vec![CompositionPrecondition::satisfied("identity-bound")],
+        timeout_seconds: 30,
+    }
 }
 
 fn cli_composition(
@@ -388,7 +419,7 @@ fn cli_and_mcp_track_passed_execution_with_deferred_cleanup() {
 }
 
 #[cfg(target_os = "linux")]
-fn mcp_reports_typed_no_spawn_refusal_with_structured_deferred_attempt() {
+fn mcp_reports_scope_hold_without_creating_an_attempt() {
     assert_interrupted_composition_route(InterruptedCompositionAction::TrackDeferredCleanupMcp);
 }
 
@@ -723,6 +754,16 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
         );
         assert_eq!(fs::read(&attempt_path).unwrap(), attempt_bytes);
         if cleanup_pending {
+            let supervisors = || {
+                fs::read_dir(state.join("supervisors"))
+                    .unwrap()
+                    .map(|entry| {
+                        let path = entry.unwrap().path();
+                        (path.clone(), fs::read(path).unwrap())
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before_supervisors = supervisors();
             let report = if action == InterruptedCompositionAction::TrackDeferredCleanupMcp {
                 let response = mcp_composition(
                     binary,
@@ -743,16 +784,33 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             );
             assert_eq!(
                 report["invocationStatus"]["reason"],
-                "unsafe_deferred_cleanup_retry"
+                "composition_scope_conflict"
             );
+            assert_eq!(report["invocationStatus"]["workItemId"], id);
+            assert_eq!(report["invocationStatus"]["owningWorkItemId"], id);
+            assert_eq!(
+                report["invocationStatus"]["owningAttemptId"],
+                prior.attempt_id
+            );
+            assert_eq!(report["invocationStatus"]["humanActionRequired"], true);
             assert_eq!(report["invocationStatus"]["automaticRetry"], false);
-            assert_eq!(report["result"]["processesSpawned"], 0);
-            assert_eq!(report["result"]["passed"], false);
             assert!(
-                report["result"]["failure"]
-                    .as_str()
+                report.get("result").is_none(),
+                "a parent refusal must not create a new attempt"
+            );
+            assert_eq!(
+                supervisors(),
+                before_supervisors,
+                "must not register or launch another supervisor"
+            );
+            assert_eq!(
+                fs::read_dir(&state)
                     .unwrap()
-                    .starts_with("unsafe_deferred_cleanup_retry:")
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                    .count(),
+                1,
+                "the exact original attempt is the only durable execution"
             );
             assert_eq!(fs::read(&attempt_path).unwrap(), attempt_bytes);
         }
@@ -1379,7 +1437,7 @@ fn cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes() {
     {
         drop(process_observer_guard);
         cli_and_mcp_track_passed_execution_with_deferred_cleanup();
-        mcp_reports_typed_no_spawn_refusal_with_structured_deferred_attempt();
+        mcp_reports_scope_hold_without_creating_an_attempt();
     }
 }
 
@@ -1512,6 +1570,7 @@ fn collaboration_matrix_fixture_preserves_outcome_semantics_through_cli_and_mcp_
 #[derive(Clone, Copy, Debug)]
 enum FinalizationCase {
     Retained,
+    RetainedProtected,
     Deleted,
     Abandoned,
     Corrupt,
@@ -1523,6 +1582,7 @@ impl FinalizationCase {
     fn slug(self) -> &'static str {
         match self {
             Self::Retained => "RETAINED",
+            Self::RetainedProtected => "RETAINED-PROTECTED",
             Self::Deleted => "DELETED",
             Self::Abandoned => "ABANDONED",
             Self::Corrupt => "CORRUPT",
@@ -1533,7 +1593,7 @@ impl FinalizationCase {
 
     fn expected_observation_state(self) -> &'static str {
         match self {
-            Self::Retained => "verified_retained",
+            Self::Retained | Self::RetainedProtected => "verified_retained",
             Self::Deleted => "verified_deleted",
             Self::Abandoned => "verified_abandoned",
             Self::Corrupt => "record_corrupt",
@@ -1544,8 +1604,8 @@ impl FinalizationCase {
 
     fn expected_next_action(self) -> &'static str {
         match self {
-            Self::Retained => "preserve_historical_evidence",
-            Self::Deleted | Self::Abandoned => "record_close_decision",
+            Self::RetainedProtected => "preserve_historical_evidence",
+            Self::Retained | Self::Deleted | Self::Abandoned => "record_close_decision",
             Self::Corrupt | Self::IdentityMismatch => "inspect_recovery_conditions",
             Self::CleanupPending => "verify_finalization_receipt",
         }
@@ -1553,7 +1613,7 @@ impl FinalizationCase {
 
     fn disposition(self) -> &'static str {
         match self {
-            Self::Retained => "retained",
+            Self::Retained | Self::RetainedProtected => "retained",
             Self::Deleted | Self::CleanupPending | Self::IdentityMismatch => "deleted",
             Self::Abandoned => "abandoned",
             Self::Corrupt => "deleted",
@@ -1684,8 +1744,12 @@ fn finalization_receipt(
         },
         "after": {
             "pullRequest": if abandoned { "unmerged" } else { "merged" },
-            "branch": if matches!(case, FinalizationCase::Retained) { "present" } else { "deleted" },
-            "worktree": if matches!(case, FinalizationCase::Retained) { "clean" } else { "removed" }
+            "branch": match case {
+                FinalizationCase::Retained => "present",
+                FinalizationCase::RetainedProtected => "protected",
+                _ => "deleted",
+            },
+            "worktree": if matches!(case, FinalizationCase::Retained | FinalizationCase::RetainedProtected) { "clean" } else { "removed" }
         },
         "result": {
             "disposition": case.disposition(),
@@ -1855,6 +1919,7 @@ fn assert_typed_finalization(
     outcome: &serde_json::Value,
     work_item_id: &str,
     case: FinalizationCase,
+    retained_reference: Option<&str>,
 ) {
     assert_eq!(outcome["workItemId"], work_item_id);
     let finalization = &outcome["finalization"];
@@ -1876,6 +1941,30 @@ fn assert_typed_finalization(
         finalization["nextAction"]["safety"].is_string(),
         "typed next_action must retain safety: {outcome}"
     );
+    let action = &finalization["nextAction"];
+    match case {
+        FinalizationCase::Retained => {
+            assert_eq!(action["authorization"], "human_required");
+            assert_eq!(action["safety"], "human_decision_only");
+            assert_eq!(
+                action["evidenceRefs"],
+                serde_json::json!([retained_reference.expect("exact verified receipt citation")])
+            );
+            assert!(action["argv"].is_null(), "human decision cannot auto-run");
+        }
+        FinalizationCase::RetainedProtected => {
+            assert_eq!(action["authorization"], "none");
+            assert_eq!(action["safety"], "stop_and_preserve_evidence");
+            assert!(action["argv"].is_null(), "protected branch cannot auto-run");
+            assert!(
+                !action["evidenceRefs"]
+                    .as_array()
+                    .is_some_and(|refs| !refs.is_empty()),
+                "protected branch cannot produce a close citation"
+            );
+        }
+        _ => {}
+    }
 }
 
 #[test]
@@ -1886,6 +1975,7 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     for case in [
         FinalizationCase::Retained,
+        FinalizationCase::RetainedProtected,
         FinalizationCase::Deleted,
         FinalizationCase::Abandoned,
         FinalizationCase::Corrupt,
@@ -1894,12 +1984,48 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
     ] {
         let fixture = finalization_fixture(binary, case);
         let root = fixture.repository.path();
+        let retained_reference = matches!(
+            case,
+            FinalizationCase::Retained | FinalizationCase::RetainedProtected
+        )
+        .then(|| {
+            let verified = run_json(
+                binary,
+                root,
+                &[
+                    "work-item",
+                    "finalize-verify",
+                    "--id",
+                    &fixture.work_item_id,
+                ],
+            );
+            assert_eq!(verified["disposition"], "retained");
+            assert_eq!(verified["receipt"]["after"]["pullRequest"], "merged");
+            let expected_branch = if matches!(case, FinalizationCase::Retained) {
+                "present"
+            } else {
+                "protected"
+            };
+            assert_eq!(verified["receipt"]["after"]["branch"], expected_branch);
+            let digest = verified["headDigest"]
+                .as_str()
+                .expect("verified current digest");
+            format!(
+                ".ai/decisions/{}.finalize.json@{digest}",
+                fixture.work_item_id
+            )
+        });
         let mut baseline: Option<serde_json::Value> = None;
         for language in ["en", "zh-CN", "ja"] {
             for view in ["summary", "full"] {
                 let cli_outcome =
                     cli_machine_outcome(binary, root, &fixture.work_item_id, language, view);
-                assert_typed_finalization(&cli_outcome, &fixture.work_item_id, case);
+                assert_typed_finalization(
+                    &cli_outcome,
+                    &fixture.work_item_id,
+                    case,
+                    retained_reference.as_deref(),
+                );
                 if let Some(expected) = &baseline {
                     assert_eq!(
                         &cli_outcome["finalization"]["nextAction"],
@@ -1920,7 +2046,12 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
                 assert_eq!(mcp_response["result"]["isError"], false);
                 let structured = &mcp_response["result"]["structuredContent"];
                 let mcp_outcome = &structured["outcome"];
-                assert_typed_finalization(mcp_outcome, &fixture.work_item_id, case);
+                assert_typed_finalization(
+                    mcp_outcome,
+                    &fixture.work_item_id,
+                    case,
+                    retained_reference.as_deref(),
+                );
                 assert_eq!(
                     &cli_outcome["finalization"]["nextAction"],
                     &mcp_outcome["finalization"]["nextAction"],

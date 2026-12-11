@@ -83,7 +83,7 @@ pub(super) fn observe(
         }
         Stage::Recovered { event_id, receipt } => {
             ensure!(
-                inventory.events.len() == 2
+                inventory.events.len() == cockpit_cli::cross_wi_acceptance::EVENT_COUNT
                     && event_id != registered_id
                     && has_event(event_id, "WI-A", 1),
                 "final inventory does not contain the two observed events"

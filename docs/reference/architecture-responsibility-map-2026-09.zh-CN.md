@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 架构职责与依赖关系图
 description: 以当前源码证据记录观察、治理、生命周期、证据、执行和展示投影的职责边界，并为 P1-B 至 P3 提供后续调查边界。
 audience:
   - contributor
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: human:repository-owner
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 架构职责与依赖关系图

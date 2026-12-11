@@ -148,7 +148,12 @@ fn build_tools(tools: Tools, workspace: &Path, runner: &Path) -> Result<(i32, Pa
 }
 
 fn suite_success() -> Result<()> {
-    if env::var("SUITES_RESULT").as_deref() != Ok("success") {
+    let expected = if env::var("WINDOWS_SELECTED_SUITES").as_deref() == Ok("[]") {
+        "skipped"
+    } else {
+        "success"
+    };
+    if env::var("SUITES_RESULT").as_deref() != Ok(expected) {
         return Err("Windows matrix did not complete successfully".into());
     }
     Ok(())

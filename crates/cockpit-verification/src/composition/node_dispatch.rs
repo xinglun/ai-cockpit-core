@@ -43,17 +43,44 @@ pub(super) struct NodeProcessCustody {
     pub(super) identity: Option<ProcessGroupLeaderIdentity>,
 }
 
+pub(super) enum NodeCleanupUncertainty {
+    DescendantFallback(String),
+    Other(String),
+}
+
+impl NodeCleanupUncertainty {
+    pub(super) fn reason(self) -> String {
+        match self {
+            Self::DescendantFallback(reason) | Self::Other(reason) => reason,
+        }
+    }
+}
+
+pub(super) fn node_cleanup_uncertainty(
+    uncertainty: &crate::CleanupUncertainty,
+) -> NodeCleanupUncertainty {
+    let reason = bounded(&format!("{}: {}", uncertainty.phase, uncertainty.reason));
+    if uncertainty.phase == crate::FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED
+        && uncertainty.remaining_pids.is_empty()
+        && !uncertainty.remaining_pids_truncated
+    {
+        NodeCleanupUncertainty::DescendantFallback(reason)
+    } else {
+        NodeCleanupUncertainty::Other(reason)
+    }
+}
+
 pub(super) struct NodeExecution {
     pub(super) record: CompositionExecutionRecord,
     pub(super) result_unavailable: bool,
-    pub(super) cleanup_uncertainty: Option<String>,
+    pub(super) cleanup_uncertainty: Option<NodeCleanupUncertainty>,
     pub(super) custody: Option<NodeProcessCustody>,
 }
 
 pub(super) fn accept_node_execution(
     attempt: &mut CompositionAttempt,
     execution: NodeExecution,
-    cleanup_uncertainty: &mut Option<String>,
+    cleanup_uncertainty: &mut Option<NodeCleanupUncertainty>,
     execution_digests: &mut LiveExecutionRecordsDigest,
 ) -> bool {
     let NodeExecution {
@@ -154,9 +181,8 @@ pub(super) fn execute_node(
             if node_id != gate_expected_node {
                 return Err("composition launch node identity changed".into());
             }
-            let pending = read_active_process_attempt(
-                &gate_state_dir, &gate_attempt_id, owner_pid, node_id,
-            );
+            let pending =
+                read_active_process_attempt(&gate_state_dir, &gate_attempt_id, owner_pid, node_id);
             let occupied = pending.as_ref().is_ok_and(|attempt| {
                 attempt.active_process_group_id.is_some()
                     || attempt.active_process_group_identity.is_some()
@@ -200,7 +226,10 @@ pub(super) fn execute_node(
         Ok(())
     };
     let receipt = execute_bounded_with_process_observer_and_start_gate(
-        vec![verification_command], 1, observer, checked_start,
+        vec![verification_command],
+        1,
+        observer,
+        checked_start,
     );
     let start_observed = start_observed.load(Ordering::Acquire);
     let custody = custody.get().cloned();
@@ -227,11 +256,16 @@ pub(super) fn execute_node(
             let result_unavailable =
                 execution.is_none_or(|record| runtime_result_unavailable(record, start_observed));
             let cleanup_uncertainty = execution.map_or_else(
-                || Some("bounded_executor_missing_record".into()),
+                || {
+                    Some(NodeCleanupUncertainty::Other(
+                        "bounded_executor_missing_record".into(),
+                    ))
+                },
                 |record| {
-                    record.cleanup_uncertainty.as_ref().map(|uncertainty| {
-                        bounded(&format!("{}: {}", uncertainty.phase, uncertainty.reason))
-                    })
+                    record
+                        .cleanup_uncertainty
+                        .as_ref()
+                        .map(node_cleanup_uncertainty)
                 },
             );
             NodeExecution {
@@ -277,7 +311,8 @@ pub(super) fn execute_node(
                     predecessor_attempt_id: None,
                 },
                 result_unavailable,
-                cleanup_uncertainty: result_unavailable.then(|| bounded(&error.to_string())),
+                cleanup_uncertainty: result_unavailable
+                    .then(|| NodeCleanupUncertainty::Other(bounded(&error.to_string()))),
                 custody,
             }
         }

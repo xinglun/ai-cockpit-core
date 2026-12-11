@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Checks Catalog"
 description: "Repository quality and governance checks with explicit evidence boundaries."
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 keywords: [ai-cockpit, checks, governance, verification]
 ---
 

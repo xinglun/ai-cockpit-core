@@ -408,11 +408,33 @@ fn invalid_decision_is_visible_as_unknown() {
 
 #[test]
 fn archived_unclosed_recommends_close_decision() {
-    let text = render_human_outcome(&input(HumanDecisionProjection::Missing, true), "en");
-    assert!(
-        text.contains("record the explicit human close decision"),
-        "{text}"
-    );
+    let input = input(HumanDecisionProjection::Missing, true);
+    for (language, human_review, unrelated_progress) in [
+        (
+            "en",
+            "Ask an authorized person to review the archive and decide whether to close this Work Item",
+            "Unrelated work can continue.",
+        ),
+        (
+            "ja",
+            "担当者がアーカイブの証跡を確認し、この WI のクローズを判断",
+            "無関係な WI は継続できます。",
+        ),
+        (
+            "zh",
+            "请真人审阅归档证据并明确决定是否关闭这个 WI",
+            "无关 WI 可继续。",
+        ),
+    ] {
+        for view in [
+            super::OutcomeRenderView::Full,
+            super::OutcomeRenderView::Summary,
+        ] {
+            let text = super::render_human_outcome_with_view(&input, language, view);
+            assert!(text.contains(human_review), "{language}: {text}");
+            assert!(text.contains(unrelated_progress), "{language}: {text}");
+        }
+    }
 }
 
 #[test]

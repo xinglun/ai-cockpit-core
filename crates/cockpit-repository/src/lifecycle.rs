@@ -298,9 +298,11 @@ pub(super) use preflight_binding::{
     contract_digest, contract_digest_for_evidence, decision_state_name,
 };
 use processes::work_item_artifact_path_optional;
-pub(super) use processes::{record_process_results, record_process_start, work_item_artifact_path};
+pub(super) use processes::{
+    ACTIVE_PROCESS_CLEANUP_SCOPE, record_process_results, record_process_start,
+    work_item_artifact_path,
+};
 pub use processes::{work_item_process_cleanup_report, work_item_process_cleanup_with_caller};
-pub(crate) use recovery_admission::{require_current_retry_recovery_binding, supersede_contract_matches};
 use recovery_admission::{
     LegacyTerminalArchiveCapture, RecoveryPredecessor, existing_active_successor_binding,
     recovery_path_successor_receipt, reject_current_task_outcome_markers_in_legacy_archive,
@@ -309,6 +311,9 @@ use recovery_admission::{
 pub(super) use recovery_admission::{
     RECOVERY_DECISION_INVALID, recovery_decision_error, validate_archived_revalidation_evidence,
     validate_recovery_predecessor_bindings, validate_recovery_successor_binding,
+};
+pub(crate) use recovery_admission::{
+    require_current_retry_recovery_binding, supersede_contract_matches,
 };
 #[cfg(test)]
 use retry::prepare_retry_summary;
@@ -369,7 +374,7 @@ pub(crate) use verification_attempt_projection::{
     VERIFICATION_ATTEMPT_ADVISORY_UNAVAILABLE, VerificationAttemptAdvisory,
     current_verification_attempt_projection,
 };
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use verification_checkpoint::BEFORE_EXECUTION_CHECKPOINT_PUBLISH;
 use verification_checkpoint::VERIFICATION_ATTEMPT_SCHEMA_VERSION;
 pub(crate) use verification_checkpoint::VerificationExecutionCheckpoint;
@@ -391,9 +396,9 @@ pub(super) use verification_publication::{
     SignedHistoricalVerificationObservation, project_signed_historical_first_verification,
 };
 pub use verification_publication::{
-    record_existing_verification_attempt, record_verification_with_attempt, record_verification_with_caller,
-    verification_pending_attempt_hint,
-    record_verification_with_runtime, record_verification_with_snapshot,
+    record_existing_verification_attempt, record_verification_with_attempt,
+    record_verification_with_caller, record_verification_with_runtime,
+    record_verification_with_snapshot, verification_pending_attempt_hint,
 };
 #[cfg(test)]
 pub(super) use verification_publication::{

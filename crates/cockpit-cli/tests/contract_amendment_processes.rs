@@ -1841,12 +1841,29 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
         "the fault command, not merely its plan, ran"
     );
     let record = &receipt["executionRecords"][0];
-    assert_eq!(record["timeoutSeconds"], 1);
+    assert_eq!(
+        record["timeoutSeconds"], 1,
+        "the controlled fault must execute with the explicit one-second override"
+    );
     assert_eq!(record["timedOut"], mode == "timeout");
     if mode == "signal" {
         assert_eq!(record["terminationSignal"], 15);
     }
     assert_eq!(record["exitCode"], Value::Null);
+    #[cfg(target_os = "linux")]
+    if mode == "timeout" {
+        assert!(
+            record["terminationSignal"]
+                .as_i64()
+                .is_some_and(|signal| signal > 0),
+            "Linux owned wait must identify the timed-out child termination: {record}"
+        );
+        assert_eq!(
+            record["cleanupUncertainty"],
+            Value::Null,
+            "Linux supervisor must confirm owned cleanup before retry: {record}"
+        );
+    }
     let evidence = root.join(".ai/evidence");
     let prefix = format!("{WORK_ITEM_ID}.verification-attempt.");
     let failed_attempts = fs::read_dir(&evidence)
@@ -1922,13 +1939,44 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
         "reason": "Retry after the actual controlled timeout or signal; no old proof promotion.",
         "decidedAt": "2026-10-19T00:00:00Z", "resumeCondition": "Run all four declared checks"
     }), &runtime).expect("supported exact retry against actual failure");
-    assert_success(
-        &retained_cli(
-            root,
-            &["verify", "--work-item", WORK_ITEM_ID, "--workers", "1"],
-        ),
-        "actual four declared checks after the fault",
+    let retry = retained_cli(
+        root,
+        &["verify", "--work-item", WORK_ITEM_ID, "--workers", "1"],
     );
+    if !retry.status.success() {
+        let wire: Value =
+            serde_json::from_slice(&retry.stdout).expect("failed exact retry receipt");
+        let failures = wire["executionRecords"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|record| record["passed"] == false)
+            .map(|record| {
+                let streams = ["stdout", "stderr"].map(|field| {
+                    let bytes = record[field]
+                        .as_str()
+                        .and_then(|hex| hex::decode(hex).ok())
+                        .unwrap_or_default();
+                    String::from_utf8_lossy(&bytes).into_owned()
+                });
+                (
+                    record["nodeId"].clone(),
+                    record["timeoutSeconds"].clone(),
+                    record["elapsedMs"].clone(),
+                    record["timedOut"].clone(),
+                    record["exitCode"].clone(),
+                    record["terminationSignal"].clone(),
+                    streams,
+                )
+            })
+            .collect::<Vec<_>>();
+        panic!(
+            "actual four declared checks after {mode} failed: status={} diagnostic={} failed_nodes={failures:?} stderr={}",
+            retry.status,
+            wire["diagnosticSummary"],
+            String::from_utf8_lossy(&retry.stderr)
+        );
+    }
     let current: Value = serde_json::from_slice(&fs::read(&canonical).expect("new canonical"))
         .expect("new current envelope");
     assert_eq!(current["passed"], true);
@@ -1939,6 +1987,18 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
     assert_eq!(current["receipt"]["nodesExecuted"], 4);
     assert_eq!(current["receipt"]["processesSpawned"], 4);
     assert_eq!(current["receipt"]["nodesReused"], 0);
+    let retry_records = current["receipt"]["executionRecords"]
+        .as_array()
+        .expect("fresh retry records");
+    assert_eq!(retry_records.len(), RETAINED_FIXTURE_CHECKS.len());
+    for record in retry_records {
+        assert_eq!(
+            record["timeoutSeconds"],
+            cockpit_protocol::DEFAULT_VERIFICATION_TIMEOUT_SECONDS,
+            "the explicit fault timeout must not constrain the fresh checks: {record}"
+        );
+        assert_eq!(record["timedOut"], false, "{record}");
+    }
     assert_eq!(
         fs::read(&failed_attempts[0].0).expect("preserved actual failure"),
         failed_attempts[0].1

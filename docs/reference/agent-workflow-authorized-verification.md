@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Bounded authorization and managed verification"
-description: "Bounded authorization and managed verification"
+description: "Determine what a task grant permits and verify within that scope without reusing stale approval."
 audience:
   - adopter
   - contributor
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Bounded authorization and managed verification
@@ -33,6 +33,8 @@ lastVerifiedBy: documentation-acceptance
 
 ## Bounded task authorization
 
+Rule ID: `authorization.bounded-task`
+
 Opt in with a complete native `governanceProfile.taskAuthorization` policy; legacy and strict mode remain unchanged. Initial CLI `start --task-authorization <policy.json>` and MCP `work_item_start` with `taskAuthorization` save this typed policy. For a new owner decision, use staged start (`prepare:false` in MCP; omit CLI `--prepare`) so all declarations and source references are present before preflight, actual owner review and checkpoint. MCP's existing prepared default remains `true`.
 
 The policy contains `schemaVersion:1`, an explicit `agentActor`, `authoritySource`, finite `allowedActions`, a subset `closeoutActions`, optional RFC3339 `expiresAt`, and an explicit `publicTarget` (`provider`, `repository`, `baseBranch`) when public actions are included. The native owner decision binds repository, Work Item, goal, paths, actions and verification standard. A caller file, actor string, or self-declared source is not human or external identity authentication. No host/provider approval is granted by this local mechanism.
@@ -43,8 +45,9 @@ Resume with per-WI CLI `work-item status --json --authorization-request <request
 
 Authority ends on delivery completion, withdrawal or the declared deadline, whichever happens first. To narrow the exact current grant, record `taskAuthorizationTermination` through controls with `schemaVersion:1`, current `grantId`, `decision:"withdrawn"` or `"completed"`, explicit `caller` and `reason`. The immutable bound record is idempotent and cannot restore authority or manufacture business success. Expiry is checked again at each boundary; a child is not started when the remaining time cannot fit its immutable declared budget. An already running effect is observed at its safe boundary, not blindly rolled back.
 
-Archived work permits only declared remaining delivery/resource actions. After a separately valid native human close, only explicitly preauthorized native closeout publication and auxiliary cleanup remain eligible; source work cannot reopen. Mark delivery completed when these duties finish, or stop at withdrawal/deadline. Human close remains separate. This feature is opt-in source functionality; this Work Item does not enable it for itself, replace the shared Runtime, enable external B, or activate production permissions.
+Archived work permits only declared remaining delivery/resource actions. After a separately valid native human close, only explicitly preauthorized native closeout publication and auxiliary cleanup remain eligible; source work cannot reopen. Mark delivery completed when these duties finish, or stop at withdrawal/deadline. Human close remains separate. It is opt-in and does not authorize its own Work Item, replace a shared Runtime, or grant external or production access.
 
+Contract `scope` may contain exact paths, supported directory-prefix forms such as `src/**`, or `*` in a filename component beneath literal directories. `*` does not cross `/`; authorization requests still name exact relative paths. Runtime checks path membership separately from pattern overlap. Unsafe or unsupported membership is unknown and cannot authorize, while any matching or unknown `outOfScope` rule denies the path. A bounded filename pattern can cover digest-named receipts for one Work Item without adding one exact scope path per receipt.
 
 ## Managed cheap-first verification entry
 

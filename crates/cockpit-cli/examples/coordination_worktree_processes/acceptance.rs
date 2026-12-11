@@ -152,7 +152,8 @@ fn observe_serial(binary: &Path, root: &Path) -> Result<Value> {
         "true",
     ]))?;
     ensure!(
-        verified["passed"] == true && verified["processesSpawned"] == 1,
+        verified["passed"] == true
+            && verified["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
         "serial verification did not execute exactly once"
     );
     Ok(verified)
@@ -325,6 +326,43 @@ fn prepare_marker_fixture(root: &Path, marker: &Path) -> Result<()> {
     Ok(())
 }
 
+fn verify_bound_cache_hit(
+    predecessor: &Value,
+    result: &Value,
+    generations: Value,
+    reusable_node: &str,
+    marker: &Path,
+) -> Result<()> {
+    let record = |attempt: &Value| -> Result<Value> {
+        attempt["executionRecords"]
+            .as_array()
+            .and_then(|records| records.iter().find(|r| r["nodeId"] == reusable_node))
+            .cloned()
+            .context("missing cache-eligible native utility record")
+    };
+    let source = record(predecessor)?;
+    let hit = record(result)?;
+    ensure!(
+        result["passed"] == true
+            && result["attemptId"] != predecessor["attemptId"]
+            && result["processesSpawned"] == 1
+            && result["supervisorReceipt"]["registeredScope"]["participantGenerations"]
+                == generations,
+        "only the marker node may execute in the new scoped receipt: {result}"
+    );
+    ensure!(
+        (source["spawned"] == true || source["reused"] == true)
+            && hit["identityDigest"] == source["identityDigest"]
+            && hit["outputDigest"] == source["outputDigest"]
+            && hit["reused"] == true
+            && hit["spawned"] == false
+            && hit["passed"] == true
+            && hit["predecessorAttemptId"] == predecessor["attemptId"],
+        "cache hit must identify its actual historical execution: {hit}"
+    );
+    verify_native_marker(marker, result)
+}
+
 fn verify_native_marker(marker: &Path, result: &Value) -> Result<()> {
     let record = result["executionRecords"]
         .as_array()
@@ -350,6 +388,14 @@ fn verify_native_marker(marker: &Path, result: &Value) -> Result<()> {
 }
 
 pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
+    let mut report = run_contract_case(binary, repository, false)?;
+    run_contract_case(binary, repository, true)?;
+    report[cockpit_cli::cross_wi_acceptance::CROSS_GENERATION_PROVENANCE] = json!(true);
+    cockpit_cli::cross_wi_acceptance::validate_report(&report)?;
+    Ok(report)
+}
+
+fn run_contract_case(binary: &Path, repository: &Path, reusable: bool) -> Result<Value> {
     let guides = guide_checks(repository)?;
     let temporary = tempfile::Builder::new()
         .prefix("ai-cockpit-cross-wi-")
@@ -405,10 +451,12 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
     let c = Worktree::observe(&fixture, "wi-c", "WI-C", "unrelated-check", "env", &[])?;
     let input_a = fixture.join("registration-a.json");
     write_json(&input_a, &a.registration(repository_id, &runtime, 1))?;
-    write_json(
-        &fixture.join("registration-b.json"),
-        &b.registration(repository_id, &runtime, 1),
-    )?;
+    let mut owner_registration = b.registration(repository_id, &runtime, 1);
+    if reusable {
+        owner_registration["declaration"]["compositionVerification"]["reusableNodes"] =
+            json!([a.node]);
+    }
+    write_json(&fixture.join("registration-b.json"), &owner_registration)?;
     write_json(
         &fixture.join("registration-c.json"),
         &c.registration(repository_id, &runtime, 1),
@@ -436,6 +484,10 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
         "process-composition",
     );
     let dependent_path = fixture.join("composition.json");
+    if reusable {
+        let timeout_to_seed_predecessor_cache = 2;
+        dependent_input["timeoutSeconds"] = json!(timeout_to_seed_predecessor_cache);
+    }
     write_json(&dependent_path, &dependent_input)?;
     let first: Value = serde_json::from_slice(&super::dependent_result(binary, &fixture)?)?;
     let preconditions = first["result"]["preconditions"]
@@ -456,6 +508,10 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
     );
     verify_native_marker(&marker, &first["result"])?;
     fs::remove_file(&marker)?;
+    if reusable {
+        dependent_input["timeoutSeconds"] = json!(1);
+        write_json(&dependent_path, &dependent_input)?;
+    }
     let registration_bytes = fs::read(&input_a)?;
     let dependent_bytes = fs::read(&dependent_path)?;
 
@@ -536,7 +592,47 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
             "unrelated-composition",
         ),
     )?;
+    let prior_provider_head = git_text(&a.root, &["rev-parse", "HEAD"])?;
+    git_text(
+        &a.root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "independent provider progress",
+        ],
+    )?;
+    ensure!(git_text(&a.root, &["rev-parse", "HEAD"])? != prior_provider_head);
+    ensure!(
+        inspect()?["staleHeadRegistrations"][a.id]["head"] == prior_provider_head,
+        "known stale provider must be visible without treating old registration as current"
+    );
+    let held = runtime_call(binary, &b.root, &["work-item", "composition"])
+        .args(["--id", b.id, "--generation", "1", "--input"])
+        .arg(&dependent_path)
+        .output()?;
+    ensure!(
+        !held.status.success()
+            && String::from_utf8_lossy(&held.stderr)
+                .contains("registration_head_refresh_required:WI-A")
+            && !marker.exists(),
+        "a known provider HEAD drift must hold actual dependent execution before spawn: {:?}",
+        held
+    );
+    let outcome = output_json(&mut runtime_call(
+        binary,
+        &b.root,
+        &["work-item", "outcome", "--id", b.id, "--json"],
+    ))?;
+    ensure!(
+        outcome["collaboration"]["state"] == "blocked"
+            && outcome["collaboration"]["nextAction"]
+                .as_str()
+                .is_some_and(|action| action.contains("current HEAD and generation")),
+        "dependent Outcome must name the next legal recovery: {outcome}"
+    );
     let observations = super::observe_unrelated_compositions(binary, &fixture)?;
+    git_text(&a.root, &["reset", "--soft", &prior_provider_head])?;
     let [unrelated, repeated, changed] = observations.as_slice() else {
         anyhow::bail!("expected three unrelated composition receipts")
     };
@@ -562,6 +658,93 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
             receipt: &recovery,
         },
     )?;
+    let receipt = &recovered["result"];
+    let recovered_scope = &receipt["supervisorReceipt"]["registeredScope"];
+    ensure!(
+        recovered_scope["ownerWorkItemId"] == b.id
+            && recovered_scope["participantGenerations"] == json!({a.id: 2, b.id: 1}),
+        "original observed receipt must bind every participant generation: {recovered_scope}"
+    );
+    let prior_id = receipt["attemptId"]
+        .as_str()
+        .context("missing recovered attempt ID")?;
+    let prior_path = root
+        .join(".git/.ai-cockpit/coordination/v1/compositions")
+        .join(format!(
+            "composition-{}.json",
+            hex::encode(prior_id.as_bytes())
+        ));
+    let prior_bytes = fs::read(&prior_path)?;
+    let applicability = || {
+        let outcome = output_json(&mut runtime_call(
+            binary,
+            &b.root,
+            &["work-item", "outcome", "--id", b.id, "--json"],
+        ))?;
+        Ok::<_, anyhow::Error>(outcome["collaboration"]["compositionApplicability"].clone())
+    };
+    ensure!(applicability()? == "current");
+    let same_content_new_generation = fixture.join("registration-a-generation-3.json");
+    write_json(
+        &same_content_new_generation,
+        &a.registration(repository_id, &runtime, 3),
+    )?;
+    checked(
+        runtime_call(binary, &a.root, &["work-item", "coordination", "register"])
+            .arg("--input")
+            .arg(&same_content_new_generation),
+    )?;
+    ensure!(
+        applicability()? == "stale" && fs::read(&prior_path)? == prior_bytes,
+        "an old result must remain readable but not current after an exact generation-only advance"
+    );
+    fs::remove_file(&marker)?;
+    let start_current_candidate = || {
+        output_json(
+            runtime_call(binary, &b.root, &["work-item", "composition"])
+                .args(["--id", b.id, "--generation", "1", "--input"])
+                .arg(&dependent_path),
+        )
+    };
+    let current = start_current_candidate()?;
+    ensure!(
+        current["result"]["passed"] == true
+            && current["result"]["attemptId"] != prior_id
+            && current["result"]["binding"]["participantHeads"]
+                == receipt["binding"]["participantHeads"]
+            && current["result"]["binding"]["contractDigests"]
+                == receipt["binding"]["contractDigests"]
+            && current["result"]["supervisorReceipt"]["registeredScope"]["participantGenerations"]
+                == json!({a.id: 3, b.id: 1})
+            && applicability()? == "current"
+            && fs::read(&prior_path)? == prior_bytes,
+        "only an admitted new attempt is current, without rewriting original evidence: {current}"
+    );
+    if reusable {
+        verify_bound_cache_hit(
+            receipt,
+            &current["result"],
+            json!({a.id: 3, b.id: 1}),
+            a.node,
+            &marker,
+        )?;
+        fs::remove_file(&marker)?;
+        let same_generation = start_current_candidate()?;
+        verify_bound_cache_hit(
+            &current["result"],
+            &same_generation["result"],
+            json!({a.id: 3, b.id: 1}),
+            a.node,
+            &marker,
+        )?;
+        ensure!(
+            applicability()? == "current" && fs::read(&prior_path)? == prior_bytes,
+            "same-generation cache reuse must retain the original receipt"
+        );
+    } else {
+        ensure!(current["result"]["processesSpawned"] == 2);
+        verify_native_marker(&marker, &current["result"])?;
+    }
     let schema_digest = digest_json(&report["mcpCoordinationSchema"])?;
     let observations = json!({
         "state": "passed", "linkedWorktrees": linked,
@@ -571,8 +754,8 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
         "environmentDriftCheckPending": check["pending"],
         "mcpEnvironmentDriftReadOnly": mcp_check["writePerformed"] == false,
         "mcpEnvironmentDriftEventId": event, "affectedProcessDeniedBeforeSpawn": !denied.status.success(),
-        "unrelatedProcessContinued": unrelated["result"]["processesSpawned"] == 1,
-        "changedEnvironmentReexecutedUnrelatedCheck": changed["result"]["processesSpawned"] == 1,
+        "unrelatedProcessContinued": unrelated["result"]["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
+        "changedEnvironmentReexecutedUnrelatedCheck": changed["result"]["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
         "recoveryRecorded": inventory["recoveryRecorded"],
         "postRecoveryProcesses": recovered["result"]["processesSpawned"],
         "mcpCoordinationSchemaDigest": schema_digest, "ordinaryWorkItemGuideChecks": guides,

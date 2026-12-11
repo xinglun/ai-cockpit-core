@@ -186,8 +186,18 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
                 "ci_hci_mcp_legacy_closeout_root_record",
                 Some("crates/cockpit-repository/tests/formal/legacy_closeout_root_record.rs"),
             ),
-            O::covered(Governance, "legacy closeout extension", "ci_hci_mcp_legacy_closeout_extension", Some("crates/cockpit-repository/tests/formal/legacy_closeout_extension_record.rs")),
-            O::covered(Governance, "legacy closeout extension resume", "ci_hci_mcp_legacy_closeout_extension", Some("crates/cockpit-repository/tests/formal/legacy_closeout_extension_record.rs")),
+            O::covered(
+                Governance,
+                "legacy closeout extension",
+                "ci_hci_mcp_legacy_closeout_extension",
+                Some("crates/cockpit-repository/tests/formal/legacy_closeout_extension_record.rs"),
+            ),
+            O::covered(
+                Governance,
+                "legacy closeout extension resume",
+                "ci_hci_mcp_legacy_closeout_extension",
+                Some("crates/cockpit-repository/tests/formal/legacy_closeout_extension_record.rs"),
+            ),
         ],
         BoundaryKind::Mixed(Recover) => vec![
             O::covered(
@@ -196,8 +206,18 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
                 "ci_hci_mcp_work_item_retry_summary",
                 Some("crates/cockpit-repository/tests/formal/work_item_retry_summary.rs"),
             ),
-            O::covered(Governance, "successor", "ci_hci_mcp_successor_recovery", Some("crates/cockpit-repository/tests/formal/successor_projection_member.rs")),
-            O::covered(Governance, "supersede", "ci_hci_mcp_supersede_recovery", Some("crates/cockpit-repository/tests/formal/supersede_recovery_binding.rs")),
+            O::covered(
+                Governance,
+                "successor",
+                "ci_hci_mcp_successor_recovery",
+                Some("crates/cockpit-repository/tests/formal/successor_projection_member.rs"),
+            ),
+            O::covered(
+                Governance,
+                "supersede",
+                "ci_hci_mcp_supersede_recovery",
+                Some("crates/cockpit-repository/tests/formal/supersede_recovery_binding.rs"),
+            ),
         ],
         BoundaryKind::Mixed(Controls) => vec![
             O::covered(
@@ -224,15 +244,52 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
                 "ci_hci_mcp_test_finding_review_record",
                 Some("crates/cockpit-repository/tests/formal/test_finding_review_record.rs"),
             ),
-            O::covered(Governance, "scenario coverage only", "ci_hci_mcp_scenario_coverage_record", Some("crates/cockpit-repository/tests/formal/scenario_coverage_record.rs")),
-            O::covered(Governance, "evidence classes only", "ci_hci_mcp_evidence_class_record", Some("crates/cockpit-repository/tests/formal/evidence_class_record.rs")),
-            O::covered(Governance, "final dimensions only", "ci_hci_mcp_final_dimensions_control_boundary", Some("crates/cockpit-repository/tests/formal/final_dimensions_context.rs")),
-            O::covered(Governance, "mixed decision and controls", "ci_hci_mcp_mixed_governance_publication", Some("crates/cockpit-repository/tests/formal/mixed_governance_publication.rs")),
-            O::covered(Governance, "acceptance evidence only", "ci_hci_mcp_acceptance_control_binding", Some("crates/cockpit-repository/tests/formal/acceptance_control_binding.rs")),
-            O::covered(Governance, "intent alignment only", "ci_hci_mcp_intent_alignment_control", Some("crates/cockpit-repository/tests/formal/intent_alignment_control_record.rs")),
-            O::covered(Governance, "standard governance controls", "ci_hci_mcp_standard_controls_atomic_projection", Some("crates/cockpit-repository/tests/formal/intent_alignment_control_record.rs")),
+            O::covered(
+                Governance,
+                "scenario coverage only",
+                "ci_hci_mcp_scenario_coverage_record",
+                Some("crates/cockpit-repository/tests/formal/scenario_coverage_record.rs"),
+            ),
+            O::covered(
+                Governance,
+                "evidence classes only",
+                "ci_hci_mcp_evidence_class_record",
+                Some("crates/cockpit-repository/tests/formal/evidence_class_record.rs"),
+            ),
+            O::covered(
+                Governance,
+                "final dimensions only",
+                "ci_hci_mcp_final_dimensions_control_boundary",
+                Some("crates/cockpit-repository/tests/formal/final_dimensions_context.rs"),
+            ),
+            O::covered(
+                Governance,
+                "mixed decision and controls",
+                "ci_hci_mcp_mixed_governance_publication",
+                Some("crates/cockpit-repository/tests/formal/mixed_governance_publication.rs"),
+            ),
+            O::covered(
+                Governance,
+                "acceptance evidence only",
+                "ci_hci_mcp_acceptance_control_binding",
+                Some("crates/cockpit-repository/tests/formal/acceptance_control_binding.rs"),
+            ),
+            O::covered(
+                Governance,
+                "intent alignment only",
+                "ci_hci_mcp_intent_alignment_control",
+                Some("crates/cockpit-repository/tests/formal/intent_alignment_control_record.rs"),
+            ),
+            O::covered(
+                Governance,
+                "standard governance controls",
+                "ci_hci_mcp_standard_controls_atomic_projection",
+                Some("crates/cockpit-repository/tests/formal/intent_alignment_control_record.rs"),
+            ),
         ],
-        BoundaryKind::Mixed(ArchiveSettlement) => vec![registered_recovery(tool, PROTECTED_ARCHIVE_SETTLEMENT.step)],
+        BoundaryKind::Mixed(ArchiveSettlement) => {
+            vec![registered_recovery(tool, PROTECTED_ARCHIVE_SETTLEMENT.step)]
+        }
         BoundaryKind::Mixed(Verify) => vec![
             registered_recovery(tool, RETAINED_VERIFICATION_RECORD.step),
             O::covered(
@@ -241,8 +298,18 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
                 "ci_hci_scope_old_green_mcp",
                 Some(scope_proof),
             ),
-            O::covered(Execution, "explicit command execution", "ci_hci_mcp_explicit_verification_admission", Some("crates/cockpit-verification/tests/formal/ordinary_verification_reuse.rs")),
-            O::covered(Execution, "detected command execution", "ci_hci_mcp_detected_verification_native", Some("crates/cockpit-verification/tests/formal/ordinary_verification_reuse.rs")),
+            O::covered(
+                Execution,
+                "explicit command execution",
+                "ci_hci_mcp_explicit_verification_admission",
+                Some("crates/cockpit-verification/tests/formal/ordinary_verification_reuse.rs"),
+            ),
+            O::covered(
+                Execution,
+                "detected command execution",
+                "ci_hci_mcp_detected_verification_native",
+                Some("crates/cockpit-verification/tests/formal/ordinary_verification_reuse.rs"),
+            ),
         ],
         BoundaryKind::Mixed(Parallel) => vec![O::covered(
             Governance,
@@ -269,16 +336,38 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
                 "ci_hci_mcp_coordination_impact_binding",
                 Some("crates/cockpit-repository/tests/formal/coordination_impact_binding.rs"),
             ),
-            O::covered(Governance, "request-pause", "ci_hci_mcp_coordination_pause_request", Some("crates/cockpit-repository/tests/formal/coordination_pause_request.rs")),
-            O::covered(Governance, "track-unknown-composition", "ci_hci_mcp_coordination_track_unknown", Some("crates/cockpit-repository/tests/formal/coordination_tracking_binding.rs")),
-            O::covered(Governance, "pause-unknown-composition", "ci_hci_mcp_pause_unconfirmed_refusal", Some("crates/cockpit-repository/tests/formal/coordination_confirmed_pause_binding.rs")),
+            O::covered(
+                Governance,
+                "request-pause",
+                "ci_hci_mcp_coordination_pause_request",
+                Some("crates/cockpit-repository/tests/formal/coordination_pause_request.rs"),
+            ),
+            O::covered(
+                Governance,
+                "track-unknown-composition",
+                "ci_hci_mcp_coordination_track_unknown",
+                Some("crates/cockpit-repository/tests/formal/coordination_tracking_binding.rs"),
+            ),
+            O::covered(
+                Governance,
+                "pause-unknown-composition",
+                "ci_hci_mcp_pause_unconfirmed_refusal",
+                Some(
+                    "crates/cockpit-repository/tests/formal/coordination_confirmed_pause_binding.rs",
+                ),
+            ),
             O::covered(
                 Governance,
                 "acknowledge",
                 "ci_hci_mcp_coordination_acknowledge_binding",
                 Some("crates/cockpit-repository/tests/formal/coordination_acknowledge_binding.rs"),
             ),
-            O::covered(Governance, "resume", "ci_hci_mcp_coordination_resume_binding", Some("crates/cockpit-repository/tests/formal/coordination_resume_binding.rs")),
+            O::covered(
+                Governance,
+                "resume",
+                "ci_hci_mcp_coordination_resume_binding",
+                Some("crates/cockpit-repository/tests/formal/coordination_resume_binding.rs"),
+            ),
             O::covered(
                 Governance,
                 "recover",
@@ -300,8 +389,12 @@ fn obligations(tool: ToolName, boundary: Boundary) -> Vec<Obligation> {
 
 fn registered_recovery(tool: ToolName, expected_step: &'static str) -> Obligation {
     match tool.workflow_enrollment() {
-        Some(entry) if entry.action == expected_step =>
-            Obligation::covered(Effect::Governance, entry.action, entry.gate, Some(entry.proof)),
+        Some(entry) if entry.action == expected_step => Obligation::covered(
+            Effect::Governance,
+            entry.action,
+            entry.gate,
+            Some(entry.proof),
+        ),
         _ => Obligation::pending(Effect::Governance, expected_step),
     }
 }
@@ -355,25 +448,29 @@ fn decoded_action(call: &ToolCall<'_>) -> Option<&'static str> {
                 Some("preflight decision evidence")
             } else if controls.get("testFindingReview").is_some() {
                 Some("test finding review")
-            } else if controls.as_object().is_some_and(|object| {
-                object.len() == 1 && object.contains_key("scenarioCoverage")
-            }) {
+            } else if controls
+                .as_object()
+                .is_some_and(|object| object.len() == 1 && object.contains_key("scenarioCoverage"))
+            {
                 Some("scenario coverage only")
-            } else if controls.as_object().is_some_and(|object| {
-                object.len() == 1 && object.contains_key("evidenceClasses")
-            }) {
+            } else if controls
+                .as_object()
+                .is_some_and(|object| object.len() == 1 && object.contains_key("evidenceClasses"))
+            {
                 Some("evidence classes only")
-            } else if controls.as_object().is_some_and(|object| {
-                object.len() == 1 && object.contains_key("finalDimensions")
-            }) {
+            } else if controls
+                .as_object()
+                .is_some_and(|object| object.len() == 1 && object.contains_key("finalDimensions"))
+            {
                 Some("final dimensions only")
             } else if controls.as_object().is_some_and(|object| {
                 object.len() == 1 && object.contains_key("acceptanceEvidence")
             }) {
                 Some("acceptance evidence only")
-            } else if controls.as_object().is_some_and(|object| {
-                object.len() == 1 && object.contains_key("intentAlignment")
-            }) {
+            } else if controls
+                .as_object()
+                .is_some_and(|object| object.len() == 1 && object.contains_key("intentAlignment"))
+            {
                 Some("intent alignment only")
             } else if controls.get("decisionEvidence").is_some() {
                 Some("mixed decision and controls")
@@ -426,15 +523,24 @@ fn decoded_action(call: &ToolCall<'_>) -> Option<&'static str> {
 
 fn explicitly_read_only_mixed_call(call: &ToolCall<'_>) -> bool {
     match call {
-        ToolCall::WorkItemOutcome(OutcomeInput { delivery: false, .. })
+        ToolCall::WorkItemOutcome(OutcomeInput {
+            delivery: false, ..
+        })
         | ToolCall::KnowledgeQuery(KnowledgeInput::Experience(..))
         | ToolCall::WorkItemMaterialCandidateFreeze(FreezeInput::Plan(..))
         | ToolCall::WorkItemSettleArchive(_, None)
         | ToolCall::Verify(VerifyInput::Declared { .. })
-        | ToolCall::Verify(VerifyInput::Command { work_item_id: None, plan_only: true, .. })
+        | ToolCall::Verify(VerifyInput::Command {
+            work_item_id: None,
+            plan_only: true,
+            ..
+        })
         | ToolCall::WorkItemParallel(ParallelInput::Inspect(..) | ParallelInput::List)
         | ToolCall::WorkItemCoordination(CoordinationInput::Inspect)
-        | ToolCall::WorkItemEnvironmentDrift { mode: EnvironmentDriftMode::Check, .. } => true,
+        | ToolCall::WorkItemEnvironmentDrift {
+            mode: EnvironmentDriftMode::Check,
+            ..
+        } => true,
         ToolCall::WorkItemControls(_, controls) => controls.get("archivedRecoveryPlan").is_some(),
         _ => false,
     }
@@ -641,6 +747,10 @@ fn issues(
         .collect()
 }
 
+#[cfg(test)]
+#[path = "workflow_intake/authority_gate.rs"]
+mod authority_gate;
+
 fn manifests() -> (BTreeSet<String>, std::path::PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let content =
@@ -665,7 +775,8 @@ fn inventory_issues(gates: &BTreeSet<String>, root: &Path) -> Vec<String> {
 #[test]
 fn all_mcp_workflow_intakes_are_enrolled() {
     let (gates, root) = manifests();
-    let issues = inventory_issues(&gates, &root);
+    let mut issues = inventory_issues(&gates, &root);
+    issues.extend(authority_gate::check_current(&root));
     assert!(
         issues.is_empty(),
         "MCP workflow intake coverage gaps:\n{}",
@@ -684,7 +795,9 @@ fn execution_enrollment_requires_proof_even_with_a_registered_native_gate() {
     )));
     assert_eq!(
         issues(ToolName::WorkItemComposition, boundary, &gates, &root),
-        ["work_item_composition/composition worktree and execution (Execution): missing workflow proof"]
+        [
+            "work_item_composition/composition worktree and execution (Execution): missing workflow proof"
+        ]
     );
 }
 
@@ -718,8 +831,14 @@ fn protected_archive_apply_requires_its_exact_recovery_mode() {
         "settlementBindingDigest":format!("sha256:{}", "a".repeat(64)),
     });
     let apply = decode_tool_arguments(tool, &request).unwrap();
-    assert!(matches!(apply.call, ToolCall::WorkItemSettleArchive(_, Some(_))));
-    assert_eq!(decoded_action(&apply.call), Some(PROTECTED_ARCHIVE_SETTLEMENT.step));
+    assert!(matches!(
+        apply.call,
+        ToolCall::WorkItemSettleArchive(_, Some(_))
+    ));
+    assert_eq!(
+        decoded_action(&apply.call),
+        Some(PROTECTED_ARCHIVE_SETTLEMENT.step)
+    );
     assert!(decoded_has_declared_mode(&apply.call));
     assert!(decoded_has_declared_mode(&plan.call));
     let enrollment = tool.workflow_enrollment().unwrap();
@@ -730,50 +849,90 @@ fn protected_archive_apply_requires_its_exact_recovery_mode() {
     assert!(gates.remove(PROTECTED_ARCHIVE_SETTLEMENT.gate));
     assert_eq!(
         issues(tool, tool.workflow_boundary(), &gates, &root),
-        ["work_item_settle_archive/apply protected archive settlement (Governance): native gate is not registered"]
+        [
+            "work_item_settle_archive/apply protected archive settlement (Governance): native gate is not registered"
+        ]
     );
     let undeclared = json!({"workItemId":"WI-X","receipt":{"decision":"unknown"}});
     let decoded = decode_tool_arguments(ToolName::WorkItemRecover, &undeclared).unwrap();
     assert_eq!(decoded_action(&decoded.call), None);
-    assert!(!decoded_has_declared_mode(&decoded.call), "unclassified accepted request is not a read-only mode");
+    assert!(
+        !decoded_has_declared_mode(&decoded.call),
+        "unclassified accepted request is not a read-only mode"
+    );
     let missing_ticket = json!({"workItemId":"WI-X","action":"apply"});
     assert!(decode_tool_arguments(tool, &missing_ticket).is_err());
 
-    let retained = json!({"workItemId":"WI-X","recordExistingAttempt":format!("sha256:{}", "b".repeat(64))});
+    let retained =
+        json!({"workItemId":"WI-X","recordExistingAttempt":format!("sha256:{}", "b".repeat(64))});
     let verify = decode_tool_arguments(ToolName::Verify, &retained).unwrap();
-    assert_eq!(decoded_action(&verify.call), Some(RETAINED_VERIFICATION_RECORD.step));
+    assert_eq!(
+        decoded_action(&verify.call),
+        Some(RETAINED_VERIFICATION_RECORD.step)
+    );
     assert!(decoded_has_declared_mode(&verify.call));
     let entry = ToolName::Verify.workflow_enrollment().unwrap();
     assert_eq!(entry.gate, RETAINED_VERIFICATION_RECORD.gate);
     assert_eq!(entry.proof, RETAINED_VERIFICATION_RECORD.proof);
     let manifest: Value = serde_json::from_slice(
-        &std::fs::read(root.join("tests/ci/repository_gate_manifest.json")).unwrap()
-    ).unwrap();
+        &std::fs::read(root.join("tests/ci/repository_gate_manifest.json")).unwrap(),
+    )
+    .unwrap();
     let rows = manifest["gates"].as_array().unwrap();
     for contract in [PROTECTED_ARCHIVE_SETTLEMENT, RETAINED_VERIFICATION_RECORD] {
-        let visible = contract.visible_evidence.expect("real public recovery evidence");
+        let visible = contract
+            .visible_evidence
+            .expect("real public recovery evidence");
         let covered = |rows: &[Value]| {
             root.join(visible.proof).is_file()
-                && rows.iter().filter(|row| visible.matches(
-                    row["id"].as_str().unwrap_or_default(),
-                    row["command"].as_array().into_iter().flatten().filter_map(Value::as_str),
-                    row["impactInputs"].as_array().into_iter().flatten().filter_map(Value::as_str),
-                )).count() == 1
+                && rows
+                    .iter()
+                    .filter(|row| {
+                        visible.matches(
+                            row["id"].as_str().unwrap_or_default(),
+                            row["command"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str),
+                            row["impactInputs"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str),
+                        )
+                    })
+                    .count()
+                    == 1
         };
-        assert!(covered(rows), "missing public evidence binding: {}", contract.step);
+        assert!(
+            covered(rows),
+            "missing public evidence binding: {}",
+            contract.step
+        );
         let mut wrong_proof = rows.clone();
-        let row = wrong_proof.iter_mut().find(|row| row["id"].as_str() == Some(visible.gate)).unwrap();
-        row["impactInputs"].as_array_mut().unwrap().retain(|path| path.as_str() != Some(visible.proof));
-        assert!(!covered(&wrong_proof), "unbound public evidence proof looked valid");
+        let row = wrong_proof
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some(visible.gate))
+            .unwrap();
+        row["impactInputs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|path| path.as_str() != Some(visible.proof));
+        assert!(
+            !covered(&wrong_proof),
+            "unbound public evidence proof looked valid"
+        );
     }
     assert!(matches!(
         RETAINED_VERIFICATION_RECORD.credential,
         cockpit_interface::recovery_workflow::RecoveryCredential::AuthorizedStatus {
-            cli_status:"work-item status", mcp_status:"work_item_status", binding:"attemptId"
+            cli_status: "work-item status",
+            mcp_status: "work_item_status",
+            binding: "attemptId"
         }
     ));
     let source = json!({"workItemId":"WI-X"});
     let caller_status = decode_tool_arguments(ToolName::WorkItemStatus, &source).unwrap();
     assert_eq!(caller_status.call.tool(), ToolName::WorkItemStatus);
-
 }

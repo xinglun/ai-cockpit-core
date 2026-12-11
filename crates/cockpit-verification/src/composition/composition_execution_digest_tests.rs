@@ -16,6 +16,7 @@ fn supervised_attempt() -> CompositionAttempt {
         attempt_id: attempt.attempt_id.clone(),
         run_nonce: "fixture".into(),
         generation: 1,
+        registered_scope: None,
         owner: fingerprint.clone(),
         supervisor: fingerprint,
         linux_boot_id: None,
@@ -157,7 +158,9 @@ fn unknown_execution_publishes_exact_prefix_without_releasing_custody() {
         NodeExecution {
             record: record.clone(),
             result_unavailable: true,
-            cleanup_uncertainty: Some("no terminal observation".into()),
+            cleanup_uncertainty: Some(NodeCleanupUncertainty::Other(
+                "no terminal observation".into()
+            )),
             custody: Some(NodeProcessCustody {
                 group_id: 42,
                 identity: Some(fingerprint.clone()),
@@ -168,7 +171,7 @@ fn unknown_execution_publishes_exact_prefix_without_releasing_custody() {
     ));
     attempt.passed = false;
     set_execution_outcome(&mut attempt);
-    retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap());
+    retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap().reason());
     assert_eq!(
         attempt.execution_outcome,
         CompositionExecutionOutcome::Unknown
@@ -194,4 +197,45 @@ fn unknown_execution_publishes_exact_prefix_without_releasing_custody() {
     )
     .unwrap();
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn scoped_child_receipt_requires_matching_initial_registration() {
+    let mut child = supervised_attempt();
+    let owner = "WI-B".to_owned();
+    let provider = "WI-A".to_owned();
+    child.binding.participant_work_items = vec![provider.clone(), owner.clone()];
+    child.binding.participant_heads = vec![child.binding.target_sha.clone(); 2];
+    child.binding.contract_digests = vec![child.binding.repository_id.clone(); 2];
+    child.binding.verifier.capability = cockpit_protocol::COLLABORATION_CAPABILITY.into();
+    let receipt = child.supervisor_receipt.as_mut().unwrap();
+    receipt.registered_scope = Some(CompositionRegisteredScope {
+        owner_work_item_id: owner.clone(),
+        participant_generations: BTreeMap::from([
+            (provider.clone(), receipt.generation),
+            (owner, receipt.generation),
+        ]),
+    });
+    let registration = receipt.clone();
+    let attempt_id = child.attempt_id.clone();
+    let matched = |actual: CompositionAttempt, registrations| {
+        CompositionParentCatalog::from_native_observations(vec![actual], Vec::new())
+            .unwrap()
+            .with_native_registrations(registrations)
+            .unwrap()
+            .view_for_attempt(&attempt_id)
+            .unwrap()
+            .parent_context_valid
+    };
+    assert!(matched(child.clone(), vec![registration.clone()]));
+    assert!(!matched(child.clone(), Vec::new()));
+    let child_scope = child
+        .supervisor_receipt
+        .as_mut()
+        .unwrap()
+        .registered_scope
+        .as_mut()
+        .unwrap();
+    child_scope.participant_generations.insert(provider, 2);
+    assert!(!matched(child, vec![registration]));
 }

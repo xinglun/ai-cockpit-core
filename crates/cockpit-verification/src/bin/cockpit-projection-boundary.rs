@@ -4,6 +4,8 @@ use std::{env, fs, path::Path, process::ExitCode};
 mod dependency_direction;
 #[path = "projection_boundary/module_direction.rs"]
 mod module_direction;
+#[path = "projection_boundary/ssot.rs"]
+mod ssot;
 
 const LOCALES: [&str; 3] = ["", ".zh-CN", ".ja"];
 const WRITE_FREE_CLAIMS: [&str; 3] = [
@@ -114,7 +116,9 @@ fn validate(root: &Path, boundary: Boundary) -> Result<(), String> {
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let (Some(mode), Some(repository), None) = (args.next(), args.next(), args.next()) else {
-        eprintln!("usage: cockpit-projection-boundary <dependencies|inspect|knowledge> REPOSITORY");
+        eprintln!(
+            "usage: cockpit-projection-boundary <dependencies|inspect|knowledge|ssot> REPOSITORY"
+        );
         return ExitCode::from(2);
     };
     if mode == "dependencies" {
@@ -131,8 +135,20 @@ fn main() -> ExitCode {
             }
         };
     }
+    if mode == "ssot" {
+        return match ssot::validate(Path::new(&repository)) {
+            Ok(()) => {
+                println!("source ownership and archive impact boundaries passed");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("source ownership or archive impact boundary regression: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let Some(boundary) = mode.to_str().and_then(Boundary::parse) else {
-        eprintln!("projection boundary must be dependencies, inspect, or knowledge");
+        eprintln!("projection boundary must be dependencies, inspect, knowledge, or ssot");
         return ExitCode::from(2);
     };
     match validate(Path::new(&repository), boundary) {

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Upgrade
 description: Upgrade an installed shared Runtime and repository attachment without confusing it with project readiness.
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - runtime_upgrade
 ---
@@ -23,6 +23,10 @@ reviewed repository Work Item with a plan, backup/rollback evidence, and human
 decision.
 
 ## Runtime upgrade
+
+Rule ID: `runtime.upgrade`
+
+Keeping the preceding Runtime is an operator-managed fallback: choose and restore the previously verified binary if needed. A repository migration can be reverted only under its separately reviewed backup and recovery plan. This does not promise an automatic rollback or general recovery for every failed upgrade.
 
 Use an immutable public Release archive and verify its manifest, SHA-256, and
 runtime identity before installation. Keep the current Runtime available for

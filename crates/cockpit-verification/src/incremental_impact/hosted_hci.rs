@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 #[path = "skip_rule.rs"]
 mod skip_rule;
 
-use skip_rule::may_accept_unchanged_native_gate;
+use skip_rule::{
+    matches_hosted_impact_route, may_accept_unchanged_native_gate, may_use_hosted_workspace_subset,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct HostedHciImpact {
@@ -26,14 +28,70 @@ pub fn unchanged_hci_witness<'a>(
     }
 }
 
+pub fn supports_hosted_impact_stage(stage: &str) -> bool {
+    matches!(stage, "pull_request" | "merge")
+}
+
+pub fn admits_hosted_workspace_subset(
+    stage: &str,
+    exact_ordinary_gate: bool,
+    same_tested_scope: bool,
+) -> bool {
+    may_use_hosted_workspace_subset!(
+        supports_hosted_impact_stage(stage),
+        exact_ordinary_gate,
+        same_tested_scope
+    )
+}
+
+fn source_impact_profile<'a>(
+    route: &'a Value,
+    stage: &str,
+    changes: &[ChangedPath],
+) -> Option<&'a str> {
+    let profile = route["selectedProfile"].as_str()?;
+    if profile != "strict" {
+        return Some(profile);
+    }
+    if stage != "merge"
+        || !route["requestedProfile"].is_null()
+        || route["automaticProfile"] != "strict"
+    {
+        return None;
+    }
+    let changed: BTreeSet<_> = changes.iter().map(|change| change.path.as_str()).collect();
+    let decisions = route["pathDecisions"].as_array()?;
+    let planned = decisions
+        .iter()
+        .map(|decision| {
+            if !matches!(decision["profile"].as_str(), Some("light" | "standard")) {
+                return None;
+            }
+            decision["path"].as_str()
+        })
+        .collect::<Option<BTreeSet<_>>>()?;
+    (changed == planned && changed.len() == decisions.len()).then_some("standard")
+}
+
 pub fn hosted_hci_impact(
     manifest: &Value,
     route: &Value,
     verified: &Value,
 ) -> Option<HostedHciImpact> {
-    if verified["schemaVersion"] != 1
+    let stage = route["stage"].as_str()?;
+    let event = verified["eventName"].as_str()?;
+    let matching_push = event == "push" && stage == "merge";
+    if !matches_hosted_impact_route!(
+        event == "pull_request",
+        stage == "pull_request",
+        event == "push",
+        stage == "merge"
+    ) || (matching_push
+        && (route["baseRevision"].as_str().is_none()
+            || verified["observation"]["baseRevision"] != route["baseRevision"]
+            || verified["testedRevision"] != route["headRevision"]))
+        || verified["schemaVersion"] != 1
         || verified["kind"] != "ci_tested_impact"
-        || verified["eventName"] != "pull_request"
         || verified["sourceHeadRevision"] != route["headRevision"]
         || verified["testedManifestDigest"] != route["manifestDigest"]
         || verified["observation"]["state"] != "confirmed"
@@ -42,6 +100,16 @@ pub fn hosted_hci_impact(
     }
     let changes: Vec<ChangedPath> =
         serde_json::from_value(verified["observation"]["changes"].clone()).ok()?;
+    if !admits_hosted_workspace_subset(
+        stage,
+        route["contractPath"].is_null()
+            && route["contractDigest"].is_null()
+            && matches!(route["risk"].as_str(), Some("low" | "medium" | "normal")),
+        true,
+    ) {
+        return None;
+    }
+    let profile = source_impact_profile(route, stage, &changes)?;
     let required = route["requiredGateIds"].as_array()?;
     let ids = required
         .iter()
@@ -51,10 +119,14 @@ pub fn hosted_hci_impact(
         return None;
     }
     let mut gates = Vec::new();
+    let mut must_run = BTreeSet::new();
     for gate in manifest["gates"].as_array()? {
         let id = gate["id"].as_str()?;
         if !ids.contains(id) {
             continue;
+        }
+        if gate["minimumProfile"] == "strict" {
+            must_run.insert(id);
         }
         let paths = match gate.get("impactInputs") {
             None | Some(Value::Null) => Vec::new(),
@@ -74,14 +146,15 @@ pub fn hosted_hci_impact(
     if gates.len() != ids.len() {
         return None;
     }
-    let unchanged_gate_ids = unchanged_hosted_hci_gates(
+    let mut unchanged_gate_ids = unchanged_hosted_hci_gates(
         &gates,
         &changes,
-        route["stage"].as_str()?,
-        route["selectedProfile"].as_str()?,
+        stage,
+        profile,
         route["risk"].as_str()?,
         !route["contractPath"].is_null() || !route["contractDigest"].is_null(),
     );
+    unchanged_gate_ids.retain(|id| !must_run.contains(id.as_str()));
     Some(HostedHciImpact {
         unchanged_gate_ids,
         witness: json!({

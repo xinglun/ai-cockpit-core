@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Schema 与记录权限
 description: AI Cockpit 的 Rust-native 记录映射和校验边界。
 audience:
@@ -10,7 +10,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/schemas.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - typed_record_schemas
 ---

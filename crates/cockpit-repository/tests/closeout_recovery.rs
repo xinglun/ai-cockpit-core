@@ -279,10 +279,7 @@ fn preexisting_receipt_conflict_is_rejected_before_public_recovery_writes() {
     }
 }
 
-fn build_provider_bound_verified_source(
-    source: &Path,
-    context: &ResourceFinalizationContext,
-) {
+fn build_provider_bound_verified_source(source: &Path, context: &ResourceFinalizationContext) {
     build_provider_bound_verified_source_with_diagnostic(source, context, false);
 }
 

@@ -740,7 +740,7 @@ pub(super) fn execute_captured_inner(
                 } else if !direct_reaped {
                     "direct_child_reap_unconfirmed"
                 } else {
-                    "fallback_descendant_cleanup_unconfirmed"
+                    FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED
                 },
                 &error,
                 &[child_id],
@@ -786,7 +786,7 @@ pub(super) fn execute_captured_inner(
                 } else if !direct_reaped {
                     "direct_child_reap_unconfirmed"
                 } else {
-                    "fallback_descendant_cleanup_unconfirmed"
+                    FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED
                 },
                 &error,
                 &[child_id],
@@ -954,6 +954,17 @@ pub(super) fn execute_captured_inner(
         #[cfg(not(target_os = "macos"))]
         if fallback_uncertain {
             apply_cleanup_uncertainty(&mut outcome, fallback_uncertainty(true, capture_timed_out));
+            if stdout.failed || stderr.failed || observer_error.is_some() {
+                merge_cleanup_uncertainty(
+                    &mut outcome,
+                    CleanupUncertainty {
+                        phase: "fallback_executor_observation_unconfirmed".into(),
+                        reason: "Output capture or terminal observation did not complete".into(),
+                        remaining_pids: Vec::new(),
+                        remaining_pids_truncated: false,
+                    },
+                );
+            }
         }
         #[cfg(target_os = "macos")]
         if capture_timed_out {
@@ -1211,7 +1222,7 @@ fn fallback_uncertainty(direct_reaped: bool, pipe_unconfirmed: bool) -> CleanupU
         )
     } else {
         (
-            "fallback_descendant_cleanup_unconfirmed",
+            FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED,
             "The direct child was reaped but there is no independent managed descendant cleanup observation",
         )
     };
@@ -1753,10 +1764,23 @@ mod fallback_reap_tests {
                 .kind(),
             ErrorKind::Other
         );
-        assert!(fallback_cleanup_unconfirmed!(false, false, false, true));
-        assert!(fallback_cleanup_unconfirmed!(true, true, false, true));
-        assert!(fallback_cleanup_unconfirmed!(true, false, true, false));
-        assert!(!fallback_cleanup_unconfirmed!(true, false, true, true));
-        assert!(!fallback_cleanup_unconfirmed!(true, false, false, false));
+        for (direct_reaped, pipe_unconfirmed, stopped, managed_recheck, expected) in [
+            (false, false, false, true, true),
+            (true, true, false, true, true),
+            (true, false, true, false, true),
+            (true, false, true, true, false),
+            (true, false, false, false, false),
+        ] {
+            assert_eq!(
+                fallback_cleanup_unconfirmed!(
+                    direct_reaped,
+                    pipe_unconfirmed,
+                    stopped,
+                    managed_recheck
+                ),
+                expected,
+                "direct_reaped={direct_reaped}, pipe_unconfirmed={pipe_unconfirmed}, stopped={stopped}, managed_recheck={managed_recheck}"
+            );
+        }
     }
 }

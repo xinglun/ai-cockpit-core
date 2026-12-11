@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance profile と cost の分離
 description: Profile intensity、verification strength、assurance、operation-specific escalation を分離する境界。
 audience:
   - contributor
   - maintainer
   - adopter
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Governance profile と cost の分離

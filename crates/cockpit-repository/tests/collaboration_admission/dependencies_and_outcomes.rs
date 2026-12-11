@@ -2251,7 +2251,22 @@ fn dependency_cycle_is_diagnosed_without_blocking_unrelated_work() {
             root.path(),
             "WI-C",
             1,
-            declaration(root.path(), &[], &[]),
+            declaration(root.path(), &[("c", OutcomeStage::ComposableHead)], &[]),
+        ))
+        .unwrap();
+    store
+        .register(registration(
+            root.path(),
+            "WI-D",
+            1,
+            declaration(
+                root.path(),
+                &[],
+                &[
+                    ("WI-B", "b", OutcomeStage::ComposableHead),
+                    ("WI-C", "c", OutcomeStage::ComposableHead),
+                ],
+            ),
         ))
         .unwrap();
     let projection = collaboration_projection(&store).unwrap();
@@ -2272,22 +2287,60 @@ fn dependency_cycle_is_diagnosed_without_blocking_unrelated_work() {
             .allowed
     );
 
-    store.register(registration(
-        root.path(),
-        "WI-B",
-        2,
-        declaration(root.path(), &[("b", OutcomeStage::ComposableHead)], &[]),
-    )).expect("a new generation can remove its obsolete dependency");
+    let dependent =
+        admit_collaboration_action(&store, "WI-D", 1, outcome_action("WI-D", &[("WI-B", "b")]))
+            .unwrap();
+    assert!(
+        !dependent.allowed,
+        "a live composition admission must not trust B's Outcome while B is part of a dependency cycle: {dependent:?}"
+    );
+    let scoped_control =
+        admit_collaboration_action(&store, "WI-D", 1, outcome_action("WI-D", &[("WI-C", "c")]))
+            .unwrap();
+    assert!(
+        scoped_control.allowed,
+        "an explicit action that consumes only the independent C outcome remains allowed: {scoped_control:?}"
+    );
+    let release = admit_collaboration_action(
+        &store,
+        "WI-D",
+        1,
+        CollaborationAction {
+            kind: CollaborationActionKind::ResourceRelease,
+            consumer_work_item_id: "WI-D".into(),
+            outcomes: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(
+        release.allowed,
+        "cycle dependence must not stop resource egress: {release:?}"
+    );
+    store
+        .register(registration(
+            root.path(),
+            "WI-B",
+            2,
+            declaration(root.path(), &[("b", OutcomeStage::ComposableHead)], &[]),
+        ))
+        .expect("a new generation can remove its obsolete dependency");
     let corrected = collaboration_projection(&store).unwrap();
     assert!(corrected.cycles.is_empty(), "{corrected:?}");
-    assert!(corrected.blockers.values().flatten().all(|message| !message.starts_with("dependency_cycle:")));
+    assert!(
+        corrected
+            .blockers
+            .values()
+            .flatten()
+            .all(|message| !message.starts_with("dependency_cycle:"))
+    );
     for (id, generation) in [("WI-B", 2), ("WI-C", 1)] {
         assert!(
-            admit_collaboration_action(&store, id, generation, composition_action(id)).unwrap().allowed,
+            admit_collaboration_action(&store, id, generation, composition_action(id))
+                .unwrap()
+                .allowed,
             "{id} should be able to proceed after scoped correction"
         );
     }
-
 }
 
 #[test]
@@ -2490,4 +2543,169 @@ fn old_pause_request_cannot_control_a_new_execution_generation() {
         result,
         Err(CoordinationError::StaleGeneration { .. })
     ));
+}
+
+#[test]
+fn linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not() {
+    let root = repository();
+    attach(root.path()).unwrap();
+    let owner = tempfile::tempdir().unwrap();
+    let linked = |name: &str| {
+        let checkout = owner.path().join(name);
+        run(
+            root.path(),
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                name,
+                checkout.to_str().unwrap(),
+                "main",
+            ],
+        );
+        attach(&checkout).unwrap();
+        for file in ["cockpit.toml", "project.json", "agent-interface.json"] {
+            fs::copy(
+                root.path().join(".ai").join(file),
+                checkout.join(".ai").join(file),
+            )
+            .unwrap();
+        }
+        checkout
+    };
+    let provider = linked("provider");
+    let consumer = linked("consumer");
+    let transitive = linked("transitive");
+    let independent = linked("independent");
+    let shared = linked("shared");
+    let store = store(root.path());
+    let stage = OutcomeStage::ComposableHead;
+    let mut provider_declaration = declaration(&provider, &[("api", stage)], &[]);
+    let claim = cockpit_protocol::ResourceClaim {
+        resource_id: "shared-fixture-cache".into(),
+        mode: cockpit_protocol::ResourceClaimMode::Exclusive,
+        serial: false,
+    };
+    provider_declaration.resource_claims.push(claim.clone());
+    for (path, id, declaration) in [
+        (
+            provider.as_path(),
+            "WI-PROVIDER",
+            provider_declaration.clone(),
+        ),
+        (
+            consumer.as_path(),
+            "WI-CONSUMER",
+            declaration(
+                &consumer,
+                &[("derived", stage)],
+                &[("WI-PROVIDER", "api", stage)],
+            ),
+        ),
+        (
+            transitive.as_path(),
+            "WI-TRANSITIVE",
+            declaration(&transitive, &[], &[("WI-CONSUMER", "derived", stage)]),
+        ),
+        (
+            independent.as_path(),
+            "WI-INDEPENDENT",
+            declaration(&independent, &[], &[]),
+        ),
+        (shared.as_path(), "WI-SHARED", {
+            let mut value = declaration(&shared, &[], &[]);
+            value.resource_claims.push(claim);
+            value
+        }),
+    ] {
+        store
+            .register(registration(path, id, 1, declaration))
+            .unwrap();
+    }
+    let check = |id| admit_collaboration_action(&store, id, 1, composition_action(id)).unwrap();
+    assert!(check("WI-INDEPENDENT").allowed);
+    assert!(check("WI-TRANSITIVE").allowed);
+    let stale_path = store.registration_path("WI-PROVIDER");
+    let before = fs::read(&stale_path).unwrap();
+    run(
+        &provider,
+        &["commit", "--allow-empty", "-qm", "provider advances"],
+    );
+    let projection = collaboration_projection(&store).unwrap();
+    assert!(projection.unknowns.is_empty(), "{projection:?}");
+    assert_eq!(projection.stale_head_registrations.len(), 1);
+    assert!(
+        projection
+            .stale_head_registrations
+            .contains_key("WI-PROVIDER")
+    );
+    let independent_admission = check("WI-INDEPENDENT");
+    assert!(independent_admission.allowed, "{independent_admission:?}");
+    for id in ["WI-CONSUMER", "WI-TRANSITIVE", "WI-SHARED"] {
+        let affected = check(id);
+        assert!(!affected.allowed, "{affected:?}");
+        assert!(
+            affected
+                .blockers
+                .iter()
+                .any(|blocker| blocker == "registration_head_refresh_required:WI-PROVIDER"),
+            "{affected:?}"
+        );
+    }
+    let observer_runtime = cockpit_protocol::RuntimeContext {
+        runtime_version: runtime().runtime_version,
+        protocol_version: 1,
+        runtime_digest: runtime().runtime_digest,
+    };
+    let observed = cockpit_repository::collaboration_outcome_projection(
+        &consumer,
+        "WI-CONSUMER",
+        &observer_runtime,
+    );
+    assert_eq!(observed.state, "blocked", "{observed:?}");
+    assert!(
+        observed.next_action.contains("current HEAD and generation"),
+        "{observed:?}"
+    );
+    assert!(observed.unknowns.is_empty(), "{observed:?}");
+    let observed = cockpit_repository::collaboration_outcome_projection(
+        &independent,
+        "WI-INDEPENDENT",
+        &observer_runtime,
+    );
+    assert_eq!(observed.state, "allowed", "{observed:?}");
+    assert_eq!(fs::read(&stale_path).unwrap(), before);
+
+    let malformed = store.registration_path("WI-UNOWNED");
+    fs::write(&malformed, b"not a registration").unwrap();
+    let uncertain = check("WI-INDEPENDENT");
+    assert!(
+        !uncertain.allowed && !uncertain.unknowns.is_empty(),
+        "{uncertain:?}"
+    );
+    assert_eq!(fs::read(&malformed).unwrap(), b"not a registration");
+    fs::remove_file(malformed).unwrap();
+
+    let provider_head = GitRepository::discover(&provider)
+        .unwrap()
+        .topology()
+        .unwrap()
+        .head
+        .unwrap();
+    provider_declaration.provided_outcomes[0].published_head = provider_head;
+    store
+        .register(registration(
+            &provider,
+            "WI-PROVIDER",
+            2,
+            provider_declaration,
+        ))
+        .unwrap();
+    assert!(
+        collaboration_projection(&store)
+            .unwrap()
+            .stale_head_registrations
+            .is_empty()
+    );
+    assert!(check("WI-INDEPENDENT").allowed);
 }

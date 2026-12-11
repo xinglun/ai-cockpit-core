@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "scope_compatibility/observation_rule.rs"]
+mod observation_rule;
+use observation_rule::parallel_compatibility_proven;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScopeRelation {
     Overlap,
@@ -126,14 +130,97 @@ pub(crate) fn scope_list_relation(left: &[String], right: &[String]) -> ScopeRel
     }
 }
 
+fn scope_pattern_relation_for_parallel(root: &Path, left: &str, right: &str) -> ScopeRelation {
+    let lexical = scope_pattern_relation(left, right);
+    if lexical != ScopeRelation::Disjoint {
+        return lexical;
+    }
+    let folded = scope_pattern_relation(&left.to_lowercase(), &right.to_lowercase());
+    if folded == ScopeRelation::Disjoint {
+        return lexical;
+    }
+    let left = normalized_scope_pattern(left);
+    let right = normalized_scope_pattern(right);
+    let mut parent = root.to_path_buf();
+    for (left, right) in left.split('/').zip(right.split('/')) {
+        if scope_pattern_has_glob(left) || scope_pattern_has_glob(right) {
+            break;
+        }
+        if left == right {
+            parent.push(left);
+            if !fs::symlink_metadata(&parent)
+                .is_ok_and(|metadata| metadata.is_dir() && !is_case_observation_redirect(&metadata))
+            {
+                break;
+            }
+            continue;
+        }
+        if left.to_lowercase() != right.to_lowercase() {
+            break;
+        }
+        return match observed_case_relation(&parent, left, right) {
+            ScopeRelation::Overlap => folded,
+            relation => relation,
+        };
+    }
+    ScopeRelation::Unknown
+}
+
+fn is_case_observation_redirect(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+fn observed_case_relation(parent: &Path, left: &str, right: &str) -> ScopeRelation {
+    let lookup = |name| match fs::symlink_metadata(parent.join(name)) {
+        Ok(metadata) if !is_case_observation_redirect(&metadata) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        _ => None,
+    };
+    match (lookup(left), lookup(right)) {
+        (Some(true), Some(false)) | (Some(false), Some(true)) => ScopeRelation::Disjoint,
+        (Some(true), Some(true)) => {
+            let Ok(entries) = fs::read_dir(parent) else {
+                return ScopeRelation::Unknown;
+            };
+            let (mut left_named, mut right_named) = (false, false);
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return ScopeRelation::Unknown;
+                };
+                let name = entry.file_name();
+                left_named |= name == left;
+                right_named |= name == right;
+                if left_named && right_named {
+                    return ScopeRelation::Disjoint;
+                }
+            }
+            if left_named ^ right_named {
+                ScopeRelation::Overlap
+            } else {
+                ScopeRelation::Unknown
+            }
+        }
+        _ => ScopeRelation::Unknown,
+    }
+}
+
 pub(crate) fn concurrency_boundary_relation(
+    root: &Path,
     left: &ConcurrencyBoundary,
     right: &ConcurrencyBoundary,
 ) -> (ScopeRelation, Option<String>) {
     let mut unknown = false;
     for (left_kind, left_path) in left.all_paths() {
         for (right_kind, right_path) in right.all_paths() {
-            match scope_pattern_relation(left_path, right_path) {
+            match scope_pattern_relation_for_parallel(root, left_path, right_path) {
                 ScopeRelation::Overlap => {
                     return (
                         ScopeRelation::Overlap,
@@ -149,6 +236,47 @@ pub(crate) fn concurrency_boundary_relation(
         (ScopeRelation::Unknown, None)
     } else {
         (ScopeRelation::Disjoint, None)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParallelDependencyState {
+    Active,
+    Completed,
+    Unconfirmed,
+}
+
+pub(crate) fn parallel_dependency_state(root: &Path, id: &str) -> ParallelDependencyState {
+    if validate_work_item_id(id).is_err() {
+        return ParallelDependencyState::Unconfirmed;
+    }
+    let active = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    match fs::symlink_metadata(&active) {
+        Ok(metadata) if metadata.is_file() && !is_case_observation_redirect(&metadata) => {
+            return ParallelDependencyState::Active;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return ParallelDependencyState::Unconfirmed,
+    }
+    let close = format!(".ai/decisions/{id}.close.json");
+    let decision = registered_worktree_evidence::read_registered_worktree_file_bounded(
+        root,
+        &close,
+        MAX_EXTERNAL_EVIDENCE_BYTES,
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    .and_then(|value| {
+        serde_json::from_value::<HumanDecision>(value["structuredDecision"].clone()).ok()
+    });
+    let complete = decision.as_ref().is_some_and(|decision| {
+        matches!(decision.decision.as_str(), "approved" | "confirmed")
+            && read_exact_close_replay(root, id, decision).is_ok_and(|receipt| receipt.is_some())
+    });
+    if complete {
+        ParallelDependencyState::Completed
+    } else {
+        ParallelDependencyState::Unconfirmed
     }
 }
 
@@ -200,13 +328,29 @@ pub fn work_item_compatibility(
         });
     };
     for dependency in &intelligence.depends_on {
-        let path = active.join(format!("{dependency}.contract.json"));
-        if path.is_file() {
+        if validate_work_item_id(dependency).is_err() {
             dependencies_satisfied = false;
-            reasons.push(format!("dependency_active:{dependency}"));
-        } else {
-            unknowns.push(format!("dependency_not_observed:{dependency}"));
+            unknowns.push("dependency_identity_invalid".into());
+            continue;
         }
+        match parallel_dependency_state(&root, dependency) {
+            ParallelDependencyState::Completed => {}
+            ParallelDependencyState::Active => {
+                dependencies_satisfied = false;
+                reasons.push(format!("dependency_active:{dependency}"));
+            }
+            ParallelDependencyState::Unconfirmed => {
+                dependencies_satisfied = false;
+                unknowns.push(format!("dependency_not_observed:{dependency}"));
+            }
+        }
+    }
+    if intelligence
+        .conflicts_with
+        .iter()
+        .any(|id| validate_work_item_id(id).is_err())
+    {
+        unknowns.push("parallel_compatibility_conflict_identity_invalid".into());
     }
     let entries = fs::read_dir(&active).map_err(|source| ObserverError::Read {
         path: active.clone(),
@@ -224,25 +368,41 @@ pub fn work_item_compatibility(
         if other_id == work_item_id {
             continue;
         }
-        if !is_regular_non_symlink(&entry.path())? {
-            return Err(ObserverError::State {
-                path: entry.path(),
-                message: "active Work Item contract must be a regular non-symlink file".into(),
-            });
-        }
-        let other: serde_json::Value = read_json(&entry.path())?;
-        let other_scope = other["scope"]
-            .as_array()
-            .map(|items| {
-                items
+        let sibling = (|| {
+            validate_work_item_id(other_id).ok()?;
+            let path = entry.path();
+            if !fs::symlink_metadata(&path).is_ok_and(|metadata| {
+                metadata.is_file() && !is_case_observation_redirect(&metadata)
+            }) {
+                return None;
+            }
+            let other = read_json(&path).ok()?;
+            if other["repositoryId"].as_str() != target["repositoryId"].as_str()
+                || other["workItemId"].as_str() != Some(other_id)
+            {
+                return None;
+            }
+            let other_scope = other["scope"]
+                .as_array()?
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            let other_intelligence = read_work_item_intelligence(&root, other_id).ok()?;
+            if other_intelligence.as_ref().is_some_and(|item| {
+                item.depends_on
                     .iter()
-                    .filter_map(|item| item.as_str())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let other_intelligence = read_work_item_intelligence(&root, other_id)?;
-        let other_boundary = read_contract_boundary(&root, other_id)?;
+                    .chain(&item.conflicts_with)
+                    .any(|id| validate_work_item_id(id).is_err())
+            }) {
+                return None;
+            }
+            let other_boundary = contract_boundary_from_observed_value(&path, &other).ok()?;
+            Some((other_scope, other_intelligence, other_boundary))
+        })();
+        let Some((other_scope, other_intelligence, other_boundary)) = sibling else {
+            unknowns.push(format!("parallel_compatibility_unknown:{other_id}"));
+            continue;
+        };
         let declared_conflict = intelligence.conflicts_with.iter().any(|id| id == other_id);
         let reciprocal_conflict = other_intelligence
             .as_ref()
@@ -258,7 +418,7 @@ pub fn work_item_compatibility(
             continue;
         }
         match (&target_boundary, &other_boundary) {
-            (Some(left), Some(right)) => match concurrency_boundary_relation(left, right) {
+            (Some(left), Some(right)) => match concurrency_boundary_relation(&root, left, right) {
                 (ScopeRelation::Overlap, Some(detail)) => {
                     conflicts.push(other_id.to_string());
                     reasons.push(format!("concurrency_boundary_overlap:{other_id}:{detail}"));
@@ -292,18 +452,22 @@ pub fn work_item_compatibility(
     }
     conflicts.sort();
     conflicts.dedup();
-    if !unknowns.is_empty() {
-        reasons.extend(unknowns);
-    }
-    let compatible = intelligence.parallelizable
-        && dependencies_satisfied
-        && conflicts.is_empty()
-        && reasons.iter().all(|reason| {
-            !reason.starts_with("dependency_not_observed")
-                && !reason.starts_with("scope_overlap_unknown")
-                && !reason.starts_with("concurrency_boundary_unknown")
-                && !reason.starts_with("parallel_compatibility_not_declared")
-        });
+    unknowns.sort();
+    unknowns.dedup();
+    let observations_complete = unknowns.is_empty();
+    reasons.extend(unknowns);
+    let boundaries_proven = reasons.iter().all(|reason| {
+        !reason.starts_with("scope_overlap_unknown")
+            && !reason.starts_with("concurrency_boundary_unknown")
+            && !reason.starts_with("parallel_compatibility_not_declared")
+    });
+    let compatible = parallel_compatibility_proven!(
+        intelligence.parallelizable,
+        observations_complete,
+        dependencies_satisfied,
+        conflicts.is_empty(),
+        boundaries_proven
+    );
     Ok(WorkItemCompatibility {
         repository_id: repository_id(&root).to_string(),
         work_item_id: work_item_id.into(),

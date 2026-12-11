@@ -41,3 +41,10 @@ macro_rules! classify_preflight_correction {
 }
 
 pub(crate) use {batch_authority_gate, classify_preflight_correction};
+
+macro_rules! native_task_action_admitted {
+    ($active:expr, $closeout:expr, $delivery:expr, $allowed:expr) => {
+        ($active || $closeout || $delivery) && $allowed
+    };
+}
+pub(crate) use native_task_action_admitted;

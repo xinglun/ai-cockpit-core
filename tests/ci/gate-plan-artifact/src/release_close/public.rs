@@ -10,6 +10,10 @@ use std::{
 
 use super::{download, gh_json, peeled_commit, select_artifact};
 
+#[path = "../public_rerun_rule.rs"]
+mod public_rerun_rule;
+use public_rerun_rule::{FreshInstallRoute, fresh_install_route};
+
 #[path = "../../../../../crates/cockpit-release/src/published_predecessor/mod.rs"]
 pub(super) mod published_predecessor;
 use published_predecessor::{
@@ -17,6 +21,7 @@ use published_predecessor::{
     select_published_predecessor,
 };
 
+#[derive(Clone, Copy)]
 pub(super) enum PublicReceipt {
     Handoff,
     Install,
@@ -44,6 +49,11 @@ pub(super) fn restore_public(scratch: &Path, receipt: PublicReceipt) -> Result<(
     };
     let id = env::var("GITHUB_RUN_ID")?;
     let previous = previous_attempt()?;
+    if source_only_first_release()
+        && matches!(receipt, PublicReceipt::Handoff | PublicReceipt::Install)
+    {
+        return restore_first_release(&root, scratch, &directory, &stem, &id, previous, receipt);
+    }
     download(
         &root,
         &env::var("GITHUB_REPOSITORY")?,
@@ -51,6 +61,117 @@ pub(super) fn restore_public(scratch: &Path, receipt: PublicReceipt) -> Result<(
         &format!("{stem}-{id}-{previous}"),
         &directory,
     )
+}
+
+fn source_only_first_release() -> bool {
+    env::var("RELEASE_PLAN_MODE").as_deref() == Ok("source_only_release")
+        && env::var("INPUT_FROM_TAG").as_deref() == Ok("")
+}
+
+fn restore_first_release(
+    root: &Path,
+    scratch: &Path,
+    destination: &Path,
+    stem: &str,
+    run: &str,
+    latest_past_attempt: u64,
+    receipt: PublicReceipt,
+) -> Result<()> {
+    let repository = env::var("GITHUB_REPOSITORY")?;
+    let pages = gh_json(
+        root,
+        &[
+            "api",
+            "--paginate",
+            "--slurp",
+            &format!("repos/{repository}/actions/runs/{run}/artifacts"),
+        ],
+    )?;
+    let artifact = latest_previous_artifact(&pages, stem, run, latest_past_attempt)?;
+    if matches!(receipt, PublicReceipt::Handoff) {
+        let artifact = artifact.context(
+            "No same-run publication handoff exists; rerun the original publish_handoff job without republishing",
+        )?;
+        return download(root, &repository, run, artifact, destination);
+    }
+
+    let Some(artifact) = artifact else {
+        return Ok(());
+    };
+    let staged = tempfile::tempdir_in(scratch)?;
+    download(root, &repository, run, artifact, staged.path())?;
+    let identity = regular_or_absent(&staged.path().join("phase-identity.json"))?;
+    let receipts = regular_or_absent(&staged.path().join("phase-receipts.json"))?;
+    match fresh_install_route!(true, identity, receipts) {
+        FreshInstallRoute::Fresh => Ok(()),
+        FreshInstallRoute::Resume => {
+            ensure!(
+                fs::symlink_metadata(destination)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound),
+                "refusing to overwrite prior public install output"
+            );
+            fs::rename(staged.path(), destination)?;
+            Ok(())
+        }
+        FreshInstallRoute::Blocked => anyhow::bail!(
+            "public install recovery contains incomplete phase identity; preserve the existing evidence"
+        ),
+    }
+}
+
+fn regular_or_absent(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(_) => anyhow::bail!(
+            "public phase evidence must be a regular file: {}",
+            path.display()
+        ),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn latest_previous_artifact<'a>(
+    inventory: &'a serde_json::Value,
+    stem: &str,
+    run: &str,
+    latest_past_attempt: u64,
+) -> Result<Option<&'a str>> {
+    let pages = inventory
+        .as_array()
+        .filter(|pages| !pages.is_empty())
+        .context("incomplete same-run artifact inventory")?;
+    let prefix = format!("{stem}-{run}-");
+    let mut latest = None;
+    let mut seen_attempts = std::collections::BTreeSet::new();
+    for page in pages {
+        let artifacts = page["artifacts"]
+            .as_array()
+            .context("malformed same-run artifact inventory")?;
+        for entry in artifacts {
+            let name = entry["name"].as_str().context("artifact has no name")?;
+            let expired = entry["expired"]
+                .as_bool()
+                .context("artifact expiry is unknown")?;
+            let Some(attempt) = name.strip_prefix(&prefix).and_then(|value| {
+                value.parse::<u64>().ok().filter(|attempt| {
+                    *attempt > 0 && attempt.to_string() == value && *attempt <= latest_past_attempt
+                })
+            }) else {
+                continue;
+            };
+            if !expired {
+                ensure!(
+                    seen_attempts.insert(attempt),
+                    "duplicate same-run artifact {name}"
+                );
+                if latest.is_none_or(|(current, _)| attempt > current) {
+                    latest = Some((attempt, name));
+                }
+            }
+        }
+    }
+    Ok(latest.map(|(_, name)| name))
 }
 
 fn previous_attempt() -> Result<u64> {

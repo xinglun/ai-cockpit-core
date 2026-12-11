@@ -261,6 +261,7 @@ pub fn validate_required_hci_formal_wiring(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow_structure::test_fixtures::{pattern, replace};
 
     const CI: &str = include_str!("../../../../.github/workflows/ci.yml");
     const RELEASE: &str = include_str!("../../../../.github/workflows/release.yml");
@@ -269,11 +270,14 @@ mod tests {
     const REPORT_STEP: &str = "      - name: Upload required HCI governance proof\n";
 
     fn change_step(source: &str, step: &str, change: impl FnOnce(&str) -> String) -> String {
-        let begin = source.find(step).expect("fixture step");
+        let step = pattern(source, step);
+        let newline = pattern(source, "\n");
+        let next_step = pattern(source, "\n      - ");
+        let begin = source.find(step.as_ref()).expect("fixture step");
         let body = &source[begin + step.len()..];
         let end = body
-            .find("\n      - ")
-            .map(|offset| begin + step.len() + offset + 1)
+            .find(next_step.as_ref())
+            .map(|offset| begin + step.len() + offset + newline.len())
             .expect("following fixture step");
         format!(
             "{}{}{}",
@@ -281,11 +285,6 @@ mod tests {
             change(&source[begin..end]),
             &source[end..]
         )
-    }
-
-    fn replace(source: &str, old: &str, new: &str) -> String {
-        assert!(source.contains(old), "{old}");
-        source.replacen(old, new, 1)
     }
 
     #[test]

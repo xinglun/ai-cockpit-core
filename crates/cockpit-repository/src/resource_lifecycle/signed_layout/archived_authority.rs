@@ -10,16 +10,26 @@ use cockpit_protocol::Contract;
 use serde_json::Value;
 use std::path::Path;
 
+pub(super) struct ArchiveRevisions<'a> {
+    pub(super) parent: &'a str,
+    pub(super) finish: &'a str,
+    pub(super) archive: &'a str,
+    pub(super) combined: bool,
+}
+
 pub(super) fn verify_if_protected(
     root: &Path,
     checkout: &Path,
     id: &str,
-    parent: &str,
-    finish: &str,
-    archive: &str,
-    combined: bool,
+    revisions: ArchiveRevisions<'_>,
     manifest: &Value,
 ) -> Result<(), ObserverError> {
+    let ArchiveRevisions {
+        parent,
+        finish,
+        archive,
+        combined,
+    } = revisions;
     let archive_path = root.join(format!(".ai/work-items/archive/{id}.archive.json"));
     let unsupported = || ObserverError::HistoricalArchiveAuthorityUnavailable {
         path: archive_path.clone(),
@@ -251,10 +261,12 @@ mod tests {
                 root,
                 root,
                 "WI-040-x",
-                "missing-parent",
-                "missing-finish",
-                "missing-archive",
-                false,
+                ArchiveRevisions {
+                    parent: "missing-parent",
+                    finish: "missing-finish",
+                    archive: "missing-archive",
+                    combined: false,
+                },
                 &manifest,
             )
             .unwrap_err();

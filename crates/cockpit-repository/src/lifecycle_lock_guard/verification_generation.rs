@@ -342,7 +342,10 @@ impl<'a> RecordStore<'a> {
         let record: Generation = self.description(&result)?;
         let read = |area: &Area, name: &str| {
             legacy_closeout_source::read_regular_cap_bounded(
-                &area.dir, name, &area.path.join(name), 8192,
+                &area.dir,
+                name,
+                &area.path.join(name),
+                8192,
             )
         };
         let evidence_value = parse_governance_json(&self.evidence_files.path, evidence)?;
@@ -367,7 +370,10 @@ impl<'a> RecordStore<'a> {
             read(&self.active, &result)?,
         ];
         if records[1] != records[2]
-            || serde_json::from_slice::<Generation>(&records[1]).ok().as_ref() != Some(&record)
+            || serde_json::from_slice::<Generation>(&records[1])
+                .ok()
+                .as_ref()
+                != Some(&record)
             || self.token(&selected)? != Some(token)
         {
             return Err(self.incomplete());

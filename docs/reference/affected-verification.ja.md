@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Affected verification と dependency confidence
 description: 依存関係の知識が complete、partial、unknown の場合の保守的な Verification 計画を説明します。
 audience:
   - adopter
   - contributor
   - maintainer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Affected verification と dependency confidence

@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "跨 WI 协调能力"
+description: "追踪主动加入协调的依赖，从声明一直到面向人的 Outcome。"
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # 跨 WI 协调能力
 
 此能力把依赖声明、影响报告、安全边界协调、精确组合验证和人类 Outcome 投影

@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/repository_facade/parallel_slot_leases/quarantine_rule.rs"]
 mod rule;
-use rule::{allow_archive_slot_inventory, exact_healthy_slot_release};
+use rule::{allow_archive_slot_inventory, exact_healthy_slot_release, slot_inventory_is_complete};
 
 verus! {
     fn decisions(exact_healthy: bool, duplicate: bool, owner_unknown: bool, has_own: bool)
@@ -28,6 +28,22 @@ verus! {
             assert(!ambiguous.0 && !ambiguous.1);
             assert(!clean.0 && clean.1);
         }
+    }
+
+    fn observe_inventory(healthy: usize, quarantined: usize) -> (result: (usize, bool, bool))
+        ensures
+            result.0 == healthy,
+            result.1 == (quarantined == 0),
+            quarantined > 0 ==> !result.2,
+    {
+        let complete = slot_inventory_is_complete!(quarantined);
+        (healthy, complete, allow_archive_slot_inventory!(!complete, false))
+    }
+
+    #[cfg(cockpit_verus_negative_slot_observation)]
+    fn a_visible_healthy_slot_does_not_prove_the_inventory_complete() {
+        let observed = observe_inventory(1, 1);
+        proof { assert(observed.1); }
     }
 
     #[cfg(cockpit_verus_negative)]

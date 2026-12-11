@@ -692,6 +692,57 @@ fn fresh_archive_instructs_the_agent_to_share_one_official_outcome_summary() {
 }
 
 #[test]
+fn outcome_host_registrations_name_actual_nonignored_native_tests() {
+    let binary = std::env::current_exe().expect("current native test binary");
+    let list = |flags: &[&str]| {
+        let output = Command::new(&binary)
+            .arg("--list")
+            .args(flags)
+            .output()
+            .expect("list exact compiled Outcome fixtures");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .expect("native fixture inventory")
+            .lines()
+            .filter_map(|line| line.strip_suffix(": test"))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let available = list(&[]);
+    let ignored = list(&["--ignored"]);
+    let manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .expect("committed native Gate manifest");
+    for id in [
+        "ci_hci_outcome_host_entry",
+        "ci_hci_outcome_dispatch_origin",
+    ] {
+        let gate = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == id)
+            .expect("registered Outcome host Gate");
+        let argv = gate["command"].as_array().unwrap();
+        let (_, harness) = argv.split_at(argv.iter().position(|arg| arg == "--").unwrap() + 1);
+        assert!(harness.iter().any(|arg| arg == "--exact"), "{id}");
+        let mut names = std::collections::BTreeSet::new();
+        for name in harness
+            .iter()
+            .map(|arg| arg.as_str().unwrap())
+            .filter(|arg| !arg.starts_with('-'))
+        {
+            assert!(
+                names.insert(name) && available.contains(name) && !ignored.contains(name),
+                "{id}: {name} is absent, ignored, or duplicated in the compiled native inventory"
+            );
+        }
+        assert!(!names.is_empty(), "{id}: no native selectors");
+    }
+}
+
+#[test]
 fn archive_uses_configured_host_command_and_reports_actual_display_receipts() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let id = "WI-ARCHIVE-EXTERNAL-HOST";
@@ -1062,16 +1113,8 @@ fn outcome_command_defaults_to_summary_and_full_view_is_explicit() {
 fn blocked_finish_emits_persisted_handoff_and_remains_nonzero() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     for (language, id, prefix) in [
-        (
-            "en",
-            "WI-HANDOFF-BLOCKED-EN",
-            "🔴 Finish blocked.",
-        ),
-        (
-            "zh-CN",
-            "WI-HANDOFF-BLOCKED-ZH",
-            "🔴 当前完工未通过。",
-        ),
+        ("en", "WI-HANDOFF-BLOCKED-EN", "🔴 Finish blocked."),
+        ("zh-CN", "WI-HANDOFF-BLOCKED-ZH", "🔴 当前完工未通过。"),
         (
             "ja",
             "WI-HANDOFF-BLOCKED-JA",
@@ -1091,7 +1134,10 @@ fn blocked_finish_emits_persisted_handoff_and_remains_nonzero() {
         assert_handoff(
             &output.stderr,
             prefix,
-            &["verification_evidence_missing", "work-item status --repo <REPO> --id <ID> --json"],
+            &[
+                "verification_evidence_missing",
+                "work-item status --repo <REPO> --id <ID> --json",
+            ],
         );
         let persisted: serde_json::Value = serde_json::from_slice(
             &std::fs::read(

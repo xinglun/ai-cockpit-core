@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Architecture"
 description: "AI Cockpit が repository の intent を bounded evidence と human decision に変換する方法。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - architecture
 keywords: [ai-cockpit, architecture, evidence-flow, boundaries]

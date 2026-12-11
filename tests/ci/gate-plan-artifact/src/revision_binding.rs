@@ -7,6 +7,8 @@ use cap_std::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod platform_impact;
+mod platform_impact_output;
 mod tested_impact;
 mod tested_impact_revision_git;
 use std::{
@@ -27,6 +29,7 @@ enum Lane {
 enum ImpactAction {
     Record,
     Verify,
+    SelectPlatforms,
 }
 
 fn main() {
@@ -47,6 +50,9 @@ fn run() -> Result<()> {
         }
         Some(argument) if argument == "--verify-tested-impact" => {
             (Lane::Quality, Some(ImpactAction::Verify))
+        }
+        Some(argument) if argument == "--select-platform-impact" => {
+            (Lane::Quality, Some(ImpactAction::SelectPlatforms))
         }
         Some(argument) => bail!("unsupported revision binding option: {argument:?}"),
     };
@@ -297,7 +303,13 @@ fn tested_impact_receipt(
         let push = (event == "push")
             .then(|| tested_impact::trusted_push_event(tested))
             .flatten();
-        match tested_impact_revision_git::verified_tested_changes(repo, tested, route, binding, push.as_ref()) {
+        match tested_impact_revision_git::verified_tested_changes(
+            repo,
+            tested,
+            route,
+            binding,
+            push.as_ref(),
+        ) {
             Ok(observed) => {
                 json!({"state":"confirmed","baseRevision":observed.base,"changes":observed.changes})
             }
@@ -329,7 +341,7 @@ fn tested_impact_receipt(
             file.write_all(&expected_bytes)?;
             file.sync_all()?;
         }
-        ImpactAction::Verify => {
+        ImpactAction::Verify | ImpactAction::SelectPlatforms => {
             let file = target.open_with(
                 IMPACT_RECEIPT,
                 OpenOptions::new().read(true).follow(FollowSymlinks::No),
@@ -345,6 +357,9 @@ fn tested_impact_receipt(
                 observed == expected_bytes,
                 "tested-impact receipt does not match verified current input"
             );
+            if matches!(action, ImpactAction::SelectPlatforms) {
+                return platform_impact_output::emit(repo, route, &expected);
+            }
             io::stdout().lock().write_all(&expected_bytes)?;
         }
     }

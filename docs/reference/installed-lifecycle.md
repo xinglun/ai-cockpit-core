@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Installed Runtime lifecycle
 description: Installation, repository attachment, upgrade, rollback, and uninstall boundaries.
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - shared_runtime_lifecycle
 ---

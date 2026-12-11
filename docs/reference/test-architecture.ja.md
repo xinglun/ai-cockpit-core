@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Test architecture
 description: Rust project の layered、negative-first verification と quality gate の責任境界。
 audience:
@@ -9,7 +9,7 @@ audience:
 status: current
 authority: translation
 canonical: docs/reference/test-architecture.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - layered_verification
 ---

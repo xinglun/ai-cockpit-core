@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Adopter configuration"
 description: "Adoption 前に repository owner が決める review、security、recovery、profile、CI。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - security
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - adopter_onboarding
 ---
@@ -59,4 +59,4 @@ yellow_bytes = 26215
 red_bytes = 32768
 ```
 
-`red_action = "block"` で赤色をブロックします。既存の超過を例外扱いにする場合は、`[file_size]` の `debt_baseline` に承認済み基準コミットの完全なオブジェクト ID を設定します。同じパスでサイズが増えず、比較元でも赤色のファイルのみ対象です。警告の解消だけを目的に基準を進めないでください。ブロックされた場合はファイル、サイズ、上限、緑色の目標を確認し、同じ作業項目で修正・再検証します。
+対象リポジトリでは警告のみを表示し、検証や完了処理を止めません。既存の `red_action = "block"` は互換性のため読み込めますが、警告として扱います。`debt_baseline` で既存の負債と新規の超過を区別できます。Core には別途、必須の[ソースファイル予算](../reference/source-file-budget.ja.md)があります。

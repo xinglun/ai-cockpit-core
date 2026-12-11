@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Cross-Work-Item coordination"
+description: "Use the coordination store and exact evidence when linking Work Item dependencies."
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Cross-Work-Item coordination
 
 The Runtime owns the lifecycle and collaboration interfaces and reads and writes the coordination store.
@@ -73,6 +83,8 @@ or consumes an event; changing the evidence after publication breaks the byte
 binding and cannot satisfy a verification dependency.
 
 ### Quarantined legacy resource reservations
+
+**Only Work Items that need this resource must wait.** If one must continue using it, an authorized person decides whether to keep it quarantined or remove that exact resource ID from future assignments. Do not reuse or delete it on the strength of the report; standalone CLI and MCP only report the state.
 
 CLI and MCP inspection report an old or unbound reservation as quarantined
 without treating its resource IDs as filesystem paths or proving the holder

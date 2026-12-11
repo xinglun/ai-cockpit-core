@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "对抗性验证面"
+description: "查找验证拒绝与异常处理行为的受控测试。"
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # 对抗性验证面
 
 v2 conformance corpus 包含 15 个语义案例，每种语言（英文、日文、中文）每个案例有五条 wording variant。

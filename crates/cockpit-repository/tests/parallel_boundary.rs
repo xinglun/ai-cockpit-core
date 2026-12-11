@@ -175,13 +175,13 @@ fn exact_healthy_slot_can_release_without_freeing_an_unreadable_sibling() {
     }
     let bad = acquire_parallel_slot(root, "WI-BAD-SLOT").expect("original slot");
     let exact = acquire_parallel_slot(root, "WI-HEALTHY-SLOT").expect("healthy slot");
-    let leases = root.join(".ai/parallel/leases");
+    let leases = root.join(".git/.ai-cockpit/parallel-slots/v1/leases");
     let bad_path = leases.join(format!("slot-{}.json", bad.slot_id));
     let exact_path = leases.join(format!("slot-{}.json", exact.slot_id));
     let original_bad = std::fs::read(&bad_path).unwrap();
     let original_exact = std::fs::read(&exact_path).unwrap();
-    let mut duplicate = exact.clone();
-    duplicate.slot_id = bad.slot_id;
+    let mut duplicate: serde_json::Value = serde_json::from_slice(&original_exact).unwrap();
+    duplicate["lease"]["slotId"] = serde_json::json!(bad.slot_id);
     let duplicated = serde_json::to_vec(&duplicate).unwrap();
     std::fs::write(&bad_path, &duplicated).unwrap();
     let error = release_parallel_slot(root, "WI-HEALTHY-SLOT", &exact.lease_id)
@@ -306,4 +306,226 @@ fn slots_are_isolated_between_repositories() {
     assert_ne!(left_lease.repository_id, right_lease.repository_id);
     release_parallel_slot(left.path(), "WI-SAME", &left_lease.lease_id).expect("left release");
     release_parallel_slot(right.path(), "WI-SAME", &right_lease.lease_id).expect("right release");
+}
+
+fn native_git(root: &std::path::Path, args: &[&str]) -> String {
+    let result = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{args:?}: {result:?}");
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+fn linked_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let area = tempfile::tempdir().unwrap();
+    let main = area.path().join("main");
+    std::fs::create_dir(&main).unwrap();
+    native_git(&main, &["init", "-q"]);
+    std::fs::write(main.join("shared.txt"), "tracked").unwrap();
+    native_git(&main, &["add", "shared.txt"]);
+    native_git(
+        &main,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    let a = area.path().join("linked-a");
+    let b = area.path().join("linked-b");
+    native_git(
+        &main,
+        &["worktree", "add", "-qb", "fixture-a", a.to_str().unwrap()],
+    );
+    native_git(
+        &main,
+        &["worktree", "add", "-qb", "fixture-b", b.to_str().unwrap()],
+    );
+    attach(&main).unwrap();
+    attach(&a).unwrap();
+    attach(&b).unwrap();
+    let common = |root: &std::path::Path| {
+        std::fs::canonicalize(native_git(
+            root,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ))
+        .unwrap()
+    };
+    assert_eq!(common(&a), common(&main));
+    assert_eq!(common(&b), common(&main));
+    assert_eq!(
+        cockpit_repository::repository_id(&a),
+        cockpit_repository::repository_id(&b)
+    );
+    (area, a, b)
+}
+
+fn declare_slot(root: &std::path::Path, id: &str, path: &str, capacity: u32) {
+    start_item(root, id, path);
+    set_work_item_concurrency_boundary(root, id, boundary(path, capacity)).unwrap();
+}
+
+#[test]
+fn linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate() {
+    let (_area, a, b) = linked_fixture();
+    declare_slot(&a, "WI-SHARED-A", "src/a.rs", 1);
+    declare_slot(&b, "WI-SHARED-B", "src/b.rs", 1);
+    let ready = Arc::new(std::sync::Barrier::new(2));
+    let a_wait = Arc::clone(&ready);
+    let first = thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            a_wait.wait();
+            acquire_parallel_slot(&a, "WI-SHARED-A")
+        });
+        let second = scope.spawn(|| {
+            ready.wait();
+            acquire_parallel_slot(&b, "WI-SHARED-B")
+        });
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    let winners: Vec<_> = first
+        .iter()
+        .filter_map(|result| result.as_ref().ok())
+        .collect();
+    assert_eq!(winners.len(), 1, "{first:?}");
+    assert_eq!(winners[0].slot_id, 0);
+    assert_eq!(
+        list_parallel_slots(&a).unwrap(),
+        list_parallel_slots(&b).unwrap()
+    );
+    let unrelated = repository();
+    declare_slot(unrelated.path(), "WI-INDEPENDENT", "src/a.rs", 1);
+    assert_eq!(
+        acquire_parallel_slot(unrelated.path(), "WI-INDEPENDENT")
+            .unwrap()
+            .slot_id,
+        0
+    );
+    let (owner, waiting, waiting_id) = if winners[0].work_item_id == "WI-SHARED-A" {
+        (&a, &b, "WI-SHARED-B")
+    } else {
+        (&b, &a, "WI-SHARED-A")
+    };
+    assert!(
+        release_parallel_slot(waiting, &winners[0].work_item_id, &winners[0].lease_id).is_err()
+    );
+    release_parallel_slot(owner, &winners[0].work_item_id, &winners[0].lease_id).unwrap();
+    assert_eq!(
+        acquire_parallel_slot(waiting, waiting_id).unwrap().slot_id,
+        0
+    );
+}
+
+#[test]
+fn linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption() {
+    let (_area, a, b) = linked_fixture();
+    declare_slot(&a, "WI-LINKED-A", "src/a.rs", 2);
+    declare_slot(&b, "WI-LINKED-B", "src/a.rs", 2);
+    declare_slot(&b, "WI-LINKED-C", "src/c.rs", 2);
+    let owner = acquire_parallel_slot(&a, "WI-LINKED-A").unwrap();
+    let overlap = acquire_parallel_slot(&b, "WI-LINKED-B")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        overlap.contains("parallel_slot_holder_conflict_or_unknown"),
+        "{overlap}"
+    );
+    let independent = acquire_parallel_slot(&b, "WI-LINKED-C").unwrap();
+    assert_ne!(owner.slot_id, independent.slot_id);
+    release_parallel_slot(&b, "WI-LINKED-C", &independent.lease_id).unwrap();
+    let common = native_git(
+        &a,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let directory = std::path::Path::new(&common).join(".ai-cockpit/parallel-slots/v1/leases");
+    let preserved = directory.with_extension("preserved");
+    std::fs::rename(&directory, &preserved).unwrap();
+    std::fs::create_dir(&directory).unwrap();
+    let replaced = acquire_parallel_slot(&b, "WI-LINKED-C")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        replaced.contains("parallel_slot_store_identity_changed"),
+        "{replaced}"
+    );
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+    std::fs::remove_dir(&directory).unwrap();
+    std::fs::rename(preserved, directory).unwrap();
+    let interrupted = a.with_extension("moved");
+    std::fs::rename(&a, &interrupted).unwrap();
+    std::fs::create_dir(&a).unwrap();
+    assert!(acquire_parallel_slot(&b, "WI-LINKED-C").is_err());
+    assert!(release_parallel_slot(&a, "WI-LINKED-A", &owner.lease_id).is_err());
+    std::fs::remove_dir(&a).unwrap();
+    std::fs::rename(interrupted, &a).unwrap();
+    release_parallel_slot(&a, "WI-LINKED-A", &owner.lease_id).unwrap();
+    assert_eq!(
+        acquire_parallel_slot(&b, "WI-LINKED-B").unwrap().slot_id,
+        owner.slot_id
+    );
+}
+
+#[test]
+fn linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks() {
+    let (_area, a, b) = linked_fixture();
+    declare_slot(&a, "WI-ORIGINAL", "src/original.rs", 2);
+    declare_slot(&b, "WI-WAIT", "src/wait.rs", 2);
+    declare_slot(&b, "WI-ALREADY-HELD", "src/held.rs", 2);
+    let current = acquire_parallel_slot(&b, "WI-ALREADY-HELD").unwrap();
+    let dir = a.join(".ai/parallel/leases");
+    std::fs::create_dir_all(&dir).unwrap();
+    let legacy = dir.join("slot-0.json");
+    let fixture = cockpit_protocol::ParallelSlotLease {
+        schema_version: 1,
+        repository_id: cockpit_repository::repository_id(&a).to_string(),
+        work_item_id: "WI-ORIGINAL".into(),
+        slot_id: 0,
+        lease_id: "known-historical-exact-lease".into(),
+        max_workers: 2,
+        acquired_at: "fixture-only".into(),
+    };
+    let bytes = serde_json::to_vec(&fixture).unwrap();
+    std::fs::write(&legacy, &bytes).unwrap();
+    let visible = cockpit_repository::observe_parallel_slots(&b).unwrap();
+    let status = serde_json::to_value(&visible.status).unwrap();
+    assert_eq!(status["status"], "quarantined");
+    assert_eq!(status["quarantinedRecords"], 1);
+    assert!(
+        status["nextAction"]
+            .as_str()
+            .unwrap()
+            .contains("do not mix older Runtime")
+    );
+    assert!(
+        visible
+            .observed_leases
+            .iter()
+            .any(|lease| lease == &current)
+    );
+    assert!(
+        list_parallel_slots(&b)
+            .unwrap_err()
+            .to_string()
+            .contains("parallel_slot_legacy_occupation_unsettled")
+    );
+    let before = acquire_parallel_slot(&b, "WI-WAIT")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        before.contains("parallel_slot_legacy_occupation_unsettled"),
+        "{before}"
+    );
+    assert!(release_parallel_slot(&b, "WI-ORIGINAL", &fixture.lease_id).is_err());
+    assert_eq!(std::fs::read(&legacy).unwrap(), bytes);
+    release_parallel_slot(&a, "WI-ORIGINAL", &fixture.lease_id).unwrap();
+    assert!(!legacy.exists());
+    assert_eq!(list_parallel_slots(&b).unwrap(), vec![current.clone()]);
+    release_parallel_slot(&b, "WI-ALREADY-HELD", &current.lease_id).unwrap();
+    assert_eq!(acquire_parallel_slot(&b, "WI-WAIT").unwrap().slot_id, 0);
 }

@@ -1,6 +1,8 @@
 use super::super::{
-    ObserverError, ScopeRelation, legacy_closeout_source, open_cap_directory_nofollow_strict,
-    scope_pattern_relation_for_recovery,
+    ObserverError, ScopeRelation, exact_path_is_under_prefix, legacy_closeout_source,
+    normalized_scope_pattern, open_cap_directory_nofollow_strict, scope_pattern_has_glob,
+    scope_pattern_is_unsafe, scope_pattern_matches_path, scope_pattern_relation_for_recovery,
+    simple_scope_prefix, static_scope_prefix,
 };
 use super::{Contract, ExecutionChecklist};
 use cockpit_core::core_source_file_budget::IDENTITY_PATHS;
@@ -14,7 +16,9 @@ use std::{fs, path::Path};
 #[path = "execution_checklist_preparation_rule.rs"]
 mod preparation_rule;
 
-use preparation_rule::{gate_preparation_disposition, missing_manifest_unavailable};
+use preparation_rule::{
+    gate_preparation_disposition, missing_manifest_unavailable, scope_affects_preparation,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,35 +89,39 @@ pub(super) fn expects_core_manifest(root: &Path, base: Option<&str>) -> Result<b
         matches!(base.len(), 40 | 64)
             && base.bytes().all(|byte| byte.is_ascii_hexdigit())
             && head.as_deref().ok() != Some(*base)
-    }) {
-        if git.committed_regular_paths_bounded(base, &IDENTITY_PATHS, 4096)? {
-            return Ok(true);
-        }
+    }) && git.committed_regular_paths_bounded(base, &IDENTITY_PATHS, 4096)?
+    {
+        return Ok(true);
     }
     head.map(|_| false)
 }
 
 pub(super) fn missing_manifest_affects_pre_push(
     scope: &[String],
+    exclusions: &[String],
     include_manifest_scope: bool,
 ) -> Result<bool, &'static str> {
-    Ok(
-        relevant_regressions(&embedded_manifest()?.pre_push_regressions, scope)
-            .next()
-            .is_some()
-            || (include_manifest_scope && scopes_overlap(scope, GATE_MANIFEST_PATH)),
+    Ok(relevant_regressions(
+        &embedded_manifest()?.pre_push_regressions,
+        scope,
+        exclusions,
     )
+    .next()
+    .is_some()
+        || (include_manifest_scope
+            && scope_may_affect_input(scope, exclusions, GATE_MANIFEST_PATH)))
 }
 
 pub(super) fn relevant_regressions<'checks, 'scope>(
     checks: &'checks [PrePushRegression],
     paths: &'scope [String],
+    exclusions: &'scope [String],
 ) -> impl Iterator<Item = &'checks PrePushRegression> + use<'checks, 'scope> {
     checks.iter().filter(move |check| {
         check
             .impact_inputs
             .iter()
-            .any(|input| scopes_overlap(paths, input))
+            .any(|input| scope_may_affect_input(paths, exclusions, input))
     })
 }
 
@@ -159,18 +167,70 @@ fn public_help_gate(manifest: &GateManifest) -> Option<&GateDefinition> {
 fn relevant_public_help_gate<'a>(
     manifest: &'a GateManifest,
     scope: &[String],
+    exclusions: &[String],
 ) -> Option<&'a GateDefinition> {
     public_help_gate(manifest).filter(|gate| {
-        gate.impact_inputs
-            .as_ref()
-            .is_some_and(|inputs| inputs.iter().any(|input| scopes_overlap(scope, input)))
+        gate.impact_inputs.as_ref().is_some_and(|inputs| {
+            inputs
+                .iter()
+                .any(|input| scope_may_affect_input(scope, exclusions, input))
+        })
     })
 }
 
-fn scopes_overlap(scope: &[String], input: &str) -> bool {
-    scope
-        .iter()
-        .any(|path| scope_pattern_relation_for_recovery(path, input) != ScopeRelation::Disjoint)
+fn scope_may_affect_input(scope: &[String], exclusions: &[String], input: &str) -> bool {
+    scope.iter().any(|included| {
+        scope_affects_preparation!(
+            patterns_may_intersect(included, input),
+            exclusions.iter().any(|excluded| {
+                exclusion_covers_pattern(excluded, included)
+                    || exclusion_covers_pattern(excluded, input)
+            })
+        )
+    })
+}
+
+fn usable_scope_pattern(value: &str) -> Option<String> {
+    let raw = value.trim().replace('\\', "/");
+    if scope_pattern_is_unsafe(&raw) {
+        return None;
+    }
+    let normalized = normalized_scope_pattern(&raw);
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+fn patterns_may_intersect(left: &str, right: &str) -> bool {
+    let (Some(left), Some(right)) = (usable_scope_pattern(left), usable_scope_pattern(right))
+    else {
+        return true;
+    };
+    if !scope_pattern_has_glob(&left) {
+        return scope_pattern_matches_path(&right, &left) != Some(false);
+    }
+    if !scope_pattern_has_glob(&right) {
+        return scope_pattern_matches_path(&left, &right) != Some(false);
+    }
+    scope_pattern_relation_for_recovery(&left, &right) != ScopeRelation::Disjoint
+}
+
+fn exclusion_covers_pattern(excluded: &str, candidate: &str) -> bool {
+    let (Some(excluded), Some(candidate)) = (
+        usable_scope_pattern(excluded),
+        usable_scope_pattern(candidate),
+    ) else {
+        return false;
+    };
+    if !scope_pattern_has_glob(&candidate) {
+        return scope_pattern_matches_path(&excluded, &candidate) == Some(true);
+    }
+    if excluded == "**" {
+        return true;
+    }
+    let Some(excluded_prefix) = simple_scope_prefix(&excluded) else {
+        return false;
+    };
+    static_scope_prefix(&candidate)
+        .is_some_and(|prefix| exact_path_is_under_prefix(&prefix, excluded_prefix))
 }
 
 fn observe_gate_manifest(root: &Path) -> Result<Option<Vec<u8>>, GatePreparationReason> {
@@ -208,14 +268,16 @@ struct TrustedGatePreparation<'a> {
 fn observe_gate_preparation(
     root: &Path,
     scope: &[String],
+    exclusions: &[String],
     base: &str,
 ) -> Result<Option<TrustedGatePreparation<'static>>, GatePreparationReason> {
     let checkout = observe_gate_manifest(root);
-    let manifest_in_scope = scopes_overlap(scope, GATE_MANIFEST_PATH);
+    let manifest_in_scope = scope_may_affect_input(scope, exclusions, GATE_MANIFEST_PATH);
     let runtime =
         embedded_manifest().map_err(|_| GatePreparationReason::RuntimeRegistryUnavailable)?;
-    let help = relevant_public_help_gate(runtime, scope);
-    let regressions: Vec<_> = relevant_regressions(&runtime.pre_push_regressions, scope).collect();
+    let help = relevant_public_help_gate(runtime, scope, exclusions);
+    let regressions: Vec<_> =
+        relevant_regressions(&runtime.pre_push_regressions, scope, exclusions).collect();
     let known_relevant = help.is_some() || !regressions.is_empty() || manifest_in_scope;
     let bytes = match checkout {
         Ok(Some(bytes)) => bytes,
@@ -240,8 +302,8 @@ fn observe_gate_preparation(
             Err(_) if known_relevant => return Err(GatePreparationReason::InvalidManifest),
             Err(_) => return Ok(None),
         };
-        if relevant_public_help_gate(&candidate, scope) != help
-            || !relevant_regressions(&candidate.pre_push_regressions, scope)
+        if relevant_public_help_gate(&candidate, scope, exclusions) != help
+            || !relevant_regressions(&candidate.pre_push_regressions, scope, exclusions)
                 .eq(regressions.iter().copied())
         {
             return Err(GatePreparationReason::RuntimeRegistryMismatch);
@@ -256,7 +318,12 @@ pub(super) fn project_gate_preparation(
     checklist: &mut ExecutionChecklist,
     contract: &Contract,
 ) {
-    let observation = observe_gate_preparation(root, &contract.scope, &contract.base_revision);
+    let observation = observe_gate_preparation(
+        root,
+        &contract.scope,
+        &contract.out_of_scope,
+        &contract.base_revision,
+    );
     let TrustedGatePreparation { help, regressions } = match gate_preparation_disposition!(
         observation
     ) {
@@ -294,4 +361,37 @@ pub(super) fn project_gate_preparation(
                 .collect(),
         })
         .collect();
+}
+
+#[cfg(test)]
+mod effective_scope_tests {
+    use super::*;
+
+    #[test]
+    fn exclusions_omit_only_proven_empty_intersections() {
+        let scope = ["docs/**".into(), "src/**".into()];
+        let exclusions = ["docs/reference/**".into(), "src/unknown?.rs".into()];
+        assert!(!scope_may_affect_input(
+            &scope,
+            &exclusions,
+            "docs/reference/commands.md"
+        ));
+        assert!(!scope_may_affect_input(
+            &scope,
+            &exclusions,
+            "docs/reference/generated/*.md"
+        ));
+        assert!(scope_may_affect_input(&scope, &exclusions, "docs/**"));
+        assert!(scope_may_affect_input(
+            &scope,
+            &exclusions,
+            "src/unknown1.rs"
+        ));
+        assert!(!scope_may_affect_input(&scope, &exclusions, "other.rs"));
+        assert!(!scope_may_affect_input(
+            &["docs/example.txt".into()],
+            &[],
+            "docs/*.md"
+        ));
+    }
 }

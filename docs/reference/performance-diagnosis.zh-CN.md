@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "性能诊断"
 description: "针对单个仓库 Work Item 的证据型治理成本诊断。"
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 性能诊断

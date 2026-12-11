@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: ガバナンス cost metrics
 description: 一つの repository-bound Work Item の実測実行コストだけを報告する境界。
 audience:
   - contributor
   - maintainer
   - adopter
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # ガバナンス cost metrics

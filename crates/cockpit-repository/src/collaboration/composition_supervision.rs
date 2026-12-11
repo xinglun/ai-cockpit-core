@@ -1,4 +1,5 @@
 use super::*;
+use crate::composition_scope_store::{CompositionScopeClaim, CompositionScopeLease};
 
 pub(super) fn with_admitted_composition_operation<T, V, F>(
     store: &CoordinationStore,
@@ -200,7 +201,7 @@ fn prepare_admitted_composition(
         });
     }
     let identity_blockers =
-        verify_composition_identity(store, work_item_id, generation, &mut input)?;
+        verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
     if !identity_blockers.is_empty() {
         return Err(CollaborationExecutionError::Blocked {
             work_item_id: work_item_id.into(),
@@ -248,6 +249,26 @@ fn run_admitted_composition_in_process(
     supervisor_receipt: CompositionSupervisorReceipt,
 ) -> Result<CompositionAttempt, CollaborationExecutionError> {
     let input = prepare_admitted_composition(store, work_item_id, generation, input)?;
+    let registered_scope = supervisor_receipt
+        .registered_scope
+        .as_ref()
+        .filter(|scope| {
+            scope.owner_work_item_id == work_item_id
+                && scope.matches_binding(&input.binding, generation)
+        })
+        .ok_or_else(|| {
+            recovery_error("supervisor receipt has no exact registered generation scope".into())
+        })?;
+    validate_composition_identity_for_process_start(
+        store,
+        work_item_id,
+        generation,
+        &input,
+        registered_scope,
+    )
+    .map_err(recovery_error)?;
+    let recheck_scope = registered_scope.clone();
+    let start_scope = registered_scope.clone();
     let action = composition_action(store, work_item_id)?;
     let check_store = store.clone();
     let check_work_item_id = work_item_id.to_owned();
@@ -265,6 +286,7 @@ fn run_admitted_composition_in_process(
                     &check_work_item_id,
                     generation,
                     &check_input,
+                    &recheck_scope,
                 )
             },
             accept,
@@ -287,6 +309,7 @@ fn run_admitted_composition_in_process(
                         &start_work_item_id,
                         generation,
                         &start_input,
+                        &start_scope,
                     )
                 },
                 spawn,
@@ -328,10 +351,22 @@ fn launch_composition_supervisor(
     let owner = current_composition_process_identity().map_err(recovery_error)?;
     let run_nonce = new_composition_run_nonce();
     let attempt_id = new_supervised_composition_attempt_id(&input, &run_nonce);
+    let inspection = store.inspect_collaboration()?;
+    if !inspection.unknowns.is_empty() {
+        return Err(recovery_error("cannot bind registered composition generations while coordination observation is unknown".into()));
+    }
+    let registered_scope = composition_registered_scope::observe_scope(
+        &input.binding,
+        work_item_id,
+        inspection.registrations.iter(),
+    )
+    .filter(|scope| scope.matches_binding(&input.binding, generation))
+    .ok_or_else(|| recovery_error("cannot bind every current participant generation".into()))?;
     let launch = CompositionSupervisorLaunch {
         repository_root: input.repository_root.clone(),
         work_item_id: work_item_id.into(),
         generation,
+        registered_scope: Some(registered_scope.clone()),
         input: input.clone(),
         attempt_id: attempt_id.clone(),
         run_nonce,
@@ -349,8 +384,8 @@ fn launch_composition_supervisor(
     let startup_deadline =
         composition_deadline(COMPOSITION_HANDSHAKE_BUDGET).map_err(recovery_error)?;
     let action = composition_action(store, work_item_id)?;
-    let _composition_lock = store.try_begin_composition()?;
-    let catalog = load_native_composition_parent_catalog(store.root()).map_err(recovery_error)?;
+    let catalog = read_stable_composition_parent_catalog(store.root())
+        .map_err(|error| recovery_error(error.to_string()))?;
     let previous = catalog.latest_for_binding(&input.binding);
     let recovery_guidance = |view: &cockpit_verification::CompositionParentView,
                              error: Option<&str>| {
@@ -366,11 +401,22 @@ fn launch_composition_supervisor(
                 .into_iter()
                 .find(|registration| registration.work_item_id == work_item_id)
         });
-        composition_recovery_guidance(view, error, registration.as_ref()).0
+        composition_recovery_guidance(view, error, registration.as_ref(), false).0
     };
     if let Some(expected) = options.retry_attempt {
         let view = previous.as_ref().filter(|view| view.attempt_id == expected)
             .ok_or_else(|| recovery_error("the selected attempt is no longer current; recheck Outcome for this repository and Work Item".into()))?;
+        let prior_scope = view
+            .child_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.supervisor_receipt.as_ref())
+            .and_then(|receipt| receipt.registered_scope.as_ref());
+        if !composition_registered_scope::scope_evidence_matches(
+            prior_scope,
+            Some(&registered_scope),
+        ) {
+            return Err(recovery_error("selected attempt is outside the safe retry rules: it does not bind current participant generations; preserve its evidence and recheck Outcome".into()));
+        }
         cockpit_verification::composition::validate_explicit_composition_retry(
             &catalog,
             view,
@@ -387,6 +433,15 @@ fn launch_composition_supervisor(
     {
         return Err(recovery_error(recovery_guidance(view, None)));
     }
+    let lease = CompositionScopeLease::begin(
+        store,
+        work_item_id,
+        generation,
+        attempt_id.clone(),
+        launch.run_nonce.clone(),
+        input.binding.clone(),
+        |occupied| scope_stop_verified(&catalog, occupied, options.retry_attempt, &input.state_dir),
+    )?;
     let spawn_store = store.clone();
     let spawn_work_item_id = work_item_id.to_owned();
     let spawn_input = input.clone();
@@ -404,7 +459,7 @@ fn launch_composition_supervisor(
             .map_err(|error| format!("spawn exact Runtime composition supervisor: {error}"))
     };
     let attempt_started_at_unix_nanos = parent_observation_now();
-    let mut child = with_composition_parent_capacity(&launch, || {
+    let child = with_composition_parent_capacity(&launch, || {
         with_admitted_composition_operation(
             store,
             work_item_id,
@@ -416,12 +471,19 @@ fn launch_composition_supervisor(
                     &spawn_work_item_id,
                     generation,
                     &spawn_input,
+                    &registered_scope,
                 )
             },
             spawn_helper,
         )
-    })
-    .map_err(recovery_error)?;
+    });
+    let mut child = match child {
+        Ok(child) => child,
+        Err(error) => {
+            finish_prepared_scope(lease);
+            return Err(recovery_error(error));
+        }
+    };
     let mut parent_identity =
         composition_parent_identity(&launch, child.id(), attempt_started_at_unix_nanos);
     let mut parent_phase = "take_pipe";
@@ -506,7 +568,18 @@ fn launch_composition_supervisor(
         }
         parent_phase = "admission_revalidation";
         let prepared_again =
-            prepare_admitted_composition(store, work_item_id, generation, input.clone());
+            prepare_admitted_composition(store, work_item_id, generation, input.clone()).and_then(
+                |prepared| {
+                    validate_composition_identity_for_process_start(
+                        store,
+                        work_item_id,
+                        generation,
+                        &prepared,
+                        &registered_scope,
+                    )
+                    .map_err(recovery_error)
+                },
+            );
         if let Err(error) = prepared_again {
             let detail = error.to_string();
             let abort_deadline =
@@ -568,6 +641,8 @@ fn launch_composition_supervisor(
         let control_deadline = composition_deadline(COMPOSITION_HANDSHAKE_BUDGET)
             .map_err(recovery_error)?
             .min(execution_deadline);
+        parent_phase = "scope_publication";
+        lease.arm(&receipt)?;
         parent_phase = "release_write";
         release_may_have_been_delivered = true;
         if let Err(error) = send_composition_control(
@@ -632,18 +707,100 @@ fn launch_composition_supervisor(
         Ok(attempt)
     })();
     match result {
-        Ok(attempt) => Ok(attempt),
-        Err(error) => Err(record_failed_parent_operation(
-            store.root(),
-            &mut child,
-            parent_identity,
-            parent_phase,
-            release_may_have_been_delivered,
-            completed_status,
-            error,
-        )),
+        Ok(attempt) => {
+            if scope_terminal_is_safe(&attempt) {
+                finish_prepared_scope(lease);
+            }
+            if attempt.passed {
+                validate_composition_identity_for_process_start(
+                    store,
+                    work_item_id,
+                    generation,
+                    &input,
+                    &registered_scope,
+                )
+                .map_err(recovery_error)?;
+            }
+            Ok(attempt)
+        }
+        Err(error) => {
+            if !release_may_have_been_delivered {
+                finish_prepared_scope(lease);
+            }
+            Err(record_failed_parent_operation(
+                store.root(),
+                &mut child,
+                parent_identity,
+                parent_phase,
+                release_may_have_been_delivered,
+                completed_status,
+                error,
+            ))
+        }
     }
 }
+fn finish_prepared_scope(lease: CompositionScopeLease<'_>) {
+    if let Err(error) = lease.finish() {
+        eprintln!("composition scope cleanup retained; keep the recorded Outcome: {error}");
+    }
+}
+
+fn scope_terminal_is_safe(attempt: &CompositionAttempt) -> bool {
+    if attempt.is_coherent_successful_terminal() {
+        return true;
+    }
+    !attempt.owned_tree_termination_unknown
+        && attempt.active_execution_node.is_none()
+        && attempt.active_process_group_id.is_none()
+        && attempt.active_process_group_identity.is_none()
+        && attempt
+            .cleanup
+            .as_ref()
+            .is_some_and(|cleanup| cleanup.removed)
+        && attempt.supervisor_receipt.as_ref().is_some_and(|receipt| {
+            receipt.backend == CompositionSupervisorBackend::LinuxSubreaper
+                && receipt.descendants_reaped_to_echild
+        })
+}
+
+pub(super) fn scope_stop_verified(
+    catalog: &cockpit_verification::CompositionParentCatalog,
+    occupied: &CompositionScopeClaim,
+    approved_retry_or_pause: Option<&str>,
+    state_dir: &Path,
+) -> bool {
+    let Some(view) = catalog.view_for_attempt(&occupied.attempt_id) else {
+        return false;
+    };
+    if approved_retry_or_pause == Some(occupied.attempt_id.as_str()) {
+        if view.binding != occupied.binding || !view.parent_context_valid {
+            return false;
+        }
+        return cockpit_verification::composition::stopped_unknown_composition_receipt(
+            catalog, &view, state_dir,
+        )
+        .is_ok_and(|receipt| occupied.matches_receipt(receipt));
+    }
+    scope_observed_stop_verified(&view, occupied)
+}
+
+pub(super) fn scope_observed_stop_verified(
+    view: &cockpit_verification::CompositionParentView,
+    occupied: &CompositionScopeClaim,
+) -> bool {
+    if view.binding != occupied.binding || !view.parent_context_valid {
+        return false;
+    }
+    view.child_attempt.as_ref().is_some_and(|attempt| {
+        scope_terminal_is_safe(attempt)
+            && attempt.supervisor_receipt.as_ref().is_some_and(|receipt| {
+                occupied.matches_receipt(receipt)
+                    && receipt.backend == CompositionSupervisorBackend::LinuxSubreaper
+                    && receipt.descendants_reaped_to_echild
+            })
+    })
+}
+
 fn run_composition_supervisor_protocol<R, W>(
     mut read_frame: R,
     mut write_frame: W,
@@ -670,6 +827,10 @@ where
         || launch.input.binding.verifier.runtime_version != runtime_version
         || launch.input.binding.verifier.runtime_digest != actual_runtime_digest
         || launch.repository_root != launch.input.repository_root
+        || !launch.registered_scope.as_ref().is_some_and(|scope| {
+            scope.owner_work_item_id == launch.work_item_id
+                && scope.matches_binding(&launch.input.binding, launch.generation)
+        })
         || launch.attempt_id.trim().is_empty()
         || launch.run_nonce.trim().is_empty()
     {
@@ -821,6 +982,7 @@ fn validate_supervisor_release(
         || receipt.attempt_id != launch.attempt_id
         || receipt.run_nonce != launch.run_nonce
         || receipt.generation != launch.generation
+        || receipt.registered_scope != launch.registered_scope
         || receipt.owner != launch.owner
         || receipt.supervisor != *supervisor
         || receipt.runtime_version != launch.runtime_version
@@ -868,6 +1030,7 @@ fn build_supervisor_receipt(
         attempt_id: launch.attempt_id.clone(),
         run_nonce: launch.run_nonce.clone(),
         generation: launch.generation,
+        registered_scope: launch.registered_scope.clone(),
         owner: launch.owner.clone(),
         supervisor: ready.supervisor.clone(),
         linux_boot_id: composition_linux_boot_id()?,
@@ -940,7 +1103,7 @@ fn persist_supervisor_registration(
             .map_err(|error| format!("restrict supervisor registration directory: {error}"))?;
     }
     let path = supervisor_registration_path(&directory, &receipt.attempt_id);
-    let temporary = path.with_extension(format!("{}.tmp", new_composition_run_nonce()));
+    let temporary = supervisor_registration_staging_path(&path, &new_composition_run_nonce());
     let bytes = serde_json::to_vec_pretty(receipt)
         .map_err(|error| format!("encode supervisor registration: {error}"))?;
     let mut file = fs::OpenOptions::new()
@@ -996,11 +1159,25 @@ fn read_supervisor_registration(
     Ok(Some(registered))
 }
 
+fn supervisor_registration_staging_path(path: &Path, nonce: &str) -> std::path::PathBuf {
+    let nonce = portable_supervisor_digest_component(nonce);
+    path.with_extension(format!("{nonce}.tmp"))
+}
+
 fn supervisor_registration_path(directory: &Path, attempt_id: &str) -> std::path::PathBuf {
-    let stem = Digest::sha256_bytes(attempt_id.as_bytes())
-        .to_string()
-        .replace(':', "-");
+    let digest = Digest::sha256_bytes(attempt_id.as_bytes());
+    let stem = portable_supervisor_digest_component(digest.as_str());
     directory.join(format!("{stem}.json"))
+}
+
+mod supervisor_registration_name_rule;
+
+fn portable_supervisor_digest_component(digest: &str) -> String {
+    digest
+        .bytes()
+        .map(|byte| supervisor_registration_name_rule::portable_supervisor_digest_byte!(byte))
+        .map(char::from)
+        .collect()
 }
 
 mod backend_rule;
@@ -1076,6 +1253,7 @@ fn with_composition_parent_capacity<T>(
         attempt_id: launch.attempt_id.clone(),
         run_nonce: launch.run_nonce.clone(),
         generation: launch.generation,
+        registered_scope: launch.registered_scope.clone(),
         owner: launch.owner.clone(),
         supervisor,
         linux_boot_id: Some("\0".repeat(64)),
@@ -2231,7 +2409,7 @@ fn record_failed_parent_operation(
         let next = read_stable_composition_parent_catalog(coordination_root)
             .ok()
             .and_then(|catalog| catalog.view_for_attempt(&attempt_id))
-            .map(|view| composition_recovery_guidance(&view, None, None).0)
+            .map(|view| composition_recovery_guidance(&view, None, None, false).0)
             .unwrap_or_else(|| {
                 format!("Cockpit retained attempt {attempt_id}. It will not repeat it until the original state can be confirmed; independent work can continue.")
             });

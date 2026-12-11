@@ -18,14 +18,27 @@ const CORPUS_PATH: &str =
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
 #[path = "windows_workflow_commands.rs"]
 mod windows_workflow_commands;
-use windows_workflow_commands::{WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command};
+use windows_workflow_commands::{
+    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
+};
+
+mod windows_shard_policy;
+pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
 
 mod hosted_runner_policy;
 use hosted_runner_policy::{
     check_mac_suite_configuration, check_macos_workspace_policy, require_development_runner,
 };
 
+pub(crate) mod cargo_regression;
+
+const WORKFLOW_CONVERGENCE_GATE: &str = "ci_workflow_convergence";
+const QUALITY_ROUTE_REGRESSION_GATE: &str = "ci_quality_route_regression";
 const SOURCE_WORKFLOW_INPUT: &str = ".github/workflows/ci.yml";
+
+fn run_cargo_regression(gate_id: &str, purpose: &str, command: &mut Command) -> i32 {
+    cargo_regression::run(gate_id, file!(), purpose, None, command)
+}
 
 #[derive(Debug, Parser)]
 struct RepositoryOption {
@@ -160,16 +173,20 @@ fn run_source_workflow_convergence(root: &Path, run_policy: impl FnOnce(&Path) -
             "cockpit-cli",
             "--test",
             "impact_plan",
-            "workflow_convergence_exercises_native_local_gate_reports",
             "--",
             "--exact",
+            "workflow_convergence_exercises_native_local_gate_reports",
             "--test-threads=1",
         ],
     ];
     for arguments in cargo_tests {
         let mut command = Command::new("cargo");
         command.args(*arguments).current_dir(root);
-        let status = run_source_precheck_command(&mut command, "workflow integration test");
+        let status = run_cargo_regression(
+            WORKFLOW_CONVERGENCE_GATE,
+            "workflow integration test",
+            &mut command,
+        );
         if status != 0 {
             return status;
         }
@@ -273,7 +290,7 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
     }
     for target in targets {
         if target == "gate_plan" {
-            let status = run_quality_route_verification_cases(root);
+            let status = run_quality_route_verification_cases(root, WORKFLOW_CONVERGENCE_GATE);
             if status != 0 {
                 return status;
             }
@@ -310,7 +327,11 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
                 command.args(["--skip", test]);
             }
         }
-        let status = run_source_precheck_command(&mut command, "workflow policy regression");
+        let status = run_cargo_regression(
+            WORKFLOW_CONVERGENCE_GATE,
+            "workflow policy regression",
+            &mut command,
+        );
         if status != 0 {
             return status;
         }
@@ -319,7 +340,7 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
     0
 }
 
-fn run_quality_route_verification_cases(root: &Path) -> i32 {
+fn run_quality_route_verification_cases(root: &Path, gate_id: &str) -> i32 {
     for (target, test) in [
         (
             &["--test", "gate_plan_parity"][..],
@@ -346,7 +367,7 @@ fn run_quality_route_verification_cases(root: &Path) -> i32 {
             .args(target)
             .args(["--", test, "--exact"])
             .current_dir(root);
-        let status = run_source_precheck_command(&mut command, test);
+        let status = run_cargo_regression(gate_id, test, &mut command);
         if status != 0 {
             return status;
         }
@@ -355,7 +376,7 @@ fn run_quality_route_verification_cases(root: &Path) -> i32 {
 }
 
 fn run_registered_quality_route_regression(root: &Path) -> i32 {
-    let status = run_quality_route_verification_cases(root);
+    let status = run_quality_route_verification_cases(root, QUALITY_ROUTE_REGRESSION_GATE);
     if status != 0 {
         return status;
     }
@@ -374,7 +395,11 @@ fn run_registered_quality_route_regression(root: &Path) -> i32 {
             "--exact",
         ])
         .current_dir(root);
-    run_source_precheck_command(&mut command, "registered quality route regression")
+    run_cargo_regression(
+        QUALITY_ROUTE_REGRESSION_GATE,
+        "registered quality route regression",
+        &mut command,
+    )
 }
 
 fn run_source_precheck_command(command: &mut Command, purpose: &str) -> i32 {
@@ -2049,8 +2074,8 @@ fn check_ci_scheduling(ci: &str) -> Result<()> {
     require_contains(ci, "needs: route", "route dependency")?;
     require_contains(
         ci,
-        "needs.route.outputs.profile != 'light'",
-        "heavy jobs excluded from light routes",
+        "needs.platform-impact.outputs.windows_any != 'false'",
+        "platform plan must govern native Windows fanout",
     )
 }
 
@@ -2245,13 +2270,20 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success"#,
         "Windows suite records must use the standalone receipt writer",
     )?;
-    for (job, runner) in [(mac, mac_runner), (windows, windows_runner)] {
+    for (job, runner, is_windows) in [(mac, mac_runner, false), (windows, windows_runner, true)] {
         for line in job
             .lines()
             .filter(|line| line.contains("cargo test ") || line.contains("cargo clippy "))
         {
+            let guarded_windows_shard = is_windows
+                && line
+                    .strip_prefix("        run: ")
+                    .and_then(windows_workflow_cargo_command)
+                    .is_some_and(|command| windows_workflow_suite(command) == "repository-library");
             ensure!(
-                line.contains(runner) || line.contains("--test revision_binding"),
+                line.contains(runner)
+                    || line.contains("--test revision_binding")
+                    || guarded_windows_shard,
                 "native test commands must use the standalone warning scanner"
             );
         }
@@ -2383,13 +2415,26 @@ fn check_precheck_order(ci: &str, release: &str) -> Result<()> {
             LEGACY
         }
     };
+    const ROUTE_SOURCE: &str = r#"run: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE""#;
+    const PRECHECKS_CRATE: &str = "tests/ci/repository-prechecks/Cargo.toml";
     let route = job_block(ci, "route")?;
     require_before(
         route,
-        precheck_command(route),
+        ROUTE_SOURCE,
         "cargo build",
         "canonical cheap prechecks must precede cargo build",
     )?;
+    if route
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("run:") && line.contains(PRECHECKS_CRATE))
+        .ne([ROUTE_SOURCE])
+        || route.contains(LEGACY)
+    {
+        bail!(
+            "workflow static policy failed: development route must run only its source-only precheck; full prechecks belong to the quality gate"
+        );
+    }
     for (name, build) in [
         (
             "release_input_preflight",
@@ -2782,30 +2827,12 @@ fn check_fixed_corpus_source(root: &Path) -> Result<()> {
     Ok(())
 }
 
-const WINDOWS_REPOSITORY_LIBRARY_GIT_ISOLATION: &str = concat!(
-    "      - name: verify Windows directory-handle containment regressions\n",
-    "        if: matrix.suite == 'repository-library'\n",
-    "        env:\n",
-    "          GIT_CONFIG_NOSYSTEM: \"1\"\n",
-    "          GIT_CONFIG_GLOBAL: NUL\n",
-    r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --lib'"#,
-    "\n",
-);
-
-pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Result<()> {
-    require_contains(
-        suites,
-        WINDOWS_REPOSITORY_LIBRARY_GIT_ISOLATION,
-        "Windows repository-library test Git configuration isolation",
-    )
-}
-
 fn check_windows_split_policy(ci: &str) -> Result<()> {
     let suites = job_block(ci, "windows-runtime-suites")?;
     check_windows_repository_library_registration(suites)?;
     for (expected, label) in [
         (
-            "suite: [boundaries, repository-library]",
+            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
             "Windows suite matrix",
         ),
         ("fail-fast: false", "independent Windows suite results"),
@@ -2855,7 +2882,7 @@ fn check_windows_aggregate_route(ci: &str) -> Result<()> {
     let aggregate = job_block(ci, "windows-runtime")?;
     for (expected, label) in [
         (
-            "needs: [route, windows-runtime-suites]",
+            "needs: [route, platform-impact, windows-runtime-suites]",
             "Windows aggregate dependencies",
         ),
         (
@@ -2935,58 +2962,57 @@ fn check_windows_aggregate_results(ci: &str) -> Result<()> {
     Ok(())
 }
 
-const INDEPENDENT_VALIDATION_JOBS: [&str; 4] = [
-    "quality",
-    "windows-runtime-suites",
-    "macos-workspace",
-    "v1-behavioral-oracle",
+const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 4] = [
+    ("windows-runtime-suites", "windows_any", false),
+    ("macos-workspace", "mac_workspace", true),
+    ("sbom_smoke", "linux_sbom_smoke", true),
+    ("v1-behavioral-oracle", "v1_behavioral_oracle", false),
 ];
 
 fn check_convergence_validation_fanout(ci: &str) -> Result<()> {
-    for name in INDEPENDENT_VALIDATION_JOBS {
-        let block = job_block(ci, name)?;
-        if !block.contains("\n    needs: route\n") {
-            bail!("{name} must depend on the shared route only");
-        }
-        if block.contains("needs: [") {
-            bail!("{name} must not serialize behind another validation job");
-        }
-    }
-    if ci.contains("\n    needs: quality\n") {
-        bail!("independent CI validation must not wait for quality");
-    }
-    Ok(())
+    check_independent_validation_dependencies(ci)
 }
 
 fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
-    for name in INDEPENDENT_VALIDATION_JOBS {
+    for name in ["quality", "platform-impact"] {
+        require_contains(
+            job_block(ci, name)?,
+            "\n    needs: route\n",
+            "platform planner and quality depend only on the shared route",
+        )?;
+    }
+    let planner = job_block(ci, "platform-impact")?;
+    for expected in [
+        "steps.platform_controller.outputs.commit == github.workflow_sha",
+        "name: ci-tested-impact",
+        "name: ci-platform-selection",
+        "--select-platform-impact",
+    ] {
+        require_contains(planner, expected, "trusted platform-impact route")?;
+    }
+    for (name, field, pr_only) in PLATFORM_VALIDATION_JOBS {
         let block = job_block(ci, name)?;
-        let dependencies = block
-            .lines()
-            .filter_map(|line| line.strip_prefix("    needs:"))
-            .map(str::trim)
-            .collect::<Vec<_>>();
-        if dependencies.as_slice() != ["route"] {
-            bail!(
-                "workflow static policy failed: validation job must depend only on route: {name}"
-            );
-        }
+        require_contains(
+            block,
+            "\n    needs: [route, platform-impact]\n",
+            "native validation jobs depend only on route and platform planning",
+        )?;
+        let event = if pr_only {
+            "github.event_name == 'pull_request' && "
+        } else {
+            ""
+        };
+        let expected = format!(
+            "\n    if: \"!cancelled() && {event}needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.{field} != 'false')\"\n"
+        );
+        require_contains(
+            block,
+            &expected,
+            "verified platform guard with full fallback",
+        )?;
     }
     if ci.lines().any(|line| line == "    needs: quality") {
         bail!("workflow static policy failed: validation jobs must not wait for quality");
-    }
-    for (name, label) in [
-        ("windows-runtime-suites", "Windows suite light-route guard"),
-        (
-            "v1-behavioral-oracle",
-            "behavioral oracle light-route guard",
-        ),
-    ] {
-        require_contains(
-            job_block(ci, name)?,
-            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'",
-            label,
-        )?;
     }
     Ok(())
 }
@@ -2998,17 +3024,13 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
     else {
         return Ok(());
     };
-    if !command.contains(" check-command -- cargo ") {
+    if !command.contains(" check-command ") || !command.contains(" -- cargo ") {
         return Ok(());
     }
     let normalized = windows_workflow_cargo_command(command).ok_or_else(|| {
         anyhow::anyhow!("Windows gate command must use the native warning runner")
     })?;
-    let suite = if normalized.ends_with("cockpit-repository --lib") {
-        "repository-library"
-    } else {
-        "boundaries"
-    };
+    let suite = windows_workflow_suite(normalized);
     require_contains(
         step,
         &format!("if: matrix.suite == '{suite}'"),
@@ -3019,9 +3041,6 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
 }
 
 fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i32 {
-    use std::io::Write;
-    use std::process::Stdio;
-
     let result = read_normalized_text(&root.join(".github/workflows/ci.yml")).and_then(|ci| {
         check_development_convergence_declarations(&ci)?;
         check_native_ci_bootstraps(&ci, job_block(&ci, "development-check")?)
@@ -3030,7 +3049,8 @@ fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i3
         eprintln!("{error:#}");
         return 1;
     }
-    let output = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .args([
             "test",
             "--locked",
@@ -3038,32 +3058,19 @@ fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i3
             "cockpit-cli",
             "--test",
             "workflow_dynamic_convergence",
-            test_name,
             "--",
             "--exact",
+            test_name,
             "--test-threads=1",
         ])
-        .current_dir(root)
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            println!("{passed}");
-            0
-        }
-        Ok(output) => {
-            if let Err(error) = std::io::stdout().lock().write_all(&output.stdout) {
-                eprintln!("could not forward development check output: {error}");
-                return 1;
-            }
-            child_exit_code(&output.status)
-        }
-        Err(error) => {
-            eprintln!("could not start development convergence test: {error}");
-            1
-        }
-    }
+        .current_dir(root);
+    cargo_regression::run(
+        WORKFLOW_CONVERGENCE_GATE,
+        file!(),
+        test_name,
+        Some(passed),
+        &mut command,
+    )
 }
 
 fn check_development_convergence_declarations(ci: &str) -> Result<()> {

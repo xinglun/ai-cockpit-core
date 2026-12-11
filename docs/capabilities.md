@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Capabilities and Boundaries"
 description: "A reader-first overview of what the AI Cockpit runtime can do today and what remains external."
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - cli_lifecycle
   - mcp_adapter
@@ -125,34 +125,7 @@ parallel.
 
 ### Govern parallel Work Items
 
-Parallel execution is Contract-bound. A boundary JSON contains the additive
-`concurrencyBoundary` object with `implementationPaths`,
-`generatedEvidencePaths`, `verificationOutputPaths`,
-`serializedProjectionPaths`, a human reason, schema version, and `maxWorkers`.
-Bind it explicitly:
-
-```bash
-ai-cockpit work-item boundary --repo /path/to/repository --id WI-990003-example \
-  --file boundary.json
-ai-cockpit work-item declare --repo /path/to/repository --id WI-990003-example \
-  --parallelizable
-ai-cockpit work-item slot acquire --repo /path/to/repository --id WI-990003-example
-ai-cockpit work-item slot list --repo /path/to/repository
-ai-cockpit work-item slot release --repo /path/to/repository --id WI-990003-example \
-  --lease-id <lease-id>
-```
-
-The existing intelligence sidecar remains the source for dependencies,
-declared conflicts, and the compatibility projection. When a Contract
-boundary is present, both Work Items must have explicit compatible declarations
-and all four path classes are compared conservatively. Missing, malformed,
-unsupported, absolute, parent, or ambiguous paths serialize execution and
-cannot authorize a slot. `maxWorkers` controls these repository-local slots;
-it is not `verify --workers`, which only bounds one verification run. Leases
-are exclusive files under `.ai/parallel/leases/`, carry repository and Work
-Item identity, and have no implicit expiry. MCP exposes the same bounded
-surface as `work_item_parallel` with explicit `inspect`, `acquire`, `release`,
-and `list` actions.
+Use [parallel Work Item boundaries and slots](reference/parallel-work-items.md) to declare compatible work, inspect or restore slot evidence, and amend Scope without losing the original lease.
 
 ### Propose a profile amendment
 

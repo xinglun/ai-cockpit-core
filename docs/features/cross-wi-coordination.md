@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Cross-WI coordination capability"
+description: "Trace an opted-in dependency from its declaration to the human Outcome."
+audience: [adopter, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Cross-WI coordination capability
 
 This feature closes the loop between dependency declaration, impact reporting,

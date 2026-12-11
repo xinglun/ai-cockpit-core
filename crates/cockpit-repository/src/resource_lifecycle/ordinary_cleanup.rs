@@ -3,7 +3,10 @@ mod binding_rule;
 #[path = "ordinary_cleanup_custody.rs"]
 mod custody;
 
-use binding_rule::{ordinary_cleanup_archive_matches, ordinary_cleanup_apply_binding_matches};
+use binding_rule::{
+    ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
+    ordinary_cleanup_may_record_observed_absence, ordinary_cleanup_receipt_is_unpublished_draft,
+};
 
 use super::{
     Command, Contract, Deserialize, Digest, FinalizationErrorCode, MAX_EXTERNAL_EVIDENCE_BYTES,
@@ -48,6 +51,12 @@ pub struct OrdinaryCleanupResult {
     pub failure_codes: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrdinaryCleanupObservationOrigin {
+    ObservedAlreadyAbsent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrdinaryCleanupReceipt {
@@ -66,6 +75,8 @@ pub struct OrdinaryCleanupReceipt {
     pub runtime_version: String,
     pub runtime_digest: Digest,
     pub observed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_origin: Option<OrdinaryCleanupObservationOrigin>,
     pub observation: OrdinaryCleanupObservation,
     pub result: OrdinaryCleanupResult,
 }
@@ -83,13 +94,10 @@ pub(crate) struct GitWorktreeRecord {
 }
 
 fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    output.status.success().then_some(output.stdout)
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args);
+    let output = cockpit_git::observation_output(command).ok()?;
+    output.success.then_some(output.stdout)
 }
 
 pub(crate) fn git_worktree_records(root: &Path) -> Result<Vec<GitWorktreeRecord>, ObserverError> {
@@ -412,6 +420,29 @@ pub(crate) fn ordinary_cleanup_binding_from_decision(
     Ok(Some(binding))
 }
 
+fn is_unpublished_cleanup_draft(suffix: &str) -> bool {
+    let Some((stem, draft)) = suffix
+        .split_once(".json.receipt-tmp-")
+        .or_else(|| suffix.split_once(".tmp-"))
+    else {
+        return false;
+    };
+    let Some((sequence, digest)) = stem.split_once('.') else {
+        return false;
+    };
+    let Some((pid, write_id)) = draft.split_once('-') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let valid_stem = sequence.len() >= 6
+        && digits(sequence)
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    ordinary_cleanup_receipt_is_unpublished_draft!(valid_stem, digits(pid), digits(write_id))
+}
+
 pub(crate) fn ordinary_cleanup_receipt_head(
     root: &Path,
     work_item_id: &str,
@@ -434,7 +465,10 @@ pub(crate) fn ordinary_cleanup_receipt_head(
             source,
         })?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(&prefix) {
+        let Some(suffix) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        if is_unpublished_cleanup_draft(suffix) {
             continue;
         }
         let path = entry.path();
@@ -497,6 +531,11 @@ pub(crate) fn ordinary_cleanup_receipt_head(
             || receipt.head_revision != binding.head_revision
             || receipt.worktree_id != binding.worktree_id
             || !matches!(receipt.result.state.as_str(), "failed" | "verified")
+            || (receipt.observation_origin.is_some()
+                && (receipt.result.state != "verified"
+                    || !receipt.result.failure_codes.is_empty()
+                    || receipt.observation.branch != "removed"
+                    || receipt.observation.worktree != "removed"))
         {
             return Err(ObserverError::State {
                 path,
@@ -542,20 +581,18 @@ fn observe_bound_ordinary_resources(
     binding: &OrdinaryCleanupBinding,
     selected: Option<&OrdinaryCleanupHead>,
 ) -> Result<(OrdinaryCleanupObservation, OrdinaryCleanupHead), ObserverError> {
-    let branch_output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "for-each-ref",
-            "--format=%(objectname)",
-            &binding.branch_ref,
-        ])
-        .output()
-        .map_err(|source| ObserverError::State {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args([
+        "for-each-ref",
+        "--format=%(objectname)",
+        &binding.branch_ref,
+    ]);
+    let branch_output =
+        cockpit_git::observation_output(command).map_err(|source| ObserverError::State {
             path: root.into(),
             message: format!("cannot observe exact local branch ref: {source}"),
         })?;
-    let (branch, head) = if branch_output.status.success() {
+    let (branch, head) = if branch_output.success {
         let target = String::from_utf8(branch_output.stdout)
             .map_err(|error| ObserverError::State {
                 path: root.into(),
@@ -991,7 +1028,8 @@ fn execute_bound_local_cleanup(
         }
         if next_local_cleanup(&observe_bound_ordinary_resources(root, binding, Some(&selected))?.0)
             != LocalCleanupStep::RemoveWorktree
-            || ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest)) != Some(true)
+            || ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest))
+                != Some(true)
             || git_bytes(root, &["worktree", "remove", "--", &binding.worktree_path]).is_none()
         {
             return Err(cleanup_hold(
@@ -1154,7 +1192,14 @@ pub fn resume_ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
-    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, Some(expected_binding))
+    ordinary_cleanup_with_caller(
+        root,
+        work_item_id,
+        runtime,
+        caller,
+        Some(expected_binding),
+        false,
+    )
 }
 
 pub fn record_ordinary_cleanup_with_caller(
@@ -1163,7 +1208,22 @@ pub fn record_ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
-    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, None)
+    ordinary_cleanup_with_caller(root, work_item_id, runtime, caller, None, false)
+}
+
+fn optional_absence_hold(root: &Path, reason: &str) -> ObserverError {
+    ObserverError::State {
+        path: root.to_path_buf(),
+        message: reason.into(),
+    }
+}
+
+pub(crate) fn record_ordinary_cleanup_if_already_absent(
+    root: &Path,
+    work_item_id: &str,
+    runtime: &RuntimeContext,
+) -> Result<OrdinaryCleanupReceipt, ObserverError> {
+    ordinary_cleanup_with_caller(root, work_item_id, runtime, None, None, true)
 }
 
 fn ordinary_cleanup_with_caller(
@@ -1172,20 +1232,35 @@ fn ordinary_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     expected_binding: Option<&Digest>,
+    already_absent_only: bool,
 ) -> Result<OrdinaryCleanupReceipt, ObserverError> {
     validate_work_item_id(work_item_id)?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
         source,
     })?;
-    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
-    crate::task_authorization::require_task_caller(
+    let lifecycle_lock = if already_absent_only {
+        crate::lifecycle_lock_guard::acquire_for(
+            &root,
+            work_item_id,
+            crate::lifecycle_lock_guard::WriterPurpose::OptionalCleanupObservation,
+        )?
+    } else {
+        acquire_lifecycle_lock(&root, work_item_id)?
+    };
+    let authorization = crate::task_authorization::require_task_caller(
         &root,
         work_item_id,
         "cleanup_auxiliary_resources",
         runtime,
         caller,
-    )?;
+    );
+    let authorized = if already_absent_only {
+        authorization.is_ok()
+    } else {
+        authorization?;
+        true
+    };
     let contract_path = root
         .join(".ai/work-items/archive")
         .join(format!("{work_item_id}.contract.json"));
@@ -1229,7 +1304,45 @@ fn ordinary_cleanup_with_caller(
         })?;
     let predecessor =
         ordinary_cleanup_receipt_head(&root, work_item_id, &binding, &binding_digest)?;
-    let (observation, hold_code) = if let Some(expected) = expected_binding {
+    let (observation, hold_code) = if already_absent_only {
+        lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+        if !authorized {
+            return Err(optional_absence_hold(
+                &root,
+                "ordinary_cleanup_original_authority_unavailable",
+            ));
+        }
+        let observed = observe_bound_ordinary_resources(&root, &binding, None)
+            .map_err(|_| optional_absence_hold(&root, "ordinary_cleanup_identity_unconfirmed"))?
+            .0;
+        let branch_absent = observed.branch == "removed";
+        let worktree_absent = observed.worktree == "removed";
+        if !branch_absent || !worktree_absent {
+            let reason = if [observed.branch.as_str(), observed.worktree.as_str()]
+                .iter()
+                .any(|state| !matches!(*state, "present" | "removed"))
+            {
+                "ordinary_cleanup_identity_unconfirmed"
+            } else {
+                "ordinary_cleanup_resources_still_present"
+            };
+            return Err(optional_absence_hold(&root, reason));
+        }
+        let landed =
+            require_durable_local_cleanup(&root, &binding, &OrdinaryCleanupHead::Bound).is_ok();
+        if !ordinary_cleanup_may_record_observed_absence!(
+            authorized,
+            landed,
+            branch_absent,
+            worktree_absent
+        ) {
+            return Err(optional_absence_hold(
+                &root,
+                "ordinary_cleanup_closeout_unconfirmed",
+            ));
+        }
+        (observed, None)
+    } else if let Some(expected) = expected_binding {
         if !ordinary_cleanup_apply_binding_matches!(expected, &binding_digest) {
             return Err(cleanup_hold(
                 &root,
@@ -1266,7 +1379,7 @@ fn ordinary_cleanup_with_caller(
     } else {
         "failed"
     };
-    if expected_binding.is_some()
+    if (expected_binding.is_some() || already_absent_only)
         && let Some(head) = predecessor.as_ref()
         && head.receipt.observation == observation
         && head.receipt.result.state == state
@@ -1301,6 +1414,8 @@ fn ordinary_cleanup_with_caller(
         runtime_version: runtime.runtime_version.clone(),
         runtime_digest: runtime.runtime_digest.clone(),
         observed_at,
+        observation_origin: already_absent_only
+            .then_some(OrdinaryCleanupObservationOrigin::ObservedAlreadyAbsent),
         observation,
         result: OrdinaryCleanupResult {
             state: state.into(),
@@ -1326,7 +1441,47 @@ fn ordinary_cleanup_with_caller(
             message: "ordinary cleanup receipt already exists".into(),
         });
     }
-    atomic_json(&path, &value)?;
+    if already_absent_only {
+        use crate::evidence_store::{
+            open_cap_directory_nofollow_strict, write_cap_immutable_checked,
+        };
+        use crate::legacy_closeout_source::{PinnedRoot, directory_identity};
+
+        let pinned = PinnedRoot::open(&root)?;
+        let ai_path = root.join(".ai");
+        let decisions_path = ai_path.join("decisions");
+        let open_decisions = || {
+            let ai = open_cap_directory_nofollow_strict(&pinned.directory()?, ".ai", &ai_path)?;
+            open_cap_directory_nofollow_strict(&ai, "decisions", &decisions_path)
+        };
+        let decisions = open_decisions()?;
+        let identity = directory_identity(&decisions_path, &decisions)?;
+        let ready = || {
+            lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+            pinned.require_current()?;
+            if directory_identity(&decisions_path, &open_decisions()?)? != identity {
+                return Err(cleanup_hold(&root, "cleanup receipt directory changed"));
+            }
+            crate::task_authorization::require_task_caller(
+                &root,
+                work_item_id,
+                "cleanup_auxiliary_resources",
+                runtime,
+                None,
+            )
+        };
+        ready()?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| cleanup_hold(&root, "invalid cleanup receipt filename"))?;
+        let bytes = serde_json::to_vec_pretty(&value)
+            .map_err(|error| cleanup_hold(&root, &error.to_string()))?;
+        write_cap_immutable_checked(&decisions, name, &path, &bytes, ready)?;
+        ready()?;
+    } else {
+        atomic_json(&path, &value)?;
+    }
     Ok(receipt)
 }
 

@@ -40,7 +40,7 @@ pub(super) fn check_macos_workspace_policy(ci: &str) -> Result<()> {
     )?;
     for (expected, label) in [
         (
-            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light' && github.event_name == 'pull_request'",
+            "github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')",
             "Mac workspace pull request route",
         ),
         (

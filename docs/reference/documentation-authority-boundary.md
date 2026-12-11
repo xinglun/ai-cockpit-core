@@ -1,14 +1,16 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Documentation authority boundary"
 description: "Reader-first documentation ownership for humans and Agents."
 audience: [user, agent, maintainer]
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Documentation authority boundary
+
+Frontmatter `authority` describes the page or names an authorization source; it does not give the page ownership of every rule it discusses. A translation is another view of the same rule, not a second decision. The documentation gate uses the registered `Rule ID` and owner page family to check rule ownership. Put hard rules in their owner section and keep any registered navigation section as a same-language link. Reader orientation and examples do not grant permission. Human approvals, Work Item Contracts, and Runtime records retain their existing authority.
 
 The canonical Agent read set is repository-local: `.ai/README.md`,
 `.ai/glossary.md`, `AGENTS.md`, and the current machine-readable `.ai` records

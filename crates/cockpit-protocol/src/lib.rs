@@ -1010,6 +1010,7 @@ fn is_environment_assignment(token: &str) -> bool {
         })
 }
 
+pub const RESERVE_PARALLEL_SLOT_ACTION: &str = "reserve_parallel_slot";
 pub const RECORD_RECOVERY_DECISION_ACTION: &str = "record_recovery_decision";
 pub const REOPEN_ARCHIVED_WORK_ITEM_ACTION: &str = "reopen_archived_work_item";
 pub const FREEZE_LOCAL_CANDIDATE_ACTION: &str = "freeze_local_candidate";
@@ -1110,6 +1111,7 @@ const TASK_AUTHORIZATION_ACTION_CATALOG: &[TaskAuthorizationActionSpec] = &[
     task_action_spec!(FREEZE_LOCAL_CANDIDATE_ACTION, RuntimeAdmission),
     task_action_spec!("modify_source", HostBoundary),
     task_action_spec!("checkpoint", NativeOperation),
+    task_action_spec!(RESERVE_PARALLEL_SLOT_ACTION, NativeOperation),
     task_action_spec!("run_preflight", RuntimeAdmission),
     task_action_spec!("run_verification", RuntimeAdmission),
     task_action_spec!(

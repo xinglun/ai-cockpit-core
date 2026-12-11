@@ -33,3 +33,19 @@ macro_rules! protect_finish_reports_after_reopen {
 }
 
 pub(crate) use protect_finish_reports_after_reopen;
+
+macro_rules! reconciliation_publishes_projection {
+    ($reconciliation_requested:expr, $outcome_present:expr) => {
+        $reconciliation_requested && $outcome_present
+    };
+}
+
+pub(crate) use reconciliation_publishes_projection;
+
+macro_rules! verification_retry_consumption_matches {
+    ($legacy_consumption:expr, $projection_matches:expr, $exact_consumption:expr) => {
+        $exact_consumption && (!$legacy_consumption || $projection_matches)
+    };
+}
+
+pub(crate) use verification_retry_consumption_matches;

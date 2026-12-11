@@ -13,12 +13,6 @@ const PARITY: [&str; 3] = [
     "docs/reference/reference-parity.zh-CN.md",
 ];
 
-const PROVIDER: [&str; 3] = [
-    "docs/reference/provider-reconciliation-boundary.md",
-    "docs/reference/provider-reconciliation-boundary.zh-CN.md",
-    "docs/reference/provider-reconciliation-boundary.ja.md",
-];
-
 const ENTRY_README: &str = ".ai/README.md";
 const ORDINARY_GUIDE: &str = "agents/skills/ordinary-work-item.md";
 const PROVIDER_GUIDE: &str = "agents/skills/provider-resource-finalization.md";
@@ -39,34 +33,63 @@ const ORDERING: [&str; 11] = [
 
 const EXPECTED_ORDER: &str = "archive → synchronize the bound target → perform exact provider cleanup under the accepted plan → record finalize receipt → finalize-verify → close";
 
-const WORKFLOW_RULES: [&[&str]; 3] = [
+const CLOSURE_RULES: [&[&str]; 3] = [
     &[
-        "Resource finalization boundary",
-        "Runtime commands",
-        "historical",
-        "Silent branch deletion is",
-        "close` must not occur before",
-        "explicit human decision",
+        "An authorized operator",
+        "The Runtime does not delete the",
+        "Silent branch deletion is forbidden.",
+        "Human decision when only cleanup remains",
     ],
     &[
-        "Resource finalization の境界",
-        "Runtime upgrade",
-        "historical",
-        "silent deletionは禁止",
-        "明示的な Human",
-        "Decision です",
-        "close`",
+        "権限のある操作者",
+        "Runtime は branch/worktree を削除しません。",
+        "無断で branch を削除してはいけません。",
+        "cleanup だけ残る場合の人の決定",
     ],
     &[
-        "资源收尾边界",
-        "Runtime",
-        "命令",
-        "历史",
-        "禁止静默删除 branch",
-        "明确的人类决定",
-        "之前不得 `close`",
+        "有权操作的人",
+        "Runtime 不删除",
+        "禁止静默删除分支。",
+        "仅余清理时请求真人决定",
     ],
 ];
+
+const SOURCE_ROUTES: [(&str, &str, &str, &str, &str, &str); 3] = [
+    (
+        "",
+        "Source-only publication",
+        "Managed release-tag transition ordering",
+        "Resource finalization boundary",
+        "Resource-bound route",
+        "Explicit lifecycle layout evidence",
+    ),
+    (
+        ".ja",
+        "クリーンな公開ソースのリリース",
+        "Work Item 管理経路のリリースタグ順序",
+        "Resource finalization の境界",
+        "外部リソースに紐づく手順",
+        "明示的なライフサイクル配置の証拠",
+    ),
+    (
+        ".zh-CN",
+        "干净源码发布",
+        "Work Item 受管发布的标签顺序",
+        "资源收尾边界",
+        "外部资源绑定流程",
+        "显式生命周期布局证据",
+    ),
+];
+
+const HANDOFF_HEADINGS: [&str; 3] = [
+    "Resume a hosted handoff after a restart",
+    "セッション再開時にホスト統合の引継ぎを確認する",
+    "会话重启后继续托管收尾",
+];
+
+fn heading_anchor(heading: &str) -> String {
+    heading.to_lowercase().replace(' ', "-")
+}
 
 fn regular_file(path: &Path) -> bool {
     path.symlink_metadata()
@@ -127,29 +150,71 @@ impl MarkerAudit<'_> {
             [ORDINARY_GUIDE],
             &["(../../docs/reference/agent-workflow.md"],
         );
-        self.require_markers(
-            WORKFLOW,
-            &[
-                "finalize-plan",
-                "finalize",
-                "finalize-verify",
-                "unknown",
-                "retain",
-            ],
-        );
-        self.require_markers(
-            WORKFLOW.into_iter().chain(PROVIDER),
-            &[
-                "postMergeSync.lifecycleLayout",
-                "postMergeSync.documentation",
-                "separate",
-                "combined",
-                "projected",
-                "absent",
-            ],
-        );
-        for (path, markers) in WORKFLOW.into_iter().zip(WORKFLOW_RULES) {
-            self.require_markers([path], markers);
+        let layout_fields = [
+            "postMergeSync.lifecycleLayout",
+            "postMergeSync.documentation",
+            "separate",
+            "combined",
+            "projected",
+            "absent",
+        ];
+        for (index, (suffix, source, tag, workflow_resource, resource, layout)) in
+            SOURCE_ROUTES.into_iter().enumerate()
+        {
+            let workflow = WORKFLOW[index];
+            let publication = format!("docs/reference/agent-workflow-publication{suffix}.md");
+            let closure = ORDERING[8 + index];
+            let source_link = format!(
+                "../release/maintainer-publication{suffix}.md#{}",
+                heading_anchor(source)
+            );
+            let closure_link = |heading| {
+                format!(
+                    "work-item-lifecycle-closure{suffix}.md#{}",
+                    heading_anchor(heading)
+                )
+            };
+            self.require_markers([workflow], &[workflow_resource]);
+            for (relative, links) in [
+                (
+                    workflow,
+                    vec![
+                        source_link.clone(),
+                        closure_link(tag),
+                        closure_link(resource),
+                        closure_link(layout),
+                        closure_link(HANDOFF_HEADINGS[index]),
+                    ],
+                ),
+                (publication.as_str(), vec![source_link, closure_link(tag)]),
+            ] {
+                for link in links {
+                    self.require_navigation_link(relative, &link);
+                }
+            }
+            self.require_markers([closure], &layout_fields);
+            self.require_markers(
+                [closure],
+                &[
+                    "finalize-plan",
+                    "finalize-verify",
+                    "unknown",
+                    "retained",
+                    "decisionPath@headDigest",
+                    "awaiting_merge_close",
+                ],
+            );
+            self.require_markers([closure], CLOSURE_RULES[index]);
+        }
+    }
+
+    fn require_navigation_link(&mut self, relative: &str, link: &str) {
+        let path = self.root.join(relative);
+        if !regular_file(&path)
+            || !fs::read_to_string(path).is_ok_and(|text| text.contains(&format!("]({link})")))
+        {
+            self.findings
+                .push(format!("{relative}: must link to {link}"));
         }
     }
 }
@@ -233,6 +298,7 @@ fn order_findings(root: &Path) -> Result<Vec<String>, String> {
                 }
             }
         } else if !matches!(relative, ENTRY_README | ORDINARY_GUIDE)
+            && !WORKFLOW.contains(&relative)
             && !normalized.contains(EXPECTED_ORDER)
         {
             findings.push(format!(

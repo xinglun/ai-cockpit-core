@@ -21,7 +21,9 @@ fn fixture_git(root: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(
         output.status.success(),
-        "git {args:?}: {}",
+        "git {args:?}: {}; stdout={}; stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
@@ -84,30 +86,19 @@ fn synthetic_ai_checkout_preserves_exact_bytes_with_both_attribute_sources() {
 
 fn repository() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("tempdir");
-    assert!(
-        Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(directory.path())
-            .status()
-            .expect("git init")
-            .success()
-    );
-    assert!(
-        Command::new("git")
-            .args([
-                "-c",
-                "user.name=AI Cockpit Test",
-                "-c",
-                "user.email=ai-cockpit-test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "fixture baseline",
-            ])
-            .current_dir(directory.path())
-            .status()
-            .expect("git baseline commit")
-            .success()
+    fixture_git(directory.path(), &["init", "-q"]);
+    fixture_git(
+        directory.path(),
+        &[
+            "-c",
+            "user.name=AI Cockpit Test",
+            "-c",
+            "user.email=ai-cockpit-test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture baseline",
+        ],
     );
     cockpit_repository::attach(directory.path()).expect("attach");
     directory
@@ -334,29 +325,18 @@ fn synthetic_predecessor_material_references_never_grant_successor_review_author
 }
 
 fn commit_fixture_source(path: &std::path::Path, source: &str) {
-    assert!(
-        Command::new("git")
-            .args(["add", "--", source])
-            .current_dir(path)
-            .status()
-            .expect("git add fixture source")
-            .success()
-    );
-    assert!(
-        Command::new("git")
-            .args([
-                "-c",
-                "user.name=AI Cockpit Test",
-                "-c",
-                "user.email=ai-cockpit-test@example.invalid",
-                "commit",
-                "-m",
-                "fixture source baseline",
-            ])
-            .current_dir(path)
-            .status()
-            .expect("git commit fixture source")
-            .success()
+    fixture_git(path, &["add", "--", source]);
+    fixture_git(
+        path,
+        &[
+            "-c",
+            "user.name=AI Cockpit Test",
+            "-c",
+            "user.email=ai-cockpit-test@example.invalid",
+            "commit",
+            "-m",
+            "fixture source baseline",
+        ],
     );
 }
 
@@ -1496,7 +1476,13 @@ fn default_summary_is_four_part_and_full_view_retains_audit_sections() {
     assert!(summary.contains("Result"));
     assert!(summary.contains("Key changes"));
     assert!(summary.contains("Remaining uncertainty"));
-    assert!(summary.contains("Human next step"));
+    assert!(
+        summary
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("Human next step: ")),
+        "{summary}"
+    );
     assert!(summary.contains("The evidence-bound summary was generated."));
     assert!(summary.contains("Test-weakening scan: no trigger was recorded"));
     assert!(summary.contains("scope_not_revalidated"));
@@ -1516,6 +1502,12 @@ fn default_summary_is_four_part_and_full_view_retains_audit_sections() {
             evidence_refs: vec![".ai/evidence/stale.json".into()],
         },
         OutcomeRenderView::Summary,
+    );
+    assert!(
+        stale.lines().nth(1).is_some_and(|line| {
+            line.starts_with("Human next step: ") && line.contains("Rerun the Work Item")
+        }),
+        "{stale}"
     );
     assert!(stale.contains("evidence is stale"));
     assert!(!stale.contains("Required verification evidence is not present"));
@@ -2933,13 +2925,13 @@ fn fresh_archive_handoff_cannot_present_a_different_valid_same_wi_archive() {
 }
 
 #[test]
-fn report_only_file_size_is_frozen_at_finish_without_changing_outcome_color() {
+fn object_file_size_is_advisory_even_with_legacy_block_configuration() {
     let repo = repository();
     let root = repo.path();
     let id = "WI-FILE-SIZE-OUTCOME";
     let config = root.join(".ai/cockpit.toml");
     let unchanged = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("{unchanged}\n[file_size]\nred_action = \"report_only\"\n[file_size.source]\nyellow_bytes = 5\nred_bytes = 10\n[file_size.documentation]\nyellow_bytes = 50\nred_bytes = 100\n")).unwrap();
+    fs::write(&config, format!("{unchanged}\n[file_size]\nred_action = \"block\"\n[file_size.source]\nyellow_bytes = 5\nred_bytes = 10\n[file_size.documentation]\nyellow_bytes = 50\nred_bytes = 100\n")).unwrap();
     ready_with_source_scope(&repo, id);
     finish_work_item(root, id).unwrap();
     archive_work_item(root, id).unwrap();

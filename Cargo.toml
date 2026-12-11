@@ -28,7 +28,7 @@ lto = "off"
 codegen-units = 16
 
 [workspace.package]
-version = "2.0.2"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100.1"

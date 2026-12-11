@@ -496,10 +496,9 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
             cfg!(target_os = "macos"),
             outcome.is_some_and(|outcome| outcome.passed && !outcome.output_truncated)
         ) && let (Some(candidate), Some(output_digest)) = (
-                entry.command.reuse_candidate.as_ref(),
-                outcome.and_then(|outcome| outcome.output_digest.as_deref()),
-            )
-        {
+            entry.command.reuse_candidate.as_ref(),
+            outcome.and_then(|outcome| outcome.output_digest.as_deref()),
+        ) {
             let mut context = candidate.current_context.clone();
             context.command_digest = entry.command.command_digest();
             if let Ok(receipt) = ReusableReceipt::new(

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "AI Cockpit ドキュメント"
 description: "AI Cockpit を理解・採用・運用するための reader-first documentation home。"
 audience:
@@ -7,70 +7,46 @@ audience:
   - contributor
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - documentation_architecture
 ---
 
 # AI Cockpit ドキュメント
 
-[English](README.md) | [中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-ここは AI Cockpit の reader-first 入口です。まず目的に合う入口を選び、その後で
-machine-facing contract を定義する technical reference に進んでください。
+必要な作業から選んでください。最初から順に読む必要はありません。
 
 ## ここから開始
 
-- [設計思想](philosophy.ja.md) — なぜ evidence と human decision を明示するのか。
-- [アーキテクチャ](architecture.ja.md) — runtime flow、ownership、boundary。
-- [機能一覧と境界](capabilities.ja.md) — command、lifecycle、MCP、recovery。
-- [Release と配布](release/distribution.ja.md) — install と release truth。
-- [30 秒で開始](getting-started/30-second-start.ja.md) — repository を安全に inspect・attach する。
+はじめて導入する場合は [導入ガイド](getting-started/README.ja.md) を使います。Runtime を導入済みなら [短い接続手順](getting-started/30-second-start.ja.md) へ進みます。
 
 ## Canonical reader routes
 
-一般の reader は reference source と同じ goal-first の形で、次の route を順に参照してください。
-リンク先はこの Runtime の current documentation だけです。
+一覧は用途別です。 [できること](features/README.ja.md) · [運用](operations/README.ja.md) · [リファレンス](reference/README.ja.md)
 
-- [Current](current/README.ja.md) — 既定の route map。
-- [Getting started](getting-started/README.ja.md) — install、verify、attach、Agent 接続。
-- [Features](features/README.ja.md) — capability overview と責任境界。
-- [Operations](operations/README.ja.md) — lifecycle、recovery、upgrade、Release acceptance。
-- [Reference](reference/README.ja.md) — 正確な command、configuration、output。
+リファレンスは調べるためのもので、先に読む必要はありません。
 
 ## Reader goal から選ぶ
 
-| Goal | Start here | 到達点 |
-| --- | --- | --- |
-| Project を理解する | [設計思想](philosophy.ja.md) → [アーキテクチャ](architecture.ja.md) | evidence flow と product boundary を説明できる。 |
-| 採用を判断する | [機能一覧](capabilities.ja.md) → [Installation](release/distribution.ja.md) | installation path と、変更されない範囲を理解する。 |
-| Governed task を開始する | [最初の Work Item](getting-started/first-work-item.ja.md) → [Work Item ワークフロー](reference/agent-workflow.ja.md) | goal と boundary を宣言し、`start --prepare`、実装、検証、review/merge、cleanup を進める。詳細な resource 手順は Runtime reference に任せる。 |
-| Governance skeleton を作る | [機能一覧](capabilities.ja.md#work-item-skeleton-を作る) → [Command reference](reference/commands.ja.md) | `not_ready` skeleton と不足している human input を確認する。 |
-| MCP client を設定する | [機能一覧](capabilities.ja.md#mcp-を使う) → [MCP と repository attach](release/distribution.ja.md#mcp-と-repository-attach) | 明示的な repository binding で server を起動し、response を読む。 |
-| 結果を review・recovery する | [機能一覧](capabilities.ja.md#stop-と-recovery) → [敵対的検証](security/adversarial-validation.ja.md) | decision を読み、evidence を保持し、停止理由を修復する。 |
-| 保守・監査する | [アーキテクチャ](architecture.ja.md) → [Protocol v1](protocol/v1/specification.ja.md) | ownership、boundary、machine-facing contract を見つける。 |
+| やりたいこと | 確認できること |
+| --- | --- |
+| [結果を読み、対応が必要か判断する](reference/how-to-read-cockpit-status.ja.md) | 止まった箇所、確認済みの事実、次に対応する人を確認します。 |
+| [止まった手順を復旧する](reference/troubleshooting.ja.md) | 症状から安全な次の操作を探します。 |
+| [Outcome を渡す](reference/outcome-report.ja.md) | 結果・証拠・不確かな点・次の操作を伝えます。 |
+| [管理対象の作業を始める](getting-started/first-work-item.ja.md) | 機能の概要ではなく実際の手順を使います。 |
+| [複数の Work Item を並行して進める](reference/parallel-work-items.ja.md) | 作業範囲、並行枠、引き継ぎの境界を確認します。 |
+| [過去の実装知識を探す](reference/implementation-knowledge.ja.md) | 証拠と結び付いた記録を調べ、作業の認可とは区別します。 |
+| [MCP クライアントをつなぐ](capabilities.ja.md#mcp-を使う) | 対象リポジトリを指定する起動方法と応答の意味を確認します。 |
+| [設定項目を調べる](reference/configuration.ja.md) | 導入手順を読み直さず、項目と既定値を確認します。 |
+| [公開版をインストールする](getting-started/installation.ja.md) | 利用する環境に合った手順を選びます。 |
+| [公開配布物を照合する](getting-started/security-release-verification.ja.md) | 配布物を使う前に識別情報と完全性を確認します。 |
 
 ## Technical reference
 
-- [製品境界](architecture/product-boundary.ja.md)
-- [Runtime topology](architecture/runtime-topology.ja.md)
-- [Release distribution architecture](architecture/release-distribution.ja.md)
-- [バージョニング](architecture/versioning.ja.md)
+- [設計思想](philosophy.ja.md)
+- [アーキテクチャ](architecture.ja.md)
 - [Repository Protocol v1](protocol/v1/specification.ja.md)
-- [Protocol compatibility](protocol/v1/compatibility.ja.md)
-- [パフォーマンス受入れ](../tests/performance/README.ja.md)
-- [パフォーマンス測定とベースラインの状況](performance/baseline.ja.md)
-- [敵対的検証](security/adversarial-validation.ja.md)
-- [Reference](reference/README.ja.md) — command、configuration、recovery。
-- [人間向け Outcome](reference/outcome-report.ja.md) — 読みやすい結果、証拠、リスク、次の action。
-- [最終置換 acceptance](reference/final-replacement-acceptance.ja.md) — conformance とコピーなしの release boundary。
-- [Enterprise governance](security/enterprise-governance.ja.md) — policy layer、delegated evidence、retention、audit export。
-- [Security と threat model](security/threat-model.ja.md) — deployment boundary と security assumption。
-- [Vulnerability reporting](security/vulnerability-reporting.ja.md) — supported version と private report route。
-
-## Maintainer と audit の route
-
-- [Work Item ワークフロー](reference/agent-workflow.ja.md) — この repository の governed lifecycle。
-- [Command reference](reference/commands.ja.md) — CLI の境界と output。
-- [Repository Protocol v1](protocol/v1/specification.ja.md) — storage と evidence contract。
-- [バージョニング](architecture/versioning.ja.md) — Runtime、repository schema、migration の境界。
+- [セキュリティと脅威モデル](security/threat-model.ja.md)
+- [脆弱性を報告する](security/vulnerability-reporting.ja.md)

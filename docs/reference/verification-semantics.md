@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification semantics"
+description: "Interpret verification strength separately from its observed result."
+audience: [adopter, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification semantics
 
 AI Cockpit records two independent questions for verification:

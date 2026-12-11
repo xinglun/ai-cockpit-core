@@ -880,7 +880,14 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
         ] {
             let paths = git(
                 &worktree_path,
-                &["diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", revision],
+                &[
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-status",
+                    "--no-renames",
+                    "-r",
+                    revision,
+                ],
             );
             eprintln!("{stage} {revision}:\n{paths}");
         }
@@ -1022,11 +1029,20 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
             "import provider observation",
         );
         if schema_version == 4 {
-            let observed = run_json(binary, &[
-                "evidence", "observe", "--work-item", id,
-                "--metadata", metadata.path().to_str().unwrap(),
-                "--raw", raw_file.path().to_str().unwrap(),
-            ], root);
+            let observed = run_json(
+                binary,
+                &[
+                    "evidence",
+                    "observe",
+                    "--work-item",
+                    id,
+                    "--metadata",
+                    metadata.path().to_str().unwrap(),
+                    "--raw",
+                    raw_file.path().to_str().unwrap(),
+                ],
+                root,
+            );
             assert!(observed["selector"].is_object(), "{observed:#}");
             selectors.push(observed["selector"].clone());
         }
@@ -1096,15 +1112,29 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
     .unwrap();
     let record_root = run(
         binary,
-        &["work-item", "finalize", "--id", id, "--input", root_file.path().to_str().unwrap()],
+        &[
+            "work-item",
+            "finalize",
+            "--id",
+            id,
+            "--input",
+            root_file.path().to_str().unwrap(),
+        ],
         root,
     );
     if !combined && schema_version < 4 {
         let stderr = String::from_utf8_lossy(&record_root.stderr);
         assert!(!record_root.status.success(), "{record_root:?}");
-        assert!(stderr.contains("stage commit changed paths outside its exact approved set"), "{record_root:?}");
+        assert!(
+            stderr.contains("stage commit changed paths outside its exact approved set"),
+            "{record_root:?}"
+        );
         assert!(stderr.contains(&finish_revision), "{record_root:?}");
-        assert!(!root.join(format!(".ai/decisions/{id}.finalize.json")).exists());
+        assert!(
+            !root
+                .join(format!(".ai/decisions/{id}.finalize.json"))
+                .exists()
+        );
         return;
     }
     assert_success(&record_root, "record retained finalization");
@@ -1202,11 +1232,20 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
     deleted["postMergeSync"]["remoteBranchState"] = "deleted".into();
     deleted["postMergeSync"]["remoteEvidenceDigest"] = deleted_digest.into();
     if schema_version == 4 {
-        let observed = run_json(binary, &[
-            "evidence", "observe", "--work-item", id,
-            "--metadata", metadata.path().to_str().unwrap(),
-            "--raw", raw_file.path().to_str().unwrap(),
-        ], root);
+        let observed = run_json(
+            binary,
+            &[
+                "evidence",
+                "observe",
+                "--work-item",
+                id,
+                "--metadata",
+                metadata.path().to_str().unwrap(),
+                "--raw",
+                raw_file.path().to_str().unwrap(),
+            ],
+            root,
+        );
         assert!(observed["selector"].is_object(), "{observed:#}");
         deleted["postMergeSync"]["observationSelectors"]["remote"] = observed["selector"].clone();
     }
@@ -1696,6 +1735,14 @@ fn runtime_accepts_explicitly_abandoned_unmerged_cleanup() {
     let verified = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
     assert_eq!(verified["state"], "verified");
     assert_eq!(verified["disposition"], "abandoned");
+    let ready = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        ready["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{ready}"
+    );
 
     let closed = run(
         binary,
@@ -1883,6 +1930,14 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
         )["state"],
         "recorded"
     );
+    let pending = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        !pending["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{pending}"
+    );
     let canonical = format!(".ai/decisions/{id}.finalize.json");
     assert_success(
         &Command::new("git")
@@ -1952,4 +2007,55 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
     let verified = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
     assert_eq!(verified["sequence"], 1);
     assert_eq!(verified["disposition"], "retained");
+    let ready = run_json(binary, &["work-item", "status", "--id", id, "--json"], root);
+    assert!(
+        ready["safeActions"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("close")),
+        "{ready}"
+    );
+    let output = run(
+        binary,
+        &["work-item", "outcome", "--id", id, "--language", "en"],
+        root,
+    );
+    assert_success(&output, "render retained human close");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("ask an authorized person"), "{text}");
+    assert!(text.contains("Unrelated work can continue"), "{text}");
+    assert!(!text.contains("do not start another Work Item"), "{text}");
+    let reference = format!("{canonical}@{}", verified["headDigest"].as_str().unwrap());
+    let reason = "retain the already-merged delivery resources; only cleanup remains";
+    let closed = run(
+        binary,
+        &[
+            "close",
+            "--id",
+            id,
+            "--human-decision",
+            "approved",
+            "--actor",
+            "human:test",
+            "--authority-source",
+            "test-policy",
+            "--reason",
+            reason,
+            "--evidence-ref",
+            &reference,
+            "--decided-at",
+            "2026-08-23T00:00:00Z",
+        ],
+        root,
+    );
+    assert_success(
+        &closed,
+        "close with a human reason while retaining resources",
+    );
+    let path = root.join(format!(".ai/decisions/{id}.close.json"));
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["structuredDecision"]["reason"], reason);
+    let after = run_json(binary, &["work-item", "finalize-verify", "--id", id], root);
+    assert_eq!(after["disposition"], "retained");
+    assert_eq!(after["headDigest"], verified["headDigest"]);
 }

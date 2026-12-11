@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Input trust data flow
 description: Provenance-aware handling of repository content, tool output, and generated interpretations.
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - provenance_aware_observation
 ---

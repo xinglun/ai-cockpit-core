@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Portable checks and historical evidence"
+description: "Locate portable test harnesses and distinguish current tests from historical references."
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Portable checks and historical evidence
 
 Default functional checks use isolated synthetic repositories and fixtures. They

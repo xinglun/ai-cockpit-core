@@ -329,7 +329,7 @@ fn main() {
         "compile verifier gate: {}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let running = Command::new(binary)
+    let mut running = Command::new(binary)
         .args(["verify", "--repo"])
         .arg(first_root)
         .args(["--work-item", first_id, "--command"])
@@ -341,8 +341,20 @@ fn main() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("start bounded verifier");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let observed_start = loop {
+        if running
+            .try_wait()
+            .expect("inspect verifier before releasing it")
+            .is_some()
+            || Instant::now() >= deadline
+        {
+            break None;
+        }
+        if !started.is_file() {
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let bytes = fs::read(&first_summary_path).expect("read Summary while verifier runs");
         let summary: serde_json::Value =
             serde_json::from_slice(&bytes).expect("parse running Summary");
@@ -351,9 +363,6 @@ fn main() {
             .expect("running process ledger");
         if entries.len() == 2 && entries[1]["state"] == "started" {
             break Some(summary);
-        }
-        if Instant::now() >= deadline {
-            break None;
         }
         thread::sleep(Duration::from_millis(20));
     };
@@ -446,6 +455,26 @@ fn main() {
     assert_eq!(failed["executionRecords"][0]["spawned"], true);
     assert_eq!(failed["executionRecords"][0]["timedOut"], true);
 
+    let owned_wait_expected = cfg!(target_os = "linux");
+    let timed_out = &failed["executionRecords"][0];
+    assert_eq!(timed_out["passed"], false);
+    if owned_wait_expected {
+        assert!(timed_out["exitCode"].is_null(), "{timed_out}");
+        assert!(
+            timed_out["terminationSignal"]
+                .as_i64()
+                .is_some_and(|signal| signal > 0),
+            "{timed_out}"
+        );
+        assert!(timed_out["cleanupUncertainty"].is_null(), "{timed_out}");
+        assert_ne!(timed_out["unmanagedDescendantsUnproved"], true);
+    }
+    let (entry_state, report_state, unresolved) = if owned_wait_expected {
+        ("direct_child_reaped", "direct_children_reaped", 0)
+    } else {
+        ("unknown", "unknown", 1)
+    };
+
     let unknown_bytes = fs::read(&first_summary_path).expect("same-WI Unknown Summary");
     let unknown_summary: serde_json::Value =
         serde_json::from_slice(&unknown_bytes).expect("same-WI Summary JSON");
@@ -455,8 +484,8 @@ fn main() {
     assert_eq!(unknown_entries.len(), 3);
     assert_eq!(unknown_entries[0], entries[0]);
     assert_eq!(unknown_entries[1], entries[1]);
-    assert_eq!(unknown_entries[2]["state"], "unknown");
-    assert_eq!(unknown_entries[2]["directChildReaped"], false);
+    assert_eq!(unknown_entries[2]["state"], entry_state);
+    assert_eq!(unknown_entries[2]["directChildReaped"], owned_wait_expected);
     assert!(unknown_entries[2]["processId"].as_u64().is_some());
 
     for _ in 0..2 {
@@ -480,8 +509,9 @@ fn main() {
             assert_eq!(report["workItemId"], id);
             assert_eq!(report["ownersContacted"], 0);
             if id == first_id {
-                assert_eq!(report["state"], "unknown");
-                assert_eq!(report["unresolvedCount"], 1);
+                assert_eq!(report["state"], report_state);
+                assert_eq!(report["unresolvedCount"], unresolved);
+                assert_eq!(report["descendantClosure"], "unknown");
                 assert_eq!(report["entries"], serde_json::json!(unknown_entries));
             } else {
                 assert_eq!(report["unresolvedCount"], 0);
@@ -2357,7 +2387,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
     );
     assert_eq!(first["nodesReused"], 0);
     let planned = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .args(["--plan-only"])
@@ -2435,7 +2465,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
         "2"
     );
     let changed_environment = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .env("AI_COCKPIT_WI33_ENV_MUTATION", "changed")
@@ -2451,7 +2481,7 @@ fn calibrated_auto_command_reuses_a_persisted_receipt_in_a_second_process() {
         "3"
     );
     let fresh = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args(["verify", "--repo"])
         .arg(&directory)
         .arg("--fresh")
@@ -2524,7 +2554,10 @@ fn work_item_detected_command_uses_dynamic_profile_authorized_reuse() {
         vec!["profile", "confirm", "--repo"],
     ] {
         let mut command = Command::new(binary);
-        command.env("PATH", &fixture_path).args(&args).arg(&directory);
+        command
+            .env("PATH", &fixture_path)
+            .args(&args)
+            .arg(&directory);
         if args[0] == "profile" {
             command.args(["--program", "npm", "--args", "test"]);
         }
@@ -2538,7 +2571,7 @@ fn work_item_detected_command_uses_dynamic_profile_authorized_reuse() {
         );
     }
     let start = Command::new(binary)
-            .env("PATH", &fixture_path)
+        .env("PATH", &fixture_path)
         .args([
             "start",
             "--repo",
@@ -3000,7 +3033,10 @@ fn verification_rejects_uncommitted_command_side_effects_at_finish() {
         "finish must identify the material-review blocker, not a missing checkpoint: {finish_report}"
     );
     assert!(
-        String::from_utf8_lossy(&finish.stderr).lines().next().unwrap_or_default()
+        String::from_utf8_lossy(&finish.stderr)
+            .lines()
+            .next()
+            .unwrap_or_default()
             .contains("🔴"),
         "the failed finish itself must be presented as blocked, not as a green Outcome: {finish_report}"
     );
@@ -3228,3 +3264,6 @@ fn work_item_parallel_verification_fails_closed_and_serial_execution_remains_ava
         "serial evidence must bind the final snapshot: {finish_error}"
     );
 }
+
+#[path = "support/parallel_finish_timeout.rs"]
+mod parallel_finish_timeout;

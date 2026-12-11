@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification semantics"
+description: "検証手続きの強度と、実際に観測された結果を区別して読み取ります。"
+audience: [adopter, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification semantics
 
 AI Cockpit は Verification について、二つの独立した問いを記録します。

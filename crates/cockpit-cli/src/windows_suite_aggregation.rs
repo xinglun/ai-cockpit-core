@@ -10,6 +10,11 @@ use std::{
 };
 use zip::read::ZipArchive;
 
+#[path = "windows_suite_receipt_rule.rs"]
+mod windows_suite_receipt_rule;
+
+use windows_suite_receipt_rule::may_record_windows_suite;
+
 const SUITES: [&str; 2] = ["boundaries", "repository-library"];
 const MEMBERS: [&str; 2] = ["ci-revision-binding.json", "windows-suite-result.json"];
 const MEMBER_LIMIT: u64 = 16_384;
@@ -240,9 +245,34 @@ impl RevisionContext {
     }
 }
 
-fn aggregate() -> Result<(), AggregationFailure> {
+fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
+    let Some(raw) = env::var_os("WINDOWS_SELECTED_SUITES") else {
+        return Ok(SUITES.into_iter().map(str::to_owned).collect());
+    };
+    let raw = raw
+        .to_str()
+        .ok_or_else(|| AggregationFailure("invalid selected Windows suites".into()))?;
+    let suites: Vec<String> = serde_json::from_str(raw)
+        .map_err(|_| AggregationFailure("invalid selected Windows suites".into()))?;
+    let ordered = SUITES
+        .into_iter()
+        .filter(|suite| suites.iter().any(|entry| entry.as_str() == *suite));
     require(
-        required_environment("SUITES_RESULT")?.as_str() == "success",
+        ordered.eq(suites.iter().map(String::as_str)),
+        "invalid selected Windows suites",
+    )?;
+    Ok(suites)
+}
+
+fn aggregate() -> Result<usize, AggregationFailure> {
+    let selected = selected_suites()?;
+    let expected = if selected.is_empty() {
+        "skipped"
+    } else {
+        "success"
+    };
+    require(
+        required_environment("SUITES_RESULT")? == expected,
         "Windows matrix did not complete successfully",
     )?;
     let revision = RevisionContext::read()?;
@@ -254,6 +284,13 @@ fn aggregate() -> Result<(), AggregationFailure> {
     let mut previous_binding: Option<Value> = None;
     for suite in SUITES {
         let directory = root.join("target/windows-results").join(suite);
+        if !selected.iter().any(|selected| selected == suite) {
+            require(
+                matches!(fs::symlink_metadata(&directory), Err(error) if error.kind() == std::io::ErrorKind::NotFound),
+                "unexpected receipt for an unselected Windows suite",
+            )?;
+            continue;
+        }
         let path = only_archive(&directory)?;
         let (binding, result) = archive_records(&path)?;
         require(
@@ -282,7 +319,7 @@ fn aggregate() -> Result<(), AggregationFailure> {
         )?;
         previous_binding = Some(binding);
     }
-    Ok(())
+    Ok(selected.len())
 }
 
 fn record_success() -> Result<(), AggregationFailure> {
@@ -308,7 +345,19 @@ fn record_success() -> Result<(), AggregationFailure> {
     )?;
     let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .map_err(|error| fail(&error))?;
-    RevisionContext::read()?.validate(&binding)?;
+    let revision = RevisionContext::read()?.validate(&binding);
+    let repo_shards = suite == "repository-library";
+    let admitted = may_record_windows_suite!(
+        revision.is_ok(),
+        repo_shards,
+        env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST").as_deref() == Ok("success"),
+        env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND").as_deref() == Ok("success")
+    );
+    revision?;
+    require(
+        admitted,
+        "Windows repository-library shards did not both complete successfully",
+    )?;
     let receipt = json!({
         "schemaVersion": 1,
         "state": "passed",
@@ -326,16 +375,20 @@ fn record_success() -> Result<(), AggregationFailure> {
 
 pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
     let arguments = arguments.collect::<Vec<_>>();
-    let (result, success) = match arguments.as_slice() {
-        [] => (aggregate(), Some(SUCCESS)),
-        [argument] if argument == "--record-success" => (record_success(), None),
+    let result = match arguments.as_slice() {
+        [] => aggregate().map(|count| Some(match count {
+            0 => "Windows suites not applicable: none selected by the same-run platform decision",
+            1 => "the selected Windows suite passed for this exact run, source and tested revision",
+            _ => SUCCESS,
+        })),
+        [argument] if argument == "--record-success" => record_success().map(|()| None),
         _ => {
             eprintln!("Windows suite aggregation accepts only --record-success or no arguments");
             return 2;
         }
     };
     match result {
-        Ok(()) => {
+        Ok(success) => {
             if let Some(success) = success {
                 println!("{success}");
             }

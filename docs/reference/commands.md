@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Command Reference"
 description: "The current CLI command surface and its mutation or evidence boundary."
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - cli_commands
 ---
@@ -790,7 +790,7 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   `maxWorkers` are validated; `maxWorkers` is a slot capacity and is distinct
   from `verify --workers`.
 - `work-item slot acquire|release|list` manages exclusive leases under
-  `.ai/parallel/leases/`. Leases carry repository and Work Item identity. A
+  the Git common directory’s AI Cockpit slot store. Leases carry repository and Work Item identity. A
   missing, malformed, ambiguous, unsafe, or stale lease/boundary fails closed;
   there is no implicit expiry or global current Work Item.
 - `start` requires `--id`, `--intent`, and `--goal`; `--authority authorized`
@@ -1154,15 +1154,15 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
 
 ## Complete initial plans and explicit delegated development review
 
-[Read the workflow](command-workflows.md#complete-initial-plans-and-explicit-delegated-development-review).
+[Read the rule](command-workflows.md#complete-initial-plans-and-explicit-delegated-development-review)
 
 ## Bounded task authorization
 
-[Read the workflow](command-workflows.md#bounded-task-authorization).
+[Read the rule](agent-workflow-authorized-verification.md#bounded-task-authorization)
 
 ### Append-only batch authorization lifecycle
 
-[Read the workflow](command-workflows.md#append-only-batch-authorization-lifecycle).
+[Read the rule](command-workflows.md#append-only-batch-authorization-lifecycle)
 
 ### Explicit usage-source import
 

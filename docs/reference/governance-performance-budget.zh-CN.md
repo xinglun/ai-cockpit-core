@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: 治理性能预算
 description: 不削弱必需验证的 identity-bound 本地性能测量。
 audience:
   - contributor
   - maintainer
   - adopter
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 治理性能预算

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "架构"
 description: "AI Cockpit 如何把 repository 意图转换为有界证据和人类决策。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - architecture
 keywords: [ai-cockpit, architecture, evidence-flow, boundaries]

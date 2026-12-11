@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Core 单文件规模标准"
+description: "查询 Core 各类文件的字节上限，判断何时需要拆分文件。"
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Core 单文件规模标准
 
 门禁按候选 Git 源码树中的未压缩字节数检查全部新旧文件，不以压缩包大小或
@@ -27,3 +37,5 @@
 复查候选整仓的红黄绿，同时确认依赖方向、外部入口、相关回归和文档链接。
 代码移动后还要核对门禁与形式验证仍能选到新的实现路径。普通黄灯仍不拦截；
 绿灯是红灯整改的验收条件。
+
+发布预检和发布源码门禁要求 Core 的受检文件全部为绿灯。黄灯在日常开发中仍不阻断，但发布候选必须修到绿灯才能通过。

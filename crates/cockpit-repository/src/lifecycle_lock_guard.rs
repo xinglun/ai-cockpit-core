@@ -1,7 +1,9 @@
 pub(super) mod archive_transaction;
 mod authority_termination_startup_rule;
 pub(super) use authority_termination_startup_rule::WriterPurpose;
-use authority_termination_startup_rule::retain_pending_during_authority_termination;
+use authority_termination_startup_rule::{
+    retain_pending_during_authority_termination, retain_pending_during_parallel_coordination,
+};
 mod batch_ledger_publication_rule;
 mod verification_generation;
 mod writer_admission_rule;
@@ -17,8 +19,8 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 use writer_admission_rule::{WriterAttempt, WriterWaitRoute, writer_wait_route};
 pub(super) mod ordinary_finish;
-use verification_generation::RecordStore;
 pub(super) use verification_generation::OriginalVerificationRecording;
+use verification_generation::RecordStore;
 
 std::thread_local! {
     static HELD_SUBJECTS: RefCell<Vec<Weak<LockedSubject>>> = const { RefCell::new(Vec::new()) };
@@ -316,6 +318,15 @@ impl LifecycleLockGuard {
         work_item_id: &str,
     ) -> Result<(), ObserverError> {
         self.0.require_subject(root, work_item_id)
+    }
+
+    pub(crate) fn require_cleanup_observation_ready(
+        &self,
+        root: &Path,
+        work_item_id: &str,
+    ) -> Result<(), ObserverError> {
+        self.require_subject(root, work_item_id)?;
+        self.0.verification.require_committed()
     }
 
     pub(super) fn material_review_intents(
@@ -675,6 +686,12 @@ impl Drop for LockedSubject {
     }
 }
 
+enum PendingPublication {
+    Recover,
+    Hold,
+    Refuse,
+}
+
 impl LockedSubject {
     fn new(
         root: &Path,
@@ -683,8 +700,7 @@ impl LockedSubject {
         ai: &Dir,
         verification: PublicationBoundary,
         file: fs::File,
-        recover_pending: bool,
-        hold_pending_for_recording: bool,
+        pending_publication: PendingPublication,
     ) -> Result<Rc<Self>, ObserverError> {
         let subject = Rc::new(Self {
             repository_id: pinned_repository_id(root, ai)?,
@@ -697,10 +713,14 @@ impl LockedSubject {
         });
         subject.require_subject(root, work_item_id)?;
         let pending = subject.verification.pending()?;
-        match publication_startup_route!(recover_pending, pending) {
+        match publication_startup_route!(
+            matches!(pending_publication, PendingPublication::Recover),
+            pending
+        ) {
             PublicationStartup::Committed => {}
             PublicationStartup::Recover => RecordStore::open(&subject)?.recover()?,
-            PublicationStartup::Refuse if hold_pending_for_recording => {}
+            PublicationStartup::Refuse
+                if matches!(pending_publication, PendingPublication::Hold) => {}
             PublicationStartup::Refuse => {
                 return Err(ObserverError::State {
                     path: subject.verification.path.clone(),
@@ -948,8 +968,13 @@ fn shared_subject(
         &ai,
         boundary,
         file,
-        publication_read_can_recover!(mode),
-        mode == ReadMode::PendingStatusHint,
+        if publication_read_can_recover!(mode) {
+            PendingPublication::Recover
+        } else if mode == ReadMode::PendingStatusHint {
+            PendingPublication::Hold
+        } else {
+            PendingPublication::Refuse
+        },
     )
     .map(Some)
 }
@@ -1202,14 +1227,53 @@ pub(super) fn acquire_for(
     let lock_name = format!("{work_item_id}.lifecycle.lock");
     let lock_path = locks_path.join(&lock_name);
     let lock = open_or_create_cap_nofollow(&locks, &lock_name, &lock_path)?;
-    wait_for_writer_lock(&lock, &lock_path, work_item_id)?;
+    let optional_observation = purpose == WriterPurpose::OptionalCleanupObservation;
+    if optional_observation {
+        lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => ObserverError::State {
+                path: lock_path.clone(),
+                message: "optional_cleanup_observation_writer_busy".into(),
+            },
+            std::fs::TryLockError::Error(source) => ObserverError::Read {
+                path: lock_path.clone(),
+                source,
+            },
+        })?;
+    } else {
+        wait_for_writer_lock(&lock, &lock_path, work_item_id)?;
+    }
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
-    let authority_only = retain_pending_during_authority_termination!(purpose);
+    let parallel_coordination = retain_pending_during_parallel_coordination!(purpose);
+    let authority_only = optional_observation
+        || parallel_coordination
+        || retain_pending_during_authority_termination!(purpose);
     let subject = LockedSubject::new(
-        root, work_item_id, pinned_root, &ai, boundary, lock, !authority_only, authority_only,
+        root,
+        work_item_id,
+        pinned_root,
+        &ai,
+        boundary,
+        lock,
+        if authority_only {
+            PendingPublication::Hold
+        } else {
+            PendingPublication::Recover
+        },
     )?;
     if matches!(purpose, WriterPurpose::Competing) {
         ordinary_finish::competing(&subject)?;
+    } else if parallel_coordination {
+        let pending_recovery = subject.verification.pending()?
+            || !matches!(
+                ordinary_finish::observe(root, work_item_id, None)?,
+                ordinary_finish::Observation::Absent | ordinary_finish::Observation::Complete
+            );
+        if pending_recovery {
+            return Err(ObserverError::State {
+                path: subject.verification.path.clone(),
+                message: "parallel_scope_writer_pending_recovery: inspect the original Work Item and use the exact admitted verification recording or finish recovery; acquiring a slot never repairs pending publication".into(),
+            });
+        }
     }
     Ok(LifecycleLockGuard(subject))
 }
@@ -1217,9 +1281,11 @@ pub(super) fn acquire_for_existing_recording(
     root: &Path,
     work_item_id: &str,
 ) -> Result<LifecycleLockGuard, ObserverError> {
-    let unavailable = || ObserverError::State {
+    let unavailable = || {
+        ObserverError::State {
         path: root.join(".ai/locks"),
         message: "verification_record_recovery_attempt_unavailable: no existing verification lifecycle lock".into(),
+    }
     };
     acquire_existing_nonrepairing_writer(root, work_item_id, unavailable)
 }
@@ -1241,16 +1307,29 @@ fn acquire_existing_nonrepairing_writer(
     let path = ai_path.join("locks").join(&name);
     let lock = match read_lock_file(&locks, &name, &path) {
         Ok(lock) => lock,
-        Err(ObserverError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+        Err(ObserverError::Read { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Err(unavailable());
         }
         Err(error) => return Err(error),
     };
     wait_for_writer_lock(&lock, &path, work_item_id)?;
     let boundary = PublicationBoundary::new(locks, root, work_item_id);
-    LockedSubject::new(root, work_item_id, pinned_root, &ai, boundary, lock, false, true)
-        .map(LifecycleLockGuard)
+    LockedSubject::new(
+        root,
+        work_item_id,
+        pinned_root,
+        &ai,
+        boundary,
+        lock,
+        PendingPublication::Hold,
+    )
+    .map(LifecycleLockGuard)
 }
+
+mod writer_wait_measurement;
+pub use writer_wait_measurement::{WriterWaitCapture, WriterWaitSample, collect_writer_waits};
 
 const LIFECYCLE_WRITER_WAIT_LIMIT: Duration = Duration::from_secs(10);
 const LIFECYCLE_WRITER_POLL_SLICE: Duration = Duration::from_millis(5);
@@ -1260,6 +1339,24 @@ fn wait_for_writer_lock(
     path: &Path,
     work_item_id: &str,
 ) -> Result<(), ObserverError> {
+    let started = Instant::now();
+    let mut contended = false;
+    let result = wait_for_writer_lock_inner(file, path, work_item_id, started, &mut contended);
+    writer_wait_measurement::record(|| WriterWaitSample {
+        elapsed: started.elapsed(),
+        contended,
+        acquired: result.is_ok(),
+    });
+    result
+}
+
+fn wait_for_writer_lock_inner(
+    file: &fs::File,
+    path: &Path,
+    work_item_id: &str,
+    started: Instant,
+    contended: &mut bool,
+) -> Result<(), ObserverError> {
     #[cfg(test)]
     let budget = writer_admission_tests::WRITER_WAIT_LIMIT
         .get()
@@ -1267,7 +1364,6 @@ fn wait_for_writer_lock(
     #[cfg(not(test))]
     let budget = LIFECYCLE_WRITER_WAIT_LIMIT;
 
-    let started = Instant::now();
     let busy = || ObserverError::State {
         path: Path::new(".ai/locks").join(format!("{work_item_id}.lifecycle.lock")),
         message: format!(
@@ -1278,6 +1374,7 @@ fn wait_for_writer_lock(
         let observation = match file.try_lock() {
             Ok(()) => WriterAttempt::Acquired,
             Err(std::fs::TryLockError::WouldBlock) => {
+                *contended = true;
                 #[cfg(test)]
                 writer_admission_tests::notify_occupied();
                 WriterAttempt::Occupied

@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Design Philosophy"
 description: "Why AI Cockpit turns repository facts into bounded decisions for human review."
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - design_philosophy
 keywords: [ai-cockpit, design-philosophy, evidence, human-control]

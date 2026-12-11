@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Knowledge query measurement"
+description: "Measure Knowledge query performance without writing to the caller’s checkout."
+audience: [maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Knowledge query measurement
 
 `cockpit-knowledge-query-benchmark` measures the real

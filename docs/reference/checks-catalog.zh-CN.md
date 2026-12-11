@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "检查目录"
 description: "带有明确证据边界的工程质量与治理检查。"
 audience:
@@ -8,7 +8,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 keywords: [ai-cockpit, checks, governance, verification]
 ---
 

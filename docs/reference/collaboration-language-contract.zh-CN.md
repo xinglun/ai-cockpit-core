@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "协作语言契约"
 description: "将人与 Agent 的交流节点映射到既有 Runtime 事实、状态与决定的横向索引；不是第二套治理状态机。"
 audience:
@@ -9,7 +9,7 @@ audience:
   - reviewer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 协作语言契约

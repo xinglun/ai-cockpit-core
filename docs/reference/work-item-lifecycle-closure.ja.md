@@ -1,12 +1,12 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Work Item ライフサイクルのクローズ
 description: archive、merge、正確な cleanup 後に reviewed Work Item を安全に閉じる。
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/work-item-lifecycle-closure.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item ライフサイクルのクローズ
@@ -65,7 +65,12 @@ Runtime は push、マージ、削除を実行せず、追跡 ref がないだ�
 削除状況を記録できます。レシートの対象はこのローカル観測に限られます。GitLab MR のレビュー、
 マージ、remote ブランチの削除はチームの GitLab 記録で確認してください。
 
+準備付き起票の成功時に、通常のローカルブランチと worktree がすでに存在しない事実も記録できます。元のクローズ済み WI に記録権限があり、同一のクローズ記録が開発基準へ到達し、両方の対象が存在しないことを Git で確認できる場合に限ります。ロック中・不明・片方のみ不在の場合は成功を記録せず、新しい WI の進行も妨げません。この観測で対象を削除することはありません。
+自動記録の出所は `observed_already_absent` とし、従来のレシートは変更しません。
+
 ## 外部リソースに紐づく手順
+
+Rule ID: `work-item.resource-finalization`
 
 ```text
 resource-bound:
@@ -83,8 +88,7 @@ verify → finish → push → reviewed PR と hosted checks → merge
 
 merge と必要な acceptance の後、authorized operator が accepted plan に従って exact cleanup を実行します。
 Runtime は branch/worktree を削除しません。`finalize` は観測済み identity-bound receipt を記録し、
-`finalize-verify` は close 前にその結果を検証します。retained resource や receipt の欠落は
-resource-bound の新規 close を認可しません。repository-bound close は検証成功後にだけ実行します。
+`finalize-verify` は close 前にその結果を検証します。receipt の欠落は resource-bound の close を認可しません。repository-bound close は検証成功後にだけ実行します。
 `close` は terminal human decision を検証・記録し、Work Item branch/worktree は削除しません。
 provider の auto-delete でこの証明を迂回してはいけません。Contract が bind した開発基準を resource finalization 前に同期します。
 別の基準が bind されている場合は provider の既定ブランチで代用しません。close 後の cleanup は closure/control context と readiness check に限定します。
@@ -93,6 +97,46 @@ provider の auto-delete でこの証明を迂回してはいけません。Cont
 `closed_but_current_worktree_detached` は close 済みだが別の検証済み worktree が base を所有する
 状態なので、表示された base worktree から継続し、detached checkout を ready と扱いません。
 
+
+### 削除の権限
+
+権限のある操作者が merge 済み PR、head、作業ツリーの未保存変更、保護条件を確認し、承認済み計画に従って対象を処理します。無断で branch を削除してはいけません。`finalize-plan` は branch、worktree、provider review、merge head、remote、対象基準と計画を固定するだけです。`finalize` は証拠を記録し、`finalize-verify` はその紐づけとローカルの事後条件を検証します。provider 側は委任された証拠を使い、同期済み基準と clean worktree は別に確認します。欠落・不一致・不完全な事実は `unknown` とし、許可しません。
+
+### cleanup だけ残る場合の人の決定
+
+`retained` は cleanup 成功ではありません。検証済みの対応経路（review が merge 済み、branch が存在し、head digest が確定）では、理由と `decisionPath@headDigest` を記録した別個の人の `approved` または `confirmed` を求められます。保留判断には担当、理由、範囲、見直し／期限条件を残します。対応する旧履歴の保留経路は別扱いです。検証・merge・権限は引き続き必須です。保留時のリソースと証拠は保持します。検証済みの未 merge `abandoned` は失敗終了で、merge 成功ではありません。
+
+### Finalization receipt の履歴
+
+Finalization evidence は append-only chain です。canonical `<id>.finalize.json` は不変の chain root であり、後続の provider observation は predecessor digest と sequence を束縛した `<id>.finalize.<digest>.json` に保存されます。archived Contract は `baseRevision` を凍結します。provider PR receipt の `pullRequest.baseRevision` は実際の比較基準を保持し、`contractBaseRevision` のない旧 receipt は Contract base と完全一致しなければなりません。新しい receipt は `contractBaseRevision` を持てますが、その値は不変な Contract base に束縛されます。archive 前の rebase では active Contract の binding と review を更新し、archive 後の rebase は禁止して record を書き換えず fail-closed recovery を行います。`finalize-verify` と `close` は一意な線形 head を要求し、stale predecessor、fork、malformed record、symlink、Contract-base binding の欠落または不一致、identity drift は fail closed になります。pre-merge blocked root は連続する merge observation（`retained`）と cleanup（`deleted`）transition で進みます。canonical governance receipt の commit により PR head が進む場合、最初の unmerged-to-merged observation だけが `governanceAppendRevision` を宣言できます。PR、branch、worktree の各 head は同時に変わり、Git は旧 head が新 head の ancestor であることを証明します。この append 区間には、同一 Work Item の通常 finalization receipt と、Runtime が生成した完全な post-finalize evidence bundle だけを追加できます。bundle の path は `.ai/evidence/<id>/quality-route-post-finalize.json` と `.ai/evidence/<id>/repository-gates-post-finalize.json` に限定されます。受理される各 path は Git の `A`-only change で、tree entry は `100644` regular blob でなければなりません。両 evidence file は固定 schema に従い、archived Contract、PR base、bounded head、route receipt digest、manifest digest、selected profile、および passed required gates を束縛しなければなりません。これらは束縛済み observation であって、それ自体が authority ではなく、区間には引き続き finalization receipt の追加が必要です。bundle の欠落、別 Work Item または filename、malformed/duplicate-key JSON、binding mismatch、削除、変更、rename、symlink、無関係な変更、非 merge または後続の head drift は拒否されます。archive bytes は書き換えません。cleanup は受理済み head を保持します。
+
+### セッション再開時にホスト統合の引継ぎを確認する
+
+Rule ID: `work-item.hosted-handoff`
+
+ホスト側リソースを明示した検証済みの終了準備状態の Work Item は、通常の PR/MR 統合の前に、元の worktree で確認済み HEAD を登録します。
+
+```text
+ai-cockpit work-item hosted-handoff-register --repo <original-worktree> --id <work-item>
+```
+
+MCP では同じ Work Item を `work_item_hosted_handoff_register` に渡します。Runtime は未統合のレビューを、検証済みソースと設定済みの統合先に照合します。登録するのはローカルの非公開の手掛かりであり、統合の証跡や権限ではありません。次に準備付きで Work Item を開始すると、未アーカイブでも元の項目を確認します。プラットフォームの統合事実と、追跡先の Git 履歴の着地が一致した場合のみ、既存のアーカイブ手順を案内します。最新のホスト照会ができない場合も、同じバインディングで確認済みの着地は保持し、正確な Git 追跡 ref と再照合します。照会結果は `latestProbe` で別に示します。追跡先が未同期または書き換えられた場合は未確認のままにし、拒否された応答は着地の証明にしません。この処理は統合、閉鎖、削除を実行しません。公開用ソースのみの配布でも、非公開の Work Item は閉じません。
+
+### 明示的なライフサイクル配置の証拠
+
+Rule ID: `work-item.lifecycle-layout`
+
+Schema-v3 の resource finalization は `postMergeSync.lifecycleLayout`（`separate` または `combined`）と `postMergeSync.documentation`（`projected` または `absent`）を使用します。schema-v1/v2 の規則は維持します。`combined` は実際の parent→commit の finish/archive 遷移を束縛し、中間 commit を作りません。Runtime は正規の Summary、Outcome、report、events、archive manifest、verification を一緒に検証します。凍結 report の履歴 active パスは有効です。既存 verification と失敗 attempt は元のバイト列と Runtime identity を保持し、新規 attempt は実行証拠に束縛されます。
+
+元の PR identity は不変です。sync PR は実際の base、head、merge に束縛され、base は source merge を含みます。Runtime は競合のない Git merge 結果を証明し、競合や merge への追加内容を拒否します。merge tree と sync head tree が同一とは仮定しません。sync branch の変更は当該 WI の lifecycle artifact と必要な文書に限定します。
+
+`absent` は文書免除ではなく明示的な証拠です。source head、lifecycle parent、archive、sync base/head、merge に WI ページ、parity 行、文書の active 参照がなく、Contract も欠席を許容する必要があります。履歴 evidence/report の参照は有効です。provider identity、新鮮度、曖昧性の確認、同じ Git common directory の残存 control checkout、cleanup 成功には Retained → Deleted が必要です。保留中の人の判断は上記の別経路です。
+
+### Work Item 管理経路のリリースタグ順序
+
+Rule ID: `work-item.managed-release-tag`
+
+管理対象の tag は merge 後、紐づけ済みの pre-merge receipt を commit してから作成します。Git で記録済み PR head が tag commit の祖先と証明できる場合だけ、source quality は `awaiting_merge_close` を認めます。通常 branch、証明のない tag、不正な receipt は拒否します。tag で close や cleanup を代替できません。公開後は公開版 Runtime で上記のリソース手順を続けます。
 
 ### GitLab のソース MR マージ後に記録された検証
 
@@ -103,6 +147,26 @@ provider の auto-delete でこの証明を迂回してはいけません。Cont
 
 証拠または有効な失効情報がない場合は、信頼済みのチェックポイントを更新するか、既存の権限で安全に再検証します。
 元の検証許可は終結やクローズを許可しません。
+
+### リソースの証拠と実際の完了判断を記録する
+
+リソースに紐づく作業では、必要なマージ、アーカイブ、同期を確認した後、承認されたプロバイダーの観測結果を残っている作業ツリーから記録します。完了に進む前にレシートを確認します。この操作は外部リソースを削除しません。
+
+```bash
+ai-cockpit work-item finalize --repo "$repo" --id "$id" --input "$provider_receipt"
+ai-cockpit work-item finalize-verify --repo "$repo" --id "$id"
+```
+
+<a id="record-authorized-close"></a>
+
+どちらの手順でも、Runtime が完了を認め、権限者が実際に判断した場合にだけ以下を使います。変数には本人の回答、現在の証拠、適用される方針を入れます。例や過去の作業項目から転記しません。
+
+```bash
+ai-cockpit close --repo "$repo" --id "$id" --human-decision "$actual_decision" \
+  --actor "$actual_human_actor" --authority-source "$authority_source" \
+  --reason "$actual_reason" --evidence-ref "$current_evidence" --policy-ref "$policy" \
+  --decided-at "$actual_decision_time" --resume-condition "$resume_condition"
+```
 
 ## recovery と歴史境界
 

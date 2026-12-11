@@ -683,6 +683,7 @@ fn run_composition_supervisor_test_helper(pure_cache: bool) {
         attempt_id,
         run_nonce,
         generation: 1,
+        registered_scope: None,
         owner: process_identity.clone(),
         supervisor: process_identity,
         linux_boot_id: composition_linux_boot_id().expect("Linux boot identity"),
@@ -1346,6 +1347,121 @@ fn process_start_gate_rejection_is_persisted_without_running_the_node() {
     );
 }
 
+#[test]
+fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt() {
+    use cockpit_verification::CompositionRegisteredScope;
+    use std::collections::BTreeMap;
+
+    let root = repository();
+    let base = run(root.path(), &["rev-parse", "HEAD"]);
+    for replace_generation in [false, true] {
+        let state = tempdir("scope-between-nodes");
+        let first = command("first-node", "git", &["rev-parse", "--verify", "HEAD"]);
+        let mut second = command("second-node", "git", &["rev-parse", "--show-toplevel"]);
+        second.depends_on.push(first.node_id.clone());
+        let binding = binding(&base, vec![base.clone(), base.clone()]);
+        let recorded = CompositionRegisteredScope {
+            owner_work_item_id: "WI-CONSUMER".into(),
+            participant_generations: BTreeMap::from([
+                ("WI-PROVIDER".into(), 1),
+                ("WI-CONSUMER".into(), 1),
+            ]),
+        };
+        assert!(recorded.matches_binding(&binding, 1));
+        let synthetic_current = Arc::new(Mutex::new(recorded.clone()));
+        let observed_first = Arc::new(Mutex::new(None::<CompositionExecutionRecord>));
+        let current_for_gate = Arc::clone(&synthetic_current);
+        let first_for_gate = Arc::clone(&observed_first);
+        let state_for_gate = state.path().to_path_buf();
+        let gate: ProcessStartGate = Arc::new(move |id, spawn| {
+            if id == "second-node" {
+                let attempt = fs::read_dir(&state_for_gate)
+                    .expect("attempt state directory")
+                    .filter_map(|entry| {
+                        let path = entry.expect("attempt entry").path();
+                        if path.extension().is_none_or(|extension| extension != "json") {
+                            return None;
+                        }
+                        let bytes = fs::read(path).expect("read existing checkpoint");
+                        serde_json::from_slice::<CompositionAttempt>(&bytes).ok()
+                    })
+                    .next()
+                    .expect("first node must already be durably observed");
+                let [first] = attempt.execution_records.as_slice() else {
+                    panic!("only the first completed node should be in the checkpoint");
+                };
+                assert_eq!(first.node_id, "first-node");
+                assert!(first.spawned && first.passed && !first.reused);
+                assert_eq!(first.exit_code, Some(0));
+                assert!(!first.stdout.trim().is_empty());
+                assert!(
+                    first_for_gate
+                        .lock()
+                        .unwrap()
+                        .replace(first.clone())
+                        .is_none()
+                );
+                if replace_generation {
+                    let previous = current_for_gate
+                        .lock()
+                        .unwrap()
+                        .participant_generations
+                        .insert("WI-PROVIDER".into(), 2);
+                    assert_eq!(previous, Some(1));
+                }
+            } else {
+                assert_eq!(id, "first-node");
+            }
+            if *current_for_gate.lock().unwrap() != recorded {
+                return Err("composition_registered_scope_changed".into());
+            }
+            spawn()
+        });
+        let input = input(
+            root.path(),
+            state.path(),
+            binding,
+            vec![first, second],
+            vec![CompositionPrecondition::satisfied(
+                "synthetic-registered-generation",
+            )],
+        );
+        let admission: ProcessAdmissionCheck = Arc::new(|_, accept| accept());
+        let attempt = run_composition_with_process_gates(input, admission, gate)
+            .expect("the attempt must retain its execution evidence");
+        let observed =
+            observed_first.lock().unwrap().clone().expect(
+                "the next node must reach the start gate after the first attempt checkpoint",
+            );
+        let durable: CompositionAttempt = serde_json::from_slice(
+            &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(durable.attempt_id, attempt.attempt_id);
+        assert_eq!(durable.execution_records.first(), Some(&observed));
+        assert_eq!(durable.execution_records, attempt.execution_records);
+        let [_, second] = durable.execution_records.as_slice() else {
+            panic!("expected accepted first and recorded second node");
+        };
+        assert_eq!(second.node_id, "second-node");
+        if replace_generation {
+            assert!(!durable.passed);
+            assert_eq!(durable.processes_spawned, 1);
+            assert!(!second.spawned && !second.reused);
+            assert!(second.stdout.is_empty());
+            assert!(
+                second
+                    .stderr
+                    .contains("composition_registered_scope_changed")
+            );
+        } else {
+            assert!(durable.passed);
+            assert_eq!(durable.processes_spawned, 2);
+            assert!(second.spawned && second.passed && !second.reused);
+        }
+    }
+}
+
 fn assert_successful_unowned_execution_and_observation(
     root: &mut TempDir,
     state: &mut TempDir,
@@ -1507,6 +1623,7 @@ fn coherent_supervisor_receipt_is_required_for_a_successful_terminal() {
         attempt_id: attempt.attempt_id.clone(),
         run_nonce: "test-run-nonce".into(),
         generation: 1,
+        registered_scope: None,
         owner: process_identity.clone(),
         supervisor: process_identity,
         linux_boot_id: if backend == CompositionSupervisorBackend::LinuxSubreaper {
@@ -1611,6 +1728,7 @@ fn process_group_backend_does_not_claim_linux_echild_proof() {
             attempt_id: attempt.attempt_id.clone(),
             run_nonce: nonce.into(),
             generation: 1,
+            registered_scope: None,
             owner: process_identity.clone(),
             supervisor: process_identity.clone(),
             linux_boot_id: None,
@@ -3285,22 +3403,53 @@ fn empty_required_checks_fail_closed_without_a_worktree_or_process() {
     );
 }
 
-#[test]
-fn timed_out_node_is_durable_and_reports_cleanup() {
-    #[allow(unused_mut)]
-    let mut root = repository_with_native_process_fixture();
+fn timed_out_composition_fixture(root: &TempDir, state: &TempDir) -> CompositionInput {
     let base = run(root.path(), &["rev-parse", "HEAD"]);
-    #[allow(unused_mut)]
-    let mut state = tempdir("state");
     let mut composition = input(
         root.path(),
         state.path(),
         binding(&base.clone(), vec![base.clone(), base]),
-        vec![native_process_command("timeout", &["sleep", "2"])],
+        vec![native_process_command(
+            "timeout",
+            &["announce-and-sleep", "60"],
+        )],
         vec![CompositionPrecondition::satisfied("identity-bound")],
     );
-    composition.timeout_seconds = 1;
+    composition.timeout_seconds = 3;
+    composition
+}
+
+#[test]
+fn timed_out_node_is_durable_and_reports_cleanup() {
+    #[allow(unused_mut)]
+    let mut root = repository_with_native_process_fixture();
+    #[allow(unused_mut)]
+    let mut state = tempdir("state");
+    let composition = timed_out_composition_fixture(&root, &state);
+    #[cfg(target_os = "linux")]
+    let attempt = run_composition_with_test_supervisor(composition)
+        .expect("timeout composition attempt with owned supervisor proof");
+    #[cfg(not(target_os = "linux"))]
     let attempt = run_composition(composition).expect("timeout composition attempt");
+    #[cfg(target_os = "linux")]
+    {
+        let receipt = attempt
+            .supervisor_receipt
+            .as_ref()
+            .expect("real Linux timeout supervisor receipt");
+        assert_eq!(
+            receipt.backend,
+            CompositionSupervisorBackend::LinuxSubreaper
+        );
+        assert_eq!(receipt.attempt_id, attempt.attempt_id);
+        assert!(receipt.descendants_reaped_to_echild);
+        assert!(!attempt.owned_tree_termination_unknown);
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Failed
+        );
+        assert!(attempt.execution_evidence_complete);
+    }
     #[cfg(target_os = "macos")]
     let unknown = preserve_and_assert_macos_unknown(
         &mut root,
@@ -3308,21 +3457,118 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
         &attempt,
         "timed_out_node_is_durable_and_reports_cleanup",
     );
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let worktree = Path::new(&attempt.isolated_worktree);
+        if attempt.cleanup_disposition == CompositionCleanupDisposition::Retained
+            || attempt.owned_tree_termination_unknown
+        {
+            preserve_unknown_fixture_owners(
+                &mut root,
+                &mut state,
+                "timed_out_node_is_durable_and_reports_cleanup",
+                &attempt.attempt_id,
+                worktree,
+                attempt
+                    .cleanup
+                    .as_ref()
+                    .and_then(|cleanup| cleanup.error.as_deref()),
+            );
+        }
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Retained
+        );
+        assert!(attempt.owned_tree_termination_unknown);
+        let cleanup = attempt
+            .cleanup
+            .as_ref()
+            .expect("record of withheld worktree removal");
+        assert!(!cleanup.attempted);
+        assert!(!cleanup.removed);
+        assert!(
+            cleanup.error.as_deref().is_some_and(|error| {
+                error.starts_with("fallback_descendant_cleanup_unconfirmed:")
+            }),
+            "unexpected Windows process-stop evidence: {cleanup:?}"
+        );
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Failed
+        );
+        assert!(attempt.execution_evidence_complete);
+        assert!(worktree.is_dir());
+        assert!(worktree_is_registered(root.path(), worktree));
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let unknown = false;
 
     assert!(!attempt.passed);
     assert_eq!(attempt.processes_spawned, 1);
-    assert!(attempt.execution_records[0].timed_out);
+    assert_eq!(attempt.execution_records.len(), 1);
+    let node = &attempt.execution_records[0];
+    assert!(node.spawned && node.timed_out && !node.passed);
+    assert!(!node.reused);
+    assert!(
+        node.stdout.contains("ready before timeout"),
+        "real child never announced readiness: {node:?}"
+    );
+    #[cfg(not(windows))]
     if !unknown {
         assert!(
             attempt
                 .cleanup
                 .as_ref()
-                .is_some_and(|cleanup| cleanup.attempted)
+                .is_some_and(|cleanup| cleanup.attempted
+                    && cleanup.removed
+                    && cleanup.error.is_none()),
+            "cleanup not confirmed: {:?}; {}",
+            attempt.cleanup,
+            redacted_attempt_state(&attempt)
+        );
+        assert_eq!(
+            attempt.cleanup_disposition,
+            CompositionCleanupDisposition::Cleaned
         );
     }
-    assert!(attempt_record_path(state.path(), &attempt.attempt_id).exists());
+    let durable: CompositionAttempt = serde_json::from_slice(
+        &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).expect("durable attempt"),
+    )
+    .expect("decode durable attempt");
+    assert_eq!(durable, attempt);
+    assert!(!durable.is_coherent_successful_terminal());
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!Path::new(&attempt.isolated_worktree).exists());
+        assert_unsupervised_timeout_retains_unproven_cleanup();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn assert_unsupervised_timeout_retains_unproven_cleanup() {
+    let root = repository_with_native_process_fixture();
+    let state = tempdir("unowned-timeout-state");
+    let attempt = run_composition(timed_out_composition_fixture(&root, &state))
+        .expect("unsupervised timeout attempt");
+    assert!(attempt.supervisor_receipt.is_none());
+    assert!(!attempt.passed);
+    assert_eq!(attempt.execution_records.len(), 1);
+    assert!(attempt.execution_records[0].spawned && attempt.execution_records[0].timed_out);
+    let cleanup = attempt.cleanup.as_ref().expect("cleanup was withheld");
+    assert!(!cleanup.attempted && !cleanup.removed);
+    assert!(
+        cleanup
+            .error
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("fallback_descendant_cleanup_unconfirmed:"))
+    );
+    assert_eq!(
+        attempt.cleanup_disposition,
+        CompositionCleanupDisposition::Retained
+    );
+    assert!(attempt.owned_tree_termination_unknown);
+    let worktree = Path::new(&attempt.isolated_worktree);
+    assert!(worktree.is_dir() && worktree_is_registered(root.path(), worktree));
 }
 
 #[cfg(unix)]

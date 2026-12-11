@@ -2,6 +2,11 @@
 mod current_release_documentation;
 #[path = "documentation_test_references.rs"]
 mod documentation_test_references;
+mod editorial_scope;
+mod editorial_values;
+mod markdown_inventory;
+mod publication_rules;
+mod rule_authority;
 
 const ROUTE_READMES: &[&str] = &[
     "docs/current/README.md",
@@ -38,17 +43,17 @@ const COMPARISON_DOCUMENTS: &[&str] = &[
 ];
 const RELEASE_BASELINES: &[(&str, &str, &str)] = &[
     (
-        "docs/release/distribution.md",
+        "docs/release/maintainer-publication.md",
         "Persisted adopter acceptance baseline: `aarch64-apple-darwin`",
         "For the release under review, hosted Linux (`x86_64-unknown-linux-gnu`) and Apple Silicon (`aarch64-apple-darwin`) each require their own target-specific acceptance receipt.",
     ),
     (
-        "docs/release/distribution.zh-CN.md",
+        "docs/release/maintainer-publication.zh-CN.md",
         "持久化 adopter acceptance 基线：`aarch64-apple-darwin`",
         "验收当次发布时，托管 Linux（`x86_64-unknown-linux-gnu`）和 Apple Silicon（`aarch64-apple-darwin`）各自需要与该目标对应的验收回执。",
     ),
     (
-        "docs/release/distribution.ja.md",
+        "docs/release/maintainer-publication.ja.md",
         "永続化された adopter acceptance baseline: `aarch64-apple-darwin`",
         "対象リリースの受け入れ検証では、ホスト型 Linux（`x86_64-unknown-linux-gnu`）と Apple Silicon（`aarch64-apple-darwin`）のそれぞれに、そのターゲットに対応する受け入れ記録が必要です。",
     ),
@@ -208,6 +213,11 @@ use std::{
 use thiserror::Error;
 
 const ROOT_READMES: [&str; 3] = ["README.md", "README.zh-CN.md", "README.ja.md"];
+const LIFECYCLE_READMES: [&str; 3] = [
+    "docs/reference/work-item-lifecycle-closure.md",
+    "docs/reference/work-item-lifecycle-closure.zh-CN.md",
+    "docs/reference/work-item-lifecycle-closure.ja.md",
+];
 const TARGET: &str = "aarch64-apple-darwin";
 const WI_DOCS: &str = "docs/work-items";
 
@@ -489,6 +499,9 @@ fn frontmatter_scalars(head: &str, mode: ReaderMode) -> impl Iterator<Item = (&s
     })
 }
 
+const LEGACY_VERIFIER_KEY: &str = "lastVerifiedBy";
+const VERIFICATION_GATE_KEY: &str = "verificationGate";
+
 pub const DOCUMENTATION_FRONTMATTER_KEYS: [&str; 7] = [
     "author",
     "title",
@@ -496,18 +509,55 @@ pub const DOCUMENTATION_FRONTMATTER_KEYS: [&str; 7] = [
     "audience",
     "status",
     "authority",
-    "lastVerifiedBy",
+    LEGACY_VERIFIER_KEY,
 ];
+
+pub(crate) fn verification_gate_issue(head: &str, mode: ReaderMode) -> Option<String> {
+    let gate = crate::gate_plan::DOCUMENTATION_ACCEPTANCE_ID;
+    if frontmatter_scalars(head, mode).any(|(key, _)| key == LEGACY_VERIFIER_KEY) {
+        return Some(format!(
+            "{LEGACY_VERIFIER_KEY} is a Work Item evidence field; use {VERIFICATION_GATE_KEY}: {gate} to declare the check, not a result"
+        ));
+    }
+    let mut declarations = frontmatter_scalars(head, mode)
+        .filter_map(|(key, value)| (key == VERIFICATION_GATE_KEY).then_some(value));
+    if declarations.next() != Some(gate) || declarations.next().is_some() {
+        return Some(format!(
+            "declare exactly one {VERIFICATION_GATE_KEY}: {gate}"
+        ));
+    }
+    None
+}
 
 pub fn work_item_frontmatter_findings(path: &Path, text: &str) -> Vec<String> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut findings = Vec::new();
-    read_frontmatter(path, &normalized, &mut findings, ReaderMode::Runtime);
+    read_scoped_frontmatter(path, &normalized, &mut findings, ReaderMode::Runtime, false);
     findings
 }
 
+fn projected_work_item_id(path: &Path) -> Option<&str> {
+    name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id))
+}
+
 fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: ReaderMode) -> bool {
-    let id = name_id(path).filter(|id| path.starts_with(WI_DOCS) && frontmatter_wi(id));
+    read_scoped_frontmatter(
+        path,
+        text,
+        missing,
+        mode,
+        projected_work_item_id(path).is_none(),
+    )
+}
+
+fn read_scoped_frontmatter(
+    path: &Path,
+    text: &str,
+    missing: &mut Vec<String>,
+    mode: ReaderMode,
+    core_document: bool,
+) -> bool {
+    let id = projected_work_item_id(path);
     let head = match markdown_frontmatter(text) {
         MarkdownFrontmatter::Missing => {
             if id.is_some() {
@@ -515,6 +565,12 @@ fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: Re
                     missing,
                     path.display(),
                     "missing required Work Item frontmatter",
+                );
+            } else if core_document {
+                diagnostic(
+                    missing,
+                    path.display(),
+                    "missing required Core documentation frontmatter",
                 );
             }
             return true;
@@ -526,8 +582,24 @@ fn read_frontmatter(path: &Path, text: &str, missing: &mut Vec<String>, mode: Re
         MarkdownFrontmatter::Scalars(head) => head,
     };
     for key in DOCUMENTATION_FRONTMATTER_KEYS {
+        if core_document && key == LEGACY_VERIFIER_KEY {
+            continue;
+        }
         if !frontmatter_scalars(head, mode).any(|(field, _)| field == key) {
             diagnostic(missing, path.display(), format_args!("missing {key}:"));
+        }
+    }
+    if core_document {
+        if let Some(issue) = verification_gate_issue(head, mode) {
+            diagnostic(missing, path.display(), issue);
+        }
+        if let Err(issue) = editorial_scope::check_audience(head) {
+            diagnostic(missing, path.display(), issue);
+        }
+        let statuses = frontmatter_scalars(head, mode)
+            .filter_map(|(key, value)| (key == "status").then_some(value));
+        if let Err(issue) = editorial_scope::check_status(statuses) {
+            diagnostic(missing, path.display(), issue);
         }
     }
     if let Some(id) = id {
@@ -615,6 +687,33 @@ fn example_targets(text: &str) -> bool {
     found
 }
 
+fn check_core_editorial_values(
+    path: &Path,
+    text: &str,
+    missing: &mut Vec<String>,
+    mode: ReaderMode,
+) {
+    let MarkdownFrontmatter::Scalars(head) = markdown_frontmatter(text) else {
+        return;
+    };
+    let values = |name| {
+        frontmatter_scalars(head, mode)
+            .filter_map(move |(key, value)| (key == name).then_some(value))
+    };
+    if let Err(reason) = editorial_values::check_author(values("author")) {
+        diagnostic(missing, path.display(), reason);
+    }
+    let mut titles = values("title");
+    match (titles.next(), titles.next()) {
+        (Some(title), None) if !title.is_empty() => {
+            if let Err(reason) = editorial_values::check_description(title, values("description")) {
+                diagnostic(missing, path.display(), reason);
+            }
+        }
+        _ => diagnostic(missing, path.display(), "title must contain one value"),
+    }
+}
+
 fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result<Vec<String>> {
     let parity = mode.policy(root)?;
     let mut omitted_corpus = true;
@@ -634,6 +733,8 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     for path in ROOT_READMES {
         let full = root.join(path);
         let text = read(&full)?;
+        read_frontmatter(Path::new(path), &text, &mut missing, mode);
+        check_core_editorial_values(Path::new(path), &text, &mut missing, mode);
         for target in missing_markdown_links(root, &text) {
             diagnostic(&mut missing, path, target);
         }
@@ -642,15 +743,36 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     }
     let mut paths = Vec::new();
     markdown_paths(root, Path::new("docs"), &mut paths)?;
+    let mut remaining = markdown_inventory::all(root)?;
+    for path in ROOT_READMES {
+        remaining.remove(Path::new(path));
+    }
     for relative in paths {
+        remaining.remove(&relative);
         let full = root.join(&relative);
         let text = read(&full)?;
-        if !relative.starts_with(WI_DOCS) {
+        if projected_work_item_id(&relative).is_none() {
+            if !relative.starts_with("docs/archive") {
+                publication_rules::check_declared_rules(&relative, &text, &mut missing);
+            }
             public.push_str(&text);
+            check_core_editorial_values(&relative, &text, &mut missing, mode);
             public.push('\n');
         }
         if !read_frontmatter(&relative, &text, &mut missing, mode) {
             continue;
+        }
+        if editorial_scope::registered_historical_omission(&relative)
+            && mode.is_omission(&parity, &relative, &text)
+            && let MarkdownFrontmatter::Scalars(head) = markdown_frontmatter(&text)
+            && !frontmatter_scalars(head, mode)
+                .any(|(field, value)| field == "status" && value == "retired")
+        {
+            diagnostic(
+                &mut missing,
+                relative.display(),
+                "historical omission must declare status: retired",
+            );
         }
         for target in
             missing_markdown_links(full.parent().ok_or(ReaderError::MissingParent)?, &text)
@@ -661,6 +783,25 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
                 diagnostic(&mut missing, relative.display(), target);
             }
         }
+    }
+    for path in remaining {
+        if !fs::symlink_metadata(root.join(&path))?
+            .file_type()
+            .is_file()
+        {
+            diagnostic(
+                &mut missing,
+                path.display(),
+                "Markdown must be a regular file",
+            );
+            continue;
+        }
+        let text = read(&root.join(&path))?;
+        if !path.starts_with("docs/archive") {
+            publication_rules::check_declared_rules(&path, &text, &mut missing);
+        }
+        check_core_editorial_values(&path, &text, &mut missing, mode);
+        read_frontmatter(&path, &text, &mut missing, mode);
     }
     if retired > 0 {
         report(format!(
@@ -676,7 +817,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
             );
         }
     }
-    for path in ROOT_READMES {
+    for path in LIFECYCLE_READMES {
         required(
             &mut missing,
             path,
@@ -812,6 +953,13 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     }
     for (path, _, _) in RELEASE_BASELINES {
         let text = read(&root.join(path))?;
+        if !text.contains("x86_64-unknown-linux-gnu") {
+            diagnostic(
+                &mut missing,
+                path,
+                "maintainer target-specific acceptance evidence is missing",
+            );
+        }
         if !text.contains(TARGET) {
             diagnostic(
                 &mut missing,
@@ -870,13 +1018,6 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
         "docs/operations/README.ja.md",
     ] {
         let text = read(&root.join(path))?;
-        if !text.contains("x86_64-unknown-linux-gnu") {
-            diagnostic(
-                &mut missing,
-                path,
-                "current adopter baseline target is missing",
-            );
-        }
         if text
             .match_indices('v')
             .any(|(start, _)| version_tail(&text[start..]).is_some())
@@ -939,6 +1080,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
 
 pub fn check(root: &Path, mode: ReaderMode) -> Result<()> {
     let mut missing = scan(root, mode, |message| println!("{message}"))?;
+    publication_rules::check(root, &mut missing);
     if matches!(mode, ReaderMode::Runtime) {
         documentation_test_references::check(root, &mut missing);
     }
@@ -1070,6 +1212,173 @@ mod markdown_link_tests {
             ["missing.md", "missing.md", "another.md", "last.md"]
         );
         assert!(missing_markdown_links(Path::new(""), "[a](#x)").is_empty());
+    }
+
+    #[test]
+    fn core_frontmatter_names_one_registered_gate_without_claiming_a_result() {
+        let base = "author: fixture\ntitle: Notes\ndescription: fixture\naudience: [maintainer]\nstatus: draft\nauthority: example\n";
+        for path in [
+            "README.md",
+            "docs/current/README.zh-CN.md",
+            "docs/work-items/README.md",
+        ] {
+            for (declaration, valid) in [
+                ("verificationGate: docs_acceptance\n", true),
+                ("", false),
+                ("verificationGate: documentation-acceptance\n", false),
+                ("verificationGate: passed\n", false),
+                ("verificationGate: pending\n", false),
+                (
+                    "verificationGate: docs_acceptance\nverificationGate: docs_acceptance\n",
+                    false,
+                ),
+                ("lastVerifiedBy: documentation-acceptance\n", false),
+                (
+                    "verificationGate: docs_acceptance\nlastVerifiedBy: pending\n",
+                    false,
+                ),
+            ] {
+                let document = format!("---\n{base}{declaration}---\n");
+                let mut findings = Vec::new();
+                assert!(read_frontmatter(
+                    Path::new(path),
+                    &document,
+                    &mut findings,
+                    ReaderMode::Runtime,
+                ));
+                assert_eq!(
+                    findings.is_empty(),
+                    valid,
+                    "{path} {declaration:?}: {findings:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn work_item_directory_does_not_exempt_authored_docs() {
+        for (name, diagnosis) in [
+            (
+                "docs/work-items/README.md",
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                "docs/work-items/nested/guide.ja.md",
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                "docs/work-items/WI-1230.zh-CN.md",
+                "missing required Work Item frontmatter",
+            ),
+        ] {
+            let mut findings = Vec::new();
+            assert!(read_frontmatter(
+                Path::new(name),
+                "# Navigation",
+                &mut findings,
+                ReaderMode::Runtime,
+            ));
+            assert_eq!(findings.len(), 1, "{name}: {findings:?}");
+            assert!(findings[0].ends_with(diagnosis), "{findings:?}");
+        }
+        let projection = "---\nauthor: Ray\ntitle: Work\ndescription: A recorded task\naudience: agent\nstatus: implemented\nauthority: example\nlastVerifiedBy: fixture\nworkItemId: WI-1230\n---\n";
+        let mut findings = Vec::new();
+        let path = Path::new("docs/work-items/WI-1230.md");
+        assert!(read_frontmatter(
+            path,
+            projection,
+            &mut findings,
+            ReaderMode::Runtime
+        ));
+        assert!(findings.is_empty(), "{findings:?}");
+        assert!(super::work_item_frontmatter_findings(path, projection).is_empty());
+    }
+
+    #[test]
+    fn source_documentation_uses_core_editorial_scope() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        super::check(&root, ReaderMode::Runtime).unwrap();
+    }
+
+    #[test]
+    fn current_editorial_frontmatter_rejects_missing_and_mixed_fields() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = Path::new("docs/reference/source-file-budget.md");
+        let real = super::read(&root.join(path)).unwrap();
+        let mut findings = Vec::new();
+        assert!(read_frontmatter(
+            path,
+            &real,
+            &mut findings,
+            ReaderMode::Runtime
+        ));
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let (_, body) = real[4..].split_once("\n---\n").unwrap();
+        for (text, expected) in [
+            (
+                body.to_owned(),
+                "missing required Core documentation frontmatter",
+            ),
+            (
+                real.replace("status: current", "status: passed"),
+                "documentation lifecycle value",
+            ),
+            (
+                real.replace("status: current", "status: current\nstatus: retired"),
+                "documentation lifecycle value",
+            ),
+            (
+                real.replace("contributor, maintainer, reviewer", "contributor, wrong"),
+                "known reader roles",
+            ),
+            (
+                real.replace(
+                    "contributor, maintainer, reviewer",
+                    "contributor, contributor",
+                ),
+                "repeat a reader role",
+            ),
+            (
+                real.replace(
+                    "audience: [contributor, maintainer, reviewer]",
+                    "audience: []",
+                ),
+                "known reader roles",
+            ),
+            (
+                real.replace("status: current", "audience: [maintainer]\nstatus: current"),
+                "appear exactly once",
+            ),
+        ] {
+            findings.clear();
+            assert!(read_frontmatter(
+                path,
+                &text,
+                &mut findings,
+                ReaderMode::Runtime
+            ));
+            assert!(
+                findings.iter().any(|finding| finding.contains(expected)),
+                "{findings:?}"
+            );
+        }
+
+        let policy = HistoricalParityPolicy::built_in().unwrap();
+        let historical = Path::new("docs/reference/reference-parity.md");
+        let stub = super::read(&root.join(historical)).unwrap();
+        assert!(ReaderMode::Runtime.is_omission(&policy, historical, &stub));
+        assert!(super::editorial_scope::registered_historical_omission(
+            historical
+        ));
+        assert!(!super::editorial_scope::registered_historical_omission(
+            path
+        ));
+        assert!(!ReaderMode::Runtime.is_omission(
+            &policy,
+            historical,
+            &(stub + "\n# Additional policy\n")
+        ));
     }
 
     #[test]

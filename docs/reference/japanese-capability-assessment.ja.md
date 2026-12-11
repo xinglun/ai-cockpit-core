@@ -1,15 +1,15 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Japanese capability assessment boundary
 description: 一般的な fluency を主張せず、evidence-bound な日本語 reader/lifecycle coverage を示す。
 audience:
   - adopter
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: translation
 canonical: docs/reference/japanese-capability-assessment.md
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - multilingual_reader_coverage
 ---

@@ -1436,7 +1436,8 @@ fn work_item_status_snapshot_with_snapshot(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchivedFinalizationAdvice {
-    Deleted,
+    HumanClose,
+    HumanCloseWithRetentionCitation,
     Retained,
     Missing,
     Invalid,
@@ -1447,10 +1448,16 @@ fn archived_finalization_advice(
     result: Result<serde_json::Value, ObserverError>,
 ) -> ArchivedFinalizationAdvice {
     match result {
-        Ok(value) if value["disposition"].as_str() == Some("deleted") => {
-            ArchivedFinalizationAdvice::Deleted
+        Ok(value) => {
+            use crate::work_item_close::VerifiedResourceCloseRoute;
+            match crate::work_item_close::verified_resource_close_route(&value) {
+                VerifiedResourceCloseRoute::HumanDecision => ArchivedFinalizationAdvice::HumanClose,
+                VerifiedResourceCloseRoute::HumanDecisionCitingRetainedReceipt => {
+                    ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation
+                }
+                VerifiedResourceCloseRoute::CleanupPending => ArchivedFinalizationAdvice::Retained,
+            }
         }
-        Ok(_) => ArchivedFinalizationAdvice::Retained,
         Err(ObserverError::FinalizationObservation {
             code: cockpit_protocol::FinalizationErrorCode::CleanupPending,
             ..
@@ -1497,10 +1504,39 @@ fn archived_finalization_status_distinguishes_held_history_from_ordinary_closeou
         archived_finalization_advice(Err(refusal(FinalizationErrorCode::CleanupPending))),
         ArchivedFinalizationAdvice::Retained
     );
+    use serde_json::json;
+    for verified in [
+        json!({"disposition":"deleted"}),
+        json!({"disposition":"abandoned"}),
+        json!({"disposition":"retained","receipt":{"historical":{"kind":"shared_worktree_retained"}}}),
+        json!({"disposition":"retained","receipt":{"historical":{"kind":"direct_merge_no_pr"}}}),
+        json!({"disposition":"retained","historicalKind":"contract_amendment_revalidation"}),
+    ] {
+        assert_eq!(
+            archived_finalization_advice(Ok(verified)),
+            ArchivedFinalizationAdvice::HumanClose
+        );
+    }
+    let retained = |merge: &str, include_digest: bool| {
+        let mut result = json!({
+            "disposition":"retained",
+            "receipt":{"after":{"pullRequest":merge,"branch":"present"}}
+        });
+        if include_digest {
+            result["headDigest"] = json!("synthetic_verified_digest");
+        }
+        result
+    };
     assert_eq!(
-        archived_finalization_advice(Ok(serde_json::json!({"disposition":"deleted"}))),
-        ArchivedFinalizationAdvice::Deleted
+        archived_finalization_advice(Ok(retained("merged", true))),
+        ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation
     );
+    for not_ready in [retained("unmerged", true), retained("merged", false)] {
+        assert_eq!(
+            archived_finalization_advice(Ok(not_ready)),
+            ArchivedFinalizationAdvice::Retained
+        );
+    }
 }
 
 fn work_item_status_in_view(
@@ -2263,7 +2299,8 @@ fn work_item_status_in_view(
                         historical_closeout_hold = code.historical_unverifiable_reason();
                     }
                 }
-                ArchivedFinalizationAdvice::Deleted => {
+                ArchivedFinalizationAdvice::HumanClose
+                | ArchivedFinalizationAdvice::HumanCloseWithRetentionCitation => {
                     actions.extend(["finalize_verify", "close"].into_iter().map(str::to_owned))
                 }
                 ArchivedFinalizationAdvice::Retained => actions.extend(
@@ -2548,11 +2585,34 @@ fn work_item_status_in_view(
     };
     let withdrawn_archive_cleanup_held = withdrawn_archive.is_some();
     if let Some(archive) = withdrawn_archive {
-        lifecycle_phase = archive.phase;
+        let preserves_close = archive.preserves_close(
+            close_decision_valid
+                || (!archived
+                    && close_decision_is_valid_for_status(
+                        &root,
+                        work_item_id,
+                        &contract.repository_id,
+                    )),
+            frozen_usage_invalid,
+        );
+        lifecycle_phase = if preserves_close {
+            "closed".into()
+        } else {
+            archive.phase
+        };
         governance_state = "yellow".into();
-        activity_health = "waiting".into();
-        blocking = true;
-        completion_domains.insert("closure".into(), "open".into());
+        activity_health = if preserves_close {
+            "inactive"
+        } else {
+            "waiting"
+        }
+        .into();
+        blocking = !preserves_close;
+        completion_domains.insert(
+            "closure".into(),
+            if preserves_close { "closed" } else { "open" }.into(),
+        );
+        completion_domains.insert("archiveJournalCleanup".into(), "held".into());
         completion_domains.insert("resourceCleanup".into(), "held".into());
         governance_permissions = vec!["read_status".into(), "read_outcome".into()];
         source_digests.insert("archiveManifest".into(), archive.manifest_digest);
@@ -2561,11 +2621,13 @@ fn work_item_status_in_view(
             archive.active_duplicates,
         );
         let code = "archive_committed_cleanup_authority_withdrawn";
-        blockers.push(code.into());
+        if !preserves_close {
+            blockers.push(code.into());
+        }
         diagnostics.push(format!(
-            "{code}: the exact archive manifest and records verified; any remaining active copies were left untouched. The archive committed, but its cleanup authority was withdrawn. Do not resend archive or remove files. Review the preserved result; only separately authorized cleanup may be considered."
+            "{code}: the exact archive manifest and records verified; the journal and any active copies were left untouched. Do not resend archive or run settlement under withdrawn authority. Read the preserved Outcome with `ai-cockpit work-item outcome --repo <repo> --id {work_item_id} --json` (MCP `work_item_outcome`). Only separately authorized cleanup may be considered. Independent Work Items can continue."
         ));
-        safe_actions = vec!["stop".into()];
+        safe_actions = vec!["read_outcome".into()];
     } else if !archived {
         use super::lifecycle_lock_guard::ordinary_finish::{self, Observation};
         match ordinary_finish::observe(&root, work_item_id, Some(runtime)) {

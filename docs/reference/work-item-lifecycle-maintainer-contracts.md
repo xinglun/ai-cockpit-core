@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "Work Item lifecycle maintainer contracts"
-description: "Work Item lifecycle maintainer contracts"
+description: "Match each lifecycle decision to the crate and maintainer contract that defines its validation and failure behavior."
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Work Item lifecycle maintainer contracts

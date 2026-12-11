@@ -369,10 +369,15 @@ fn attach_installs_the_versioned_repository_guide_without_overwriting_it() {
 
     run_attach();
     let guide = root.join(".ai/README.md");
-    assert_eq!(
-        fs::read(&guide).expect("generated repository guide"),
-        template
-    );
+    let generated = fs::read(&guide).expect("generated repository guide");
+    let guide_text = std::str::from_utf8(template).expect("template UTF-8");
+    let expected = guide_text
+        .split_once("\n---\n\n")
+        .expect("source metadata and template body")
+        .1;
+    assert_eq!(generated, expected.as_bytes());
+    assert!(!generated.starts_with(b"---"));
+    assert!(expected.starts_with("# Repository agent guide"));
 
     let customized = b"# Repository-specific guide\n";
     fs::write(&guide, customized).expect("customize repository guide");

@@ -859,6 +859,9 @@ fn ready_member(
 mod custody_tests {
     use super::*;
 
+    #[cfg(windows)]
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
     #[test]
     fn captured_aggregate_requires_current_original_bytes_and_parent_identity() {
         let directory = tempfile::tempdir().unwrap();
@@ -933,9 +936,33 @@ mod custody_tests {
         assert!(custody.require_current().is_ok());
 
         let retained_evidence = root.join(".ai/synthetic-preserved-evidence");
-        std::fs::rename(&evidence, &retained_evidence).unwrap();
+        let original_identities = custody.original.identities;
+        let pinned_custody = match std::fs::rename(&evidence, &retained_evidence) {
+            Ok(()) => Some(custody),
+            #[cfg(windows)]
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                assert!(custody.require_current().is_ok());
+                assert_eq!(std::fs::read(&path).unwrap(), exact);
+                assert!(!retained_evidence.exists());
+                drop(custody);
+                std::fs::rename(&evidence, &retained_evidence).unwrap();
+                None
+            }
+            Err(error) => panic!("replacing the fixture evidence directory: {error}"),
+        };
         std::fs::create_dir_all(&batch).unwrap();
         std::fs::write(&path, exact).unwrap();
+        let custody = pinned_custody.unwrap_or_else(|| {
+            let mut original = AggregateDirectories::open(&anchor).unwrap();
+            assert_ne!(original.identities, original_identities);
+            original.identities = original_identities;
+            AggregateCustody {
+                anchor: &anchor,
+                name,
+                original,
+                canonical: exact.to_vec(),
+            }
+        });
         assert!(
             custody
                 .require_current()
@@ -944,5 +971,14 @@ mod custody_tests {
                 .contains("original_decision_directory_changed")
         );
         assert_eq!(std::fs::read(&path).unwrap(), exact);
+        assert_eq!(
+            std::fs::read(
+                retained_evidence
+                    .join(super::super::TASK_AUTHORIZATION_BATCH_DIRECTORY)
+                    .join(name)
+            )
+            .unwrap(),
+            exact
+        );
     }
 }

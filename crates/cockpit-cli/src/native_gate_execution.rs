@@ -49,18 +49,26 @@ struct NativeGateResult<'a> {
     cleanup_uncertain: bool,
     capture_complete: bool,
     capture: Option<&'a TaskOutputCaptureRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preflight_refusal: Option<&'static str>,
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
-    let arguments = arguments.into_iter();
-    #[cfg(any(target_os = "linux", windows))]
-    let mut arguments = arguments.peekable();
-    #[cfg(any(target_os = "linux", windows))]
+    let mut arguments = arguments.into_iter().peekable();
     if arguments
         .next_if(|value| value.as_os_str() == "--hosted-session")
         .is_some()
     {
+        #[cfg(any(target_os = "linux", windows))]
         return crate::local_repository_gates::hosted::run(arguments);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            eprintln!(
+                "{}: use the Linux or Windows native hosted Gate runner for this session",
+                crate::repository_gate_report::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE
+            );
+            return 1;
+        }
     }
     let result = cockpit_verification::composition::OwnerInterruptionGuard::install()
         .map_err(anyhow::Error::from)
@@ -114,14 +122,6 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             serde_json::from_slice(&bytes).context("parse impact receipt")
         })
         .transpose()?;
-    validate_current_route(
-        &repository,
-        &manifest_path,
-        &route_path,
-        &route,
-        impact_path.as_deref().zip(impact.as_ref()),
-        request.final_candidate,
-    )?;
     let manifest_digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest_bytes)));
     if route.manifest_digest != manifest_digest
         || impact.as_ref().is_some_and(|impact| {
@@ -130,6 +130,16 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         })
     {
         bail!("native gate route bindings do not match the current manifest")
+    }
+    if impact.is_none() {
+        validate_current_route(
+            &repository,
+            &manifest_path,
+            &route_path,
+            &route,
+            None,
+            request.final_candidate,
+        )?;
     }
     if std::env::var("AI_COCKPIT_GATE_ID").as_deref() != Ok(request.gate_id.as_str())
         || std::env::var("AI_COCKPIT_GATE_MANIFEST_DIGEST").as_deref()
@@ -170,6 +180,33 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     {
         bail!("native gate capture directory must be empty")
     }
+    if impact.is_some()
+        && let Err(error) = validate_current_route(
+            &repository,
+            &manifest_path,
+            &route_path,
+            &route,
+            impact_path.as_deref().zip(impact.as_ref()),
+            request.final_candidate,
+        )
+    {
+        write_result(
+            &capture_directory,
+            &NativeGateResult {
+                schema_version: 1,
+                gate_id: &request.gate_id,
+                spawned: false,
+                exit_code: Some(2),
+                timed_out: false,
+                cleanup_uncertain: false,
+                capture_complete: false,
+                capture: None,
+                preflight_refusal: Some("impact_snapshot_stale"),
+            },
+        )?;
+        eprintln!("{error:#}");
+        return Ok(2);
+    }
     let registered_package_gate = request.gate_id == "workspace_package_tests"
         && gate
             .command
@@ -188,10 +225,8 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     }
     if gate.id == cockpit_verification::gate_plan::MANIFEST_REGRESSION_ID {
         ensure!(
-            gate.command.iter().map(String::as_str).eq(
-                cockpit_verification::gate_plan::MANIFEST_REGRESSION_COMMAND
-                    .iter()
-                    .copied()
+            cockpit_verification::gate_plan::is_registered_manifest_regression_command(
+                &gate.command
             ),
             "manifest regression differs from the trusted command"
         );
@@ -591,19 +626,39 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     let receipt = if let Some(profile) =
         mixed_governance_paired_gate::selected(&gate.id, &gate.command)?
     {
-        match mixed_governance_paired_gate::run(profile, &repository, &capture_directory, request.timeout) {
+        match mixed_governance_paired_gate::run(
+            profile,
+            &repository,
+            &capture_directory,
+            request.timeout,
+        ) {
             Ok(receipt) => receipt,
             Err(error) => {
-                if let Some(stop) = error.downcast_ref::<mixed_governance_paired_gate::PhaseStop>() {
+                if let Some(stop) = error.downcast_ref::<mixed_governance_paired_gate::PhaseStop>()
+                {
                     if stop.cleanup_uncertain {
-                        write_unconfirmed_gate_result(&capture_directory, &gate.id, Some(124), stop.timed_out, None)?;
+                        write_unconfirmed_gate_result(
+                            &capture_directory,
+                            &gate.id,
+                            Some(124),
+                            stop.timed_out,
+                            None,
+                        )?;
                     } else {
-                        write_result(&capture_directory, &NativeGateResult {
-                            schema_version: 1, gate_id: &gate.id, spawned: true,
-                            exit_code: Some(if stop.interrupted { 130 } else { 124 }),
-                            timed_out: stop.timed_out, cleanup_uncertain: false,
-                            capture_complete: false, capture: None,
-                        })?;
+                        write_result(
+                            &capture_directory,
+                            &NativeGateResult {
+                                schema_version: 1,
+                                gate_id: &gate.id,
+                                spawned: true,
+                                exit_code: Some(if stop.interrupted { 130 } else { 124 }),
+                                timed_out: stop.timed_out,
+                                cleanup_uncertain: false,
+                                capture_complete: false,
+                                capture: None,
+                                preflight_refusal: None,
+                            },
+                        )?;
                     }
                     eprintln!("{error:#}");
                     return Ok(if stop.interrupted { 130 } else { 124 });
@@ -634,6 +689,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                 cleanup_uncertain: record.cleanup_uncertainty.is_some(),
                 capture_complete: false,
                 capture,
+                preflight_refusal: None,
             },
         )?;
         return Ok(127);
@@ -672,6 +728,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             cleanup_uncertain: record.cleanup_uncertainty.is_some(),
             capture_complete: true,
             capture,
+            preflight_refusal: None,
         },
     )?;
     let mut stdout_stream = io::stdout().lock();
@@ -708,30 +765,9 @@ fn write_unconfirmed_gate_result(
             cleanup_uncertain: true,
             capture_complete: capture.is_some_and(|record| record.complete),
             capture,
+            preflight_refusal: None,
         },
     )
-}
-
-#[cfg(test)]
-mod unconfirmed_gate_result_tests {
-    use super::*;
-
-    #[test]
-    fn native_gate_publishes_cleanup_uncertainty_even_without_output_capture() {
-        let directory = tempfile::tempdir().expect("isolated result directory");
-        let path = directory.path().join("native-result.json");
-        let log = directory.path().join("preserved.log");
-        fs::write(&log, b"partial output").unwrap();
-        write_unconfirmed_gate_result(directory.path(), "test-gate", None, true, None).unwrap();
-        let result: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(result["gateId"], "test-gate");
-        assert_eq!(result["spawned"], true);
-        assert_eq!(result["timedOut"], true);
-        assert_eq!(result["cleanupUncertain"], true);
-        assert_eq!(result["captureComplete"], false);
-        assert!(result["exitCode"].is_null());
-        assert_eq!(fs::read(log).unwrap(), b"partial output");
-    }
 }
 
 pub(crate) fn run_supervised_command(
@@ -1018,4 +1054,26 @@ fn write_result(directory: &Path, result: &NativeGateResult<'_>) -> Result<()> {
     let mut file = options.open(path).context("create native gate result")?;
     file.write_all(&bytes).context("write native gate result")?;
     file.sync_all().context("sync native gate result")
+}
+
+#[cfg(test)]
+mod unconfirmed_gate_result_tests {
+    use super::*;
+
+    #[test]
+    fn native_gate_publishes_cleanup_uncertainty_even_without_output_capture() {
+        let directory = tempfile::tempdir().expect("isolated result directory");
+        let path = directory.path().join("native-result.json");
+        let log = directory.path().join("preserved.log");
+        fs::write(&log, b"partial output").unwrap();
+        write_unconfirmed_gate_result(directory.path(), "test-gate", None, true, None).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(result["gateId"], "test-gate");
+        assert_eq!(result["spawned"], true);
+        assert_eq!(result["timedOut"], true);
+        assert_eq!(result["cleanupUncertain"], true);
+        assert_eq!(result["captureComplete"], false);
+        assert!(result["exitCode"].is_null());
+        assert_eq!(fs::read(log).unwrap(), b"partial output");
+    }
 }

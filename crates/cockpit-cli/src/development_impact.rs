@@ -214,7 +214,10 @@ fn read_json(path: &Path) -> Result<Value> {
 
 fn project_gate_summary(result: &mut Value, summary: &Value) {
     if let Some(state) = summary.get("gateReportState").and_then(Value::as_str)
-        && matches!(state, "failed" | "interrupted" | "partial" | "passed")
+        && matches!(
+            state,
+            "failed" | "interrupted" | "partial" | "passed" | "not_applicable"
+        )
     {
         result["gateReportState"] = json!(state);
     }
@@ -222,6 +225,38 @@ fn project_gate_summary(result: &mut Value, summary: &Value) {
         && selected.iter().all(Value::is_string)
     {
         result["selectedGateIds"] = Value::Array(selected.clone());
+    }
+    if let Some(launched) = summary.get("launchedGateIds").and_then(Value::as_array)
+        && launched.iter().all(Value::is_string)
+    {
+        result["launchedGateIds"] = Value::Array(launched.clone());
+    }
+    if let Some(omitted) = summary.get("omittedGates").and_then(Value::as_array)
+        && omitted.iter().all(|entry| {
+            entry["gateId"].is_string()
+                && matches!(
+                    entry["reason"].as_str(),
+                    Some("verified_no_change" | "outside_confirmed_candidate_impact")
+                )
+        })
+    {
+        result["omittedGates"] = Value::Array(omitted.clone());
+    }
+    if let Some(reason) = summary.get("impactSelectionReason").and_then(Value::as_str) {
+        result["impactSelectionReason"] = json!(reason);
+    }
+    if let Some(pending) = summary
+        .get("nativePlatformPendingGateIds")
+        .and_then(Value::as_array)
+        && !pending.is_empty()
+        && pending.iter().all(Value::is_string)
+        && summary["coverageClaimed"] == false
+    {
+        result["nativePlatformPendingGateIds"] = Value::Array(pending.clone());
+        result["coverageClaimed"] = Value::Bool(false);
+    }
+    if let Some(roots) = summary.get("failureRoots").and_then(Value::as_array) {
+        result["failureRoots"] = Value::Array(roots.clone());
     }
 }
 
@@ -295,6 +330,12 @@ impl Route {
 
     fn package_route(&self, base: &str, manifest: &Path, result: &mut Value) -> Result<PathBuf> {
         let impact = read_json(&self.impact)?;
+        if impact["selectedGateIds"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        {
+            return Ok(manifest.into());
+        }
         let route = read_json(&self.route)?;
         let mut source = read_json(manifest)?;
         let route_ids = required(&route, "requiredGateIds")?
@@ -406,10 +447,24 @@ impl Route {
             .arg("--report")
             .arg(self.gates.strip_prefix(&self.repository)?);
         let mut output = invoke_gates(&mut gates, &self.repository)?;
+        let mut current_summary = None;
         if let Ok(summary) = read_json(&gate_summary) {
             let summary_line = format!("{}\n", serde_json::to_string(&summary)?);
             if let Some(log) = output.stdout.strip_suffix(summary_line.as_bytes()) {
-                project_gate_summary(result, &summary);
+                if summary["headRevision"] == head && summary["baseRevision"] == base {
+                    project_gate_summary(result, &summary);
+                    for field in ["routeReceiptDigest", "impactReceiptDigest", "impactMode"] {
+                        if let Some(value) = summary[field].as_str() {
+                            result[field] = json!(value);
+                        }
+                    }
+                } else if !output.status.success()
+                    && summary["headRevision"] == head
+                    && summary.get("baseRevision").is_none()
+                {
+                    project_gate_summary(result, &summary);
+                }
+                current_summary = Some(summary.clone());
                 if !output.status.success() && output.stderr.is_empty() {
                     output.stdout = if log.is_empty() {
                         summary["diagnostic"]
@@ -424,16 +479,34 @@ impl Route {
             }
         }
         succeeded(output, "gates")?;
-        let report = read_json(&self.gates)?;
-        let route = read_json(&self.route)?;
-        let impact = read_json(&self.impact)?;
-        result["routeReceiptDigest"] = required(&route, "receiptDigest")?.clone();
-        result["impactReceiptDigest"] = required(&impact, "receiptDigest")?.clone();
-        result["impactMode"] = required(&impact, "mode")?.clone();
-        result["gateReportState"] = required(&report, "state")?.clone();
-        result["selectedGateIds"] =
-            required(required(&report, "route")?, "requiredGateIds")?.clone();
-        if !matches!(report["state"].as_str(), Some("partial" | "passed")) {
+        let summary = current_summary.context("current development gate summary is unavailable or no longer matches the executing batch; plan a new impact route before rerunning")?;
+        anyhow::ensure!(
+            summary["headRevision"] == head && summary["baseRevision"] == base,
+            "completed development gate summary belongs to a different batch; plan a new impact route before rerunning"
+        );
+        for field in ["routeReceiptDigest", "impactReceiptDigest", "impactMode"] {
+            let value = required(&summary, field)?;
+            anyhow::ensure!(
+                value.is_string(),
+                "invalid development gate summary field: {field}"
+            );
+            result[field] = value.clone();
+        }
+        if summary["gateReportState"] == "not_applicable"
+            && summary["noTestsNeeded"] == true
+            && summary["launchedGateIds"] == json!([])
+            && summary["coverageClaimed"] == false
+        {
+            result["noTestsNeeded"] = json!(true);
+            result["coverageClaimed"] = json!(false);
+            return Ok(());
+        }
+        if summary["passed"] != true
+            || !matches!(
+                summary["gateReportState"].as_str(),
+                Some("partial" | "passed")
+            )
+        {
             bail!("development gates did not pass");
         }
         result["passed"] = json!(true);
@@ -494,7 +567,7 @@ fn run(options: Options) -> Result<i32> {
     Ok(if result["gateReportState"] == "interrupted" {
         130
     } else {
-        i32::from(result["passed"] != true)
+        i32::from(result["passed"] != true && result["noTestsNeeded"] != true)
     })
 }
 

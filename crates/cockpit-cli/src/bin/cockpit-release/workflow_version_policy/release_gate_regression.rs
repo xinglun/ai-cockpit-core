@@ -956,6 +956,11 @@ const RULES: &[Rule] = &[
     ),
     Rule::RequireIn(
         Input::SourceRoute,
+        "--require-green-file-sizes",
+        "release source preflight must reject yellow and red Core size budgets",
+    ),
+    Rule::RequireIn(
+        Input::SourceRoute,
         "rust_only_source_policy_failed",
         "source policy must retain failure evidence",
     ),

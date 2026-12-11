@@ -98,12 +98,15 @@ fn replace_job_dependency(workflow: &str, name: &str, dependency: &str) -> Strin
         body_offset += line.len();
     }
     let block = &workflow[start..end];
-    assert!(block.contains("    needs: route\n"));
-    let replacement = block.replacen(
-        "    needs: route\n",
-        &format!("    needs: {dependency}\n"),
-        1,
+    let mut needs = block
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with("    needs: "));
+    let original = needs.next().expect("the job declares its dependency");
+    assert!(
+        needs.next().is_none(),
+        "the job declares one dependency list"
     );
+    let replacement = block.replacen(original, &format!("    needs: {dependency}\n"), 1);
     format!("{}{}{}", &workflow[..start], replacement, &workflow[end..])
 }
 
@@ -679,7 +682,7 @@ fn workflow_static_policy_rejects_prechecks_after_build() {
     fs::write(
         &workflow_path,
         workflow.replace(
-            "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- --repo \"$GITHUB_WORKSPACE\"",
+            "cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo \"$GITHUB_WORKSPACE\"",
             "echo precheck-missing-from-route",
         ),
     )
@@ -781,12 +784,21 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     let validation_jobs = [
         "quality",
+        "platform-impact",
+        "sbom_smoke",
         "windows-runtime-suites",
         "macos-workspace",
         "v1-behavioral-oracle",
     ];
 
     for name in validation_jobs {
+        let expected = match name {
+            "quality" | "platform-impact" => {
+                "platform planner and quality depend only on the shared route"
+            }
+            "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
+            _ => "native validation jobs depend only on route and platform planning",
+        };
         for dependency in ["quality", "[route, quality]"] {
             let changed = replace_job_dependency(&workflow, name, dependency);
             fs::write(&workflow_path, changed).unwrap();
@@ -796,8 +808,7 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
                 "{name} with needs {dependency} must be rejected"
             );
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("validation job must depend only on route"),
+                String::from_utf8_lossy(&output.stderr).contains(expected),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -1144,28 +1155,23 @@ fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> Str
 }
 
 #[test]
-fn workflow_static_policy_rejects_heavy_jobs_without_light_route_guard() {
-    for (name, label) in [
-        ("windows-runtime-suites", "Windows suite light-route guard"),
-        (
-            "v1-behavioral-oracle",
-            "behavioral oracle light-route guard",
-        ),
-    ] {
+fn workflow_static_policy_rejects_native_platform_jobs_without_full_fallback() {
+    for name in ["windows-runtime-suites", "v1-behavioral-oracle"] {
         let (_temporary, root) = fixture();
         let workflow_path = root.join(".github/workflows/ci.yml");
         let workflow = fs::read_to_string(&workflow_path).unwrap();
         let changed = replace_job_fragment(
             &workflow,
             name,
-            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'",
-            "if: needs.route.result == 'success'",
+            "needs.platform-impact.result != 'success' || ",
+            "",
         );
         fs::write(&workflow_path, changed).unwrap();
         let output = run_policy(&root);
         assert!(!output.status.success(), "{name}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(label),
+            String::from_utf8_lossy(&output.stderr)
+                .contains("verified platform guard with full fallback"),
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );

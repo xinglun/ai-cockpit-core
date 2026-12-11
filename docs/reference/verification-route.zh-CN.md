@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification 路线"
+description: "沿验证阶段追踪从选中的检查到执行回执和 CI 边界。"
+audience: [adopter, contributor, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification 路线
 
 AI Cockpit 将验证事实经过显式阶段、策略计划、依赖/受影响图、执行、证据回执和 CI 边界。

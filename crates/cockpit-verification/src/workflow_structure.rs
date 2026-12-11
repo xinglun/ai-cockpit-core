@@ -24,11 +24,15 @@ pub use release_dispatch_routing::validate_release_dispatch_routing;
 #[path = "workflow_structure/deadlines.rs"]
 mod deadlines;
 pub use deadlines::{
-    RELEASE_SOURCE_QUALITY_DISPATCH_ID, RepositoryGateDispatch, check_ci_timeouts,
-    check_hosted_dispatch_environment, check_hosted_dispatch_order, check_mac_suite_configuration,
-    check_release_dispatch_budget_and_failure_order, check_release_dispatch_order,
-    check_release_timeouts, check_route_event_snapshot,
+    RELEASE_SOURCE_QUALITY_DISPATCH_ID, RepositoryGateDispatch, WINDOWS_REPOSITORY_LIBRARY_SHARDS,
+    check_ci_timeouts, check_hosted_dispatch_environment, check_hosted_dispatch_order,
+    check_mac_suite_configuration, check_release_dispatch_budget_and_failure_order,
+    check_release_dispatch_order, check_release_timeouts, check_route_event_snapshot,
 };
+
+#[path = "workflow_structure/acceptance_job_wiring.rs"]
+mod acceptance_job_wiring;
+pub use acceptance_job_wiring::validate_acceptance_job_wiring;
 
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
@@ -557,6 +561,9 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod test_fixtures;
 
 #[cfg(test)]
 #[path = "workflow_structure/cargo_lock_regressions.rs"]

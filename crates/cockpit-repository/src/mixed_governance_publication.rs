@@ -217,16 +217,24 @@ fn request_binding(
     .map_err(|error| state(root, &error.to_string()))
 }
 
+pub(super) struct SummaryUpdate<'a> {
+    pub(super) original: &'a [u8],
+    pub(super) proposed: Value,
+}
+
 pub(super) fn publish(
     root: &Path,
     wi: &str,
     controls: &Value,
     evidence: &PreflightDecisionEvidence,
     receipt_value: &Value,
-    original_summary: &[u8],
-    mut proposed_summary: Value,
+    summary_update: SummaryUpdate<'_>,
     context: Context<'_>,
 ) -> Result<Value, ObserverError> {
+    let SummaryUpdate {
+        original: original_summary,
+        proposed: mut proposed_summary,
+    } = summary_update;
     let destinations = OwnerReviewDestinations::open(root)?;
     let binding = request_binding(root, wi, controls, evidence, &destinations, &context)?;
     let previous = Digest::sha256_bytes(original_summary);

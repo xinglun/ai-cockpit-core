@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "厳格な installation security"
 description: "共有 AI Cockpit Runtime install の supply-chain 境界。"
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 capabilityClaims:
   - release_distribution
 ---
@@ -23,8 +23,7 @@ install evidence にならず、checksum mismatch は stop condition です。
 
 - private mirror には独立して保護された metadata、artifact、digest と owner が必要で、
   Runtime は mirror operator を attest しません。
-- local source build は contributor evidence であり、adopter acceptance が使う immutable
-  public Release の代わりにはなりません。
+- 対応する公開パッケージがなければインストールしません。プレビューは公開パッケージではありません。
 - SBOM は inventory で、provenance は別の source/build claim です。
 - repository-local evidence と Agent prompt は enterprise identity、isolation、compliance、
   provider control を証明しません。

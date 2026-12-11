@@ -59,7 +59,7 @@ fn dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths(
             registrations.push(synthetic_registration(&id, &targets));
         }
     }
-    assert!(find_cycles(&registrations).is_empty());
+    assert!(find_cycles(&registrations).cycles.is_empty());
     let visits = GRAPH_STEPS.with(|count| count.replace(0));
     let budget = 8 * (registrations.len() + edges);
     eprintln!(
@@ -71,10 +71,24 @@ fn dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths(
         "shared dependency paths visited {visits} times for {} vertices and {edges} edges; budget {budget}",
         registrations.len()
     );
+    let sink = registrations
+        .iter_mut()
+        .find(|row| row.work_item_id == "WI-10-A")
+        .unwrap();
+    *sink = synthetic_registration("WI-10-A", &["WI-10-A".into()]);
+    let graph = find_cycles(&registrations);
+    assert_eq!(graph.cycles.len(), 1);
+    assert!(graph.upstream.len() > registrations.len());
+    let cycle_visits = GRAPH_STEPS.with(|count| count.replace(0));
+    let cycle_budget = 8 * (registrations.len() + edges + 1);
+    assert!(
+        cycle_visits <= cycle_budget,
+        "reverse reachability must not revisit converging consumers: {cycle_visits} > {cycle_budget}"
+    );
 }
 
 #[test]
-fn dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked() {
+fn dependency_cycle_witness_is_real_and_only_reachable_consumers_are_blocked() {
     let row = |id, targets: &[&str]| {
         synthetic_registration(
             id,
@@ -89,6 +103,7 @@ fn dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked()
         row("WI-B", &["WI-A"]),
         row("WI-C", &["WI-A"]),
         row("WI-DEPN", &["WI-A"]),
+        row("WI-TRANSITIVE", &["WI-DEPN"]),
         row("WI-SELF", &["WI-SELF"]),
         row("WI-DISJOINT", &[]),
     ];
@@ -121,19 +136,34 @@ fn dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked()
             .keys()
             .map(String::as_str)
             .collect::<Vec<_>>(),
-        ["WI-A", "WI-B", "WI-C", "WI-SELF"]
+        [
+            "WI-A",
+            "WI-B",
+            "WI-C",
+            "WI-DEPN",
+            "WI-SELF",
+            "WI-TRANSITIVE"
+        ]
     );
     assert!(
         projection
             .blockers
             .values()
-            .all(|items| items.len() == 1 && items[0].starts_with("dependency_cycle:"))
+            .all(|items| items.len() == 1 && is_cycle_blocker(&items[0]))
     );
     assert!(
         projection
             .cycles
             .iter()
             .all(|path| !path.iter().any(|member| member == "WI-C"))
+    );
+    assert_eq!(
+        upstream_cycle_provider(&projection.blockers["WI-DEPN"][0]),
+        Some("WI-A")
+    );
+    assert_eq!(
+        upstream_cycle_provider(&projection.blockers["WI-TRANSITIVE"][0]),
+        Some("WI-DEPN")
     );
     let mut reversed = CollaborationProjection {
         registrations: rows.into_iter().rev().collect(),

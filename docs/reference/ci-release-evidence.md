@@ -1,5 +1,5 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "CI and Release Evidence"
 description: "Provider-derived CI and public Release evidence with explicit ownership."
 audience:
@@ -7,7 +7,7 @@ audience:
   - maintainer
 status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 keywords: [ai-cockpit, ci, release, evidence]
 ---
 

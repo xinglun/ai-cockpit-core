@@ -1,14 +1,14 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: アーキテクチャ責任・依存関係マップ
 description: 観察、ガバナンス、ライフサイクル、証拠、実行、投影の現在の責任境界と、P1-B から P3 への調査境界をソース引用付きで記録する。
 audience:
   - contributor
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: human:repository-owner
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # アーキテクチャ責任・依存関係マップ

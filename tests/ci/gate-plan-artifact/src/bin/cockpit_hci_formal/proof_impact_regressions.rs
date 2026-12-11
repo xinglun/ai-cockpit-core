@@ -384,7 +384,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
             .iter()
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        [key]
+        ["parallelSlotAuthority", key]
     );
     assert!(
         selected_proofs(Route::Release, Some(&[]))
@@ -505,6 +505,42 @@ fn native_hci_impact_rebinds_receipt_to_the_actual_tested_pr() {
     impact["testedTree"] = json!(first);
     put(&impact);
     assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
+    let mut push_plan = plan.clone();
+    push_plan["stage"] = json!("merge");
+    push_plan["baseRevision"] = json!(first);
+    push_plan["headRevision"] = json!(tested);
+    let mut push_quality = quality.clone();
+    push_quality["eventName"] = json!("push");
+    push_quality["sourceHeadRevision"] = json!(tested);
+    push_quality["routeHeadRevision"] = json!(tested);
+    let event = json!({"before": first, "after": tested});
+    impact["eventName"] = json!("push");
+    impact["sourceHeadRevision"] = json!(tested);
+    impact["testedTree"] = json!(tree);
+    impact["routeDigest"] = json!(sha256_json(&push_plan).unwrap());
+    put(&impact);
+    let replay = |plan: &Value, event: Option<&Value>| {
+        independently_verified_native_impact_from_event(
+            source,
+            &tested,
+            plan,
+            &manifest,
+            &push_quality,
+            event,
+            Deadline::after(std::time::Duration::from_secs(60)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        replay(&push_plan, Some(&event)).unwrap().unchanged_gate_ids,
+        BTreeSet::from(["ci_hci_unchanged".into()])
+    );
+    assert!(replay(&push_plan, None).is_none());
+    let wrong = json!({"before": head, "after": tested});
+    assert!(replay(&push_plan, Some(&wrong)).is_none());
+    let mut release = push_plan.clone();
+    release["stage"] = json!("release");
+    assert!(replay(&release, Some(&event)).is_none());
     fs::remove_file(path).unwrap();
     assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
 }
@@ -687,6 +723,17 @@ fn verification_restart_registration_keeps_preexisting_umbrella_full_fallback() 
 }
 
 #[test]
+fn timeout_reconciliation_rule_selects_only_its_primary_proof() {
+    assert_eq!(
+        keys(
+            Route::Quality,
+            Some(&["crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs"])
+        ),
+        ["fallbackCleanupObservation"]
+    );
+}
+
+#[test]
 fn changing_a_shared_family_selects_its_bound_proofs() {
     assert_eq!(
         keys(
@@ -712,4 +759,145 @@ fn unknown_comparison_shared_proof_inputs_and_release_keep_full_verification() {
         PROOF_IMPACT.len()
     );
     assert_eq!(keys(Route::Release, Some(&[])).len(), PROOF_IMPACT.len());
+}
+
+#[test]
+fn release_version_writer_sources_select_the_formal_route_and_remain_bound() {
+    let tool_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let root = tool_manifest.ancestors().nth(4).unwrap();
+    let metadata = Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
+        .arg(&tool_manifest)
+        .output()
+        .unwrap();
+    assert!(
+        metadata.status.success(),
+        "{}",
+        String::from_utf8_lossy(&metadata.stderr)
+    );
+    let metadata: Value = serde_json::from_slice(&metadata.stdout).unwrap();
+    let mut writers = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|package| package["targets"].as_array().unwrap())
+        .filter(|target| {
+            target["name"] == "cockpit-ci-release-close"
+                && target["kind"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|kind| kind == "bin")
+        });
+    let writer = Path::new(
+        writers.next().expect("release close writer binary")["src_path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(
+        writers.next().is_none(),
+        "ambiguous release close writer Cargo target"
+    );
+    let implementation = writer.parent().unwrap().join("release_close/public.rs");
+    let manifest = current_manifest();
+    let gates = manifest["gates"].as_array().unwrap();
+    let version_route = gates
+        .iter()
+        .find(|gate| gate["id"] == "ci_hci_release_version_route")
+        .unwrap();
+    let required = gates
+        .iter()
+        .map(|gate| selection::GateInputs {
+            id: gate["id"].as_str().unwrap().to_owned(),
+            input_patterns: gate["impactInputs"]
+                .as_array()
+                .map_or_else(Vec::new, |values| {
+                    values
+                        .iter()
+                        .map(|value| value.as_str().unwrap().to_owned())
+                        .collect()
+                }),
+            depends_on: gate["dependsOn"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|value| value.as_str().unwrap().to_owned())
+                .collect(),
+            always_run: gate["impactAlways"].as_bool().unwrap_or(false),
+        })
+        .collect::<Vec<_>>();
+    for path in [writer, implementation.as_path()] {
+        assert!(
+            path.is_file(),
+            "missing Cargo writer source: {}",
+            path.display()
+        );
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .components()
+            .map(|part| part.as_os_str().to_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("/");
+        let impact = selection::select_development_gates(
+            &required,
+            &[selection::ChangedPath {
+                path: relative.clone(),
+                kind: selection::ChangeKind::Modified,
+            }],
+            false,
+        );
+        assert_eq!(impact.mode, selection::SelectionMode::Full);
+        assert!(
+            impact.reason.starts_with("control-plane change"),
+            "{}",
+            impact.reason
+        );
+        assert!(
+            impact
+                .gate_ids
+                .iter()
+                .any(|id| id == "ci_hci_release_version_route")
+        );
+        let selected = keys(Route::Quality, Some(&[&relative]));
+        assert!(
+            selected.contains(&"releaseVersionRoute"),
+            "{relative} selected only {selected:?}, omitting releaseVersionRoute"
+        );
+        assert!(
+            selected.contains(&"publishedPredecessorExit"),
+            "{relative} lost neighboring proof custody"
+        );
+        assert!(
+            selected.len() < keys(Route::Quality, None).len(),
+            "{relative} broadened to all formal proofs"
+        );
+        assert!(
+            BOUND_FILES.contains(&relative.as_str()),
+            "{relative} not commit-bound"
+        );
+        assert!(
+            version_route["impactInputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|input| input == &relative),
+            "{relative} missing native Gate binding"
+        );
+    }
+    for source in BOUND_FILES {
+        assert!(
+            root.join(source).is_file(),
+            "{source}: stale formal custody path"
+        );
+    }
 }

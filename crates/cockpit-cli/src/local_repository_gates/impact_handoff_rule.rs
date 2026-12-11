@@ -1,0 +1,23 @@
+macro_rules! may_report_gate_omission {
+    ($current_impact:expr, $incremental:expr, $gate_selected:expr) => {
+        $current_impact && $incremental && !$gate_selected
+    };
+}
+
+pub(super) use may_report_gate_omission;
+
+macro_rules! may_accept_prelaunch_refusal {
+    ($exact_terminal:expr, $no_workload:expr, $cleanup_known_absent:expr) => {
+        $exact_terminal && $no_workload && $cleanup_known_absent
+    };
+}
+
+pub(super) use may_accept_prelaunch_refusal;
+
+macro_rules! same_candidate_impact {
+    ($same_base:expr, $same_head:expr, $same_route:expr, $same_validated_receipt:expr) => {
+        $same_base && $same_head && $same_route && $same_validated_receipt
+    };
+}
+
+pub(super) use same_candidate_impact;

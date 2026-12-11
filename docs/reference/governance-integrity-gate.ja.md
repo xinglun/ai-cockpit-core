@@ -1,13 +1,13 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: Governance integrity gate
 description: "current Work Item、evidence、terminal decision、文書 binding を fail-closed で動的に点検します。"
 audience:
   - maintainer
   - reviewer
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # Governance integrity gate

@@ -1,11 +1,11 @@
 ---
-author: AI Cockpit maintainers
+author: Ray
 title: "軽量検証とソフトゲート"
 description: "必須のガバナンス制御を弱めず、証拠に基づき検証強度を比例配分する。"
 audience: [adopter, maintainer, reviewer]
-status: implemented
+status: current
 authority: canonical
-lastVerifiedBy: documentation-acceptance
+verificationGate: docs_acceptance
 ---
 
 # 軽量検証とソフトゲート

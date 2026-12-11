@@ -541,12 +541,22 @@ fn preflight_turns_green_after_matching_verification_evidence() {
         .expect("status after in-scope change");
     assert!(stale.status.success(), "{stale:?}");
     let stale: serde_json::Value = serde_json::from_slice(&stale.stdout).expect("stale status");
-    assert_eq!(stale["evidenceFreshness"]["state"], "stale_or_invalid", "{stale:#}");
+    assert_eq!(
+        stale["evidenceFreshness"]["state"], "stale_or_invalid",
+        "{stale:#}"
+    );
     assert!(
-        !stale["safeActions"].as_array().unwrap().iter().any(|action| action == "finish"),
+        !stale["safeActions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "finish"),
         "stale verification must not authorize finish: {stale:#}"
     );
-    assert_eq!(fs::read(summary).expect("summary after status"), before_status);
+    assert_eq!(
+        fs::read(summary).expect("summary after status"),
+        before_status
+    );
     fs::remove_file(source).expect("restore fixture source");
     let finish = Command::new(binary)
         .args(["finish", "--repo"])

@@ -222,6 +222,36 @@ fn runtime_record_uncertainty_is_not_a_conclusive_command_failure() {
 }
 
 #[test]
+fn only_unmixed_descendant_fallback_can_enter_managed_reconciliation() {
+    let phase = crate::FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED;
+    let classify = |phase: &str, pids: &[u32], truncated| {
+        matches!(
+            node_cleanup_uncertainty(&crate::CleanupUncertainty {
+                phase: phase.into(),
+                reason: "fixture observation".into(),
+                remaining_pids: pids.to_vec(),
+                remaining_pids_truncated: truncated,
+            }),
+            NodeCleanupUncertainty::DescendantFallback(_)
+        )
+    };
+    assert!(classify(phase, &[], false));
+    assert!(!classify(phase, &[42], false));
+    assert!(!classify(phase, &[], true));
+    assert!(!classify(
+        "fallback_direct_child_reap_unconfirmed",
+        &[],
+        false
+    ));
+    assert!(!classify("fallback_capture_pipe_owner_unknown", &[], false));
+    assert!(!classify(
+        &format!("{phase};fallback_executor_observation_unconfirmed"),
+        &[],
+        false,
+    ));
+}
+
+#[test]
 fn known_failure_keeps_uncertain_cleanup_in_a_separate_axis() {
     const REASON: &str = "fixture owned process termination unconfirmed";
     for record in [
@@ -244,7 +274,7 @@ fn known_failure_keeps_uncertain_cleanup_in_a_separate_axis() {
             NodeExecution {
                 record,
                 result_unavailable: false,
-                cleanup_uncertainty: Some(REASON.into()),
+                cleanup_uncertainty: Some(NodeCleanupUncertainty::Other(REASON.into())),
                 custody: Some(NodeProcessCustody {
                     group_id: 42,
                     identity: Some(fingerprint.clone()),
@@ -255,7 +285,7 @@ fn known_failure_keeps_uncertain_cleanup_in_a_separate_axis() {
         ));
         attempt.passed = false;
         set_execution_outcome(&mut attempt);
-        retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap());
+        retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap().reason());
         assert_eq!(
             attempt.execution_outcome,
             CompositionExecutionOutcome::Failed

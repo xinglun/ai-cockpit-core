@@ -1546,7 +1546,7 @@ impl CommandKind {
                 ..
             } => Some(RETAINED_VERIFICATION_RECORD),
             Self::WorkItem { command } => match command.workflow_intake() {
-                WorkItemWorkflowIntake::RecoveryMutation { workflow, .. } => Some(workflow),
+                WorkItemWorkflowIntake::RecoveryMutation { workflow, .. } => Some(*workflow),
                 WorkItemWorkflowIntake::Unreviewed => None,
             },
             _ => None,
@@ -1557,7 +1557,7 @@ impl CommandKind {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkItemWorkflowIntake<'a> {
     RecoveryMutation {
-        workflow: RecoveryWorkflow,
+        workflow: &'static RecoveryWorkflow,
         repo: &'a Path,
         id: &'a str,
     },
@@ -1573,12 +1573,12 @@ impl WorkItemCommand {
                 apply: true,
                 ..
             } => WorkItemWorkflowIntake::RecoveryMutation {
-                workflow: PROTECTED_ARCHIVE_SETTLEMENT,
+                workflow: &PROTECTED_ARCHIVE_SETTLEMENT,
                 repo,
                 id,
             },
             Self::ProcessCleanup { repo, id } => WorkItemWorkflowIntake::RecoveryMutation {
-                workflow: PROCESS_CLEANUP,
+                workflow: &PROCESS_CLEANUP,
                 repo,
                 id,
             },
@@ -1877,7 +1877,7 @@ mod workflow_intake_tests {
         else {
             panic!("process cleanup fell through without a recovery mutation classification");
         };
-        assert_eq!(workflow, PROCESS_CLEANUP);
+        assert_eq!(workflow, &PROCESS_CLEANUP);
         let gate = workflow.gate;
         let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/ci/repository_gate_manifest.json");
