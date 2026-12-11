@@ -720,6 +720,9 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
         let full = root.join(&relative);
         let text = read(&full)?;
         if !relative.starts_with(WI_DOCS) {
+            if !relative.starts_with("docs/archive") {
+                publication_rules::check_declared_rules(&relative, &text, &mut missing);
+            }
             public.push_str(&text);
             check_core_editorial_values(&relative, &text, &mut missing, mode);
             public.push('\n');
