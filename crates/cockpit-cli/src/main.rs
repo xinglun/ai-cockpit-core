@@ -36,6 +36,7 @@ use std::{
     },
 };
 
+mod cargo_test_evidence;
 mod ci_quality_route;
 mod cognitive_benefit;
 pub mod dependency_audit;
@@ -44,6 +45,7 @@ mod development_impact;
 mod documentation_acceptance;
 mod documentation_reader;
 mod first_party_script_policy;
+mod gate_root_diagnostic;
 mod historical_applicability;
 mod historical_gate_receipt;
 mod hosted_cleanup_observation;

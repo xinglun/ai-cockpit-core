@@ -1522,6 +1522,16 @@ fn apply_execution_result(
         io::stdout().flush().context("flush local gate stdout")?;
         eprint!("{stderr}");
         io::stderr().flush().context("flush local gate stderr")?;
+        if let Err(reason) =
+            crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, &stdout)
+        {
+            result["processExitCode"] = json!(exit_code);
+            result["diagnostic"] = serde_json::to_value(&reason)?;
+            result["remediation"] = json!(reason.next_action);
+            eprintln!("{}: {}", gate.id, reason.blocking_fact);
+            exit_code = 1;
+            stderr.push_str(&format!("\ngate_test_execution_unconfirmed: {reason}\n"));
+        }
         let warnings = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
         if !warnings.is_empty() || execution.cleanup_uncertain {
             exit_code = 1;
@@ -1564,13 +1574,17 @@ fn apply_execution_result(
         let detail = format!("{stderr}\n{stdout}").trim().to_owned();
         let code = failure_code(&gate.id, false, &detail);
         result["failureCode"] = json!(code);
-        result["remediation"] = json!(failure_remediation(
-            result["failureCode"].as_str().unwrap_or_default(),
-            &gate.id
-        ));
+        if result.get("remediation").and_then(Value::as_str).is_none() {
+            result["remediation"] = json!(failure_remediation(
+                result["failureCode"].as_str().unwrap_or_default(),
+                &gate.id
+            ));
+        }
         attach_workspace_package_failure(prepared, &gate.id, result);
         persist_diagnostic(prepared, gate, result, &detail)?;
-        if let Some(diagnostic) = parse_gate_diagnostic(&detail) {
+        if result.get("diagnostic").is_none()
+            && let Some(diagnostic) = parse_gate_diagnostic(&detail)
+        {
             result["diagnostic"] = diagnostic;
         }
     }
@@ -2282,7 +2296,9 @@ fn parse_gate_diagnostic(output: &str) -> Option<Value> {
 
 fn failure_code(gate_id: &str, launch_error: bool, detail: &str) -> String {
     let normalized = detail.to_ascii_lowercase();
-    if normalized.contains("invalid_premerge_finalize") {
+    if normalized.contains("gate_test_execution_unconfirmed") {
+        "gate_test_execution_unconfirmed".into()
+    } else if normalized.contains("invalid_premerge_finalize") {
         "invalid_premerge_finalize".into()
     } else if normalized.contains("required_evidence_missing") {
         "required_evidence_missing".into()
@@ -2304,6 +2320,9 @@ fn failure_code(gate_id: &str, launch_error: bool, detail: &str) -> String {
 
 fn failure_remediation(code: &str, gate_id: &str) -> String {
     match code {
+        "gate_test_execution_unconfirmed" => format!(
+            "inspect the registered Cargo target and selectors for {gate_id}, repair missing or platform-excluded tests, and rerun the gate with real execution evidence"
+        ),
         "invalid_premerge_finalize" => {
             "repair the finalization binding and rerun the current Work Item checks".into()
         }

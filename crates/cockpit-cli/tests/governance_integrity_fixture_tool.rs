@@ -32,6 +32,12 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(1);
     }
+    let mut original = std::env::args_os().skip(1);
+    if let (Some(mode), None) = (original.next(), original.next())
+        && let Some(mode) = mode.to_str()
+    {
+        println!("native governance fixture executed: {mode}");
+    }
 }
 
 fn run() -> Result<(), String> {

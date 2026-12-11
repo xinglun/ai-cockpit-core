@@ -140,6 +140,108 @@ fn workspace_package_fixture(test_body: &str) -> tempfile::TempDir {
     root
 }
 
+#[test]
+fn cargo_gate_refuses_native_zero_tests_and_accepts_the_exact_executed_test() {
+    let root = workspace_package_fixture("assert_eq!(2 + 2, 4);");
+    let manifest_path = root.path().join("tests/ci/repository_gate_manifest.json");
+    for (selector, expected_pass) in [("tests::missing", false), ("tests::fixture_case", true)] {
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        manifest["gates"] = json!([{
+            "category":"ci",
+            "command":["cargo","test","--locked","--offline","-p","fixture-package","--lib","--target-dir","target/zero-proof-cargo","--","--exact",selector],
+            "id":"gate_a",
+            "minimumProfile":"light",
+            "impactInputs":["**"]
+        }]);
+        fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        git(
+            root.path(),
+            &["add", "tests/ci/repository_gate_manifest.json"],
+        );
+        git(root.path(), &["commit", "-qm", "select the fixture case"]);
+        let label = if expected_pass {
+            "executed"
+        } else {
+            "zero-execution"
+        };
+        let (output, _summary, report) = run_rust_local_gates_with_tools(
+            &root,
+            label,
+            "HEAD~1",
+            &manifest_path,
+            100,
+            &[
+                "cargo",
+                "rustc",
+                "cc",
+                "ld",
+                "ar",
+                "id",
+                #[cfg(target_os = "macos")]
+                "xcrun",
+            ],
+            None,
+        );
+        assert_eq!(
+            output.status.success(),
+            expected_pass,
+            "{output:?}: {report}"
+        );
+        let gate = &report["gates"][0];
+        if expected_pass {
+            assert_eq!(gate["state"], "passed", "{report}");
+        } else {
+            assert_eq!(gate["state"], "failed", "{report}");
+            assert_eq!(gate["processExitCode"], 0, "{report}");
+            assert_eq!(
+                gate["failureCode"], "gate_test_execution_unconfirmed",
+                "{report}"
+            );
+            let diagnostic = &gate["diagnostic"];
+            assert_eq!(
+                diagnostic["checkpoint"],
+                "after_native_exit_before_gate_pass"
+            );
+            assert_eq!(diagnostic["rootCause"]["state"], "not_located");
+            assert!(
+                diagnostic["blockingFact"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no passing test")
+            );
+            assert!(
+                diagnostic["nextAction"]
+                    .as_str()
+                    .unwrap()
+                    .contains("repair the target")
+            );
+            assert!(
+                diagnostic["authoritySource"]
+                    .as_str()
+                    .unwrap()
+                    .contains("complete captured Cargo stdout")
+            );
+            assert_eq!(
+                diagnostic["evidenceCommand"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+                "--list"
+            );
+            assert_eq!(
+                diagnostic["verificationCommand"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+                selector
+            );
+        }
+    }
+}
+
 fn run_workspace_package_local_gate(
     root: &tempfile::TempDir,
     label: &str,

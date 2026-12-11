@@ -1,3 +1,5 @@
+mod cargo_test_roots;
+
 use anyhow::{Context, Result, ensure};
 use cockpit_verification::gate_plan::{
     GateDefinition, REPOSITORY_PRECHECK_COMMAND, validate_manifest,
@@ -203,7 +205,7 @@ fn check_dependencies(gates: &Gates<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check(source: &Value) -> Result<()> {
+pub(super) fn check(repo: &std::path::Path, source: &Value) -> Result<()> {
     let manifest = super::parse_manifest(&serde_json::to_vec(source)?)?;
     validate_manifest(&manifest)?;
     let gates: Gates<'_> = manifest
@@ -235,5 +237,6 @@ pub(super) fn check(source: &Value) -> Result<()> {
         "release_annotated_tag impact inputs drift"
     );
     check_dependencies(&gates)?;
-    check_commands(&gates)
+    check_commands(&gates)?;
+    cargo_test_roots::check(repo, &manifest.gates)
 }

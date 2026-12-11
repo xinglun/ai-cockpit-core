@@ -111,6 +111,14 @@ impl DevelopmentImpactReceipt {
     }
 }
 
+pub fn has_declared_gate_input(gate: &crate::gate_plan::GateDefinition, path: &str) -> bool {
+    gate.impact_inputs.as_ref().is_some_and(|inputs| {
+        inputs
+            .iter()
+            .any(|input| crate::gate_scope_matching::wildcard_match(input, path))
+    })
+}
+
 pub fn select_manifest_development_gates(
     manifest: &GateManifest,
     required_gate_ids: &[String],

@@ -400,7 +400,7 @@ fn check_source_assertions(options: &SourceAssertionsOptions) -> Result<()> {
         bail!("each production gate needs an explicit impact input map");
     }
     if let Some(repo) = &options.production_registration_repo {
-        production_registration::check(&source)?;
+        production_registration::check(repo, &source)?;
         workflow_registration::check(repo)?;
         cli_workflow_inventory::check(repo, &source)?;
         cli_workflow_inventory::check_historical_artifact_handoff(repo, &source)?;
