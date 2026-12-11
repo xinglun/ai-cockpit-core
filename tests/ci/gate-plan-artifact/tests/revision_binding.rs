@@ -691,7 +691,7 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
             .output()
             .unwrap()
     };
-    let observe = |expect_full| {
+    let observe = |expect_full, changed_paths| {
         let after = git(&repo, &["rev-parse", "HEAD"]);
         fs::write(&event, json!({"before":base,"after":after}).to_string()).unwrap();
         fs::write(&outputs, "").unwrap();
@@ -708,6 +708,13 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         let actual = invoke("--select-platform-impact", &after, "1");
         assert!(actual.status.success(), "{actual:?}");
         let value: Value = serde_json::from_slice(&fs::read(&selection).unwrap()).unwrap();
+        let measured: Value = serde_json::from_slice(&fs::read(&impact).unwrap()).unwrap();
+        assert_eq!(measured["observation"]["state"], "confirmed");
+        assert_eq!(measured["observation"]["baseRevision"], base);
+        assert_eq!(measured["observation"]["changes"].as_array().unwrap().len(), changed_paths);
+        assert_eq!(value["testedImpactDigest"], measured["receiptDigest"]);
+        assert_eq!(value["testedRevision"], after);
+        assert_eq!(value["testedTree"], measured["testedTree"]);
         assert_eq!(value["runAttempt"], "1");
         assert_eq!(value["selection"]["full"], expect_full);
         assert_eq!(value["selection"]["windowsBoundaries"], expect_full);
@@ -725,7 +732,7 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         fs::remove_file(&impact).unwrap();
         fs::remove_file(&selection).unwrap();
     };
-    observe(false);
+    observe(false, 1);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -736,18 +743,18 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
             &repo,
             &["commit", "-qam", "reviewed name became executable"],
         );
-        observe(true);
+        observe(true, 1);
         fs::set_permissions(&readme, fs::Permissions::from_mode(0o644)).unwrap();
         git(&repo, &["commit", "-qam", "restore regular file mode"]);
     }
     fs::write(repo.join("README.md"), "before\n").unwrap();
     git(&repo, &["commit", "-qam", "restore exact base content"]);
-    observe(false);
+    observe(false, 0);
     fs::write(
         repo.join(policy[1]),
         "candidate tried to modify omission policy",
     )
     .unwrap();
     git(&repo, &["commit", "-qam", "invalidated selector policy"]);
-    observe(true);
+    observe(true, 1);
 }
