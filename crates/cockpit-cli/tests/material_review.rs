@@ -328,8 +328,19 @@ fn candidate_fixture_with_checkpoint_or_preflight(
     (directory, linked)
 }
 
+fn candidate_fixture_command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+    command.env("HOME", root).env("XDG_CONFIG_HOME", root);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 fn candidate_cli(root: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let output = candidate_fixture_command(root)
         .args(args)
         .arg("--repo")
         .arg(root)
@@ -366,8 +377,7 @@ fn staged_candidate_has_a_native_exit_instead_of_nonexistent_owner_review() {
             .iter()
             .any(|value| value == "run_verification")
     );
-    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
-    let preflight = Command::new(binary)
+    let preflight = candidate_fixture_command(&root)
         .args(["preflight", "--contract", &contract, "--repo"])
         .arg(&root)
         .output()
@@ -377,7 +387,7 @@ fn staged_candidate_has_a_native_exit_instead_of_nonexistent_owner_review() {
         String::from_utf8_lossy(&preflight.stderr).contains("freeze_local_candidate"),
         "{preflight:?}"
     );
-    let original = Command::new(binary)
+    let original = candidate_fixture_command(&root)
         .args(["work-item", "material-review", "plan", "--id", id, "--repo"])
         .arg(&root)
         .output()
@@ -406,7 +416,7 @@ fn staged_candidate_has_a_native_exit_instead_of_nonexistent_owner_review() {
     let plan_path = fixture.path().join("candidate-plan.json");
     fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
     let invoke_apply = || {
-        Command::new(binary)
+        candidate_fixture_command(&root)
             .args([
                 "work-item",
                 "material-review",
@@ -482,7 +492,7 @@ Local Candidate Fixture <candidate-fixture@example.invalid>"
 fn candidate_mcp(root: &Path, route: &str, arguments: Value) -> Value {
     use std::io::Write;
     use std::process::Stdio;
-    let mut process = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let mut process = candidate_fixture_command(root)
         .args(["mcp", "--repo"])
         .arg(root)
         .current_dir(root)
@@ -505,7 +515,7 @@ fn unavailable_material_next_step_matches_plain_cli_json_and_mcp() {
     let (_fixture, root) = candidate_freeze_fixture(false);
     let id = "WI-CANDIDATE-FREEZE";
     let plain = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        let output = candidate_fixture_command(&root)
             .args(["work-item", "status", "--id", id, "--repo"])
             .arg(&root)
             .env("AI_COCKPIT_LANGUAGE", "en-US")
@@ -580,9 +590,9 @@ fn candidate_plan_does_not_bypass_configured_git_signing_or_hooks() {
     )
     .unwrap();
     git(&root, &["add", "README.md"]);
-    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let plan = || {
-        Command::new(binary)
+        let mut command = candidate_fixture_command(&root);
+        command
             .args([
                 "work-item",
                 "material-review",
@@ -593,12 +603,19 @@ fn candidate_plan_does_not_bypass_configured_git_signing_or_hooks() {
                 "unsupported configuration fixture",
                 "--repo",
             ])
-            .arg(&root)
-            .output()
-            .unwrap()
+            .arg(&root);
+        command
     };
+    let external = plan().env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(!external.status.success(), "{external:?}");
+    assert!(
+        String::from_utf8_lossy(&external.stderr)
+            .contains("Git environment overrides require the established external Git workflow"),
+        "{external:?}"
+    );
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
     git(&root, &["config", "commit.gpgsign", "true"]);
-    let signing = plan();
+    let signing = plan().output().unwrap();
     assert!(!signing.status.success(), "{signing:?}");
     assert!(String::from_utf8_lossy(&signing.stderr).contains("signing"));
     git(&root, &["config", "--unset", "commit.gpgsign"]);
@@ -608,7 +625,7 @@ fn candidate_plan_does_not_bypass_configured_git_signing_or_hooks() {
         &root,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
-    let custom = plan();
+    let custom = plan().output().unwrap();
     assert!(!custom.status.success(), "{custom:?}");
     assert!(String::from_utf8_lossy(&custom.stderr).contains("hooks"));
     assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
@@ -731,7 +748,7 @@ fn contradictory_native_checkpoint_vetoes_exact_legacy_candidate_ownership() {
             })),
         "{status}"
     );
-    let blocked = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let blocked = candidate_fixture_command(&root)
         .args(args)
         .arg("--repo")
         .arg(&root)
@@ -802,7 +819,7 @@ fn stale_plan_does_not_run_hooks_from_the_actual_primary_update_context() {
             separate_policy.to_str().unwrap(),
         ],
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let output = candidate_fixture_command(&root)
         .args([
             "work-item",
             "material-review",
@@ -1040,7 +1057,7 @@ fn assert_protected_candidate_action(grant_freeze: bool) {
             id,
             "task_authorization_freeze_action_outside_scope",
         );
-        let denied = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        let denied = candidate_fixture_command(&root)
             .args(base)
             .args(prepare)
             .args(["--task-caller", correct.to_str().unwrap()])
@@ -1057,7 +1074,7 @@ fn assert_protected_candidate_action(grant_freeze: bool) {
         return;
     }
     for identity in [None, Some(foreign.to_str().unwrap())] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        let mut command = candidate_fixture_command(&root);
         command.args(base).args(prepare).arg("--repo").arg(&root);
         if let Some(identity) = identity {
             command.args(["--task-caller", identity]);
@@ -1103,7 +1120,7 @@ fn assert_protected_candidate_action(grant_freeze: bool) {
         ],
     );
     assert_candidate_recovery_visible(&root, id, "task_authorization_withdrawn");
-    let denied = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let denied = candidate_fixture_command(&root)
         .args(base)
         .args([
             "--apply",
@@ -1204,7 +1221,7 @@ fn legacy_candidate_preserve_creates_a_private_package_without_advancing_the_wor
             "{held}"
         );
     }
-    let plain = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let plain = candidate_fixture_command(&root)
         .args(["work-item", "status", "--id", id, "--repo"])
         .arg(&root)
         .output()
@@ -1283,7 +1300,7 @@ fn checkpoint_retries_at_its_own_step_after_topic_identity_is_restored() {
 
     git(&root, &["switch", "--detach", "HEAD"]);
     let detached_evidence = evidence_files(&root);
-    let blocked = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let blocked = candidate_fixture_command(&root)
         .args(["checkpoint", "--id", id, "--repo"])
         .arg(&root)
         .output()
@@ -1321,18 +1338,13 @@ fn checkpoint_retries_at_its_own_step_after_topic_identity_is_restored() {
     let clean_home = fixture.path().join("material-home");
     fs::create_dir(&clean_home).unwrap();
     let material_cli = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        let mut command = candidate_fixture_command(&root);
         command
             .args(args)
             .arg("--repo")
             .arg(&root)
             .env("HOME", &clean_home)
             .env("XDG_CONFIG_HOME", &clean_home);
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(key);
-            }
-        }
         let output = command.output().unwrap();
         assert!(output.status.success(), "args={args:?}, {output:?}");
         serde_json::from_slice::<Value>(&output.stdout).expect("native JSON output")
@@ -1729,7 +1741,7 @@ fn exact_published_candidate_reconciles_only_its_own_reservation_after_verify_an
     let reflog = git(&root, &["reflog", "show", "--format=%H", "HEAD"]);
 
     let replay = || {
-        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        candidate_fixture_command(&root)
             .args(apply_args)
             .arg("--repo")
             .arg(&root)
