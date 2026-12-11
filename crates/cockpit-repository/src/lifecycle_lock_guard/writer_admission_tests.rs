@@ -2,6 +2,7 @@ use super::{ReadMode, WriterPurpose, acquire_for, file_identity, shared_subject}
 use crate::{ObserverError, WorkItemStartOptions, attach, start_work_item_with_options};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
@@ -89,20 +90,39 @@ fn open_existing_lock(path: &Path) -> File {
         .unwrap()
 }
 
-fn records(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn scan(relative: &Path, root: &Path, output: &mut BTreeMap<PathBuf, Vec<u8>>) {
+fn records(root: &Path, held: Option<(&Path, &File)>) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn scan(
+        relative: &Path,
+        root: &Path,
+        held: Option<(&Path, &File)>,
+        output: &mut BTreeMap<PathBuf, Vec<u8>>,
+    ) {
         for entry in fs::read_dir(root.join(relative)).unwrap() {
             let entry = entry.unwrap();
             let key = relative.join(entry.file_name());
             if entry.file_type().unwrap().is_dir() {
-                scan(&key, root, output);
+                scan(&key, root, held, output);
             } else if entry.file_type().unwrap().is_file() {
-                output.insert(key, fs::read(entry.path()).unwrap());
+                let path = entry.path();
+                let bytes = match held {
+                    Some((held_path, mut owner)) if path == held_path => {
+                        assert_eq!(
+                            file_identity(&path, owner).unwrap(),
+                            file_identity(&path, &open_existing_lock(&path)).unwrap()
+                        );
+                        owner.rewind().unwrap();
+                        let mut bytes = Vec::new();
+                        owner.read_to_end(&mut bytes).unwrap();
+                        bytes
+                    }
+                    _ => fs::read(&path).unwrap(),
+                };
+                output.insert(key, bytes);
             }
         }
     }
     let mut output = BTreeMap::new();
-    scan(Path::new(".ai"), root, &mut output);
+    scan(Path::new(".ai"), root, held, &mut output);
     output
 }
 
@@ -114,13 +134,13 @@ fn occupied_writer_returns_a_scoped_retry_without_touching_the_held_work_item() 
     let owner = open_existing_lock(&lock_file);
     owner.lock().unwrap();
     let expected_identity = file_identity(&lock_file, &owner).unwrap();
-    let before = records(&root);
+    let before = records(&root, Some((&lock_file, &owner)));
 
     let (disjoint, observed_other) = mpsc::channel();
     let other_root = root.clone();
     let sibling = std::thread::spawn(move || {
-        let selected = acquire_for(&other_root, DISJOINT, WriterPurpose::Competing);
-        disjoint.send(selected.is_ok()).unwrap();
+        let acquired = acquire_for(&other_root, DISJOINT, WriterPurpose::Competing).is_ok();
+        disjoint.send(acquired).unwrap();
     });
     let (started, observe_start) = mpsc::channel();
     let (reported, refused) = mpsc::channel();
@@ -148,7 +168,7 @@ fn occupied_writer_returns_a_scoped_retry_without_touching_the_held_work_item() 
         .map_while(|_| refused.recv_timeout(Duration::from_millis(650)).ok())
         .collect::<Vec<_>>();
     let busy_status = shared_subject(&root, TARGET, ReadMode::PublicStatus).err();
-    let during = records(&root);
+    let during = records(&root, Some((&lock_file, &owner)));
     let while_held = open_existing_lock(&lock_file).try_lock();
     owner.unlock().unwrap();
     drop(refused);
@@ -181,7 +201,8 @@ fn occupied_writer_returns_a_scoped_retry_without_touching_the_held_work_item() 
         file_identity(&lock_file, &open_existing_lock(&lock_file)).unwrap(),
         expected_identity
     );
-    assert_eq!(records(&root), before);
+    drop(recovered);
+    assert_eq!(records(&root, None), before);
 }
 
 fn assert_runtime_admission_rechecked_in_the_same_contended_call(action: &str) {
@@ -215,9 +236,10 @@ fn assert_runtime_admission_rechecked_in_the_same_contended_call(action: &str) {
         }
     });
 
-    let owner = open_existing_lock(&lock_path(&root, TARGET));
+    let lock_file = lock_path(&root, TARGET);
+    let owner = open_existing_lock(&lock_file);
     owner.lock().unwrap();
-    let before = records(&root);
+    let before = records(&root, Some((&lock_file, &owner)));
     let (occupied, observe_occupied) = mpsc::channel();
     let (continue_call, resume_call) = mpsc::channel();
     let worker_root = root.clone();
@@ -250,11 +272,11 @@ fn assert_runtime_admission_rechecked_in_the_same_contended_call(action: &str) {
         let result = worker.join();
         panic!("the original call did not observe a real held lock: {error}; {result:?}");
     }
-    let unchanged_while_contended = records(&root) == before;
+    let unchanged_while_contended = records(&root, Some((&lock_file, &owner))) == before;
     summary["state"] = "closed".into();
     summary["preflightState"] = "closed-sentinel".into();
     fs::write(&summary_path, serde_json::to_vec_pretty(&summary).unwrap()).unwrap();
-    let exact_terminal_records = records(&root);
+    let exact_terminal_records = records(&root, Some((&lock_file, &owner)));
     drop(owner);
     continue_call.send(()).unwrap();
     let refused = worker
@@ -268,7 +290,7 @@ fn assert_runtime_admission_rechecked_in_the_same_contended_call(action: &str) {
         )),
         "{refused}"
     );
-    assert_eq!(records(&root), exact_terminal_records);
+    assert_eq!(records(&root, None), exact_terminal_records);
 }
 
 #[test]
