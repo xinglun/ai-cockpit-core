@@ -16,23 +16,16 @@ capabilityClaims:
 
 [中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-Repository governance for AI coding agents. AI Cockpit makes scope explicit, keeps verification evidence reviewable, and records human decisions separately. Built in Rust with a command-line interface and a local Model Context Protocol (MCP) adapter.
 
-The sole current North Star is human-computer interaction (HCI): make the system understandable, controllable, explainable, and recoverable for the person using it. This does not promise zero errors. Calibrated human-agent trust is an outcome of those interactions, supported by evidence and explicit decisions.
+AI Cockpit helps you review work done by an AI coding agent: what it was allowed to change, which checks actually ran, and whether someone still needs to decide. It records those separately so “done” doesn't have to mean “take the agent's word for it.”
+
+**New here?** [Try it in a repository you control](docs/getting-started/README.md). You don't need to set up team CI or install an agent adapter first. [Already looking at a result? See how to tell whether to step in](docs/reference/how-to-read-cockpit-status.md).
 
 ## When an agent says “done”
 
-Did the change stay within scope? Were required checks run against the current repository? Is approval still valid for the change being reviewed?
+Say you ask an agent to edit one documentation page, not the code. Before it starts, you agree on the file it may edit and the check you expect. That agreement is the **Work Item Contract**. Afterward you can compare the actual change and check results with the agreement. If a check is missing or no longer applies to this version, the result should tell you what is unknown and what to do next. Passing a check never substitutes for a person's approval.
 
-Before work begins, a human records a [Work Item Contract](docs/getting-started/first-work-item.md). It states the task, what the agent may change, how success is checked, and who can approve the result. Verification records evidence for those checks and the repository state. The human decision stays explicit and auditable; passing checks does not approve the work.
-
-Each repository stores its own governance state in its `.ai/` directory.
-
-For an ordinary repository-only change, `start --prepare` records the Contract and runs preflight, a readiness check for the repository and requested work. When no human decision is required, it saves a checkpoint: a repository snapshot taken before editing.
-
-After implementation, `verify` records evidence for the Contract's declared checks. `finish` checks that the evidence matches the current repository snapshot, then records the Work Item Outcome. `archive` preserves the Work Item record.
-
-Keep the verification and audit evidence and follow the active Work Item's Runtime next action. An ordinary team change commits the archive and human close decision and goes through the team's existing reviewed PR or MR. Confirm the merge before branch and worktree cleanup. A Contract that explicitly binds external resources follows the provider evidence and cleanup requirements before close. Preserve any worktree that holds the only copy of the evidence. See [Work Item lifecycle closure](docs/reference/work-item-lifecycle-closure.md).
+You can use the existing command-line interface or connect through a local MCP adapter. Each repository keeps its own records in `.ai/`.
 
 ## Build and install from source
 
@@ -48,29 +41,9 @@ On Windows PowerShell, run cargo install --path crates/cockpit-cli --locked --bi
 
 ## First use
 
-Choose a repository you are authorized to operate and inspect it before attaching:
+[Follow the first-use guide](docs/getting-started/README.md) to check the target repository, attach it explicitly, and try a small change. Start with a repository you are allowed to use. Inspect it before attaching; attachment creates local `.ai/` state but does not authorize edits or modify global agent settings.
 
-~~~bash
-repo=/path/to/repository
-ai-cockpit inspect --repo "$repo"
-ai-cockpit attach --repo "$repo"
-ai-cockpit status --repo "$repo"
-ai-cockpit doctor --repo "$repo"
-~~~
-
-In Windows PowerShell, set the repository path and run the same first-use steps:
-
-~~~powershell
-$repo = "C:\path\to\repository"
-ai-cockpit inspect --repo $repo
-ai-cockpit attach --repo $repo
-ai-cockpit status --repo $repo
-ai-cockpit doctor --repo $repo
-~~~
-
-inspect reads repository facts. attach initializes the repository-local .ai/ directory for governance state; it does not install Agent instructions or change global MCP settings. status summarizes repository state and Runtime compatibility. doctor checks repository attachment, protocol version, and Runtime compatibility. Review the output: installation or attachment alone does not mean work is approved or verified. See the first Work Item walkthrough at docs/getting-started/first-work-item.md.
-
-The release tooling remains in source, but release assets and checksums should be linked only after a real release has been created and verified in this repository.
+For the full command and evidence sequence, follow the [first Work Item walkthrough](docs/getting-started/first-work-item.md): `start --prepare` and its preflight/checkpoint, then `verify`, `finish`, `archive`, and the applicable human `close` route. Follow the result for your own Work Item rather than copying a later step out of context.
 
 ## Boundaries
 
@@ -78,8 +51,8 @@ AI Cockpit records scope, declared verification, evidence freshness, and human d
 
 ## Continue
 
-- [Getting started](docs/getting-started/README.md)
-- [Capabilities and boundaries](docs/capabilities.md)
-- [Release and distribution](docs/release/distribution.md)
-- [Agent workflow reference](docs/reference/agent-workflow.md)
-- [Contributing](CONTRIBUTING.md)
+- [Documentation home](docs/README.md): choose a route by what you want to do.
+- [Capabilities and boundaries](docs/capabilities.md): what the tool can establish, and what it cannot.
+- [Release and distribution](docs/release/distribution.md): install and verify public packages, or find maintainer release instructions.
+- [Agent workflow reference](docs/reference/agent-workflow.md): detailed command and evidence rules.
+- [Contributing](CONTRIBUTING.md): work on the project itself.
