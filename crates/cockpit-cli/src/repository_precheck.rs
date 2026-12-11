@@ -30,7 +30,15 @@ use hosted_runner_policy::{
     check_mac_suite_configuration, check_macos_workspace_policy, require_development_runner,
 };
 
+pub(crate) mod cargo_regression;
+
+const WORKFLOW_CONVERGENCE_GATE: &str = "ci_workflow_convergence";
+const QUALITY_ROUTE_REGRESSION_GATE: &str = "ci_quality_route_regression";
 const SOURCE_WORKFLOW_INPUT: &str = ".github/workflows/ci.yml";
+
+fn run_cargo_regression(gate_id: &str, purpose: &str, command: &mut Command) -> i32 {
+    cargo_regression::run(gate_id, file!(), purpose, None, command)
+}
 
 #[derive(Debug, Parser)]
 struct RepositoryOption {
@@ -174,7 +182,11 @@ fn run_source_workflow_convergence(root: &Path, run_policy: impl FnOnce(&Path) -
     for arguments in cargo_tests {
         let mut command = Command::new("cargo");
         command.args(*arguments).current_dir(root);
-        let status = run_source_precheck_command(&mut command, "workflow integration test");
+        let status = run_cargo_regression(
+            WORKFLOW_CONVERGENCE_GATE,
+            "workflow integration test",
+            &mut command,
+        );
         if status != 0 {
             return status;
         }
@@ -278,7 +290,7 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
     }
     for target in targets {
         if target == "gate_plan" {
-            let status = run_quality_route_verification_cases(root);
+            let status = run_quality_route_verification_cases(root, WORKFLOW_CONVERGENCE_GATE);
             if status != 0 {
                 return status;
             }
@@ -315,7 +327,11 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
                 command.args(["--skip", test]);
             }
         }
-        let status = run_source_precheck_command(&mut command, "workflow policy regression");
+        let status = run_cargo_regression(
+            WORKFLOW_CONVERGENCE_GATE,
+            "workflow policy regression",
+            &mut command,
+        );
         if status != 0 {
             return status;
         }
@@ -324,7 +340,7 @@ fn run_workflow_convergence_policy(root: &Path, scope: WorkflowConvergence) -> i
     0
 }
 
-fn run_quality_route_verification_cases(root: &Path) -> i32 {
+fn run_quality_route_verification_cases(root: &Path, gate_id: &str) -> i32 {
     for (target, test) in [
         (
             &["--test", "gate_plan_parity"][..],
@@ -351,7 +367,7 @@ fn run_quality_route_verification_cases(root: &Path) -> i32 {
             .args(target)
             .args(["--", test, "--exact"])
             .current_dir(root);
-        let status = run_source_precheck_command(&mut command, test);
+        let status = run_cargo_regression(gate_id, test, &mut command);
         if status != 0 {
             return status;
         }
@@ -360,7 +376,7 @@ fn run_quality_route_verification_cases(root: &Path) -> i32 {
 }
 
 fn run_registered_quality_route_regression(root: &Path) -> i32 {
-    let status = run_quality_route_verification_cases(root);
+    let status = run_quality_route_verification_cases(root, QUALITY_ROUTE_REGRESSION_GATE);
     if status != 0 {
         return status;
     }
@@ -379,7 +395,11 @@ fn run_registered_quality_route_regression(root: &Path) -> i32 {
             "--exact",
         ])
         .current_dir(root);
-    run_source_precheck_command(&mut command, "registered quality route regression")
+    run_cargo_regression(
+        QUALITY_ROUTE_REGRESSION_GATE,
+        "registered quality route regression",
+        &mut command,
+    )
 }
 
 fn run_source_precheck_command(command: &mut Command, purpose: &str) -> i32 {
@@ -3008,9 +3028,6 @@ fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
 }
 
 fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i32 {
-    use std::io::Write;
-    use std::process::Stdio;
-
     let result = read_normalized_text(&root.join(".github/workflows/ci.yml")).and_then(|ci| {
         check_development_convergence_declarations(&ci)?;
         check_native_ci_bootstraps(&ci, job_block(&ci, "development-check")?)
@@ -3019,7 +3036,8 @@ fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i3
         eprintln!("{error:#}");
         return 1;
     }
-    let output = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .args([
             "test",
             "--locked",
@@ -3032,27 +3050,14 @@ fn run_development_convergence(root: &Path, test_name: &str, passed: &str) -> i3
             "--exact",
             "--test-threads=1",
         ])
-        .current_dir(root)
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            println!("{passed}");
-            0
-        }
-        Ok(output) => {
-            if let Err(error) = std::io::stdout().lock().write_all(&output.stdout) {
-                eprintln!("could not forward development check output: {error}");
-                return 1;
-            }
-            child_exit_code(&output.status)
-        }
-        Err(error) => {
-            eprintln!("could not start development convergence test: {error}");
-            1
-        }
-    }
+        .current_dir(root);
+    cargo_regression::run(
+        WORKFLOW_CONVERGENCE_GATE,
+        file!(),
+        test_name,
+        Some(passed),
+        &mut command,
+    )
 }
 
 fn check_development_convergence_declarations(ci: &str) -> Result<()> {

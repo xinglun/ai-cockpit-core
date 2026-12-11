@@ -179,7 +179,10 @@ fn main() -> ExitCode {
         if phase == "candidate" {
             println!("test {} ... ok", args[5]);
         }
-        if matches!(phase, "crlf" | "candidate") {
+        if phase == "impact" {
+            println!("test workflow_convergence_exercises_native_local_gate_reports ... ok");
+        }
+        if matches!(phase, "crlf" | "candidate" | "windows" | "impact") {
             println!("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
         }
         ExitCode::SUCCESS
