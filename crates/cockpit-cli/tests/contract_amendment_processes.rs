@@ -1850,6 +1850,20 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
         assert_eq!(record["terminationSignal"], 15);
     }
     assert_eq!(record["exitCode"], Value::Null);
+    #[cfg(target_os = "linux")]
+    if mode == "timeout" {
+        assert!(
+            record["terminationSignal"]
+                .as_i64()
+                .is_some_and(|signal| signal > 0),
+            "Linux owned wait must identify the timed-out child termination: {record}"
+        );
+        assert_eq!(
+            record["cleanupUncertainty"],
+            Value::Null,
+            "Linux supervisor must confirm owned cleanup before retry: {record}"
+        );
+    }
     let evidence = root.join(".ai/evidence");
     let prefix = format!("{WORK_ITEM_ID}.verification-attempt.");
     let failed_attempts = fs::read_dir(&evidence)

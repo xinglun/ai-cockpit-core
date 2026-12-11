@@ -785,7 +785,7 @@ pub(crate) fn bound_prior_verification_terminal(
         (None, Some(signal)) if signal > 0 => ObservedCommandResult::Failed,
         _ => return None,
     };
-    if record.timed_out
+    if (record.timed_out && !crate::bound_linux_timeout_wait(&record))
         || record
             .command_result
             .is_some_and(|result| result != terminal)

@@ -6,6 +6,14 @@ macro_rules! exact_node_restart_allowed {
 
 pub(super) use exact_node_restart_allowed;
 
+macro_rules! owned_timeout_wait_is_bound {
+    ($managed:expr, $timed_out:expr, $failed:expr, $no_exit:expr, $signal:expr, $clean:expr) => {
+        ($managed) && ($timed_out) && ($failed) && ($no_exit) && ($signal) && ($clean)
+    };
+}
+
+pub(super) use owned_timeout_wait_is_bound;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RestartTerminal {
     Unconfirmed,

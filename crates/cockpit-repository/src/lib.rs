@@ -156,6 +156,24 @@ mod usage_import;
 pub mod logical_retirement;
 pub mod verification_admission;
 mod verification_restart_rule;
+
+pub(crate) fn bound_linux_timeout_wait(
+    record: &cockpit_verification::VerificationExecutionRecord,
+) -> bool {
+    verification_restart_rule::owned_timeout_wait_is_bound!(
+        cfg!(target_os = "linux") && !record.unmanaged_descendants_unproved,
+        record.timed_out,
+        record.spawned
+            && !record.passed
+            && record.command_result.is_none_or(|result| {
+                result == cockpit_verification::ObservedCommandResult::Failed
+            }),
+        record.exit_code.is_none(),
+        record.termination_signal.is_some_and(|signal| signal > 0),
+        record.cleanup_uncertainty.is_none()
+    )
+}
+
 pub use repository_file_size::assess_repository_file_sizes;
 mod verification_use_case;
 #[cfg(windows)]

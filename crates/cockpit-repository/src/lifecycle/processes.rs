@@ -122,8 +122,9 @@ pub(crate) fn record_process_results(
                 path: path.clone(),
                 message: "spawned process has no Summary start".into(),
             })?;
-        let reaped = !record.timed_out
-            && (record.exit_code.is_some() || record.termination_signal.is_some());
+        let reaped = (!record.timed_out
+            && (record.exit_code.is_some() || record.termination_signal.is_some()))
+            || crate::bound_linux_timeout_wait(record);
         if entry["directChildReaped"] == true && !reaped {
             continue;
         }
