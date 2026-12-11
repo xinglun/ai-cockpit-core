@@ -152,7 +152,8 @@ fn observe_serial(binary: &Path, root: &Path) -> Result<Value> {
         "true",
     ]))?;
     ensure!(
-        verified["passed"] == true && verified["processesSpawned"] == 1,
+        verified["passed"] == true
+            && verified["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
         "serial verification did not execute exactly once"
     );
     Ok(verified)
@@ -611,8 +612,8 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
         "environmentDriftCheckPending": check["pending"],
         "mcpEnvironmentDriftReadOnly": mcp_check["writePerformed"] == false,
         "mcpEnvironmentDriftEventId": event, "affectedProcessDeniedBeforeSpawn": !denied.status.success(),
-        "unrelatedProcessContinued": unrelated["result"]["processesSpawned"] == 1,
-        "changedEnvironmentReexecutedUnrelatedCheck": changed["result"]["processesSpawned"] == 1,
+        "unrelatedProcessContinued": unrelated["result"]["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
+        "changedEnvironmentReexecutedUnrelatedCheck": changed["result"]["processesSpawned"] == cockpit_cli::cross_wi_acceptance::SEPARATE_PROCESSES,
         "recoveryRecorded": inventory["recoveryRecorded"],
         "postRecoveryProcesses": recovered["result"]["processesSpawned"],
         "mcpCoordinationSchemaDigest": schema_digest, "ordinaryWorkItemGuideChecks": guides,
@@ -628,6 +629,7 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
             .context("coordination report is not an object")?
             .clone(),
     );
+    cockpit_cli::cross_wi_acceptance::validate_report(&report)?;
     Ok(report)
 }
 

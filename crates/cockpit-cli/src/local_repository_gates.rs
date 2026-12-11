@@ -1540,23 +1540,26 @@ fn apply_execution_result(
         }
         return Ok(());
     }
-    if exit_code == 0 && gate.id == "conformance_cross_wi_coordination_processes" {
-        match persist_acceptance_evidence(prepared, gate, result, &stdout)? {
-            None => {
-                result["state"] = json!("failed");
-                result["failureCode"] = json!("acceptance_evidence_missing");
-                result["remediation"] = json!(
-                    "restore complete coordination acceptance JSON output within the evidence size limit, then rerun this route"
-                );
+    if exit_code == 0 && gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID {
+        let failure = match persist_acceptance_evidence(prepared, gate, result, &stdout)? {
+            None => Some(("acceptance_evidence_missing", None)),
+            Some(true) => Some(("acceptance_evidence_truncated", None)),
+            Some(false) => cockpit_cli::cross_wi_acceptance::parse_evidence(&stdout)
+                .err()
+                .map(|error| ("acceptance_evidence_invalid", Some(format!("{error:#}")))),
+        };
+        if let Some((code, detail)) = failure {
+            result["state"] = json!("failed");
+            result["failureCode"] = json!(code);
+            result["processExitCode"] = json!(exit_code);
+            result["exitCode"] = json!(1);
+            result["remediation"] = json!(
+                "rerun the cross-WI behavior gate with the candidate Runtime and restore complete, valid acceptance JSON; do not waive missing scenarios"
+            );
+            if let Some(detail) = detail {
+                result["acceptanceEvidenceIssue"] =
+                    json!(detail.chars().take(512).collect::<String>());
             }
-            Some(true) => {
-                result["state"] = json!("failed");
-                result["failureCode"] = json!("acceptance_evidence_truncated");
-                result["remediation"] = json!(
-                    "restore complete coordination acceptance JSON output within the evidence size limit, then rerun this route"
-                );
-            }
-            Some(false) => {}
         }
     }
     if exit_code != 0 {

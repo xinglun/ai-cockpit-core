@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::{Options, write_inventory};
 
-pub(crate) const GATE_ID: &str = "conformance_cross_wi_coordination_processes";
+pub(crate) use cockpit_cli::cross_wi_acceptance::GATE_ID;
 pub(crate) const COMMAND: [&str; 11] = [
     "cargo",
     "run",

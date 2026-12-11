@@ -5,6 +5,9 @@ mod interface_observation;
 mod inventory_observation;
 mod recovery_observation;
 
+use cockpit_cli::cross_wi_acceptance::{
+    DEPENDENT_PROCESSES, LINKED_WORKTREE_COUNT, SEPARATE_PROCESSES,
+};
 use coordination_receipt::ExpectedExecution;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -49,7 +52,8 @@ fn prepare_worktrees(binary: &Path, fixture: &Path) -> io::Result<usize> {
     checked(git(&root).args(["push", "-qu", "origin", "main"]))?;
     checked(git(&root).args(["remote", "set-head", "origin", "main"]))?;
     checked(Command::new(binary).args(["attach", "--repo"]).arg(&root))?;
-    let worktrees = ["wi-a", "wi-b", "wi-c"].map(|name| fixture.join(name));
+    let worktrees: [PathBuf; LINKED_WORKTREE_COUNT] =
+        ["wi-a", "wi-b", "wi-c"].map(|name| fixture.join(name));
     for (checkout, branch) in worktrees
         .iter()
         .zip(["codex/wi-a", "codex/wi-b", "codex/wi-c"])
@@ -179,7 +183,11 @@ fn dependent_result(binary: &Path, fixture: &Path) -> io::Result<Vec<u8>> {
             .args(["--id", "WI-B", "--generation", "1", "--input"])
             .arg(fixture.join("composition.json")),
     )?;
-    coordination_receipt::verify(&output.stdout, &digest, ExpectedExecution::Spawned(2))?;
+    coordination_receipt::verify(
+        &output.stdout,
+        &digest,
+        ExpectedExecution::Spawned(DEPENDENT_PROCESSES),
+    )?;
     Ok(output.stdout)
 }
 
@@ -205,11 +213,11 @@ fn observe_unrelated_compositions(
     let digest = coordination_receipt::binary_digest(binary)?;
     let mut last_environment = None;
     for (temporary, expected) in [
-        (None, ExpectedExecution::Spawned(1)),
+        (None, ExpectedExecution::Spawned(SEPARATE_PROCESSES)),
         (None, ExpectedExecution::Reused),
         (
             Some(fixture.join("composition-tmp-two")),
-            ExpectedExecution::Spawned(1),
+            ExpectedExecution::Spawned(SEPARATE_PROCESSES),
         ),
     ] {
         let mut command = Command::new(binary);

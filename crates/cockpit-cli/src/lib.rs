@@ -1,4 +1,5 @@
 pub mod candidate_version;
+pub mod cross_wi_acceptance;
 pub mod isolation_checkout;
 
 use anyhow::{Context, Result, ensure};
