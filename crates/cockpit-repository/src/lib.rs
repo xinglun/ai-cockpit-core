@@ -1736,6 +1736,7 @@ fn atomic_json(path: &Path, value: &serde_json::Value) -> Result<(), ObserverErr
 mod lifecycle_lock_guard;
 pub(crate) use lifecycle_lock_guard::LifecycleLockGuard;
 pub use lifecycle_lock_guard::archive_transaction::settle_protected_archive_journal;
+pub use lifecycle_lock_guard::{WriterWaitCapture, WriterWaitSample, collect_writer_waits};
 fn acquire_lifecycle_lock(
     root: &Path,
     work_item_id: &str,
