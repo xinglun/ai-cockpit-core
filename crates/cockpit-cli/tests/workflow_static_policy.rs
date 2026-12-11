@@ -1144,28 +1144,23 @@ fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> Str
 }
 
 #[test]
-fn workflow_static_policy_rejects_heavy_jobs_without_light_route_guard() {
-    for (name, label) in [
-        ("windows-runtime-suites", "Windows suite light-route guard"),
-        (
-            "v1-behavioral-oracle",
-            "behavioral oracle light-route guard",
-        ),
-    ] {
+fn workflow_static_policy_rejects_native_platform_jobs_without_full_fallback() {
+    for name in ["windows-runtime-suites", "v1-behavioral-oracle"] {
         let (_temporary, root) = fixture();
         let workflow_path = root.join(".github/workflows/ci.yml");
         let workflow = fs::read_to_string(&workflow_path).unwrap();
         let changed = replace_job_fragment(
             &workflow,
             name,
-            "if: needs.route.result == 'success' && needs.route.outputs.profile != 'light'",
-            "if: needs.route.result == 'success'",
+            "needs.platform-impact.result != 'success' || ",
+            "",
         );
         fs::write(&workflow_path, changed).unwrap();
         let output = run_policy(&root);
         assert!(!output.status.success(), "{name}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(label),
+            String::from_utf8_lossy(&output.stderr)
+                .contains("verified platform guard with full fallback"),
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
