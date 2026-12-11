@@ -3,6 +3,7 @@ mod coordination_confirmed_pause_rule;
 mod coordination_resume_rule;
 mod coordination_tracking_rule;
 mod dependency_cycle;
+mod registration_head_scope;
 use crate::coordination_store::{
     COMPOSITION_RECONCILIATION_PAUSE_PREFIX, COMPOSITION_TRACKING_PREFIX, LockedCoordination,
 };
@@ -37,6 +38,7 @@ use cockpit_verification::{
 };
 pub use composition_supervision::*;
 use dependency_cycle::find_cycles;
+use registration_head_scope::{registration_head_drift_blockers, registration_scope_allows_action};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -62,6 +64,10 @@ pub struct CollaborationProjection {
     pub blockers: BTreeMap<String, Vec<String>>,
     pub cycles: Vec<Vec<String>>,
     pub unknowns: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stale_head_registrations: BTreeMap<String, WorktreeRegistration>,
+    #[serde(skip)]
+    live_reservations: Vec<ResourceReservation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unresolved_resource_reservations: Vec<UnresolvedResourceReservation>,
 }
@@ -275,7 +281,7 @@ impl UnresolvedResourceReservation {
 pub fn collaboration_projection(
     store: &CoordinationStore,
 ) -> Result<CollaborationProjection, CoordinationError> {
-    let inspection = store.inspect()?;
+    let inspection = store.inspect_collaboration()?;
     let unresolved_resource_reservations = inspection
         .unresolved_resource_reservations()
         .map(|(reservation, current_generation)| {
@@ -292,6 +298,8 @@ pub fn collaboration_projection(
         recoveries,
         requests,
         unknowns: inspection.unknowns,
+        stale_head_registrations: inspection.stale_head_registrations,
+        live_reservations: inspection.reservations,
         unresolved_resource_reservations,
         ..CollaborationProjection::default()
     };
@@ -822,7 +830,12 @@ pub fn collaboration_outcome_projection(
             admission_unknowns = admission.unknowns;
             admission.blockers
         }
-        None => Vec::new(),
+        None => registration_head_drift_blockers(
+            &projection.registrations,
+            &projection.stale_head_registrations,
+            &projection.live_reservations,
+            work_item_id,
+        ),
     };
     let mut unknowns = projection.unknowns.clone();
     unknowns.extend(admission_unknowns);
@@ -976,6 +989,11 @@ pub fn collaboration_outcome_projection(
     };
     let next_action = if !unknowns.is_empty() {
         "resolve collaboration recovery unknowns before dependent action"
+    } else if blockers
+        .iter()
+        .any(|blocker| blocker.starts_with(registration_head_scope::HEAD_DRIFT_BLOCKER))
+    {
+        "refresh the named Work Item registration to its current HEAD and generation before retrying this action"
     } else if !blockers.is_empty() {
         "refresh affected dependency and composition evidence"
     } else if !unhandled_requests.is_empty() {
@@ -1641,6 +1659,12 @@ fn evaluate_collaboration_action_from_projection(
             !is_outcome_dependency_blocker(blocker) && !blocker.starts_with("dependency_cycle:")
         });
     }
+    blockers.extend(registration_head_drift_blockers(
+        &projection.registrations,
+        &projection.stale_head_registrations,
+        &projection.live_reservations,
+        work_item_id,
+    ));
     let mut unknowns = projection.unknowns.clone();
     unknowns.append(&mut extra_unknowns);
     if registration.is_none() {
@@ -1713,7 +1737,7 @@ fn evaluate_collaboration_action_from_projection(
     CollaborationAdmission {
         work_item_id: work_item_id.into(),
         generation,
-        allowed: blockers.is_empty() && unknowns.is_empty(),
+        allowed: registration_scope_allows_action(!unknowns.is_empty(), !blockers.is_empty()),
         affected,
         blockers,
         unknowns,
@@ -1882,12 +1906,18 @@ fn verify_composition_identity(
     generation: u64,
     input: &mut CompositionInput,
 ) -> Result<Vec<String>, CoordinationError> {
-    let inspection = store.inspect()?;
+    let inspection = store.inspect_collaboration()?;
     let mut blockers = inspection
         .unknowns
         .into_iter()
         .map(|unknown| format!("coordination_unknown:{unknown}"))
         .collect::<Vec<_>>();
+    blockers.extend(registration_head_drift_blockers(
+        &inspection.registrations,
+        &inspection.stale_head_registrations,
+        &inspection.reservations,
+        work_item_id,
+    ));
     let registrations = inspection
         .registrations
         .into_iter()
@@ -2350,6 +2380,17 @@ where
         return Err(CoordinationError::RecoveryRequired(format!(
             "cannot publish an outcome while coordination facts are unknown: {}",
             projection.unknowns.join(", ")
+        )));
+    }
+    if !projection.stale_head_registrations.is_empty() {
+        return Err(CoordinationError::RecoveryRequired(format!(
+            "refresh the current registrations before publishing an outcome: {}",
+            projection
+                .stale_head_registrations
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
         )));
     }
     let provider = projection

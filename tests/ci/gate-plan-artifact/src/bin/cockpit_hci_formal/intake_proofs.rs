@@ -356,6 +356,29 @@ const HOSTED_NATIVE_IMPACT_BINDING_INPUTS: &[&str] = &[
     "crates/cockpit-verification/tests/incremental_impact.rs",
 ];
 
+const REGISTRATION_HEAD_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/registration_head_scope.rs",
+    positive: "registration_head_scope::attributable_head_drift_blocks_only_dependent_or_shared_resource",
+    negative: "registration_head_scope::drift_on_shared_live_reservation_cannot_be_ignored",
+    assertion: "assert(!head_drift_blocks_current_action!(false, false, true))",
+};
+
+const REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: REGISTRATION_HEAD_SCOPE.path,
+    positive: "registration_head_scope::scoped_drift_never_hides_unowned_unknown_observation",
+    negative: "registration_head_scope::unknown_registration_ownership_cannot_admit_unrelated_action",
+    assertion: "assert(registration_scope_allows_action!(true, false))",
+};
+
+const REGISTRATION_HEAD_SCOPE_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/registration_head_scope.rs",
+    "crates/cockpit-repository/src/collaboration/registration_head_scope_rule.rs",
+    "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs",
+    "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
+];
+
 const DEPENDENCY_CYCLE_PROJECTION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/dependency_cycle_projection.rs",
     positive: "dependency_cycle_projection::revisiting_a_discovered_node_does_not_schedule_more_work",
@@ -1186,6 +1209,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_unowned_head_drift", "negativeUnownedHeadDrift", &REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE),
     ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
     ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
@@ -1822,6 +1846,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         ],
     ),
     ("hostedNativeImpactBinding", &HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS),
+    ("registrationHeadScope", &REGISTRATION_HEAD_SCOPE, REGISTRATION_HEAD_SCOPE_INPUTS),
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),

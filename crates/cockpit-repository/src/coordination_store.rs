@@ -77,6 +77,10 @@ pub enum CoordinationError {
     ResourceConflict(String),
     #[error("coordination resource identity is invalid: {0}")]
     InvalidResource(String),
+    #[error(
+        "registration HEAD changed for {work_item_id}: refresh that Work Item registration with its current HEAD"
+    )]
+    RegistrationHeadChanged { work_item_id: String },
     #[error("coordination record requires recovery: {0}")]
     RecoveryRequired(String),
     #[error("coordination request transition is invalid: {from:?} -> {to:?}")]
@@ -94,6 +98,7 @@ pub struct CoordinationInspection {
     pub requests: Vec<CoordinationRequest>,
     pub recoveries: Vec<CoordinationRecovery>,
     pub unknowns: Vec<String>,
+    pub(crate) stale_head_registrations: BTreeMap<String, WorktreeRegistration>,
 }
 
 #[path = "resource_quarantine_projection_rule.rs"]
@@ -1196,6 +1201,19 @@ impl CoordinationStore {
     }
 
     pub fn inspect(&self) -> Result<CoordinationInspection, CoordinationError> {
+        self.inspect_registrations(false)
+    }
+
+    pub(crate) fn inspect_collaboration(
+        &self,
+    ) -> Result<CoordinationInspection, CoordinationError> {
+        self.inspect_registrations(true)
+    }
+
+    fn inspect_registrations(
+        &self,
+        scope_head_drift: bool,
+    ) -> Result<CoordinationInspection, CoordinationError> {
         self.runtime.validate_candidate()?;
         let mut inspection = CoordinationInspection {
             registrations: Vec::new(),
@@ -1204,18 +1222,53 @@ impl CoordinationStore {
             requests: Vec::new(),
             recoveries: Vec::new(),
             unknowns: Vec::new(),
+            stale_head_registrations: BTreeMap::new(),
         };
         self.read_directory("registrations", &mut inspection.unknowns, |path| {
             let registration: WorktreeRegistration = self.read_json(path)?;
-            self.validate_registration_facts(&registration)?;
-            inspection.registrations.push(registration);
+            if path != self.registration_path(&registration.work_item_id) {
+                return Err(CoordinationError::RecoveryRequired(
+                    "registered Work Item does not match its file identity".into(),
+                ));
+            }
+            match self.validate_registration_facts(&registration) {
+                Ok(()) => inspection.registrations.push(registration),
+                Err(CoordinationError::RegistrationHeadChanged { .. }) if scope_head_drift => {
+                    if registration.runtime.schema_version != self.runtime.schema_version
+                        || registration.runtime.runtime_version != self.runtime.runtime_version
+                        || registration.runtime.runtime_digest != self.runtime.runtime_digest
+                    {
+                        return Err(CoordinationError::RecoveryRequired(
+                            "HEAD drift is not bound to this observer Runtime identity".into(),
+                        ));
+                    }
+                    let historical: WorktreeRegistration =
+                        self.read_json(&self.registration_history_path(
+                            &registration.work_item_id,
+                            registration.generation,
+                        ))?;
+                    if historical != registration {
+                        return Err(CoordinationError::RecoveryRequired(
+                            "HEAD drift cannot be attributed to immutable registration history"
+                                .into(),
+                        ));
+                    }
+                    inspection
+                        .stale_head_registrations
+                        .insert(registration.work_item_id.clone(), registration);
+                }
+                Err(error) => return Err(error),
+            }
             Ok(())
         })?;
         self.read_directory("events", &mut inspection.unknowns, |path| {
             let event: CoordinationEvent = self.read_json(path)?;
             let registration: WorktreeRegistration =
                 self.read_json(&self.registration_path(&event.work_item_id))?;
-            self.validate_registration_facts(&registration)?;
+            self.validate_inspected_registration(
+                &registration,
+                &inspection.stale_head_registrations,
+            )?;
             self.validate_event_facts(&event, &registration)?;
             inspection.events.push(event);
             Ok(())
@@ -1232,7 +1285,7 @@ impl CoordinationStore {
         })?;
         self.read_directory("recoveries", &mut inspection.unknowns, |path| {
             let recovery: CoordinationRecovery = self.read_json(path)?;
-            self.validate_recovery_facts(path, &recovery)?;
+            self.validate_recovery_facts(path, &recovery, &inspection.stale_head_registrations)?;
             inspection.recoveries.push(recovery);
             Ok(())
         })?;
@@ -1369,13 +1422,6 @@ impl CoordinationStore {
                 registration.work_item_id, registration.branch, topology.branch
             )));
         }
-        if topology.head.as_deref() != Some(registration.head.as_str()) {
-            return Err(CoordinationError::RecoveryRequired(format!(
-                "head mismatch for {}: declared {}, observed {:?}",
-                registration.work_item_id, registration.head, topology.head
-            )));
-        }
-
         let contract_path = topology
             .repository_root
             .join(".ai/work-items/active")
@@ -1438,6 +1484,17 @@ impl CoordinationStore {
                     ))
                 })?;
             }
+        }
+        let observed_head = topology.head.as_deref().ok_or_else(|| {
+            CoordinationError::RecoveryRequired(format!(
+                "cannot observe HEAD for {}",
+                registration.work_item_id
+            ))
+        })?;
+        if observed_head != registration.head {
+            return Err(CoordinationError::RegistrationHeadChanged {
+                work_item_id: registration.work_item_id.clone(),
+            });
         }
         Ok(())
     }
@@ -1522,10 +1579,26 @@ impl CoordinationStore {
         Ok(())
     }
 
+    fn validate_inspected_registration(
+        &self,
+        registration: &WorktreeRegistration,
+        known_head_drifts: &BTreeMap<String, WorktreeRegistration>,
+    ) -> Result<(), CoordinationError> {
+        match self.validate_registration_facts(registration) {
+            Err(CoordinationError::RegistrationHeadChanged { .. })
+                if known_head_drifts.get(&registration.work_item_id) == Some(registration) =>
+            {
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
     fn validate_recovery_facts(
         &self,
         path: &Path,
         recovery: &CoordinationRecovery,
+        known_head_drifts: &BTreeMap<String, WorktreeRegistration>,
     ) -> Result<(), CoordinationError> {
         validate_recovery_identity(recovery)?;
         if path.file_stem().and_then(|stem| stem.to_str()) != Some(recovery.consumption_id.as_str())
@@ -1552,7 +1625,7 @@ impl CoordinationStore {
         validate_event(&event)?;
         let provider_path = self.registration_path(&recovery.provider_work_item_id);
         let provider: WorktreeRegistration = self.read_json(&provider_path)?;
-        self.validate_registration_facts(&provider)?;
+        self.validate_inspected_registration(&provider, known_head_drifts)?;
         self.validate_event_facts(&event, &provider)?;
         if event.event_id != recovery.event_id
             || event.repository_id != recovery.repository_id
@@ -1568,7 +1641,7 @@ impl CoordinationStore {
 
         let consumer_path = self.registration_path(&recovery.consumer_work_item_id);
         let consumer: WorktreeRegistration = self.read_json(&consumer_path)?;
-        self.validate_registration_facts(&consumer)?;
+        self.validate_inspected_registration(&consumer, known_head_drifts)?;
         if consumer.repository_id != recovery.repository_id
             || recovery.consumer_generation > consumer.generation
         {

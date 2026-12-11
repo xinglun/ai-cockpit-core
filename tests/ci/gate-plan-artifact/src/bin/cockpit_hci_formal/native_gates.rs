@@ -257,6 +257,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ),
     ("ci_hci_mixed_governance_native_dispatch", &["mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state"]),
     ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_all_component_members_only_are_blocked"]),
+    ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
     ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller"]),
     ("ci_hci_ordinary_archive_manifest_origin", &[

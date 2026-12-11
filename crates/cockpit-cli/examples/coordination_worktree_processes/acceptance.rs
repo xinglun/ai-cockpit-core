@@ -536,7 +536,47 @@ pub(super) fn run(binary: &Path, repository: &Path) -> Result<Value> {
             "unrelated-composition",
         ),
     )?;
+    let prior_provider_head = git_text(&a.root, &["rev-parse", "HEAD"])?;
+    git_text(
+        &a.root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "independent provider progress",
+        ],
+    )?;
+    ensure!(git_text(&a.root, &["rev-parse", "HEAD"])? != prior_provider_head);
+    ensure!(
+        inspect()?["staleHeadRegistrations"][a.id]["head"] == prior_provider_head,
+        "known stale provider must be visible without treating old registration as current"
+    );
+    let held = runtime_call(binary, &b.root, &["work-item", "composition"])
+        .args(["--id", b.id, "--generation", "1", "--input"])
+        .arg(&dependent_path)
+        .output()?;
+    ensure!(
+        !held.status.success()
+            && String::from_utf8_lossy(&held.stderr)
+                .contains("registration_head_refresh_required:WI-A")
+            && !marker.exists(),
+        "a known provider HEAD drift must hold actual dependent execution before spawn: {:?}",
+        held
+    );
+    let outcome = output_json(&mut runtime_call(
+        binary,
+        &b.root,
+        &["work-item", "outcome", "--id", b.id, "--json"],
+    ))?;
+    ensure!(
+        outcome["collaboration"]["state"] == "blocked"
+            && outcome["collaboration"]["nextAction"]
+                .as_str()
+                .is_some_and(|action| action.contains("current HEAD and generation")),
+        "dependent Outcome must name the next legal recovery: {outcome}"
+    );
     let observations = super::observe_unrelated_compositions(binary, &fixture)?;
+    git_text(&a.root, &["reset", "--soft", &prior_provider_head])?;
     let [unrelated, repeated, changed] = observations.as_slice() else {
         anyhow::bail!("expected three unrelated composition receipts")
     };
