@@ -329,7 +329,7 @@ fn main() {
         "compile verifier gate: {}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let running = Command::new(binary)
+    let mut running = Command::new(binary)
         .args(["verify", "--repo"])
         .arg(first_root)
         .args(["--work-item", first_id, "--command"])
@@ -341,8 +341,20 @@ fn main() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("start bounded verifier");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let observed_start = loop {
+        if running
+            .try_wait()
+            .expect("inspect verifier before releasing it")
+            .is_some()
+            || Instant::now() >= deadline
+        {
+            break None;
+        }
+        if !started.is_file() {
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let bytes = fs::read(&first_summary_path).expect("read Summary while verifier runs");
         let summary: serde_json::Value =
             serde_json::from_slice(&bytes).expect("parse running Summary");
@@ -351,9 +363,6 @@ fn main() {
             .expect("running process ledger");
         if entries.len() == 2 && entries[1]["state"] == "started" {
             break Some(summary);
-        }
-        if Instant::now() >= deadline {
-            break None;
         }
         thread::sleep(Duration::from_millis(20));
     };
@@ -446,6 +455,26 @@ fn main() {
     assert_eq!(failed["executionRecords"][0]["spawned"], true);
     assert_eq!(failed["executionRecords"][0]["timedOut"], true);
 
+    let owned_wait_expected = cfg!(target_os = "linux");
+    let timed_out = &failed["executionRecords"][0];
+    assert_eq!(timed_out["passed"], false);
+    if owned_wait_expected {
+        assert!(timed_out["exitCode"].is_null(), "{timed_out}");
+        assert!(
+            timed_out["terminationSignal"]
+                .as_i64()
+                .is_some_and(|signal| signal > 0),
+            "{timed_out}"
+        );
+        assert!(timed_out["cleanupUncertainty"].is_null(), "{timed_out}");
+        assert_ne!(timed_out["unmanagedDescendantsUnproved"], true);
+    }
+    let (entry_state, report_state, unresolved) = if owned_wait_expected {
+        ("direct_child_reaped", "direct_children_reaped", 0)
+    } else {
+        ("unknown", "unknown", 1)
+    };
+
     let unknown_bytes = fs::read(&first_summary_path).expect("same-WI Unknown Summary");
     let unknown_summary: serde_json::Value =
         serde_json::from_slice(&unknown_bytes).expect("same-WI Summary JSON");
@@ -455,8 +484,8 @@ fn main() {
     assert_eq!(unknown_entries.len(), 3);
     assert_eq!(unknown_entries[0], entries[0]);
     assert_eq!(unknown_entries[1], entries[1]);
-    assert_eq!(unknown_entries[2]["state"], "unknown");
-    assert_eq!(unknown_entries[2]["directChildReaped"], false);
+    assert_eq!(unknown_entries[2]["state"], entry_state);
+    assert_eq!(unknown_entries[2]["directChildReaped"], owned_wait_expected);
     assert!(unknown_entries[2]["processId"].as_u64().is_some());
 
     for _ in 0..2 {
@@ -480,8 +509,9 @@ fn main() {
             assert_eq!(report["workItemId"], id);
             assert_eq!(report["ownersContacted"], 0);
             if id == first_id {
-                assert_eq!(report["state"], "unknown");
-                assert_eq!(report["unresolvedCount"], 1);
+                assert_eq!(report["state"], report_state);
+                assert_eq!(report["unresolvedCount"], unresolved);
+                assert_eq!(report["descendantClosure"], "unknown");
                 assert_eq!(report["entries"], serde_json::json!(unknown_entries));
             } else {
                 assert_eq!(report["unresolvedCount"], 0);

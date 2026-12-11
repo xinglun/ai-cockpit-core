@@ -189,6 +189,7 @@ fn process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unch
     let wi = "WI-CLI-MCP-USAGE";
     let mut child = Command::new("git")
         .args(["hash-object", "--stdin"])
+        .current_dir(first.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

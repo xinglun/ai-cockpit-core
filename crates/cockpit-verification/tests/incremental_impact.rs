@@ -720,3 +720,45 @@ fn shared_hosted_hci_selection_rejects_missing_or_final_scope() {
     witnessed["observation"]["state"] = json!("unknown");
     assert!(hosted_hci_impact(&manifest, &route, &witnessed).is_none());
 }
+
+#[test]
+fn work_item_process_cleanup_follows_the_receipt_producer_and_reap_rule() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    for (path, mode) in [
+        (
+            "crates/cockpit-repository/src/verification_restart_rule.rs",
+            SelectionMode::Incremental,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/native_process.rs",
+            SelectionMode::Full,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/receipt.rs",
+            SelectionMode::Full,
+        ),
+        (
+            "crates/cockpit-verification/src/execution/scheduler.rs",
+            SelectionMode::Full,
+        ),
+    ] {
+        let selected =
+            select_manifest_development_gates(&manifest, &required, &[modified(path)], false);
+        assert_eq!(selected.mode, mode, "{path}");
+        assert!(
+            selected
+                .gate_ids
+                .iter()
+                .any(|id| id == "ci_hci_work_item_process_cleanup"),
+            "direct process cleanup consumer omitted: {path}",
+        );
+    }
+}
