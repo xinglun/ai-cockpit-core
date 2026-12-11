@@ -15,7 +15,9 @@ const VERIFIED_NO_CHANGE: &str = "verified_no_change";
 
 #[path = "incremental_impact/hosted_hci.rs"]
 mod hosted_hci;
-pub use hosted_hci::{HostedHciImpact, hosted_hci_impact, unchanged_hci_witness};
+pub use hosted_hci::{
+    HostedHciImpact, hosted_hci_impact, supports_hosted_impact_stage, unchanged_hci_witness,
+};
 pub use selection::{
     ChangeKind, ChangedPath, GateInputs, GateSelection, SelectionMode, select_development_gates,
 };

@@ -492,9 +492,10 @@ fn require_completed_capture(stop: Option<session::Stop>, label: &str) -> Result
 pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
     use super::hosted_optional_impact::{copy_verified_image, route_matches, workspace_matches};
 
-    if prepared.route.stage != "pull_request"
-        || prepared.route.contract_path.is_some()
-        || prepared.route.selected_profile == "strict"
+    if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+        &prepared.route.stage,
+    ) || prepared.route.contract_path.is_some()
+        || (prepared.route.stage != "merge" && prepared.route.selected_profile == "strict")
     {
         anyhow::bail!("hosted route requires full impact verification");
     }
@@ -579,7 +580,9 @@ pub(super) fn optional_impact(
     if let Some(witness) = cockpit_verification::incremental_impact::unchanged_hci_witness(
         hci,
         &gate.id,
-        prepared.route.stage == "pull_request",
+        cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+            &prepared.route.stage,
+        ),
     ) {
         return Some(witness.clone());
     }

@@ -665,6 +665,58 @@ fn shared_hosted_hci_selection_rejects_missing_or_final_scope() {
     assert_eq!(skipped["receiptDigest"], witnessed["receiptDigest"]);
     assert!(unchanged_hci_witness(Some(&impact), "ci_hci_unaffected", false).is_none());
     assert!(unchanged_hci_witness(None, "ci_hci_unaffected", true).is_none());
+    let mut push_route = route.clone();
+    push_route["stage"] = json!("merge");
+    push_route["baseRevision"] = json!("fixture-before");
+    let mut push = witnessed.clone();
+    push["eventName"] = json!("push");
+    push["testedRevision"] = push_route["headRevision"].clone();
+    push["observation"]["baseRevision"] = push_route["baseRevision"].clone();
+    let impact = hosted_hci_impact(&manifest, &push_route, &push)
+        .expect("ordinary quality push has the same verified impact semantics");
+    assert!(unchanged_hci_witness(Some(&impact), "ci_hci_changed", true).is_none());
+    assert!(unchanged_hci_witness(Some(&impact), "ci_hci_unaffected", true).is_some());
+    assert!(hosted_hci_impact(&manifest, &route, &push).is_none());
+    let mut release = push_route.clone();
+    release["stage"] = json!("release");
+    assert!(hosted_hci_impact(&manifest, &release, &push).is_none());
+    push["observation"]["baseRevision"] = json!("another-before");
+    assert!(hosted_hci_impact(&manifest, &push_route, &push).is_none());
+    push["observation"]["baseRevision"] = push_route["baseRevision"].clone();
+    push["observation"]["changes"] = json!([]);
+    let unchanged = hosted_hci_impact(&manifest, &push_route, &push).unwrap();
+    assert_eq!(unchanged.unchanged_gate_ids.len(), 2);
+    let production = include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+    let manifest_json = serde_json::from_slice(production).unwrap();
+    let production = cockpit_verification::gate_plan::load_manifest(production).unwrap();
+    let input = cockpit_verification::gate_plan::GatePlanInput {
+        base_revision: "fixture-before".into(),
+        head_revision: "fixture-head".into(),
+        stage: "merge".into(),
+        risk: "normal".into(),
+        requested_profile: None,
+        changed_paths: vec!["docs/unrelated.md".into()],
+        manifest_digest: "sha256:fixture".into(),
+        contract_path: None,
+        contract_digest: None,
+        contract_risk: None,
+    };
+    let actual = cockpit_verification::gate_plan::plan_gate_route(&production, &input).unwrap();
+    assert_eq!(actual.selected_profile, "strict");
+    let actual = serde_json::to_value(actual).unwrap();
+    push["observation"]["changes"] = json!([{"path":"docs/unrelated.md","kind":"modified"}]);
+    let bound = hosted_hci_impact(&manifest_json, &actual, &push).unwrap();
+    assert!(
+        bound
+            .unchanged_gate_ids
+            .contains("ci_hci_receipt_replacement_retry")
+    );
+    let mut explicitly_strict = actual.clone();
+    explicitly_strict["requestedProfile"] = json!("strict");
+    assert!(hosted_hci_impact(&manifest_json, &explicitly_strict, &push).is_none());
+    let mut security_path = actual.clone();
+    security_path["pathDecisions"][0]["profile"] = json!("strict");
+    assert!(hosted_hci_impact(&manifest_json, &security_path, &push).is_none());
     witnessed["observation"]["state"] = json!("unknown");
     assert!(hosted_hci_impact(&manifest, &route, &witnessed).is_none());
 }

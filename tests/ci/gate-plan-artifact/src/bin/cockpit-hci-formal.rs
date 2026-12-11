@@ -22,7 +22,7 @@ mod gate_scope_matching;
 mod selection;
 #[path = "../../../../../crates/cockpit-verification/src/incremental_impact/hosted_hci.rs"]
 mod hosted_hci;
-use hosted_hci::{HostedHciImpact, hosted_hci_impact, unchanged_hci_witness};
+use hosted_hci::{HostedHciImpact, hosted_hci_impact, supports_hosted_impact_stage, unchanged_hci_witness};
 
 #[cfg(test)]
 #[path = "cockpit_hci_formal/bounded_phase_tests.rs"]
@@ -763,10 +763,27 @@ fn independently_verified_native_impact_until(
     quality: &Value,
     deadline: Deadline,
 ) -> Result<Option<HostedHciImpact>> {
+    let event = (quality["eventName"] == "push")
+        .then(|| tested_impact::trusted_push_event(revision)).flatten();
+    independently_verified_native_impact_from_event(source, revision, plan, manifest, quality, event.as_ref(), deadline)
+}
+
+fn independently_verified_native_impact_from_event(
+    source: &Path,
+    revision: &str,
+    plan: &Value,
+    manifest: &Value,
+    quality: &Value,
+    push_event: Option<&Value>,
+    deadline: Deadline,
+) -> Result<Option<HostedHciImpact>> {
+    if !plan["stage"].as_str().is_some_and(supports_hosted_impact_stage) {
+        return Ok(None);
+    }
     let Ok(verified) = read_json(source, "target/ci-tested-impact.json") else {
         return Ok(None);
     };
-    let Some(changes) = bounded_tested_changes(source, revision, plan, quality, None, deadline)? else {
+    let Some(changes) = bounded_tested_changes(source, revision, plan, quality, push_event, deadline)? else {
         return Ok(None);
     };
     Ok((|| {

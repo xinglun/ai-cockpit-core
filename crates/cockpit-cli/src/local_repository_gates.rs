@@ -633,9 +633,11 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     };
     #[cfg(target_os = "linux")]
     let hosted_impact = (prepared.is_hosted()
-        && prepared.route.stage == "pull_request"
+        && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+            &prepared.route.stage,
+        )
         && prepared.route.contract_path.is_none()
-        && prepared.route.selected_profile != "strict")
+        && (prepared.route.stage == "merge" || prepared.route.selected_profile != "strict"))
         .then(|| hosted::verified_hosted_impact(prepared));
     #[cfg(target_os = "linux")]
     let hosted_hci = (|| {

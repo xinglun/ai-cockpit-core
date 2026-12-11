@@ -505,6 +505,42 @@ fn native_hci_impact_rebinds_receipt_to_the_actual_tested_pr() {
     impact["testedTree"] = json!(first);
     put(&impact);
     assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
+    let mut push_plan = plan.clone();
+    push_plan["stage"] = json!("merge");
+    push_plan["baseRevision"] = json!(first);
+    push_plan["headRevision"] = json!(tested);
+    let mut push_quality = quality.clone();
+    push_quality["eventName"] = json!("push");
+    push_quality["sourceHeadRevision"] = json!(tested);
+    push_quality["routeHeadRevision"] = json!(tested);
+    let event = json!({"before": first, "after": tested});
+    impact["eventName"] = json!("push");
+    impact["sourceHeadRevision"] = json!(tested);
+    impact["testedTree"] = json!(tree);
+    impact["routeDigest"] = json!(sha256_json(&push_plan).unwrap());
+    put(&impact);
+    let replay = |plan: &Value, event: Option<&Value>| {
+        independently_verified_native_impact_from_event(
+            source,
+            &tested,
+            plan,
+            &manifest,
+            &push_quality,
+            event,
+            Deadline::after(std::time::Duration::from_secs(60)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        replay(&push_plan, Some(&event)).unwrap().unchanged_gate_ids,
+        BTreeSet::from(["ci_hci_unchanged".into()])
+    );
+    assert!(replay(&push_plan, None).is_none());
+    let wrong = json!({"before": head, "after": tested});
+    assert!(replay(&push_plan, Some(&wrong)).is_none());
+    let mut release = push_plan.clone();
+    release["stage"] = json!("release");
+    assert!(replay(&release, Some(&event)).is_none());
     fs::remove_file(path).unwrap();
     assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
 }
