@@ -125,7 +125,25 @@ const fn sections(paths: [&'static str; 3], headings: [&'static str; 3]) -> [Sec
     ]
 }
 
+const UPGRADE: [Section; 3] = sections(
+    [
+        "docs/reference/upgrade.md",
+        "docs/reference/upgrade.ja.md",
+        "docs/reference/upgrade.zh-CN.md",
+    ],
+    ["Runtime upgrade", "Runtime upgrade", "Runtime 升级"],
+);
+const UPGRADE_NAVIGATION: Section = Section {
+    path: "docs/upgrade.md",
+    heading: "Upgrade",
+};
+
 const RULES: &[Rule] = &[
+    Rule {
+        id: "runtime.upgrade",
+        owner: UPGRADE,
+        delegates: &[],
+    },
     Rule {
         id: "authorization.bounded-task",
         owner: sections(AUTHORIZATION, BOUNDED_TASK),
@@ -187,6 +205,7 @@ const RULES: &[Rule] = &[
 
 pub(super) fn check(root: &Path, findings: &mut Vec<String>) {
     rule_authority::check(root, RULES, findings);
+    rule_authority::check_compatibility_entry(root, UPGRADE_NAVIGATION, UPGRADE[0], findings);
 }
 
 pub(super) fn check_declared_rules(path: &Path, text: &str, findings: &mut Vec<String>) {

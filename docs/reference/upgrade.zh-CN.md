@@ -21,6 +21,10 @@ capabilityClaims:
 
 ## Runtime 升级
 
+Rule ID: `runtime.upgrade`
+
+保留旧 Runtime 是为了在需要时由操作人选择并恢复已验证的旧二进制。仓库迁移只能按另行评审的备份和恢复计划回退。本版本不承诺自动回滚，也不承诺所有升级失败都能恢复。
+
 安装前使用不可变公开 Release archive，并验证 manifest、SHA-256 和 Runtime identity。保留当前 Runtime 以便回滚，直到新 binary 通过 doctor 和 release acceptance。安装后每个仓库仍需显式 attach 和 request-scoped 命令：
 
 ```sh

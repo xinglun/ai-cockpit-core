@@ -21,6 +21,10 @@ Installed Runtime の upgrade と repository schema migration は別の操作で
 
 ## Runtime upgrade
 
+Rule ID: `runtime.upgrade`
+
+旧 Runtime を残すのは、必要に応じて検証済みの旧バイナリーを運用者が選んで戻すためです。repository migration の復旧は、別途レビューしたバックアップと復旧計画に従う場合に限ります。自動 rollback や、あらゆる upgrade 失敗からの一律の復旧は保証しません。
+
 インストール前に immutable public Release archive を使い、manifest、SHA-256、runtime identity を検証します。新 binary が doctor と release acceptance を通るまで、rollback 用に現在の Runtime を残します。インストール後も各 repository には明示的な attach と request-scoped command が必要です。
 
 ```sh

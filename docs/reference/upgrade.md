@@ -24,6 +24,10 @@ decision.
 
 ## Runtime upgrade
 
+Rule ID: `runtime.upgrade`
+
+Keeping the preceding Runtime is an operator-managed fallback: choose and restore the previously verified binary if needed. A repository migration can be reverted only under its separately reviewed backup and recovery plan. This does not promise an automatic rollback or general recovery for every failed upgrade.
+
 Use an immutable public Release archive and verify its manifest, SHA-256, and
 runtime identity before installation. Keep the current Runtime available for
 rollback until the new binary passes its local doctor and release acceptance.

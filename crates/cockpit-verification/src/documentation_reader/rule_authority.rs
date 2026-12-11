@@ -48,6 +48,41 @@ pub(super) fn check_declared_rules(
     }
 }
 
+pub(super) fn check_compatibility_entry(
+    root: &Path,
+    from: Section,
+    owner: Section,
+    findings: &mut Vec<String>,
+) {
+    match read_page(root, from.path) {
+        Ok(text) if is_compatibility_navigation(&text, from, owner) => {}
+        Ok(_) => findings.push(format!(
+            "{}: keep the compatibility page as authority: navigation with only its title and one link to {}#{}; edit the registered owner instead and rerun documentation acceptance",
+            from.path, owner.path, anchor(owner.heading),
+        )),
+        Err(reason) => findings.push(format!("{}: cannot read compatibility navigation: {reason}; restore its link to {}", from.path, owner.path)),
+    }
+}
+
+fn is_compatibility_navigation(text: &str, from: Section, owner: Section) -> bool {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return false;
+    }
+    let mut authority = lines
+        .by_ref()
+        .take_while(|line| *line != "---")
+        .filter_map(|line| line.strip_prefix("authority:").map(str::trim));
+    if authority.next() != Some("navigation") || authority.next().is_some() {
+        return false;
+    }
+    let title = format!("# {}", from.heading);
+    let mut body = lines.map(str::trim_end).filter(|line| !line.is_empty());
+    body.next() == Some(&title)
+        && body.next().is_some_and(|line| links_to(line, from, owner))
+        && body.next().is_none()
+}
+
 fn read_page(root: &Path, relative: &str) -> Result<String, String> {
     let mut path = root.to_owned();
     let components = Path::new(relative).components();

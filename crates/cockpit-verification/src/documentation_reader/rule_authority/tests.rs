@@ -203,3 +203,30 @@ fn declaration_in_an_unregistered_page_is_red_but_a_fenced_example_is_not_author
     );
     assert!(findings[0].contains("outside its registered owner section"));
 }
+
+#[test]
+fn compatibility_page_cannot_restate_a_rule_or_claim_authority() {
+    let from = Section {
+        path: "docs/upgrade.md",
+        heading: "Upgrade",
+    };
+    let owner = Section {
+        path: "docs/reference/upgrade.md",
+        heading: "Runtime upgrade",
+    };
+    let legacy = "---\nauthor: Ray\nauthority: navigation\ncapabilityClaims: [runtime_upgrade]\n---\n\n# Upgrade\n\n[Guide](reference/upgrade.md#runtime-upgrade)\n";
+    assert!(is_compatibility_navigation(legacy, from, owner));
+    for bad in [
+        legacy.replace("authority: navigation", "authority: canonical"),
+        legacy.replace(
+            "authority: navigation",
+            "authority: navigation\nauthority: canonical",
+        ),
+        legacy.replace("upgrade.md#", "upgrade.ja.md#"),
+        legacy.replace("#runtime-upgrade", "#upgrade"),
+        legacy.replace("[Guide]", "    [Guide]"),
+        format!("{legacy}\n# Independent rule\nKeep an unverified binary.\n"),
+    ] {
+        assert!(!is_compatibility_navigation(&bad, from, owner), "{bad}");
+    }
+}
