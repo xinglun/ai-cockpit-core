@@ -236,3 +236,31 @@ fn strict_repository_route_cannot_drop_gates_or_be_downgraded() {
         Err(GatePlanError::Profile(detail)) if detail.contains("lower") || detail.contains("downgrade")
     ));
 }
+
+#[test]
+fn release_keeps_every_registered_gate_for_empty_and_docs_only_changes() {
+    let manifest = repository_manifest();
+    let all_ids = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    for changed_paths in [vec![], vec!["docs/release/distribution.md".to_owned()]] {
+        let mut input = GatePlanInput {
+            stage: "release".into(),
+            risk: "normal".into(),
+            changed_paths,
+            ..GatePlanInput::default()
+        };
+        let route = plan_gate_route(&manifest, &input).expect("release route");
+        assert_eq!(route.selected_profile, "strict");
+        assert_eq!(route.required_gate_ids, all_ids);
+        assert_eq!(route.execution_order.len(), all_ids.len());
+
+        input.requested_profile = Some("light".into());
+        assert!(matches!(
+            plan_gate_route(&manifest, &input),
+            Err(GatePlanError::Profile(_))
+        ));
+    }
+}
