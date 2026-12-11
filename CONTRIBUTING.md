@@ -25,6 +25,21 @@ historical evidence; do not weaken a gate to make a check pass. Use the
 human-facing Outcome handoff with its 🟢/🟡/🔴 marker before finish, archive,
 merge, close, or release progression.
 
+## Build a local development Runtime
+
+Contributors can build an executable from the checked-out source with the
+workspace toolchain pinned in `rust-toolchain.toml`. This is a development build,
+not an official package or release acceptance evidence. When reproducing an
+older build, verify the source tag and follow the toolchain pinned by that source.
+
+```sh
+cargo install --path crates/cockpit-cli --locked --root "$HOME/.local" --bin ai-cockpit
+"$HOME/.local/bin/ai-cockpit" --version
+```
+
+On Windows PowerShell, use `cargo install --path crates/cockpit-cli --locked --bin ai-cockpit`
+and then `ai-cockpit --version`. Cargo installs to the current user's bin directory.
+
 ## Rust Engineering Standards
 
 Use the Rust toolchain pinned in `rust-toolchain.toml` for workspace and release
