@@ -365,6 +365,30 @@ const FINISH_REPORT_PROTECTION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/closeout_recovery/configured_finish.rs",
 ];
 
+const PARALLEL_CANDIDATE_IMPACT_REPORT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
+    positive: "parallel_candidate_impact_report::omission_requires_current_unselected_impact",
+    negative: "parallel_candidate_impact_report::stale_candidate_can_claim_an_omitted_gate",
+    assertion: "assert(omitted)",
+};
+
+const PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::recorded_prelaunch_refusal_requires_exact_no_spawn_and_no_cleanup",
+    negative: "parallel_candidate_impact_report::missing_native_prelaunch_record_can_prove_no_spawn",
+    assertion: "assert(accepted)",
+};
+
+const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
+    "crates/cockpit-cli/src/native_gate_execution.rs",
+    "crates/cockpit-cli/src/development_impact.rs",
+    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-verification/src/incremental_impact.rs",
+    "crates/cockpit-cli/tests/parallel_wi_impact.rs",
+];
+
 const VERIFIED_NO_CHANGE_DEVELOPMENT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-verification/tests/formal/verified_no_change_development.rs",
     positive: "verified_no_change_development::development_skip_is_bound",
@@ -1179,6 +1203,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
     ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
     ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
@@ -1783,6 +1808,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
+    ("parallelCandidateImpactReport", &PARALLEL_CANDIDATE_IMPACT_REPORT, PARALLEL_CANDIDATE_IMPACT_INPUTS),
     (
         "verifiedNoChangeDevelopment",
         &VERIFIED_NO_CHANGE_DEVELOPMENT,

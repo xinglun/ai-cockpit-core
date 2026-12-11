@@ -223,6 +223,28 @@ fn project_gate_summary(result: &mut Value, summary: &Value) {
     {
         result["selectedGateIds"] = Value::Array(selected.clone());
     }
+    if let Some(launched) = summary.get("launchedGateIds").and_then(Value::as_array)
+        && launched.iter().all(Value::is_string)
+    {
+        result["launchedGateIds"] = Value::Array(launched.clone());
+    }
+    if let Some(omitted) = summary.get("omittedGates").and_then(Value::as_array)
+        && omitted.iter().all(|entry| {
+            entry["gateId"].is_string()
+                && matches!(
+                    entry["reason"].as_str(),
+                    Some("verified_no_change" | "outside_confirmed_candidate_impact")
+                )
+        })
+    {
+        result["omittedGates"] = Value::Array(omitted.clone());
+    }
+    if let Some(reason) = summary.get("impactSelectionReason").and_then(Value::as_str) {
+        result["impactSelectionReason"] = json!(reason);
+    }
+    if let Some(roots) = summary.get("failureRoots").and_then(Value::as_array) {
+        result["failureRoots"] = Value::Array(roots.clone());
+    }
 }
 
 fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {

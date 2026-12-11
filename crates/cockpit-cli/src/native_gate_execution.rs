@@ -49,6 +49,8 @@ struct NativeGateResult<'a> {
     cleanup_uncertain: bool,
     capture_complete: bool,
     capture: Option<&'a TaskOutputCaptureRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preflight_refusal: Option<&'static str>,
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
@@ -114,14 +116,6 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             serde_json::from_slice(&bytes).context("parse impact receipt")
         })
         .transpose()?;
-    validate_current_route(
-        &repository,
-        &manifest_path,
-        &route_path,
-        &route,
-        impact_path.as_deref().zip(impact.as_ref()),
-        request.final_candidate,
-    )?;
     let manifest_digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest_bytes)));
     if route.manifest_digest != manifest_digest
         || impact.as_ref().is_some_and(|impact| {
@@ -130,6 +124,16 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         })
     {
         bail!("native gate route bindings do not match the current manifest")
+    }
+    if impact.is_none() {
+        validate_current_route(
+            &repository,
+            &manifest_path,
+            &route_path,
+            &route,
+            None,
+            request.final_candidate,
+        )?;
     }
     if std::env::var("AI_COCKPIT_GATE_ID").as_deref() != Ok(request.gate_id.as_str())
         || std::env::var("AI_COCKPIT_GATE_MANIFEST_DIGEST").as_deref()
@@ -169,6 +173,33 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .is_some()
     {
         bail!("native gate capture directory must be empty")
+    }
+    if impact.is_some()
+        && let Err(error) = validate_current_route(
+            &repository,
+            &manifest_path,
+            &route_path,
+            &route,
+            impact_path.as_deref().zip(impact.as_ref()),
+            request.final_candidate,
+        )
+    {
+        write_result(
+            &capture_directory,
+            &NativeGateResult {
+                schema_version: 1,
+                gate_id: &request.gate_id,
+                spawned: false,
+                exit_code: Some(2),
+                timed_out: false,
+                cleanup_uncertain: false,
+                capture_complete: false,
+                capture: None,
+                preflight_refusal: Some("impact_snapshot_stale"),
+            },
+        )?;
+        eprintln!("{error:#}");
+        return Ok(2);
     }
     let registered_package_gate = request.gate_id == "workspace_package_tests"
         && gate
@@ -621,6 +652,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                                 cleanup_uncertain: false,
                                 capture_complete: false,
                                 capture: None,
+                                preflight_refusal: None,
                             },
                         )?;
                     }
@@ -653,6 +685,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                 cleanup_uncertain: record.cleanup_uncertainty.is_some(),
                 capture_complete: false,
                 capture,
+                preflight_refusal: None,
             },
         )?;
         return Ok(127);
@@ -691,6 +724,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             cleanup_uncertain: record.cleanup_uncertainty.is_some(),
             capture_complete: true,
             capture,
+            preflight_refusal: None,
         },
     )?;
     let mut stdout_stream = io::stdout().lock();
@@ -727,6 +761,7 @@ fn write_unconfirmed_gate_result(
             cleanup_uncertain: true,
             capture_complete: capture.is_some_and(|record| record.complete),
             capture,
+            preflight_refusal: None,
         },
     )
 }

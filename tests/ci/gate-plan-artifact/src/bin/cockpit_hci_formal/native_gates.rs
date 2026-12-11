@@ -22,6 +22,7 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_parallel_wi_candidate_impact",
     "ci_hci_parallel_scope_observation",
     "ci_hci_parallel_slot_quarantine_observation",
     "ci_hci_composition_supervisor_registration_portable_staging",
@@ -39,6 +40,7 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once"]),
     ("ci_hci_committed_close_outcome_handoff", &["committed_close_survives_outcome_read_failure"]),
     ("ci_hci_exact_close_replay", &["close_rejects_missing_projection_before_writing_a_close_decision"]),
     (

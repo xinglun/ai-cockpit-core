@@ -30,6 +30,11 @@ mod gate_stop_rule;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
 mod hosted_optional_impact;
+mod impact_handoff_rule;
+
+#[derive(Debug, thiserror::Error)]
+#[error("candidate impact changed before gate launch: {0}")]
+struct DevelopmentPrelaunchRefusal(String);
 mod report_publication;
 use gate_stop_rule::gate_stop_unconfirmed;
 use report_publication::{PublicationFailure, publish_report};
@@ -183,6 +188,16 @@ pub fn run(options: Options) -> Result<i32> {
         }
     };
     summary["gateReportState"] = report["state"].clone();
+    for key in ["launchedGateIds", "failureRoots"] {
+        if let Some(value) = report.get(key) {
+            summary[key] = value.clone();
+        }
+    }
+    for key in ["omittedGates", "impactSelectionReason"] {
+        if let Some(value) = report["route"].get(key) {
+            summary[key] = value.clone();
+        }
+    }
     let verified_no_change = report["state"] == "not_applicable"
         && report["notApplicableReason"] == "verified_no_change";
     if verified_no_change {
@@ -583,6 +598,44 @@ fn validate_selection(
     Ok(())
 }
 
+fn route_binding_for_impact_handoff(prepared: &Prepared, current: bool) -> Value {
+    use cockpit_verification::incremental_impact::SelectionMode;
+
+    let mut route = prepared.route_binding.clone();
+    let Some(dispatch) = prepared.development.as_ref() else {
+        return route;
+    };
+    if !current {
+        return route;
+    }
+    let impact = &dispatch.receipt;
+    route["impactSelectionReason"] = json!(impact.reason);
+    let omitted = prepared
+        .route
+        .required_gate_ids
+        .iter()
+        .filter(|id| {
+            impact_handoff_rule::may_report_gate_omission!(
+                current,
+                impact.mode == SelectionMode::Incremental,
+                impact.selected_gate_ids.contains(id)
+            )
+        })
+        .map(|id| {
+            json!({
+                "gateId": id,
+                "reason": if impact.is_verified_no_change() {
+                    "verified_no_change"
+                } else {
+                    "outside_confirmed_candidate_impact"
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    route["omittedGates"] = json!(omitted);
+    route
+}
+
 fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     if prepared
         .development
@@ -595,7 +648,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             "state": "not_applicable",
             "notApplicableReason": "verified_no_change",
             "coverageClaimed": false,
-            "route": prepared.route_binding,
+            "route": route_binding_for_impact_handoff(prepared, true),
             "gates": [],
             "launchedGateIds": [],
             "reusedGateIds": []
@@ -649,6 +702,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         )
     })();
     let mut cleanup_stopped = false;
+    let mut candidate_invalidated = false;
     for gate_id in &prepared.execution_order {
         let step_started = Instant::now();
         if prepared.take_interruption() {
@@ -757,6 +811,20 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                     }));
                     }
                     Ok(execution) => apply_execution_result(prepared, gate, result, execution)?,
+                    Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
+                        launched.pop();
+                        candidate_invalidated = true;
+                        let remediation = "restore a stable checkout and plan a new impact route before rerunning";
+                        result["state"] = json!("blocked");
+                        result["failureCode"] = json!("impact_snapshot_stale");
+                        result["remediation"] = json!(remediation);
+                        persist_diagnostic(prepared, gate, result, &format!("{error:#}"))?;
+                        failures.push(json!({
+                            "code": "impact_snapshot_stale",
+                            "gateId": gate.id,
+                            "remediation": remediation
+                        }));
+                    }
                     Err(error) => {
                         let detail = format!("{error:#}");
                         result["launchError"] = if prepared.is_hosted()
@@ -816,7 +884,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             Some((gate, &result)),
             Some(step_started),
         )?;
-        if interrupted || cleanup_stopped {
+        if interrupted || cleanup_stopped || candidate_invalidated {
             break;
         }
     }
@@ -841,9 +909,15 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         let report: Value = read_json_regular(&prepared.report_path, "interrupted gate report")?;
         return Ok((report, true));
     }
+    let current = if !prepared.is_hosted() && !cleanup_stopped && !candidate_invalidated {
+        revalidate_dispatch(prepared)
+    } else {
+        Err(anyhow::anyhow!("batch impact was not revalidated"))
+    };
     if !prepared.is_hosted()
         && !cleanup_stopped
-        && let Err(error) = revalidate_dispatch(prepared)
+        && !candidate_invalidated
+        && let Err(error) = &current
     {
         let (code, remediation) = if prepared.development.is_some() {
             (
@@ -866,7 +940,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     let request = json!({
         "operation": "final",
         "reportPath": prepared.report_path,
-        "route": prepared.route_binding,
+        "route": route_binding_for_impact_handoff(prepared, current.is_ok()),
         "executionOrder": prepared.execution_order,
         "gates": results,
         "launchedGateIds": launched,
@@ -1290,6 +1364,31 @@ fn execute_gate_node(
         return Ok(GateExecution {
             exit_code: Some(1),
             timed_out: native["timedOut"] == true,
+            cleanup_uncertain: true,
+            interrupted: false,
+            stdout: String::new(),
+            stderr: retained_gate_stop_diagnostic(&capture_directory, &log_path),
+        });
+    }
+    if prepared.development.is_some() && native.get("preflightRefusal").is_some() {
+        let exact_terminal = status.code() == Some(2)
+            && native["preflightRefusal"] == "impact_snapshot_stale"
+            && native["exitCode"] == 2
+            && native["captureComplete"] == false
+            && native.get("capture").is_some_and(Value::is_null)
+            && native["timedOut"] == false;
+        if impact_handoff_rule::may_accept_prelaunch_refusal!(
+            exact_terminal,
+            native["spawned"] == false,
+            native["cleanupUncertain"] == false
+        ) {
+            remove_capture_directory(&capture_directory);
+            let _ = fs::remove_file(&log_path);
+            return Err(DevelopmentPrelaunchRefusal(wrapper_stderr).into());
+        }
+        return Ok(GateExecution {
+            exit_code: Some(1),
+            timed_out: false,
             cleanup_uncertain: true,
             interrupted: false,
             stdout: String::new(),
