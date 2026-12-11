@@ -2480,21 +2480,24 @@ mod required_archived_verification_derivative_regression {
                 .find(|gate| gate["id"] == id)
                 .unwrap();
             assert_eq!(gate["minimumProfile"], "light");
-            assert_eq!(gate["impactInputs"], json!(["**"]));
-            assert_eq!(
-                gate["command"],
-                json!([
-                    "cargo",
-                    "test",
-                    "--locked",
-                    "--offline",
-                    "-p",
-                    "cockpit-cli",
-                    "--test",
-                    "committed_scope_admission",
-                    name,
-                ])
-            );
+            let mut command = vec![
+                "cargo",
+                "test",
+                "--locked",
+                "--offline",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "committed_scope_admission",
+            ];
+            let mut impact = vec!["**"];
+            if id == SCOPE_OLD_GREEN_GATE {
+                impact.push(CURRENT_SCOPE_ADMISSION.path);
+                command.extend(["--", "--exact"]);
+            }
+            command.push(name);
+            assert_eq!(gate["impactInputs"], json!(impact));
+            assert_eq!(gate["command"], json!(command));
             let listed = format!("{name}: test");
             assert!(check_inventory(id, &[name], &listed, "").is_ok());
             assert!(check_inventory(id, &[name], "", "").is_err());
