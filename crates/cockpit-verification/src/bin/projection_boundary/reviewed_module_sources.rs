@@ -77,6 +77,18 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "1db60bdb51111f5b20b2ac53e2dc4ec5e6f7d8c981ddb4577ed6cb3168be4646",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
+        "collaboration::dependency_cycle_rule",
+        "dependency_cycle_reaches_consumer",
+        "4a9c2dc6c32ba76ece9a2884b1187a9f42c7b73fd8cfb519af556d4708a677a2",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs",
+        "collaboration::dependency_cycle::rule",
+        "dependency_cycle_reaches_consumer",
+        "4a9c2dc6c32ba76ece9a2884b1187a9f42c7b73fd8cfb519af556d4708a677a2",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/composition_supervision/backend_rule.rs",
         "collaboration::composition_supervision::backend_rule",
         "supports_full_composition_supervision",
@@ -428,6 +440,56 @@ pub(super) fn explicit_child(parent: &str, item: &ItemMod) -> Option<(&'static s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_cycle_consumer_macro_requires_exact_scope_and_tokens() {
+        let relative = "crates/cockpit-repository/src/collaboration/dependency_cycle_rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scope = [
+            "collaboration".into(),
+            "dependency_cycle".into(),
+            "rule".into(),
+        ];
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let parse = |text: &str| {
+            syn::parse_file(text)
+                .unwrap()
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    syn::Item::Macro(item)
+                        if item
+                            .ident
+                            .as_ref()
+                            .is_some_and(|name| name == "dependency_cycle_reaches_consumer") =>
+                    {
+                        Some(item)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let exact = parse(&source);
+        assert!(
+            reviewed_macro(relative, &scope, &exact),
+            "audited macro enrollment requires canonical digest {}",
+            canonical_macro_digest(&exact)
+        );
+        let substituted = source.replace(
+            "$is_consumed_edge && $provider_reaches_cycle",
+            "$is_consumed_edge || $provider_reaches_cycle",
+        );
+        assert_ne!(source, substituted);
+        assert!(!reviewed_macro(relative, &scope, &parse(&substituted)));
+        let directory_scope = ["collaboration".into(), "dependency_cycle_rule".into()];
+        assert!(reviewed_macro(relative, &directory_scope, &exact));
+        assert!(!reviewed_macro(
+            relative,
+            &directory_scope,
+            &parse(&substituted)
+        ));
+        assert!(!reviewed_macro(relative, &scope[..2], &exact));
+    }
 
     #[test]
     fn registration_name_macro_has_only_its_reviewed_source_and_tokens() {
