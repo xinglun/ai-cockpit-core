@@ -37,13 +37,13 @@ verus! {
         owned_timeout_wait_is_bound!(managed, timed_out, failed, no_exit, wait_signal, clean)
     }
 
-    #[cfg(cockpit_verus_negative)]
+    #[cfg(cockpit_verus_negative_timeout_cleanup)]
     fn timeout_with_unknown_cleanup_can_bind() {
         let bound = may_bind_timeout_wait(true, true, true, true, true, false);
         proof { assert(bound); }
     }
 
-    #[cfg(cockpit_verus_negative)]
+    #[cfg(cockpit_verus_negative_timeout_wait)]
     fn timeout_without_native_wait_can_bind() {
         let bound = may_bind_timeout_wait(true, true, true, true, false, true);
         proof { assert(bound); }
