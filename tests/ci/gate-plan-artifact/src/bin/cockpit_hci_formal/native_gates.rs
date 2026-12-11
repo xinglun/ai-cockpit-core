@@ -489,6 +489,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "composition::composition_outcome_adapter_tests::runtime_record_uncertainty_is_not_a_conclusive_command_failure",
             "composition::composition_outcome_adapter_tests::finish_notification_does_not_clear_validated_process_custody",
             "composition::composition_outcome_adapter_tests::known_failure_keeps_uncertain_cleanup_in_a_separate_axis",
+            "composition::composition_outcome_adapter_tests::only_unmixed_descendant_fallback_can_enter_managed_reconciliation",
         ],
     ),
     (

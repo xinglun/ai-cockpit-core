@@ -257,6 +257,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     COMPOSITION_LAUNCH_CUSTODY.path,
     "crates/cockpit-verification/src/composition/node_dispatch/launch_rule.rs",
     "crates/cockpit-verification/src/composition/node_dispatch.rs",
+    "crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs",
     "crates/cockpit-verification/src/composition/runner.rs",
     "crates/cockpit-verification/src/composition/attempt_store.rs",
     "crates/cockpit-verification/src/execution/scheduler.rs",

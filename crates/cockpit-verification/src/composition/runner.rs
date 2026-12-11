@@ -741,6 +741,11 @@ pub(super) fn run_composition_inner_with_observer(
         .as_ref()
         .map(|previous| previous.attempt_id.as_str());
     let mut node_identities_observed = true;
+    let managed_boundary_at_start = attempt
+        .supervisor_receipt
+        .as_ref()
+        .is_some_and(|receipt| receipt.backend == CompositionSupervisorBackend::LinuxSubreaper)
+        && linux_child_subreaper_is_active();
     let mut execution_cleanup_uncertainty = None;
     let mut all_nodes_reused = predecessor
         .as_ref()
@@ -946,9 +951,10 @@ pub(super) fn run_composition_inner_with_observer(
     if attempt.supervisor_receipt.is_some() {
         if let Err(error) = reap_owned_descendants() {
             let reason = format!("composition_supervisor_reap_unknown:{error}");
-            let reason = execution_cleanup_uncertainty
-                .take()
-                .map_or_else(|| reason.clone(), |earlier| format!("{earlier}; {reason}"));
+            let reason = execution_cleanup_uncertainty.take().map_or_else(
+                || reason.clone(),
+                |earlier| format!("{}; {reason}", earlier.reason()),
+            );
             retain_uncertain_cleanup(&mut attempt, reason);
             worktree_guard.preserve();
             persist_attempt(&input.state_dir, &attempt)?;
@@ -960,15 +966,28 @@ pub(super) fn run_composition_inner_with_observer(
         }
         persist_attempt(&input.state_dir, &attempt)?;
     }
+    if crate::timeout_cleanup_reconciliation_rule::reconcile_timed_out_descendant_fallback!(
+        matches!(
+            execution_cleanup_uncertainty,
+            Some(NodeCleanupUncertainty::DescendantFallback(_))
+        ),
+        current_timed_out_node_custody_matches_supervisor(&attempt),
+        managed_boundary_at_start && linux_child_subreaper_is_active(),
+        completed_owned_execution_with_current_custody(&attempt, &input, true)
+    ) {
+        execution_cleanup_uncertainty = None;
+        clear_node_process_custody(&mut attempt);
+    }
     if execution_cleanup_uncertainty.is_none()
         && attempt.active_execution_node.is_some()
         && !current_supervisor_proved_owned_processes_stopped(&attempt)
     {
-        execution_cleanup_uncertainty =
-            Some("composition_owned_process_termination_unconfirmed".into());
+        execution_cleanup_uncertainty = Some(NodeCleanupUncertainty::Other(
+            "composition_owned_process_termination_unconfirmed".into(),
+        ));
     }
     if let Some(reason) = execution_cleanup_uncertainty {
-        retain_uncertain_cleanup(&mut attempt, reason);
+        retain_uncertain_cleanup(&mut attempt, reason.reason());
         worktree_guard.preserve();
         persist_attempt(&input.state_dir, &attempt)?;
         return Ok(attempt);

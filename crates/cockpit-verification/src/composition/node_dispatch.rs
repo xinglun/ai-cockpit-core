@@ -43,17 +43,44 @@ pub(super) struct NodeProcessCustody {
     pub(super) identity: Option<ProcessGroupLeaderIdentity>,
 }
 
+pub(super) enum NodeCleanupUncertainty {
+    DescendantFallback(String),
+    Other(String),
+}
+
+impl NodeCleanupUncertainty {
+    pub(super) fn reason(self) -> String {
+        match self {
+            Self::DescendantFallback(reason) | Self::Other(reason) => reason,
+        }
+    }
+}
+
+pub(super) fn node_cleanup_uncertainty(
+    uncertainty: &crate::CleanupUncertainty,
+) -> NodeCleanupUncertainty {
+    let reason = bounded(&format!("{}: {}", uncertainty.phase, uncertainty.reason));
+    if uncertainty.phase == crate::FALLBACK_DESCENDANT_CLEANUP_UNCONFIRMED
+        && uncertainty.remaining_pids.is_empty()
+        && !uncertainty.remaining_pids_truncated
+    {
+        NodeCleanupUncertainty::DescendantFallback(reason)
+    } else {
+        NodeCleanupUncertainty::Other(reason)
+    }
+}
+
 pub(super) struct NodeExecution {
     pub(super) record: CompositionExecutionRecord,
     pub(super) result_unavailable: bool,
-    pub(super) cleanup_uncertainty: Option<String>,
+    pub(super) cleanup_uncertainty: Option<NodeCleanupUncertainty>,
     pub(super) custody: Option<NodeProcessCustody>,
 }
 
 pub(super) fn accept_node_execution(
     attempt: &mut CompositionAttempt,
     execution: NodeExecution,
-    cleanup_uncertainty: &mut Option<String>,
+    cleanup_uncertainty: &mut Option<NodeCleanupUncertainty>,
     execution_digests: &mut LiveExecutionRecordsDigest,
 ) -> bool {
     let NodeExecution {
@@ -229,11 +256,16 @@ pub(super) fn execute_node(
             let result_unavailable =
                 execution.is_none_or(|record| runtime_result_unavailable(record, start_observed));
             let cleanup_uncertainty = execution.map_or_else(
-                || Some("bounded_executor_missing_record".into()),
+                || {
+                    Some(NodeCleanupUncertainty::Other(
+                        "bounded_executor_missing_record".into(),
+                    ))
+                },
                 |record| {
-                    record.cleanup_uncertainty.as_ref().map(|uncertainty| {
-                        bounded(&format!("{}: {}", uncertainty.phase, uncertainty.reason))
-                    })
+                    record
+                        .cleanup_uncertainty
+                        .as_ref()
+                        .map(node_cleanup_uncertainty)
                 },
             );
             NodeExecution {
@@ -279,7 +311,8 @@ pub(super) fn execute_node(
                     predecessor_attempt_id: None,
                 },
                 result_unavailable,
-                cleanup_uncertainty: result_unavailable.then(|| bounded(&error.to_string())),
+                cleanup_uncertainty: result_unavailable
+                    .then(|| NodeCleanupUncertainty::Other(bounded(&error.to_string()))),
                 custody,
             }
         }

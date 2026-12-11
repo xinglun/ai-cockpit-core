@@ -158,7 +158,9 @@ fn unknown_execution_publishes_exact_prefix_without_releasing_custody() {
         NodeExecution {
             record: record.clone(),
             result_unavailable: true,
-            cleanup_uncertainty: Some("no terminal observation".into()),
+            cleanup_uncertainty: Some(NodeCleanupUncertainty::Other(
+                "no terminal observation".into()
+            )),
             custody: Some(NodeProcessCustody {
                 group_id: 42,
                 identity: Some(fingerprint.clone()),
@@ -169,7 +171,7 @@ fn unknown_execution_publishes_exact_prefix_without_releasing_custody() {
     ));
     attempt.passed = false;
     set_execution_outcome(&mut attempt);
-    retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap());
+    retain_uncertain_cleanup(&mut attempt, cleanup_uncertainty.unwrap().reason());
     assert_eq!(
         attempt.execution_outcome,
         CompositionExecutionOutcome::Unknown

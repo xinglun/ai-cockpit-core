@@ -2088,7 +2088,10 @@ mod required_composition_outcome_regression {
             .iter()
             .find(|(_, tests)| tests.contains(&test))
             .expect("formal verification must require composition outcome adapter coverage");
-        assert_eq!(expected.len(), 5);
+        assert_eq!(expected.len(), 6);
+        assert!(expected.contains(
+            &"composition::composition_outcome_adapter_tests::only_unmixed_descendant_fallback_can_enter_managed_reconciliation"
+        ));
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
         let gate = manifest["gates"]

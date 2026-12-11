@@ -539,9 +539,41 @@ pub(super) fn is_deferred_cleanup_attempt(attempt: &CompositionAttempt) -> bool 
         || attempt.failure.as_deref() == Some("composition_cleanup_deferred")
 }
 
+pub(super) fn current_timed_out_node_custody_matches_supervisor(
+    attempt: &CompositionAttempt,
+) -> bool {
+    attempt.execution_outcome == CompositionExecutionOutcome::Failed
+        && attempt.execution_records.last().is_some_and(|node| {
+            node.spawned
+                && !node.reused
+                && node.timed_out
+                && attempt.active_execution_node.as_deref() == Some(node.node_id.as_str())
+        })
+        && attempt
+            .active_process_group_identity
+            .as_ref()
+            .is_some_and(|group| {
+                attempt.active_process_group_id == Some(group.process_group_id)
+                    && group.leader_pid == group.process_group_id
+                    && group.leader_start_time_ticks > 0
+                    && attempt.supervisor_receipt.as_ref().is_some_and(|receipt| {
+                        receipt.supervisor.session_id == Some(group.session_id)
+                            && receipt.supervisor.process_group_id != Some(group.process_group_id)
+                    })
+            })
+}
+
 pub(super) fn completed_owned_execution_is_coherent(
     attempt: &CompositionAttempt,
     input: &CompositionInput,
+) -> bool {
+    completed_owned_execution_with_current_custody(attempt, input, false)
+}
+
+pub(super) fn completed_owned_execution_with_current_custody(
+    attempt: &CompositionAttempt,
+    input: &CompositionInput,
+    terminal_node_custody_proven: bool,
 ) -> bool {
     let Some(receipt) = attempt.supervisor_receipt.as_ref() else {
         return false;
@@ -595,9 +627,10 @@ pub(super) fn completed_owned_execution_is_coherent(
             CompositionExecutionOutcome::Unknown => false,
         }
         && attempt.owner_termination_signal.is_none()
-        && attempt.active_execution_node.is_none()
-        && attempt.active_process_group_id.is_none()
-        && attempt.active_process_group_identity.is_none()
+        && (terminal_node_custody_proven
+            || (attempt.active_execution_node.is_none()
+                && attempt.active_process_group_id.is_none()
+                && attempt.active_process_group_identity.is_none()))
         && !attempt.owned_tree_termination_unknown
         && !attempt.execution_records.is_empty()
         && attempt.execution_records.len() <= input.commands.len()

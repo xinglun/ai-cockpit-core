@@ -686,7 +686,26 @@ const FALLBACK_CLEANUP_OBSERVATION: ProofRegistration = ProofRegistration {
     assertion: "assert(!unknown)",
 };
 
+const MANAGED_TIMEOUT_RECONCILIATION: ProofRegistration = ProofRegistration {
+    path: FALLBACK_CLEANUP_OBSERVATION.path,
+    positive: "fallback_cleanup_observation::only_bound_terminal_descendant_fallback_can_reconcile",
+    negative: "fallback_cleanup_observation::another_nodes_stop_cannot_discharge_cleanup_uncertainty",
+    assertion: "assert(allowed)",
+};
+
+const MANAGED_TIMEOUT_KERNEL: ProofRegistration = ProofRegistration {
+    path: FALLBACK_CLEANUP_OBSERVATION.path,
+    positive: MANAGED_TIMEOUT_RECONCILIATION.positive,
+    negative: "fallback_cleanup_observation::unverified_kernel_supervisor_cannot_discharge_cleanup_uncertainty",
+    assertion: "assert(allowed)",
+};
+
 const FALLBACK_CLEANUP_OBSERVATION_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/composition.rs",
+    "crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs",
+    "crates/cockpit-verification/src/composition/node_dispatch.rs",
+    "crates/cockpit-verification/src/composition/recovery_policy.rs",
+    "crates/cockpit-verification/src/composition/runner.rs",
     "crates/cockpit-verification/src/execution/native_process.rs",
     "crates/cockpit-verification/src/execution/fallback_cleanup_rule.rs",
     "crates/cockpit-verification/src/execution/supervisor_protocol.rs",
@@ -1116,6 +1135,8 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_managed_timeout_binding", "negativeManagedTimeoutBinding", &MANAGED_TIMEOUT_RECONCILIATION),
+    ("cockpit_verus_negative_managed_timeout_kernel", "negativeManagedTimeoutKernel", &MANAGED_TIMEOUT_KERNEL),
     ("cockpit_verus_negative_unbound_composition_scope", "negativeUnboundCompositionScope", &COMPOSITION_REGISTERED_SCOPE_UNBOUND),
     ("cockpit_verus_negative_shared_slot_publication", "negativeSharedSlotPublication", &SHARED_PARALLEL_SLOT_PUBLICATION),
     ("cockpit_verus_negative_unowned_head_drift", "negativeUnownedHeadDrift", &REGISTRATION_HEAD_SCOPE_UNOWNED_NEGATIVE),

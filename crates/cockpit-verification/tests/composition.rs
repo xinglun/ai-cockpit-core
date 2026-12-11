@@ -3403,13 +3403,8 @@ fn empty_required_checks_fail_closed_without_a_worktree_or_process() {
     );
 }
 
-#[test]
-fn timed_out_node_is_durable_and_reports_cleanup() {
-    #[allow(unused_mut)]
-    let mut root = repository_with_native_process_fixture();
+fn timed_out_composition_fixture(root: &TempDir, state: &TempDir) -> CompositionInput {
     let base = run(root.path(), &["rev-parse", "HEAD"]);
-    #[allow(unused_mut)]
-    let mut state = tempdir("state");
     let mut composition = input(
         root.path(),
         state.path(),
@@ -3421,7 +3416,40 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
         vec![CompositionPrecondition::satisfied("identity-bound")],
     );
     composition.timeout_seconds = 3;
+    composition
+}
+
+#[test]
+fn timed_out_node_is_durable_and_reports_cleanup() {
+    #[allow(unused_mut)]
+    let mut root = repository_with_native_process_fixture();
+    #[allow(unused_mut)]
+    let mut state = tempdir("state");
+    let composition = timed_out_composition_fixture(&root, &state);
+    #[cfg(target_os = "linux")]
+    let attempt = run_composition_with_test_supervisor(composition)
+        .expect("timeout composition attempt with owned supervisor proof");
+    #[cfg(not(target_os = "linux"))]
     let attempt = run_composition(composition).expect("timeout composition attempt");
+    #[cfg(target_os = "linux")]
+    {
+        let receipt = attempt
+            .supervisor_receipt
+            .as_ref()
+            .expect("real Linux timeout supervisor receipt");
+        assert_eq!(
+            receipt.backend,
+            CompositionSupervisorBackend::LinuxSubreaper
+        );
+        assert_eq!(receipt.attempt_id, attempt.attempt_id);
+        assert!(receipt.descendants_reaped_to_echild);
+        assert!(!attempt.owned_tree_termination_unknown);
+        assert_eq!(
+            attempt.execution_outcome,
+            CompositionExecutionOutcome::Failed
+        );
+        assert!(attempt.execution_evidence_complete);
+    }
     #[cfg(target_os = "macos")]
     let unknown = preserve_and_assert_macos_unknown(
         &mut root,
@@ -3493,7 +3521,10 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
                 .as_ref()
                 .is_some_and(|cleanup| cleanup.attempted
                     && cleanup.removed
-                    && cleanup.error.is_none())
+                    && cleanup.error.is_none()),
+            "cleanup not confirmed: {:?}; {}",
+            attempt.cleanup,
+            redacted_attempt_state(&attempt)
         );
         assert_eq!(
             attempt.cleanup_disposition,
@@ -3506,6 +3537,38 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
     .expect("decode durable attempt");
     assert_eq!(durable, attempt);
     assert!(!durable.is_coherent_successful_terminal());
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!Path::new(&attempt.isolated_worktree).exists());
+        assert_unsupervised_timeout_retains_unproven_cleanup();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn assert_unsupervised_timeout_retains_unproven_cleanup() {
+    let root = repository_with_native_process_fixture();
+    let state = tempdir("unowned-timeout-state");
+    let attempt = run_composition(timed_out_composition_fixture(&root, &state))
+        .expect("unsupervised timeout attempt");
+    assert!(attempt.supervisor_receipt.is_none());
+    assert!(!attempt.passed);
+    assert_eq!(attempt.execution_records.len(), 1);
+    assert!(attempt.execution_records[0].spawned && attempt.execution_records[0].timed_out);
+    let cleanup = attempt.cleanup.as_ref().expect("cleanup was withheld");
+    assert!(!cleanup.attempted && !cleanup.removed);
+    assert!(
+        cleanup
+            .error
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("fallback_descendant_cleanup_unconfirmed:"))
+    );
+    assert_eq!(
+        attempt.cleanup_disposition,
+        CompositionCleanupDisposition::Retained
+    );
+    assert!(attempt.owned_tree_termination_unknown);
+    let worktree = Path::new(&attempt.isolated_worktree);
+    assert!(worktree.is_dir() && worktree_is_registered(root.path(), worktree));
 }
 
 #[cfg(unix)]

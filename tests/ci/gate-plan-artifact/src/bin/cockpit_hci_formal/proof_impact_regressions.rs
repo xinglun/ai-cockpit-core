@@ -723,6 +723,17 @@ fn verification_restart_registration_keeps_preexisting_umbrella_full_fallback() 
 }
 
 #[test]
+fn timeout_reconciliation_rule_selects_only_its_primary_proof() {
+    assert_eq!(
+        keys(
+            Route::Quality,
+            Some(&["crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs"])
+        ),
+        ["fallbackCleanupObservation"]
+    );
+}
+
+#[test]
 fn changing_a_shared_family_selects_its_bound_proofs() {
     assert_eq!(
         keys(
