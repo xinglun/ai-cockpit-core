@@ -2,6 +2,8 @@
 mod current_release_documentation;
 #[path = "documentation_test_references.rs"]
 mod documentation_test_references;
+mod publication_rules;
+mod rule_authority;
 
 const ROUTE_READMES: &[&str] = &[
     "docs/current/README.md",
@@ -939,6 +941,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
 
 pub fn check(root: &Path, mode: ReaderMode) -> Result<()> {
     let mut missing = scan(root, mode, |message| println!("{message}"))?;
+    publication_rules::check(root, &mut missing);
     if matches!(mode, ReaderMode::Runtime) {
         documentation_test_references::check(root, &mut missing);
     }
