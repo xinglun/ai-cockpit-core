@@ -5,6 +5,30 @@ use syn::{Expr, ItemMacro, ItemMod, Lit, MacroDelimiter, Meta};
 
 const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
     (
+        "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
+        "collaboration::registration_head_scope::registration_head_scope_rule",
+        "head_drift_blocks_current_action",
+        "34e2962d8e0fa9a847547e126ade0219b4fb036722a60ed5386ab552885066d9",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
+        "collaboration::registration_head_scope::registration_head_scope_rule",
+        "registration_scope_allows_action",
+        "6119543865fc2e759eddd4c9de59c45126ea13e0d688cdf7fc7e629a21bfe5c5",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "may_reconcile_composition_scope",
+        "bd9ef347d5ae1ed61dc986046c08f7a1a13fa602a876f93193ee43d0f97f528c",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "scopes_require_isolation",
+        "1dd3762ae99a233c91772189d641c384a8d248ccf0e7fd0123d442016a16bb4a",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/coordination_confirmed_pause_rule.rs",
         "collaboration::coordination_confirmed_pause_rule",
         "pause_after_exact_stop_receipt",

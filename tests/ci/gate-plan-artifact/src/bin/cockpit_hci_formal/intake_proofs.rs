@@ -366,7 +366,7 @@ const REGISTRATION_HEAD_SCOPE_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/coordination_store.rs",
     "crates/cockpit-repository/src/collaboration.rs",
     "crates/cockpit-repository/src/collaboration/registration_head_scope.rs",
-    "crates/cockpit-repository/src/collaboration/registration_head_scope_rule.rs",
+    "crates/cockpit-repository/src/collaboration/registration_head_scope/registration_head_scope_rule.rs",
     "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs",
     "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
 ];
@@ -2243,7 +2243,7 @@ pub(super) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistratio
     assertion: "assert(decision.0)",
 };
 pub(super) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
     "crates/cockpit-repository/src/resource_claim_rule.rs",
     "crates/cockpit-protocol/src/lib.rs",
     "crates/cockpit-repository/src/composition_scope_store.rs",

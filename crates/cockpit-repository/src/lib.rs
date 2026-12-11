@@ -86,7 +86,6 @@ pub use composition_egress::{
 };
 mod coordination_egress;
 pub use coordination_egress::coordination_mutation_response;
-mod composition_scope_rule;
 mod composition_scope_store;
 mod contract_amendment;
 mod coordination_store;

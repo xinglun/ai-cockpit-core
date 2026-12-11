@@ -1,6 +1,6 @@
 use vstd::prelude::*;
 
-#[path = "../../src/composition_scope_rule.rs"]
+#[path = "../../src/collaboration/composition_scope_rule.rs"]
 mod rule;
 
 use rule::{may_reconcile_composition_scope, scopes_require_isolation};

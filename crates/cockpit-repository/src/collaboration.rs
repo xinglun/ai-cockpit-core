@@ -1,3 +1,5 @@
+pub(crate) mod composition_scope_rule;
+
 mod composition_supervision;
 mod coordination_confirmed_pause_rule;
 mod coordination_resume_rule;

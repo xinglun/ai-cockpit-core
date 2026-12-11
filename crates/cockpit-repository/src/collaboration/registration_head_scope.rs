@@ -1,5 +1,4 @@
 use super::*;
-#[path = "registration_head_scope_rule.rs"]
 mod registration_head_scope_rule;
 use registration_head_scope_rule::head_drift_blocks_current_action;
 

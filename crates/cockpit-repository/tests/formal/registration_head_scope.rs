@@ -1,6 +1,6 @@
 use vstd::prelude::*;
 
-#[path = "../../src/collaboration/registration_head_scope_rule.rs"]
+#[path = "../../src/collaboration/registration_head_scope/registration_head_scope_rule.rs"]
 mod registration_head_scope_rule;
 use registration_head_scope_rule::{
     head_drift_blocks_current_action, registration_scope_allows_action,

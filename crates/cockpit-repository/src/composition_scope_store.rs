@@ -1,6 +1,8 @@
 use crate::{
     CoordinationError, CoordinationStore,
-    composition_scope_rule::{may_reconcile_composition_scope, scopes_require_isolation},
+    collaboration::composition_scope_rule::{
+        may_reconcile_composition_scope, scopes_require_isolation,
+    },
     evidence_store::{
         create_and_open_cap_directory, open_or_create_cap_nofollow, read_cap_file_nofollow_bounded,
         sync_cap_directory, write_cap_immutable,
