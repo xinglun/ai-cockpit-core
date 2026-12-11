@@ -1,6 +1,8 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    SUPERVISOR_REGISTRATION_NAME.path,
+    "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs",
     VERIFIED_NO_CHANGE_DEVELOPMENT.path,
     "crates/cockpit-cli/src/development_impact.rs",
     "crates/cockpit-cli/src/dispatch/gate_routing.rs",

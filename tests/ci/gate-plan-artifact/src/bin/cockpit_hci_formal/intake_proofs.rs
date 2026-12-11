@@ -1495,7 +1495,21 @@ pub(super) const HISTORICAL_ARCHIVE_AUTHORITY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/status_projection.rs",
 ];
 
+pub(super) const SUPERVISOR_REGISTRATION_NAME: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/supervisor_registration_name.rs",
+    positive: "supervisor_registration_name::portable_encoding_does_not_merge_digest_bytes",
+    negative: "supervisor_registration_name::colon_can_remain_in_registration_name",
+    assertion: "assert(encoded == b':')",
+};
+
+const SUPERVISOR_REGISTRATION_NAME_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision/composition_parent_observation_tests.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("supervisorRegistrationName", &SUPERVISOR_REGISTRATION_NAME, SUPERVISOR_REGISTRATION_NAME_INPUTS),
     ("reservationLifetime", &RESERVATION_LIFETIME, &["crates/cockpit-repository/src/coordination_store.rs", "crates/cockpit-repository/src/reservation_lifetime_rule.rs", "crates/cockpit-repository/tests/coordination_store.rs"]),
     ("outcomeHostIo", &OUTCOME_HOST_IO, OUTCOME_HOST_IO_INPUTS),
     ("environmentDriftRecord", &ENVIRONMENT_DRIFT_RECORD, ENVIRONMENT_DRIFT_INPUTS),

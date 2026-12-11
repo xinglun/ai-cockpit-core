@@ -22,6 +22,7 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_composition_supervisor_registration_portable_staging",
     "ci_hci_repository_profile_adoption",
     "ci_hci_repository_profile_reobservation",
     "ci_hci_repository_profile_trust",
@@ -36,6 +37,13 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    (
+        "ci_hci_composition_supervisor_registration_portable_staging",
+        &[
+            "collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target",
+            "collaboration::composition_supervision::composition_parent_observation_tests::supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name",
+        ],
+    ),
     (
         "ci_hci_repository_profile_trust",
         &["repository_material_is_data_and_cannot_change_observer_commands"],
