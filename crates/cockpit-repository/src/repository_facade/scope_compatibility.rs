@@ -239,6 +239,47 @@ pub(crate) fn concurrency_boundary_relation(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParallelDependencyState {
+    Active,
+    Completed,
+    Unconfirmed,
+}
+
+pub(crate) fn parallel_dependency_state(root: &Path, id: &str) -> ParallelDependencyState {
+    if validate_work_item_id(id).is_err() {
+        return ParallelDependencyState::Unconfirmed;
+    }
+    let active = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    match fs::symlink_metadata(&active) {
+        Ok(metadata) if metadata.is_file() && !is_case_observation_redirect(&metadata) => {
+            return ParallelDependencyState::Active;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return ParallelDependencyState::Unconfirmed,
+    }
+    let close = format!(".ai/decisions/{id}.close.json");
+    let decision = registered_worktree_evidence::read_registered_worktree_file_bounded(
+        root,
+        &close,
+        MAX_EXTERNAL_EVIDENCE_BYTES,
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    .and_then(|value| {
+        serde_json::from_value::<HumanDecision>(value["structuredDecision"].clone()).ok()
+    });
+    let complete = decision.as_ref().is_some_and(|decision| {
+        matches!(decision.decision.as_str(), "approved" | "confirmed")
+            && read_exact_close_replay(root, id, decision).is_ok_and(|receipt| receipt.is_some())
+    });
+    if complete {
+        ParallelDependencyState::Completed
+    } else {
+        ParallelDependencyState::Unconfirmed
+    }
+}
+
 pub fn work_item_compatibility(
     root: &Path,
     work_item_id: &str,
@@ -287,17 +328,21 @@ pub fn work_item_compatibility(
         });
     };
     for dependency in &intelligence.depends_on {
-        dependencies_satisfied = false;
         if validate_work_item_id(dependency).is_err() {
+            dependencies_satisfied = false;
             unknowns.push("dependency_identity_invalid".into());
             continue;
         }
-        let path = active.join(format!("{dependency}.contract.json"));
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() && !is_case_observation_redirect(&metadata) => {
+        match parallel_dependency_state(&root, dependency) {
+            ParallelDependencyState::Completed => {}
+            ParallelDependencyState::Active => {
+                dependencies_satisfied = false;
                 reasons.push(format!("dependency_active:{dependency}"));
             }
-            _ => unknowns.push(format!("dependency_not_observed:{dependency}")),
+            ParallelDependencyState::Unconfirmed => {
+                dependencies_satisfied = false;
+                unknowns.push(format!("dependency_not_observed:{dependency}"));
+            }
         }
     }
     if intelligence

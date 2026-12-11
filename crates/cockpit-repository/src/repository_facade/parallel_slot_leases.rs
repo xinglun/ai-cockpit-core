@@ -1,8 +1,11 @@
 use super::*;
 use crate::parallel_slot_rule::{may_release_parallel_slot, parallel_slot_obstacle};
 
+#[path = "parallel_slot_leases/admission_rule.rs"]
+mod admission_rule;
 #[path = "parallel_slot_leases/quarantine_rule.rs"]
 mod quarantine_rule;
+use admission_rule::{admit_parallel_with_holder, permit_parallel_scope_change};
 use quarantine_rule::{
     allow_archive_slot_inventory, exact_healthy_slot_release, slot_inventory_is_complete,
 };
@@ -172,6 +175,7 @@ pub fn acquire_parallel_slot(
         source,
     })?;
     let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    crate::contract_amendment::read_work_item_contract_amendments(&root, work_item_id)?;
     let boundary =
         read_contract_boundary(&root, work_item_id)?.ok_or_else(|| ObserverError::State {
             path: root
@@ -194,6 +198,20 @@ pub fn acquire_parallel_slot(
             message: "Work Item is not declared parallelizable".into(),
         });
     }
+    for referenced in &intelligence.conflicts_with {
+        validate_work_item_id(referenced)?;
+    }
+    for dependency in &intelligence.depends_on {
+        validate_work_item_id(dependency)?;
+        if parallel_dependency_state(&root, dependency) != ParallelDependencyState::Completed {
+            return Err(ObserverError::State {
+                path: root.join(".ai/work-items"),
+                message: format!(
+                    "parallel_slot_dependency_unresolved: {dependency}; inspect and complete the dependency or revise the current Work Item's declared dependency"
+                ),
+            });
+        }
+    }
     let leases = ensure_parallel_directories(&root)?;
     let _slot_lock = lock_parallel_slot_store(&leases)?;
     let inventory = read_parallel_slot_inventory(&root, &leases)?;
@@ -213,6 +231,33 @@ pub fn acquire_parallel_slot(
             return Err(ObserverError::State {
                 path: slot_lease_path(&root, existing.slot_id),
                 message: message.into(),
+            });
+        }
+        let holder = &existing.work_item_id;
+        let holder_boundary = read_contract_boundary(&root, holder).ok().flatten();
+        let holder_intelligence = read_work_item_intelligence(&root, holder).ok().flatten();
+        let disjoint = holder_boundary.as_ref().is_some_and(|other| {
+            concurrency_boundary_relation(&root, &boundary, other).0 == ScopeRelation::Disjoint
+        });
+        let reviewed = holder_intelligence.as_ref().is_some_and(|other| {
+            other.parallelizable
+                && other
+                    .depends_on
+                    .iter()
+                    .chain(&other.conflicts_with)
+                    .all(|id| validate_work_item_id(id).is_ok())
+        });
+        let no_declared_conflict = holder_intelligence.as_ref().is_some_and(|other| {
+            !intelligence.conflicts_with.contains(holder)
+                && !other.conflicts_with.iter().any(|id| id == work_item_id)
+                && !other.depends_on.iter().any(|id| id == work_item_id)
+        });
+        if !admit_parallel_with_holder!(reviewed, disjoint, no_declared_conflict) {
+            return Err(ObserverError::State {
+                path: slot_lease_path(&root, existing.slot_id),
+                message: format!(
+                    "parallel_slot_holder_conflict_or_unknown: {holder}; inspect the precise holder and wait for exact release or revise the waiting Work Item"
+                ),
             });
         }
     }
@@ -334,6 +379,29 @@ pub fn observe_parallel_slots(root: &Path) -> Result<ParallelSlotObservation, Ob
     Ok(ParallelSlotObservation {
         observed_leases: inventory.healthy,
         status,
+    })
+}
+
+pub(crate) fn require_no_parallel_slot_for_scope_change(
+    root: &Path,
+    work_item_id: &str,
+) -> Result<(), ObserverError> {
+    let inventory = read_existing_parallel_slot_inventory(root)?;
+    let exact_held = inventory
+        .healthy
+        .iter()
+        .any(|lease| lease.work_item_id == work_item_id);
+    if permit_parallel_scope_change!(inventory.quarantined.is_none(), exact_held) {
+        return Ok(());
+    }
+    let message = if exact_held {
+        "parallel_scope_change_requires_release: pause this Work Item, inspect its exact lease, release it, then retry this Work Item's amendment or declaration"
+    } else {
+        "parallel_scope_change_owner_unknown: preserve quarantined slot records and restore verified original lease evidence before retrying this scope change"
+    };
+    Err(ObserverError::State {
+        path: parallel_leases_root(root),
+        message: message.into(),
     })
 }
 

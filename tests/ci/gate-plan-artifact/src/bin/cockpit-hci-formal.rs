@@ -1285,6 +1285,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_admission_binds_release_scope_and_dependency_producers() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let gate = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == "ci_hci_parallel_slot_admission")
+            .unwrap();
+        let inputs = gate["impactInputs"].as_array().unwrap();
+        for path in PARALLEL_SLOT_ADMISSION_INPUTS {
+            assert!(inputs.iter().any(|input| input.as_str() == Some(*path)));
+            assert!(BOUND_FILES.contains(path));
+        }
+        assert!(EXPLICIT_EXACT_GATES.contains(&"ci_hci_parallel_slot_admission"));
+        let core_scope_blocker = "crates/cockpit-core/src/scope_path_classification.rs";
+        let selected = selected_proofs(Route::Quality, Some(&[core_scope_blocker.to_owned()]));
+        assert_eq!(
+            selected.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["currentScopeAdmission"],
+        );
+        for id in [
+            "ci_hci_parallel_slot_admission",
+            "ci_hci_parallel_scope_observation",
+            "ci_hci_parallel_slot_quarantine_observation",
+        ] {
+            let inputs = manifest["gates"].as_array().unwrap()
+                .iter().find(|gate| gate["id"] == id).unwrap()["impactInputs"].as_array().unwrap();
+            assert!(!inputs.iter().any(|input| input.as_str() == Some(core_scope_blocker)));
+        }
+        assert!(
+            selected_proofs(Route::Quality, Some(&["crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs".into()]))
+                .iter().any(|(name, _)| *name == "parallelSlotAdmission")
+        );
+        for (cfg, assertion) in [
+            ("cockpit_verus_negative_parallel_scope_held", "assert(accepted)"),
+            ("cockpit_verus_negative_parallel_old_lease", "assert(allowed.1)"),
+        ] {
+            assert!(ADDITIONAL_NEGATIVES.iter().any(|(actual, _, proof)| {
+                *actual == cfg && proof.assertion == assertion
+            }));
+        }
+    }
+
+    #[test]
     fn parallel_observation_registers_sorted_exact_native_and_bound_formal_evidence() {
         let actual: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();

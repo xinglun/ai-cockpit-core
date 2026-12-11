@@ -58,6 +58,8 @@ pub fn set_work_item_intelligence(
         path: root.into(),
         source,
     })?;
+    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    require_no_parallel_slot_for_scope_change(&root, work_item_id)?;
     let contract = root
         .join(".ai/work-items/active")
         .join(format!("{work_item_id}.contract.json"));
@@ -103,6 +105,8 @@ pub fn set_work_item_concurrency_boundary(
         path: root.into(),
         source,
     })?;
+    let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
+    require_no_parallel_slot_for_scope_change(&root, work_item_id)?;
     let path = root
         .join(".ai/work-items/active")
         .join(format!("{work_item_id}.contract.json"));
@@ -113,6 +117,32 @@ pub fn set_work_item_concurrency_boundary(
         });
     }
     let mut value = read_json(&path)?;
+    let contract: Contract =
+        serde_json::from_value(value.clone()).map_err(|error| ObserverError::State {
+            path: path.clone(),
+            message: error.to_string(),
+        })?;
+    if contract
+        .task_authorization_policy()
+        .map_err(|message| ObserverError::State {
+            path: path.clone(),
+            message,
+        })?
+        .is_some()
+        || optional_regular_artifact(
+            &root.join(format!(
+                ".ai/decisions/{work_item_id}.preflight-review.json"
+            )),
+            "native owner review",
+        )?
+        || !crate::contract_amendment::read_work_item_contract_amendments(&root, work_item_id)?
+            .is_empty()
+    {
+        return Err(ObserverError::State {
+            path,
+            message: "parallel_boundary_requires_typed_amendment: use the original Work Item's Contract amendment with its current Contract digest; do not replace the binding".into(),
+        });
+    }
     let object = value.as_object_mut().ok_or_else(|| ObserverError::State {
         path: path.clone(),
         message: "work item contract must be a JSON object".into(),

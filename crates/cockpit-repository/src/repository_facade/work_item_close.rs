@@ -603,7 +603,7 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
     Ok(receipt)
 }
 
-fn read_exact_close_replay(
+pub(crate) fn read_exact_close_replay(
     root: &Path,
     work_item_id: &str,
     decision: &HumanDecision,

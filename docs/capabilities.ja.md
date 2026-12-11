@@ -338,17 +338,4 @@ missing または矛盾した evidence への安全な応答は、停止し、Wo
 
 ## Parallel Work Item の境界
 
-並列実行は Contract が明示的に許可した場合だけ行います。`work-item boundary --repo <path> --id <id> --file <boundary.json>`
-で任意の `concurrencyBoundary` を設定できます。そこには `implementationPaths`、`generatedEvidencePaths`、
-`verificationOutputPaths`、`serializedProjectionPaths`、`reason`、`schemaVersion`、`maxWorkers` を含めます。
-既存の intelligence sidecar は depends/conflicts/parallelizable を宣言する投影として残り、Contract の境界と
-sidecar の両方を満たす必要があります。欠落、壊れた JSON、絶対/親パス、判定できない glob は保守的に serialize
-され、slot の取得を fail closed にします。`maxWorkers` は repository-local slot の容量であり、単一の
-`verify --workers` とは別の値です。
-
-`work-item slot acquire|release|list --repo <path>` で `.ai/parallel/leases/` の lease を管理します。lease は
-repositoryId、workItemId、slot、leaseId を持ち、自動 expiry はありません。repository 間で状態を共有せず、MCP の
-`work_item_parallel` も `inspect`、`acquire`、`release`、`list` を同じ境界で提供します。
-
-隔離時も CLI/MCP の `inspect` は確認済みの lease と `parallelSlotInventory.status=quarantined` を表示します。
-取得・アーカイブは不可です。破損記録を保全し、検証済みの元の lease を復元して再試行してください。
+[Parallel Work Item の境界と slot](reference/parallel-work-items.ja.md) で、並列作業の宣言、slot 証拠の確認・復元、Scope 変更後の再取得を確認できます。

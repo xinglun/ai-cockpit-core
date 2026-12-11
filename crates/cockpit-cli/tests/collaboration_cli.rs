@@ -1235,3 +1235,390 @@ fn parallel_declare_rejects_malformed_reference_ids_without_replacing_existing_d
         assert_eq!(fs::read(&existing).unwrap(), bytes);
     }
 }
+
+#[test]
+fn parallel_slot_concurrent_overlap_is_rejected_and_only_the_holder_blocks_refill() {
+    use serde_json::json;
+    use std::sync::Barrier;
+    let repository = repository();
+    let root = repository.path();
+    let repo = root.to_str().unwrap();
+    attach(root).unwrap();
+    scope_fixture(root, "WI-RACE-CLI", "src/shared.rs");
+    scope_fixture(root, "WI-RACE-MCP", "src/shared.rs");
+    scope_fixture(root, "WI-UNRELATED", "src/independent.rs");
+    let start = Barrier::new(2);
+    let (cli, mcp) = std::thread::scope(|threads| {
+        let cli = threads.spawn(|| {
+            start.wait();
+            invoke(&[
+                "work-item",
+                "slot",
+                "acquire",
+                "--repo",
+                repo,
+                "--id",
+                "WI-RACE-CLI",
+            ])
+        });
+        let mcp = threads.spawn(|| {
+            start.wait();
+            invoke_mcp_response(
+                root,
+                "work_item_parallel",
+                json!({"action":"acquire","workItemId":"WI-RACE-MCP"}),
+            )
+        });
+        (cli.join().unwrap(), mcp.join().unwrap())
+    });
+    let cli_succeeded = cli.status.success();
+    let mcp_succeeded = mcp["result"]["isError"] == false;
+    assert_ne!(
+        cli_succeeded,
+        mcp_succeeded,
+        "CLI stdout: {}, CLI stderr: {}; MCP: {mcp}",
+        String::from_utf8_lossy(&cli.stdout),
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let (winner, waiting, original) = if cli_succeeded {
+        (
+            "WI-RACE-CLI",
+            "WI-RACE-MCP",
+            serde_json::from_slice::<Value>(&cli.stdout).unwrap(),
+        )
+    } else {
+        (
+            "WI-RACE-MCP",
+            "WI-RACE-CLI",
+            mcp["result"]["structuredContent"].clone(),
+        )
+    };
+    let unaffected = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":"WI-UNRELATED"}),
+    );
+    assert_eq!(
+        unaffected["result"]["structuredContent"]["workItemId"],
+        "WI-UNRELATED"
+    );
+    let old_lease = original["leaseId"].as_str().unwrap();
+
+    let pending_declare = invoke(&[
+        "work-item",
+        "declare",
+        "--repo",
+        repo,
+        "--id",
+        winner,
+        "--conflicts-with",
+        "WI-UNRELATED",
+        "--parallelizable",
+    ]);
+    assert!(!pending_declare.status.success());
+    assert!(
+        String::from_utf8_lossy(&pending_declare.stderr)
+            .contains("parallel_scope_change_requires_release")
+    );
+    let incorrect_release = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":waiting,"leaseId":old_lease}),
+    );
+    assert_eq!(incorrect_release["result"]["isError"], true);
+    let exact = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":winner,"leaseId":old_lease}),
+    );
+    assert_eq!(exact["result"]["structuredContent"]["leaseId"], old_lease);
+    let replacement = invoke(&[
+        "work-item",
+        "slot",
+        "acquire",
+        "--repo",
+        repo,
+        "--id",
+        waiting,
+    ]);
+    assert!(
+        replacement.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replacement.stderr)
+    );
+    let fresh: Value = serde_json::from_slice(&replacement.stdout).unwrap();
+    assert_eq!(fresh["slotId"], original["slotId"]);
+    assert_ne!(fresh["leaseId"], original["leaseId"]);
+    let late_old = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":winner,"leaseId":old_lease}),
+    );
+    assert_eq!(late_old["result"]["isError"], true);
+    let new_lease = fresh["leaseId"].as_str().unwrap();
+    let exact_new = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":waiting,"leaseId":new_lease}),
+    );
+    assert_eq!(
+        exact_new["result"]["structuredContent"]["leaseId"],
+        new_lease
+    );
+    let renewed = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"acquire","workItemId":winner}),
+    );
+    let renewed = &renewed["result"]["structuredContent"];
+    assert_eq!(renewed["slotId"], original["slotId"]);
+    assert_ne!(renewed["leaseId"], original["leaseId"]);
+    let delayed_same_owner = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":winner,"leaseId":old_lease}),
+    );
+    assert_eq!(delayed_same_owner["result"]["isError"], true);
+    let exact_renewed = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":winner,"leaseId":renewed["leaseId"]}),
+    );
+    assert_eq!(
+        exact_renewed["result"]["structuredContent"]["leaseId"],
+        renewed["leaseId"]
+    );
+    let declaration = invoke(&[
+        "work-item",
+        "declare",
+        "--repo",
+        repo,
+        "--id",
+        winner,
+        "--conflicts-with",
+        "WI-UNRELATED",
+        "--parallelizable",
+    ]);
+    assert!(
+        declaration.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declaration.stderr)
+    );
+}
+
+#[test]
+fn parallel_dependency_requires_the_exact_successfully_closed_archive_before_refill() {
+    use serde_json::json;
+    let repository = repository();
+    let root = repository.path();
+    let repo = root.to_str().unwrap();
+    attach(root).unwrap();
+    scope_fixture(root, "WI-DOWNSTREAM", "src/downstream.rs");
+    let declared = invoke(&[
+        "work-item",
+        "declare",
+        "--repo",
+        repo,
+        "--id",
+        "WI-DOWNSTREAM",
+        "--depends-on",
+        "WI-PREDECESSOR",
+        "--parallelizable",
+    ]);
+    assert!(
+        declared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declared.stderr)
+    );
+
+    cockpit_repository::start_work_item(
+        root,
+        "WI-PREDECESSOR",
+        "prerequisite",
+        "finish the prerequisite",
+        &[".ai/**".into()],
+    )
+    .unwrap();
+    let acquire = || {
+        invoke_mcp_response(
+            root,
+            "work_item_parallel",
+            json!({"action":"acquire","workItemId":"WI-DOWNSTREAM"}),
+        )
+    };
+    assert_eq!(acquire()["result"]["isError"], true);
+    let committed = root.join(".ai/work-items/active/WI-PREDECESSOR.contract.json");
+    let preflight = cockpit_repository::preflight_work_item(root, &committed).unwrap();
+    assert_ne!(
+        preflight.state,
+        cockpit_core::DecisionState::Red,
+        "{preflight:?}"
+    );
+    cockpit_repository::checkpoint_work_item(root, "WI-PREDECESSOR").unwrap();
+    cockpit_repository::record_verification(
+        root,
+        "WI-PREDECESSOR",
+        &json!({"passed":true,"nodesPlanned":1}),
+        "0.2.23",
+        &Digest::sha256_bytes(b"runtime"),
+    )
+    .unwrap();
+    cockpit_repository::finish_work_item(root, "WI-PREDECESSOR").unwrap();
+    cockpit_repository::archive_work_item(root, "WI-PREDECESSOR").unwrap();
+    assert_eq!(
+        acquire()["result"]["isError"],
+        true,
+        "archived without an accepted Close is not completed"
+    );
+    cockpit_repository::close_work_item_with_decision(root, "WI-PREDECESSOR", "approved").unwrap();
+    let inspected = inspect_parallel_cli(root, "WI-DOWNSTREAM");
+    assert_eq!(
+        inspected["compatibility"]["dependenciesSatisfied"], true,
+        "{inspected}"
+    );
+    let admitted = acquire();
+    assert_eq!(admitted["result"]["isError"], false, "{admitted}");
+    let lease_id = admitted["result"]["structuredContent"]["leaseId"]
+        .as_str()
+        .unwrap();
+    let released = invoke_mcp_response(
+        root,
+        "work_item_parallel",
+        json!({"action":"release","workItemId":"WI-DOWNSTREAM","leaseId":lease_id}),
+    );
+    assert_eq!(released["result"]["isError"], false, "{released}");
+    let close = root.join(".ai/decisions/WI-PREDECESSOR.close.json");
+    fs::write(close, b"damaged close for the exact predecessor").unwrap();
+    let denied = acquire();
+    assert_eq!(
+        denied["result"]["isError"], true,
+        "damaged Close cannot unlock the successor: {denied}"
+    );
+}
+
+#[test]
+fn killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release() {
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+    const WORKER: &str = "COCKPIT_PARALLEL_RESTORE_FIXTURE";
+    const CUT_BYTES: &str = "COCKPIT_PARALLEL_RESTORE_CUT_BYTES";
+    if let Some(directory) = std::env::var_os(WORKER) {
+        let directory = PathBuf::from(directory);
+        let pending = fs::read(directory.join("original")).unwrap();
+        let damaged = fs::read_to_string(directory.join("lease-path")).unwrap();
+        let mut output = fs::File::create(damaged.trim()).unwrap();
+        let cut: usize = std::env::var(CUT_BYTES).unwrap().parse().unwrap();
+        output.write_all(&pending[..cut]).unwrap();
+        output.sync_all().unwrap();
+        fs::write(
+            directory.join("ready"),
+            b"only half of the original lease was written",
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+        panic!("restore fixture should have been interrupted");
+    }
+
+    let repository = repository();
+    let root = repository.path();
+    attach(root).unwrap();
+    scope_fixture(root, "WI-REPAIR", "src/repair.rs");
+    scope_fixture(root, "WI-INDEPENDENT", "src/independent.rs");
+    scope_fixture(root, "WI-REPLACEMENT", "src/replacement.rs");
+    let acquire = |id| {
+        invoke_mcp_response(
+            root,
+            "work_item_parallel",
+            json!({"action":"acquire","workItemId":id}),
+        )
+    };
+    let bad = acquire("WI-REPAIR");
+    let good = acquire("WI-INDEPENDENT");
+    assert_eq!(bad["result"]["isError"], false, "{bad}");
+    assert_eq!(good["result"]["isError"], false, "{good}");
+    let damaged = root.join(".ai/parallel/leases").join(format!(
+        "slot-{}.json",
+        bad["result"]["structuredContent"]["slotId"]
+    ));
+    let original = fs::read(&damaged).unwrap();
+    fs::write(&damaged, b"initial synthetic damage").unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    fs::write(staging.path().join("original"), &original).unwrap();
+    fs::write(staging.path().join("lease-path"), damaged.to_str().unwrap()).unwrap();
+    let cut_restore = |cut: usize| {
+        let ready_path = staging.path().join("ready");
+        if ready_path.exists() {
+            fs::remove_file(&ready_path).unwrap();
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release",
+            ])
+            .env(WORKER, staging.path())
+            .env(CUT_BYTES, cut.to_string())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let timer = Instant::now();
+        while !ready_path.is_file() && timer.elapsed() < Duration::from_secs(10) {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ready = ready_path.is_file();
+        let _ = child.kill();
+        assert!(!child.wait().unwrap().success());
+        assert!(
+            ready,
+            "the fixture must reach the real partial write before interruption"
+        );
+        assert_eq!(fs::read(&damaged).unwrap(), &original[..cut]);
+    };
+    let first_cut = original.len() / 2;
+    cut_restore(first_cut);
+
+    let inspected = inspect_parallel_cli(root, "WI-INDEPENDENT");
+    assert_eq!(inspected["parallelSlotInventory"]["status"], "quarantined");
+    assert_eq!(
+        inspected["parallelSlots"],
+        json!([good["result"]["structuredContent"]])
+    );
+    let released = invoke_mcp(
+        root,
+        "work_item_parallel",
+        json!({
+            "action":"release", "workItemId":"WI-INDEPENDENT",
+            "leaseId":good["result"]["structuredContent"]["leaseId"],
+        }),
+    );
+    assert_eq!(
+        released["result"]["structuredContent"],
+        good["result"]["structuredContent"]
+    );
+    assert_eq!(acquire("WI-REPLACEMENT")["result"]["isError"], true);
+    assert_eq!(fs::read(&damaged).unwrap(), &original[..first_cut]);
+    let second_cut = 3 * original.len() / 4;
+    cut_restore(second_cut);
+    let second_inspect = inspect_parallel_cli(root, "WI-REPLACEMENT");
+    assert_eq!(
+        second_inspect["parallelSlotInventory"]["status"],
+        "quarantined"
+    );
+    assert_eq!(second_inspect["parallelSlots"], json!([]));
+    assert_eq!(acquire("WI-REPLACEMENT")["result"]["isError"], true);
+    assert_eq!(fs::read(&damaged).unwrap(), &original[..second_cut]);
+
+    fs::write(&damaged, original).unwrap();
+    let replacement = acquire("WI-REPLACEMENT");
+    assert_eq!(replacement["result"]["isError"], false, "{replacement}");
+    assert_eq!(
+        replacement["result"]["structuredContent"]["slotId"],
+        good["result"]["structuredContent"]["slotId"]
+    );
+    assert_ne!(
+        replacement["result"]["structuredContent"]["leaseId"],
+        good["result"]["structuredContent"]["leaseId"]
+    );
+}

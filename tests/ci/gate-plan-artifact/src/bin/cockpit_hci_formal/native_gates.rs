@@ -22,6 +22,7 @@ use super::{
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_parallel_slot_admission",
     "ci_hci_parallel_pr_conflict_handoff",
     "ci_hci_windows_repository_shard_receipt",
     "ci_hci_parallel_wi_candidate_impact",
@@ -42,6 +43,7 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_parallel_slot_admission", &["killed_slot_restore_stays_quarantined_and_does_not_erase_an_independent_exact_release", "parallel_dependency_requires_the_exact_successfully_closed_archive_before_refill", "parallel_slot_concurrent_overlap_is_rejected_and_only_the_holder_blocks_refill"]),
     ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
     ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards"]),
     ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once"]),

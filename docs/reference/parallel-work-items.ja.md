@@ -1,0 +1,22 @@
+# Parallel Work Item の境界
+
+並列実行は Contract が明示的に許可した場合だけ行います。`work-item boundary --repo <path> --id <id> --file <boundary.json>`
+で任意の `concurrencyBoundary` を設定できます。そこには `implementationPaths`、`generatedEvidencePaths`、
+`verificationOutputPaths`、`serializedProjectionPaths`、`reason`、`schemaVersion`、`maxWorkers` を含めます。
+既存の intelligence sidecar は depends/conflicts/parallelizable を宣言する投影として残り、Contract の境界と
+sidecar の両方を満たす必要があります。欠落、壊れた JSON、絶対/親パス、判定できない glob は保守的に serialize
+され、slot の取得を fail closed にします。`maxWorkers` は repository-local slot の容量であり、単一の
+`verify --workers` とは別の値です。
+
+`work-item slot acquire|release|list --repo <path>` で `.ai/parallel/leases/` の lease を管理します。lease は
+repositoryId、workItemId、slot、leaseId を持ち、自動 expiry はありません。repository 間で状態を共有せず、MCP の
+`work_item_parallel` も `inspect`、`acquire`、`release`、`list` を同じ境界で提供します。
+
+slot 記録が隔離された場合も、CLI/MCP の `inspect` は確認済みの記録を表示し、
+`parallelSlotInventory.status` を `quarantined` とします。不完全な一覧は取得・
+アーカイブを許可しません。破損記録を保持し、検証済みの元の lease 証拠を復元してから再試行してください。
+
+slot の取得時は現在の保持者と改めて比較します。待機中で lease を持たない Work Item は無関係な作業を止めません。
+依存先の完了はアーカイブと承認済みの Close の厳密な結合で確認し、依存先の権限を引き継ぎません。
+保持中に Scope を変更するときは対象作業を停止し、元の leaseId で解放してから同じ Work Item を修正します。
+既に統制に結合された並列境界は正式な Contract amendment で修正し、境界を再確認して slot を取得します。

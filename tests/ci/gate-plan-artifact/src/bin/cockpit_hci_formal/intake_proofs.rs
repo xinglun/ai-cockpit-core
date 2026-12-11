@@ -705,6 +705,52 @@ const OUTCOME_RECEIPT_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/wire.rs",
 ];
 
+const PARALLEL_SLOT_ADMISSION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/parallel_slot_admission.rs",
+    positive: "parallel_slot_admission::other_workers_continue_without_allowing_old_lease_release",
+    negative: "parallel_slot_admission::an_overlapping_holder_never_authorizes_admission",
+    assertion: "assert(accepted)",
+};
+
+const PARALLEL_SLOT_SCOPE_HELD_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_SLOT_ADMISSION.path,
+    positive: "parallel_slot_admission::scope_change",
+    negative: "parallel_slot_admission::a_known_holder_cannot_change_its_scope_in_place",
+    assertion: "assert(accepted)",
+};
+
+const PARALLEL_SLOT_OLD_LEASE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_SLOT_ADMISSION.path,
+    positive: PARALLEL_SLOT_ADMISSION.positive,
+    negative: "parallel_slot_admission::a_delayed_release_does_not_authorize_the_replacement_generation",
+    assertion: "assert(allowed.1)",
+};
+
+pub(super) const PARALLEL_SLOT_ADMISSION_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/tests/collaboration_cli.rs",
+    "crates/cockpit-core/src/lib.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-mcp/src/tool_schema.rs",
+    "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-protocol/src/contract_amendment.rs",
+    "crates/cockpit-protocol/src/work_item_contract.rs",
+    "crates/cockpit-repository/src/contract_amendment.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
+    "crates/cockpit-repository/src/parallel_slot_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/archive_manifest.rs",
+    "crates/cockpit-repository/src/repository_facade/exact_close_replay_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_intelligence.rs",
+];
+
 const PARALLEL_SCOPE_OBSERVATION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/parallel_scope_observation.rs",
     positive: "parallel_scope_observation::projected_compatibility",
@@ -717,7 +763,6 @@ pub(super) const PARALLEL_SCOPE_OBSERVATION_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/dispatch/command_schema.rs",
     "crates/cockpit-cli/tests/collaboration_cli.rs",
     "crates/cockpit-core/src/lib.rs",
-    "crates/cockpit-core/src/scope_path_classification.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/tool_schema.rs",
     "crates/cockpit-mcp/src/wire.rs",
@@ -750,7 +795,6 @@ const PARALLEL_SLOT_QUARANTINE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/dispatch/command_schema.rs",
     "crates/cockpit-cli/tests/collaboration_cli.rs",
     "crates/cockpit-core/src/lib.rs",
-    "crates/cockpit-core/src/scope_path_classification.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/tool_schema.rs",
     "crates/cockpit-mcp/src/wire.rs",
@@ -1336,6 +1380,8 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_parallel_old_lease", "negativeDelayedOldLease", &PARALLEL_SLOT_OLD_LEASE_NEGATIVE),
+    ("cockpit_verus_negative_parallel_scope_held", "negativeScopeChangeUnderLease", &PARALLEL_SLOT_SCOPE_HELD_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
     ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
     ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
@@ -1857,6 +1903,7 @@ const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
 ];
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("parallelSlotAdmission", &PARALLEL_SLOT_ADMISSION, PARALLEL_SLOT_ADMISSION_INPUTS),
     ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
     ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
     ("exactCloseReplay", &EXACT_CLOSE_REPLAY, EXACT_CLOSE_REPLAY_INPUTS),
