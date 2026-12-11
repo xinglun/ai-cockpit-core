@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "AI Cockpit task guide index"
+description: "Help an agent select the guide that matches the work and its authorization."
+audience: [agent, maintainer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # AI Cockpit task guide index
 
 Task guides explain an admitted operation. They do not determine repository

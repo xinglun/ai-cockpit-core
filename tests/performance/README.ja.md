@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "パフォーマンス受入れフィクスチャ"
+description: "代表的な計測条件の選び方と、診断結果とリリース合否の違いを説明します。"
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # パフォーマンス受入れフィクスチャ
 
 `cargo test -p cockpit-cli --test performance -- --nocapture` を実行すると、warm

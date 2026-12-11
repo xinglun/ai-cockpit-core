@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Ordinary Work Item"
+description: "Guide agents through an authorized routine change and a visible handoff."
+audience: [agent]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Ordinary Work Item
 
 ## Applicability

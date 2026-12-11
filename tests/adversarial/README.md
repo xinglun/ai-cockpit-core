@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Adversarial validation surface"
+description: "Route contributors to controlled test fixtures that check refusal and failure handling."
+audience: [contributor, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Adversarial validation surface
 
 The v2 conformance corpus contains 15 semantic cases and five wording variants

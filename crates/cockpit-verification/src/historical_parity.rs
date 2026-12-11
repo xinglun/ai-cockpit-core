@@ -83,6 +83,11 @@ impl HistoricalParityPolicy {
         let locale = self.locale(document);
         let normalized = text.contains("\r\n").then(|| text.replace("\r\n", "\n"));
         let text = normalized.as_deref().unwrap_or(text).trim();
+        let text = text
+            .strip_prefix("---\n")
+            .and_then(|document| document.split_once("\n---\n"))
+            .filter(|(head, _)| head.lines().any(|line| line == "status: retired"))
+            .map_or(text, |(_, body)| body.trim());
         if text == locale.omission {
             return true;
         }

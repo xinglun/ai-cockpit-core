@@ -731,10 +731,42 @@ pub(crate) fn initialize_repository_guide_anchored(
 
     let guide = if has_template {
         let agents = open_cap_directory_nofollow_strict(root_dir, "agents", &agents_path)?;
-        read_cap_file_nofollow_bounded(&agents, template_name, &template_path, 16 * 1024)?
+        let template =
+            read_cap_file_nofollow_bounded(&agents, template_name, &template_path, 16 * 1024)?;
+        repository_guide_bytes(&template).to_vec()
     } else {
         b"# AI Cockpit\n\nDiscover the public CLI with `ai-cockpit help --format json`.\n".to_vec()
     };
     evidence_store::write_cap_immutable(ai, "README.md", &guide_path, &guide)?;
     Ok(())
+}
+
+fn repository_guide_bytes(template: &[u8]) -> &[u8] {
+    let Some(start) = template
+        .strip_prefix(b"---\n")
+        .or_else(|| template.strip_prefix(b"---\r\n"))
+    else {
+        return template;
+    };
+    let mut consumed = 0;
+    let mut source_metadata = false;
+    for line in start.split_inclusive(|byte| *byte == b'\n') {
+        consumed += line.len();
+        match line {
+            b"guideTemplate: source-without-metadata\n"
+            | b"guideTemplate: source-without-metadata\r\n" => source_metadata = true,
+            b"---\n" | b"---\r\n" => {
+                return if source_metadata {
+                    let body = &start[consumed..];
+                    body.strip_prefix(b"\r\n")
+                        .or_else(|| body.strip_prefix(b"\n"))
+                        .unwrap_or(body)
+                } else {
+                    template
+                };
+            }
+            _ => {}
+        }
+    }
+    template
 }

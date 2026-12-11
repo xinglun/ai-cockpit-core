@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Verification failure recovery"
+description: "Help agents recover the same work item after a failed, interrupted, or stale verification."
+audience: [agent]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Verification failure recovery
 
 ## Applicability

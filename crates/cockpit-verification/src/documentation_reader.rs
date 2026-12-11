@@ -4,6 +4,7 @@ mod current_release_documentation;
 mod documentation_test_references;
 mod editorial_scope;
 mod editorial_values;
+mod markdown_inventory;
 mod publication_rules;
 mod rule_authority;
 
@@ -742,7 +743,12 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     }
     let mut paths = Vec::new();
     markdown_paths(root, Path::new("docs"), &mut paths)?;
+    let mut remaining = markdown_inventory::all(root)?;
+    for path in ROOT_READMES {
+        remaining.remove(Path::new(path));
+    }
     for relative in paths {
+        remaining.remove(&relative);
         let full = root.join(&relative);
         let text = read(&full)?;
         if projected_work_item_id(&relative).is_none() {
@@ -753,10 +759,20 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
             check_core_editorial_values(&relative, &text, &mut missing, mode);
             public.push('\n');
         }
-        let historical_omission = editorial_scope::registered_historical_omission(&relative)
-            && mode.is_omission(&parity, &relative, &text);
-        if !historical_omission && !read_frontmatter(&relative, &text, &mut missing, mode) {
+        if !read_frontmatter(&relative, &text, &mut missing, mode) {
             continue;
+        }
+        if editorial_scope::registered_historical_omission(&relative)
+            && mode.is_omission(&parity, &relative, &text)
+            && let MarkdownFrontmatter::Scalars(head) = markdown_frontmatter(&text)
+            && !frontmatter_scalars(head, mode)
+                .any(|(field, value)| field == "status" && value == "retired")
+        {
+            diagnostic(
+                &mut missing,
+                relative.display(),
+                "historical omission must declare status: retired",
+            );
         }
         for target in
             missing_markdown_links(full.parent().ok_or(ReaderError::MissingParent)?, &text)
@@ -767,6 +783,25 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
                 diagnostic(&mut missing, relative.display(), target);
             }
         }
+    }
+    for path in remaining {
+        if !fs::symlink_metadata(root.join(&path))?
+            .file_type()
+            .is_file()
+        {
+            diagnostic(
+                &mut missing,
+                path.display(),
+                "Markdown must be a regular file",
+            );
+            continue;
+        }
+        let text = read(&root.join(&path))?;
+        if !path.starts_with("docs/archive") {
+            publication_rules::check_declared_rules(&path, &text, &mut missing);
+        }
+        check_core_editorial_values(&path, &text, &mut missing, mode);
+        read_frontmatter(&path, &text, &mut missing, mode);
     }
     if retired > 0 {
         report(format!(

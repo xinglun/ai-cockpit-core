@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Contributing"
+description: "Show contributors how to build, test, and verify changes to AI Cockpit itself."
+audience: [contributor, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Contributing
 
 AI Cockpit is a Rust Runtime and repository-governance project. Contributions

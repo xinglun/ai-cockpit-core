@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Provider resource finalization"
+description: "Route finalization when a work item has an explicitly bound external resource."
+audience: [agent, maintainer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Provider resource finalization
 
 ## Applicability
