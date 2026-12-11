@@ -171,9 +171,9 @@ fn static_route_order_and_layout_are_required() {
         ),
         (
             "docs/reference/agent-workflow.zh-CN.md",
-            "finalize-verify",
-            "verification-step-removed",
-            "missing resource-bound order",
+            "work-item-lifecycle-closure.zh-CN.md#外部资源绑定流程",
+            "wrong.md#外部资源绑定流程",
+            "must link to",
         ),
         (
             "docs/reference/work-item-lifecycle-closure.md",
@@ -182,7 +182,7 @@ fn static_route_order_and_layout_are_required() {
             "missing resource-bound order",
         ),
         (
-            "docs/reference/agent-workflow.md",
+            "docs/reference/work-item-lifecycle-closure.md",
             "postMergeSync.lifecycleLayout",
             "missing_layout_field",
             "postMergeSync.lifecycleLayout",
@@ -262,3 +262,19 @@ fn cross_sentence_claims_retain_resource_context() {
 
 #[path = "git_structure.rs"]
 mod git_structure;
+
+#[test]
+fn canonical_closure_rejects_a_false_cleanup_owner() {
+    let fixture = current_fixture();
+    let authority = "docs/reference/work-item-lifecycle-closure.md";
+    fixture.replace(
+        authority,
+        "Silent branch deletion is forbidden.",
+        "The finalize command deletes the exact Work Item branch and worktree.",
+    );
+    let error = check_current_documents(&fixture.0).expect_err("misattributed cleanup cannot pass");
+    assert!(
+        error.contains(authority) && error.contains("not perform provider deletion"),
+        "{error}"
+    );
+}

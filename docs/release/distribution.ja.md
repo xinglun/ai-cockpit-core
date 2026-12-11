@@ -1,12 +1,13 @@
 ---
 author: AI Cockpit maintainers
 title: "Release と配布"
-description: "Release procedure reference; source install only until a real provider release exists in this repository."
+description: "Release 手順。公開前の導入は source install のみ。"
 audience:
   - adopter
   - maintainer
 status: current
-authority: canonical
+authority: translation
+canonical: docs/release/distribution.md
 lastVerifiedBy: documentation-acceptance
 capabilityClaims:
   - release_distribution
@@ -72,19 +73,27 @@ Rust ソース配布物には参照元プロジェクトの `Makefile.ai` を含
 
 #### 型付き ReleasePlan の境界
 
-信頼済み Rust resolver が dispatch を `ReleasePlan` に変換し、source、必要な証拠、許可段階を `planDigest` に束縛します。プレビューを公開や close に昇格できません。
+Rust resolver は source、証拠、許可段階を `ReleasePlan` の `planDigest` に束縛します。プレビューを公開や close に昇格できません。
 
 | Dispatch の経路 | 証拠と実行範囲 |
 | --- | --- |
 | Work Item 管理下の全対象公開（`normal_release`） | `publish_candidate=true` と `work_item_id` または `contract_path` を指定します。`resourceContext`、Contract、引き渡し証拠を使い、5 ターゲットを検証後に公開します。 |
-| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。正確な merge 済み PR と成功した通常 CI を照合し、5 ターゲットのパッケージと SBOM を作成。tag 作成、公開バンドル集約、公開、close は行いません。 |
-| クリーンソースの全対象公開（`source_only_release`） | `publish_candidate=true`、同じ merge 済み PR と CI run、正確なコミットを指す annotated `to_tag` を指定。プレビュー、Work Item、Contract、close は不要ですが、公開前後の検証は必須です。 |
+| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。5 対象を検証し、公開・tag 作成・集約・close はしません。 |
+| クリーンソースの全対象公開（`source_only_release`） | `publish_candidate=true`、同じ merge 済み PR と CI run、対象コミットの annotated `to_tag` を指定。Work Item・Contract・close なし。 |
 | 対象を限定した macOS | `stage_intel_candidate=true` または `stage_apple_silicon_candidate=true` は 1 ターゲットのみステージング。公開・close なし。Work Item 証拠付き `publish_intel_candidate=true` のみが単一対象を公開します。フラグの併用は禁止です。 |
 | 公開済み資産の確認と復旧 | `post_release_acceptance` は既存の引き渡し証拠を照合します。再ビルド・再公開なし。`close_only` は以前の成功した証拠を使います。`independent_public_acceptance` は公開済みの組を確認し、公開や Work Item の close は行いません。 |
 
-クリーンソースには、権限のある開始者と検証済み source に束縛した provider 証拠が必要です。Work Item、Contract、復旧、run 再利用、対象限定の入力とは併用不可です。`from_tag` は直前の安定公開版。初回の全対象公開とそのプレビューに限り、初回であることを検証して省略できます。旧履歴は公開に使えません。
+#### クリーンな公開ソースのリリース
 
-次のコマンドは **Work Item 管理下の全対象公開** 専用です。レビューと merge 後、デフォルトブランチを同期し、正確な候補コミットから新しい annotated tag を作成します。その tag を push してから dispatch します。検証前に Release や lightweight tag を作成し得る `gh release create` は使用しないでください。
+Rule ID: `release.clean-source`
+
+検証済み source の provider 証拠が必要です。Work Item、Contract、復旧、run 再利用、対象限定と併用せず、旧履歴を使いません。`from_tag` は直前の安定版です。初回と確認できる場合だけ省略できます。
+
+読み取り専用事前検査では source commit、merge 済み PR、通常 CI run、予定 tag を照合し、版・対象・tag 衝突・計画を表示します。プレビューは workflow artifact のみです。成功後、権限のある管理者または maintainer が annotated tag を作り、既定ブランチから正式実行します。タグは不変です。resolver は tag、権限、CI、checkout を再照合します。5 対象の品質・SBOM・ハッシュ・導入・公開を検証します。
+
+#### Work Item 管理経路の dispatch
+
+次は **Work Item 管理下の全対象公開** 専用です。レビュー・merge・既定ブランチ同期後、候補を annotated tag に固定し、push 後に dispatch します。`gh release create` は検証前に Release や軽量 tag を作るため使いません。
 
 ```bash
 : "${TO_TAG:?set the reviewed candidate tag}"

@@ -97,6 +97,8 @@ without that field are unchanged.
 
 ## Resource-bound route
 
+Rule ID: `work-item.resource-finalization`
+
 After a Work Item successfully reaches `checkpointed`, the shared CLI and MCP
 start path checks unresolved cleanup from this repository's primary worktree.
 Draft and rejected starts do not trigger the scan. Parallel starts in one
@@ -140,8 +142,7 @@ verify → finish → push → reviewed PR and hosted checks → merge
 After merge and declared acceptance, an authorized operator performs the exact
 provider cleanup under the accepted plan. The Runtime does not delete the
 branch or worktree: `finalize` records the observed identity-bound receipt,
-then `finalize-verify` validates it before close. A retained resource or
-missing receipt does not authorize a new resource-bound close. Run the
+then `finalize-verify` validates it before close. A missing receipt does not authorize a resource-bound close. Run the
 repository-bound close command only after that verification succeeds. `close`
 validates and records the terminal human decision; it does not delete the Work
 Item branch or worktree. A provider must not auto-delete the branch to bypass
@@ -154,6 +155,46 @@ synchronized base selected by Runtime. `closed_but_current_worktree_detached` me
 but another verified worktree owns the base; continue from that printed base
 worktree instead of treating the detached checkout as ready.
 
+
+### Cleanup authority
+
+An authorized operator checks the exact merged PR, head, dirty state and protections before removing resources under the accepted plan. Silent branch deletion is forbidden. `finalize-plan` binds the exact branch, worktree, provider review, merged head, remote, target and intended cleanup without modifying resources. `finalize` records cleanup evidence; `finalize-verify` revalidates the bound evidence and local postconditions. Provider facts are delegated evidence; bound-target synchronization and clean-worktree readiness are checked separately. Missing, foreign or incomplete evidence remains `unknown`, not permission.
+
+### Human decision when only cleanup remains
+
+`retained` is not cleanup success. When verification returns the supported exact retained route (review merged, branch still present and a verified head digest), the Runtime may request a separate human `approved` or `confirmed` close with a recorded reason and the exact decision path cited as `decisionPath@headDigest`. An explicit retention decision records the owner, reason, scope and review/expiry condition. Existing supported historical retained routes are separate. This exception does not waive verification, merge or authorization, does not grant deletion authority, and never automatically closes the Work Item. A verified `abandoned` unmerged delivery remains a terminal failure, not a merge success.
+
+### Finalization receipt chain
+
+Finalization evidence is append-only. The canonical `<id>.finalize.json` is the immutable chain root; later provider observations use `<id>.finalize.<digest>.json` and bind the predecessor digest and sequence. The archived Contract freezes its `baseRevision`. A provider PR receipt keeps `pullRequest.baseRevision` as the actual comparison base; legacy receipts without `contractBaseRevision` must still equal the Contract base, while new receipts may carry `contractBaseRevision` and must bind it to that immutable value. Rebase before archive requires a fresh active Contract binding and review; rebase after archive is prohibited and requires fail-closed recovery instead of rewriting either record. `finalize-verify` and `close` require one unique linear head. Stale predecessors, forks, malformed records, symlinks, missing or wrong Contract-base binding, and identity drift fail closed. A pre-merge blocked root advances through continuous merge-observation (`retained`) and cleanup (`deleted`) transitions. If committing the canonical governance receipt advances the PR head, only the first unmerged-to-merged observation may declare `governanceAppendRevision`: all PR, branch, and worktree heads must move together, and Git must prove the old head is its ancestor. That append range may add regular same-Work-Item finalization receipts and the complete Runtime-generated post-finalize evidence bundle at exactly `.ai/evidence/<id>/quality-route-post-finalize.json` and `.ai/evidence/<id>/repository-gates-post-finalize.json`. Every accepted path is an `A`-only Git change whose tree entry is a `100644` regular blob. The evidence files must have their fixed schemas and bind the archived Contract, PR base and bounded head, route receipt digest, manifest digest, selected profile, and passing required gates. They are bound observations, not authority by themselves, and the range must still contain a finalization receipt addition. Missing bundle members, another Work Item or filename, malformed or duplicate-key JSON, mismatched bindings, deletion, modification, rename, symlink, unrelated change, non-merge drift, or later head drift is rejected. Archive bytes are never rewritten. Cleanup retains the accepted head.
+
+### Resume a hosted handoff after a restart
+
+Rule ID: `work-item.hosted-handoff`
+
+For a verified, finished Work Item with an explicit hosted resource context, register the reviewed head in the original worktree before using the team's normal PR or MR merge flow:
+
+```text
+ai-cockpit work-item hosted-handoff-register --repo <original-worktree> --id <work-item>
+```
+
+MCP uses `work_item_hosted_handoff_register` with the same Work Item. The Runtime checks that the open review matches the verified source revision and configured target. This writes a private local hint, not a merge receipt or permission to merge. After a later prepared Work Item start, it can find the registered original item even before archive. It suggests resuming at the existing archive gate only when the platform reports the exact review merged and Git confirms its landing on the tracked target. If the latest host probe is unavailable, keep any previously confirmed landing for the same binding and check it again against the exact Git tracking ref. `latestProbe` reports the probe result separately. An unsynchronized or rewritten target stays unconfirmed, and a rejected provider response cannot establish landing. The check never merges, closes, or deletes resources, and source-only publication does not close a private Work Item.
+
+### Explicit lifecycle layout evidence
+
+Rule ID: `work-item.lifecycle-layout`
+
+Schema-v3 resource finalization uses `postMergeSync.lifecycleLayout` (`separate` or `combined`) and `postMergeSync.documentation` (`projected` or `absent`). Schema-v1 and schema-v2 retain their original rules. `combined` binds one real parent-to-commit finish/archive transition; it never invents an intermediate commit. The Runtime validates the canonical Summary, Outcome, reports, events, archive manifest and verification bindings together. Frozen reports may retain historical active paths. Existing verification and failed attempts keep their original bytes and Runtime identity; newly added attempts require execution bindings.
+
+The source PR identity remains immutable. The sync PR binds its actual base, head and merge; its base must contain the source merge. Runtime proves the conflict-free Git merge result, rejecting conflicts and additional merge content instead of assuming the merge tree equals the sync head tree. Only this Work Item's lifecycle artifacts and required documentation may change on the sync branch.
+
+`absent` is explicit evidence, not a documentation waiver: the source head, lifecycle parent, archive, sync base/head and merge must have no Work Item page, parity entry or active documentation reference, and the Contract must permit that absence. Historical evidence and report references remain valid. Provider identity, freshness and ambiguity checks, a surviving control checkout in the same Git common directory, Retained → Deleted is required for a cleanup-success claim; the human retention boundary above remains separate.
+
+### Managed release-tag transition ordering
+
+Rule ID: `work-item.managed-release-tag`
+
+Create the managed release tag only after merge and after committing the identity-bound pre-merge finalization receipt. Git must prove the recorded PR head is an ancestor of the tagged commit before source quality accepts `awaiting_merge_close`. Ordinary branches, unproven tags and malformed receipts are rejected. The tag does not close the Work Item or waive cleanup. After publication, use the published Runtime to continue the resource-bound route above.
 
 ### GitLab verification recorded after the source merge
 

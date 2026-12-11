@@ -6,7 +6,8 @@ audience:
   - adopter
   - maintainer
 status: current
-authority: canonical
+authority: translation
+canonical: docs/release/distribution.md
 lastVerifiedBy: documentation-acceptance
 capabilityClaims:
   - release_distribution
@@ -78,7 +79,15 @@ Rust 源码包不复制参考项目的 `Makefile.ai`。发布使用 `.gitattribu
 | macOS 单目标 | `stage_intel_candidate=true` 或 `stage_apple_silicon_candidate=true` 只产生对应架构的候选，不发布、不关闭。满足适用工作项证据后，`publish_intel_candidate=true` 是唯一由该工作流提供的单目标发布入口。不可组合这些开关。 |
 | 公开资产验收与恢复 | `post_release_acceptance` 绑定此前发布的交接记录，不重建、不重新发布；`close_only` 使用先前成功的回执。`independent_public_acceptance` 核对已公开的版本对，不发布、不关闭工作项。 |
 
+#### 干净源码发布
+
+Rule ID: `release.clean-source`
+
 干净源码路线需要有权限的发起者，以及与实际经过验证的源码精确绑定的托管平台证据；不能混用工作项、Contract、恢复、复用 run 或单目标输入。`from_tag` 使用上一个稳定公开版。只有已确认的首次全平台发行及其预演可省略。本工作流没有基于旧历史的发布入口；兼容旧证据不等于授权发布 tag。
+
+预演前，以只读源码预检核对确切源码提交、已合并 PR、标准 CI run 和计划标签。预检报告版本、目标、标签冲突和类型化计划，不构建、不打标签、不发布、不授予权限。预演包只上传为 workflow artifact。预演通过后，由有权维护者或管理员创建不可变的 annotated tag，再从默认分支触发正式流程。解析器复核标签、发起者权限、CI 和源码。严格质量门禁、五个原生目标、SBOM、哈希、安装与公开验收均保留。
+
+#### Work Item 受管派发
 
 下面的命令只适用于**工作项治理下的全平台发布**。审查合并后先同步默认分支，再把准确的候选提交绑定到新建的 annotated tag，推送后才 dispatch。不要用 `gh release create`，它可能在验证前创建 Release 或 lightweight tag。
 

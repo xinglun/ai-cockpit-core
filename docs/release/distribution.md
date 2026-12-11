@@ -96,7 +96,15 @@ Every dispatch is resolved by the trusted workflow's Rust resolver into a typed 
 | Scoped macOS | `stage_intel_candidate=true` or `stage_apple_silicon_candidate=true` stages one target without publishing or closing. With applicable Work Item evidence, `publish_intel_candidate=true` is the only hosted single-target publication route. Do not combine these flags. |
 | Public verification and recovery | `post_release_acceptance` binds the prior publication handoff without rebuilding or republishing. `close_only` uses prior successful receipts. `independent_public_acceptance` checks a published pair and does not publish or close a Work Item. |
 
+#### Source-only publication
+
+Rule ID: `release.clean-source`
+
 The clean-source routes require an authorized initiator and provider-bound evidence for the exact tested source. Do not combine them with Work Item, Contract, recovery, reuse, or scoped-target inputs. Use the preceding stable public Release for `from_tag`; omit it only for a verified first full release and its preview. An old-history publication route is not offered by this workflow; historical evidence compatibility does not authorize publishing a tag.
+
+Before preview, run the read-only source provider preflight with the exact source commit, merged PR, standard CI run and planned tag. It reports the version, targets, tag conflicts and typed plan; it cannot build, tag, publish or grant authority. Preview packages are workflow artifacts. After it passes, an authorized maintainer or administrator creates the immutable annotated tag and dispatches the full route on the default branch. The resolver rechecks the tag, requester role, CI and checkout. Strict quality, five native targets, SBOMs, checksums, installation and public acceptance remain required.
+
+#### Work Item-governed dispatch
 
 The commands below are for the **Work Item-governed full release**. After review and merge, synchronize the default branch and bind its exact candidate commit to a new annotated tag. Push that tag, then dispatch the workflow. Do not use `gh release create`, which can create a Release or a lightweight tag before validation.
 

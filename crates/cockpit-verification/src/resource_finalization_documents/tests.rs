@@ -68,12 +68,14 @@ fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) ->
         );
         for stem in [
             "agent-workflow",
+            "agent-workflow-publication",
             "provider-reconciliation-boundary",
             "repository-workflow",
             "work-item-lifecycle-closure",
         ] {
             fixture.copy(&format!("docs/reference/{stem}{suffix}.md"));
         }
+        fixture.copy(&format!("docs/release/distribution{suffix}.md"));
     }
     fixture
 }
