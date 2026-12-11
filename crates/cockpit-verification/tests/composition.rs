@@ -3435,11 +3435,9 @@ fn timed_out_node_is_durable_and_reports_cleanup() {
         if attempt.cleanup_disposition == CompositionCleanupDisposition::Retained
             || attempt.owned_tree_termination_unknown
         {
-            root.preserve();
-            state.preserve();
             preserve_unknown_fixture_owners(
-                &root,
-                &state,
+                &mut root,
+                &mut state,
                 "timed_out_node_is_durable_and_reports_cleanup",
                 &attempt.attempt_id,
                 worktree,
