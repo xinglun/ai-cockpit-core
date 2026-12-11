@@ -3,7 +3,15 @@ use super::*;
 #[path = "process_cleanup_projection_rule.rs"]
 mod process_cleanup_projection_rule;
 
-use process_cleanup_projection_rule::process_cleanup_projection_allowed;
+use process_cleanup_projection_rule::{
+    process_cleanup_may_contact_owner, process_cleanup_projection_allowed,
+};
+
+pub(crate) const ACTIVE_PROCESS_CLEANUP_SCOPE: &str = "active_work_item";
+
+fn active_process_cleanup_path(root: &Path, path: &Path) -> bool {
+    path.starts_with(root.join(".ai/work-items/active"))
+}
 
 pub(crate) fn work_item_artifact_path(
     root: &Path,
@@ -185,14 +193,28 @@ pub fn work_item_process_cleanup_report(
     } else {
         "direct_children_reaped"
     };
+    let active = active_process_cleanup_path(&root, &path);
+    let (evidence_scope, message) = if active {
+        (
+            ACTIVE_PROCESS_CLEANUP_SCOPE,
+            "Historical numeric PIDs cannot authorize signaling or reaping; unresolved entries require owner evidence.",
+        )
+    } else {
+        (
+            "archived_local_observation",
+            "Archived entries preserve what the original host observed. They do not authorize owner contact, cleanup, resource reuse, or a new execution.",
+        )
+    };
     Ok(serde_json::json!({
         "workItemId": work_item_id,
+        "evidenceScope": evidence_scope,
         "state": state,
         "unresolvedCount": unresolved,
+        "ownersContacted": 0,
         "entries": entries.cloned().unwrap_or_default(),
         "action": "no_owned_child_handle_in_separate_process",
         "descendantClosure": "unknown",
-        "message": "Historical numeric PIDs cannot authorize signaling or reaping; unresolved entries require owner evidence.",
+        "message": message,
     }))
 }
 
@@ -202,20 +224,25 @@ pub fn work_item_process_cleanup_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<serde_json::Value, ObserverError> {
-    super::super::task_authorization::require_task_caller(
+    let authorization = super::super::task_authorization::require_task_caller(
         root,
         work_item_id,
         "process_cleanup",
         runtime,
         caller,
-    )?;
+    );
+    let caller_authorized = authorization.is_ok();
+    authorization?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
         source,
     })?;
     let original = work_item_process_cleanup_report(&root, work_item_id)?;
     let summary_path = work_item_artifact_path(&root, work_item_id, "summary.json")?;
-    if !summary_path.starts_with(root.join(".ai/work-items/active")) {
+    if !process_cleanup_may_contact_owner!(
+        active_process_cleanup_path(&root, &summary_path),
+        caller_authorized
+    ) {
         return Ok(original);
     }
     let deadline = Instant::now() + Duration::from_secs(10);

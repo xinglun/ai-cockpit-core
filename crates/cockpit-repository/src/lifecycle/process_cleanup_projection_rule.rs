@@ -5,3 +5,11 @@ macro_rules! process_cleanup_projection_allowed {
 }
 
 pub(super) use process_cleanup_projection_allowed;
+
+macro_rules! process_cleanup_may_contact_owner {
+    ($active_record:expr, $current_caller_authorized:expr) => {
+        $active_record && $current_caller_authorized
+    };
+}
+
+pub(super) use process_cleanup_may_contact_owner;

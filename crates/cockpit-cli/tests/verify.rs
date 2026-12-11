@@ -3264,3 +3264,6 @@ fn work_item_parallel_verification_fails_closed_and_serial_execution_remains_ava
         "serial evidence must bind the final snapshot: {finish_error}"
     );
 }
+
+#[path = "support/parallel_finish_timeout.rs"]
+mod parallel_finish_timeout;

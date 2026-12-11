@@ -540,6 +540,11 @@ pub(crate) fn require_prior_verification_terminal_for_restart(
     };
     let mut observed = ExactNodeRestart::NoEstablishedDispatch;
     let report = lifecycle::work_item_process_cleanup_report(root, work_item_id)?;
+    if report["evidenceScope"] != lifecycle::ACTIVE_PROCESS_CLEANUP_SCOPE {
+        return Err(held(
+            "archived cleanup observations cannot authorize another execution",
+        ));
+    }
     let entries = report["entries"]
         .as_array()
         .ok_or_else(|| held("invalid process observations"))?;

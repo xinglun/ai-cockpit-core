@@ -134,6 +134,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged",
         "process_cleanup_reports_only_this_work_items_unowned_processes",
         "wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item",
+        "parallel_finish_timeout::timeout_custody_is_local_and_does_not_block_an_independent_archive",
     ]),
     ("ci_hci_mcp_derived_knowledge_cache", &[
         "repository_bound_mcp_knowledge_query_reports_derived_write_boundary",

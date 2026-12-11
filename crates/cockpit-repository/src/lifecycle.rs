@@ -298,7 +298,10 @@ pub(super) use preflight_binding::{
     contract_digest, contract_digest_for_evidence, decision_state_name,
 };
 use processes::work_item_artifact_path_optional;
-pub(super) use processes::{record_process_results, record_process_start, work_item_artifact_path};
+pub(super) use processes::{
+    ACTIVE_PROCESS_CLEANUP_SCOPE, record_process_results, record_process_start,
+    work_item_artifact_path,
+};
 pub use processes::{work_item_process_cleanup_report, work_item_process_cleanup_with_caller};
 use recovery_admission::{
     LegacyTerminalArchiveCapture, RecoveryPredecessor, existing_active_successor_binding,
