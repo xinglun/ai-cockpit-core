@@ -1567,27 +1567,51 @@ mod tests {
 
     #[test]
     fn canonical_candidate_checks_keep_their_local_coverage() {
-        let manifest = load_manifest(include_bytes!(
-            "../../../tests/ci/repository_gate_manifest.json"
-        ))
-        .expect("load the shipped manifest");
+        let manifest =
+            load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).expect("load the shipped manifest");
+        let registered = |id: &str| {
+            manifest
+                .gates
+                .iter()
+                .find(|gate| gate.id == id)
+                .unwrap_or_else(|| panic!("missing native candidate registration {id}"))
+        };
+        assert_eq!(
+            registered(DOCUMENTATION_ACCEPTANCE_ID).candidate_deferral(),
+            Some("consumes the receipt that only the gate runner's promotion gate writes")
+        );
+        assert!(
+            registered(MANIFEST_REGRESSION_ID)
+                .command
+                .iter()
+                .any(|argument| argument
+                    == "removing_any_current_evidence_field_does_not_satisfy_the_contract"),
+            "ci_manifest_regression: candidate manifest regression must run the required evidence-field rejection test"
+        );
         for id in [
             WORKFLOW_CONVERGENCE_ID,
             MANIFEST_REGRESSION_ID,
             CANDIDATE_PREFLIGHT_REGRESSION_ID,
+            "ci_repository_prechecks",
+            DOCUMENTATION_STATUS_REGRESSION_ID,
+            PROMOTION_REGRESSION_ID,
+            REPOSITORY_PRECHECKS_REGRESSION_ID,
+            "ci_historical_gate_applicability",
+            PENDING_PARITY_REGRESSION_ID,
+            QUALITY_ROUTE_REGRESSION_ID,
+            WORK_ITEM_RESOLUTION_REGRESSION_ID,
             "release_action_runtime",
             "release_annotated_tag",
             "ci_release_plan_resolution_regression",
             "docs_parity_regression",
             "ci_runtime_shadow_regression",
         ] {
-            let mut gate = manifest
-                .gates
-                .iter()
-                .find(|gate| gate.id == id)
-                .unwrap_or_else(|| panic!("missing canonical gate {id}"))
-                .clone();
-            assert_eq!(gate.candidate_deferral(), None, "{id}");
+            let mut gate = registered(id).clone();
+            assert_eq!(
+                gate.candidate_deferral(),
+                None,
+                "candidate registration drift: {id}"
+            );
             if id != "release_action_runtime" {
                 gate.command.push("different-argument".into());
                 assert_eq!(

@@ -92,6 +92,14 @@ fn main() -> ExitCode {
         (
             "cargo",
             [
+                "test", "--locked", "-p", "cockpit-verification", "--lib",
+                "gate_plan::tests::canonical_candidate_checks_keep_their_local_coverage",
+                "--", "--exact",
+            ],
+        ) if cwd == repo => "candidate",
+        (
+            "cargo",
+            [
                 "test",
                 "--locked",
                 "-p",
@@ -168,7 +176,10 @@ fn main() -> ExitCode {
     if env::var("PRECHECK_PROBE_FAIL").as_deref() == Ok(phase) {
         ExitCode::from(23)
     } else {
-        if phase == "crlf" {
+        if phase == "candidate" {
+            println!("test {} ... ok", args[5]);
+        }
+        if matches!(phase, "crlf" | "candidate") {
             println!("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
         }
         ExitCode::SUCCESS

@@ -442,11 +442,12 @@ fn production_prechecks_preserve_order_first_failure_and_source_root() {
     symlink(&probe, tools.join("cargo")).expect("Cargo phase probe");
 
     for (fail, status, expected) in [
-        ("", 0, "budget\ncrlf\nconsumers\npins\n"),
+        ("", 0, "budget\ncrlf\ncandidate\nconsumers\npins\n"),
         ("budget", 23, "budget\n"),
         ("crlf", 23, "budget\ncrlf\n"),
-        ("consumers", 23, "budget\ncrlf\nconsumers\n"),
-        ("pins", 23, "budget\ncrlf\nconsumers\npins\n"),
+        ("candidate", 23, "budget\ncrlf\ncandidate\n"),
+        ("consumers", 23, "budget\ncrlf\ncandidate\nconsumers\n"),
+        ("pins", 23, "budget\ncrlf\ncandidate\nconsumers\npins\n"),
     ] {
         let output = run(&repo_args, fail, &source);
         assert_eq!(output.status.code(), Some(status), "{output:?}");
@@ -466,7 +467,7 @@ fn production_prechecks_preserve_order_first_failure_and_source_root() {
     assert_eq!(default.status.code(), Some(0), "{default:?}");
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
-        "budget\ncrlf\nconsumers\npins\n"
+        "budget\ncrlf\ncandidate\nconsumers\npins\n"
     );
 
     fs::remove_file(consumers).expect("remove consumer fixture");
@@ -550,7 +551,7 @@ fn production_workflow_failure_stops_prechecks_in_cold_and_prebuilt_routes() {
             cold.args([Path::new("--repo"), repo.as_path()]);
             assert_eq!(
                 run(&mut cold, &log, failure),
-                format!("budget\ncrlf\n{expected}")
+                format!("budget\ncrlf\ncandidate\n{expected}")
             );
 
             let log = scratch.path().join(format!("native-{facts}-{failure}"));

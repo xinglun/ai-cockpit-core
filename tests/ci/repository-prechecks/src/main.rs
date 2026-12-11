@@ -118,6 +118,55 @@ fn crlf_regression(target: &Path) -> Result<(), i32> {
     }
 }
 
+fn candidate_registration_regression(target: &Path) -> Result<(), i32> {
+    const TEST: &str = "gate_plan::tests::canonical_candidate_checks_keep_their_local_coverage";
+    let output = Command::new("cargo")
+        .current_dir(target)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-verification",
+            "--lib",
+            TEST,
+            "--",
+            "--exact",
+        ])
+        .output()
+        .map_err(|error| {
+            eprintln!("could not start candidate registration regression: {error}");
+            if error.kind() == io::ErrorKind::NotFound {
+                127
+            } else {
+                126
+            }
+        })?;
+    io::Write::write_all(&mut io::stdout().lock(), &output.stdout).map_err(|_| 1)?;
+    io::Write::write_all(&mut io::stderr().lock(), &output.stderr).map_err(|_| 1)?;
+    if !output.status.success() {
+        eprintln!(
+            "The failing gate is named above. Fix its authoritative registration in tests/ci/repository_gate_manifest.json; restore the required coverage there instead of copying a second command list. From the repository root, rerun: cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml"
+        );
+        return Err(exit_code(output.status));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let named = format!("test {TEST} ... ok");
+    let mut results = stdout
+        .lines()
+        .filter(|line| line.starts_with("test result:"));
+    if stdout.lines().filter(|line| *line == named).count() == 1
+        && results
+            .next()
+            .is_some_and(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
+        && results.next().is_none()
+    {
+        Ok(())
+    } else {
+        eprintln!("candidate registration regression must pass exactly one named test: {TEST}");
+        Err(1)
+    }
+}
+
 fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
     if !inside_git_root(target) {
         eprintln!("prechecks require the source Git worktree root");
@@ -141,6 +190,7 @@ fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
             .chain([target.as_os_str().into(), "--budget-only".into()]),
     )?;
     crlf_regression(target)?;
+    candidate_registration_regression(target)?;
     run(
         target,
         cargo("cockpit-cli", "ai-cockpit").chain([
