@@ -1576,6 +1576,13 @@ mod tests {
                 .find(|gate| gate.id == id)
                 .unwrap_or_else(|| panic!("missing native candidate registration {id}"))
         };
+        let finalization = registered("workflow_resource_finalization");
+        assert!(
+            finalization
+                .command
+                .starts_with(&["cargo".into(), "test".into()]),
+            "workflow_resource_finalization: register the document regression as a direct Cargo test in tests/ci/repository_gate_manifest.json, so a zero-test exit cannot satisfy the gate"
+        );
         assert_eq!(
             registered(DOCUMENTATION_ACCEPTANCE_ID).candidate_deferral(),
             Some("consumes the receipt that only the gate runner's promotion gate writes")

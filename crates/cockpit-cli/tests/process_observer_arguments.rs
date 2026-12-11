@@ -112,7 +112,7 @@ fn cargo_coordinators_leave_the_observer_lock_available_for_nested_tests() {
         (
             "cockpit-resource-finalization-markers",
             &["--regression"],
-            0,
+            23,
         ),
         ("cockpit-resource-finalization-markers", &["."], 23),
         (
