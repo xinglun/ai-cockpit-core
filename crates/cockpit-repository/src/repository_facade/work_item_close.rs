@@ -3,13 +3,10 @@ use super::*;
 use close_usage_rule::may_read_live_close_usage;
 
 pub(crate) fn git_text(root: &Path, args: &[&str]) -> Option<String> {
-    let output = cockpit_git::observation_command()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
+    let mut command = cockpit_git::observation_command();
+    command.arg("-C").arg(root).args(args);
+    let output = cockpit_git::observation_output(command).ok()?;
+    if !output.success {
         return None;
     }
     Some(String::from_utf8(output.stdout).ok()?.trim().to_owned())

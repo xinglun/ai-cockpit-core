@@ -10,8 +10,8 @@ pub use local_candidate::*;
 
 mod bounded_process;
 use bounded_process::*;
-mod remote_ref_observation;
 mod profile_inventory;
+mod remote_ref_observation;
 pub use profile_inventory::{ProfileInventory, TrackedProfileEntry};
 pub use remote_ref_observation::{RemoteBranchObservation, RemoteBranchUnknown};
 
@@ -434,6 +434,7 @@ pub enum GitError {
 
 std::thread_local! {
     static READ_ONLY_OBSERVATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OBSERVATION_DEADLINE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn with_read_only_observation<T>(operation: impl FnOnce() -> T) -> T {
@@ -445,6 +446,51 @@ pub fn with_read_only_observation<T>(operation: impl FnOnce() -> T) -> T {
     }
     let _restore = RestoreMode(READ_ONLY_OBSERVATION.replace(true));
     operation()
+}
+
+mod observation_budget_rule;
+
+pub fn with_observation_deadline<T>(deadline: Instant, operation: impl FnOnce() -> T) -> T {
+    struct RestoreDeadline(Option<Instant>);
+    impl Drop for RestoreDeadline {
+        fn drop(&mut self) {
+            OBSERVATION_DEADLINE.set(self.0);
+        }
+    }
+    let inherited = OBSERVATION_DEADLINE.get();
+    let deadline = inherited.map_or(deadline, |prior| prior.min(deadline));
+    let _restore = RestoreDeadline(OBSERVATION_DEADLINE.replace(Some(deadline)));
+    with_read_only_observation(operation)
+}
+
+pub fn observation_output(mut command: Command) -> Result<BoundedGitOutput, GitError> {
+    const SCOPED_MAX_OUTPUT: usize = 16 * 1024 * 1024;
+    if let Some(deadline) = OBSERVATION_DEADLINE.get() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let may_spawn = observation_budget_rule::observation_may_spawn!(!remaining.is_zero());
+        if !may_spawn {
+            return Err(GitError::CommandTimeout { timeout_ms: 0 });
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        return bounded_process_output_with_timeout(command, SCOPED_MAX_OUTPUT, remaining);
+    }
+    let output = command
+        .output()
+        .map_err(|error| GitError::Command(error.to_string()))?;
+    Ok(BoundedGitOutput {
+        success: output.status.success(),
+        stdout: output.stdout,
+        stderr: output.stderr,
+        exit_code: output.status.code(),
+    })
 }
 
 pub fn observation_command() -> Command {
@@ -485,11 +531,9 @@ impl GitRepository {
         command.current_dir(&requested);
         #[cfg(not(windows))]
         command.args(["-C"]).arg(&requested);
-        let output = command
-            .args(["rev-parse", "--show-toplevel"])
-            .output()
-            .map_err(|error| GitError::Command(error.to_string()))?;
-        if !output.status.success() {
+        command.args(["rev-parse", "--show-toplevel"]);
+        let output = observation_output(command)?;
+        if !output.success {
             return Err(GitError::NotRepository(requested));
         }
         Ok(Self {
@@ -613,6 +657,14 @@ impl GitRepository {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
+        }
+        if let Some(deadline) = OBSERVATION_DEADLINE.get() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let may_spawn = observation_budget_rule::observation_may_spawn!(!remaining.is_zero());
+            if !may_spawn {
+                return Err(GitError::CommandTimeout { timeout_ms: 0 });
+            }
+            return bounded_process_output_with_timeout(command, max_output_bytes, remaining);
         }
         bounded_process_output(command, max_output_bytes)
     }
@@ -1977,13 +2029,9 @@ impl GitRepository {
         let mut command = observation_command();
         command.args(["-C"]).arg(&self.root);
         append_observation_arguments(&mut command, args);
-        let output = command
-            .output()
-            .map_err(|error| GitError::Command(error.to_string()))?;
-        if !output.status.success() {
-            return Err(GitError::Command(
-                String::from_utf8_lossy(&output.stderr).trim().into(),
-            ));
+        let output = observation_output(command)?;
+        if !output.success {
+            return Err(command_error(&output.stderr));
         }
         String::from_utf8(output.stdout).map_err(|_| GitError::InvalidUtf8)
     }

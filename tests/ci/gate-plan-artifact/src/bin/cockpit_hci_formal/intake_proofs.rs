@@ -226,6 +226,14 @@ pub(super) const START_CLEANUP: ProofRegistration = ProofRegistration {
     assertion: "assert(scheduled)",
 };
 pub(super) const START_CLEANUP_PRODUCERS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-git/src/observation_budget_rule.rs",
+    "crates/cockpit-git/src/bounded_process.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-cli/src/dispatch/pre_clap_entry.rs",
+    "crates/cockpit-cli/tests/cleanup_discovery_timeout.rs",
+    "crates/cockpit-cli/tests/support/cleanup_deadline_git.rs",
     "crates/cockpit-repository/src/lifecycle/start_cleanup_rule.rs",
     "crates/cockpit-repository/src/lifecycle/start.rs",
     "crates/cockpit-repository/tests/archive_integrity.rs",
@@ -1086,9 +1094,17 @@ const VERIFIED_TIMEOUT_WAIT: ProofRegistration = ProofRegistration {
     assertion: "assert(bound)",
 };
 
+const START_CLEANUP_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: START_CLEANUP.path,
+    positive: "start_cleanup_discovery::expired_observation_cannot_spawn",
+    negative: "start_cleanup_discovery::expired_observation_can_spawn",
+    assertion: "assert(can_spawn)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
     ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
+    ("cockpit_verus_cleanup_budget_negative", "negativeExpiredCleanupObservation", &START_CLEANUP_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),
     ("cockpit_verus_negative_cli_shape_retirement", "negativePresentCliRetirement", &CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE),

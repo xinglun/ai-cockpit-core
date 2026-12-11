@@ -354,6 +354,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_quarantined_close_usage", &["supersede_quarantines_a_bound_optional_archive_report_mismatch", "supersede_accepts_a_successor_bound_before_a_predecessor_amendment"]),
     ("ci_hci_advisory_usage_archive", &["optional_fresh_usage_failure_does_not_block_native_archive_after_finish"]),
     ("ci_hci_mcp_start_cleanup_discovery", &["tests::cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint"]),
+    ("ci_hci_cleanup_discovery_deadline", &["stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint"]),
     ("ci_hci_start_cleanup_discovery", &["archive_is_not_blocked_by_the_live_cleanup_discovery_publisher"]),
     (
         "ci_hci_parallel_slot_identity",

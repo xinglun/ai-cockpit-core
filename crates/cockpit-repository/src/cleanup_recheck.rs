@@ -135,7 +135,8 @@ pub(super) fn after_prepared_start_with(
         Duration,
     ) -> cockpit_git::RemoteBranchObservation,
 ) -> Option<CleanupRecheckReport> {
-    after_checkpoint(state, || {
+    let deadline = Instant::now() + SCAN_BUDGET;
+    let scan = || {
         let Ok(layout) = super::status_projection::discover_worktree_layout(root) else {
             return Some(unavailable());
         };
@@ -157,7 +158,6 @@ pub(super) fn after_prepared_start_with(
             }
             Err(()) => return Some(unavailable()),
         };
-        let deadline = Instant::now() + SCAN_BUDGET;
         let Ok(git) = cockpit_git::GitRepository::discover(primary) else {
             return Some(unavailable());
         };
@@ -298,6 +298,9 @@ pub(super) fn after_prepared_start_with(
             },
             items,
         })
+    };
+    after_checkpoint(state, || {
+        cockpit_git::with_observation_deadline(deadline, scan)
     })
 }
 
@@ -325,7 +328,7 @@ fn primary_discovery_location(
 }
 
 pub(crate) fn cleanup_discovery_needs_refresh(root: &Path) -> bool {
-    cockpit_git::with_read_only_observation(|| {
+    cockpit_git::with_observation_deadline(Instant::now() + SCAN_BUDGET, || {
         let (primary, git, common) = primary_discovery_location(root).ok()?;
         let archive = primary.join(ARCHIVE_RELATIVE_PATH);
         if !archive.symlink_metadata().ok()?.file_type().is_dir() {
@@ -376,10 +379,12 @@ pub(crate) fn refresh_cleanup_discovery(root: &Path) -> Result<(), super::Observ
         });
         store.publish_snapshot(observation, head, ids)
     };
-    cockpit_git::with_read_only_observation(discover).map_err(|error| super::ObserverError::State {
-        path: root.to_path_buf(),
-        message: format!("local cleanup discovery is not complete: {error:?}"),
-    })
+    cockpit_git::with_observation_deadline(Instant::now() + SCAN_BUDGET, discover).map_err(
+        |error| super::ObserverError::State {
+            path: root.to_path_buf(),
+            message: format!("local cleanup discovery is not complete: {error:?}"),
+        },
+    )
 }
 
 fn publish_cleanup_candidate(root: &Path, work_item_id: &str) -> Result<(), discovery::StoreError> {
