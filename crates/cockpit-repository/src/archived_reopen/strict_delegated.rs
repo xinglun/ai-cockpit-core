@@ -361,7 +361,7 @@ fn local_witness(
     decode_target_intent(root, wi, &request.input)?;
     let git = cockpit_git::GitRepository::discover(root)
         .map_err(|error| refuse(root, error.to_string()))?;
-    if git.root() != root
+    if !git.matches_worktree_root(root)
         || git
             .committed_head_bounded()
             .map_err(|error| refuse(root, error.to_string()))?

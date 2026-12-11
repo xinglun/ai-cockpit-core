@@ -427,13 +427,32 @@ fn strict_delegated_reopen_fixture(test_case: ReopenFixture) {
     let before_refs = git(root, &["show-ref", "--head"]);
     let archive_path = root.join(format!(".ai/work-items/archive/{ID}.archive.json"));
     let before_archive = fs::read(&archive_path).unwrap();
+    let error = prepare(Some(&fixture)).unwrap_err().to_string();
     assert!(
-        prepare(Some(&fixture))
-            .unwrap_err()
-            .to_string()
-            .contains("no current approval")
+        error.contains("no current approval"),
+        "expected no current approval for the registered checkout, got: {error}"
     );
+    let mut wrong_head = target.clone();
+    wrong_head.archive_head.clone_from(&fixture.finish);
+    assert_ne!(wrong_head.archive_head, target.archive_head);
+    let error = prepare_delegated_archived_reopen_with_observer(
+        root,
+        ID,
+        &wrong_head,
+        &runtime,
+        &caller,
+        Some(&fixture),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("archive HEAD changed"),
+        "expected the different archive HEAD to be rejected, got: {error}"
+    );
+    assert_eq!(fixture.identity_calls.get(), 0);
     assert_eq!(fixture.calls.get(), 0);
+    assert_eq!(git(root, &["show-ref", "--head"]), before_refs);
+    assert_eq!(fs::read(&archive_path).unwrap(), before_archive);
     decide(&approve_target, "approve");
     assert!(
         prepare(None)
