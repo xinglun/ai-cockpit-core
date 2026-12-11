@@ -9,7 +9,8 @@ fn status_preserves_originals_and_reports_committed_archive_after_withdrawal() {
         .map(adapter_runtime)
         .unwrap_or_else(runtime);
     let (directory, grant) = protected_archive_fixture_with_runtime(runtime.clone());
-    let root = directory.path();
+    let canonical_root = fs::canonicalize(directory.path()).unwrap();
+    let root = canonical_root.as_path();
     child_with_runtime(root, "manifest", "protected-archive", Some(&runtime));
     let caller = protected_caller();
     crate::record_work_item_governance_controls_with_runtime(
