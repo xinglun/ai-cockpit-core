@@ -162,6 +162,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "workflow_intake::all_mcp_workflow_intakes_are_enrolled",
         "workflow_intake::missing_native_gate_for_a_real_record_intake_is_rejected",
         "workflow_intake::conditional_modes_follow_the_actual_mcp_decoder",
+        "workflow_intake::authority_gate::actual_authority_rejects_missing_evidence_and_conflicting_owners",
+        "workflow_intake::authority_gate::thin_adapters_and_multiple_real_entries_may_share_the_same_authority_evidence",
     ]),
     ("ci_hci_strict_delegated_reopen_mcp", &["delegated_reopen_mcp_uses_only_the_host_observer_and_exact_decision_bytes"]),
     ("ci_hci_strict_delegated_reopen_witness", &["archived_reopen::strict_delegated::tests::strict_delegated_reopen_neutral_target_exact_resume_and_drift"]),

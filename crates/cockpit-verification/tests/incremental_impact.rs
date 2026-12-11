@@ -473,6 +473,13 @@ fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
             );
         }
     }
+    let delivery_gate = "ci_hci_outcome_host_entry";
+    let delivery_proof = "crates/cockpit-agent/tests/formal/outcome_host_io.rs";
+    let delivery =
+        select_manifest_development_gates(&manifest, &required, &[modified(delivery_proof)], false);
+    assert_eq!(delivery.mode, SelectionMode::Incremental);
+    assert!(delivery.gate_ids.iter().any(|gate| gate == delivery_gate));
+    assert!(!unrelated.gate_ids.iter().any(|gate| gate == delivery_gate));
     let release = select_manifest_development_gates(&manifest, &required, &[], true);
     assert_eq!(release.mode, SelectionMode::Full);
     assert_eq!(release.gate_ids, required);

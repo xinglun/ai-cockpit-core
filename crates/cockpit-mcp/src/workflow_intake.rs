@@ -747,6 +747,10 @@ fn issues(
         .collect()
 }
 
+#[cfg(test)]
+#[path = "workflow_intake/authority_gate.rs"]
+mod authority_gate;
+
 fn manifests() -> (BTreeSet<String>, std::path::PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let content =
@@ -771,7 +775,8 @@ fn inventory_issues(gates: &BTreeSet<String>, root: &Path) -> Vec<String> {
 #[test]
 fn all_mcp_workflow_intakes_are_enrolled() {
     let (gates, root) = manifests();
-    let issues = inventory_issues(&gates, &root);
+    let mut issues = inventory_issues(&gates, &root);
+    issues.extend(authority_gate::check_current(&root));
     assert!(
         issues.is_empty(),
         "MCP workflow intake coverage gaps:\n{}",
