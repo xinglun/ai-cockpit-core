@@ -59,6 +59,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "56ad2ec3a32d95fa8288a1b5d1131b4d0860413b329bab03b4039d30ef68eb0a",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs",
+        "collaboration::composition_supervision::supervisor_registration_name_rule",
+        "portable_supervisor_digest_byte",
+        "b0ca555ecc50387fb7a077eb972c7fd4adc34e11f8494a634e4d0c91c10ee0e4",
+    ),
+    (
         "crates/cockpit-repository/src/coordination_store/logical_retirement_commit_rule.rs",
         "coordination_store::logical_retirement_commit_rule",
         "logical_retirement_commit_route",
@@ -392,5 +398,43 @@ pub(super) fn explicit_child(parent: &str, item: &ItemMod) -> Option<(&'static s
                 (!test && parent == source && item.ident == name && path == exact)
                     .then_some((file, name))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_name_macro_has_only_its_reviewed_source_and_tokens() {
+        let relative = "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scope = [
+            "collaboration".into(),
+            "composition_supervision".into(),
+            "supervisor_registration_name_rule".into(),
+        ];
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let registered = |text: &str| {
+            let parsed = syn::parse_file(text).unwrap();
+            let syn::Item::Macro(item) = &parsed.items[0] else {
+                panic!("fixture is not an item macro");
+            };
+            (
+                reviewed_macro(relative, &scope, item),
+                canonical_macro_digest(item),
+            )
+        };
+        let (allowed, digest) = registered(&source);
+        assert!(
+            allowed,
+            "audited macro enrollment requires canonical digest {digest}"
+        );
+        let altered = source.replace("b'-'", "b'_'");
+        assert_ne!(altered, source);
+        assert!(
+            !registered(&altered).0,
+            "altered macro must not gain the registration"
+        );
     }
 }
