@@ -815,8 +815,26 @@ fn committed_close_survives_outcome_read_failure() {
         let followup: Vec<_> = followup.iter().map(|arg| arg.as_str().unwrap()).collect();
         assert_eq!(&followup[..2], ["work-item", "outcome"]);
         assert!(!followup.contains(&"close"));
-        let rejected = close();
-        assert!(!rejected.status.success());
+        let replayed = close();
+        assert!(
+            replayed.status.success(),
+            "the identical structured decision returns the original Close receipt: {}",
+            String::from_utf8_lossy(&replayed.stderr)
+        );
+        let replay: Value = serde_json::from_slice(&replayed.stdout).unwrap();
+        assert_eq!(replay, result);
+        assert_eq!(fs::read(&close_path).unwrap(), committed);
+        let changed_reason = Command::new(binary)
+            .current_dir(root)
+            .args(args.map(|arg| match arg {
+                "the verified Work Item is closed" => "a different decision for the same Work Item",
+                other => other,
+            }))
+            .arg("--repo")
+            .arg(root)
+            .output()
+            .unwrap();
+        assert!(!changed_reason.status.success());
         assert_eq!(fs::read(&close_path).unwrap(), committed);
         #[cfg(windows)]
         drop(fault_handle);
