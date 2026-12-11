@@ -2,6 +2,7 @@
 mod current_release_documentation;
 #[path = "documentation_test_references.rs"]
 mod documentation_test_references;
+mod editorial_values;
 mod publication_rules;
 mod rule_authority;
 
@@ -617,6 +618,33 @@ fn example_targets(text: &str) -> bool {
     found
 }
 
+fn check_core_editorial_values(
+    path: &Path,
+    text: &str,
+    missing: &mut Vec<String>,
+    mode: ReaderMode,
+) {
+    let MarkdownFrontmatter::Scalars(head) = markdown_frontmatter(text) else {
+        return;
+    };
+    let values = |name| {
+        frontmatter_scalars(head, mode)
+            .filter_map(move |(key, value)| (key == name).then_some(value))
+    };
+    if let Err(reason) = editorial_values::check_author(values("author")) {
+        diagnostic(missing, path.display(), reason);
+    }
+    let mut titles = values("title");
+    match (titles.next(), titles.next()) {
+        (Some(title), None) if !title.is_empty() => {
+            if let Err(reason) = editorial_values::check_description(title, values("description")) {
+                diagnostic(missing, path.display(), reason);
+            }
+        }
+        _ => diagnostic(missing, path.display(), "title must contain one value"),
+    }
+}
+
 fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result<Vec<String>> {
     let parity = mode.policy(root)?;
     let mut omitted_corpus = true;
@@ -636,6 +664,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
     for path in ROOT_READMES {
         let full = root.join(path);
         let text = read(&full)?;
+        check_core_editorial_values(Path::new(path), &text, &mut missing, mode);
         for target in missing_markdown_links(root, &text) {
             diagnostic(&mut missing, path, target);
         }
@@ -649,6 +678,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
         let text = read(&full)?;
         if !relative.starts_with(WI_DOCS) {
             public.push_str(&text);
+            check_core_editorial_values(&relative, &text, &mut missing, mode);
             public.push('\n');
         }
         if !read_frontmatter(&relative, &text, &mut missing, mode) {
