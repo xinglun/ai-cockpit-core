@@ -9,6 +9,7 @@ use std::{
 mod automatic_absence;
 #[path = "support/close_handoff.rs"]
 mod close_handoff;
+use close_handoff::close_local_work_item;
 mod common;
 
 #[cfg(target_os = "linux")]
@@ -1167,30 +1168,6 @@ fn archive_local_work_item(repo: &std::path::Path, required_evidence: &str) {
     let archived = close_handoff::archive_and_check(binary, repo);
     assert_eq!(archived["outcome"]["verification"]["status"], "verified");
     commit_baseline(repo);
-}
-
-fn close_local_work_item(repo: &std::path::Path) -> std::process::Output {
-    run_output(
-        env!("CARGO_BIN_EXE_ai-cockpit"),
-        &[
-            "close",
-            "--id",
-            "WI-LOCAL-LIFECYCLE",
-            "--human-decision",
-            "approved",
-            "--actor",
-            "human:fixture-owner",
-            "--authority-source",
-            "synthetic-fixture-scope",
-            "--reason",
-            "The exact scoped README change has local verification",
-            "--evidence-ref",
-            ".ai/evidence/WI-LOCAL-LIFECYCLE.verification.json",
-            "--decided-at",
-            "2026-09-15T00:00:00Z",
-        ],
-        repo,
-    )
 }
 
 #[test]

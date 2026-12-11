@@ -21,3 +21,27 @@ pub(super) fn archive_and_check(binary: &str, repo: &Path) -> Value {
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
+
+pub(super) fn close_local_work_item(repo: &Path) -> std::process::Output {
+    super::run_output(
+        env!("CARGO_BIN_EXE_ai-cockpit"),
+        &[
+            "close",
+            "--id",
+            "WI-LOCAL-LIFECYCLE",
+            "--human-decision",
+            "approved",
+            "--actor",
+            "human:fixture-owner",
+            "--authority-source",
+            "synthetic-fixture-scope",
+            "--reason",
+            "The exact scoped README change has local verification",
+            "--evidence-ref",
+            ".ai/evidence/WI-LOCAL-LIFECYCLE.verification.json",
+            "--decided-at",
+            "2026-09-15T00:00:00Z",
+        ],
+        repo,
+    )
+}
