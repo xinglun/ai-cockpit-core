@@ -2169,6 +2169,7 @@ pub(super) const MIXED_GOVERNANCE_PUBLICATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/mixed_governance_publication.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_rule.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_tests.rs",
+    "tests/support/mixed_fixture_worker_capture.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-mcp/tests/mixed_governance_controls_boundary.rs",

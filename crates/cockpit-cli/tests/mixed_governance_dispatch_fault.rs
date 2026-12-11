@@ -10,6 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../../tests/support/mixed_fixture_worker_capture.rs"]
+mod fixture_worker_capture;
+use fixture_worker_capture::{capture_fixture_worker, fixture_worker_diagnostics};
+
 const WI: &str = "WI-MIXED-INTENT";
 const CLI: &str = env!("CARGO_BIN_EXE_ai-cockpit");
 const WORKER_TEST: &str =
@@ -255,26 +259,35 @@ fn stop_test_worker_at(fixture: &Fixture, worker: &Path, phase: &str) {
     if marker.exists() {
         fs::remove_file(&marker).unwrap();
     }
-    let mut child = Worker(
-        Command::new(worker)
-            .args(["--exact", WORKER_TEST, "--nocapture"])
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_CUT", phase)
-            .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker)
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new(worker);
+    command
+        .args(["--exact", WORKER_TEST, "--nocapture"])
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_CUT", phase)
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker);
+    let (stdout, stderr) = capture_fixture_worker(&mut command, &root.join(".git"));
+    let diagnostics = || fixture_worker_diagnostics(&stdout, &stderr);
+    let mut child = Worker(command.spawn().expect("start paired fixture worker"));
     let deadline = Instant::now() + Duration::from_secs(60);
     while fs::read_to_string(&marker).ok().as_deref() != Some(phase) {
         assert!(
             child.0.try_wait().unwrap().is_none(),
-            "worker exited before {phase}"
+            "worker exited before {phase}: {}",
+            diagnostics()
         );
-        assert!(Instant::now() < deadline, "worker did not reach {phase}");
+        assert!(
+            Instant::now() < deadline,
+            "worker did not reach {phase}: {}",
+            diagnostics()
+        );
         thread::sleep(Duration::from_millis(15));
     }
     child.0.kill().unwrap();
-    assert!(!child.0.wait().unwrap().success());
+    assert!(
+        !child.0.wait().unwrap().success(),
+        "worker unexpectedly succeeded after {phase}: {}",
+        diagnostics()
+    );
     fs::remove_file(marker).unwrap();
 }
 

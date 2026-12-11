@@ -5,6 +5,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[path = "../../../tests/support/mixed_fixture_worker_capture.rs"]
+mod fixture_worker_capture;
+use fixture_worker_capture::{capture_fixture_worker, fixture_worker_diagnostics};
+
 const WI: &str = "WI-MIXED-INTENT";
 
 fn runtime() -> RuntimeContext {
@@ -179,23 +183,39 @@ fn interrupt(root: &Path, phase: &str) {
     if marker.exists() {
         fs::remove_file(&marker).unwrap();
     }
-    let mut child = Running(Command::new(std::env::current_exe().unwrap()).args([
-        "--exact", "governance_controls::mixed_governance_publication::tests::mixed_governance_publication_child", "--nocapture",
-    ]).env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "governance_controls::mixed_governance_publication::tests::mixed_governance_publication_child",
+            "--nocapture",
+        ])
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_ROOT", root)
         .env("COCKPIT_MIXED_PUBLICATION_TEST_CUT", phase)
-        .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker)
-        .spawn().unwrap());
+        .env("COCKPIT_MIXED_PUBLICATION_TEST_MARKER", &marker);
+    let (stdout, stderr) = capture_fixture_worker(&mut command, &root.join(".git"));
+    let diagnostics = || fixture_worker_diagnostics(&stdout, &stderr);
+    let mut child = Running(command.spawn().expect("start mixed-publication fixture worker"));
     let deadline = Instant::now() + Duration::from_secs(20);
     while !marker.exists() {
         assert!(
             child.0.try_wait().unwrap().is_none(),
-            "child exited before {phase}"
+            "child exited before {phase}: {}",
+            diagnostics()
         );
-        assert!(Instant::now() < deadline, "missing cut at {phase}");
+        assert!(
+            Instant::now() < deadline,
+            "missing cut at {phase}: {}",
+            diagnostics()
+        );
         thread::sleep(Duration::from_millis(15));
     }
     child.0.kill().unwrap();
-    assert!(!child.0.wait().unwrap().success());
+    assert!(
+        !child.0.wait().unwrap().success(),
+        "child unexpectedly succeeded after {phase}: {}",
+        diagnostics()
+    );
     fs::remove_file(marker).unwrap();
 }
 

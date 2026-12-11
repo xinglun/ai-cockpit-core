@@ -292,6 +292,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/mixed_governance_publication.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_rule.rs",
     "crates/cockpit-repository/src/mixed_governance_publication_tests.rs",
+    "tests/support/mixed_fixture_worker_capture.rs",
     "crates/cockpit-mcp/tests/mixed_governance_controls_boundary.rs",
     SUPERSEDE_RECOVERY_BINDING.path,
     "crates/cockpit-repository/src/repository_facade/archive_outcome_binding.rs",
