@@ -221,6 +221,10 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/tests/task_authorization.rs",
 ];
 const VERIFICATION_RESTART_PRODUCERS: &[&str] = &[
+    "crates/cockpit-repository/src/lifecycle/processes.rs",
+    "crates/cockpit-repository/src/repository_facade/verification_execution.rs",
+    "crates/cockpit-repository/src/repository_facade/verification_restart_admission_tests.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes.rs",
     "crates/cockpit-repository/src/lib.rs",
     "crates/cockpit-repository/src/lifecycle.rs",
     "crates/cockpit-repository/src/verification_restart_rule.rs",

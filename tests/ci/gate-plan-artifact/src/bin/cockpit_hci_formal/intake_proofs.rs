@@ -1072,7 +1072,23 @@ const CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE: ProofRegistration = ProofRegistrat
     assertion: "assert(retired)",
 };
 
+const VERIFIED_TIMEOUT_CLEANUP: ProofRegistration = ProofRegistration {
+    path: VERIFICATION_RESTART.path,
+    positive: "verification_restart::may_bind_timeout_wait",
+    negative: "verification_restart::timeout_with_unknown_cleanup_can_bind",
+    assertion: "assert(bound)",
+};
+
+const VERIFIED_TIMEOUT_WAIT: ProofRegistration = ProofRegistration {
+    path: VERIFICATION_RESTART.path,
+    positive: "verification_restart::may_bind_timeout_wait",
+    negative: "verification_restart::timeout_without_native_wait_can_bind",
+    assertion: "assert(bound)",
+};
+
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
+    ("cockpit_verus_negative_timeout_wait", "verificationRestartMissingWait", &VERIFIED_TIMEOUT_WAIT),
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),
     ("cockpit_verus_negative_cli_shape_retirement", "negativePresentCliRetirement", &CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE),
