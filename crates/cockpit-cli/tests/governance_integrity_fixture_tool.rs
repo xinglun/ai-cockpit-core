@@ -2,6 +2,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
+#[allow(dead_code)]
+#[path = "../src/native_gate_host_capability.rs"]
+mod native_gate_host_capability;
+
 #[path = "support/governance_ordinary_regression.rs"]
 mod ordinary;
 #[path = "support/governance_ordinary_event_cases.rs"]
@@ -54,8 +58,14 @@ fn run() -> Result<(), String> {
         arguments.push("--pending-parity-regression".into());
     }
     if let [mode] = arguments.as_slice()
-        && mode == "--native-event-metadata-regression"
+        && mode == native_gate_host_capability::EVENT_METADATA_MODE
     {
+        if !native_gate_host_capability::NATIVE_HOSTED_SESSION_SUPPORTED {
+            return Err(format!(
+                "{}: this fixture requires the native hosted session on Linux or Windows",
+                native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE,
+            ));
+        }
         return native_event_metadata_regression();
     }
     if let [mode] = arguments.as_slice()

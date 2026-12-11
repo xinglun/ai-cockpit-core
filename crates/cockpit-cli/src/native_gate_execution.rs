@@ -54,15 +54,21 @@ struct NativeGateResult<'a> {
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
-    let arguments = arguments.into_iter();
-    #[cfg(any(target_os = "linux", windows))]
-    let mut arguments = arguments.peekable();
-    #[cfg(any(target_os = "linux", windows))]
+    let mut arguments = arguments.into_iter().peekable();
     if arguments
         .next_if(|value| value.as_os_str() == "--hosted-session")
         .is_some()
     {
+        #[cfg(any(target_os = "linux", windows))]
         return crate::local_repository_gates::hosted::run(arguments);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            eprintln!(
+                "{}: use the Linux or Windows native hosted Gate runner for this session",
+                crate::native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE
+            );
+            return 1;
+        }
     }
     let result = cockpit_verification::composition::OwnerInterruptionGuard::install()
         .map_err(anyhow::Error::from)

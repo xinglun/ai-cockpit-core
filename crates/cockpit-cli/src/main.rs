@@ -57,6 +57,7 @@ mod local_process_diagnostics;
 mod local_repository_gates;
 mod managed_verification;
 mod native_gate_execution;
+mod native_gate_host_capability;
 mod native_governance_integrity;
 mod no_warnings;
 mod parity_fixture_documents;

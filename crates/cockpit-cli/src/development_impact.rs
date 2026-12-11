@@ -245,6 +245,16 @@ fn project_gate_summary(result: &mut Value, summary: &Value) {
     if let Some(reason) = summary.get("impactSelectionReason").and_then(Value::as_str) {
         result["impactSelectionReason"] = json!(reason);
     }
+    if let Some(pending) = summary
+        .get("nativePlatformPendingGateIds")
+        .and_then(Value::as_array)
+        && !pending.is_empty()
+        && pending.iter().all(Value::is_string)
+        && summary["coverageClaimed"] == false
+    {
+        result["nativePlatformPendingGateIds"] = Value::Array(pending.clone());
+        result["coverageClaimed"] = Value::Bool(false);
+    }
     if let Some(roots) = summary.get("failureRoots").and_then(Value::as_array) {
         result["failureRoots"] = Value::Array(roots.clone());
     }

@@ -1,3 +1,4 @@
+use crate::native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -223,14 +224,26 @@ fn aggregate_report(request: &Request) -> Result<Value> {
         "final" => {
             let failed =
                 has_failed_gate(&request.gates) || !request.supplemental_failure_roots.is_empty();
+            let native_platform_pending = request
+                .gates
+                .iter()
+                .filter_map(|gate| {
+                    (gate["state"] == "not_applicable"
+                        && gate["notApplicableReason"] == NATIVE_HOSTED_SESSION_UNAVAILABLE)
+                        .then(|| gate["id"].as_str())
+                        .flatten()
+                })
+                .collect::<Vec<_>>();
             let state = if failed {
                 "failed"
-            } else if request.impact_mode.as_deref() == Some("incremental") {
+            } else if !native_platform_pending.is_empty()
+                || request.impact_mode.as_deref() == Some("incremental")
+            {
                 "partial"
             } else {
                 "passed"
             };
-            json!({
+            let mut final_report = json!({
                 "executionOrder": request.execution_order,
                 "gates": request.gates,
                 "launchedGateIds": request.launched_gate_ids,
@@ -238,7 +251,12 @@ fn aggregate_report(request: &Request) -> Result<Value> {
                 "route": request.route,
                 "schemaVersion": 2,
                 "state": state
-            })
+            });
+            if !native_platform_pending.is_empty() {
+                final_report["nativePlatformPendingGateIds"] = json!(native_platform_pending);
+                final_report["coverageClaimed"] = json!(false);
+            }
+            final_report
         }
         _ => bail!("repository gate report operation is invalid"),
     };

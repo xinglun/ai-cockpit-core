@@ -1,3 +1,7 @@
+use crate::native_gate_host_capability::{
+    NATIVE_HOSTED_SESSION_SUPPORTED, NATIVE_HOSTED_SESSION_UNAVAILABLE,
+    requires_native_hosted_session,
+};
 use crate::repository_gate_report::diagnostic::{
     DiagnosticMetadata, persist_gate_diagnostic, persist_gate_evidence,
 };
@@ -207,13 +211,20 @@ pub fn run(options: Options) -> Result<i32> {
         summary["noTestsNeeded"] = json!(true);
         summary["coverageClaimed"] = json!(false);
     }
-    summary["passed"] = Value::Bool(matches!(
-        report["state"].as_str(),
-        Some("partial" | "passed")
-    ));
+    if let Some(pending) = report.get("nativePlatformPendingGateIds") {
+        summary["nativePlatformPendingGateIds"] = pending.clone();
+        summary["coverageClaimed"] = json!(false);
+    }
+    summary["passed"] = Value::Bool(
+        report.get("nativePlatformPendingGateIds").is_none()
+            && matches!(report["state"].as_str(), Some("partial" | "passed")),
+    );
     if interrupted {
         summary["passed"] = Value::Bool(false);
         summary["diagnostic"] = Value::String("local gate execution was interrupted".into());
+    } else if report.get("nativePlatformPendingGateIds").is_some() && report["state"] == "partial" {
+        summary["diagnostic"] =
+            json!("local gate coverage incomplete: run pending native gates on Linux or Windows");
     } else if !verified_no_change && summary["passed"] != Value::Bool(true) {
         summary["diagnostic"] = Value::String("local gate route failed".into());
     }
@@ -769,6 +780,22 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                 result["remediation"] =
                     json!("repair the prerequisite gate(s), then rerun this route once");
                 result["state"] = json!("blocked");
+            } else if !hosted
+                && matches!(prepared.route.stage.as_str(), "task" | "pre_ci")
+                && prepared.route.contract_path.is_none()
+                && prepared
+                    .development
+                    .as_ref()
+                    .is_none_or(|dispatch| !dispatch.receipt.final_candidate)
+                && !NATIVE_HOSTED_SESSION_SUPPORTED
+                && requires_native_hosted_session(&gate.command)
+            {
+                result["state"] = json!("not_applicable");
+                result["notApplicableReason"] = json!(NATIVE_HOSTED_SESSION_UNAVAILABLE);
+                result["coverageClaimed"] = json!(false);
+                result["remediation"] = json!(
+                    "Run the registered command on Linux or Windows to cover this gate; no fixture was started on this host."
+                );
             } else {
                 launched.push(gate.id.clone());
                 let started = Instant::now();

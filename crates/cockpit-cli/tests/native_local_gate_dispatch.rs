@@ -1062,6 +1062,62 @@ fn rust_gate_report_aggregates_checkpoint_receipt_and_terminal_status() {
     assert!(final_report.get("failureRoots").is_none());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn local_hosted_fixture_is_pending_on_mac_and_does_not_satisfy_dependents() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ci/repository_gate_manifest.json");
+    let manifest: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    let event_command = manifest["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["id"] == "ci_governance_integrity_native_event_metadata_regression")
+        .unwrap()["command"]
+        .clone();
+    let root = fixture_with_gate_commands(
+        event_command.clone(),
+        json!(["git", "--version"]),
+        "fixtures/change.txt",
+        false,
+    );
+    let fixture_manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, summary, report) =
+        run_rust_local_gates(&root, "unsupported", "HEAD~1", &fixture_manifest, 30, None);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(summary["passed"], false);
+    assert_eq!(summary["coverageClaimed"], false);
+    assert_eq!(summary["nativePlatformPendingGateIds"], json!(["gate_a"]));
+    assert_eq!(report["launchedGateIds"], json!([]));
+    assert_eq!(report["gates"][0]["state"], "not_applicable");
+    assert_eq!(
+        report["gates"][0]["notApplicableReason"],
+        "native_hosted_gate_session_unavailable"
+    );
+    assert_eq!(report["gates"][0]["coverageClaimed"], false);
+    assert!(report["gates"][0].get("exitCode").is_none());
+    assert_eq!(report["gates"][1]["state"], "blocked");
+    assert_eq!(report["gates"][1]["blockedBy"], json!(["gate_a"]));
+
+    let root = fixture_with_gate_commands(
+        json!(["git", "--version"]),
+        event_command,
+        "fixtures/change.txt",
+        false,
+    );
+    let fixture_manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, summary, report) =
+        run_rust_local_gates(&root, "incomplete", "HEAD~1", &fixture_manifest, 30, None);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(summary["passed"], false);
+    assert_eq!(summary["coverageClaimed"], false);
+    assert_eq!(report["state"], "partial");
+    assert_eq!(summary["nativePlatformPendingGateIds"], json!(["gate_b"]));
+    assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
+    assert_eq!(report["gates"][0]["state"], "passed");
+    assert_eq!(report["gates"][1]["state"], "not_applicable");
+}
+
 #[test]
 fn successful_local_development_routes_keep_bound_gate_results() {
     for (changed_path, label) in [
