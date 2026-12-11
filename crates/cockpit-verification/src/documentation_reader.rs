@@ -212,6 +212,11 @@ use std::{
 use thiserror::Error;
 
 const ROOT_READMES: [&str; 3] = ["README.md", "README.zh-CN.md", "README.ja.md"];
+const LIFECYCLE_READMES: [&str; 3] = [
+    "docs/reference/work-item-lifecycle-closure.md",
+    "docs/reference/work-item-lifecycle-closure.zh-CN.md",
+    "docs/reference/work-item-lifecycle-closure.ja.md",
+];
 const TARGET: &str = "aarch64-apple-darwin";
 const WI_DOCS: &str = "docs/work-items";
 
@@ -767,7 +772,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
             );
         }
     }
-    for path in ROOT_READMES {
+    for path in LIFECYCLE_READMES {
         required(
             &mut missing,
             path,

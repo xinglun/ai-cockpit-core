@@ -16,33 +16,14 @@ capabilityClaims:
 
 [English](README.md) | [日本語](README.ja.md)
 
+把代码交给 AI 做，最后却只能听它说「完成了」？AI Cockpit 让你看到：它获准改哪里、实际改了什么、跑了哪些检查、现在要不要你接手。
 
-AI Cockpit 帮你审查 AI 编码代理交付的工作：它获准改哪里、实际跑过哪些检查、现在还需要谁做决定。三件事分开记录，不用只凭代理说「完成了」来判断。
+比如，你请它只改 README 的一句话，不动代码。它说「完成了」以后，你能对照约定看实际改动和检查结果。缺了哪项检查，也能看到哪里还没确认。
 
-**开始需要什么？** 本地使用不需要搭后端，也不用先配置团队 CI。按平台安装并校验公开发布包。接入前可以先只读检查仓库，觉得合适再接入。
+## 开始前要学多少？
 
-**第一次来？** [选一个你有权操作的仓库，先试一次](docs/getting-started/README.zh-CN.md)。不用先配团队 CI，也不用先安装代理适配器。[已经看到一条结果？先看该不该接手](docs/reference/how-to-read-cockpit-status.zh-CN.md)。
+不用先学一套流程。拿一个熟悉的小任务试一次：告诉代理哪里能改，做完看结果。术语用到时再认识。本地试用也不用搭服务器或配置团队 CI。
 
-## 当代理说“完成了”
+[首次使用指南](docs/getting-started/README.zh-CN.md) | [已有结果？先看要不要接手](docs/reference/how-to-read-cockpit-status.zh-CN.md)
 
-比如，你请代理只改一页文档，不动代码。开工前先说清能改哪个文件、要跑哪项检查。这份约定叫 **Work Item Contract（工作项约定）**。完工后，你可以对照实际改动和检查记录。如果证据缺失，或不再对应当前改动，结果应说明还不知道什么、下一步怎么办。检查通过不等于真人批准。
-
-可以直接用命令行，也可以通过本地 MCP 适配器接入。各仓库在自己的 `.ai/` 目录保存记录，不共用工作状态。
-
-## 首次使用
-
-按[首次使用导览](docs/getting-started/README.zh-CN.md)确认目标仓库、显式接入，再试一次小改动。选你有权操作的仓库，先检查再接入。接入会创建本地 `.ai/` 状态，但不批准修改，也不改变全局代理设置。
-
-实际命令与证据顺序见[首个工作项](docs/getting-started/first-work-item.zh-CN.md)：从 `start --prepare` 的开工检查（preflight）和编辑前快照（checkpoint），到 `verify`、`finish`、`archive`，再走适用的真人 `close` 路径。按自己工作项的结果走，不要脱离上下文复制后面的命令。
-
-## 边界
-
-AI Cockpit 记录范围、声明的验证、证据新鲜度和人类决定。它不提供生产 sandbox、不配置 branch protection、不证明外部 provider 身份，也不替代人工 review 或安全策略。检查记录是关于该检查和 repository 状态的证据，并不代表普遍安全或性能提升。
-
-## 继续阅读
-
-- [文档首页](docs/README.zh-CN.md)：按手头任务选入口。
-- [功能与边界](docs/capabilities.zh-CN.md)：能确认什么，不能确认什么。
-- [安装与校验](docs/getting-started/installation.zh-CN.md)：验证并安装对应平台的公开包。
-- [Agent 工作流参考](docs/reference/agent-workflow.zh-CN.md)：命令和证据的详细规则。
-- [贡献指南](CONTRIBUTING.md)：参与开发 AI Cockpit。
+[功能与边界](docs/capabilities.zh-CN.md) | [文档首页](docs/README.zh-CN.md) | [贡献指南](CONTRIBUTING.md)

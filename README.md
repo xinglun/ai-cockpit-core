@@ -16,33 +16,14 @@ capabilityClaims:
 
 [中文](README.zh-CN.md) | [日本語](README.ja.md)
 
+Hand off code to an AI agent, then have to take its word for what happened? AI Cockpit shows what the agent was allowed to change, what it actually changed, which checks ran, and whether you need to step in.
 
-AI Cockpit helps you review work done by an AI coding agent: what it was allowed to change, which checks actually ran, and whether someone still needs to decide. It records those separately so “done” doesn't have to mean “take the agent's word for it.”
+Ask it to change one line of a README and leave the code alone. When it says “done,” compare the actual changes and check results with what you agreed. If a check is missing, you can see what is still unknown.
 
-**What does it take to start?** Local use needs no server and no team CI. Install and verify the public package for your platform. You can inspect a repository without changing it before deciding to attach.
+## What do I need to learn?
 
-**New here?** [Try it in a repository you control](docs/getting-started/README.md). You don't need to set up team CI or install an agent adapter first. [Already looking at a result? See how to tell whether to step in](docs/reference/how-to-read-cockpit-status.md).
+You don't need to learn a new workflow before trying it. Start with one familiar task: tell the agent what it can change, then check the result. The guide introduces new terms only when you need them. Trying it locally needs no server or team CI.
 
-## When an agent says “done”
+[Get started](docs/getting-started/README.md) | [Already have a result? See whether you need to step in](docs/reference/how-to-read-cockpit-status.md)
 
-Say you ask an agent to edit one documentation page, not the code. Before it starts, you agree on the file it may edit and the check you expect. That agreement is the **Work Item Contract**. Afterward you can compare the actual change and check results with the agreement. If a check is missing or no longer applies to this version, the result should tell you what is unknown and what to do next. Passing a check never substitutes for a person's approval.
-
-You can use the existing command-line interface or connect through a local MCP adapter. Each repository keeps its own records in `.ai/`.
-
-## First use
-
-[Follow the first-use guide](docs/getting-started/README.md) to check the target repository, attach it explicitly, and try a small change. Start with a repository you are allowed to use. Inspect it before attaching; attachment creates local `.ai/` state but does not authorize edits or modify global agent settings.
-
-For the full command and evidence sequence, follow the [first Work Item walkthrough](docs/getting-started/first-work-item.md): `start --prepare` and its preflight/checkpoint, then `verify`, `finish`, `archive`, and the applicable human `close` route. Follow the result for your own Work Item rather than copying a later step out of context.
-
-## Boundaries
-
-AI Cockpit records scope, declared verification, evidence freshness, and human decisions. It does not provide a production sandbox, configure branch protection, prove external provider identity, or replace human review and security policy. A recorded check is evidence about that check and repository state, not a claim of universal safety or improved performance.
-
-## Continue
-
-- [Documentation home](docs/README.md): choose a route by what you want to do.
-- [Capabilities and boundaries](docs/capabilities.md): what the tool can establish, and what it cannot.
-- [Install and verify](docs/getting-started/installation.md): verify and install the public package for your platform.
-- [Agent workflow reference](docs/reference/agent-workflow.md): detailed command and evidence rules.
-- [Contributing](CONTRIBUTING.md): work on the project itself.
+[Capabilities and limits](docs/capabilities.md) | [Documentation](docs/README.md) | [Contributing](CONTRIBUTING.md)
