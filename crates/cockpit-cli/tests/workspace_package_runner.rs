@@ -469,6 +469,17 @@ fn direct_runner(
     report: &Path,
     timeout: Option<&str>,
 ) -> Output {
+    direct_runner_command(repository, metadata, report, timeout)
+        .output()
+        .expect("run Rust package runner")
+}
+
+fn direct_runner_command(
+    repository: &::std::path::Path,
+    metadata: &Path,
+    report: &Path,
+    timeout: Option<&str>,
+) -> Command {
     let mut command = fixture_runtime();
     command.args([
         "__workspace-package-tests",
@@ -483,7 +494,7 @@ fn direct_runner(
     if let Some(timeout) = timeout {
         command.env("WORKSPACE_TEST_TIMEOUT_SECONDS", timeout);
     }
-    command.output().expect("run Rust package runner")
+    command
 }
 
 #[cfg(target_os = "linux")]
@@ -2229,7 +2240,15 @@ fn owner_cancellation_reports_started_and_unscheduled_groups_and_preserves_unown
 #[test]
 fn runner_records_the_process_fixture_as_build_only_and_runs_its_integration() {
     let (_temporary, repository, metadata) = cargo_workspace(
-        "#[test] fn original_library_checks_still_run() { assert_eq!(2 + 2, 4); }",
+        r#"#[test] fn original_library_checks_still_run() {
+    assert_eq!(2 + 2, 4);
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::env::var_os("AI_COCKPIT_PROCESS_OBSERVER_LOCK").expect("the fixture must bind its own observer lock");
+        let peer = std::fs::OpenOptions::new().read(true).write(true).open(path).expect("inner observer lock is missing");
+        assert!(matches!(peer.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)), "the inner observer must hold its exclusive lock");
+    }
+}"#,
         None,
     );
     let package = repository.join("crates/cockpit-verification");
@@ -2284,7 +2303,14 @@ fn main() { println!("verified test helper"); }
     assert!(fresh.status.success(), "{fresh:?}");
     fs::write(&metadata, fresh.stdout).unwrap();
     let report = repository.join("target/reviewed-process-fixture.json");
-    let outcome = direct_runner(&repository, &metadata, &report, None);
+    let fixture_lock = repository.join("nested-process-fixture-observer.lock");
+    let run_fixture = |report: &Path| {
+        direct_runner_command(&repository, &metadata, report, None)
+            .env("AI_COCKPIT_PROCESS_OBSERVER_LOCK", &fixture_lock)
+            .output()
+            .expect("run package tests with the fixture-local observer lock")
+    };
+    let outcome = run_fixture(&report);
     assert!(outcome.status.success(), "{outcome:?}");
     let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(report["state"], "passed", "{report}");
@@ -2326,7 +2352,7 @@ fn main() { println!("verified test helper"); }
     assert!(fresh.status.success(), "{fresh:?}");
     fs::write(&metadata, fresh.stdout).unwrap();
     let blocked_report = repository.join("target/missing-verifying-integration.json");
-    let blocked = direct_runner(&repository, &metadata, &blocked_report, None);
+    let blocked = run_fixture(&blocked_report);
     assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
     let wire: Value = serde_json::from_slice(&fs::read(blocked_report).unwrap()).unwrap();
     assert_eq!(wire["groups"], json!([]));
