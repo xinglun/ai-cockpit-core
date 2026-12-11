@@ -19,9 +19,44 @@ use super::{
     SCOPE_RECOVERY_NATIVE,
 };
 
-pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[FILE_SIZE_NATIVE_GATE, "ci_hci_prepared_start_cli"];
+const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
+
+pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    FILE_SIZE_NATIVE_GATE,
+    HUMAN_TAKEOVER_OUTCOME_GATE,
+    "ci_hci_human_takeover_outcome_parity",
+    "ci_hci_human_takeover_outcome_trilingual",
+    "ci_hci_prepared_start_cli",
+    "ci_hci_resource_quarantine_projection",
+    "ci_hci_object_file_size_advisory_outcome",
+];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    (
+        HUMAN_TAKEOVER_OUTCOME_GATE,
+        &[
+            "human_renderer_separates_verification_lifecycle_and_human_decision",
+            "default_summary_is_four_part_and_full_view_retains_audit_sections",
+        ],
+    ),
+    (
+        "ci_hci_human_takeover_outcome_parity",
+        &[
+            "ordinary_outcome_without_coordination_does_not_suggest_dependency_work",
+            "cli_subprocess_and_mcp_handler_agree_on_the_same_outcome",
+        ],
+    ),
+    (
+        "ci_hci_human_takeover_outcome_trilingual",
+        &[
+            "human_outcome_projects_structured_decision_in_all_supported_languages",
+            "malformed_or_foreign_decision_records_are_visible_as_unknown",
+        ],
+    ),
+    (
+        "ci_hci_object_file_size_advisory_outcome",
+        &["object_file_size_is_advisory_even_with_legacy_block_configuration"],
+    ),
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",
@@ -155,7 +190,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_activates_an_empty_scaffold_with_initial_sources_not_an_amendment",
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
-    ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope"]),
+    ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
     (
         "ci_hci_verified_no_change_development",
         &["historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates"],

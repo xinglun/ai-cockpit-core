@@ -407,7 +407,7 @@ pub(super) fn render_summary_outcome(
         status.to_owned()
     };
     let header = format!(
-        "Outcome: {marker} {headline} — {}\n{result_title}",
+        "Outcome: {marker} {headline} — {}\n{next_action}: {next}\n\n{result_title}",
         outcome.work_item_id
     );
     let usage_items = format!(
@@ -427,7 +427,7 @@ pub(super) fn render_summary_outcome(
     );
     append_delivery_continuity(
         format!(
-            "{header}\n- {}\n- {}\n- {}\n- {}\n- {}\n- {}{usage_items}\n\n{key_changes}\n{}\n\n{uncertainty}\n{}\n\n{next_action}\n- {next}\n- {decision_detail}\n- {full_report_hint}",
+            "{header}\n- {}\n- {}\n- {}\n- {}\n- {}\n- {}{usage_items}\n\n{key_changes}\n{}\n\n{uncertainty}\n{}\n\n{next_action}\n- {decision_detail}\n- {full_report_hint}",
             result_items[0],
             result_items[1],
             result_items[2],

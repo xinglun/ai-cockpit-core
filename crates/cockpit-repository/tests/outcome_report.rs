@@ -1496,7 +1496,13 @@ fn default_summary_is_four_part_and_full_view_retains_audit_sections() {
     assert!(summary.contains("Result"));
     assert!(summary.contains("Key changes"));
     assert!(summary.contains("Remaining uncertainty"));
-    assert!(summary.contains("Human next step"));
+    assert!(
+        summary
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("Human next step: ")),
+        "{summary}"
+    );
     assert!(summary.contains("The evidence-bound summary was generated."));
     assert!(summary.contains("Test-weakening scan: no trigger was recorded"));
     assert!(summary.contains("scope_not_revalidated"));
@@ -1516,6 +1522,12 @@ fn default_summary_is_four_part_and_full_view_retains_audit_sections() {
             evidence_refs: vec![".ai/evidence/stale.json".into()],
         },
         OutcomeRenderView::Summary,
+    );
+    assert!(
+        stale.lines().nth(1).is_some_and(|line| {
+            line.starts_with("Human next step: ") && line.contains("Rerun the Work Item")
+        }),
+        "{stale}"
     );
     assert!(stale.contains("evidence is stale"));
     assert!(!stale.contains("Required verification evidence is not present"));

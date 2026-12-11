@@ -388,6 +388,60 @@ fn declared_manifest_inputs_can_select_a_subset() {
 }
 
 #[test]
+fn native_human_takeover_gates_follow_owned_inputs_and_release_runs_all() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let outcome_gates = [
+        "ci_hci_human_takeover_outcome",
+        "ci_hci_human_takeover_outcome_parity",
+        "ci_hci_human_takeover_outcome_trilingual",
+    ];
+    let unaffected = [
+        "ci_hci_prepared_start_cli",
+        "ci_hci_resource_quarantine_projection",
+    ];
+    let outcome = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-repository/src/outcome_render/presentation.rs")],
+        false,
+    );
+    assert_eq!(outcome.mode, SelectionMode::Incremental);
+    for id in outcome_gates {
+        assert!(outcome.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    for id in unaffected {
+        assert!(!outcome.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    let unrelated = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-git/src/committed_file_sizes.rs")],
+        false,
+    );
+    assert_eq!(unrelated.mode, SelectionMode::Incremental);
+    assert!(
+        unrelated
+            .gate_ids
+            .iter()
+            .any(|gate| gate == "ci_hci_file_size_native_feedback")
+    );
+    for id in outcome_gates {
+        assert!(!unrelated.gate_ids.iter().any(|gate| gate == id), "{id}");
+    }
+    let release = select_manifest_development_gates(&manifest, &required, &[], true);
+    assert_eq!(release.mode, SelectionMode::Full);
+    assert_eq!(release.gate_ids, required);
+}
+
+#[test]
 fn one_protected_source_change_selects_its_architecture_or_help_gate() {
     let manifest = cockpit_verification::gate_plan::load_manifest(include_bytes!(
         "../../../tests/ci/repository_gate_manifest.json"
