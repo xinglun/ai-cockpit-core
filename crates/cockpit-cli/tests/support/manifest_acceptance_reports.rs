@@ -24,7 +24,7 @@ fn complete_report() -> Value {
     let schema_digest = cockpit_core::Digest::sha256_bytes(&serde_json::to_vec(schema).unwrap());
     use cockpit_cli::cross_wi_acceptance::*;
     json!({
-        "state": "passed", CROSS_GENERATION_PROVENANCE: true, "linkedWorktrees": 3, "registrations": 3, "deduplicatedEvents": 2,
+        "state": "passed", (CROSS_GENERATION_PROVENANCE): true, "linkedWorktrees": 3, "registrations": 3, "deduplicatedEvents": 2,
         "firstCompositionProcesses": 2, "secondCompositionProcesses": 0, "postRecoveryProcesses": 2,
         "serialProcesses": 1, "environmentDriftCheckPending": true, "mcpEnvironmentDriftReadOnly": true,
         "mcpEnvironmentDriftEventId": "synthetic-observed-drift-event",
@@ -88,11 +88,13 @@ fn rust_local_entry_preserves_manifest_acceptance_evidence_and_rejects_truncatio
         .unwrap()
         .remove("unrelatedProcessContinued");
     let mut missing_provenance = report.clone();
-    missing_provenance.as_object_mut().unwrap().remove(
-        cockpit_cli::cross_wi_acceptance::CROSS_GENERATION_PROVENANCE,
-    );
+    missing_provenance
+        .as_object_mut()
+        .unwrap()
+        .remove(cockpit_cli::cross_wi_acceptance::CROSS_GENERATION_PROVENANCE);
     let mut unproven_provenance = report.clone();
-    unproven_provenance[cockpit_cli::cross_wi_acceptance::CROSS_GENERATION_PROVENANCE] = json!(false);
+    unproven_provenance[cockpit_cli::cross_wi_acceptance::CROSS_GENERATION_PROVENANCE] =
+        json!(false);
     let mut unproven = report.clone();
     unproven["affectedProcessDeniedBeforeSpawn"] = json!(false);
     let mut wrong_type = report.clone();

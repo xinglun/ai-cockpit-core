@@ -1347,7 +1347,6 @@ fn process_start_gate_rejection_is_persisted_without_running_the_node() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt() {
     use cockpit_verification::CompositionRegisteredScope;
@@ -1403,7 +1402,6 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
                         .is_none()
                 );
                 if replace_generation {
-                    // Change only the in-memory fixture view, never a Runtime registration.
                     let previous = current_for_gate
                         .lock()
                         .unwrap()
