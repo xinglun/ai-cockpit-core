@@ -485,8 +485,8 @@ fn run_contract_case(binary: &Path, repository: &Path, reusable: bool) -> Result
     );
     let dependent_path = fixture.join("composition.json");
     if reusable {
-        // Force the first post-recovery attempt to seed, not reuse, the cache.
-        dependent_input["timeoutSeconds"] = json!(2);
+        let timeout_to_seed_predecessor_cache = 2;
+        dependent_input["timeoutSeconds"] = json!(timeout_to_seed_predecessor_cache);
     }
     write_json(&dependent_path, &dependent_input)?;
     let first: Value = serde_json::from_slice(&super::dependent_result(binary, &fixture)?)?;
