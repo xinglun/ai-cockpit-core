@@ -2,6 +2,11 @@ use super::*;
 
 use close_usage_rule::may_read_live_close_usage;
 
+#[path = "exact_close_replay_rule.rs"]
+mod exact_close_replay_rule;
+
+use exact_close_replay_rule::may_replay_exact_close;
+
 pub(crate) fn git_text(root: &Path, args: &[&str]) -> Option<String> {
     let mut command = cockpit_git::observation_command();
     command.arg("-C").arg(root).args(args);
@@ -186,6 +191,12 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
         path: root.into(),
         source,
     })?;
+    if human_decision.actor != "legacy-cli"
+        && human_decision.authority_source != "explicit-cli"
+        && let Some(receipt) = read_exact_close_replay(&root, work_item_id, human_decision)?
+    {
+        return Ok(receipt);
+    }
     let _lifecycle_lock = acquire_lifecycle_lock(&root, work_item_id)?;
     let archive = root
         .join(".ai/work-items/archive")
@@ -203,9 +214,13 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
             &repository_id(&root).to_string(),
         );
     let mut quarantined_archive = None;
+    let mut verified_manifest_digest = None;
     let finish_bound_archive =
         match verify_archive_manifest_with_report_options(&root, work_item_id, &manifest, None) {
-            Ok(verified) => verified.finish_bound_usage.is_some().then_some(verified),
+            Ok(verified) => {
+                verified_manifest_digest = Some(verified.archive_manifest_digest.clone());
+                verified.finish_bound_usage.is_some().then_some(verified)
+            }
             Err(manifest_error) => {
                 let can_quarantine = recovery_decision
                     .as_ref()
@@ -264,7 +279,7 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
             return Err(ObserverError::State {
                 path: root.join("docs"),
                 message: format!(
-                    "close documentation projection preconditions are blocked: {}",
+                    "close documentation projection preconditions are blocked: {}; restore the exact prearchive projection from the verified source within the Contract scope, then retry close for the same Work Item; do not change the archived evidence to bypass this check",
                     documentation_findings.join(", ")
                 ),
             });
@@ -448,6 +463,12 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
     }
     let mut decision = receipt_value;
     decision["repositoryId"] = contract.repository_id.clone().into();
+    if !superseded
+        && !amendment_revalidation_resolved
+        && let Some(digest) = verified_manifest_digest
+    {
+        decision["archiveManifestDigest"] = digest.to_string().into();
+    }
     let lifecycle_time = usage::lifecycle_now();
     decision["occurredAt"] = lifecycle_time.clone().into();
     decision["recordedAt"] = lifecycle_time.into();
@@ -580,6 +601,92 @@ pub(crate) fn close_work_item_with_structured_decision_internal(
             lifecycle::retire_exact_closed_usage_origin(&root, &contract, archive, Some(&decision));
     }
     Ok(receipt)
+}
+
+fn read_exact_close_replay(
+    root: &Path,
+    work_item_id: &str,
+    decision: &HumanDecision,
+) -> Result<Option<LifecycleReceipt>, ObserverError> {
+    let relative = format!(".ai/decisions/{work_item_id}.close.json");
+    let path = root.join(&relative);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(ObserverError::Read { path, source }),
+        Ok(_) => {}
+    }
+    let read = |root: &Path, reference: &str| {
+        registered_worktree_evidence::read_registered_worktree_file_bounded(
+            root,
+            reference,
+            MAX_EXTERNAL_EVIDENCE_BYTES,
+        )
+        .map_err(|message| ObserverError::State {
+            path: root.join(reference),
+            message,
+        })
+    };
+    lifecycle_lock_guard::read_committed_without_repair(root, work_item_id, |root| {
+        let rejected = || {
+            ObserverError::State {
+            path: path.clone(),
+            message: "existing close does not match the exact original structured decision and archive; inspect work-item status and Outcome, do not replace the decision".into(),
+        }
+        };
+        let close_bytes = read(root, &relative)?;
+        let stored = parse_governance_json(&path, &close_bytes)?;
+        let expected = stored.get("archiveManifestDigest");
+        let has_ordinary_binding = stored.get("ordinaryCleanupBinding").is_some()
+            || stored.get("ordinaryCleanupBindingDigest").is_some();
+        if expected.is_none() && !has_ordinary_binding {
+            return Ok(None);
+        }
+        let repository = repository_id(root).to_string();
+        let exact_decision = stored
+            .get("structuredDecision")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<HumanDecision>(value).ok())
+            .as_ref()
+            == Some(decision);
+        if !exact_decision || !close_decision_is_valid_for_status(root, work_item_id, &repository) {
+            return Err(rejected());
+        }
+        let archive_relative = format!(".ai/work-items/archive/{work_item_id}.archive.json");
+        let manifest_bytes = read(root, &archive_relative)?;
+        let manifest = parse_governance_json(&root.join(&archive_relative), &manifest_bytes)?;
+        let verified =
+            verify_archive_manifest_with_report_options(root, work_item_id, &manifest, None)?;
+        let manifest_digest = Digest::sha256_bytes(&manifest_bytes);
+        let archive_bound = if let Some(expected) = expected {
+            expected.as_str() == Some(manifest_digest.to_string().as_str())
+        } else {
+            ordinary_cleanup_binding_from_decision(root, work_item_id, &repository, &stored)?
+                .is_some()
+        };
+        let exact_archive = archive_bound
+            && manifest_digest == verified.archive_manifest_digest
+            && manifest["state"] != "superseded"
+            && verified.archived_outcome["verification"]["status"] == "verified";
+        let receipt: LifecycleReceipt = serde_json::from_value(stored).map_err(|_| rejected())?;
+        let receipt_valid = receipt.work_item_id == work_item_id
+            && receipt.state == "closed"
+            && DateTime::parse_from_rfc3339(&receipt.timestamp).is_ok()
+            && receipt.start_advisory.is_none()
+            && receipt.cleanup_discovery.is_none();
+        if !may_replay_exact_close!(exact_decision, exact_archive, receipt_valid) {
+            return Err(rejected());
+        }
+        usage::validate_frozen_usage_and_report_with_verified_finish(
+            root,
+            work_item_id,
+            verified.finish_bound_usage,
+        )?;
+        if read(root, &relative)? != close_bytes || read(root, &archive_relative)? != manifest_bytes
+        {
+            return Err(rejected());
+        }
+        Ok(Some(receipt))
+    })
 }
 
 pub(crate) fn require_durable_finish_bound_close(
