@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "履歴 Work Item の復旧"
-description: "履歴 Work Item の復旧"
+description: "過去の Work Item の証拠を検証し、元の記録を書き換えずに復旧経路を選ぶ。"
 audience:
   - adopter
   - contributor

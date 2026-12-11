@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Provider handoff and closeout recovery"
-description: "Provider handoff and closeout recovery"
+description: "Choose the provider handoff, recover closeout across checkouts, or resolve a superseded review safely."
 audience:
   - adopter
   - contributor

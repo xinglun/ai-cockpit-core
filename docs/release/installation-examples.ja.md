@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "公開パッケージのインストール"
-description: "公開パッケージのインストール"
+description: "環境に合うパッケージを選び、マニフェストとアーカイブを照合して、実行ファイルの導入先を確認する。"
 audience:
   - adopter
   - maintainer

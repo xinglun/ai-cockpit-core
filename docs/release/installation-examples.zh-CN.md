@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "安装已发布的 AI Cockpit 软件包"
-description: "安装已发布的 AI Cockpit 软件包"
+description: "选择适合当前平台的软件包，核对清单与压缩包，然后安装并找到可执行文件。"
 audience:
   - adopter
   - maintainer

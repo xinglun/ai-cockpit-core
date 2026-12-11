@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Historical Work Item recovery"
-description: "Historical Work Item recovery"
+description: "Validate older Work Item evidence and choose a recovery route without rewriting the original records."
 audience:
   - adopter
   - contributor

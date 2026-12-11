@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "限定授权与受管验证"
-description: "限定授权与受管验证"
+description: "确认任务授权允许什么，并在该范围内验证，不沿用过期批准。"
 audience:
   - adopter
   - contributor

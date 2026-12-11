@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Agent 源码发布"
-description: "Agent 源码发布"
+description: "找到干净源码发布或发布后继续受管 Work Item 收尾的权威指南。"
 audience:
   - adopter
   - contributor

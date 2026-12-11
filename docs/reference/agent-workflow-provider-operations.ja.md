@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Provider の引継ぎと終結復旧"
-description: "Provider の引継ぎと終結復旧"
+description: "Provider との引き継ぎを選び、別のチェックアウトでの終結復旧や置換済みレビューの後処理を安全に行う。"
 audience:
   - adopter
   - contributor

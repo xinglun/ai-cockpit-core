@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Bounded authorization and managed verification"
-description: "Bounded authorization and managed verification"
+description: "Determine what a task grant permits and verify within that scope without reusing stale approval."
 audience:
   - adopter
   - contributor

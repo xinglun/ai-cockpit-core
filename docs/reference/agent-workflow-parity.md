@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Pending parity and historical source"
-description: "Pending parity and historical source"
+description: "Register temporarily missing parity entries and check older source without claiming implementation is complete."
 audience:
   - adopter
   - contributor

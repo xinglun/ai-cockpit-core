@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Agent のソース公開"
-description: "Agent のソース公開"
+description: "クリーンソースの公開と、公開後に管理対象の Work Item を終結する手順の参照先を探す。"
 audience:
   - adopter
   - contributor

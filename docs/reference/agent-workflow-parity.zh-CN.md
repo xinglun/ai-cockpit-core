@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Pending parity 与旧源码"
-description: "Pending parity 与旧源码"
+description: "临时登记缺失的 parity 项，并检查旧源码，不把登记当作实现完成。"
 audience:
   - adopter
   - contributor

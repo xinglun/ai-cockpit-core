@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Install published AI Cockpit packages"
-description: "Install published AI Cockpit packages"
+description: "Choose the package for your platform, verify the manifest and archive, then install or locate the executable."
 audience:
   - adopter
   - maintainer

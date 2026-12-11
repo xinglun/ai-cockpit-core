@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "限定認可と管理された検証"
-description: "限定認可と管理された検証"
+description: "タスク認可で許される範囲を確認し、失効した承認を使わずに検証を進める。"
 audience:
   - adopter
   - contributor

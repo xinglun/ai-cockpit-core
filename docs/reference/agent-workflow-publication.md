@@ -1,7 +1,7 @@
 ---
 author: Ray
 title: "Agent source publication"
-description: "Agent source publication"
+description: "Find the governing guide for publishing clean source or continuing a managed Work Item after release."
 audience:
   - adopter
   - contributor
