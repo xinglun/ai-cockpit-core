@@ -29,6 +29,7 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_parallel_slot_authority",
     "ci_hci_parallel_slot_pending_authority",
     "ci_hci_parallel_slot_publication_identity",
+    "ci_hci_parallel_slot_identity",
     "ci_hci_shared_parallel_slot_store",
     "ci_hci_parallel_slot_admission",
     "ci_hci_parallel_pr_conflict_handoff",

@@ -769,3 +769,74 @@ fn work_item_process_cleanup_follows_the_receipt_producer_and_reap_rule() {
         );
     }
 }
+
+#[test]
+fn parallel_boundary_registration_partitions_candidate_coverage_without_loss() {
+    let manifest: cockpit_verification::gate_plan::GateManifest = serde_json::from_str(
+        include_str!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .unwrap();
+    let partition = [
+        "ci_hci_parallel_slot_identity",
+        "ci_hci_parallel_slot_quarantine_release",
+        "ci_hci_shared_parallel_slot_store",
+    ];
+    let mut tests = BTreeSet::new();
+    for (id, count) in partition.into_iter().zip([8, 1, 3]) {
+        let gate = manifest.gates.iter().find(|gate| gate.id == id).unwrap();
+        let args = gate
+            .command
+            .splitn(2, |arg| arg == "--")
+            .nth(1)
+            .expect("parallel boundary gate must not run unfiltered");
+        assert!(args.iter().any(|arg| arg == "--exact"), "{id}");
+        assert_eq!(args.len(), count + 1, "{id}");
+        for name in args.iter().filter(|arg| *arg != "--exact") {
+            assert!(tests.insert(name), "{name} is registered twice");
+        }
+    }
+
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let selected = |paths: &[ChangedPath], final_candidate| {
+        let selection =
+            select_manifest_development_gates(&manifest, &required, paths, final_candidate);
+        let selected = partition.map(|id| selection.gate_ids.iter().any(|gate| gate == id));
+        (selection.mode, selected)
+    };
+    let cases = [
+        (
+            "crates/cockpit-repository/src/parallel_slot_rule.rs",
+            [true; 3],
+        ),
+        (
+            "crates/cockpit-repository/tests/parallel_boundary.rs",
+            [true; 3],
+        ),
+        (
+            "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
+            [false, true, false],
+        ),
+        (
+            "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+            [false, false, true],
+        ),
+        ("crates/cockpit-cli/src/main.rs", [false; 3]),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(
+            selected(&[modified(path)], false),
+            (SelectionMode::Incremental, expected),
+            "{path}"
+        );
+    }
+    assert_eq!(selected(&[], false), (SelectionMode::Full, [true; 3]));
+    assert_eq!(
+        selected(&[modified("unknown/icon.svg")], false),
+        (SelectionMode::Full, [true; 3])
+    );
+    assert_eq!(selected(&[], true), (SelectionMode::Full, [true; 3]));
+}
