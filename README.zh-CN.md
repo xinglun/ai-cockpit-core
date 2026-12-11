@@ -53,6 +53,6 @@ AI Cockpit 记录范围、声明的验证、证据新鲜度和人类决定。它
 
 - [文档首页](docs/README.zh-CN.md)：按手头任务选入口。
 - [功能与边界](docs/capabilities.zh-CN.md)：能确认什么，不能确认什么。
-- [发布与分发](docs/release/distribution.zh-CN.md)：安装、校验公开包，或找维护者发布流程。
+- [安装与校验](docs/getting-started/installation.zh-CN.md)：选择并验证公开安装包，或查看仅有源码时怎么安装。
 - [Agent 工作流参考](docs/reference/agent-workflow.zh-CN.md)：命令和证据的详细规则。
 - [贡献指南](CONTRIBUTING.md)：参与开发 AI Cockpit。

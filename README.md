@@ -53,6 +53,6 @@ AI Cockpit records scope, declared verification, evidence freshness, and human d
 
 - [Documentation home](docs/README.md): choose a route by what you want to do.
 - [Capabilities and boundaries](docs/capabilities.md): what the tool can establish, and what it cannot.
-- [Release and distribution](docs/release/distribution.md): install and verify public packages, or find maintainer release instructions.
+- [Install and verify](docs/getting-started/installation.md): choose a public package or check the source-only installation path.
 - [Agent workflow reference](docs/reference/agent-workflow.md): detailed command and evidence rules.
 - [Contributing](CONTRIBUTING.md): work on the project itself.

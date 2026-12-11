@@ -53,6 +53,6 @@ AI Cockpit は scope、宣言済み verification、evidence freshness、human de
 
 - [文書の入口](docs/README.ja.md)：目的に合う案内を選ぶ。
 - [できることとできないこと](docs/capabilities.ja.md)：確認できる範囲を知る。
-- [リリースと配布](docs/release/distribution.ja.md)：公開パッケージを導入・検証する、またはメンテナー向け公開手順を探す。
+- [インストールと検証](docs/getting-started/installation.ja.md)：公開パッケージを選ぶか、公開前にソースから導入する方法を確認する。
 - [エージェントの作業手順](docs/reference/agent-workflow.ja.md)：コマンドと証拠の詳細を参照する。
 - [コントリビューションガイド](CONTRIBUTING.md)：AI Cockpit プロジェクト自体に参加する。
