@@ -1,7 +1,6 @@
 pub(crate) const EVENT_METADATA_MODE: &str = "--native-event-metadata-regression";
 
 pub(crate) const NATIVE_HOSTED_SESSION_SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
-pub(crate) const NATIVE_HOSTED_SESSION_UNAVAILABLE: &str = "native_hosted_gate_session_unavailable";
 
 pub(crate) fn requires_native_hosted_session(command: &[String]) -> bool {
     let Some((cargo, harness)) = command

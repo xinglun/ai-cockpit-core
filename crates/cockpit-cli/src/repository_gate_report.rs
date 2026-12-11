@@ -1,4 +1,3 @@
-use crate::native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -16,6 +15,8 @@ static TEMPORARY_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 mod candidate;
 pub(crate) mod diagnostic;
+pub(crate) mod platform_requirement;
+use self::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE;
 
 pub(crate) use self::candidate::finish as finish_candidate;
 

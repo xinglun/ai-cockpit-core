@@ -1,10 +1,10 @@
 use crate::native_gate_host_capability::{
-    NATIVE_HOSTED_SESSION_SUPPORTED, NATIVE_HOSTED_SESSION_UNAVAILABLE,
-    requires_native_hosted_session,
+    NATIVE_HOSTED_SESSION_SUPPORTED, requires_native_hosted_session,
 };
 use crate::repository_gate_report::diagnostic::{
     DiagnosticMetadata, persist_gate_diagnostic, persist_gate_evidence,
 };
+use crate::repository_gate_report::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE;
 use anyhow::{Context, Result, bail};
 use cockpit_verification::{
     CapturedOutputStream, MAX_TASK_OUTPUT_CAPTURE_BYTES, TaskOutputCaptureRecord,

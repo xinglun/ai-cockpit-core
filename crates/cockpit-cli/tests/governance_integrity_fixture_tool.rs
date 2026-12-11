@@ -5,6 +5,8 @@ use std::{fs, path::Path, process::Command};
 #[allow(dead_code)]
 #[path = "../src/native_gate_host_capability.rs"]
 mod native_gate_host_capability;
+#[path = "../src/repository_gate_report/platform_requirement.rs"]
+mod platform_requirement;
 
 #[path = "support/governance_ordinary_regression.rs"]
 mod ordinary;
@@ -63,7 +65,7 @@ fn run() -> Result<(), String> {
         if !native_gate_host_capability::NATIVE_HOSTED_SESSION_SUPPORTED {
             return Err(format!(
                 "{}: this fixture requires the native hosted session on Linux or Windows",
-                native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE,
+                platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE,
             ));
         }
         return native_event_metadata_regression();

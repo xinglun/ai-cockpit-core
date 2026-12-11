@@ -65,7 +65,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         {
             eprintln!(
                 "{}: use the Linux or Windows native hosted Gate runner for this session",
-                crate::native_gate_host_capability::NATIVE_HOSTED_SESSION_UNAVAILABLE
+                crate::repository_gate_report::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE
             );
             return 1;
         }
