@@ -112,6 +112,15 @@ fn build_closed_source(source: &Path) {
 }
 
 fn build_closed_source_with_runtime(source: &Path, runtime: &RuntimeContext) {
+    build_archived_source(source, runtime, "true", Vec::new());
+}
+
+fn build_archived_source(
+    source: &Path,
+    runtime: &RuntimeContext,
+    verification_program: &str,
+    verification_args: Vec<String>,
+) {
     let options = WorkItemStartOptions {
         authority: "authorized".into(),
         acceptance_criteria: vec!["the exact closeout is recoverable".into()],
@@ -133,8 +142,8 @@ fn build_closed_source_with_runtime(source: &Path, runtime: &RuntimeContext) {
     checkpoint_work_item(source, WORK_ITEM_ID).expect("source checkpoint");
     let request = RepositoryVerificationRequest {
         node_id: "closeout-source-verification".into(),
-        program: "true".into(),
-        args: Vec::new(),
+        program: verification_program.into(),
+        args: verification_args,
         scope: vec!["**".into()],
         stage: "task".into(),
         runner: "local".into(),
@@ -707,4 +716,114 @@ fn cli_required_receipt_loss_revokes_closed_without_promoting_historical_verific
     assert_eq!(status()["lifecyclePhase"], "closed");
     assert_eq!(fs::read(destination.join(&evidence)).unwrap(), original);
     assert_eq!(fs::read(source.path().join(&evidence)).unwrap(), original);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn committed_close_survives_outcome_read_failure() {
+    for json in [false, true] {
+        let source = repository();
+        let root = source.path();
+        build_archived_source(root, &runtime(), "git", vec!["--version".into()]);
+        commit(root, "archive verified Work Item before closeout");
+        let close_path = root.join(format!(".ai/decisions/{WORK_ITEM_ID}.close.json"));
+        let fault = root.join(format!(
+            ".ai/decisions/{WORK_ITEM_ID}.close-render-fault.json"
+        ));
+        fs::create_dir_all(fault.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(fault.file_name().unwrap(), &fault).unwrap();
+        #[cfg(windows)]
+        let fault_handle = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .share_mode(0)
+                .open(&fault)
+                .unwrap()
+        };
+        let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+        let args = [
+            "close",
+            "--id",
+            WORK_ITEM_ID,
+            "--human-decision",
+            "approved",
+            "--actor",
+            "test-human",
+            "--authority-source",
+            "synthetic close handoff fixture",
+            "--reason",
+            "the verified Work Item is closed",
+            "--decided-at",
+            "2026-10-02T00:00:00Z",
+        ];
+        let close = || {
+            let mut command = Command::new(binary);
+            command.current_dir(root).args(args).arg("--repo").arg(root);
+            if json {
+                command.arg("--json");
+            }
+            command.output().unwrap()
+        };
+        let bad_decision = Command::new(binary)
+            .arg("close")
+            .arg("--repo")
+            .arg(root)
+            .args(["--id", WORK_ITEM_ID, "--human-decision", "not-a-decision"])
+            .output()
+            .unwrap();
+        assert!(!bad_decision.status.success());
+        assert!(
+            !close_path.exists(),
+            "a rejected close must not create a receipt"
+        );
+        assert!(
+            !String::from_utf8_lossy(&bad_decision.stdout).contains("closeOutcomeHandoff"),
+            "a rejected close cannot return a committed handoff"
+        );
+        let outcome = close();
+        let committed = fs::read(&close_path).unwrap_or_else(|error| {
+            panic!(
+                "the fixture must commit the real Close receipt: {error}; {}",
+                String::from_utf8_lossy(&outcome.stderr)
+            )
+        });
+        assert!(
+            outcome.status.success(),
+            "durable Close must not be reported as failed: {}",
+            String::from_utf8_lossy(&outcome.stderr)
+        );
+        let result: Value = serde_json::from_slice(&outcome.stdout).unwrap();
+        let decision: Value = serde_json::from_slice(&committed).unwrap();
+        assert_eq!(result["state"], "closed");
+        assert_eq!(result["timestamp"], decision["timestamp"]);
+        assert_eq!(result["workItemId"], decision["workItemId"]);
+        assert!(result.get("outcome").is_none(), "{result}");
+        let handoff = &result["closeOutcomeHandoff"];
+        assert_eq!(handoff["state"], "observation_unavailable");
+        assert!(
+            handoff["diagnostic"]
+                .as_str()
+                .unwrap()
+                .contains("close-render-fault"),
+            "{handoff}"
+        );
+        let followup = handoff["nextAction"]["cli"]["argv"].as_array().unwrap();
+        let followup: Vec<_> = followup.iter().map(|arg| arg.as_str().unwrap()).collect();
+        assert_eq!(&followup[..2], ["work-item", "outcome"]);
+        assert!(!followup.contains(&"close"));
+        let rejected = close();
+        assert!(!rejected.status.success());
+        assert_eq!(fs::read(&close_path).unwrap(), committed);
+        #[cfg(windows)]
+        drop(fault_handle);
+        fs::remove_file(&fault).unwrap();
+        let observed = command(root, binary, &followup);
+        let observation: Value = serde_json::from_slice(&observed.stdout).unwrap();
+        assert_eq!(observation["workItemId"], WORK_ITEM_ID);
+        assert_eq!(fs::read(&close_path).unwrap(), committed);
+    }
 }

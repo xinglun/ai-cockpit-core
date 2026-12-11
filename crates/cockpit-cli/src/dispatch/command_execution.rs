@@ -545,13 +545,12 @@ pub(super) fn run_with_hosts(
                 )
                 .context("close work item")?
             };
-            print_lifecycle_result(
+            print_committed_close_result(
                 &repo,
                 &id,
                 &receipt,
                 &runtime_context,
                 json,
-                false,
                 language.as_deref(),
             )?;
         }

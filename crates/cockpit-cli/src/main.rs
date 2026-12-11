@@ -843,6 +843,69 @@ fn print_lifecycle_result(
     Ok(())
 }
 
+mod close_outcome_handoff_rule;
+
+fn print_committed_close_result(
+    repo: &std::path::Path,
+    work_item_id: &str,
+    receipt: &cockpit_repository::LifecycleReceipt,
+    runtime: &cockpit_protocol::RuntimeContext,
+    json: bool,
+    requested_language: Option<&str>,
+) -> Result<()> {
+    let result = print_lifecycle_result(
+        repo,
+        work_item_id,
+        receipt,
+        runtime,
+        json,
+        false,
+        requested_language,
+    );
+    if !close_outcome_handoff_rule::return_committed_close_without_outcome!(
+        receipt.state == "closed",
+        result.is_ok()
+    ) {
+        return result;
+    }
+    let error = result.expect_err("receipt-only handoff requires an Outcome error");
+    let language = output_language(requested_language);
+    let message = match language {
+        "zh" => {
+            "关闭决定已记录，但暂时无法读取 Outcome。请用只读的 work-item outcome 查看，不要重复关闭。"
+        }
+        "ja" => {
+            "クローズ判断は記録済みですが、Outcome を読み取れません。クローズを繰り返さず、読み取り専用の work-item outcome で確認してください。"
+        }
+        _ => {
+            "Close was recorded, but Outcome could not be read. Use the read-only work-item outcome command; do not close again."
+        }
+    };
+    let repo_arg = repo.to_str();
+    let mut output = serde_json::to_value(receipt)?;
+    output["closeOutcomeHandoff"] = json!({
+        "state": "observation_unavailable",
+        "diagnostic": format!("{error:#}"),
+        "message": message,
+        "nextAction": {
+            "id": "read_outcome",
+            "cli": {
+                "program": "ai-cockpit",
+                "runFrom": repo_arg.is_none().then_some("same_checkout"),
+                "argv": [
+                    "work-item", "outcome", "--repo", repo_arg.unwrap_or("."), "--id", work_item_id,
+                    "--view", "summary", "--language", language, "--json"
+                ]
+            }
+        }
+    });
+    println!("{}", serde_json::to_string_pretty(&output)?);
+    if !json {
+        eprintln!("{message} ({work_item_id})");
+    }
+    Ok(())
+}
+
 fn next_admitted_work_item_action(
     repo: &Path,
     work_item_id: &str,
