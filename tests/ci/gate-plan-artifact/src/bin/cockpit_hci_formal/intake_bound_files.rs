@@ -1,6 +1,14 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    COMMITTED_CLOSE_OUTCOME_HANDOFF.path,
+    "crates/cockpit-cli/src/close_outcome_handoff_rule.rs",
+    "crates/cockpit-cli/tests/closeout_recovery.rs",
+    EXACT_CLOSE_REPLAY.path,
+    "crates/cockpit-repository/src/repository_facade/exact_close_replay_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/documentation_projection.rs",
+    "crates/cockpit-repository/src/historical_compatibility.rs",
+    "crates/cockpit-repository/tests/lifecycle_entry.rs",
     "crates/cockpit-git/src/observation_budget_rule.rs",
     "crates/cockpit-cli/tests/cleanup_discovery_timeout.rs",
     "crates/cockpit-cli/tests/support/cleanup_deadline_git.rs",

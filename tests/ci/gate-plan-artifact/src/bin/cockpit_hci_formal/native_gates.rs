@@ -37,6 +37,8 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_committed_close_outcome_handoff", &["committed_close_survives_outcome_read_failure"]),
+    ("ci_hci_exact_close_replay", &["close_rejects_missing_projection_before_writing_a_close_decision"]),
     (
         "ci_hci_composition_supervisor_registration_portable_staging",
         &[

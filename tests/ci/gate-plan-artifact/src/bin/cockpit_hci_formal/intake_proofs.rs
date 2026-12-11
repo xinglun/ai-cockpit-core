@@ -1575,7 +1575,43 @@ const RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/tests/resource_finalization.rs",
 ];
 
+pub(super) const COMMITTED_CLOSE_OUTCOME_HANDOFF: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/close_outcome_handoff.rs",
+    positive: "close_outcome_handoff::receipt_only_is_a_read_only_followup",
+    negative: "close_outcome_handoff::a_failed_close_can_be_reported_as_committed",
+    assertion: "assert(receipt_only)",
+};
+
+const COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/main.rs",
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/close_outcome_handoff_rule.rs",
+    "crates/cockpit-cli/tests/closeout_recovery.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+];
+
+pub(super) const EXACT_CLOSE_REPLAY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/exact_close_replay.rs",
+    positive: "exact_close_replay::replay_exact_close",
+    negative: "exact_close_replay::projection_cannot_substitute_for_the_original_archive",
+    assertion: "assert(replay)",
+};
+
+const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
+    "crates/cockpit-repository/src/repository_facade/exact_close_replay_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/documentation_projection.rs",
+    "crates/cockpit-repository/src/repository_facade/archive_manifest.rs",
+    "crates/cockpit-repository/src/historical_compatibility.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
+    "crates/cockpit-repository/src/resource_lifecycle/ordinary_cleanup.rs",
+    "crates/cockpit-repository/src/usage.rs",
+    "crates/cockpit-repository/tests/lifecycle_entry.rs",
+];
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
+    ("exactCloseReplay", &EXACT_CLOSE_REPLAY, EXACT_CLOSE_REPLAY_INPUTS),
     ("supervisorRegistrationName", &SUPERVISOR_REGISTRATION_NAME, SUPERVISOR_REGISTRATION_NAME_INPUTS),
     ("retainedResourceHumanClose", &RETAINED_RESOURCE_HUMAN_CLOSE, RETAINED_RESOURCE_HUMAN_CLOSE_INPUTS),
     ("reservationLifetime", &RESERVATION_LIFETIME, &["crates/cockpit-repository/src/coordination_store.rs", "crates/cockpit-repository/src/reservation_lifetime_rule.rs", "crates/cockpit-repository/tests/coordination_store.rs"]),
