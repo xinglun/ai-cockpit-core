@@ -60,9 +60,6 @@ pub fn select_platform_suites(
     let Some(changes) = verified_ordinary_changes else {
         return full();
     };
-    if changes.is_empty() {
-        return full();
-    }
     let mut paths = BTreeSet::new();
     let mut mask = 0;
     for (kind, path) in changes {
@@ -141,6 +138,18 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_empty_development_diff_selects_no_platform_suite() {
+        for event in ["pull_request", "push"] {
+            for profile in ["light", "standard"] {
+                assert_eq!(
+                    select_platform_suites(event, profile, Some(&[])),
+                    PlatformSelection::from_mask(event, 0, false)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unsafe_or_insufficient_evidence_falls_back_to_full_eligible_fanout() {
         let full = select_platform_suites("pull_request", "standard", None);
         assert_eq!(
@@ -155,7 +164,6 @@ mod tests {
             }
         );
         for untrusted in [
-            vec![],
             vec![("modified", "README.md"), ("modified", "unreviewed.rs")],
             vec![("modified", "README.md"), ("modified", "README.md")],
             vec![("added", "README.md")],

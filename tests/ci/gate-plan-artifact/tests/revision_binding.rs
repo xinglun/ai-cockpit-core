@@ -740,6 +740,9 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         fs::set_permissions(&readme, fs::Permissions::from_mode(0o644)).unwrap();
         git(&repo, &["commit", "-qam", "restore regular file mode"]);
     }
+    fs::write(repo.join("README.md"), "before\n").unwrap();
+    git(&repo, &["commit", "-qam", "restore exact base content"]);
+    observe(false);
     fs::write(
         repo.join(policy[1]),
         "candidate tried to modify omission policy",

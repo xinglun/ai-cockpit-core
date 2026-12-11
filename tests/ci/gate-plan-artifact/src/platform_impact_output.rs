@@ -73,8 +73,9 @@ pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
     let safe_modes = !proposed.full
         && base.zip(changes.as_deref()).is_some_and(|(base, changes)| {
             let paths = changes.iter().map(|(_, path)| *path).collect::<Vec<_>>();
-            regular_tree_entries(repo, base, &paths).is_some()
-                && regular_tree_entries(repo, tested, &paths).is_some()
+            paths.is_empty()
+                || (regular_tree_entries(repo, base, &paths).is_some()
+                    && regular_tree_entries(repo, tested, &paths).is_some())
         });
     let decision = if proposed.full || safe_modes {
         proposed
