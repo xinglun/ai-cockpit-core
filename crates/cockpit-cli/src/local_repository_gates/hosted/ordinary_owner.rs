@@ -8,7 +8,13 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Seek, SeekFrom},
-    os::{fd::AsFd, unix::fs::MetadataExt},
+    os::{
+        fd::AsFd,
+        unix::{
+            fs::{FileExt, MetadataExt},
+            process::ExitStatusExt,
+        },
+    },
     process::{Child, ExitStatus},
 };
 
@@ -29,6 +35,66 @@ enum OwnedOrdinaryLane {
     Workspace,
 }
 
+impl OwnedOrdinaryLane {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Main => "Main",
+            Self::Workspace => "Workspace",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::local_repository_gates) enum OwnerFailureStage {
+    ParentIdentity,
+    Challenge,
+    WorkspaceLease,
+    WorkspaceExecution,
+    MainPreflight,
+    MainExecution,
+    ChildCleanup,
+}
+
+impl OwnerFailureStage {
+    const MARKER: &'static str = "COCKPIT_ORDINARY_OWNER_STAGE:";
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::ParentIdentity => "parent_identity",
+            Self::Challenge => "challenge",
+            Self::WorkspaceLease => "workspace_lease",
+            Self::WorkspaceExecution => "workspace_execution",
+            Self::MainPreflight => "main_preflight",
+            Self::MainExecution => "main_execution",
+            Self::ChildCleanup => "child_cleanup",
+        }
+    }
+
+    fn from_marker(line: &str) -> Option<&'static str> {
+        let code = line.strip_prefix(Self::MARKER)?;
+        [
+            Self::ParentIdentity,
+            Self::Challenge,
+            Self::WorkspaceLease,
+            Self::WorkspaceExecution,
+            Self::MainPreflight,
+            Self::MainExecution,
+            Self::ChildCleanup,
+        ]
+        .into_iter()
+        .map(Self::code)
+        .find(|allowed| *allowed == code)
+    }
+}
+
+impl std::fmt::Display for OwnerFailureStage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.code())
+    }
+}
+
+impl std::error::Error for OwnerFailureStage {}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delegation {
@@ -45,6 +111,9 @@ pub(crate) fn dispatch_delegated_owner() -> Option<i32> {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("ordinary owner refused or did not complete: {error:#}");
+            if let Some(stage) = error.downcast_ref::<OwnerFailureStage>() {
+                eprintln!("{}{}", OwnerFailureStage::MARKER, stage.code());
+            }
             1
         }
     })
@@ -69,14 +138,15 @@ fn verify_parent_entry() -> Result<()> {
 }
 
 fn delegate(stdin: impl Read) -> Result<()> {
-    verify_parent_entry()?;
+    verify_parent_entry().context(OwnerFailureStage::ParentIdentity)?;
     let mut bytes = Vec::new();
     stdin.take(MAX_REQUEST_BYTES + 1).read_to_end(&mut bytes)?;
     ensure!(
         (bytes.len() as u64) <= MAX_REQUEST_BYTES,
         "ordinary delegation exceeds input bound"
     );
-    let delegation: Delegation = serde_json::from_slice(&bytes)?;
+    let delegation: Delegation =
+        serde_json::from_slice(&bytes).context(OwnerFailureStage::Challenge)?;
     ensure!(
         delegation.request.len() <= MAX_INNER_BYTES,
         "ordinary inner input exceeds its bound"
@@ -91,14 +161,15 @@ fn delegate(stdin: impl Read) -> Result<()> {
     };
     cockpit_verification::composition::reap_composition_supervisor_descendants()
         .map_err(anyhow::Error::msg)
-        .context("ordinary fixed owner could not prove descendant cleanup")?;
+        .context("ordinary fixed owner could not prove descendant cleanup")
+        .context(OwnerFailureStage::ChildCleanup)?;
     let observed = observed?;
     match delegation.lane {
         OwnedOrdinaryLane::Main => {
             println!("COCKPIT_OWNED_MAIN_TERMINAL:{observed}");
             ensure!(
                 observed["phase"]["complete"] == true,
-                "ordinary Main is incomplete"
+                OwnerFailureStage::MainExecution
             );
         }
         OwnedOrdinaryLane::Workspace => println!("{observed}"),
@@ -107,6 +178,7 @@ fn delegate(stdin: impl Read) -> Result<()> {
 }
 
 struct OwnerProcess {
+    lane: OwnedOrdinaryLane,
     child: Child,
     stdout: fs::File,
     stderr: fs::File,
@@ -152,6 +224,7 @@ impl OwnerProcess {
             .stderr(Stdio::from(stderr.try_clone()?))
             .spawn()?;
         Ok(Self {
+            lane,
             child,
             stdout,
             stderr,
@@ -169,6 +242,17 @@ impl OwnerProcess {
             "fixed ordinary owner exceeded its output limit"
         );
         Ok(())
+    }
+
+    fn failure_stage(&self) -> Option<&'static str> {
+        const DETAIL_LIMIT: u64 = 4096;
+        let bytes = self.stderr.metadata().ok()?.len();
+        let start = bytes.saturating_sub(DETAIL_LIMIT);
+        let mut tail = vec![0; usize::try_from(bytes.saturating_sub(start)).ok()?];
+        self.stderr.read_exact_at(&mut tail, start).ok()?;
+        let content = String::from_utf8_lossy(&tail);
+        let content = content.strip_suffix('\n')?;
+        OwnerFailureStage::from_marker(content.rsplit_once('\n')?.1)
     }
 
     fn request_stop(&mut self) {
@@ -312,10 +396,15 @@ fn observe_pair(mut owners: Vec<OwnerProcess>, deadline: Instant) -> Result<Owne
             ensure!(!interrupted(), "ordinary owner was interrupted");
             for owner in &mut owners {
                 owner.observe()?;
-                ensure!(
-                    owner.terminal.is_none_or(|status| status.success()),
-                    "ordinary worker failed"
-                );
+                if let Some(status) = owner.terminal.filter(|status| !status.success()) {
+                    anyhow::bail!(
+                        "ordinary {} worker failed (exit={:?}, signal={:?}, stage={})",
+                        owner.lane.name(),
+                        status.code(),
+                        status.signal(),
+                        owner.failure_stage().unwrap_or("unclassified")
+                    );
+                }
             }
             if owners.iter().all(|owner| owner.terminal.is_some()) {
                 return Ok::<_, anyhow::Error>(());
@@ -350,6 +439,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn owner_diagnostic_never_surfaces_arbitrary_worker_text() {
+        assert_eq!(
+            OwnerFailureStage::from_marker("COCKPIT_ORDINARY_OWNER_STAGE:workspace_lease"),
+            Some("workspace_lease")
+        );
+        assert_eq!(
+            OwnerFailureStage::from_marker("COCKPIT_ORDINARY_OWNER_STAGE:arbitrary text"),
+            None
+        );
+        assert_eq!(
+            OwnerFailureStage::from_marker("COCKPIT_ORDINARY_OWNER_STAGE:main_preflight sensitive"),
+            None
+        );
+        assert_eq!(
+            OwnerFailureStage::from_marker("prefix COCKPIT_ORDINARY_OWNER_STAGE:main_preflight"),
+            None
+        );
+    }
+
+    #[test]
     fn only_fixed_control_owner_can_carry_existing_host_budget() {
         assert!(remaining_owner_time(Instant::now() + Duration::from_secs(1100)).is_ok());
         assert!(remaining_owner_time(Instant::now() + Duration::from_secs(2699)).is_ok());
@@ -376,6 +485,7 @@ mod tests {
             (
                 pid,
                 OwnerProcess {
+                    lane: OwnedOrdinaryLane::Main,
                     child,
                     stdout,
                     stderr,

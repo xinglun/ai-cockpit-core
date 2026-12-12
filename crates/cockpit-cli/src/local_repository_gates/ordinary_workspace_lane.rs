@@ -1,4 +1,5 @@
 use super::full_fallback_admission::VerifiedLineage;
+use super::hosted::ordinary_owner::OwnerFailureStage;
 use anyhow::{Context, Result, ensure};
 use cockpit_git::{GitRepository, MAX_BOUNDED_GIT_OUTPUT_BYTES, with_observation_deadline};
 use cockpit_verification::gate_plan::GatePlan;
@@ -205,7 +206,8 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
         &current,
         &capture.join("report.json"),
         deadline,
-    )?;
+    )
+    .context(OwnerFailureStage::WorkspaceExecution)?;
     verify_exact_source(&binding, &current, deadline)?;
     ensure!(
         Instant::now() < deadline,
@@ -297,18 +299,22 @@ fn verify_private_source(
 ) -> Result<(PathBuf, WorkspaceLaneBinding)> {
     let lease = source.parent().context("missing private workspace lease")?;
     let lease_meta = fs::symlink_metadata(lease)?;
-    ensure!(
-        source.file_name().is_some_and(|name| name == "source")
-            && lease.parent() == Some(Path::new("/tmp"))
-            && lease
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| { name.starts_with("cockpit-owned-ordinary-lane-") })
-            && lease_meta.is_dir()
-            && lease_meta.mode() & 0o777 == 0o700
-            && lease_meta.uid() == rustix::process::geteuid().as_raw(),
-        "private workspace lane cannot use a normal checkout or shared lease"
-    );
+    let validate_lease = || -> Result<()> {
+        ensure!(
+            source.file_name().is_some_and(|name| name == "source")
+                && lease.parent() == Some(Path::new("/tmp"))
+                && lease
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| { name.starts_with("cockpit-owned-ordinary-lane-") })
+                && lease_meta.is_dir()
+                && lease_meta.mode() & 0o777 == 0o700
+                && lease_meta.uid() == rustix::process::geteuid().as_raw(),
+            "private workspace lane cannot use a normal checkout or shared lease"
+        );
+        Ok(())
+    };
+    validate_lease().context(OwnerFailureStage::WorkspaceLease)?;
     let private_directory = |name: &str| -> Result<PathBuf> {
         let path = lease.join(name);
         ensure!(
@@ -520,6 +526,111 @@ mod tests {
         );
         assert!(oversized.stage_route(&source).is_err());
         assert!(!staged.exists());
+    }
+
+    #[test]
+    fn owned_workspace_created_private_reaches_native_cargo_preflight_in_a_child() {
+        use super::super::workspace_isolated_materialization_core::PrivateWorkspace;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::process::{Command, Stdio};
+
+        let (fixture, base, head, tested) = verified_merge_fixture();
+        let origin = fixture.path().canonicalize().unwrap();
+        let mut prepared = registered_fixture(origin.clone(), tested.clone());
+        prepared.route.base_revision = base;
+        prepared.route.head_revision = head;
+        prepared.route.risk = "normal".into();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let git = GitRepository::discover(&origin).unwrap();
+        let tested_base = git
+            .commit_parent_oids_bounded(&tested, 64 * 1024)
+            .unwrap()
+            .remove(0);
+        let tested_tree = GitRepository::commit_tree_oid_until(&origin, &tested, deadline).unwrap();
+        let binding = WorkspaceLaneBinding::from_admitted(
+            &prepared.route,
+            &tested,
+            &tested_tree,
+            &tested_base,
+            &digest(b"lease fixture impact"),
+        );
+        let workspace =
+            PrivateWorkspace::materialize_with_options(&origin, &tested, deadline, true, true)
+                .unwrap();
+        let lease = workspace.lease.path().canonicalize().unwrap();
+        assert_eq!(
+            fs::metadata(&lease).unwrap().mode() & 0o777,
+            0o700,
+            "lease must be private at allocation"
+        );
+        fs::create_dir(workspace.source.join("target")).unwrap();
+        binding.stage_route(&workspace.source).unwrap();
+        let programs = lease.join("programs");
+        fs::create_dir(&programs).unwrap();
+        symlink("/usr/bin/git", programs.join("git")).unwrap();
+        let clock = clock_gettime(ClockId::Monotonic);
+        let cutoff = u64::try_from(clock.tv_sec).unwrap() * 1000 + 8_000;
+        let request = serde_json::json!({
+            "schemaVersion": 1, "nonce": "a".repeat(64), "binding": binding.reference().unwrap(),
+            "prefixDigest": digest(b"prefix"), "cutoffMonotonicMs": cutoff,
+        });
+        let request_path = lease.join("fixture-request.json");
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let invoke = || {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "local_repository_gates::ordinary_workspace_lane::tests::owned_workspace_receiver_fixture_child",
+                    "--nocapture",
+                ])
+                .current_dir(&workspace.source)
+                .env("PATH", &programs)
+                .env("CARGO_HOME", &workspace.cargo)
+                .env("CARGO_TARGET_DIR", &workspace.target)
+                .env("TMPDIR", &workspace.capture)
+                .env("CARGO_NET_OFFLINE", "true")
+                .env(
+                    "AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256",
+                    digest(b"fixture observer"),
+                )
+                .stdin(Stdio::from(fs::File::open(&request_path).unwrap()))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stderr).unwrap()
+        };
+        fs::set_permissions(&lease, fs::Permissions::from_mode(0o755)).unwrap();
+        let broad = invoke();
+        assert!(
+            broad.contains("private workspace lane cannot use a normal checkout or shared lease"),
+            "{broad}"
+        );
+        assert!(!broad.contains("workspace_metadata:"), "{broad}");
+        fs::set_permissions(&lease, fs::Permissions::from_mode(0o700)).unwrap();
+        let private = invoke();
+        assert!(private.contains("workspace_metadata:"), "{private}");
+        assert!(
+            !private.contains("normal checkout or shared lease"),
+            "{private}"
+        );
+        assert!(!workspace.capture.join("report.json").exists());
+        workspace.cleanup().unwrap();
+    }
+
+    #[test]
+    #[ignore = "child of the exact owned Workspace native fixture"]
+    fn owned_workspace_receiver_fixture_child() {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(CHALLENGE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert!(!bytes.is_empty() && bytes.len() as u64 <= CHALLENGE_LIMIT);
+        let error = receive_owned(&bytes)
+            .err()
+            .expect("fixture intentionally has no Cargo executable");
+        eprintln!("{error:#}");
     }
 
     #[test]

@@ -380,6 +380,25 @@ fn publish_child_during_read(directory: &Dir, name: &str, bytes: &[u8]) {
 
 #[test]
 fn outcome_catalog_rechecks_child_published_after_listing() {
+    for coarse_timestamps in [false, true] {
+        assert_child_published_after_listing(coarse_timestamps);
+    }
+}
+
+fn assert_child_published_after_listing(coarse_timestamps: bool) {
+    struct RestoreToken(Option<DirectoryChangeToken>);
+    impl Drop for RestoreToken {
+        fn drop(&mut self) {
+            DIRECTORY_CHANGE_TOKEN_OVERRIDE.with(|token| token.set(self.0));
+        }
+    }
+
+    let _restore = coarse_timestamps.then(|| {
+        RestoreToken(
+            DIRECTORY_CHANGE_TOKEN_OVERRIDE
+                .with(|token| token.replace(Some(DirectoryChangeToken([0; 4])))),
+        )
+    });
     let root = tempfile::tempdir().unwrap();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .unwrap()
@@ -399,7 +418,11 @@ fn outcome_catalog_rechecks_child_published_after_listing() {
     });
     let observed = latest_composition_attempt(root.path(), "WI-PARENT-FIXTURE");
     AFTER_CHILD_CATALOG_READ.with_borrow_mut(|pending| *pending = None);
-    assert_eq!(observed.unwrap().unwrap().attempt_id, expected);
+    assert_eq!(
+        observed.unwrap().unwrap().attempt_id,
+        expected,
+        "coarse timestamp fixture: {coarse_timestamps}"
+    );
 }
 
 #[test]

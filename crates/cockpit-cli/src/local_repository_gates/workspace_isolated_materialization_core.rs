@@ -55,9 +55,14 @@ impl PrivateWorkspace {
         let source = source.canonicalize()?;
         let exact_tree = clean_tree(&source, exact_revision, deadline)?;
         let lease = if owned_linux_stage {
-            tempfile::Builder::new()
-                .prefix("cockpit-owned-ordinary-lane-")
-                .tempdir_in("/tmp")?
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("cockpit-owned-ordinary-lane-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o700));
+            }
+            builder.tempdir_in("/tmp")?
         } else {
             tempfile::tempdir()?
         };

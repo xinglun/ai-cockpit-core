@@ -1352,6 +1352,23 @@ impl From<&str> for CompositionCatalogReadError {
     }
 }
 
+fn child_catalog_entry_names(
+    directory: &Dir,
+) -> Result<BTreeSet<std::ffi::OsString>, CompositionCatalogReadError> {
+    let mut names = BTreeSet::new();
+    for (index, entry) in directory
+        .entries()
+        .map_err(|error| error.to_string())?
+        .enumerate()
+    {
+        if index >= MAX_COMPOSITION_CATALOG_ENTRIES {
+            return Err("composition catalog entry limit".into());
+        }
+        names.insert(entry.map_err(|error| error.to_string())?.file_name());
+    }
+    Ok(names)
+}
+
 struct NativeCompositionParentStore {
     path: std::path::PathBuf,
     pinned_root: crate::legacy_closeout_source::PinnedRoot,
@@ -1524,19 +1541,11 @@ impl NativeCompositionParentStore {
             .map_err(|error| error.to_string())?
             .into_std_file();
         let before = directory_change_token(&handle).map_err(|error| error.to_string())?;
+        let child_names = child_catalog_entry_names(&self.compositions)?;
         let mut attempts = Vec::new();
         let mut catalog_bytes = 0_usize;
-        for (index, entry) in self
-            .compositions
-            .entries()
-            .map_err(|error| error.to_string())?
-            .enumerate()
-        {
-            if index >= MAX_COMPOSITION_CATALOG_ENTRIES {
-                return Err("composition catalog entry limit".into());
-            }
-            let name = entry.map_err(|error| error.to_string())?.file_name();
-            if Path::new(&name)
+        for name in &child_names {
+            if Path::new(name)
                 .extension()
                 .and_then(|extension| extension.to_str())
                 != Some("json")
@@ -1546,7 +1555,7 @@ impl NativeCompositionParentStore {
             let bytes = crate::legacy_closeout_source::read_regular_cap_bounded(
                 &self.compositions,
                 name.to_str().ok_or("non-UTF8 child record name")?,
-                &self.path.join(&name),
+                &self.path.join(name),
                 MAX_COMPOSITION_CHILD_RECORD_BYTES,
             )
             .map_err(|error| error.to_string())?;
@@ -1559,7 +1568,7 @@ impl NativeCompositionParentStore {
             let attempt: CompositionAttempt =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
             if !cockpit_verification::composition_attempt_record_name_matches(
-                Path::new(&name),
+                Path::new(name),
                 &attempt.attempt_id,
             ) {
                 return Err("child attempt filename/identity mismatch".into());
@@ -1704,7 +1713,9 @@ impl NativeCompositionParentStore {
                 }
             }
         }
-        if directory_change_token(&handle).map_err(|error| error.to_string())? != before {
+        if child_catalog_entry_names(&self.compositions)? != child_names
+            || directory_change_token(&handle).map_err(|error| error.to_string())? != before
+        {
             return Err(CompositionCatalogReadError::Changed(
                 "child catalog changed during registration read",
             ));

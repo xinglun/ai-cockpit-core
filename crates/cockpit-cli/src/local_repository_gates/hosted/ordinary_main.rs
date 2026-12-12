@@ -1,4 +1,4 @@
-use super::*;
+use super::{ordinary_owner::OwnerFailureStage, *};
 use crate::local_repository_gates::{
     AdmittedPhaseEvaluation, execute_admitted, execute_gate,
     ordinary_workspace_lane::{
@@ -83,7 +83,8 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
             },
         },
         Some(deadline),
-    )?;
+    )
+    .context(OwnerFailureStage::MainPreflight)?;
     ensure!(
         prepared.route.stage == "pull_request"
             && prepared.route.contract_path.is_none()
@@ -100,7 +101,8 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
         impact["receiptDigest"] == challenge.binding.impact_digest,
         "owned Main tested impact differs from the admitted parent"
     );
-    let phase = evaluate(&prepared, &challenge, deadline, execute_gate)?;
+    let phase = evaluate(&prepared, &challenge, deadline, execute_gate)
+        .context(OwnerFailureStage::MainExecution)?;
     verify_exact_source(&binding, &source, deadline)?;
     ensure!(Instant::now() < deadline, "owned Main missed its cutoff");
     let result = json!({
