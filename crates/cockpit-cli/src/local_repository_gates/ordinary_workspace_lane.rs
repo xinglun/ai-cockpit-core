@@ -17,6 +17,8 @@ use std::{
 };
 
 const CHALLENGE_LIMIT: u64 = 32 * 1024;
+const ROUTE_FILE: &str = "ordinary-route.json";
+const ROUTE_LIMIT: usize = 1024 * 1024;
 const MAX_BUDGET_MS: u64 = 45 * 60 * 1000;
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +51,96 @@ impl WorkspaceLaneBinding {
     pub(super) fn binding_digest(&self) -> String {
         digest(&serde_json::to_vec(self).expect("verified workspace lane binding is serializable"))
     }
+
+    pub(super) fn route_bytes(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(&self.route)?;
+        ensure_route_bound(&bytes)?;
+        Ok(bytes)
+    }
+
+    pub(super) fn reference(&self) -> Result<WorkspaceLaneReference> {
+        Ok(WorkspaceLaneReference {
+            route_digest: digest(&self.route_bytes()?),
+            tested_revision: self.tested_revision.clone(),
+            tested_tree: self.tested_tree.clone(),
+            tested_base: self.tested_base.clone(),
+            impact_digest: self.impact_digest.clone(),
+        })
+    }
+
+    pub(super) fn stage_route(&self, workspace: &Path) -> Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let lease = workspace.parent().context("owned workspace has no lease")?;
+        let bytes = self.route_bytes()?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(lease.join(ROUTE_FILE))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        Ok(())
+    }
+}
+
+fn ensure_route_bound(bytes: &[u8]) -> Result<()> {
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= ROUTE_LIMIT,
+        "owned ordinary route exceeds the private receipt limit"
+    );
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct WorkspaceLaneReference {
+    route_digest: String,
+    pub(super) tested_revision: String,
+    tested_tree: String,
+    tested_base: String,
+    pub(super) impact_digest: String,
+}
+
+impl WorkspaceLaneReference {
+    pub(super) fn bind_route(&self, route: GatePlan) -> Result<WorkspaceLaneBinding> {
+        let bytes = serde_json::to_vec(&route)?;
+        ensure_route_bound(&bytes)?;
+        ensure!(
+            self.route_digest == digest(&bytes),
+            "owned ordinary route differs from the admitted parent digest"
+        );
+        Ok(WorkspaceLaneBinding::from_admitted(
+            &route,
+            &self.tested_revision,
+            &self.tested_tree,
+            &self.tested_base,
+            &self.impact_digest,
+        ))
+    }
+
+    fn read_staged_route(&self, lease: &Path) -> Result<WorkspaceLaneBinding> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(lease.join(ROUTE_FILE))?;
+        let metadata = file.metadata()?;
+        ensure!(
+            metadata.is_file()
+                && metadata.uid() == rustix::process::geteuid().as_raw()
+                && metadata.mode() & 0o777 == 0o400
+                && metadata.len() <= ROUTE_LIMIT as u64,
+            "owned ordinary receipt is not a bounded private regular file"
+        );
+        let mut bytes = Vec::new();
+        file.take(ROUTE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        ensure_route_bound(&bytes)?;
+        ensure!(
+            digest(&bytes) == self.route_digest,
+            "owned ordinary route file differs from the admitted parent digest"
+        );
+        self.bind_route(serde_json::from_slice(&bytes)?)
+    }
 }
 
 #[derive(Deserialize)]
@@ -56,7 +148,7 @@ impl WorkspaceLaneBinding {
 struct WorkspaceChallenge {
     schema_version: u32,
     nonce: String,
-    binding: WorkspaceLaneBinding,
+    binding: WorkspaceLaneReference,
     prefix_digest: String,
     cutoff_monotonic_ms: u64,
 }
@@ -108,13 +200,13 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
         serde_json::from_slice(bytes).context("decode fixed workspace challenge")?;
     let deadline = challenge_deadline(&challenge)?;
     let current = std::env::current_dir()?.canonicalize()?;
-    let capture = verify_private_source(&challenge, &current, deadline)?;
+    let (capture, binding) = verify_private_source(&challenge, &current, deadline)?;
     let report = super::super::workspace_package_runner::run_owned_complete_workspace(
         &current,
         &capture.join("report.json"),
         deadline,
     )?;
-    verify_private_source(&challenge, &current, deadline)?;
+    verify_exact_source(&binding, &current, deadline)?;
     ensure!(
         Instant::now() < deadline,
         "owned workspace observation missed the original cutoff"
@@ -202,7 +294,7 @@ fn verify_private_source(
     challenge: &WorkspaceChallenge,
     source: &Path,
     deadline: Instant,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, WorkspaceLaneBinding)> {
     let lease = source.parent().context("missing private workspace lease")?;
     let lease_meta = fs::symlink_metadata(lease)?;
     ensure!(
@@ -242,8 +334,9 @@ fn verify_private_source(
             && source.join("target").canonicalize()? == source.join("target"),
         "private workspace observer target path is missing or redirected"
     );
-    verify_exact_source(&challenge.binding, source, deadline)?;
-    Ok(capture)
+    let binding = challenge.binding.read_staged_route(lease)?;
+    verify_exact_source(&binding, source, deadline)?;
+    Ok((capture, binding))
 }
 
 pub(super) fn verify_exact_source(
@@ -345,11 +438,88 @@ mod tests {
         let stale = WorkspaceChallenge {
             schema_version: 1,
             nonce: "1".repeat(64),
-            binding,
+            binding: binding.reference().unwrap(),
             prefix_digest: digest(b"one prefix"),
             cutoff_monotonic_ms: u64::try_from(now.tv_sec).unwrap() * 1000,
         };
         assert!(challenge_deadline(&stale).is_err());
+    }
+
+    #[test]
+    fn staged_route_reference_checks_bytes_size_and_nofollow_before_decoding() {
+        use std::os::unix::fs::{OpenOptionsExt, symlink};
+
+        let lease = tempfile::tempdir().unwrap();
+        let source = lease.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let route = registered_fixture(source.clone(), "1".repeat(40)).route;
+        let binding = WorkspaceLaneBinding::from_admitted(
+            &route,
+            &"1".repeat(40),
+            &"2".repeat(40),
+            &"3".repeat(40),
+            &digest(b"impact"),
+        );
+        let reference = binding.reference().unwrap();
+        binding.stage_route(&source).unwrap();
+        assert!(
+            binding.stage_route(&source).is_err(),
+            "do not overwrite the staged route"
+        );
+        assert_eq!(
+            reference.read_staged_route(lease.path()).unwrap().route,
+            route
+        );
+        let mut wrong = route.clone();
+        wrong.changed_paths.push("original/lookup.rs".into());
+        assert!(reference.bind_route(wrong.clone()).is_err());
+
+        let staged = lease.path().join(ROUTE_FILE);
+        fs::remove_file(&staged).unwrap();
+        let target = lease.path().join("other.json");
+        fs::write(&target, binding.route_bytes().unwrap()).unwrap();
+        symlink(&target, &staged).unwrap();
+        assert!(reference.read_staged_route(lease.path()).is_err());
+        fs::remove_file(&staged).unwrap();
+        let write = |bytes: &[u8]| {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o400)
+                .open(&staged)
+                .unwrap();
+            f.write_all(bytes).unwrap();
+        };
+        write(&serde_json::to_vec(&wrong).unwrap());
+        assert!(
+            reference
+                .read_staged_route(lease.path())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("parent digest")
+        );
+        fs::remove_file(&staged).unwrap();
+        write(&vec![b'X'; ROUTE_LIMIT + 1]);
+        assert!(
+            reference
+                .read_staged_route(lease.path())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("bounded")
+        );
+        fs::remove_file(&staged).unwrap();
+        wrong.changed_paths.push("x".repeat(ROUTE_LIMIT + 1));
+        let oversized = WorkspaceLaneBinding::from_admitted(
+            &wrong,
+            &"1".repeat(40),
+            &"2".repeat(40),
+            &"3".repeat(40),
+            &digest(b"impact"),
+        );
+        assert!(oversized.stage_route(&source).is_err());
+        assert!(!staged.exists());
     }
 
     #[test]

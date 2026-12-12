@@ -2,7 +2,7 @@ use super::*;
 use crate::local_repository_gates::{
     AdmittedPhaseEvaluation, execute_admitted, execute_gate,
     ordinary_workspace_lane::{
-        WorkspaceLaneBinding, digest, owned_deadline, read_supervised_challenge,
+        WorkspaceLaneReference, digest, owned_deadline, read_supervised_challenge,
         verify_exact_source,
     },
     workspace_fallback_partition,
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 struct MainChallenge {
     schema_version: u32,
     nonce: String,
-    binding: WorkspaceLaneBinding,
+    binding: WorkspaceLaneReference,
     prefix: BTreeMap<String, Value>,
     prefix_digest: String,
     cutoff_monotonic_ms: u64,
@@ -56,15 +56,9 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
     let source = std::env::current_dir()?.canonicalize()?;
     let runtime = std::env::current_exe()?.canonicalize()?;
     ensure!(
-        runtime == source.join("target/release/ai-cockpit")
-            && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
-                &challenge.binding.route.stage
-            )
-            && challenge.binding.route.contract_path.is_none()
-            && challenge.binding.route.contract_digest.is_none(),
+        runtime == source.join("target/release/ai-cockpit"),
         "owned Main requires the original ordinary hosted checkout"
     );
-    verify_exact_source(&challenge.binding, &source, deadline)?;
     let shadow_path = PathBuf::from("target/release/cockpit-runtime-shadow-policy");
     let shadow_checksum = resolve_repo_file(
         &source,
@@ -91,19 +85,23 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
         Some(deadline),
     )?;
     ensure!(
-        prepared.route == challenge.binding.route
+        prepared.route.stage == "pull_request"
+            && prepared.route.contract_path.is_none()
+            && prepared.route.contract_digest.is_none()
             && matches!(&prepared.execution, Execution::Hosted(execution)
                 if execution.verification.is_none() && execution.release_plan.is_none()
                     && execution.contract_report.is_none()),
         "owned Main route changed or is not ordinary"
     );
+    let binding = challenge.binding.bind_route(prepared.route.clone())?;
+    verify_exact_source(&binding, &source, deadline)?;
     let impact = verified_hosted_impact_until(&prepared, Some(deadline))?;
     ensure!(
         impact["receiptDigest"] == challenge.binding.impact_digest,
         "owned Main tested impact differs from the admitted parent"
     );
     let phase = evaluate(&prepared, &challenge, deadline, execute_gate)?;
-    verify_exact_source(&challenge.binding, &source, deadline)?;
+    verify_exact_source(&binding, &source, deadline)?;
     ensure!(Instant::now() < deadline, "owned Main missed its cutoff");
     let result = json!({
         "schemaVersion": 1,
@@ -166,6 +164,7 @@ fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_repository_gates::ordinary_workspace_lane::WorkspaceLaneBinding;
     use crate::local_repository_gates::{
         admitted_phase_tests::registered_fixture,
         workspace_fallback_partition::same_job::verified_merge_fixture,
@@ -216,7 +215,9 @@ mod tests {
                 &tested,
                 &tested,
                 &digest(b"input impact"),
-            ),
+            )
+            .reference()
+            .unwrap(),
             prefix_digest: digest(&serde_json::to_vec(&prefix).unwrap()),
             prefix,
             cutoff_monotonic_ms: 0,

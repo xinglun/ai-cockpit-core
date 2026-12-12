@@ -117,6 +117,7 @@ impl PendingPair {
             .and_then(|t| t.checked_add(remaining_ms))
             .context("owned phase cutoff overflow")?;
         let prefix_digest = digest(&serde_json::to_vec(&prefix.0)?);
+        let binding = binding.reference()?;
         ensure!(
             (1..=2_700_000).contains(&remaining_ms) && main_nonce != workspace_nonce,
             "ordinary ownership requires one live original budget and distinct nonces"
@@ -559,6 +560,7 @@ pub(super) fn stage_and_run_admitted(
         image.set_permissions(fs::Permissions::from_mode(0o500))?;
         image.sync_all()?;
         verify_exact_source(binding, &workspace.source, original_deadline)?;
+        binding.stage_route(&workspace.source)?;
         lineage.verify(&prepared.repository, original_deadline)?;
         Ok(workspace)
     })();
@@ -721,6 +723,86 @@ mod tests {
         execute_bounded_with_process_observer_and_start_gate_supervised,
     };
     use std::sync::Arc;
+
+    #[test]
+    fn full_production_route_fits_the_existing_sealed_challenge_limit() {
+        use cockpit_verification::gate_plan::{
+            GatePlanInput, REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest, plan_gate_route,
+        };
+
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let manifest_digest = digest(REGISTERED_REPOSITORY_GATE_MANIFEST);
+        let generated = || {
+            plan_gate_route(&manifest, &GatePlanInput {
+                base_revision: "1".repeat(40),
+                head_revision: "2".repeat(40),
+                stage: "pull_request".into(),
+                risk: "normal".into(),
+                manifest_digest: manifest_digest.clone(),
+                changed_paths: (0..220).map(|n| format!("crates/cockpit-cli/src/local_repository_gates/owned_validation_candidate_route_{n:04}.rs")).collect(),
+                ..GatePlanInput::default()
+            }).unwrap()
+        };
+        let route: GatePlan = match std::env::var_os("COCKPIT_TEST_EXACT_HOSTED_ROUTE") {
+            Some(path) => serde_json::from_slice(&fs::read(path).unwrap()).unwrap(),
+            None => generated(),
+        };
+        assert_eq!(route.manifest_digest, manifest_digest);
+        assert_eq!(route.stage, "pull_request");
+        assert_eq!(route.execution_order.len(), manifest.gates.len());
+        assert_eq!(route.required_gate_ids.len(), manifest.gates.len());
+        let prefix = LivePrefix(
+            [
+                "ci_repository_prechecks",
+                "docs_governance_integrity",
+                "workspace_clippy",
+                "workspace_format",
+            ]
+            .into_iter()
+            .map(|id| {
+                let mut terminal =
+                    gate_result(manifest.gates.iter().find(|gate| gate.id == *id).unwrap());
+                terminal["state"] = json!("passed");
+                terminal["exitCode"] = json!(0);
+                (id.to_owned(), terminal)
+            })
+            .collect(),
+        );
+        let tested = "3".repeat(40);
+        let binding =
+            super::super::super::ordinary_workspace_lane::WorkspaceLaneBinding::from_admitted(
+                &route,
+                &tested,
+                &"4".repeat(40),
+                &route.base_revision,
+                &digest(b"fixture impact"),
+            );
+        let serialized = binding.route_bytes().unwrap();
+        let old = serde_json::to_vec(&json!({
+            "schemaVersion":1,"nonce":"1".repeat(64),"binding":binding,"prefix":prefix.0,
+            "prefixDigest":digest(&serde_json::to_vec(&prefix.0).unwrap()),
+            "cutoffMonotonicMs":123_000_000
+        }))
+        .unwrap();
+        let setup =
+            PendingPair::mint(&binding, &prefix, Instant::now() + Duration::from_secs(5)).unwrap();
+        assert!(
+            old.len() > 32 * 1024,
+            "the old main challenge must exceed the real bound"
+        );
+        assert!(setup.main_challenge.len() < 4 * 1024);
+        assert!(setup.workspace_challenge.len() < 1024);
+        let new: Value = serde_json::from_slice(&setup.main_challenge).unwrap();
+        assert_eq!(new["binding"]["routeDigest"], digest(&serialized));
+        assert_eq!(new["prefix"], serde_json::to_value(&prefix.0).unwrap());
+        eprintln!(
+            "route {} old main {} new main {} workspace {}",
+            serialized.len(),
+            old.len(),
+            setup.main_challenge.len(),
+            setup.workspace_challenge.len()
+        );
+    }
 
     #[test]
     fn real_owned_capture_joins_canonical_pair_only_once() {
