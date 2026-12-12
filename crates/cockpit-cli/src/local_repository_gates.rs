@@ -37,6 +37,8 @@ mod gate_stop_rule;
 pub(crate) mod hosted;
 mod hosted_optional_impact;
 pub(crate) mod impact_handoff_rule;
+#[cfg(any(target_os = "linux", test))]
+mod ordinary_diagnostics;
 #[cfg(target_os = "linux")]
 pub(crate) mod ordinary_workspace_lane;
 #[cfg(any(target_os = "linux", test))]

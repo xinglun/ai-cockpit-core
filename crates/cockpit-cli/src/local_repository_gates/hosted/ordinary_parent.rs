@@ -69,7 +69,18 @@ impl LivePrefix {
             "ordinary prefix did not finalize"
         );
         let (observed, _) =
-            collect_phase(&result, &plan.prerequisite_order, prepared, |_, _| false)?;
+            collect_phase(&result, &plan.prerequisite_order, prepared, |_, _| false)
+                .with_context(|| {
+                    match super::super::ordinary_diagnostics::first_failed_prerequisite(
+                        &plan.prerequisite_order,
+                        &result,
+                    ) {
+                        Some(id) => format!(
+                            "ordinary prerequisite {id} failed; neither parallel worker started; see the repository-gate diagnostics"
+                        ),
+                        None => "ordinary prerequisites lack complete evidence; neither parallel worker started".into(),
+                    }
+                })?;
         Ok(Self(observed))
     }
 }

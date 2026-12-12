@@ -1,6 +1,78 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+#[path = "../../src/ci_quality_route/dispatch.rs"]
+mod native_dispatch;
+
+fn native_hosted_bindings() {
+    use native_dispatch::{
+        contract_gate_command, hosted_gate_command, hosted_verification_repository,
+    };
+
+    let repo = Path::new("fixture-repo");
+    let runtime = repo.join("target/release/ai-cockpit");
+    let checker = repo.join("target/release/cockpit-runtime-shadow-policy");
+    let contract = repo.join(".ai/work-items/active/example.json");
+    let resolve = |_: &Path, _: &Path| panic!("not an admitted active route");
+    assert!(hosted_verification_repository(repo, "ordinary", true, resolve).is_err());
+    let ordinary = hosted_verification_repository(repo, "ordinary", false, resolve).unwrap();
+    let args = |command: &Command| {
+        command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let command = hosted_gate_command(repo, &runtime, &ordinary, &checker, "digest", false);
+    let ordinary_args = args(&command);
+    assert_eq!(command.get_program(), runtime.as_os_str());
+    assert_eq!(command.get_current_dir(), Some(repo));
+    assert_eq!(
+        &ordinary_args[..3],
+        ["__repository-gate-execute", "--hosted-session", "--repo"]
+    );
+    for (option, value) in [
+        ("--manifest", "tests/ci/repository_gate_manifest.json"),
+        ("--route-receipt", "target/quality-route.json"),
+        ("--report", "target/repository-gates.json"),
+    ] {
+        assert!(ordinary_args.windows(2).any(|pair| pair == [option, value]));
+    }
+    assert!(
+        !ordinary_args
+            .iter()
+            .any(|arg| arg == "--contract-gate-report")
+    );
+    let attached = hosted_gate_command(repo, &runtime, &ordinary, &checker, "digest", true);
+    let mut expected = ordinary_args;
+    expected.extend(
+        [
+            "--contract-gate-report",
+            "target/rust-contract-quality-gate.json",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(args(&attached), expected);
+
+    let typed_gate = contract_gate_command(&runtime, repo, &contract, "pull_request", "base");
+    let typed_args = args(&typed_gate);
+    assert_eq!(typed_gate.get_program(), runtime.as_os_str());
+    assert_eq!(typed_args[0], "gate");
+    assert!(
+        typed_args
+            .windows(2)
+            .any(|pair| pair == ["--runner", "hosted"])
+    );
+    assert!(
+        typed_args.ends_with(&[
+            "--report".to_owned(),
+            repo.join("target/rust-contract-quality-gate.json")
+                .to_str()
+                .unwrap()
+                .to_owned()
+        ])
+    );
+}
+
 fn workflow_sources(root: &Path) {
     let ci_workflow = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
     let release_workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
@@ -24,8 +96,7 @@ fn workflow_sources(root: &Path) {
     let dispatch =
         fs::read_to_string(root.join("crates/cockpit-cli/src/ci_quality_route/dispatch.rs"))
             .unwrap();
-    assert!(ci_route.contains("Err(contract_gate_command("));
-    assert!(ci_route.contains("Err(hosted_gate_command("));
+    native_hosted_bindings();
     assert!(dispatch.contains("--route-receipt"));
     assert!(ci_workflow.contains("tests/ci/repository_gate_manifest.json"));
     assert!(!ci_workflow.contains("--command"));
@@ -221,7 +292,33 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
 
     let manifest_bytes = fs::read(manifest_path).unwrap();
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
-    load_manifest(&manifest_bytes).unwrap();
+    let loaded = load_manifest(&manifest_bytes).unwrap();
+    let pre_push = loaded
+        .pre_push_regressions
+        .iter()
+        .find(|check| check.id == "ci_registered_quality_route_pre_push")
+        .expect("hosted routing must also have a pre-push regression");
+    assert_eq!(
+        pre_push.arguments(),
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "gate_plan",
+            "--",
+            "--exact",
+            "registered_quality_route_regression",
+        ]
+    );
+    assert!(
+        pre_push
+            .impact_inputs
+            .iter()
+            .any(|input| input == "crates/cockpit-cli/src/ci_quality_route/**")
+    );
+    assert!(pre_push.impact_inputs.iter().all(|input| input != "**"));
     assert_eq!(manifest["schemaVersion"], 3);
     assert!(manifest.get("profileOrder").is_none());
     let malformed = workspace.join("invalid-manifest.json");
