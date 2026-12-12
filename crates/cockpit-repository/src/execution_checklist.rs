@@ -1097,6 +1097,40 @@ mod tests {
             );
             let active = root.join(".ai/work-items/active/WI-990-checklist.contract.json");
             fs::create_dir_all(active.parent().unwrap()).unwrap();
+            let mut independent = contract(&["src/unrelated.rs"]);
+            independent.base_revision = git(&["rev-parse", "HEAD"]);
+            fs::write(&active, serde_json::to_vec(&independent).unwrap()).unwrap();
+            let deletion = pre_push_snapshot(root, &independent).unwrap();
+            assert_eq!(deletion.changed_paths, [manifest]);
+            let result = pre_push_regression_plan(root, &independent.work_item_id);
+            if *core {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("the registered pre-push regression manifest is absent")
+                );
+            } else {
+                assert!(result.unwrap().checks.is_empty());
+            }
+
+            git(&["add", "--", manifest]);
+            git(&[
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "committed baseline without manifest",
+            ]);
+            independent.base_revision = git(&["rev-parse", "HEAD"]);
+            assert!(
+                pre_push_snapshot(root, &independent)
+                    .unwrap()
+                    .changed_paths
+                    .is_empty()
+            );
             for (scope, affected) in [
                 ("crates/cockpit-repository/src/execution_checklist.rs", true),
                 ("src/unrelated.rs", false),
