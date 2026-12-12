@@ -1,6 +1,9 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-verification/src/gate_wire_schema.rs",
+    "crates/cockpit-cli/src/dispatch/legacy_tier_replay_rule.rs",
+    "crates/cockpit-cli/tests/formal/legacy_tier_replay.rs",
     SHARED_PARALLEL_SLOT_STORE.path,
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
     "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
@@ -609,6 +612,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/release_version_route/tests.rs",
     "crates/cockpit-cli/src/repository_precheck/windows_shard_policy.rs",
     "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/repository_precheck/revision_diagnostics.rs",
     "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/full_source_policy.rs",
     "crates/cockpit-cli/tests/version_consistency.rs",
     "crates/cockpit-release/src/version_consistency.rs",

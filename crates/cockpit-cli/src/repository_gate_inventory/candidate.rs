@@ -8,7 +8,7 @@ use clap::Parser;
 use cockpit_core::Digest;
 use cockpit_verification::gate_plan::{
     GateDefinition, GateManifest, GatePlan, GatePlanInput, RUNTIME_SHADOW_GATE_COMMAND,
-    RUNTIME_SHADOW_GATE_ID, RUNTIME_SHADOW_POLICY_BIN, list_gate_profile, validate_gate_plan,
+    RUNTIME_SHADOW_GATE_ID, RUNTIME_SHADOW_POLICY_BIN, full_gate_inventory, validate_gate_plan,
 };
 use cockpit_verification::{
     VerificationCommand, VerificationReusePolicy, task_output_capture_paths,
@@ -237,12 +237,12 @@ impl CandidatePlan {
         let repo = repo.canonicalize().context("resolve candidate checkout")?;
         let bytes = read_checkout_manifest(&repo, None)?;
         let manifest = super::parse_manifest(&bytes)?;
-        let (profile, required, order) = list_gate_profile(&manifest, "strict")?;
+        let (required, order) = full_gate_inventory(&manifest)?;
         super::validate_candidate_receipt(
             &route,
             head,
             &Digest::sha256_bytes(&bytes),
-            &profile,
+            &manifest,
             &required,
             &order,
         )?;

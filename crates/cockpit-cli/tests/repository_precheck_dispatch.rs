@@ -99,7 +99,6 @@ fn fixture() -> TempDir {
             "command": ["/bin/false"],
             "dependsOn": [],
             "id": "synthetic_unselected_control",
-            "minimumProfile": "light",
             "impactInputs": ["other/**"]
         }
     ]);
@@ -159,7 +158,7 @@ fn run_local_precheck(root: &Path) -> (Output, Value, Value) {
         .arg(root)
         .args(["--manifest"])
         .arg(root.join("tests/ci/local_precheck_manifest.json"))
-        .args(["--base", "HEAD~1", "--profile", "light", "--report"])
+        .args(["--base", "HEAD~1", "--report"])
         .arg("target/precheck/gates.json")
         .args([
             "--result",
@@ -430,7 +429,6 @@ fn failed_precheck_blocks_unattached_documentation_dependencies() {
             "command": ["git", "version"],
             "dependsOn": ["docs_closed_work_item_promotion"],
             "id": "docs_acceptance",
-            "minimumProfile": "light",
             "impactInputs": ["**"]
         },
         {
@@ -438,7 +436,6 @@ fn failed_precheck_blocks_unattached_documentation_dependencies() {
             "command": ["git", "status", "--short"],
             "dependsOn": ["ci_repository_prechecks"],
             "id": "docs_closed_work_item_promotion",
-            "minimumProfile": "light",
             "impactInputs": ["**"]
         },
         unselected

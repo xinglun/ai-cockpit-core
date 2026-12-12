@@ -125,7 +125,6 @@ pub(super) fn confirmed_unaffected_cognitive(
         && route.stage == "pull_request"
         && route.contract_path.is_none()
         && route.contract_digest.is_none()
-        && route.selected_profile != "strict"
         && !matches!(route.risk.as_str(), "high" | "critical" | "destructive")
         && receipt["schemaVersion"] == 1
         && receipt["kind"] == "ci_tested_impact"
@@ -403,7 +402,7 @@ mod tests {
             &manifest, optional, &route, &receipt
         ));
         route.selected_profile = "strict".into();
-        assert!(!confirmed_unaffected_cognitive(
+        assert!(confirmed_unaffected_cognitive(
             &manifest, optional, &route, &receipt
         ));
         route.stage = "release".into();

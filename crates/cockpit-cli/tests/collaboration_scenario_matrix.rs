@@ -93,13 +93,15 @@ fn repository() -> tempfile::TempDir {
 }
 
 fn run_git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git command");
     assert!(
-        Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .status()
-            .expect("git command")
-            .success()
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

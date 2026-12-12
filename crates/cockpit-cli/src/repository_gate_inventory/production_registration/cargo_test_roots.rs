@@ -1,8 +1,6 @@
 use crate::gate_root_diagnostic::{GateRootDiagnostic, RootCause};
 use anyhow::{Context, Result, ensure};
-use cockpit_verification::{
-    gate_plan::GateDefinition, incremental_impact::has_declared_gate_input,
-};
+use cockpit_verification::gate_plan::GateDefinition;
 use std::{
     collections::BTreeMap,
     fs,
@@ -191,7 +189,7 @@ pub(super) fn check(repo: &Path, gates: &[GateDefinition]) -> Result<()> {
                     continue;
                 };
                 registered = true;
-                if !has_declared_gate_input(gate, &source) {
+                if !gate.matches_impact_input(&source) {
                     return Err(GateRootDiagnostic {
                         code: "gate_test_source_impact_unregistered",
                         checkpoint: "before_accepting_production_gate_registration",

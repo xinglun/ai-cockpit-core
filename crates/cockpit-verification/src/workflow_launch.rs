@@ -139,7 +139,7 @@ pub(crate) fn validate_direct_launch(input: &str) -> Result<(), String> {
             args == ["--record-tested-impact"]
         }
         "$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" => {
-            args == ["--select-platform-impact"]
+            args == ["--select-platform-impact"] || args == ["--reject-missing-platform-impact"]
         }
         "$CI_MAC_WARNING_RUNNER"
         | "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" => {

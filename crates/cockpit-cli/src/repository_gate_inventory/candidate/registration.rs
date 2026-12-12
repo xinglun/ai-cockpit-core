@@ -5,7 +5,6 @@ use cockpit_verification::gate_plan::{
     QUALITY_ROUTE_REGRESSION_ID, REPOSITORY_PRECHECKS_REGRESSION_ID,
     WORK_ITEM_RESOLUTION_REGRESSION_ID, WORKSPACE_CLIPPY_ID,
 };
-use cockpit_verification::incremental_impact::has_declared_gate_input;
 use std::collections::BTreeMap;
 
 pub(in crate::repository_gate_inventory) struct PlannedGate {
@@ -33,7 +32,7 @@ pub(super) fn registered_plan(
         route
             .changed_paths
             .iter()
-            .any(|path| has_declared_gate_input(gate, path))
+            .any(|path| gate.matches_impact_input(path))
     });
     if lint_affected && gates.contains_key("ci_repository_prechecks") {
         ensure!(

@@ -22,7 +22,7 @@ an enterprise approval system.
 ## CI evidence
 
 The versioned `tests/ci/repository_gate_manifest.json` and the CI route bind the
-repository, Contract, base revision, head revision, selected profile, ordered
+repository, Contract, base revision, head revision, ordered
 gate IDs, and route/manifest digests. The final gate report records each
 required gate and its result. A hosted adapter should additionally retain the
 provider workflow run, job names, job conclusions, and exact head SHA.
@@ -33,12 +33,11 @@ conclusion must agree with every job result and failure reason. A PR body or
 human prose cannot replace a provider run, and a local fixture cannot be
 promoted to hosted assurance.
 
-The profile is policy-selected and cumulative: `light`, `standard`, and
-`strict` are verification coverage, not assurance levels. A merge or release
-stage has a strict floor. Unknown paths and release-owned files fail closed to
-the strict route. The Rust Contract gate remains the authority for the
-repository-bound decision; the existing script runner is a bounded execution
-shadow during convergence.
+Development CI selects checks from the tested Git change and its affected
+inputs. An unproven impact widens validation rather than treating a missing
+check as passing. Release independently runs the full registered set afresh;
+it does not reuse development CI results. Check selection does not grant
+authority: the Rust Contract gate still owns the repository-bound decision.
 
 ### Pull-request lifecycle lanes
 

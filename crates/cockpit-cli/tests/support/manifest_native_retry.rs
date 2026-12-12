@@ -118,7 +118,7 @@ fn portable_native_manifest_retry_reruns_gates_and_preserves_route() {
             .enumerate()
             .map(|(index, id)| {
                 json!({
-                    "category": "fixture", "id": id, "minimumProfile": "light",
+                    "category": "fixture", "id": id,
                     "impactInputs": ["**"], "dependsOn": &IDS[index.saturating_sub(1)..index],
                     "command": [test_binary.to_str().unwrap(), "--exact",
                         &format!("manifest_native_retry::{}", commands[index]), "--ignored"],

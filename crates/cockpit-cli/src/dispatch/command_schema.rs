@@ -447,12 +447,6 @@ pub(super) enum CommandKind {
         #[arg(help = "Path to the Contract JSON file for this operation")]
         #[arg(long)]
         contract: Option<PathBuf>,
-        #[arg(
-            long,
-            help = "Requested gate profile",
-            value_parser = public_help::AdvertisedStringValues(&cockpit_verification::gate_plan::PROFILES)
-        )]
-        profile: Option<String>,
         #[arg(help = "Receipt JSON output path; read it instead when --validate-receipt is set")]
         #[arg(long)]
         receipt: PathBuf,
@@ -480,12 +474,6 @@ pub(super) enum CommandKind {
         stage: String,
         #[arg(long, default_value = "normal", help = "Declared risk classification")]
         risk: String,
-        #[arg(
-            long,
-            help = "Requested gate profile",
-            value_parser = public_help::AdvertisedStringValues(&cockpit_verification::gate_plan::PROFILES)
-        )]
-        profile: Option<String>,
         #[arg(long, help = "Contract JSON for a Contract-bound route")]
         contract: Option<PathBuf>,
         #[arg(long, help = "Existing route receipt to validate")]

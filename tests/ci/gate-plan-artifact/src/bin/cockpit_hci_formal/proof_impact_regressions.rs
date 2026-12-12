@@ -351,7 +351,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
         .iter()
         .find(|gate| gate["id"] == gate_id)
         .expect("native gate");
-    assert_eq!(gate["minimumProfile"], "light");
+    assert!(gate.get("minimumProfile").is_none());    assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
     let expected_inputs = inputs
         .iter()
         .copied()

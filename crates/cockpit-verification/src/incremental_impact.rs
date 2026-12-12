@@ -52,7 +52,12 @@ impl DevelopmentImpactReceipt {
         let high_risk = ["high", "critical", "destructive"]
             .iter()
             .any(|risk| route.risk.trim().eq_ignore_ascii_case(risk));
-        let policy_full = route.selected_profile == "strict" || high_risk;
+        let release = route.stage == "release";
+        let gate_inventory = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
         let verified_empty = verified_no_change_rule::skip_verified_no_change!(
             clean_unchanged_checkout
                 && route.base_revision == route.head_revision
@@ -60,7 +65,7 @@ impl DevelopmentImpactReceipt {
             matches!(route.stage.as_str(), "task" | "pre_ci"),
             final_candidate,
             route.contract_path.is_some() || route.contract_digest.is_some(),
-            high_risk || route.requested_profile.as_deref() == Some("strict")
+            high_risk
         );
         let selected = if verified_empty {
             GateSelection {
@@ -71,12 +76,14 @@ impl DevelopmentImpactReceipt {
         } else {
             let mut selected = select_manifest_development_gates(
                 manifest,
-                &route.required_gate_ids,
+                &gate_inventory,
                 &changed_paths,
-                final_candidate || policy_full,
+                release || final_candidate || high_risk,
             );
-            if policy_full && !final_candidate {
-                selected.reason = "strict profile or high risk requires full verification".into();
+            if release {
+                selected.reason = "formal release requires fresh full verification".into();
+            } else if high_risk && !final_candidate {
+                selected.reason = "high risk requires full verification".into();
             }
             selected
         };
@@ -109,14 +116,6 @@ impl DevelopmentImpactReceipt {
             && self.selected_gate_ids.is_empty()
             && self.execution_order.is_empty()
     }
-}
-
-pub fn has_declared_gate_input(gate: &crate::gate_plan::GateDefinition, path: &str) -> bool {
-    gate.impact_inputs.as_ref().is_some_and(|inputs| {
-        inputs
-            .iter()
-            .any(|input| crate::gate_scope_matching::wildcard_match(input, path))
-    })
 }
 
 pub fn select_manifest_development_gates(

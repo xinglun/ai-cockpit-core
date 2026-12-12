@@ -54,6 +54,15 @@ fn run() -> Result<()> {
         Some(argument) if argument == "--select-platform-impact" => {
             (Lane::Quality, Some(ImpactAction::SelectPlatforms))
         }
+        Some(argument) if argument == "--reject-missing-platform-impact" => {
+            ensure!(
+                arguments.next().is_none(),
+                "unexpected revision binding arguments"
+            );
+            bail!(
+                "Platform selection was not verified. Native jobs use the full fallback; this check remains failed."
+            );
+        }
         Some(argument) => bail!("unsupported revision binding option: {argument:?}"),
     };
     ensure!(
@@ -436,10 +445,6 @@ fn validate_quality_route(
         contract.is_empty() || repo.join(&contract).is_file(),
         "selected quality Contract is missing"
     );
-    let profile = route["selectedProfile"]
-        .as_str()
-        .filter(|profile| matches!(*profile, "light" | "standard" | "strict"))
-        .context("quality route has an invalid profile")?;
     let base = route["baseRevision"]
         .as_str()
         .context("quality route has no base revision")?;
@@ -451,8 +456,7 @@ fn validate_quality_route(
     let mut output = fs::OpenOptions::new().append(true).open(output)?;
     write!(
         output,
-        "profile={profile}
-base_revision={base}
+        "base_revision={base}
 head_revision={source}
 tested_revision={tested}
 stage={stage}

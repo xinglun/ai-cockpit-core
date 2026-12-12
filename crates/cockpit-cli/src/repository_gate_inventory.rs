@@ -2,8 +2,9 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use cockpit_core::Digest;
 use cockpit_verification::gate_plan::{
-    GATE_PLAN_SCHEMA_VERSION, GateDefinition, GateManifest, GatePlan, RUNTIME_SHADOW_GATE_ID,
-    list_gate_profile,
+    GATE_PLAN_SCHEMA_VERSION, GateDefinition, GateManifest, GatePlan,
+    IMPACT_GATE_MANIFEST_SCHEMA_VERSION, IMPACT_GATE_PLAN_SCHEMA_VERSION, RUNTIME_SHADOW_GATE_ID,
+    full_gate_inventory, validate_manifest_wire_fields,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,8 +54,6 @@ struct Options {
     manifest: PathBuf,
     #[arg(long)]
     report: PathBuf,
-    #[arg(long, default_value = "strict", value_parser = ["light", "standard", "strict"])]
-    profile: String,
     #[arg(long, requires = "candidate_head")]
     candidate_receipt: Option<PathBuf>,
     #[arg(long, requires = "candidate_receipt")]
@@ -72,11 +71,16 @@ fn validate_candidate_receipt(
     plan: &GatePlan,
     head: &str,
     manifest_digest: &Digest,
-    profile: &str,
+    manifest: &GateManifest,
     required: &[String],
     order: &[String],
 ) -> Result<()> {
-    if plan.schema_version != GATE_PLAN_SCHEMA_VERSION || plan.kind != "repository_quality_route" {
+    let expected_schema = match manifest.schema_version {
+        2 => GATE_PLAN_SCHEMA_VERSION,
+        IMPACT_GATE_MANIFEST_SCHEMA_VERSION => IMPACT_GATE_PLAN_SCHEMA_VERSION,
+        _ => bail!("candidate gate manifest has an unsupported schemaVersion"),
+    };
+    if plan.schema_version != expected_schema || plan.kind != "repository_quality_route" {
         bail!("candidate route receipt has an unsupported schemaVersion or kind");
     }
     if plan.manifest_digest != manifest_digest.as_str() {
@@ -85,8 +89,8 @@ fn validate_candidate_receipt(
     if plan.head_revision != head {
         bail!("candidate route headRevision does not match the candidate commit");
     }
-    if plan.stage != "release" || profile != "strict" || plan.selected_profile != profile {
-        bail!("candidate route must select the strict release profile");
+    if plan.stage != "release" {
+        bail!("candidate route must be a release route");
     }
     if plan.required_gate_ids != required || plan.execution_order != order {
         bail!("candidate route requiredGateIds or executionOrder differs from the gate inventory");
@@ -96,8 +100,32 @@ fn validate_candidate_receipt(
     Ok(())
 }
 
+pub(crate) fn validate_release_execution_receipt(
+    repository: &Path,
+    plan: &GatePlan,
+    head: &str,
+) -> Result<()> {
+    let path = crate::local_repository_gates::resolve_repo_file(
+        repository,
+        Path::new("tests/ci/repository_gate_manifest.json"),
+        "release gate inventory",
+    )?;
+    let bytes = fs::read(path).context("read release gate inventory")?;
+    let manifest = parse_manifest(&bytes)?;
+    let (required, order) = full_gate_inventory(&manifest)?;
+    validate_candidate_receipt(
+        plan,
+        head,
+        &Digest::sha256_bytes(&bytes),
+        &manifest,
+        &required,
+        &order,
+    )
+}
+
 pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<GateManifest> {
     let object: Value = serde_json::from_slice(bytes).context("unable to load gate manifest")?;
+    validate_manifest_wire_fields(&object)?;
     if let Some(gates) = object["gates"].as_array() {
         for (index, gate) in gates.iter().enumerate() {
             for (key, allow_empty) in [("covers", false), ("impactInputs", true)] {
@@ -119,8 +147,8 @@ pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<GateManifest> {
             }
         }
     }
-    let manifest: GateManifest = serde_json::from_value(object)
-        .context("gate manifest fields do not match schemaVersion 2")?;
+    let manifest: GateManifest =
+        serde_json::from_value(object).context("invalid gate manifest fields")?;
     for gate in &manifest.gates {
         ensure!(
             crate::cargo_test_evidence::exact_selector_registered(&gate.command),
@@ -138,13 +166,12 @@ fn inventory(options: &Options) -> Result<Value> {
         fs::read(&options.manifest).context("unable to load gate manifest")?
     };
     let manifest = parse_manifest(&bytes)?;
-    let (profile, required, execution_order) = list_gate_profile(&manifest, &options.profile)?;
+    let (required, execution_order) = full_gate_inventory(&manifest)?;
     let manifest_digest = Digest::sha256_bytes(&bytes);
     let mut route = json!({
         "manifestDigest": manifest_digest,
         "requiredGateIds": required,
         "executionOrder": execution_order,
-        "selectedProfile": profile,
     });
     if std::env::var("AI_COCKPIT_RETURN_RUNTIME_SHADOW_GATE_ID").as_deref() == Ok("1") {
         route["runtimeShadowGateId"] = json!(
@@ -163,7 +190,7 @@ fn inventory(options: &Options) -> Result<Value> {
             &plan,
             head,
             &manifest_digest,
-            &profile,
+            &manifest,
             &required,
             &execution_order,
         )?;
@@ -354,11 +381,15 @@ struct SourceAssertionsOptions {
 
 fn check_source_assertions(options: &SourceAssertionsOptions) -> Result<()> {
     let source: Value = serde_json::from_slice(&fs::read(&options.manifest)?)?;
-    if source["schemaVersion"].as_f64() != Some(2.0) {
-        bail!("manifest schemaVersion must be 2");
+    let historical = source["schemaVersion"].as_u64() == Some(2);
+    if !historical
+        && source["schemaVersion"].as_u64() != Some(u64::from(IMPACT_GATE_MANIFEST_SCHEMA_VERSION))
+    {
+        bail!("unsupported gate manifest schemaVersion");
     }
+    validate_manifest_wire_fields(&source)?;
     let profiles = json!(["light", "standard", "strict"]);
-    if source["profileOrder"] != profiles {
+    if historical && source["profileOrder"] != profiles {
         bail!("manifest profileOrder must be light, standard, strict");
     }
     let gates = source["gates"]
@@ -392,19 +423,20 @@ fn check_source_assertions(options: &SourceAssertionsOptions) -> Result<()> {
     let profiles = profiles
         .as_array()
         .expect("profileOrder literal is an array");
-    if !gates
-        .iter()
-        .all(|gate| profiles.contains(&gate["minimumProfile"]))
+    if historical
+        && !gates
+            .iter()
+            .all(|gate| profiles.contains(&gate["minimumProfile"]))
     {
         bail!("gate minimumProfile must appear in profileOrder");
     }
-    if !gates.iter().all(|gate| match &gate["impactInputs"] {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64() != Some(0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(value) => !value.is_empty(),
-        Value::Object(value) => !value.is_empty(),
+    if !gates.iter().all(|gate| {
+        gate["impactInputs"].as_array().is_some_and(|inputs| {
+            !inputs.is_empty()
+                && inputs
+                    .iter()
+                    .all(|input| input.as_str().is_some_and(|path| !path.trim().is_empty()))
+        })
     }) {
         bail!("each production gate needs an explicit impact input map");
     }
@@ -622,7 +654,6 @@ mod tests {
         let options = Options {
             manifest: directory.path().join("manifest.json"),
             report: directory.path().join("output/listed.json"),
-            profile: "light".into(),
             candidate_receipt: None,
             candidate_head: None,
             candidate_repository: None,
@@ -637,7 +668,7 @@ mod tests {
             report["route"]["manifestDigest"],
             Digest::sha256_bytes(&bytes).to_string()
         );
-        assert_eq!(report["route"]["selectedProfile"], "strict");
+        assert!(report["route"].get("selectedProfile").is_none());
         assert_eq!(
             report["route"]["requiredGateIds"],
             json!(["ci_a", "docs_b", "fallback_c"])
@@ -668,7 +699,6 @@ mod tests {
         let mut options = Options {
             manifest: root.join("manifest.json"),
             report: root.join("listed.json"),
-            profile: "strict".into(),
             candidate_receipt: Some(receipt.clone()),
             candidate_head: Some(head.clone()),
             candidate_repository: None,
@@ -732,12 +762,96 @@ mod tests {
     }
 
     #[test]
+    fn release_executor_binds_route_schema_to_the_registered_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = directory.path().canonicalize().unwrap();
+        let path = repository.join("tests/ci/repository_gate_manifest.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut source = manifest();
+        let historical_manifest = parse_manifest(&serde_json::to_vec(&source).unwrap()).unwrap();
+        let object = source.as_object_mut().unwrap();
+        for key in [
+            "pathProfiles",
+            "profileOrder",
+            "releaseOwnedPatterns",
+            "stageFloors",
+            "unknownProfile",
+        ] {
+            object.remove(key);
+        }
+        source["schemaVersion"] = json!(IMPACT_GATE_MANIFEST_SCHEMA_VERSION);
+        for gate in source["gates"].as_array_mut().unwrap() {
+            gate.as_object_mut().unwrap().remove("minimumProfile");
+        }
+        let bytes = serde_json::to_vec(&source).unwrap();
+        fs::write(path, &bytes).unwrap();
+        let gate_manifest = parse_manifest(&bytes).unwrap();
+        let head = "1".repeat(40);
+        let input = GatePlanInput {
+            base_revision: "2".repeat(40),
+            head_revision: head.clone(),
+            stage: "release".into(),
+            risk: "normal".into(),
+            manifest_digest: Digest::sha256_bytes(&bytes).to_string(),
+            ..GatePlanInput::default()
+        };
+        let current = plan_gate_route(&gate_manifest, &input).unwrap();
+        assert_eq!(current.schema_version, IMPACT_GATE_PLAN_SCHEMA_VERSION);
+        validate_release_execution_receipt(&repository, &current, &head).unwrap();
+        let historical = plan_gate_route(&historical_manifest, &input).unwrap();
+        assert_eq!(current.required_gate_ids, historical.required_gate_ids);
+        assert_eq!(current.execution_order, historical.execution_order);
+        assert!(
+            validate_release_execution_receipt(&repository, &historical, &head)
+                .unwrap_err()
+                .to_string()
+                .contains("schemaVersion")
+        );
+    }
+
+    #[test]
+    fn release_executor_rejects_an_omitted_registration() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = directory.path().canonicalize().unwrap();
+        let path = repository.join("tests/ci/repository_gate_manifest.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes = serde_json::to_vec(&manifest()).unwrap();
+        fs::write(path, &bytes).unwrap();
+        let head = "1".repeat(40);
+        let plan = plan_gate_route(
+            &parse_manifest(&bytes).unwrap(),
+            &GatePlanInput {
+                base_revision: "2".repeat(40),
+                head_revision: head.clone(),
+                stage: "release".into(),
+                risk: "normal".into(),
+                manifest_digest: Digest::sha256_bytes(&bytes).to_string(),
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        validate_release_execution_receipt(&repository, &plan, &head).unwrap();
+
+        for omitted in &plan.required_gate_ids {
+            let mut incomplete = plan.clone();
+            incomplete.required_gate_ids.retain(|id| id != omitted);
+            incomplete.execution_order.retain(|id| id != omitted);
+            assert!(
+                validate_release_execution_receipt(&repository, &incomplete, &head)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("differs from the gate inventory"),
+                "{omitted}"
+            );
+        }
+    }
+
+    #[test]
     fn inventory_rejects_cyclic_manifests_without_a_listed_report() {
         let directory = tempfile::tempdir().unwrap();
         let options = Options {
             manifest: directory.path().join("manifest.json"),
             report: directory.path().join("listed.json"),
-            profile: "strict".into(),
             candidate_receipt: None,
             candidate_head: None,
             candidate_repository: None,

@@ -13,10 +13,7 @@ verificationGate: docs_acceptance
 
 # Governance profile and cost separation
 
-The Rust Runtime has `light`, `standard`, and `strict` quality routes. A route
-describes verification intensity for the change; it is not a cost target and
-does not encode an organization's assurance level. `release` is an operation
-class, not a fourth profile.
+The impact plan determines which development CI checks execute; it is not an assurance claim or a cost target. The Release workflow independently reruns every required check. See [CI and Release evidence](ci-release-evidence.md).
 
 Keep these dimensions separate:
 
@@ -25,17 +22,4 @@ Keep these dimensions separate:
   `ProviderVerified`, `EnterpriseVerified`) describes evidence provenance.
 - Cost observations describe measured work and are advisory only.
 
-The effective route is raised by stage, risk, declared operation, protected
-gates, and repository policy. A planner may propose a tier or escalation, but
-the requirement must remain traceable to policy or a protected gate. A
-requested profile can raise the route; it cannot lower the effective floor.
-
-For a release-related operation, the route may require release preflight and
-distribution evidence. Non-release strict work does not inherit that release
-graph merely because it is strict. If policy requires `T3` or
-`ProviderVerified`, a local-only run cannot claim completion; the relevant
-provider or external evidence must be supplied.
-
-The same profile and cost boundary is used by an adopter repository through the
-shared Runtime. No process-global current project or hidden planner policy is
-created, and timing/caching never authorizes a weaker route.
+Requirements for verification strength and evidence provenance come from policy or a protected gate. If policy requires provider-verified evidence, a local run cannot stand in for it. Timing or caching cannot lower the required evidence or grant authority. Each adopter keeps its own repository context.

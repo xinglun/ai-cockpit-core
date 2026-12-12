@@ -21,7 +21,7 @@ Look up an exact command, rule, or evidence boundary here. If you are not sure w
 
 - [Command reference](commands.md) — command groups, required bindings, and output behavior.
 - [Configuration reference](configuration.md) — `.ai/cockpit.toml`, profiles, and generated records.
-- [Governance profiles](governance-profiles.md) — proportional Light/Standard/Strict routing and its assurance boundary.
+- [Governance profiles](governance-profiles.md) — Work Item checkpoint policy and its separation from authority.
 - [Work Item style guide](work-item-style-guide.md) — human-owned intent, scope, acceptance, and executable verification guidance.
 - [Agent workflow and review boundaries](agent-workflow.md) — inherited Work Item, Outcome, release, and safety rules.
 

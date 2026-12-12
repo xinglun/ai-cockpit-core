@@ -21,7 +21,7 @@ capabilityClaims:
 
 - [コマンド一覧](commands.ja.md) — 必須の指定と出力を確認する。
 - [設定リファレンス](configuration.ja.md) — `.ai/cockpit.toml`、プロファイル、生成される記録。
-- [Governance Profile](governance-profiles.ja.md) — リスクに応じた Light/Standard/Strict route と assurance boundary。
+- [Governance Profile](governance-profiles.ja.md) — Work Item のチェックポイント方針と権限の境界。
 - [Work Item スタイルガイド](work-item-style-guide.ja.md) — 人が所有する intent、scope、acceptance、実行可能な verification の指針。
 - [Agent ワークフローとレビュー境界](agent-workflow.ja.md) — Work Item、Outcome、release、安全規則の本 project 向け適用。
 

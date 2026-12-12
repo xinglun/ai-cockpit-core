@@ -56,7 +56,7 @@ preflight 是评审边界，不是编辑或 finish 的授权。
 ## 使用足够小的流程
 
 使用现有生命周期和验证能力。只有在确实保留评审或审计价值时，才增加字段、gate 或批准步骤。
-按仓库选择相称的 Light/Standard/Strict profile；更高的 Verification Tier 不等于更高的
+为本 Work Item 选定必需检查；更高的 Verification Tier 不等于更高的
 Evidence Assurance。
 
 ## 记录可执行的验证

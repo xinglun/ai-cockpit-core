@@ -5,6 +5,10 @@ use dispatch::{contract_gate_command, hosted_gate_command, hosted_verification_r
 
 use anyhow::{Context, Result, anyhow, ensure};
 use cockpit_verification::gate_plan::GatePlan;
+
+use crate::workspace_package_runner::{
+    WORKSPACE_PACKAGE_GATE_ID, passed_workspace_coverage_digest,
+};
 use serde::Deserialize;
 use std::{
     env,
@@ -37,14 +41,9 @@ fn run_from_environment(arguments: impl Iterator<Item = OsString>) -> Result<()>
     match arguments.collect::<Vec<_>>().as_slice() {
         [] => plan_from_environment(&repo),
         [argument] if argument == "record-build-digests" => record_build_digests(&repo),
-        [argument] if argument == "verify-shared-profile" => verify_shared_profile(&repo),
+        [argument] if argument == "verify-shared-route" => verify_shared_route(&repo),
         [argument] if argument == "verify-workspace-coverage-receipt" => {
-            crate::local_repository_gates::resolve_repo_file(
-                &repo,
-                Path::new("target/workspace-package-coverage.json"),
-                "workspace package coverage receipt",
-            )
-            .map(|_| ())
+            verify_workspace_coverage(&repo)
         }
         [argument] if argument == "verify-work-item-counterparts" => {
             verify_work_item_counterparts(&repo)
@@ -110,7 +109,6 @@ fn plan_from_environment(repo: &Path) -> Result<()> {
         stage: &Some(stage.to_owned()),
         risk: &Some("normal".to_owned()),
         contract: selection.contract_path.as_ref(),
-        profile: None,
         receipt,
         validate_receipt: false,
         hosted_verification_repository: None,
@@ -122,8 +120,8 @@ fn plan_from_environment(repo: &Path) -> Result<()> {
     let output = env::var_os("GITHUB_OUTPUT").context("GITHUB_OUTPUT missing")?;
     writeln!(
         OpenOptions::new().append(true).open(output)?,
-        "profile={}",
-        route.selected_profile
+        "route_receipt_digest={}",
+        route.receipt_digest
     )?;
     Ok(())
 }
@@ -166,8 +164,12 @@ fn record_build_digests(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_shared_profile(repo: &Path) -> Result<()> {
-    let expected = env::var("ROUTE_PROFILE_FROM_PLAN")?;
+fn verify_shared_route(repo: &Path) -> Result<()> {
+    read_verified_shared_route(repo).map(|_| ())
+}
+
+fn read_verified_shared_route(repo: &Path) -> Result<GatePlan> {
+    let expected = env::var("ROUTE_RECEIPT_DIGEST_FROM_PLAN")?;
     let route_path = crate::local_repository_gates::resolve_repo_file(
         repo,
         Path::new("target/quality-route.json"),
@@ -179,9 +181,80 @@ fn verify_shared_profile(repo: &Path) -> Result<()> {
         .validate_receipt_digest()
         .map_err(|error| anyhow!("{error:?}"))?;
     ensure!(
-        route.selected_profile == expected,
-        "quality profile changed between planning and execution"
+        route.receipt_digest == expected,
+        "quality route receipt changed between planning and execution"
     );
+    Ok(route)
+}
+
+fn verify_workspace_coverage(repo: &Path) -> Result<()> {
+    let route = read_verified_shared_route(repo)?;
+    let report_path = crate::local_repository_gates::resolve_repo_file(
+        repo,
+        Path::new("target/repository-gates.json"),
+        "repository gate report",
+    )?;
+    let report: serde_json::Value =
+        crate::local_repository_gates::read_json_regular(&report_path, "repository gate report")?;
+    ensure!(
+        report["schemaVersion"] == 2
+            && report["state"] == "passed"
+            && report["route"]["receiptDigest"] == route.receipt_digest
+            && report["executionOrder"] == serde_json::json!(route.execution_order),
+        "workspace package coverage requires the successful report for the verified repository gate plan"
+    );
+    let selected = route
+        .execution_order
+        .iter()
+        .any(|id| id == WORKSPACE_PACKAGE_GATE_ID);
+    let results = report["gates"]
+        .as_array()
+        .context("repository gate results missing")?;
+    let mut results = results
+        .iter()
+        .filter(|gate| gate["id"] == WORKSPACE_PACKAGE_GATE_ID);
+    let workspace = results.next();
+    ensure!(
+        results.next().is_none() && workspace.is_some() == selected,
+        "workspace package coverage result does not match gate selection"
+    );
+    let ids = |field: &str| -> Result<usize> {
+        Ok(report[field]
+            .as_array()
+            .with_context(|| format!("repository gate report is missing {field}"))?
+            .iter()
+            .filter(|id| *id == WORKSPACE_PACKAGE_GATE_ID)
+            .count())
+    };
+    ensure!(
+        ids("reusedGateIds")? == 0,
+        "workspace package coverage must come from this run"
+    );
+    let launched = ids("launchedGateIds")?;
+    let verified = match workspace {
+        None if launched == 0 => false,
+        Some(gate)
+            if gate["state"] == "not_applicable"
+                && gate["notApplicableReason"] == "confirmed_unaffected_by_tested_source"
+                && gate["coverageClaimed"] == false
+                && launched == 0 =>
+        {
+            false
+        }
+        Some(gate) if gate["state"] == "passed" && launched == 1 => {
+            ensure!(
+                gate["workspaceCoverageDigest"] == passed_workspace_coverage_digest(repo)?,
+                "workspace package coverage receipt changed after the gate ran"
+            );
+            true
+        }
+        _ => anyhow::bail!("workspace package coverage execution does not match the Gate outcome"),
+    };
+    let output = env::var_os("GITHUB_OUTPUT").context("GITHUB_OUTPUT missing")?;
+    writeln!(
+        OpenOptions::new().append(true).open(output)?,
+        "workspace_coverage_verified={verified}"
+    )?;
     Ok(())
 }
 

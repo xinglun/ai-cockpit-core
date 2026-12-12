@@ -30,6 +30,6 @@ capabilityClaims:
 | Release/adopter | 不可变公开归档、checksum/SBOM/provenance、新 adopter 与 N-1 upgrade harness |
 | Documentation/governance | 三语 metadata、parity、inventory、status-promotion 和 governance-integrity 检查 |
 
-动态 quality route 根据变更面、Contract policy 和 stage 选择 `light`、`standard` 或 `strict`。这表示 Verification 强度，不表示 Evidence Assurance。低成本 route 可以省略不相关层，但不能降低必需 floor，也不能把 unknown 变成 pass。
+开发 CI 按实际 Git 差异和登记的依赖选择检查。未运行不算通过。Release 重新执行完整的必需检查计划。详见 [CI 与 Release 证据](ci-release-evidence.zh-CN.md)。
 
 本地检查只证明仓库事实，不能证明 Provider approval、enterprise identity、完整外部消费者兼容或普遍测试覆盖。`target/` 下报告和生成 receipt 是证据输出，不得手工编辑。

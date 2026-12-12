@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 pub const GATE_PLAN_SCHEMA_VERSION: u32 = 1;
+pub use crate::gate_wire_schema::{
+    IMPACT_GATE_MANIFEST_SCHEMA_VERSION, IMPACT_GATE_PLAN_SCHEMA_VERSION,
+};
 pub const GATE_PLAN_FAILURE_EXIT_CODE: i32 = 2;
 pub const PROFILES: [&str; 3] = ["light", "standard", "strict"];
 pub const STAGES: [&str; 5] = ["task", "pre_ci", "pull_request", "merge", "release"];
@@ -107,11 +110,16 @@ pub struct GateManifest {
     pub gates: Vec<GateDefinition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pre_push_regressions: Vec<PrePushRegression>,
+    #[serde(default, skip_serializing_if = "ProfilePatterns::is_empty")]
     pub path_profiles: ProfilePatterns,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_owned_patterns: Vec<String>,
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_floors: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unknown_profile: String,
 }
 
@@ -141,12 +149,18 @@ impl PrePushRegression {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfilePatterns {
     pub light: Vec<String>,
     pub standard: Vec<String>,
     pub strict: Vec<String>,
+}
+
+impl ProfilePatterns {
+    fn is_empty(&self) -> bool {
+        self.light.is_empty() && self.standard.is_empty() && self.strict.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -159,6 +173,7 @@ pub struct GateDefinition {
     #[serde(default)]
     pub depends_on: Vec<String>,
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub minimum_profile: String,
     #[serde(default)]
     pub impact_inputs: Option<Vec<String>>,
@@ -376,6 +391,12 @@ const DOCUMENTATION_STATUS_REGRESSION_COMMAND: [&str; 14] = [
 ];
 
 impl GateDefinition {
+    pub fn matches_impact_input(&self, path: &str) -> bool {
+        self.impact_inputs
+            .as_ref()
+            .is_some_and(|inputs| inputs.iter().any(|input| wildcard_match(input, path)))
+    }
+
     pub fn candidate_deferral(&self) -> Option<&'static str> {
         let command = &self.command;
         if self.id == DOCUMENTATION_ACCEPTANCE_ID
@@ -550,7 +571,7 @@ pub struct PathDecision {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GatePlan {
     pub schema_version: u32,
@@ -565,13 +586,50 @@ pub struct GatePlan {
     pub changed_paths: Vec<String>,
     pub contract_path: Option<String>,
     pub contract_digest: Option<String>,
+    #[serde(default)]
     pub automatic_profile: String,
+    #[serde(default)]
     pub path_decisions: Vec<PathDecision>,
     pub reasons: Vec<String>,
     pub required_gate_ids: Vec<String>,
     pub execution_order: Vec<String>,
+    #[serde(default)]
     pub selected_profile: String,
     pub receipt_digest: String,
+}
+
+impl Serialize for GatePlan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let legacy = self.schema_version == GATE_PLAN_SCHEMA_VERSION;
+        let mut wire = serializer.serialize_struct("GatePlan", if legacy { 19 } else { 15 })?;
+        wire.serialize_field("schemaVersion", &self.schema_version)?;
+        wire.serialize_field("kind", &self.kind)?;
+        wire.serialize_field("baseRevision", &self.base_revision)?;
+        wire.serialize_field("headRevision", &self.head_revision)?;
+        wire.serialize_field("stage", &self.stage)?;
+        wire.serialize_field("risk", &self.risk)?;
+        wire.serialize_field("requestedRisk", &self.requested_risk)?;
+        if legacy {
+            wire.serialize_field("requestedProfile", &self.requested_profile)?;
+        }
+        wire.serialize_field("manifestDigest", &self.manifest_digest)?;
+        wire.serialize_field("changedPaths", &self.changed_paths)?;
+        wire.serialize_field("contractPath", &self.contract_path)?;
+        wire.serialize_field("contractDigest", &self.contract_digest)?;
+        if legacy {
+            wire.serialize_field("automaticProfile", &self.automatic_profile)?;
+            wire.serialize_field("pathDecisions", &self.path_decisions)?;
+        }
+        wire.serialize_field("reasons", &self.reasons)?;
+        wire.serialize_field("requiredGateIds", &self.required_gate_ids)?;
+        wire.serialize_field("executionOrder", &self.execution_order)?;
+        if legacy {
+            wire.serialize_field("selectedProfile", &self.selected_profile)?;
+        }
+        wire.serialize_field("receiptDigest", &self.receipt_digest)?;
+        wire.end()
+    }
 }
 
 impl GatePlan {
@@ -586,6 +644,14 @@ impl GatePlan {
     }
 
     pub fn validate_receipt_digest(&self) -> Result<(), GatePlanError> {
+        if self.schema_version == IMPACT_GATE_PLAN_SCHEMA_VERSION
+            && (self.requested_profile.is_some()
+                || !self.automatic_profile.is_empty()
+                || !self.path_decisions.is_empty()
+                || !self.selected_profile.is_empty())
+        {
+            return Err(GatePlanError::PlanMismatch);
+        }
         if self.receipt_digest != canonical_digest_without_receipt(self)? {
             return Err(GatePlanError::PlanMismatch);
         }
@@ -664,24 +730,72 @@ pub enum GatePlanError {
     PlanMismatch,
 }
 
+pub fn validate_manifest_wire_fields(source: &serde_json::Value) -> Result<(), GatePlanError> {
+    if source["schemaVersion"].as_u64() != Some(u64::from(IMPACT_GATE_MANIFEST_SCHEMA_VERSION)) {
+        return Ok(());
+    }
+    for field in [
+        "profileOrder",
+        "pathProfiles",
+        "releaseOwnedPatterns",
+        "stageFloors",
+        "unknownProfile",
+    ] {
+        if source.get(field).is_some() {
+            return Err(GatePlanError::Manifest(format!(
+                "current gate manifest must not contain retired field {field}"
+            )));
+        }
+    }
+    if let Some(gates) = source["gates"].as_array() {
+        for (index, gate) in gates.iter().enumerate() {
+            if gate.get("minimumProfile").is_some() {
+                return Err(GatePlanError::Manifest(format!(
+                    "gates[{index}] must not contain retired field minimumProfile"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn load_manifest(bytes: &[u8]) -> Result<GateManifest, GatePlanError> {
     let manifest: GateManifest = serde_json::from_slice(bytes)
         .map_err(|error| GatePlanError::ManifestJson(error.to_string()))?;
+    if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        let source = serde_json::from_slice(bytes)
+            .map_err(|error| GatePlanError::ManifestJson(error.to_string()))?;
+        validate_manifest_wire_fields(&source)?;
+    }
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
 
 pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
-    if manifest.schema_version != 2 {
-        return Err(GatePlanError::Manifest("schemaVersion must be 2".into()));
+    let historical = manifest.schema_version == 2;
+    if !historical && manifest.schema_version != IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        return Err(GatePlanError::Manifest(
+            "unsupported gate manifest schemaVersion".into(),
+        ));
     }
-    if manifest.profile_order != PROFILES {
+    if historical && manifest.profile_order != PROFILES {
         return Err(GatePlanError::Manifest(
             "profileOrder must be [light, standard, strict]".into(),
         ));
     }
-    if !PROFILES.contains(&manifest.unknown_profile.as_str()) {
+    if historical && !PROFILES.contains(&manifest.unknown_profile.as_str()) {
         return Err(GatePlanError::Manifest("unknownProfile is invalid".into()));
+    }
+    if !historical
+        && (!manifest.profile_order.is_empty()
+            || !manifest.path_profiles.is_empty()
+            || !manifest.release_owned_patterns.is_empty()
+            || !manifest.stage_floors.is_empty()
+            || !manifest.unknown_profile.is_empty())
+    {
+        return Err(GatePlanError::Manifest(
+            "current gate manifest must not declare verification tiers".into(),
+        ));
     }
     if manifest.gates.is_empty() {
         return Err(GatePlanError::Manifest("gates must not be empty".into()));
@@ -722,7 +836,9 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                 gate.id
             )));
         }
-        if !PROFILES.contains(&gate.minimum_profile.as_str()) {
+        if (historical && !PROFILES.contains(&gate.minimum_profile.as_str()))
+            || (!historical && !gate.minimum_profile.is_empty())
+        {
             return Err(GatePlanError::Manifest(format!(
                 "gate {} minimumProfile is invalid",
                 gate.id
@@ -818,6 +934,9 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             "gate dependencies must be acyclic".into(),
         ));
     }
+    if !historical {
+        return Ok(());
+    }
     for profile in [
         &manifest.path_profiles.light,
         &manifest.path_profiles.standard,
@@ -864,6 +983,41 @@ pub fn plan_gate_route(
     }
     let changed_paths = normalize_paths(&input.changed_paths)?;
     let effective_risk = effective_route_risk(input, |risk| is_high_risk(risk.trim()));
+    if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        if input.requested_profile.is_some() {
+            return Err(GatePlanError::Profile(
+                "verification tiers are no longer supported".into(),
+            ));
+        }
+        let (required_gate_ids, execution_order) = full_gate_inventory(manifest)?;
+        let mut plan = GatePlan {
+            schema_version: IMPACT_GATE_PLAN_SCHEMA_VERSION,
+            kind: "repository_quality_route".into(),
+            base_revision: input.base_revision.clone(),
+            head_revision: input.head_revision.clone(),
+            stage: input.stage.clone(),
+            risk: effective_risk.0.to_owned(),
+            requested_risk: input.risk.clone(),
+            requested_profile: None,
+            manifest_digest: input.manifest_digest.clone(),
+            changed_paths,
+            contract_path: input.contract_path.clone(),
+            contract_digest: input.contract_digest.clone(),
+            automatic_profile: String::new(),
+            path_decisions: Vec::new(),
+            reasons: vec![if input.stage == "release" {
+                "formal release requires fresh full verification".into()
+            } else {
+                "registered inventory for verification at the execution boundary".into()
+            }],
+            required_gate_ids,
+            execution_order,
+            selected_profile: String::new(),
+            receipt_digest: String::new(),
+        };
+        plan.receipt_digest = canonical_digest_without_receipt(&plan)?;
+        return Ok(plan);
+    }
     let mut path_decisions = Vec::with_capacity(changed_paths.len());
     for path in &changed_paths {
         let (profile, reason) = classify_path(manifest, path, wildcard_match);
@@ -880,6 +1034,9 @@ pub fn plan_gate_route(
         effective_risk,
         path_decisions,
     )?;
+    if input.stage == "release" {
+        (plan.required_gate_ids, plan.execution_order) = full_gate_inventory(manifest)?;
+    }
     plan.receipt_digest = canonical_digest_without_receipt(&plan)?;
     Ok(plan)
 }
@@ -889,7 +1046,7 @@ pub fn plan_legacy_gate_route(
     input: &GatePlanInput,
 ) -> Result<Option<GatePlan>, GatePlanError> {
     validate_manifest(manifest)?;
-    if !STAGES.contains(&input.stage.as_str()) {
+    if manifest.schema_version != 2 || !STAGES.contains(&input.stage.as_str()) {
         return Ok(None);
     }
     match (
@@ -1127,6 +1284,19 @@ fn gates_for_profile(manifest: &GateManifest, selected: &str) -> Vec<String> {
         .filter(|gate| profile_rank(selected) >= profile_rank(&gate.minimum_profile))
         .map(|gate| gate.id.clone())
         .collect()
+}
+
+pub fn full_gate_inventory(
+    manifest: &GateManifest,
+) -> Result<(Vec<String>, Vec<String>), GatePlanError> {
+    validate_manifest(manifest)?;
+    let ids = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let order = canonical_execution_order(manifest, &ids);
+    Ok((ids, order))
 }
 
 pub fn list_gate_profile(
@@ -1583,6 +1753,37 @@ mod tests {
     }
 
     #[test]
+    fn shipped_inventory_plans_without_tiers_and_release_requires_every_gate() {
+        let registry = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        assert_eq!(
+            registry.schema_version, IMPACT_GATE_MANIFEST_SCHEMA_VERSION,
+            "shipped inventory still uses verification tiers"
+        );
+        let mut facts = input(&["README.md"]);
+        let ordinary = plan_gate_route(&registry, &facts).unwrap();
+        assert_eq!(ordinary.schema_version, IMPACT_GATE_PLAN_SCHEMA_VERSION);
+        assert!(
+            serde_json::to_value(&ordinary)
+                .unwrap()
+                .get("selectedProfile")
+                .is_none()
+        );
+        facts.requested_profile = Some("strict".into());
+        assert!(matches!(
+            plan_gate_route(&registry, &facts),
+            Err(GatePlanError::Profile(_))
+        ));
+        facts.requested_profile = None;
+        facts.stage = "release".into();
+        let release = plan_gate_route(&registry, &facts).unwrap();
+        let inventory = full_gate_inventory(&registry).unwrap();
+        assert_eq!(
+            (release.required_gate_ids, release.execution_order),
+            inventory
+        );
+    }
+
+    #[test]
     fn canonical_candidate_checks_keep_their_local_coverage() {
         let manifest =
             load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).expect("load the shipped manifest");
@@ -1828,6 +2029,67 @@ mod tests {
         let error = plan_gate_route(&manifest(), &input(&["../outside.txt"]))
             .expect_err("path must be rejected");
         assert!(matches!(error, GatePlanError::UnsafePath(_)));
+    }
+
+    #[test]
+    fn impact_registry_and_receipt_omit_retired_tiers() {
+        let manifest_bytes = br#"{
+            "schemaVersion":3,
+            "gates":[{"id":"gate","category":"ci","command":["git","--version"],"impactInputs":["docs/**"]}]
+        }"#;
+        let manifest = load_manifest(manifest_bytes).unwrap();
+        let mut input = input(&["docs/readme.md"]);
+        let gate_plan = plan_gate_route(&manifest, &input).unwrap();
+        assert_eq!(gate_plan.schema_version, IMPACT_GATE_PLAN_SCHEMA_VERSION);
+        let report = serde_json::to_value(&gate_plan).unwrap();
+        for field in [
+            "requestedProfile",
+            "automaticProfile",
+            "selectedProfile",
+            "pathDecisions",
+        ] {
+            assert!(report.get(field).is_none(), "{report}");
+        }
+        validate_gate_plan(
+            &manifest,
+            &input,
+            &serde_json::from_value(report.clone()).unwrap(),
+        )
+        .unwrap();
+        let mut injected = report;
+        injected["selectedProfile"] = Value::String("strict".into());
+        let injected: GatePlan = serde_json::from_value(injected).unwrap();
+        assert_eq!(
+            injected.validate_receipt_digest(),
+            Err(GatePlanError::PlanMismatch)
+        );
+        input.requested_profile = Some("strict".into());
+        assert!(matches!(
+            plan_gate_route(&manifest, &input),
+            Err(GatePlanError::Profile(_))
+        ));
+        let mut legacy_config = manifest;
+        legacy_config
+            .stage_floors
+            .insert("release".into(), "light".into());
+        assert!(matches!(
+            validate_manifest(&legacy_config),
+            Err(GatePlanError::Manifest(_))
+        ));
+    }
+
+    #[test]
+    fn release_selection_does_not_depend_on_development_tiers() {
+        let mut manifest = manifest();
+        manifest
+            .stage_floors
+            .insert("release".into(), "light".into());
+        let mut input = input(&["docs/readme.md"]);
+        input.stage = "release".into();
+        let plan = plan_gate_route(&manifest, &input).unwrap();
+        let (registered, order) = full_gate_inventory(&manifest).unwrap();
+        assert_eq!(plan.required_gate_ids, registered);
+        assert_eq!(plan.execution_order, order);
     }
 
     #[test]

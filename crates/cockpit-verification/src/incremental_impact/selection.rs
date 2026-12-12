@@ -200,16 +200,15 @@ fn select(
     }
 }
 
-pub fn unchanged_hosted_hci_gates(
+pub(super) fn unchanged_hosted_gates(
     gates: &[GateInputs],
     changes: &[ChangedPath],
     stage: &str,
-    selected_profile: &str,
     risk: &str,
     contract_bound: bool,
+    whole_registry: bool,
 ) -> BTreeSet<String> {
     if !matches!(stage, "pull_request" | "merge")
-        || !matches!(selected_profile, "light" | "standard")
         || !matches!(risk, "low" | "medium" | "normal")
         || contract_bound
     {
@@ -226,11 +225,12 @@ pub fn unchanged_hosted_hci_gates(
     gates
         .iter()
         .filter(|gate| {
-            gate.id.starts_with("ci_hci_")
-                && !selection.gate_ids.contains(&gate.id)
-                && gates
-                    .iter()
-                    .all(|other| !other.depends_on.contains(&gate.id))
+            !selection.gate_ids.contains(&gate.id)
+                && (whole_registry
+                    || (gate.id.starts_with("ci_hci_")
+                        && gates
+                            .iter()
+                            .all(|other| !other.depends_on.contains(&gate.id))))
         })
         .map(|gate| gate.id.clone())
         .collect()

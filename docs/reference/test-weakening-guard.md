@@ -33,8 +33,7 @@ unknown or blocked rather than green.
 
 `test_weakening` is a blocking governance signal. Coverage weakening is a
 review/unknown signal unless the applicable Contract or policy makes it
-blocking. The dynamic quality route chooses the amount of analysis appropriate
-to the changed surface; strict/release routes may require the full check.
+blocking. Development CI selects registered checks by the affected surface. Release runs every required check anew.
 
 Every non-continue result carries a stable finding and recovery condition.
 Restore verification strength or provide independently reviewable requirement

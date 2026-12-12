@@ -27,19 +27,15 @@ provider evidence, and enterprise assurance.
 | Package verification | `ai-cockpit __workspace-package-tests --repo . --report <path>` | Deterministic package test coverage and its receipt. | It does not prove provider-side branch protection or publication. |
 | Documentation | `docs_acceptance` | Reader-route and documentation invariants. | Documentation text is not a substitute for executable evidence. |
 | Historical source comparison | `cargo run --locked --offline --quiet -p cockpit-cli --bin ai-cockpit -- __reference-inventory optional` | Completely absent optional input does not block the route, but is unavailable, not passed. Partial or unsafe input fails; the bundled evaluator also blocks configured inputs. No source coverage or parity is claimed. | Historical replay is retired; see the [historical omission notice](reference-file-comparison.md). |
-| Release and adopter | `tests/release/*` through the strict manifest route | Artifact identity, checksums, SBOM/provenance bindings, and isolated adopter lifecycle where the named harness runs. | A staged or local result is not public Release evidence unless the provider receipt says so. |
+| Release and adopter | `tests/release/*` through the full Release route | Artifact identity, checksums, SBOM/provenance bindings, and isolated adopter lifecycle where the named harness runs. | A staged or local result is not public Release evidence unless the provider receipt says so. |
 
-The canonical set and profile floors are versioned in
-`tests/ci/repository_gate_manifest.json`. The route is cumulative:
-`light` covers documentation and low-cost policy checks, `standard` adds the
-Rust workspace and offline conformance checks, and `strict` adds release, workflow,
-performance, and adopter checks. Changed paths, Contract risk, and lifecycle
-stage select the minimum profile. Unknown or release-owned input escalates to
-`strict`; a caller cannot lower a selected profile by passing a faster command.
+The versioned manifest lists the canonical checks and their impact inputs.
+[CI and Release Evidence](ci-release-evidence.md#ci-evidence) explains how
+development selects checks and how Release verifies the full set.
 
 `VerificationTier` (the strength of an executed check) and
-`EvidenceAssurance` (who can vouch for the result) are independent. A strict
-local check is not automatically provider- or enterprise-verified.
+`EvidenceAssurance` (who can vouch for the result) are independent. A local
+check does not become provider- or enterprise-verified because it is thorough.
 
 ## Evidence ownership
 

@@ -1332,8 +1332,6 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
             "HEAD",
             "--stage",
             "release",
-            "--profile",
-            "strict",
             "--receipt",
         ])
         .arg(root.join("route.json"))
@@ -1355,7 +1353,7 @@ fn ci_route_verifies_work_item_counterparts_in_the_source_checkout() {
 }
 
 #[test]
-fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
+fn ci_route_uses_the_planned_head_and_binds_the_exact_shared_receipt() {
     let fixture = candidate_format_fixture("pub fn healthy() {}\n", false);
     let checkout = fixture.path().join("checkout");
     let head = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
@@ -1386,27 +1384,39 @@ fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
     assert_eq!(route["baseRevision"], base);
     assert_eq!(
         fs::read_to_string(output).unwrap(),
-        format!("profile={}\n", route["selectedProfile"].as_str().unwrap())
+        format!(
+            "route_receipt_digest={}\n",
+            route["receiptDigest"].as_str().unwrap()
+        )
     );
 
-    let verify_profile = |profile: &str| {
+    let verify_route = |digest: &str| {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-            .args(["__ci-quality-route", "verify-shared-profile"])
+            .args(["__ci-quality-route", "verify-shared-route"])
             .env("GITHUB_WORKSPACE", &checkout)
-            .env("ROUTE_PROFILE_FROM_PLAN", profile)
+            .env("ROUTE_RECEIPT_DIGEST_FROM_PLAN", digest)
             .output()
             .unwrap()
     };
-    let selected_profile = route["selectedProfile"].as_str().unwrap();
-    let result = verify_profile(selected_profile);
+    let digest = route["receiptDigest"].as_str().unwrap();
+    let result = verify_route(digest);
     assert!(result.status.success(), "{result:?}");
-    let result = verify_profile(if selected_profile == "light" {
-        "strict"
-    } else {
-        "light"
-    });
+    let result = verify_route(&format!("sha256:{}", "0".repeat(64)));
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("quality profile changed"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("quality route receipt changed"));
+
+    let mut altered = route.clone();
+    altered["executionOrder"] = serde_json::json!(["different-action"]);
+    fs::write(
+        target.join("quality-route.json"),
+        serde_json::to_vec(&altered).unwrap(),
+    )
+    .unwrap();
+    let result = verify_route(digest);
+    assert!(
+        !result.status.success(),
+        "altered route accepted: {result:?}"
+    );
 
     let docs = checkout.join("docs/work-items");
     let verify_counterparts = || {
@@ -1787,8 +1797,6 @@ impl CandidateIdentityFixture {
                 "HEAD",
                 "--stage",
                 "release",
-                "--profile",
-                "strict",
                 "--risk",
                 "high",
                 "--receipt",

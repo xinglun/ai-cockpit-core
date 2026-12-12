@@ -365,7 +365,7 @@ mod archive_source_resolution {
     }
 
     #[test]
-    fn release_plan_resolution_source_preview_uses_the_strict_untagged_source_route() {
+    fn release_plan_resolution_source_preview_uses_the_full_untagged_source_route() {
         use cockpit_protocol::{ReleasePlan, ReleasePlanEnvelope};
 
         let directory = tempfile::tempdir().unwrap();
@@ -447,7 +447,9 @@ mod archive_source_resolution {
             &fs::read(workflow.join("target/release-quality-route.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(route["selectedProfile"], "strict");
+        assert!(route["requestedProfile"].is_null());
+        assert_eq!(route["requiredGateIds"], json!(["check"]));
+        assert_eq!(route["executionOrder"], json!(["check"]));
         assert_eq!(route["stage"], "release");
         assert_eq!(route["headRevision"], revision);
         assert!(route["contractPath"].is_null());

@@ -288,8 +288,6 @@ fn plan_path(
         "release".into(),
         "--risk".into(),
         "high".into(),
-        "--profile".into(),
-        "strict".into(),
         "--receipt".into(),
         receipt.clone().into(),
     ];
@@ -588,10 +586,10 @@ fn preflight(mut options: Options) -> Result<i32> {
                 .context("candidate gate inventory failed")?;
             let route = plan.route();
             report["route"] = json!({
-                "selectedProfile":route.selected_profile,
                 "receiptDigest":route.receipt_digest,
                 "requiredGates":route.required_gate_ids.len(),
             });
+            crate::local_repository_gates::project_legacy_quality_tier(&mut report["route"], route);
             let mut not_run = Vec::new();
             if let Some(path) = path
                 && (options.gate_bin.is_some() || options.gate_plan_bin.is_some())

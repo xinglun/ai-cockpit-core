@@ -40,9 +40,6 @@ fn same_policy(repo: &Path, references: [&str; 3]) -> bool {
 
 pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
     let event = current["eventName"].as_str().context("event missing")?;
-    let profile = route["selectedProfile"]
-        .as_str()
-        .context("profile missing")?;
     let tested = current["testedRevision"]
         .as_str()
         .context("tested revision missing")?;
@@ -69,7 +66,7 @@ pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
                 .collect::<Option<Vec<_>>>()
         })
         .flatten();
-    let proposed = platform_impact::select_platform_suites(event, profile, changes.as_deref());
+    let proposed = platform_impact::select_platform_suites(event, changes.as_deref());
     let safe_modes = !proposed.full
         && base.zip(changes.as_deref()).is_some_and(|(base, changes)| {
             let paths = changes.iter().map(|(_, path)| *path).collect::<Vec<_>>();
@@ -77,10 +74,19 @@ pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
                 || (regular_tree_entries(repo, base, &paths).is_some()
                     && regular_tree_entries(repo, tested, &paths).is_some())
         });
+    let fallback_reason = if changes.is_none() {
+        Some("ordinary_impact_not_confirmed")
+    } else if proposed.full {
+        Some("changes_outside_reviewed_platform_map")
+    } else if !safe_modes {
+        Some("changed_paths_not_verified_as_regular_files")
+    } else {
+        None
+    };
     let decision = if proposed.full || safe_modes {
         proposed
     } else {
-        platform_impact::select_platform_suites(event, profile, None)
+        platform_impact::select_platform_suites(event, None)
     };
     let selection = json!({
         "windowsBoundaries":decision.windows_boundaries,
@@ -96,8 +102,9 @@ pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
         "eventName":event,"sourceHeadRevision":current["sourceHeadRevision"],
         "testedRevision":tested,"testedTree":current["testedTree"],
         "testedManifestDigest":current["testedManifestDigest"],
-        "testedImpactDigest":current["receiptDigest"],"profile":profile,
+        "testedImpactDigest":current["receiptDigest"],
         "lane": if changes.is_some() { "ordinary" } else { "unconfirmed" },
+        "fallbackReason":fallback_reason,
         "selection":selection,
     });
     let receipt = repo.join("target/ci-platform-selection.json");

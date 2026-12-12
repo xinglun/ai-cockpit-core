@@ -29,14 +29,9 @@ capabilityClaims:
 
 ### CI 质量门与 Runtime shadow 边界
 
-CI 以版本化 `repository_gate_manifest.json` 作为规范 gate 集。类型化 receipt 根据
-changed paths、Contract risk 与 workflow stage 选择累加的 `light`、`standard` 或
-`strict`。未知、release-owned、高风险、merge 与 release 输入都 fail closed 到
-`strict`。runner 校验 Git revisions、Contract 与 manifest digest，再只执行 receipt 中
-有序的 gate ID；不能用任意命令替代。
+以已登记的门禁清单为准。开发 CI 按候选的真实差异运行受影响检查；影响无法确认时保守扩大。Release 重新执行所有必需检查，不复用 CI 结果。两条路径的回执都绑定被测源码和有序的门禁 ID。详见 [CI 与 Release 证据](../reference/ci-release-evidence.zh-CN.md)。
 
-release source quality 始终请求 `strict`。manifest 管理的 Cargo gates 使用逐 package
-确定性测试，CI 与 release 都上传 route 和 gate receipts。`.gitattributes` 从 source
+`.gitattributes` 从 source
 archive 排除 `.ai` 与生成目录，同时保留 Cargo 源码和 lockfile。
 
 `cockpit-runtime-shadow-policy --execute` 的回执标明同一次路线作业已验证的 Runtime 及
@@ -101,7 +96,7 @@ Intel 单目标发行要求没有既有 Release 的 annotated tag，以及带 In
 本节命令用于由工作项治理的候选。干净源码候选使用上面的工作流预演。
 
 tag 会冻结发布源码：workflow 读取 tag 的 peeled commit，失败的 tag 永久保留。因此在执行 `git tag -a` **之前**，先对候选
-提交运行严格发布路由中的轻量层：
+提交运行发布候选预检：
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \
