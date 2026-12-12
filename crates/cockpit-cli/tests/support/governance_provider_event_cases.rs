@@ -573,7 +573,7 @@ pub(super) fn check_selected_release_finalization(
                 head_revision: tested.clone(),
                 stage: "release".into(),
                 risk: "high".into(),
-                requested_profile: Some("strict".into()),
+                requested_profile: None,
                 manifest_digest: cockpit_core::Digest::sha256_bytes(&manifest_bytes).to_string(),
                 changed_paths: changes.lines().map(str::to_owned).collect(),
                 contract_path: Some(contract_path.clone()),

@@ -389,10 +389,9 @@ fn check_pre_push_regressions(repository: &Path, work_item: &str) -> anyhow::Res
     let plan = pre_push_regression_plan(repository, work_item)?;
     for check in &plan.checks {
         eprintln!("Affected regression {}: {}", check.id, check.reason);
-        let (code, diagnostic) = crate::repository_gate_inventory::preflight::run_check(
+        let (code, diagnostic) = crate::repository_gate_inventory::preflight::run_cargo_test_check(
             &check.id,
             repository,
-            std::ffi::OsStr::new("cargo"),
             check.arguments().into_iter().map(OsString::from).collect(),
             900,
         )?;

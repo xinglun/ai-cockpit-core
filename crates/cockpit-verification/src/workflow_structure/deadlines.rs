@@ -553,58 +553,73 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
         .ok_or("workflow job is missing: macos-workspace")?
         .map()?;
     let steps = steps(job)?;
-    let required = |command, label: &'static str| -> Result<_, String> {
+    let config_keys = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"];
+    let has_git_override = |fields: &Fields<'_>| -> Result<bool, String> {
+        let env = fields.get("env").map(Node::map).transpose()?;
+        Ok(env.is_some_and(|env| config_keys.iter().any(|key| env.contains_key(*key))))
+    };
+    if has_git_override(root.map()?)? || has_git_override(job)? {
+        return Err(
+            "Mac workspace test Git configuration isolation must not reach checkout".into(),
+        );
+    }
+    let required = |command, label: &'static str, needs_git_isolation: bool| -> Result<_, String> {
         let (position, step) =
             exact_step(steps, command).map_err(|error| format!("{label}: {error}"))?;
-        if [
-            "if",
-            "continue-on-error",
-            "env",
-            "shell",
-            "working-directory",
-        ]
-        .into_iter()
-        .any(|key| step.contains_key(key))
+        if ["if", "continue-on-error", "shell", "working-directory"]
+            .into_iter()
+            .any(|key| step.contains_key(key))
         {
             return Err(format!(
                 "{label} must use the declared Mac job execution context"
             ));
         }
+        let env = step.get("env").map(Node::map).transpose()?;
+        let isolated = env.is_some_and(|env| {
+            env.len() == config_keys.len()
+                && scalar(env, "GIT_CONFIG_NOSYSTEM").ok().flatten() == Some("1")
+                && scalar(env, "GIT_CONFIG_GLOBAL").ok().flatten() == Some("/dev/null")
+        });
+        if if needs_git_isolation {
+            !isolated
+        } else {
+            env.is_some()
+        } {
+            return Err(format!(
+                "{label}: Mac workspace test Git configuration isolation must stay step-local"
+            ));
+        }
         Ok((position, step))
     };
 
-    let (compile, compile_step) = required(MAC_PRECOMPILE, "Mac workspace precompile command")?;
+    let (compile, compile_step) =
+        required(MAC_PRECOMPILE, "Mac workspace precompile command", true)?;
     if timeout(compile_step) != Some(15) {
         return Err("Mac workspace precompile timeout must be 15 minutes".into());
     }
-    let (temp, _) = required(MAC_TEMP, "Mac canonical temporary directory")?;
-    let (scanner, scanner_step) = required(MAC_SCANNER, "Mac Unix socket scanner test")?;
+    let (temp, _) = required(MAC_TEMP, "Mac canonical temporary directory", false)?;
+    let (scanner, scanner_step) = required(MAC_SCANNER, "Mac Unix socket scanner test", false)?;
     if timeout(scanner_step) != Some(5) {
         return Err("Mac Unix socket scanner test timeout must be 5 minutes".into());
     }
     if timeout(job) != Some(75) || job.contains_key("continue-on-error") {
         return Err("Mac job timeout must be 75 minutes without soft failure".into());
     }
-    let (suite, suite_step) = required(MAC_SUITE, "Mac exact workspace suite command")?;
+    let (suite, suite_step) = required(MAC_SUITE, "Mac exact workspace suite command", true)?;
     if timeout(suite_step) != Some(MAC_SUITE_MINUTES) {
         return Err(format!(
             "Mac workspace suite timeout must be {MAC_SUITE_MINUTES} minutes"
         ));
     }
-    let isolated = job
-        .get("env")
-        .map(Node::map)
-        .transpose()?
-        .is_some_and(|env| {
-            scalar(env, "GIT_CONFIG_NOSYSTEM").ok().flatten() == Some("1")
-                && scalar(env, "GIT_CONFIG_GLOBAL").ok().flatten() == Some("/dev/null")
-        });
-    if !isolated {
-        return Err("Mac workspace test Git configuration isolation is required".into());
-    }
-    let (cleanup, cleanup_step) = required(MAC_CLEANUP, "Mac owner cleanup executable binding")?;
+    let (cleanup, cleanup_step) =
+        required(MAC_CLEANUP, "Mac owner cleanup executable binding", true)?;
     if timeout(cleanup_step) != Some(5) {
         return Err("Mac owner cleanup timeout must be 5 minutes".into());
+    }
+    for (position, step) in steps.iter().enumerate() {
+        if ![compile, suite, cleanup].contains(&position) && has_git_override(step.map()?)? {
+            return Err("Mac workspace test Git configuration isolation must not reach checkout or unrelated steps".into());
+        }
     }
     if !(temp < compile && compile < scanner && scanner < suite && suite < cleanup) {
         return Err(
@@ -793,8 +808,8 @@ mod tests {
         );
         let mac = changed(
             &mac,
-            &format!("timeout-minutes: 45\n        run: '{MAC_SUITE}'"),
-            &format!("run: >-\n          {MAC_SUITE}\n        'timeout-minutes': 45"),
+            &format!("run: '{MAC_SUITE}'"),
+            &format!("run: >-\n          {MAC_SUITE}"),
         );
         assert_eq!(check_mac_suite_configuration(&mac), Ok(()));
         let mac_start = pattern(CI, "\n  macos-workspace:\n");
@@ -804,7 +819,7 @@ mod tests {
         let temp_step =
             format!("      - name: Use canonical Mac test temp\n        run: '{MAC_TEMP}'\n");
         let compile_step = format!(
-            "      - name: Precompile Mac workspace tests\n        timeout-minutes: 15\n        run: '{MAC_PRECOMPILE}'\n"
+            "      - name: Precompile Mac workspace tests\n        timeout-minutes: 15\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null\n        run: '{MAC_PRECOMPILE}'\n"
         );
         for (invalid, reason) in [
             (
@@ -870,12 +885,30 @@ mod tests {
         }
     }
     #[test]
+    fn mac_git_isolation_cannot_escape_to_checkout() {
+        let overrides = changed(
+            CI,
+            "runs-on: macos-15\n    timeout-minutes: 75",
+            "runs-on: macos-15\n    env:\n      GIT_CONFIG_GLOBAL: /dev/null\n    timeout-minutes: 75",
+        );
+        let result = check_mac_suite_configuration(&overrides);
+        assert!(result.unwrap_err().contains("must not reach checkout"));
+        let missing = changed(
+            CI,
+            "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
+            "name: Run exact Mac workspace suite\n        timeout-minutes: 45",
+        );
+        let result = check_mac_suite_configuration(&missing);
+        assert!(result.unwrap_err().contains("must stay step-local"));
+    }
+
+    #[test]
     fn quoted_deadlines_are_not_integer_budgets() {
         let ci_job = changed(CI, "    timeout-minutes: 75", "    timeout-minutes: '75'");
         let mac_step = changed(
             CI,
-            &format!("timeout-minutes: 45\n        run: '{MAC_SUITE}'"),
-            &format!("timeout-minutes: '45'\n        run: '{MAC_SUITE}'"),
+            "name: Run exact Mac workspace suite\n        timeout-minutes: 45",
+            "name: Run exact Mac workspace suite\n        timeout-minutes: '45'",
         );
         let release_step = changed(RELEASE, "timeout-minutes: 65", "timeout-minutes: \"65\"");
         assert!(check_ci_timeouts(&ci_job).is_err());

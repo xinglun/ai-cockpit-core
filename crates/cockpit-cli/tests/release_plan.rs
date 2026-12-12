@@ -813,7 +813,7 @@ fn main() {
                 head_revision: source.clone(),
                 stage: "release".into(),
                 risk: "high".into(),
-                requested_profile: Some("strict".into()),
+                requested_profile: None,
                 changed_paths: vec![MANIFEST.into()],
                 manifest_digest: Digest::sha256_bytes(&source_manifest).to_string(),
                 contract_path: Some(CONTRACT.into()),
@@ -846,7 +846,8 @@ fn main() {
                 assert!(selected.stdout.is_empty());
                 assert!(
                     String::from_utf8_lossy(&selected.stderr)
-                        .contains("retired Python gate runner")
+                        .contains("retired Python gate runner"),
+                    "{selected:?}"
                 );
             } else {
                 assert!(selected.status.success(), "{selected:?}");
@@ -857,7 +858,7 @@ fn main() {
                 &manifest,
                 &GatePlanInput {
                     manifest_digest: Digest::sha256_bytes(b"different manifest").to_string(),
-                    ..route_input
+                    ..route_input.clone()
                 },
             )
             .unwrap();
@@ -869,6 +870,37 @@ fn main() {
             let manifest_error = select("target/plan.json", &plan);
             assert!(!manifest_error.status.success());
             assert!(String::from_utf8_lossy(&manifest_error.stderr).contains("manifest digest"));
+            write(
+                root,
+                "target/route.json",
+                &serde_json::to_vec(&route).unwrap(),
+            );
+
+            let mut incomplete_manifest = manifest.clone();
+            let removable = incomplete_manifest
+                .gates
+                .iter()
+                .position(|gate| {
+                    !manifest
+                        .gates
+                        .iter()
+                        .any(|candidate| candidate.depends_on.contains(&gate.id))
+                })
+                .expect("current manifest contains a leaf");
+            incomplete_manifest.gates.remove(removable);
+            let incomplete = plan_gate_route(&incomplete_manifest, &route_input).unwrap();
+            write(
+                root,
+                "target/route.json",
+                &serde_json::to_vec(&incomplete).unwrap(),
+            );
+            let incomplete_error = select("target/plan.json", &plan);
+            assert!(!incomplete_error.status.success(), "{incomplete_error:?}");
+            assert!(
+                String::from_utf8_lossy(&incomplete_error.stderr)
+                    .contains("complete gate inventory"),
+                "{incomplete_error:?}"
+            );
             write(
                 root,
                 "target/route.json",

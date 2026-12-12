@@ -680,7 +680,7 @@ jobs:
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
       - name: verify Windows task caller CLI and MCP parity
         if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1'
       - name: verify Windows complete staged MCP start
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1'
@@ -788,9 +788,6 @@ jobs:
     needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
     runs-on: macos-15
-    env:
-      GIT_CONFIG_NOSYSTEM: "1"
-      GIT_CONFIG_GLOBAL: /dev/null
     timeout-minutes: 75
     permissions:
       contents: read
@@ -829,15 +826,24 @@ jobs:
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
       - name: Precompile Mac workspace tests
         timeout-minutes: 15
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
       - name: Verify Mac Unix socket scanner fixture
         timeout-minutes: 5
         run: '"$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl"'
       - name: Run exact Mac workspace suite
         timeout-minutes: 45
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
       - name: Verify independent Mac CLI cleanup through a live owner
         timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'
       - name: Upload Mac revision binding
         if: always() && steps.mac_revision_binding.outcome == 'success'

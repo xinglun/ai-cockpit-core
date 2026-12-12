@@ -794,6 +794,31 @@ fn workflow_static_policy_rejects_windows_command_coverage_changes() {
 }
 
 #[test]
+fn windows_task_caller_exact_selector_must_match_the_authoritative_gate() {
+    let (_temporary, root) = fixture();
+    let manifest_path = root.join("tests/ci/repository_gate_manifest.json");
+    let canonical = "adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp";
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains(canonical));
+    fs::write(
+        &manifest_path,
+        manifest.replace(
+            canonical,
+            "explicit_task_caller_and_resumption_assessment_match_cli_and_mcp",
+        ),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "Windows task caller parity exact selector must match its registered repository gate"
+        ),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn workflow_static_policy_rejects_fixed_corpus_byte_changes() {
     let (_temporary, root) = fixture();
     let corpus =

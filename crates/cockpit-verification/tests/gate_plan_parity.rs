@@ -1,6 +1,5 @@
 use cockpit_verification::gate_plan::{
-    GateManifest, GatePlanError, GatePlanInput, failure_metadata, list_gate_profile, load_manifest,
-    plan_gate_route,
+    GateManifest, GatePlanError, GatePlanInput, failure_metadata, load_manifest, plan_gate_route,
 };
 
 #[test]
@@ -76,93 +75,31 @@ fn repository_manifest() -> GateManifest {
 }
 
 #[test]
-fn repository_path_classification_preserves_risk_and_release_stage_floors() {
+fn repository_route_binds_impact_inputs_without_a_tier() {
     let manifest = repository_manifest();
-    assert_eq!(manifest.schema_version, 2);
-    assert_eq!(manifest.profile_order, ["light", "standard", "strict"]);
-    let cases: &[(&[&str], &str, &str, &str)] = &[
-        (
-            &["docs/release/distribution.md"],
-            "normal",
-            "pull_request",
-            "light",
-        ),
-        (
-            &["crates/cockpit-cli/src/main.rs"],
-            "normal",
-            "pull_request",
-            "standard",
-        ),
-        (
-            &[".github/workflows/release.yml"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["tests/release/fixtures/manifest-valid.json"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["docs/release/distribution.md", "Cargo.lock"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["unclassified/new-surface.xyz"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["docs/release/distribution.md"],
-            "high",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["docs/release/distribution.md"],
-            "normal",
-            "release",
-            "strict",
-        ),
-        (
-            &[
-                "docs/work-items/WI-865.md",
-                ".ai/project/profile-policy.json",
-            ],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &["docs/work-items/WI-865.md", ".ai/evidence/reuse/index.json"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
-        (
-            &[".ai/work-items/active/WI-865.contract.json"],
-            "normal",
-            "pull_request",
-            "strict",
-        ),
+    assert_eq!(manifest.schema_version, 3);
+    assert!(manifest.profile_order.is_empty());
+    let candidates = [
+        ("docs/release/distribution.md", "normal", "pull_request"),
+        ("crates/cockpit-cli/src/main.rs", "normal", "pull_request"),
+        (".github/workflows/release.yml", "high", "pull_request"),
+        ("unclassified/new-surface.xyz", "normal", "pull_request"),
+        ("docs/release/distribution.md", "normal", "release"),
     ];
-    for &(paths, risk, stage, expected) in cases {
+    for (path, risk, stage) in candidates {
         let input = GatePlanInput {
-            changed_paths: paths.iter().copied().map(str::to_owned).collect(),
+            changed_paths: vec![path.into()],
             risk: risk.into(),
             stage: stage.into(),
             ..GatePlanInput::default()
         };
-        let plan = plan_gate_route(&manifest, &input).expect("classify repository paths");
-        assert_eq!(
-            plan.selected_profile, expected,
-            "{paths:?}, {risk}, {stage}"
-        );
+        let plan = plan_gate_route(&manifest, &input).expect("bind impact inputs");
+        assert_eq!(plan.changed_paths, [path]);
+        assert_eq!(plan.risk, risk);
+        assert_eq!(plan.stage, stage);
+        assert!(plan.automatic_profile.is_empty());
+        assert!(plan.selected_profile.is_empty());
+        assert!(plan.path_decisions.is_empty());
     }
 }
 
@@ -195,7 +132,7 @@ fn repository_gate_ids_are_sorted_unique_and_acyclic() {
 }
 
 #[test]
-fn strict_repository_route_cannot_drop_gates_or_be_downgraded() {
+fn current_repository_route_binds_inventory_and_rejects_retired_tiers() {
     let manifest = repository_manifest();
     let mut input = GatePlanInput {
         changed_paths: vec!["Cargo.lock".into()],
@@ -203,7 +140,7 @@ fn strict_repository_route_cannot_drop_gates_or_be_downgraded() {
         stage: "pull_request".into(),
         ..GatePlanInput::default()
     };
-    let automatic = plan_gate_route(&manifest, &input).expect("strict route");
+    let automatic = plan_gate_route(&manifest, &input).expect("current route");
     let expected_ids = manifest
         .gates
         .iter()
@@ -218,23 +155,23 @@ fn strict_repository_route_cannot_drop_gates_or_be_downgraded() {
             .execution_order
             .iter()
             .position(|gate| gate == id)
-            .expect("strict gate must appear in execution order")
+            .expect("registered gate must appear in execution order")
     };
     assert!(position("release_action_runtime") < position("performance_p0_regression"));
     assert!(position("performance_p0_regression") < position("workspace_clippy"));
-    for profile in ["light", "standard", "strict"] {
-        let (_, ids, _) = list_gate_profile(&manifest, profile).expect("profile");
-        assert!(
-            ids.iter()
-                .any(|gate| gate == "docs_pending_parity_registry_regression")
-        );
+    assert!(
+        automatic
+            .required_gate_ids
+            .iter()
+            .any(|id| id == "docs_pending_parity_registry_regression")
+    );
+    for retired_tier in ["light", "standard", "strict"] {
+        input.requested_profile = Some(retired_tier.into());
+        assert!(matches!(
+            plan_gate_route(&manifest, &input),
+            Err(GatePlanError::Profile(detail)) if detail.contains("no longer supported")
+        ));
     }
-
-    input.requested_profile = Some("light".into());
-    assert!(matches!(
-        plan_gate_route(&manifest, &input),
-        Err(GatePlanError::Profile(detail)) if detail.contains("lower") || detail.contains("downgrade")
-    ));
 }
 
 #[test]
@@ -253,7 +190,13 @@ fn release_keeps_every_registered_gate_for_empty_and_docs_only_changes() {
             ..GatePlanInput::default()
         };
         let route = plan_gate_route(&manifest, &input).expect("release route");
-        assert_eq!(route.selected_profile, "strict");
+        assert!(route.selected_profile.is_empty());
+        assert!(
+            route
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("fresh full verification"))
+        );
         assert_eq!(route.required_gate_ids, all_ids);
         assert_eq!(route.execution_order.len(), all_ids.len());
 
@@ -263,4 +206,62 @@ fn release_keeps_every_registered_gate_for_empty_and_docs_only_changes() {
             Err(GatePlanError::Profile(_))
         ));
     }
+}
+
+#[test]
+fn current_prepush_registry_executes_exact_binary_and_integration_targets() {
+    let manifest = repository_manifest();
+    let lookup = |id| {
+        manifest
+            .pre_push_regressions
+            .iter()
+            .find(|entry| entry.id == id)
+            .expect("registered pre-push regression")
+    };
+    let binary = lookup("cli_profile_retirement").arguments();
+    assert_eq!(
+        &binary[..8],
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+            "--",
+            "--exact"
+        ]
+    );
+    assert_eq!(binary.len(), 11);
+    let named = lookup("ci_native_task_parity").arguments();
+    assert_eq!(
+        &named[..8],
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "contract_amendment_processes",
+            "--",
+            "--exact"
+        ]
+    );
+    let hosted = manifest
+        .gates
+        .iter()
+        .find(|gate| gate.id == "ci_hci_mcp_single_grant_termination")
+        .unwrap();
+    assert!(hosted.command.iter().any(|arg| arg == &named[8]));
+    assert_eq!(
+        lookup("ci_gate_plan_parity").arguments(),
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-verification",
+            "--test",
+            "gate_plan_parity"
+        ]
+    );
 }

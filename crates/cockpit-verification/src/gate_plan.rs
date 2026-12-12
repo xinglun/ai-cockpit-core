@@ -129,23 +129,53 @@ pub struct PrePushRegression {
     pub id: String,
     pub package: String,
     pub test_target: String,
+    #[serde(default, skip_serializing_if = "PrePushTargetKind::is_integration")]
+    pub target_kind: PrePushTargetKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exact_tests: Vec<String>,
     pub reason: String,
     pub impact_inputs: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PrePushTargetKind {
+    #[default]
+    IntegrationTest,
+    Binary,
+}
+
+impl PrePushTargetKind {
+    const fn is_integration(&self) -> bool {
+        matches!(self, Self::IntegrationTest)
+    }
+
+    const fn flag(self) -> &'static str {
+        match self {
+            Self::IntegrationTest => "--test",
+            Self::Binary => "--bin",
+        }
+    }
+}
+
 impl PrePushRegression {
     pub fn arguments(&self) -> Vec<String> {
-        [
+        let mut arguments = [
             "test",
             "--locked",
             "-p",
             &self.package,
-            "--test",
+            self.target_kind.flag(),
             &self.test_target,
         ]
         .into_iter()
         .map(str::to_owned)
-        .collect()
+        .collect::<Vec<_>>();
+        if !self.exact_tests.is_empty() {
+            arguments.extend(["--".into(), "--exact".into()]);
+            arguments.extend(self.exact_tests.iter().cloned());
+        }
+        arguments
     }
 }
 
@@ -816,6 +846,14 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             || !identifier(&regression.test_target)
             || regression.reason.trim().is_empty()
             || regression.impact_inputs.is_empty()
+            || regression
+                .exact_tests
+                .iter()
+                .any(|name| !name.split("::").all(identifier))
+            || !regression
+                .exact_tests
+                .windows(2)
+                .all(|names| names[0] < names[1])
             || normalize_paths(&regression.impact_inputs).is_err()
         {
             return Err(GatePlanError::Manifest(
@@ -1297,6 +1335,28 @@ pub fn full_gate_inventory(
         .collect::<Vec<_>>();
     let order = canonical_execution_order(manifest, &ids);
     Ok((ids, order))
+}
+
+pub fn validate_full_release_inventory(
+    manifest: &GateManifest,
+    plan: &GatePlan,
+) -> Result<(), GatePlanError> {
+    plan.validate_receipt_digest()?;
+    let correct_schema = if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        plan.schema_version == IMPACT_GATE_PLAN_SCHEMA_VERSION
+    } else {
+        plan.schema_version == GATE_PLAN_SCHEMA_VERSION && plan.selected_profile == "strict"
+    };
+    let (ids, order) = full_gate_inventory(manifest)?;
+    if !correct_schema
+        || plan.kind != "repository_quality_route"
+        || plan.stage != "release"
+        || plan.required_gate_ids != ids
+        || plan.execution_order != order
+    {
+        return Err(GatePlanError::PlanMismatch);
+    }
+    Ok(())
 }
 
 pub fn list_gate_profile(

@@ -346,7 +346,7 @@ fn run_quality_route_verification_cases(root: &Path, gate_id: &str) -> i32 {
     for (target, test) in [
         (
             &["--test", "gate_plan_parity"][..],
-            "strict_repository_route_cannot_drop_gates_or_be_downgraded",
+            "current_repository_route_binds_inventory_and_rejects_retired_tiers",
         ),
         (
             &["--lib"][..],
@@ -814,6 +814,7 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
 
     check_independent_validation_dependencies(&ci)?;
     check_windows_split_policy(&ci)?;
+    windows_workflow_commands::validate_windows_task_parity_registration(root, &ci)?;
     check_macos_workspace_policy(&ci)?;
     check_development_route_policy(root, &ci)?;
     check_hosted_verification_artifact_contract(
