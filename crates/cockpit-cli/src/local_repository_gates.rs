@@ -744,7 +744,43 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             && gate.id == "workspace_package_tests"
             && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
         {
-            prepare_hosted_workspace_impact(prepared, hosted_impact.as_ref(), hosted_hci.as_ref())?
+            let (impact, subset) = prepare_hosted_workspace_impact(
+                prepared,
+                hosted_impact.as_ref(),
+                hosted_hci.as_ref(),
+            )?;
+            if cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage,
+            ) {
+                let reason = impact
+                    .as_ref()
+                    .and_then(|value| value["reason"].as_str())
+                    .filter(|value| value.len() <= 128);
+                let diagnostic = json!({
+                    "schemaVersion": 1,
+                    "kind": "workspace_package_selection_diagnostic",
+                    "complete": false,
+                    "routeReceiptDigest": prepared.route.receipt_digest,
+                    "selection": if subset.is_some() { "verified_subset" } else {
+                        if impact.as_ref().is_some_and(|value| value["state"] == "confirmed_unaffected") {
+                            "unaffected"
+                        } else {
+                            "full_or_existing_route"
+                        }
+                    },
+                    "reason": reason,
+                });
+                if resolve_target_output(
+                    &prepared.repository,
+                    Path::new("target/repository-gate-diagnostics/workspace-package-selection.log"),
+                )
+                .and_then(|path| write_json_atomically(&path, &diagnostic))
+                .is_err()
+                {
+                    eprintln!("Workspace package selection diagnostic is unavailable");
+                }
+            }
+            (impact, subset)
         } else {
             (tested_impact, None)
         };
@@ -2721,7 +2757,7 @@ fn read_utf8(path: &Path) -> Result<String> {
         .context("local executor output is not UTF-8")
 }
 
-fn write_json_atomically(path: &Path, value: &Value) -> Result<()> {
+pub(crate) fn write_json_atomically(path: &Path, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     write_output_atomically(path, &bytes)

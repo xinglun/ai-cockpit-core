@@ -1809,7 +1809,7 @@ fn ordinary_archive_governance_reports_missing_records_locally_and_at_release() 
                 head_revision: head.to_owned(),
                 stage: "release".into(),
                 risk: "high".into(),
-                requested_profile: Some("strict".into()),
+                requested_profile: None,
                 changed_paths: std::str::from_utf8(&changes.stdout)
                     .expect("changed paths")
                     .lines()
@@ -1821,7 +1821,19 @@ fn ordinary_archive_governance_reports_missing_records_locally_and_at_release() 
                 contract_risk: Some(body["risk"].as_str().expect("Contract risk").to_owned()),
             },
         )
-        .expect("plan selected source quality checks");
+        .expect("plan full release source quality checks");
+        assert_eq!(
+            route
+                .required_gate_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            manifest
+                .gates
+                .iter()
+                .map(|gate| gate.id.as_str())
+                .collect::<Vec<_>>(),
+        );
         let release: ReleaseRequest = serde_json::from_value(json!({
             "schemaVersion": 1, "mode": "normal_release", "repositoryId": repository_id(&root),
             "workItemId": id, "headRevision": head, "sourceRevision": head, "baseRevision": base,

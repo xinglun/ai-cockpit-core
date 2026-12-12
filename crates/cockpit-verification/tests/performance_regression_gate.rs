@@ -342,7 +342,8 @@ fn repository_gate_manifest_keeps_the_gate_and_uses_the_rust_suite() {
         gate["dependsOn"],
         json!(["docs_governance_integrity", "performance_p0_regression"])
     );
-    assert_eq!(gate["minimumProfile"], "strict");
+    assert!(gate.get("minimumProfile").is_none());
     assert_eq!(gate["impactInputs"], json!(["**"]));
-    assert_eq!(manifest["stageFloors"]["release"], "strict");
+    assert_eq!(manifest["schemaVersion"], 3);
+    assert!(manifest.get("stageFloors").is_none());
 }

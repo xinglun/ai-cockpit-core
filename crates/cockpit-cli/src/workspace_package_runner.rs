@@ -6,6 +6,7 @@ mod hosted_target_mapping;
 mod package_selection;
 #[cfg(test)]
 mod probe_tests;
+mod progress;
 mod target_plan;
 mod timeout_policy;
 
@@ -570,6 +571,11 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         .map(|group| group.id.as_str())
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule);
+    let progress = progress::Progress::for_hosted(
+        &repository,
+        &arguments.report,
+        commands.iter().map(|command| command.id.clone()),
+    );
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );
@@ -587,7 +593,12 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
         commands,
         workers,
-        |_id, _process_id, _started| Ok(()),
+        move |id, _process_id, started| {
+            if let Some(progress) = &progress {
+                progress.observe(id, started);
+            }
+            Ok(())
+        },
         start_gate,
         supervisor,
     )
