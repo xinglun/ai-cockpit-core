@@ -23,7 +23,9 @@ enum GroupPhase {
 #[serde(rename_all = "camelCase")]
 struct GroupProgress {
     phase: GroupPhase,
-    elapsed_ms: u128,
+    started_at_ms: Option<u128>,
+    stopped_at_ms: Option<u128>,
+    duration_ms: Option<u128>,
 }
 
 pub(super) struct Progress {
@@ -56,7 +58,7 @@ impl Progress {
         }
         let progress = Self::new(repository, revision, groups);
         let groups = progress.groups.lock().ok()?;
-        progress.write(&groups);
+        progress.write(&groups, 0);
         drop(groups);
         Some(Arc::new(progress))
     }
@@ -76,7 +78,9 @@ impl Progress {
                             id,
                             GroupProgress {
                                 phase: GroupPhase::NotStarted,
-                                elapsed_ms: 0,
+                                started_at_ms: None,
+                                stopped_at_ms: None,
+                                duration_ms: None,
                             },
                         )
                     })
@@ -86,30 +90,48 @@ impl Progress {
     }
 
     pub(super) fn observe(&self, id: &str, running: bool) {
-        if let Ok(mut groups) = self.groups.lock()
-            && let Some(group) = groups.get_mut(id)
-        {
-            group.phase = if running {
-                GroupPhase::Running
-            } else {
-                GroupPhase::Stopped
-            };
-            group.elapsed_ms = self.started.elapsed().as_millis();
-            self.write(&groups);
+        if let Ok(mut groups) = self.groups.lock() {
+            self.record(&mut groups, id, running, self.started.elapsed().as_millis());
         }
     }
 
-    fn write(&self, groups: &BTreeMap<String, GroupProgress>) {
+    fn record(
+        &self,
+        groups: &mut BTreeMap<String, GroupProgress>,
+        id: &str,
+        running: bool,
+        sampled_at_ms: u128,
+    ) {
+        let Some(group) = groups.get_mut(id) else {
+            return;
+        };
+        match (group.phase, running, group.started_at_ms) {
+            (GroupPhase::NotStarted, true, None) => {
+                group.phase = GroupPhase::Running;
+                group.started_at_ms = Some(sampled_at_ms);
+            }
+            (GroupPhase::Running, false, Some(start)) if sampled_at_ms >= start => {
+                group.phase = GroupPhase::Stopped;
+                group.stopped_at_ms = Some(sampled_at_ms);
+                group.duration_ms = Some(sampled_at_ms - start);
+            }
+            _ => return,
+        }
+        self.write(groups, sampled_at_ms);
+    }
+
+    fn write(&self, groups: &BTreeMap<String, GroupProgress>, sampled_at_ms: u128) {
         let result =
             crate::local_repository_gates::resolve_target_output(&self.repository, Path::new(PATH))
                 .and_then(|path| {
                     crate::local_repository_gates::write_json_atomically(
                         &path,
                         &serde_json::json!({
-                            "schemaVersion": 1,
+                            "schemaVersion": 2,
                             "kind": "workspace_package_progress_diagnostic",
                             "testedRevision": self.revision,
                             "complete": false,
+                            "sampledAtMs": sampled_at_ms,
                             "groups": groups,
                         }),
                     )
@@ -133,15 +155,32 @@ mod tests {
             "1".repeat(40),
             ["one".into(), "two".into(), "three".into()],
         );
-        progress.observe("one", true);
-        progress.observe("one", false);
-        progress.observe("two", true);
-        progress.observe("not-in-plan", true);
+        {
+            let mut groups = progress.groups.lock().unwrap();
+            progress.record(&mut groups, "one", true, 992_000);
+            progress.record(&mut groups, "three", false, 992_001);
+            progress.record(&mut groups, "one", true, 992_002);
+            progress.record(&mut groups, "one", false, 991_999);
+            progress.record(&mut groups, "one", false, 1_378_571);
+            progress.record(&mut groups, "two", true, 1_378_575);
+            progress.record(&mut groups, "one", true, 1_378_576);
+            progress.record(&mut groups, "not-in-plan", true, 1_378_577);
+        }
         drop(progress);
         let record: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(PATH)).unwrap()).unwrap();
         assert_eq!(record["kind"], "workspace_package_progress_diagnostic");
+        assert_eq!(record["schemaVersion"], 2);
         assert_eq!(record["complete"], false);
+        assert_eq!(record["testedRevision"], "1".repeat(40));
+        assert_eq!(record["sampledAtMs"], 1_378_575);
+        assert_eq!(record["groups"]["one"]["startedAtMs"], 992_000);
+        assert_eq!(record["groups"]["one"]["stoppedAtMs"], 1_378_571);
+        assert_eq!(record["groups"]["one"]["durationMs"], 386_571);
+        assert_eq!(record["groups"]["two"]["startedAtMs"], 1_378_575);
+        assert!(record["groups"]["two"]["stoppedAtMs"].is_null());
+        assert!(record["groups"]["two"]["durationMs"].is_null());
+        assert!(record["groups"]["three"]["startedAtMs"].is_null());
         assert_eq!(record["groups"]["one"]["phase"], "stopped");
         assert_eq!(record["groups"]["two"]["phase"], "running");
         assert_eq!(record["groups"]["three"]["phase"], "not_started");
