@@ -588,16 +588,14 @@ pub(super) fn stage_and_run_admitted(
         Err(error) => {
             if let Some(detail) =
                 error.downcast_ref::<super::ordinary_owner::WorkspaceFailureDiagnostic>()
-            {
-                if write_workspace_failure_diagnostic(
+                && write_workspace_failure_diagnostic(
                     &prepared.repository,
                     &binding.tested_revision,
                     detail,
                 )
                 .is_err()
-                {
-                    eprintln!("bounded ordinary Workspace failure artifact is unavailable");
-                }
+            {
+                eprintln!("bounded ordinary Workspace failure artifact is unavailable");
             }
             let retained = workspace.lease.keep();
             return Err(error).context(format!(
