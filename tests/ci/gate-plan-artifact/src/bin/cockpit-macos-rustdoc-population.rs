@@ -212,6 +212,8 @@ mod macos {
                 "--offline",
                 "--workspace",
                 "--doc",
+                "--color",
+                "never",
                 "--",
                 "--list",
             ])

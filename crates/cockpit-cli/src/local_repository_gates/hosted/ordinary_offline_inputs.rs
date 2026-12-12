@@ -78,7 +78,8 @@ fn locked_packages(source: &Path, locks: &[PathBuf]) -> Result<BTreeMap<Package,
     let mut expected = BTreeMap::new();
     for lock in locks {
         let raw = bounded_public_input(source, lock, 4 * 1024 * 1024)?;
-        let parsed = std::str::from_utf8(&raw)?.parse::<toml::Value>()?;
+        let parsed: toml::Value = toml::from_str(std::str::from_utf8(&raw)?)
+            .with_context(|| format!("parse checked Cargo lockfile {}", lock.display()))?;
         let packages = parsed
             .get("package")
             .and_then(toml::Value::as_array)
@@ -246,4 +247,62 @@ pub(super) fn stage(
         "private Cargo inputs were not ready by original cutoff"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracked_generated_cargo_lockfiles_are_parsed_as_documents() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().canonicalize().unwrap();
+        let locks = [
+            "Cargo.lock",
+            "tests/ci/development-check/Cargo.lock",
+            "tests/ci/gate-plan-artifact/Cargo.lock",
+            "tests/ci/repository-prechecks/Cargo.lock",
+        ]
+        .map(PathBuf::from);
+        let bytes: [&[u8]; 4] = [
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/ci/development-check/Cargo.lock"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/ci/gate-plan-artifact/Cargo.lock"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/ci/repository-prechecks/Cargo.lock"
+            )),
+        ];
+        for (path, contents) in locks.iter().zip(bytes) {
+            let path = source.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        let expected = locked_packages(&source, &locks).unwrap();
+        assert!(!locked_packages(&source, &locks[..1]).unwrap().is_empty());
+        assert!(!locked_packages(&source, &locks[2..3]).unwrap().is_empty());
+        for lock in &locks {
+            let single = locked_packages(&source, std::slice::from_ref(lock)).unwrap();
+            assert!(
+                single
+                    .iter()
+                    .all(|(package, digest)| expected.get(package) == Some(digest))
+            );
+        }
+        let invalid = tempfile::tempdir().unwrap();
+        let invalid = invalid.path().canonicalize().unwrap();
+        fs::write(invalid.join("Cargo.lock"), b"[bad incomplete key").unwrap();
+        let error = locked_packages(&invalid, &locks[..1]).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("parse checked Cargo lockfile Cargo.lock")
+        );
+    }
 }

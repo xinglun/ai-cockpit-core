@@ -674,7 +674,7 @@ pub(super) enum VerificationSupervisorStartupError {
     Receive(mpsc::RecvTimeoutError),
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn exchange_verification_supervisor_startup(
     stdin: Option<&mut std::process::ChildStdin>,
     request_bytes: &[u8],
@@ -713,7 +713,7 @@ fn exchange_verification_supervisor_startup_until(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn exchange_verification_supervisor_startup_with_writer(
     write_request: impl FnOnce(Instant) -> std::io::Result<()>,
     receiver: &VerificationSupervisorMessages,

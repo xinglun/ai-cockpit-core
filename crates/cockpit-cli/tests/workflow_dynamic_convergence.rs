@@ -2191,39 +2191,80 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
     let result = run();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), renamed);
-    let without = |needle: &str| original.replace(needle, "omitted");
-    let (before_mac, tail) = original.split_once("\n  macos-workspace:\n").unwrap();
-    let (mac, after_mac) = tail.split_once("\n  v1-behavioral-oracle:\n").unwrap();
-    let mac_without_git_isolation =
-        mac.replacen("\n          GIT_CONFIG_GLOBAL: /dev/null\n", "\n", 1);
-    assert_ne!(mac_without_git_isolation, mac);
-    let missing_mac_git_isolation = format!(
-        "{before_mac}\n  macos-workspace:\n{mac_without_git_isolation}\n  v1-behavioral-oracle:\n{after_mac}"
-    );
+    let mutate_job = |name: &str, next: &str, change: &dyn Fn(&str) -> String| -> String {
+        let start = format!("\n  {name}:\n");
+        let end = format!("\n  {next}:\n");
+        let (before, rest) = original.split_once(&start).unwrap();
+        let (job, after) = rest.split_once(&end).unwrap();
+        let changed = change(job);
+        assert_ne!(changed, job);
+        format!("{before}{start}{changed}{end}{after}")
+    };
+    let mutate_step = |job: &str, name: &str, remove: &str| -> String {
+        let (start, body) = workflow_step(job, name);
+        assert_eq!(body.matches(remove).count(), 1);
+        let start = start + format!("      - name: {name}\n").len();
+        let end = start + body.len();
+        format!(
+            "{}{}{}",
+            &job[..start],
+            body.replacen(remove, "", 1),
+            &job[end..]
+        )
+    };
+    let authority = "macos-workspace-authority";
+    let workers = "macos-workspace-shards";
+    let cleanup = "macos-workspace-cleanup";
+    let suite = "Run exact Mac workspace suite";
     for (changed, diagnostic) in [
         (
-            original
-                .replace("        timeout-minutes: 15\n", "")
-                .replace("    timeout-minutes: 75\n", ""),
+            mutate_job(workers, cleanup, &|job| {
+                job.replacen("    needs: [macos-workspace-authority]\n", "", 1)
+            }),
+            "Mac role has no dependency gate",
+        ),
+        (
+            mutate_job(authority, workers, &|job| {
+                job.replacen("    timeout-minutes: 75\n", "", 1)
+            }),
+            "Mac job timeout must be 75 minutes without soft failure",
+        ),
+        (
+            mutate_job(authority, workers, &|job| {
+                mutate_step(
+                    job,
+                    "Precompile Mac workspace tests",
+                    "        timeout-minutes: 15\n",
+                )
+            }),
             "Mac workspace precompile timeout",
         ),
         (
-            without(r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#),
+            mutate_job(authority, workers, &|job| {
+                job.replacen(r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#, "omitted", 1)
+            }),
             "Mac canonical temporary directory",
         ),
         (
-            original.replace(
-                "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
-                "name: Run exact Mac workspace suite\n",
-            ),
+            mutate_job(workers, cleanup, &|job| {
+                mutate_step(job, suite, "        timeout-minutes: 45\n")
+            }),
             "Mac workspace suite timeout",
         ),
         (
-            missing_mac_git_isolation,
+            mutate_job(workers, cleanup, &|job| {
+                mutate_step(job, suite, "          GIT_CONFIG_GLOBAL: /dev/null\n")
+            }),
             "Mac workspace test Git configuration isolation",
         ),
         (
-            without(r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#),
+            mutate_job(cleanup, "v1-behavioral-oracle", &|job| {
+                job.replacen(
+                    r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'"#,
+                    "omitted'",
+                    1,
+                )
+            }),
             "Mac owner cleanup executable binding",
         ),
     ] {
