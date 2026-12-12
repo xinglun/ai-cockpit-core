@@ -164,6 +164,22 @@ pub(crate) fn write_route_report(request: Value) -> Result<()> {
     persist_report(&serde_json::from_value(request)?)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn guarded_ordinary_final_report_bytes(request: Value) -> Result<Vec<u8>> {
+    let request: Request = serde_json::from_value(request)?;
+    let report = aggregate_report(&request)?;
+    anyhow::ensure!(
+        request.operation == "final"
+            && request.gate_receipt.is_none()
+            && report["state"] == "passed"
+            && report["schemaVersion"] == 2,
+        "ordinary owner can only prepare a completed live aggregate"
+    );
+    let mut bytes = serde_json::to_vec_pretty(&report)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
 fn persist_report(request: &Request) -> Result<()> {
     let report = aggregate_report(request)?;
     if let Some(event) = &request.gate_receipt {

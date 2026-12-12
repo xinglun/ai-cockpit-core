@@ -1,3 +1,6 @@
+#[path = "workflow-tools/mac_parallel.rs"]
+mod mac_parallel;
+
 use std::{
     env, fs,
     io::{self, Write},
@@ -124,6 +127,9 @@ impl Tools {
             Self::Mac => &[
                 "cockpit-ci-build-warning-runner",
                 "cockpit-ci-revision-binding",
+                "cockpit-macos-cargo-child-observer",
+                "cockpit-macos-cargo-observation-plan",
+                "cockpit-macos-rustdoc-population",
             ],
             Self::Oracle => &["cockpit-ci-build-warning-runner"],
         }
@@ -141,10 +147,20 @@ fn build_tools(tools: Tools, workspace: &Path, runner: &Path) -> Result<(i32, Pa
         .arg(source.join(ARTIFACT_MANIFEST))
         .arg("--target-dir")
         .arg(&target);
+    if matches!(tools, Tools::Mac) {
+        build.arg("--release");
+    }
     for bin in tools.bins() {
         build.args(["--bin", bin]);
     }
-    Ok((status(&mut build)?, target.join("debug")))
+    Ok((
+        status(&mut build)?,
+        target.join(if matches!(tools, Tools::Mac) {
+            "release"
+        } else {
+            "debug"
+        }),
+    ))
 }
 
 fn suite_success() -> Result<()> {
@@ -205,6 +221,16 @@ fn execute_tools(tools: Tools) -> Result<i32> {
                 &bin.join("cockpit-ci-revision-binding"),
                 "",
             )?;
+            for (name, executable) in [
+                (
+                    "CI_MAC_CHILD_OBSERVER",
+                    "cockpit-macos-cargo-child-observer",
+                ),
+                ("CI_MAC_PLAN", "cockpit-macos-cargo-observation-plan"),
+                ("CI_MAC_POPULATION", "cockpit-macos-rustdoc-population"),
+            ] {
+                append_path("GITHUB_ENV", name, &bin.join(executable), "")?;
+            }
             Ok(0)
         }
         Tools::Oracle => {
@@ -345,6 +371,12 @@ fn run() -> Result<i32> {
         }
         Some("mac-temp") => mac_temp().map(|()| 0),
         Some("mac-precompile") => mac_precompile(),
+        Some("mac-authority-plan") => mac_parallel::authority(),
+        Some("mac-worker-plan") => mac_parallel::worker(),
+        Some("mac-serial-scanner") => mac_parallel::scanner(),
+        Some("mac-run-role") => mac_parallel::role(),
+        Some("mac-aggregate") => mac_parallel::aggregate(),
+        Some("mac-cleanup-prepare") => mac_parallel::prepare_cleanup(),
         Some("mac-cleanup") => mac_cleanup(),
         Some("hosted-verification") => hosted_verification(),
         _ => Err(io::Error::new(

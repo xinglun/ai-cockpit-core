@@ -448,6 +448,11 @@ jobs:
           CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
         run: |
           exec "$CI_QUALITY_REVISION_BINDER" --quality
+      - name: Prefetch the ordinary workspace test revision binder
+        if: github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'ordinary'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
       - name: Upload quality revision binding
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -785,6 +790,81 @@ jobs:
         run: '"$RUNNER_TEMP/ci-workflow-tools" windows-aggregate'
 
   macos-workspace:
+    needs: [route, platform-impact, macos-workspace-authority, macos-workspace-shards, macos-workspace-cleanup]
+    if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Mac workflow tools
+        id: mac_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/mac-workflow-source
+          persist-credentials: false
+      - name: Compile native Mac workflow tools
+        id: mac_native_tools
+        if: steps.mac_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
+      - name: Bind Mac source and tested revisions
+        id: mac_revision_binding
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
+      - name: Use canonical Mac test temp
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Download authoritative Mac inventory
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mac-observation-authority-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-authority
+      - name: Download Mac role libraries-docs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mac-observation-role-libraries-docs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-role-libraries-docs
+      - name: Download Mac role harness-a
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mac-observation-role-harness-a-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-role-harness-a
+      - name: Download Mac role harness-b
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mac-observation-role-harness-b-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-role-harness-b
+      - name: Reconcile exact Mac workspace coverage
+        timeout-minutes: 5
+        env:
+          MAC_MATRIX_RESULT: ${{ needs.macos-workspace-shards.result }}
+          MAC_CLEANUP_STEP_OUTCOME: ${{ needs.macos-workspace-cleanup.result }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-aggregate'
+      - name: Upload Mac revision binding
+        if: always() && steps.mac_revision_binding.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-macos-workspace
+          path: ci-revision-binding-macos.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  macos-workspace-authority:
     needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
     runs-on: macos-15
@@ -830,29 +910,149 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
+      - name: Seal Mac logical workspace inventory
+        timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-authority-plan'
       - name: Verify Mac Unix socket scanner fixture
         timeout-minutes: 5
-        run: '"$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl"'
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-serial-scanner'
+      - name: Upload authoritative Mac inventory
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mac-observation-authority-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-authority
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-workspace-shards:
+    needs: [macos-workspace-authority]
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [libraries-docs, harness-a, harness-b]
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Mac workflow tools
+        id: mac_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/mac-workflow-source
+          persist-credentials: false
+      - name: Compile native Mac workflow tools
+        id: mac_native_tools
+        if: steps.mac_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
+      - name: Bind Mac source and tested revisions
+        id: mac_revision_binding
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
+      - name: Use canonical Mac test temp
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Download authoritative Mac population
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: mac-observation-authority-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-authority
+      - name: Precompile Mac workspace tests
+        timeout-minutes: 15
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
+      - name: Build exact local Mac role plan
+        timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-plan'
       - name: Run exact Mac workspace suite
         timeout-minutes: 45
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
-        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
+          MAC_ROLE: ${{ matrix.role }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-run-role'
+      - name: Upload Mac role plan and receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mac-observation-role-${{ matrix.role }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-role-result
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-workspace-cleanup:
+    needs: [macos-workspace-authority, macos-workspace-shards]
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Mac workflow tools
+        id: mac_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/mac-workflow-source
+          persist-credentials: false
+      - name: Compile native Mac workflow tools
+        id: mac_native_tools
+        if: steps.mac_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build Rust warning runner
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
+      - name: Bind Mac source and tested revisions
+        id: mac_revision_binding
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
+      - name: Use canonical Mac test temp
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Prepare Mac live owner cleanup executable and test
+        timeout-minutes: 15
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup-prepare'
       - name: Verify independent Mac CLI cleanup through a live owner
         timeout-minutes: 5
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'
-      - name: Upload Mac revision binding
-        if: always() && steps.mac_revision_binding.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ci-revision-binding-macos-workspace
-          path: ci-revision-binding-macos.json
-          if-no-files-found: warn
-          retention-days: 7
 
   v1-behavioral-oracle:
     needs: [route, platform-impact]

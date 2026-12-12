@@ -476,6 +476,12 @@ fn dispatch_entry_with_reopen_observer(
             std::process::exit(process_observer_test_runner::run(arguments));
         }
         Some(VerificationSupervisor) => {
+            #[cfg(target_os = "linux")]
+            if let Some(code) =
+                local_repository_gates::hosted::ordinary_owner::dispatch_delegated_owner()
+            {
+                std::process::exit(code);
+            }
             if let Err(error) = cockpit_verification::run_verification_supervisor_stdio() {
                 eprintln!("{error}");
                 std::process::exit(1);

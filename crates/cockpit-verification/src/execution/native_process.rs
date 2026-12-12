@@ -580,6 +580,36 @@ pub(super) fn execute_captured_inner(
         },
         None => None,
     };
+    #[cfg(target_os = "linux")]
+    let private_stdin = if let Some(input) = &command.private_input {
+        if cancellation.is_none() || !managed_linux_cleanup {
+            let mut outcome = observer_failed_outcome(
+                started,
+                timeout_seconds,
+                deadline_ms,
+                "private input requires the owning native supervisor".into(),
+            );
+            outcome.spawned = false;
+            outcome.output_digest = execution_outcome_digest(&outcome);
+            return outcome;
+        }
+        match sealed_private_stdin(input.as_bytes()) {
+            Ok(input) => Some(input),
+            Err(error) => {
+                let mut outcome = observer_failed_outcome(
+                    started,
+                    timeout_seconds,
+                    deadline_ms,
+                    format!("create private sealed execution stdin: {error}"),
+                );
+                outcome.spawned = false;
+                outcome.output_digest = execution_outcome_digest(&outcome);
+                return outcome;
+            }
+        }
+    } else {
+        None
+    };
     let mut process = Command::new(&command.program);
     if command.clear_environment {
         process.env_clear();
@@ -589,6 +619,10 @@ pub(super) fn execute_captured_inner(
         .envs(command.environment.iter().cloned())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(target_os = "linux")]
+    if let Some(input) = private_stdin {
+        process.stdin(input);
+    }
     #[cfg(windows)]
     if cancellation.is_some() {
         process.stdin(Stdio::null());
@@ -1027,6 +1061,27 @@ pub(super) fn execute_captured_inner(
         cleanup_uncertain: None,
         task_output_capture,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn sealed_private_stdin(bytes: &[u8]) -> std::io::Result<Stdio> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create};
+    use std::io::{Seek, SeekFrom, Write};
+
+    let mut file = std::fs::File::from(memfd_create(
+        c"cockpit-owned-worker-request",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?);
+    file.write_all(bytes)?;
+    file.seek(SeekFrom::Start(0))?;
+    let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+    fcntl_add_seals(&file, seals)?;
+    if !fcntl_get_seals(&file)?.contains(seals) {
+        return Err(std::io::Error::other(
+            "worker input descriptor is not sealed",
+        ));
+    }
+    Ok(Stdio::from(file))
 }
 
 pub(super) fn observer_failed_outcome(

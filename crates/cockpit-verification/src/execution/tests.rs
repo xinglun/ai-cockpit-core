@@ -425,7 +425,6 @@ struct NativeSupervisorFixture {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl NativeSupervisorFixture {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         static IMAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let image = IMAGE.get_or_init(|| {
             let build = tempfile::tempdir().expect("native supervisor fixture build directory");
@@ -453,6 +452,11 @@ impl NativeSupervisorFixture {
             );
             std::fs::read(executable).expect("read native supervisor fixture image")
         });
+        Self::from_image(image)
+    }
+
+    fn from_image(image: &[u8]) -> Self {
+        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().expect("isolated native supervisor fixture");
         let fixture = Self { directory };
         let executable = fixture.executable();
@@ -613,6 +617,82 @@ fn run_direct_supervisor_command(
     )
     .expect("execute direct-child probe under supervisor");
     (receipt, child_pid.load(Ordering::Acquire))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn supervisor_owner_deadline_bounds_spawn_worker_and_late_finalization() {
+    let (short, pid) = run_direct_supervisor_probe_with_launch(
+        "short-owner-deadline",
+        "/usr/bin/true",
+        vec![],
+        10,
+        direct_test_supervisor().with_owner_deadline(Instant::now() + Duration::from_secs(3)),
+    );
+    assert!(short.passed && pid != 0, "{short:?}");
+
+    let started = Instant::now();
+    let (slow, pid) = run_direct_supervisor_probe_with_launch(
+        "slow-owner-deadline",
+        "/bin/sleep",
+        vec!["30".into()],
+        10,
+        direct_test_supervisor().with_owner_deadline(started + Duration::from_secs(1)),
+    );
+    assert!(pid != 0, "the slow process must have started");
+    assert!(
+        !slow.passed && slow.execution_records[0].timed_out,
+        "{slow:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(9));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(slow.execution_records[0].cleanup_uncertainty.is_none());
+        assert!(!PathBuf::from(format!("/proc/{pid}/stat")).exists());
+    }
+
+    let (expired, pid) = run_direct_supervisor_probe_with_launch(
+        "expired-owner-deadline",
+        "/usr/bin/true",
+        vec![],
+        10,
+        direct_test_supervisor().with_owner_deadline(Instant::now()),
+    );
+    assert_eq!(pid, 0);
+    assert!(
+        !expired.passed && expired.execution_records[0].timed_out,
+        "{expired:?}"
+    );
+    assert_eq!(expired.processes_spawned, 0);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let command = VerificationCommand::new(
+        "late-terminal",
+        "/usr/bin/true",
+        vec![],
+        VerificationReusePolicy::NeverReuse,
+    )
+    .with_timeout_seconds(10);
+    let start_gate: ProcessStartGate = Arc::new(|_, spawn| spawn());
+    let late = execute_bounded_with_process_observer_and_start_gate_supervised(
+        vec![command],
+        1,
+        move |_id, _pid, started| {
+            if !started {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            }
+            Ok(())
+        },
+        start_gate,
+        direct_test_supervisor().with_owner_deadline(deadline),
+    )
+    .expect("run late terminal fixture");
+    assert_eq!(late.processes_spawned, 1);
+    assert!(
+        !late.passed && late.execution_records[0].timed_out,
+        "{late:?}"
+    );
+    assert!(late.receipt_candidates.is_empty());
 }
 
 #[cfg(target_os = "macos")]
@@ -2022,3 +2102,11 @@ fn supervisor_outcome_wire_rejects_invalid_u128_values() {
     non_string_number["outcome"]["elapsed_ms"] = serde_json::json!(-1);
     assert!(serde_json::from_value::<VerificationSupervisorMessage>(non_string_number).is_err());
 }
+
+#[cfg(target_os = "linux")]
+#[path = "tests/paired_native_subreapers.rs"]
+mod paired_native_subreapers;
+
+#[cfg(target_os = "linux")]
+#[path = "tests/private_input_contract.rs"]
+mod private_input_contract;

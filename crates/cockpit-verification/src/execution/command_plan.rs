@@ -25,6 +25,42 @@ pub enum VerificationReusePolicy {
     NeverReuse,
 }
 
+pub(super) const MAX_PRIVATE_SUPERVISOR_INPUT_BYTES: usize = 32 * 1024;
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct PrivateSupervisorInput(Vec<u8>);
+
+impl std::fmt::Debug for PrivateSupervisorInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PrivateSupervisorInput")
+            .field("byte_count", &self.0.len())
+            .finish()
+    }
+}
+
+impl PrivateSupervisorInput {
+    fn new(bytes: Vec<u8>) -> Result<Self, String> {
+        if !cfg!(target_os = "linux")
+            || bytes.is_empty()
+            || bytes.len() > MAX_PRIVATE_SUPERVISOR_INPUT_BYTES
+        {
+            return Err("private supervisor input is unsupported, empty, or oversized".into());
+        }
+        Ok(Self(bytes))
+    }
+
+    pub(super) fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerificationCommand {
     pub id: String,
@@ -40,6 +76,7 @@ pub struct VerificationCommand {
     pub(super) resource_weight: usize,
     pub(super) timeout_seconds: u64,
     pub(super) precise_timeout: Option<Duration>,
+    pub(super) private_input: Option<PrivateSupervisorInput>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +119,7 @@ impl VerificationCommand {
             resource_weight: 1,
             timeout_seconds: DEFAULT_EXECUTION_SECONDS,
             precise_timeout: None,
+            private_input: None,
         }
     }
 
@@ -167,6 +205,14 @@ impl VerificationCommand {
 
     pub fn timeout_seconds(&self) -> u64 {
         self.timeout_seconds
+    }
+
+    pub fn with_private_supervised_input(mut self, bytes: Vec<u8>) -> Result<Self, String> {
+        if self.reuse_policy != VerificationReusePolicy::NeverReuse {
+            return Err("private supervisor input requires a non-reusable command".into());
+        }
+        self.private_input = Some(PrivateSupervisorInput::new(bytes)?);
+        Ok(self)
     }
 
     pub fn input_identity(&self) -> VerificationCommandInputIdentity {
@@ -260,7 +306,21 @@ impl VerificationCommand {
             environment,
         ))
         .expect("verification command identity is serializable");
-        Digest::sha256_bytes(&identity).to_string()
+        let base = Digest::sha256_bytes(&identity);
+        self.private_input.as_ref().map_or_else(
+            || base.to_string(),
+            |input| {
+                Digest::sha256_bytes(
+                    &serde_json::to_vec(&(
+                        "private-supervisor-input-v1",
+                        base.to_string(),
+                        Digest::sha256_bytes(&input.0).to_string(),
+                    ))
+                    .expect("private descriptor identity is serializable"),
+                )
+                .to_string()
+            },
+        )
     }
 
     pub fn reuse_policy(&self) -> &VerificationReusePolicy {

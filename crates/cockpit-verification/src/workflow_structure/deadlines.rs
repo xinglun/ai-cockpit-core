@@ -12,10 +12,13 @@ const WINDOWS_REPOSITORY_CONDITION: &str = "matrix.suite == 'repository-library'
 const MAC: &str = "macos-workspace";
 const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
 const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
-const MAC_SCANNER: &str =
-    r#""$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl""#;
-const MAC_SUITE: &str =
-    r#""$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace"#;
+const MAC_SCANNER: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-serial-scanner"#;
+const MAC_SUITE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-run-role"#;
+const MAC_AUTHORITY: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-authority-plan"#;
+const MAC_WORKER_PLAN: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-worker-plan"#;
+const MAC_AGGREGATE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-aggregate"#;
+const MAC_UPLOAD: &str = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+const MAC_DOWNLOAD: &str = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c";
 const MAC_CLEANUP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#;
 const MAC_SUITE_MINUTES: u16 = 45;
 
@@ -142,7 +145,7 @@ const CI_DEADLINES: &[Deadline] = &[
         limit: 45,
     },
     Deadline {
-        job: MAC,
+        job: "macos-workspace-shards",
         command: StepCommand::Exact(MAC_SUITE),
         condition: None,
         label: "Mac workspace suite",
@@ -546,88 +549,9 @@ pub fn check_release_dispatch_budget_and_failure_order(
     Ok(())
 }
 
-pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
-    let root = parse(workflow)?;
-    let job = jobs(&root)?
-        .get(MAC)
-        .ok_or("workflow job is missing: macos-workspace")?
-        .map()?;
-    let steps = steps(job)?;
-    let config_keys = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"];
-    let has_git_override = |fields: &Fields<'_>| -> Result<bool, String> {
-        let env = fields.get("env").map(Node::map).transpose()?;
-        Ok(env.is_some_and(|env| config_keys.iter().any(|key| env.contains_key(*key))))
-    };
-    if has_git_override(root.map()?)? || has_git_override(job)? {
-        return Err(
-            "Mac workspace test Git configuration isolation must not reach checkout".into(),
-        );
-    }
-    let required = |command, label: &'static str, needs_git_isolation: bool| -> Result<_, String> {
-        let (position, step) =
-            exact_step(steps, command).map_err(|error| format!("{label}: {error}"))?;
-        if ["if", "continue-on-error", "shell", "working-directory"]
-            .into_iter()
-            .any(|key| step.contains_key(key))
-        {
-            return Err(format!(
-                "{label} must use the declared Mac job execution context"
-            ));
-        }
-        let env = step.get("env").map(Node::map).transpose()?;
-        let isolated = env.is_some_and(|env| {
-            env.len() == config_keys.len()
-                && scalar(env, "GIT_CONFIG_NOSYSTEM").ok().flatten() == Some("1")
-                && scalar(env, "GIT_CONFIG_GLOBAL").ok().flatten() == Some("/dev/null")
-        });
-        if if needs_git_isolation {
-            !isolated
-        } else {
-            env.is_some()
-        } {
-            return Err(format!(
-                "{label}: Mac workspace test Git configuration isolation must stay step-local"
-            ));
-        }
-        Ok((position, step))
-    };
-
-    let (compile, compile_step) =
-        required(MAC_PRECOMPILE, "Mac workspace precompile command", true)?;
-    if timeout(compile_step) != Some(15) {
-        return Err("Mac workspace precompile timeout must be 15 minutes".into());
-    }
-    let (temp, _) = required(MAC_TEMP, "Mac canonical temporary directory", false)?;
-    let (scanner, scanner_step) = required(MAC_SCANNER, "Mac Unix socket scanner test", false)?;
-    if timeout(scanner_step) != Some(5) {
-        return Err("Mac Unix socket scanner test timeout must be 5 minutes".into());
-    }
-    if timeout(job) != Some(75) || job.contains_key("continue-on-error") {
-        return Err("Mac job timeout must be 75 minutes without soft failure".into());
-    }
-    let (suite, suite_step) = required(MAC_SUITE, "Mac exact workspace suite command", true)?;
-    if timeout(suite_step) != Some(MAC_SUITE_MINUTES) {
-        return Err(format!(
-            "Mac workspace suite timeout must be {MAC_SUITE_MINUTES} minutes"
-        ));
-    }
-    let (cleanup, cleanup_step) =
-        required(MAC_CLEANUP, "Mac owner cleanup executable binding", true)?;
-    if timeout(cleanup_step) != Some(5) {
-        return Err("Mac owner cleanup timeout must be 5 minutes".into());
-    }
-    for (position, step) in steps.iter().enumerate() {
-        if ![compile, suite, cleanup].contains(&position) && has_git_override(step.map()?)? {
-            return Err("Mac workspace test Git configuration isolation must not reach checkout or unrelated steps".into());
-        }
-    }
-    if !(temp < compile && compile < scanner && scanner < suite && suite < cleanup) {
-        return Err(
-            "Mac test artifact preparation order must precede the suite and its cleanup".into(),
-        );
-    }
-    Ok(())
-}
+#[path = "mac_shard_policy.rs"]
+mod mac_shard_policy;
+pub use mac_shard_policy::{check_mac_suite_configuration, check_mac_validation_dependencies};
 
 #[cfg(test)]
 mod tests {
@@ -843,11 +767,15 @@ mod tests {
                 "configuration isolation",
             ),
             (
-                changed(mac, "mac-workspace-build.jsonl", "wrong-build-result.jsonl"),
+                changed(mac, "mac-serial-scanner", "wrong-scanner-command"),
                 "Unix socket scanner",
             ),
             (
-                changed(mac, "mac-cleanup", "other-cleanup"),
+                changed(
+                    mac,
+                    &format!("run: '{MAC_CLEANUP}'"),
+                    "run: 'other-cleanup'",
+                ),
                 "cleanup executable binding",
             ),
             (
@@ -896,10 +824,38 @@ mod tests {
         let missing = changed(
             CI,
             "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
-            "name: Run exact Mac workspace suite\n        timeout-minutes: 45",
+            "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"",
         );
         let result = check_mac_suite_configuration(&missing);
         assert!(result.unwrap_err().contains("must stay step-local"));
+    }
+
+    #[test]
+    fn mac_shards_cannot_omit_roles_or_substitute_artifacts_or_cleanup() {
+        assert!(check_mac_suite_configuration(CI).is_ok());
+        for (from, to) in [
+            (
+                "role: [libraries-docs, harness-a, harness-b]",
+                "role: [libraries-docs, harness-a]",
+            ),
+            (
+                "MAC_CLEANUP_STEP_OUTCOME: ${{ needs.macos-workspace-cleanup.result }}",
+                "MAC_CLEANUP_STEP_OUTCOME: success",
+            ),
+            (
+                "mac-observation-role-harness-a-${{ github.run_attempt }}",
+                "mac-observation-role-harness-b-${{ github.run_attempt }}",
+            ),
+            (
+                "needs: [macos-workspace-authority, macos-workspace-shards]",
+                "needs: [macos-workspace-authority]",
+            ),
+        ] {
+            assert!(
+                check_mac_suite_configuration(&changed(CI, from, to)).is_err(),
+                "{from}"
+            );
+        }
     }
 
     #[test]

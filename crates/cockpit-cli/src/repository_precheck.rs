@@ -2875,9 +2875,8 @@ fn check_windows_aggregate_results(ci: &str) -> Result<()> {
     Ok(())
 }
 
-const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 4] = [
+const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 3] = [
     ("windows-runtime-suites", "windows_any", false),
-    ("macos-workspace", "mac_workspace", true),
     ("sbom_smoke", "linux_sbom_smoke", true),
     ("v1-behavioral-oracle", "v1_behavioral_oracle", false),
 ];
@@ -2931,6 +2930,8 @@ fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
         "if-no-files-found: error",
         "missing platform selection artifact must not appear verified",
     )?;
+    cockpit_verification::workflow_structure::check_mac_validation_dependencies(ci)
+        .map_err(anyhow::Error::msg)?;
     for (name, field, pr_only) in PLATFORM_VALIDATION_JOBS {
         let block = job_block(ci, name)?;
         require_contains(

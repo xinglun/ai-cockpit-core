@@ -58,9 +58,39 @@ pub(crate) const WORKSPACE_PACKAGE_GATE_ID: &str = "workspace_package_tests";
 const COVERAGE_PATH: &str = "target/workspace-package-coverage.json";
 
 pub(crate) fn passed_workspace_coverage_digest(repo: &Path) -> anyhow::Result<String> {
+    passed_workspace_coverage_digest_at(repo, Path::new(COVERAGE_PATH), false)
+}
+
+pub(crate) struct CapturedWorkspaceCoverage {
+    pub(crate) digest: String,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl CapturedWorkspaceCoverage {
+    pub(crate) fn matches_digest(&self, digest: &str) -> bool {
+        self.digest == digest
+            && cockpit_core::Digest::sha256_bytes(&self.bytes).to_string() == digest
+    }
+}
+
+pub(crate) fn passed_workspace_coverage_digest_at(
+    repo: &Path,
+    path: &Path,
+    require_complete: bool,
+) -> anyhow::Result<String> {
+    Ok(read_workspace_coverage_at(repo, path, require_complete)?.digest)
+}
+
+pub(crate) fn read_workspace_coverage_at(
+    repo: &Path,
+    path: &Path,
+    require_complete: bool,
+) -> anyhow::Result<CapturedWorkspaceCoverage> {
     let path = crate::local_repository_gates::resolve_repo_file(
         repo,
-        Path::new(COVERAGE_PATH),
+        path,
         "workspace package coverage receipt",
     )?;
     let bytes = crate::read_bounded_regular(repo, &path)?;
@@ -70,12 +100,13 @@ pub(crate) fn passed_workspace_coverage_digest(repo: &Path) -> anyhow::Result<St
         report["schemaVersion"] == 1
             && report["state"] == "passed"
             && report["complete"].as_bool().is_some_and(|complete| {
-                report["coverage"]
-                    == if complete {
-                        "workspace_complete"
-                    } else {
-                        "development_partial"
-                    }
+                (!require_complete || complete)
+                    && report["coverage"]
+                        == if complete {
+                            "workspace_complete"
+                        } else {
+                            "development_partial"
+                        }
             })
             && report["planned"].as_array().is_some_and(|planned| {
                 !planned.is_empty()
@@ -87,7 +118,11 @@ pub(crate) fn passed_workspace_coverage_digest(repo: &Path) -> anyhow::Result<St
             && report["omitted"].as_array().is_some_and(Vec::is_empty),
         "workspace package coverage receipt does not establish successful execution"
     );
-    Ok(cockpit_core::Digest::sha256_bytes(&bytes).to_string())
+    Ok(CapturedWorkspaceCoverage {
+        digest: cockpit_core::Digest::sha256_bytes(&bytes).to_string(),
+        #[cfg(any(target_os = "linux", test))]
+        bytes,
+    })
 }
 
 pub(crate) const DEVELOPMENT_PACKAGE_PLAN: &str = "package-plan.json";
@@ -299,6 +334,13 @@ struct ExecutionContext<'a> {
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    let arguments = arguments.into_iter();
+    #[cfg(target_os = "linux")]
+    let mut arguments = arguments.peekable();
+    #[cfg(target_os = "linux")]
+    if arguments.peek().is_none() {
+        return crate::local_repository_gates::ordinary_workspace_lane::run_stdio();
+    }
     let input = std::iter::once(OsString::from("__workspace-package-tests")).chain(arguments);
     let parsed = match Arguments::try_parse_from(input) {
         Ok(arguments) => arguments,
@@ -336,6 +378,82 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             write_report(&report_path, &report, exit_code)
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn run_owned_complete_workspace(
+    repository: &Path,
+    report_path: &Path,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>> {
+    let guard = OwnerInterruptionGuard::install()
+        .context("install owned workspace interruption handler")?;
+    anyhow::ensure!(
+        std::time::Instant::now() < deadline,
+        "owned workspace deadline expired"
+    );
+    let cargo = PathBuf::from("cargo");
+    let (metadata, bytes) = current_workspace_metadata_until(&cargo, repository, Some(deadline))?;
+    let expected = plan_targets(repository, &metadata, &metadata, &bytes)?;
+    anyhow::ensure!(
+        expected.complete && std::time::Instant::now() < deadline,
+        "owned workspace has no complete timely inventory"
+    );
+    let report = execute_inner_until(
+        Arguments {
+            repo: repository.to_path_buf(),
+            metadata: None,
+            impact: None,
+            plan: None,
+            report: report_path.to_path_buf(),
+            cargo,
+            workers: None,
+            test_threads: None,
+            timeout_seconds: None,
+        },
+        None,
+        Some(deadline),
+    )?;
+    let groups = report["groups"]
+        .as_array()
+        .context("owned workspace groups missing")?;
+    let packages = json!(expected.packages);
+    anyhow::ensure!(
+        report["schemaVersion"] == 1
+            && report["state"] == "passed"
+            && report["complete"] == true
+            && report["coverage"] == "workspace_complete"
+            && report["planned"] == packages
+            && report["executed"] == packages
+            && report["executedByCoverageRunner"] == packages
+            && report["executedByHostedRuntime"] == json!([])
+            && report["omitted"] == json!([])
+            && report["verificationReceiptState"] == "not_provided"
+            && report["metadataDigest"] == expected.metadata_digest
+            && report["groupMetadataDigest"] == expected.metadata_digest
+            && report["targetInventory"] == json!(expected.inventory)
+            && report["processesSpawned"].as_u64() == Some(expected.groups.len() as u64)
+            && groups.len() == expected.groups.len()
+            && groups.iter().zip(&expected.groups).all(|(result, group)| {
+                result["id"] == group.id
+                    && result["package"] == group.package
+                    && result["kind"] == group.kind
+                    && result["name"] == group.name
+                    && result["args"] == json!(group.args)
+                    && result["state"] == "passed"
+                    && result["exitCode"] == 0
+                    && result["timedOut"] == false
+            })
+            && guard.signal().is_none()
+            && std::time::Instant::now() < deadline,
+        "owned workspace coverage is late, partial, reused, or differs from its exact inventory"
+    );
+    let bytes = serde_json::to_vec(&report)?;
+    anyhow::ensure!(
+        bytes.len() <= 2 * 1024 * 1024,
+        "owned workspace receipt exceeds its channel limit"
+    );
+    Ok(bytes)
 }
 
 fn apply_owner_interruption(report: &mut Value, signal: Option<i32>) -> i32 {
@@ -467,6 +585,14 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
+    execute_inner_until(arguments, coverage, None)
+}
+
+fn execute_inner_until(
+    arguments: Arguments,
+    coverage: Option<AuthenticatedCoverage>,
+    owner_deadline: Option<Instant>,
+) -> Result<Value> {
     let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
@@ -483,7 +609,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
     let schedule = TestGroupSchedule::configured()?;
     let (current_metadata, current_metadata_bytes) =
-        current_workspace_metadata(&arguments.cargo, &repository)?;
+        current_workspace_metadata_until(&arguments.cargo, &repository, owner_deadline)?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
         Some(path) => {
             let bytes = read_regular_file(path, "package metadata")?;
@@ -580,6 +706,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );
     let task_output_directory = TaskOutputDirectory::create()?;
+    let diagnostic_capture = task_output_directory.path.clone();
     let supervisor = VerificationSupervisorLaunch::new(
         std::env::current_exe().context("resolve package runner executable")?,
         vec!["__verification-supervisor".into()],
@@ -588,6 +715,21 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         task_output_directory.path.clone(),
         MAX_TASK_OUTPUT_CAPTURE_BYTES,
     );
+    #[cfg(unix)]
+    let supervisor = if let Some(deadline) = owner_deadline {
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "owned workspace deadline expired before groups start"
+        );
+        supervisor.with_owner_deadline(deadline)
+    } else {
+        supervisor
+    };
+    #[cfg(not(unix))]
+    anyhow::ensure!(
+        owner_deadline.is_none(),
+        "owned workspace deadlines require Unix supervision"
+    );
     let planning_elapsed_ms = planning_started.elapsed().as_millis();
     let execution_started = Instant::now();
     let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
@@ -595,7 +737,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         workers,
         move |id, _process_id, started| {
             if let Some(progress) = &progress {
-                progress.observe(id, started);
+                progress.observe(id, started, &diagnostic_capture);
             }
             Ok(())
         },
@@ -824,6 +966,14 @@ fn read_regular_file(path: &Path, label: &str) -> Result<Vec<u8>> {
 }
 
 fn current_workspace_metadata(cargo: &Path, repository: &Path) -> Result<(Value, Vec<u8>)> {
+    current_workspace_metadata_until(cargo, repository, None)
+}
+
+fn current_workspace_metadata_until(
+    cargo: &Path,
+    repository: &Path,
+    owner_deadline: Option<Instant>,
+) -> Result<(Value, Vec<u8>)> {
     const METADATA_LIMIT: usize = 8 * 1024 * 1024;
     const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
     const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -831,8 +981,15 @@ fn current_workspace_metadata(cargo: &Path, repository: &Path) -> Result<(Value,
     command
         .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
         .current_dir(repository);
+    let timeout = owner_deadline.map_or(PROBE_TIMEOUT, |deadline| {
+        PROBE_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()))
+    });
+    anyhow::ensure!(
+        !timeout.is_zero(),
+        "owned workspace metadata deadline expired"
+    );
     let output =
-        cockpit_agent::run_bounded_probe(command, PROBE_TIMEOUT, METADATA_LIMIT, DIAGNOSTIC_LIMIT)
+        cockpit_agent::run_bounded_probe(command, timeout, METADATA_LIMIT, DIAGNOSTIC_LIMIT)
             .map_err(|error| anyhow::anyhow!("workspace_metadata: {error}"))?;
     if !output.status.success() {
         bail!(

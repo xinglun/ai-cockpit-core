@@ -30,11 +30,19 @@ use std::time::{Duration, Instant};
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod full_fallback_admission;
 mod gate_stop_rule;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
 mod hosted_optional_impact;
 pub(crate) mod impact_handoff_rule;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_workspace_lane;
+#[cfg(any(target_os = "linux", test))]
+mod workspace_fallback_partition;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod workspace_isolated_materialization_core;
 
 #[derive(Debug, thiserror::Error)]
 #[error("candidate impact changed before gate launch: {0}")]
@@ -615,7 +623,98 @@ fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
     Some(json!({"impactSelectionReason": impact.reason, "omittedGates": omitted}))
 }
 
+struct AdmittedPhaseEvaluation<'a> {
+    exact_route_digest: &'a str,
+    exact_manifest_digest: &'a str,
+    tested_revision: &'a str,
+    order: &'a [String],
+    prefix_terminals: &'a BTreeMap<String, Value>,
+    remaining_deadline: Instant,
+}
+
 fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
+    execute_admitted(prepared, None, execute_gate)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn admitted_partition_matches(
+    prepared: &Prepared,
+    tested_revision: &str,
+    order: &[String],
+    prefix: &BTreeMap<String, Value>,
+) -> bool {
+    workspace_fallback_partition::plan(
+        &prepared.route,
+        &prepared.manifest.gates,
+        tested_revision,
+        true,
+    )
+    .is_some_and(|plan| plan.admits_order_and_prefix(order, prefix))
+}
+
+#[cfg(not(any(test, target_os = "linux")))]
+fn admitted_partition_matches(
+    _prepared: &Prepared,
+    _tested_revision: &str,
+    _order: &[String],
+    _prefix: &BTreeMap<String, Value>,
+) -> bool {
+    false
+}
+
+fn execute_admitted(
+    prepared: &Prepared,
+    phase: Option<AdmittedPhaseEvaluation<'_>>,
+    launch_gate: impl Fn(
+        &Prepared,
+        &GateDefinition,
+        Option<Instant>,
+        Option<&Path>,
+    ) -> Result<GateExecution>,
+) -> Result<(Value, bool)> {
+    execute_admitted_with_coverage(prepared, phase, launch_gate, &mut None)
+}
+
+fn execute_admitted_with_coverage(
+    prepared: &Prepared,
+    phase: Option<AdmittedPhaseEvaluation<'_>>,
+    launch_gate: impl Fn(
+        &Prepared,
+        &GateDefinition,
+        Option<Instant>,
+        Option<&Path>,
+    ) -> Result<GateExecution>,
+    workspace_output: &mut Option<crate::workspace_package_runner::CapturedWorkspaceCoverage>,
+) -> Result<(Value, bool)> {
+    *workspace_output = None;
+    let mut workspace_coverage = None;
+    if let Some(phase) = &phase {
+        anyhow::ensure!(
+            admitted_partition_matches(
+                prepared,
+                phase.tested_revision,
+                phase.order,
+                phase.prefix_terminals
+            ),
+            "ordinary phase order or successful prefix is not an exact registered partition"
+        );
+        anyhow::ensure!(
+            phase.exact_route_digest == prepared.route.receipt_digest
+                && phase.exact_manifest_digest == prepared.route.manifest_digest
+                && phase.exact_manifest_digest
+                    == format!("sha256:{:x}", Sha256::digest(&prepared.manifest_bytes))
+                && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                    &prepared.route.stage
+                )
+                && prepared.route.contract_path.is_none()
+                && prepared.route.contract_digest.is_none()
+                && prepared.development.is_none(),
+            "ordinary phase does not belong to the admitted plan"
+        );
+    }
+    let execution_order = phase
+        .as_ref()
+        .map_or(prepared.execution_order.as_slice(), |phase| phase.order);
     if prepared
         .development
         .as_ref()
@@ -664,7 +763,11 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         .map(|gate| (gate.id.as_str(), gate))
         .collect::<BTreeMap<_, _>>();
     let mut results = Vec::<Value>::new();
-    let mut results_by_id = BTreeMap::<String, Value>::new();
+    let mut results_by_id = phase
+        .as_ref()
+        .map_or_else(BTreeMap::<String, Value>::new, |phase| {
+            phase.prefix_terminals.clone()
+        });
     let mut launched = Vec::<String>::new();
     let mut failures = Vec::<Value>::new();
     let mut interrupted = false;
@@ -691,7 +794,12 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             &prepared.route.stage,
         )
         && prepared.route.contract_path.is_none())
-    .then(|| hosted::verified_hosted_impact(prepared));
+    .then(|| {
+        hosted::verified_hosted_impact_until(
+            prepared,
+            phase.as_ref().map(|phase| phase.remaining_deadline),
+        )
+    });
     #[cfg(target_os = "linux")]
     let hosted_hci = (|| {
         let verified = hosted_impact.as_ref()?.as_ref().ok()?;
@@ -703,8 +811,15 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     })();
     let mut cleanup_stopped = false;
     let mut candidate_invalidated = false;
-    for gate_id in &prepared.execution_order {
+    for gate_id in execution_order {
         let step_started = Instant::now();
+        if phase
+            .as_ref()
+            .is_some_and(|phase| Instant::now() >= phase.remaining_deadline)
+        {
+            failures.push(json!({"code":"phase_deadline_expired","gateId":gate_id}));
+            break;
+        }
         if prepared.take_interruption() {
             failures.push(json!({
                 "code": "gate_interrupted",
@@ -712,22 +827,32 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                 "remediation": "resume from the partial report after repairing the interruption"
             }));
             interrupted = true;
-            report_checkpoint(
-                prepared,
-                &results,
-                &launched,
-                &failures,
-                "interrupted",
-                None,
-                Some(step_started),
-            )?;
+            if phase.is_none() {
+                report_checkpoint(
+                    prepared,
+                    &results,
+                    &launched,
+                    &failures,
+                    "interrupted",
+                    None,
+                    Some(step_started),
+                )?;
+            }
             break;
         }
         let gate = gates_by_id
             .get(gate_id.as_str())
             .context("selected gate is absent from the current manifest")?;
         let mut result = gate_result(gate);
-        let dependencies = dependencies_not_passed(gate, &results_by_id);
+        let mut dependencies = dependencies_not_passed(gate, &results_by_id);
+        if phase.is_some() {
+            dependencies.extend(
+                gate.depends_on
+                    .iter()
+                    .filter(|id| !results_by_id.contains_key(*id))
+                    .cloned(),
+            );
+        }
         let post_merge_gate = is_post_merge_documentation_gate(&gate.id);
         let hosted = prepared.is_hosted();
         #[cfg(target_os = "linux")]
@@ -740,11 +865,12 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         let tested_impact: Option<Value> = None;
         #[cfg(target_os = "linux")]
         let (tested_impact, workspace_subset) = if hosted
+            && phase.is_none()
             && dependencies.is_empty()
             && gate.id == "workspace_package_tests"
             && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
         {
-            let (impact, subset) = prepare_hosted_workspace_impact(
+            let (impact, subset, admission) = prepare_hosted_workspace_impact(
                 prepared,
                 hosted_impact.as_ref(),
                 hosted_hci.as_ref(),
@@ -756,6 +882,7 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                     .as_ref()
                     .and_then(|value| value["reason"].as_str())
                     .filter(|value| value.len() <= 128);
+                let fallback_partition = admission.as_ref().map(|admission| &admission.partition);
                 let diagnostic = json!({
                     "schemaVersion": 1,
                     "kind": "workspace_package_selection_diagnostic",
@@ -769,6 +896,10 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                         }
                     },
                     "reason": reason,
+                    "serialOnlyPartitionPreview": fallback_partition,
+                    "workspaceLaneBindingPreviewDigest": admission.as_ref()
+                        .map(|admission| admission.workspace_binding.binding_digest()),
+                    "fullFallbackAdmissionPreview": admission,
                 });
                 if resolve_target_output(
                     &prepared.repository,
@@ -785,7 +916,11 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             (tested_impact, None)
         };
         hosted_optional_impact::dispatch(tested_impact, &mut result, |result| {
-            if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
+            if phase.is_some() && !dependencies.is_empty() {
+                result["blockedBy"] = json!(dependencies);
+                result["failureCode"] = json!("prerequisite_failed_or_unobserved");
+                result["state"] = json!("blocked");
+            } else if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
                 result["state"] = json!("not_applicable");
                 result["notApplicableReason"] = json!("deferred_until_synchronized_main");
             } else if post_merge_gate
@@ -819,14 +954,49 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             } else {
                 launched.push(gate.id.clone());
                 let started = Instant::now();
-                let launch = || {
+                let phase_capture = if phase.is_some()
+                    && hosted
+                    && gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                    && gate.command
+                        == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+                {
+                    let parent = resolve_target_output(
+                        &prepared.repository,
+                        Path::new("target/repository-gate-captures"),
+                    )?;
+                    create_private_directory(&parent)?;
+                    Some(
+                        tempfile::Builder::new()
+                            .prefix("phase-coverage-")
+                            .tempdir_in(parent)?,
+                    )
+                } else {
+                    None
+                };
+                let phase_report = phase_capture
+                    .as_ref()
+                    .map(|capture| capture.path().join("coverage.json"));
+                let launch = || -> Result<GateExecution> {
                     #[cfg(target_os = "linux")]
                     if let Some((metadata, selected, all, tested)) = workspace_subset.as_ref() {
                         return hosted::execute_workspace_subset(
                             prepared, gate, metadata, selected, all, tested,
                         );
                     }
-                    execute_gate(prepared, gate)
+                    let deadline = phase.as_ref().map(|phase| phase.remaining_deadline);
+                    let mut execution =
+                        launch_gate(prepared, gate, deadline, phase_report.as_deref())?;
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                        && !execution.cleanup_uncertain
+                        && !execution.interrupted
+                    {
+                        execution.timed_out = true;
+                        execution.exit_code = Some(124);
+                        execution
+                            .stderr
+                            .push_str("\nadmitted phase deadline exceeded\n");
+                    }
+                    Ok(execution)
                 };
                 match launch() {
                     Ok(execution) if execution.cleanup_uncertain => {
@@ -862,7 +1032,14 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                         "remediation": "resume from the partial report after repairing the interruption"
                     }));
                     }
-                    Ok(execution) => apply_execution_result(prepared, gate, result, execution)?,
+                    Ok(execution) => apply_execution_result(
+                        prepared,
+                        gate,
+                        result,
+                        execution,
+                        phase_report.as_deref(),
+                        &mut workspace_coverage,
+                    )?,
                     Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
                         launched.pop();
                         candidate_invalidated = true;
@@ -927,15 +1104,17 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         };
         results.push(result.clone());
         results_by_id.insert(gate.id.clone(), result.clone());
-        report_checkpoint(
-            prepared,
-            &results,
-            &launched,
-            &failures,
-            report_state,
-            Some((gate, &result)),
-            Some(step_started),
-        )?;
+        if phase.is_none() {
+            report_checkpoint(
+                prepared,
+                &results,
+                &launched,
+                &failures,
+                report_state,
+                Some((gate, &result)),
+                Some(step_started),
+            )?;
+        }
         if interrupted || cleanup_stopped || candidate_invalidated {
             break;
         }
@@ -946,16 +1125,57 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             "gateId": "execution",
             "remediation": "resume from the partial report after repairing the interruption"
         }));
-        report_checkpoint(
-            prepared,
-            &results,
-            &launched,
-            &failures,
-            "interrupted",
-            None,
-            None,
-        )?;
+        if phase.is_none() {
+            report_checkpoint(
+                prepared,
+                &results,
+                &launched,
+                &failures,
+                "interrupted",
+                None,
+                None,
+            )?;
+        }
         interrupted = true;
+    }
+    if let Some(phase) = phase {
+        let complete = !interrupted
+            && !cleanup_stopped
+            && !candidate_invalidated
+            && Instant::now() < phase.remaining_deadline
+            && results.len() == execution_order.len()
+            && results
+                .iter()
+                .all(|gate| matches!(gate["state"].as_str(), Some("passed" | "not_applicable")))
+            && failures.is_empty();
+        #[cfg(any(target_os = "linux", test))]
+        if complete {
+            *workspace_output = workspace_coverage.take().filter(|capture| {
+                results.iter().any(|gate| {
+                    gate["id"] == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                        && gate["workspaceCoverageDigest"]
+                            .as_str()
+                            .is_some_and(|digest| capture.matches_digest(digest))
+                })
+            });
+        }
+        let complete = complete && Instant::now() < phase.remaining_deadline;
+        if !complete {
+            *workspace_output = None;
+        }
+        return Ok((
+            json!({
+                "kind": "ordinary_gate_phase_observation",
+                "complete": complete,
+                "routeReceiptDigest": prepared.route.receipt_digest,
+                "executionOrder": execution_order,
+                "gates": results,
+                "launchedGateIds": launched,
+                "reusedGateIds": [],
+                "failureRoots": failures,
+            }),
+            interrupted,
+        ));
     }
     if interrupted {
         let report: Value = read_json_regular(&prepared.report_path, "interrupted gate report")?;
@@ -1088,19 +1308,24 @@ fn with_hosted_gate_timing<T>(
 type HostedWorkspaceSubset = (Vec<u8>, Value, Value, Value);
 
 #[cfg(target_os = "linux")]
-fn prepare_hosted_workspace_impact(
-    prepared: &Prepared,
-    verified: Option<&Result<Value>>,
+fn prepare_hosted_workspace_impact<'a>(
+    prepared: &'a Prepared,
+    verified: Option<&'a Result<hosted::VerifiedHostedImpact>>,
     impact: Option<&cockpit_verification::incremental_impact::HostedHciImpact>,
-) -> Result<(Option<Value>, Option<HostedWorkspaceSubset>)> {
+) -> Result<(
+    Option<Value>,
+    Option<HostedWorkspaceSubset>,
+    Option<full_fallback_admission::FullFallbackAdmission<'a>>,
+)> {
     use crate::workspace_package_runner::hosted_source_impact::{Selection, plan};
 
     let Some(verified) = verified else {
-        return Ok((None, None));
+        return Ok((None, None, None));
     };
     let (Ok(verified), Some(impact)) = (verified, impact) else {
         return Ok((
             Some(json!({"state":"full_fallback","reason":"trusted_workspace_impact_unavailable"})),
+            None,
             None,
         ));
     };
@@ -1113,6 +1338,7 @@ fn prepare_hosted_workspace_impact(
             Some(
                 json!({"state":"full_fallback","reason":"tested_checkout_changed_before_workspace_gate"}),
             ),
+            None,
             None,
         ));
     }
@@ -1145,7 +1371,7 @@ fn prepare_hosted_workspace_impact(
                     "processesSpawned":0, "testedImpact":tested
                 }),
             )?;
-            Ok((Some(tested), None))
+            Ok((Some(tested), None, None))
         }
         Selection::Partial {
             metadata,
@@ -1157,18 +1383,48 @@ fn prepare_hosted_workspace_impact(
             Ok((
                 Some(tested.clone()),
                 Some((metadata, selected, all, tested)),
+                None,
             ))
         }
-        Selection::Full(reason) => Ok((
-            Some(json!({
-                "state":"full_fallback", "reason":reason, "receiptDigest":digest
-            })),
-            None,
-        )),
+        Selection::Full(reason) => {
+            let admission = full_fallback_admission::from_verified(
+                prepared,
+                verified,
+                &reason,
+                Instant::now() + Duration::from_secs(2),
+            );
+            Ok((
+                Some(json!({
+                    "state":"full_fallback", "reason":reason.diagnostic(), "receiptDigest":digest
+                })),
+                None,
+                admission,
+            ))
+        }
     }
 }
 
-fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecution> {
+fn execute_gate(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    deadline: Option<Instant>,
+    phase_report: Option<&Path>,
+) -> Result<GateExecution> {
+    if let Some(deadline) = deadline {
+        #[cfg(target_os = "linux")]
+        if let Execution::Hosted(execution) = &prepared.execution {
+            return hosted::execute_admitted_gate(
+                prepared,
+                gate,
+                execution,
+                deadline,
+                phase_report,
+            );
+        }
+        let _ = deadline;
+        anyhow::bail!("admitted phase requires the native Linux hosted supervisor");
+    }
+    let _ = phase_report;
     if let (Execution::Local { .. }, Some(development)) =
         (&prepared.execution, &prepared.development)
         && let Some(root) = crate::workspace_package_runner::hosted_draft_package_root(
@@ -1551,7 +1807,11 @@ fn apply_execution_result(
     gate: &GateDefinition,
     result: &mut Value,
     execution: GateExecution,
+    phase_report: Option<&Path>,
+    workspace_coverage: &mut Option<crate::workspace_package_runner::CapturedWorkspaceCoverage>,
 ) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = (phase_report, workspace_coverage);
     if execution.timed_out {
         result["timedOut"] = json!(true);
         result["state"] = json!("failed");
@@ -1609,9 +1869,21 @@ fn apply_execution_result(
         && gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
         && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
     {
-        match crate::workspace_package_runner::passed_workspace_coverage_digest(
-            &prepared.repository,
-        ) {
+        let coverage = if let Some(report) = phase_report {
+            crate::workspace_package_runner::read_workspace_coverage_at(
+                &prepared.repository,
+                report,
+                true,
+            )
+            .map(|capture| {
+                let digest = capture.digest.clone();
+                *workspace_coverage = Some(capture);
+                digest
+            })
+        } else {
+            crate::workspace_package_runner::passed_workspace_coverage_digest(&prepared.repository)
+        };
+        match coverage {
             Ok(digest) => result["workspaceCoverageDigest"] = json!(digest),
             Err(error) => {
                 result["state"] = json!("failed");
@@ -2970,3 +3242,6 @@ fn local_report_paths_do_not_use_unbounded_child_input_or_wait() {
     assert!(!report_paths.contains(&[".wait", "_with_output()"].concat()));
     assert!(!report_paths.contains(&[".stdin(", "Stdio::piped())"].concat()));
 }
+
+#[cfg(test)]
+mod admitted_phase_tests;

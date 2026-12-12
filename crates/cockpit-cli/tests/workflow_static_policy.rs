@@ -888,6 +888,9 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
         "sbom_smoke",
         "windows-runtime-suites",
         "macos-workspace",
+        "macos-workspace-authority",
+        "macos-workspace-shards",
+        "macos-workspace-cleanup",
         "v1-behavioral-oracle",
     ];
 
@@ -897,6 +900,9 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
                 "platform planner and quality depend only on the shared route"
             }
             "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
+            name if name.starts_with("macos-workspace") => {
+                "Mac role dependency/path-impact gate differs"
+            }
             _ => "native validation jobs depend only on route and platform planning",
         };
         for dependency in ["quality", "[route, quality]"] {
@@ -1019,7 +1025,7 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#,
             r#""$RUNNER_TEMP/ci-workflow-tools" skip-mac-precompile"#,
         ),
-        ("check-macos-scanner", "skip-macos-scanner"),
+        ("mac-serial-scanner", "skip-macos-scanner"),
         (
             "GIT_CONFIG_GLOBAL: /dev/null",
             "GIT_CONFIG_GLOBAL: /tmp/unexpected",
@@ -1028,10 +1034,7 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "      - name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
             "      - name: Run exact Mac workspace suite\n        timeout-minutes: 46\n",
         ),
-        (
-            "cargo test --locked --workspace'\n",
-            "cargo test --locked --workspace --no-run'\n",
-        ),
+        ("mac-run-role'\n", "mac-precompile'\n"),
         (
             "name: ci-revision-binding-macos-workspace",
             "name: ci-revision-binding-macos",

@@ -173,6 +173,8 @@ pub(super) struct VerificationSupervisorRequest {
     pub(super) timeout_seconds: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) precise_timeout: Option<Duration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) private_input: Option<PrivateSupervisorInput>,
     #[serde(default)]
     pub(super) cleanup_context: Option<SupervisorCleanupContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,6 +276,7 @@ impl VerificationSupervisorRequest {
             clear_environment: command.clear_environment,
             timeout_seconds: command.timeout_seconds,
             precise_timeout: command.precise_timeout,
+            private_input: command.private_input.clone(),
             cleanup_context,
             task_output_capture,
         }
@@ -315,6 +318,9 @@ impl VerificationSupervisorRequest {
             if command.timeout_seconds != self.timeout_seconds {
                 return Err("precise timeout does not match its whole-second ceiling".into());
             }
+        }
+        if let Some(input) = &self.private_input {
+            command = command.with_private_supervised_input(input.clone().into_bytes())?;
         }
         Ok(command)
     }

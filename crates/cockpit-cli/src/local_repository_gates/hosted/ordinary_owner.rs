@@ -1,0 +1,402 @@
+#![allow(dead_code)]
+
+use super::*;
+use rustix::{
+    fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create},
+    process::{Pid, Signal, kill_process},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    os::{fd::AsFd, unix::fs::MetadataExt},
+    process::{Child, ExitStatus},
+};
+
+const MAX_OWNER_LIFETIME: Duration = Duration::from_secs(45 * 60);
+const MAX_REQUEST_BYTES: u64 = 80 * 1024;
+const MAX_INNER_BYTES: usize = 32 * 1024;
+const MAX_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
+const CLEANUP_GRACE: Duration = Duration::from_secs(2);
+const OWNER_SEALS: SealFlags = SealFlags::WRITE
+    .union(SealFlags::GROW)
+    .union(SealFlags::SHRINK)
+    .union(SealFlags::SEAL);
+
+#[derive(Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum OwnedOrdinaryLane {
+    Main,
+    Workspace,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delegation {
+    lane: OwnedOrdinaryLane,
+    request: String,
+}
+
+pub(crate) fn dispatch_delegated_owner() -> Option<i32> {
+    let stdin = std::io::stdin();
+    if !fcntl_get_seals(stdin.as_fd()).is_ok_and(|seals| seals.contains(OWNER_SEALS)) {
+        return None;
+    }
+    Some(match delegate(stdin) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("ordinary owner refused or did not complete: {error:#}");
+            1
+        }
+    })
+}
+
+fn verify_parent_entry() -> Result<()> {
+    let parent = rustix::process::getppid().context("ordinary owner lacks a live parent")?;
+    let root = PathBuf::from(format!("/proc/{}", parent.as_raw_nonzero()));
+    let parent_exe = fs::metadata(root.join("exe"))?;
+    let own_exe = fs::metadata("/proc/self/exe")?;
+    let arguments = fs::read(root.join("cmdline"))?;
+    let mut parts = arguments.split(|byte| *byte == 0).skip(1);
+    ensure!(
+        own_exe.dev() == parent_exe.dev()
+            && own_exe.ino() == parent_exe.ino()
+            && parts.next() == Some(b"__repository-gate-execute".as_slice())
+            && parts.next() == Some(b"--hosted-session".as_slice())
+            && parts.next() == Some(b"--repo".as_slice()),
+        "delegated ordinary owner requires the exact hosted Runtime parent"
+    );
+    Ok(())
+}
+
+fn delegate(stdin: impl Read) -> Result<()> {
+    verify_parent_entry()?;
+    let mut bytes = Vec::new();
+    stdin.take(MAX_REQUEST_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        (bytes.len() as u64) <= MAX_REQUEST_BYTES,
+        "ordinary delegation exceeds input bound"
+    );
+    let delegation: Delegation = serde_json::from_slice(&bytes)?;
+    ensure!(
+        delegation.request.len() <= MAX_INNER_BYTES,
+        "ordinary inner input exceeds its bound"
+    );
+    let bytes = delegation.request.as_bytes();
+    let observed = match delegation.lane {
+        OwnedOrdinaryLane::Main => super::ordinary_main::receive_owned(bytes),
+        OwnedOrdinaryLane::Workspace => {
+            let _owner = session::enter()?;
+            super::super::ordinary_workspace_lane::receive_owned_json(bytes)
+        }
+    };
+    cockpit_verification::composition::reap_composition_supervisor_descendants()
+        .map_err(anyhow::Error::msg)
+        .context("ordinary fixed owner could not prove descendant cleanup")?;
+    let observed = observed?;
+    match delegation.lane {
+        OwnedOrdinaryLane::Main => {
+            println!("COCKPIT_OWNED_MAIN_TERMINAL:{observed}");
+            ensure!(
+                observed["phase"]["complete"] == true,
+                "ordinary Main is incomplete"
+            );
+        }
+        OwnedOrdinaryLane::Workspace => println!("{observed}"),
+    }
+    Ok(())
+}
+
+struct OwnerProcess {
+    child: Child,
+    stdout: fs::File,
+    stderr: fs::File,
+    terminal: Option<ExitStatus>,
+}
+
+impl OwnerProcess {
+    fn spawn(
+        lane: OwnedOrdinaryLane,
+        cwd: &Path,
+        request: Vec<u8>,
+        environment: &[(OsString, OsString)],
+        capture: &Path,
+        deadline: Instant,
+    ) -> Result<Self> {
+        remaining_owner_time(deadline)?;
+        let request = String::from_utf8(request)?;
+        ensure!(
+            request.len() <= MAX_INNER_BYTES && cwd.canonicalize()? == cwd,
+            "invalid private owner source or request"
+        );
+        let buffer = serde_json::to_vec(&Delegation { lane, request })?;
+        ensure!(
+            buffer.len() as u64 <= MAX_REQUEST_BYTES,
+            "invalid delegation envelope"
+        );
+        let mut descriptor = fs::File::from(memfd_create(
+            c"cockpit-ordinary-owner",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )?);
+        descriptor.write_all(&buffer)?;
+        descriptor.seek(SeekFrom::Start(0))?;
+        fcntl_add_seals(&descriptor, OWNER_SEALS)?;
+        let stdout = tempfile::tempfile_in(capture)?;
+        let stderr = tempfile::tempfile_in(capture)?;
+        remaining_owner_time(deadline)?;
+        let child = Command::new("/proc/self/exe")
+            .arg("__verification-supervisor")
+            .current_dir(cwd)
+            .envs(environment.iter().cloned())
+            .stdin(Stdio::from(descriptor))
+            .stdout(Stdio::from(stdout.try_clone()?))
+            .stderr(Stdio::from(stderr.try_clone()?))
+            .spawn()?;
+        Ok(Self {
+            child,
+            stdout,
+            stderr,
+            terminal: None,
+        })
+    }
+
+    fn observe(&mut self) -> Result<()> {
+        if self.terminal.is_none() {
+            self.terminal = self.child.try_wait()?;
+        }
+        ensure!(
+            self.stdout.metadata()?.len() <= MAX_OUTPUT_BYTES
+                && self.stderr.metadata()?.len() <= MAX_OUTPUT_BYTES,
+            "fixed ordinary owner exceeded its output limit"
+        );
+        Ok(())
+    }
+
+    fn request_stop(&mut self) {
+        if self.terminal.is_none()
+            && let Some(pid) = Pid::from_raw(self.child.id() as i32)
+        {
+            let _ = kill_process(pid, Signal::TERM);
+        }
+    }
+
+    fn finish(mut self) -> Result<Vec<u8>> {
+        ensure!(
+            self.terminal.is_some_and(|status| status.success()),
+            "ordinary owner was not successful"
+        );
+        self.stdout.seek(SeekFrom::Start(0))?;
+        let mut output = Vec::new();
+        self.stdout
+            .take(MAX_OUTPUT_BYTES + 1)
+            .read_to_end(&mut output)?;
+        ensure!(
+            output.len() as u64 <= MAX_OUTPUT_BYTES,
+            "ordinary owner output exceeds bound"
+        );
+        Ok(output)
+    }
+}
+
+fn remaining_owner_time(deadline: Instant) -> Result<Duration> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    ensure!(
+        !remaining.is_zero() && remaining <= MAX_OWNER_LIFETIME,
+        "fixed ordinary owner requires the original live hosted cutoff"
+    );
+    Ok(remaining)
+}
+
+fn stop_and_reap_pair(owners: &mut [OwnerProcess]) -> Result<()> {
+    for owner in owners.iter_mut() {
+        owner.request_stop();
+    }
+    let stop = Instant::now() + CLEANUP_GRACE;
+    let hard_stop = stop + Duration::from_millis(250);
+    let mut forced = false;
+    loop {
+        let mut pending = false;
+        for owner in owners.iter_mut() {
+            if owner.terminal.is_none() {
+                owner.terminal = owner.child.try_wait()?;
+                pending |= owner.terminal.is_none();
+            }
+        }
+        if !pending {
+            break;
+        }
+        if !forced && Instant::now() >= stop {
+            for owner in owners.iter_mut().filter(|owner| owner.terminal.is_none()) {
+                let _ = owner.child.kill();
+            }
+            forced = true;
+        }
+        ensure!(
+            Instant::now() < hard_stop,
+            "ordinary owner cleanup unconfirmed: exact child did not reap"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cockpit_verification::composition::reap_composition_supervisor_descendants()
+        .map_err(anyhow::Error::msg)
+        .context("ordinary owner cleanup is unconfirmed")
+}
+
+pub(super) struct OwnedPairOutput {
+    pub(super) main: Vec<u8>,
+    pub(super) workspace: Vec<u8>,
+}
+
+pub(super) fn run_pair(
+    original: &Path,
+    workspace: &Path,
+    requests: [Vec<u8>; 2],
+    capture: &Path,
+    deadline: Instant,
+) -> Result<OwnedPairOutput> {
+    let lease = workspace
+        .parent()
+        .context("ordinary workspace misses its isolated lease")?;
+    ensure!(
+        original != workspace,
+        "ordinary owners cannot share a writable checkout"
+    );
+    let environment = [
+        ("CARGO_HOME".into(), lease.join("cargo").into_os_string()),
+        (
+            "CARGO_TARGET_DIR".into(),
+            lease.join("target").into_os_string(),
+        ),
+        ("TMPDIR".into(), lease.join("capture").into_os_string()),
+        ("CARGO_NET_OFFLINE".into(), "true".into()),
+        (
+            "CARGO_REGISTRIES_CRATES_IO_PROTOCOL".into(),
+            "sparse".into(),
+        ),
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
+            workspace
+                .join("target/release/cockpit-process-observer-test-runner")
+                .into_os_string(),
+        ),
+    ];
+    let [main_request, workspace_request] = requests;
+    let mut owners = vec![OwnerProcess::spawn(
+        OwnedOrdinaryLane::Main,
+        original,
+        main_request,
+        &[],
+        capture,
+        deadline,
+    )?];
+    match OwnerProcess::spawn(
+        OwnedOrdinaryLane::Workspace,
+        workspace,
+        workspace_request,
+        &environment,
+        capture,
+        deadline,
+    ) {
+        Ok(owner) => owners.push(owner),
+        Err(error) => {
+            stop_and_reap_pair(&mut owners).context("stop Main after Workspace could not start")?;
+            return Err(error);
+        }
+    }
+    observe_pair(owners, deadline)
+}
+
+fn observe_pair(mut owners: Vec<OwnerProcess>, deadline: Instant) -> Result<OwnedPairOutput> {
+    let result = (|| {
+        loop {
+            remaining_owner_time(deadline)?;
+            ensure!(!interrupted(), "ordinary owner was interrupted");
+            for owner in &mut owners {
+                owner.observe()?;
+                ensure!(
+                    owner.terminal.is_none_or(|status| status.success()),
+                    "ordinary worker failed"
+                );
+            }
+            if owners.iter().all(|owner| owner.terminal.is_some()) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })();
+    if let Err(error) = result {
+        stop_and_reap_pair(&mut owners).context("fixed pair cleanup did not close")?;
+        return Err(error);
+    }
+    remaining_owner_time(deadline)?;
+    cockpit_verification::composition::reap_composition_supervisor_descendants()
+        .map_err(anyhow::Error::msg)
+        .context("ordinary parent could not prove all owned descendants stopped")?;
+    let mut owners = owners.into_iter();
+    let main = owners
+        .next()
+        .context("Main owner was not retained")?
+        .finish()?;
+    let workspace = owners
+        .next()
+        .context("Workspace owner was not retained")?
+        .finish()?;
+    ensure!(owners.next().is_none(), "unexpected ordinary owner");
+    remaining_owner_time(deadline)?;
+    Ok(OwnedPairOutput { main, workspace })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_fixed_control_owner_can_carry_existing_host_budget() {
+        assert!(remaining_owner_time(Instant::now() + Duration::from_secs(1100)).is_ok());
+        assert!(remaining_owner_time(Instant::now() + Duration::from_secs(2699)).is_ok());
+        assert!(remaining_owner_time(Instant::now() + Duration::from_secs(2701)).is_err());
+        assert!(cockpit_verification::validate_timeout_seconds(900, "registered gate").is_ok());
+        assert!(cockpit_verification::validate_timeout_seconds(901, "registered gate").is_err());
+    }
+
+    #[test]
+    fn exact_pair_handles_cancel_at_original_short_cutoff() {
+        let _owner = session::enter().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let launch = |program: &str, args: &[&str]| {
+            let stdout = tempfile::tempfile_in(fixture.path()).unwrap();
+            let stderr = tempfile::tempfile_in(fixture.path()).unwrap();
+            let child = Command::new(program)
+                .args(args)
+                .stdout(Stdio::from(stdout.try_clone().unwrap()))
+                .stderr(Stdio::from(stderr.try_clone().unwrap()))
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            (
+                pid,
+                OwnerProcess {
+                    child,
+                    stdout,
+                    stderr,
+                    terminal: None,
+                },
+            )
+        };
+        let (_, main) = launch("/bin/echo", &["main"]);
+        let (_, workspace) = launch("/bin/echo", &["workspace"]);
+        let done = observe_pair(
+            vec![main, workspace],
+            Instant::now() + Duration::from_secs(2),
+        )
+        .unwrap();
+        assert_eq!(done.main, b"main\n");
+        assert_eq!(done.workspace, b"workspace\n");
+        let (main_pid, main) = launch("/bin/sleep", &["3"]);
+        let (workspace_pid, workspace) = launch("/bin/echo", &["workspace"]);
+        let deadline = Instant::now() + Duration::from_millis(150);
+        assert!(observe_pair(vec![main, workspace], deadline).is_err());
+        assert!(!Path::new(&format!("/proc/{main_pid}")).exists());
+        assert!(!Path::new(&format!("/proc/{workspace_pid}")).exists());
+    }
+}

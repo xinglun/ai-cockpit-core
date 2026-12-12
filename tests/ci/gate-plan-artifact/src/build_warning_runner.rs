@@ -1,3 +1,8 @@
+#[cfg(target_os = "macos")]
+mod macos_child_receiver;
+#[cfg(target_os = "macos")]
+mod macos_lane_receipt;
+
 #[path = "../../../../crates/cockpit-cli/src/no_warnings.rs"]
 mod no_warnings;
 
@@ -14,6 +19,29 @@ use std::{
 
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
+    #[cfg(target_os = "macos")]
+    if args.peek().is_some_and(|arg| {
+        arg == "observe-macos-cargo"
+            || arg == "exec-macos-cargo-after-handshake"
+            || arg == "aggregate-macos-receipts"
+            || arg == "observe-macos-cargo-plan"
+    }) {
+        let mode = args.next().and_then(|mode| mode.into_string().ok());
+        let result = match mode.as_deref() {
+            Some("observe-macos-cargo") => macos_child_receiver::observe(args),
+            Some("observe-macos-cargo-plan") => macos_child_receiver::observe_planned_role(args),
+            Some("aggregate-macos-receipts") => macos_lane_receipt::aggregate(args),
+            _ => macos_child_receiver::exec_after_handshake(args),
+        };
+        match result {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if args
         .peek()
         .is_some_and(|argument| argument == "check-command")
@@ -98,20 +126,67 @@ fn verify_precompiled_macos_scanner(mut arguments: impl Iterator<Item = OsString
     let messages = arguments
         .next()
         .context("Cargo build message file required")?;
-    ensure!(
-        arguments.next().is_none(),
-        "only one build message file is supported"
-    );
+    let extra = arguments.next();
+    #[cfg(target_os = "macos")]
+    let scanner_receipt = if extra.as_deref() == Some(std::ffi::OsStr::new("--receipt")) {
+        let inventory = PathBuf::from(
+            arguments
+                .next()
+                .context("missing scanner receipt inventory")?,
+        );
+        let template = PathBuf::from(arguments.next().context("missing scanner receipt plan")?);
+        let output = PathBuf::from(arguments.next().context("missing scanner receipt output")?);
+        ensure!(
+            arguments.next().is_none(),
+            "unexpected scanner receipt arguments"
+        );
+        Some((inventory, template, output))
+    } else {
+        ensure!(extra.is_none(), "unexpected scanner arguments");
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    ensure!(extra.is_none(), "unexpected scanner arguments");
     let repo = PathBuf::from(env::var_os("GITHUB_WORKSPACE").context("GITHUB_WORKSPACE missing")?);
     let scanner = macos_scanner_from_build(
         &fs::canonicalize(repo)?,
         io::BufReader::new(File::open(messages)?),
     )?;
-    Ok(no_warnings::run([
+    #[cfg(target_os = "macos")]
+    let pending = scanner_receipt
+        .map(|(inventory, template, output)| -> Result<_> {
+            let raw = macos_lane_receipt::read(&template)?;
+            let plan: serde_json::Value = serde_json::from_slice(&raw)?;
+            let entries = plan["entries"]
+                .as_array()
+                .context("missing reserved scanner inventory")?;
+            ensure!(entries.len() == 1, "ambiguous reserved scanner inventory");
+            let expected = &entries[0];
+            let mut state = Sha256::new();
+            io::copy(&mut File::open(&scanner)?, &mut state)?;
+            let digest = format!("{:x}", state.finalize());
+            ensure!(
+                expected["identity"]["package"] == "cockpit-isolation"
+                    && expected["identity"]["target"] == "scanner"
+                    && expected["program"] == serde_json::json!(scanner)
+                    && expected["sha256"] == digest,
+                "reserved scanner differs from actual artifact"
+            );
+            macos_lane_receipt::Pending::new("scanner".to_owned(), &inventory, output, &plan, &raw)
+        })
+        .transpose()?;
+    let result = no_warnings::run([
         OsString::from("--"),
         scanner.into_os_string(),
         OsString::from("--test-threads=1"),
-    ]))
+    ]);
+    #[cfg(target_os = "macos")]
+    if result == 0
+        && let Some(pending) = pending
+    {
+        pending.success()?;
+    }
+    Ok(result)
 }
 
 fn run() -> Result<i32> {

@@ -18,8 +18,18 @@ use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod ordinary_main;
+#[cfg(target_os = "linux")]
+mod ordinary_offline_inputs;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_owner;
+#[cfg(target_os = "linux")]
+mod ordinary_parent;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_step_clock;
 #[cfg(target_os = "linux")]
 mod session;
 #[cfg(windows)]
@@ -122,6 +132,14 @@ impl HostedVerification {
 }
 
 pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    #[cfg(target_os = "linux")]
+    let arguments = {
+        let mut arguments = arguments.into_iter().peekable();
+        if arguments.peek().is_none() {
+            return ordinary_main::run_stdio();
+        }
+        arguments
+    };
     let arguments = std::iter::once(OsString::from("__repository-gate-execute")).chain(arguments);
     match Options::try_parse_from(arguments)
         .map_err(anyhow::Error::from)
@@ -142,6 +160,13 @@ fn run_route(options: Options) -> Result<i32> {
         .canonicalize()
         .context("resolve hosted repository")?;
     ensure!(repository.is_dir(), "hosted repository is not a directory");
+    #[cfg(target_os = "linux")]
+    let original_ordinary_cutoff =
+        if options.contract_gate_report.is_none() && options.release_plan.is_none() {
+            ordinary_step_clock::receive(&repository)?
+        } else {
+            None
+        };
     let report = resolve_target_output(&repository, &options.report)?;
     #[cfg(windows)]
     let _output_directories = super::pin_windows_hosted_output(&repository, &report)?;
@@ -158,6 +183,12 @@ fn run_route(options: Options) -> Result<i32> {
     };
     if let Some(code) = check_source_policy(&prepared)? {
         return Ok(code);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(cutoff) = original_ordinary_cutoff
+        && let Some(result) = ordinary_parent::stage_and_run_admitted(&prepared, cutoff)?
+    {
+        return Ok(if result["state"] == "passed" { 0 } else { 1 });
     }
     let (result, interrupted) = execute(&prepared)?;
     Ok(if interrupted {
@@ -245,6 +276,15 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
 }
 
 fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepared> {
+    prepare_until(repository, report, options, None)
+}
+
+fn prepare_until(
+    repository: &Path,
+    report: &Path,
+    options: Options,
+    deadline: Option<Instant>,
+) -> Result<Prepared> {
     let manifest_path = resolve_repo_file(repository, &options.manifest, "gate manifest")?;
     ensure!(
         manifest_path == repository.join(MANIFEST),
@@ -276,18 +316,25 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
         .transpose()?;
     let verification = HostedVerification::configured(repository, &route)?;
     let binary = std::env::current_exe().context("resolve hosted gate Runtime")?;
-    let (output, stop) = session::capture(
-        gate_plan_command(
-            &binary,
-            repository,
-            &manifest_path,
-            &route_path,
-            verification.as_ref(),
-        )
-        .current_dir(repository)
-        .stdin(Stdio::null()),
+    let mut route_command = gate_plan_command(
+        &binary,
+        repository,
+        &manifest_path,
+        &route_path,
+        verification.as_ref(),
+    );
+    route_command.current_dir(repository).stdin(Stdio::null());
+    #[cfg(target_os = "linux")]
+    let (output, stop) = session::capture_until(
+        &mut route_command,
         Some(VERIFICATION_NODE_TIMEOUT),
+        deadline,
     )?;
+    #[cfg(windows)]
+    let (output, stop) = {
+        let _ = deadline;
+        session::capture(&mut route_command, Some(VERIFICATION_NODE_TIMEOUT))?
+    };
     require_completed_capture(stop, "hosted route validation")?;
     if !output.status.success() {
         return Err(command_error(&output, "hosted route validation failed"));
@@ -460,7 +507,43 @@ pub(super) fn execute_gate(
     execution: &HostedExecution,
 ) -> Result<GateExecution> {
     super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution, None)
+        execute_registered_gate(prepared, gate, execution, None, None, None)
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn execute_admitted_gate(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    execution: &HostedExecution,
+    deadline: Instant,
+    phase_report: Option<&Path>,
+) -> Result<GateExecution> {
+    ensure!(
+        execution.release_plan.is_none()
+            && execution.verification.is_none()
+            && execution.contract_report.is_none()
+            && prepared.route.contract_path.is_none()
+            && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage
+            ),
+        "admitted deadline requires ordinary hosted execution"
+    );
+    ensure!(
+        phase_report.is_some()
+            == (gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND),
+        "admitted workspace coverage requires private output custody"
+    );
+    super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
+        execute_registered_gate(
+            prepared,
+            gate,
+            execution,
+            None,
+            Some(deadline),
+            phase_report,
+        )
     })
 }
 
@@ -483,7 +566,28 @@ fn require_completed_capture(stop: Option<session::Stop>, label: &str) -> Result
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
+#[derive(Debug, PartialEq)]
+pub(super) struct VerifiedHostedImpact(Value);
+
+#[cfg(target_os = "linux")]
+impl std::ops::Deref for VerifiedHostedImpact {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<VerifiedHostedImpact> {
+    verified_hosted_impact_until(prepared, None)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verified_hosted_impact_until(
+    prepared: &Prepared,
+    deadline: Option<Instant>,
+) -> Result<VerifiedHostedImpact> {
     use super::hosted_optional_impact::{copy_verified_image, route_matches, workspace_matches};
 
     if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
@@ -544,7 +648,7 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("LD_AUDIT")
         .stdin(Stdio::null());
-    let captured = session::capture(&mut command, Some(VERIFICATION_NODE_TIMEOUT));
+    let captured = session::capture_until(&mut command, Some(VERIFICATION_NODE_TIMEOUT), deadline);
     drop(image);
     let (output, stop) = captured?;
     require_completed_capture(stop, "verify hosted tested-source impact")?;
@@ -558,14 +662,14 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
             && route_matches(&prepared.route, &receipt),
         "tested-source impact does not match the executing checkout and route"
     );
-    Ok(receipt)
+    Ok(VerifiedHostedImpact(receipt))
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn optional_impact(
     prepared: &Prepared,
     gate: &GateDefinition,
-    verified: Option<&Result<Value>>,
+    verified: Option<&Result<VerifiedHostedImpact>>,
     hci: Option<&cockpit_verification::incremental_impact::HostedHciImpact>,
 ) -> Option<Value> {
     use super::hosted_optional_impact::{confirmed_unaffected_cognitive, optional_cognitive_gate};
@@ -631,7 +735,14 @@ pub(super) fn execute_workspace_subset(
     let mut inventory = tempfile::NamedTempFile::new()?;
     inventory.write_all(metadata)?;
     let result = super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution, Some(inventory.path()))
+        execute_registered_gate(
+            prepared,
+            gate,
+            execution,
+            Some(inventory.path()),
+            None,
+            None,
+        )
     })?;
     if result.exit_code == Some(0)
         && !result.timed_out
@@ -667,6 +778,8 @@ fn execute_registered_gate(
     gate: &GateDefinition,
     execution: &HostedExecution,
     workspace_metadata: Option<&Path>,
+    deadline: Option<Instant>,
+    phase_report: Option<&Path>,
 ) -> Result<GateExecution> {
     use crate::native_gate_execution::mixed_governance_paired_gate as paired;
     if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
@@ -679,11 +792,12 @@ fn execute_registered_gate(
         let capture = tempfile::Builder::new()
             .prefix(".native-paired-hosted-")
             .tempdir_in(capture_root)?;
-        let receipt = match paired::run(
+        let receipt = match paired::run_until(
             profile,
             &prepared.repository,
             capture.path(),
             VERIFICATION_NODE_TIMEOUT,
+            deadline,
         ) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -737,22 +851,23 @@ fn execute_registered_gate(
             );
         }
         let timeout = (!workspace_gate).then_some(VERIFICATION_NODE_TIMEOUT);
-        session::capture(
-            command
-                .current_dir(&prepared.repository)
-                .env("AI_COCKPIT_GATE_ID", &gate.id)
-                .env(
-                    "AI_COCKPIT_GATE_MANIFEST_DIGEST",
-                    &prepared.route.manifest_digest,
-                )
-                .env(
-                    "AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST",
-                    &prepared.route.receipt_digest,
-                )
-                .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
-                .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary),
-            timeout,
-        )
+        let command = command
+            .current_dir(&prepared.repository)
+            .env("AI_COCKPIT_GATE_ID", &gate.id)
+            .env(
+                "AI_COCKPIT_GATE_MANIFEST_DIGEST",
+                &prepared.route.manifest_digest,
+            )
+            .env(
+                "AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST",
+                &prepared.route.receipt_digest,
+            )
+            .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
+            .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary);
+        #[cfg(target_os = "linux")]
+        return session::capture_until(command, timeout, deadline);
+        #[cfg(windows)]
+        session::capture(command, timeout)
     };
     let github_event = std::env::var("GITHUB_EVENT_NAME");
     let registered_github_route = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
@@ -788,7 +903,7 @@ fn execute_registered_gate(
         }
         capture_gate(native)
     } else {
-        let mut command = registered_command(prepared, gate, execution)?;
+        let mut command = registered_command(prepared, gate, execution, phase_report)?;
         if let Some(metadata) = workspace_metadata {
             command.arg("--metadata").arg(metadata);
         }
@@ -814,11 +929,18 @@ fn execute_registered_gate(
     let (stdout, stderr) = if interrupted {
         (String::new(), String::new())
     } else if timed_out {
-        let headline = format!(
-            "hosted gate {} exceeded {} seconds",
-            gate.id,
-            VERIFICATION_NODE_TIMEOUT.as_secs()
-        );
+        let headline = if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            format!(
+                "hosted gate {} exceeded the admitted phase deadline",
+                gate.id
+            )
+        } else {
+            format!(
+                "hosted gate {} exceeded {} seconds",
+                gate.id,
+                VERIFICATION_NODE_TIMEOUT.as_secs()
+            )
+        };
         stderr_gate_timing(&headline);
         (
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -849,6 +971,7 @@ fn registered_command(
     prepared: &Prepared,
     gate: &GateDefinition,
     execution: &HostedExecution,
+    phase_report: Option<&Path>,
 ) -> Result<Command> {
     let shadow = &execution.shadow;
     let (program, args) = gate
@@ -897,7 +1020,11 @@ fn registered_command(
                 .arg("__workspace-package-tests")
                 .arg("--repo")
                 .arg(&prepared.repository)
-                .args(["--report", "target/workspace-package-coverage.json"]);
+                .arg("--report")
+                .arg(
+                    phase_report
+                        .unwrap_or_else(|| Path::new("target/workspace-package-coverage.json")),
+                );
             Ok(runtime)
         }
         "docs_parity_regression"

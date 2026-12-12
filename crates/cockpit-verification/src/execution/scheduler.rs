@@ -95,6 +95,7 @@ pub struct VerificationSupervisorLaunch {
     pub(super) arguments: Vec<String>,
     pub(super) cleanup_context: Option<SupervisorCleanupContext>,
     pub(super) task_output_capture: Option<TaskOutputCaptureConfig>,
+    pub(super) owner_deadline: Option<Instant>,
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) extra_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
 }
@@ -106,6 +107,7 @@ impl VerificationSupervisorLaunch {
             arguments,
             cleanup_context: None,
             task_output_capture: None,
+            owner_deadline: None,
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
             extra_environment: Vec::new(),
         }
@@ -117,6 +119,12 @@ impl VerificationSupervisorLaunch {
         #[cfg(not(target_os = "linux"))]
         let executable = std::env::current_exe()?;
         Ok(Self::new(executable, arguments))
+    }
+
+    #[cfg(unix)]
+    pub fn with_owner_deadline(mut self, deadline: Instant) -> Self {
+        self.owner_deadline = Some(deadline);
+        self
     }
 
     pub fn with_process_cleanup_context(

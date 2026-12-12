@@ -47,6 +47,12 @@ fn revision_binding_keeps_the_pr_and_push_lineage_checks() {
         &repo,
         &["config", "user.email", "revision-fixture@example.invalid"],
     );
+    fs::write(
+        repo.join(".gitignore"),
+        include_str!("../../../../.gitignore"),
+    )
+    .unwrap();
+    git(&repo, &["add", ".gitignore"]);
     git(&repo, &["commit", "--allow-empty", "-qm", "base"]);
     let base = git(&repo, &["rev-parse", "HEAD"]);
     let tree = git(&repo, &["rev-parse", "HEAD^{tree}"]);
@@ -100,6 +106,15 @@ fn revision_binding_keeps_the_pr_and_push_lineage_checks() {
             "ci-revision-binding-macos.json"
         });
         let receipt = receipt.is_file().then(|| {
+            if mode == ["--mac-workspace"] {
+                assert_eq!(git(&repo, &["status", "--porcelain=v1"]), "");
+                fs::write(repo.join("unrelated.json"), "{}").unwrap();
+                assert_eq!(
+                    git(&repo, &["status", "--porcelain=v1"]),
+                    "?? unrelated.json"
+                );
+                fs::remove_file(repo.join("unrelated.json")).unwrap();
+            }
             let bytes = fs::read(&receipt).unwrap();
             fs::remove_file(&receipt).unwrap();
             serde_json::from_slice::<Value>(&bytes).unwrap()

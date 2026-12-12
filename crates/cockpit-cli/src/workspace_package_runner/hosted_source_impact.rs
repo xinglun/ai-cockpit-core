@@ -1,5 +1,5 @@
 use super::{development_json, strict_subset_members, workspace_impact_plan_from_metadata};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -13,8 +13,25 @@ pub(crate) enum Selection {
         selected: Value,
         all: Value,
     },
-    Full(String),
+    Full(FullWorkspaceFallback),
 }
+
+pub(crate) enum FullWorkspaceFallback {
+    UnprovenOwnership(String),
+    SerialOnly(String),
+}
+
+impl FullWorkspaceFallback {
+    pub(crate) fn diagnostic(&self) -> &str {
+        match self {
+            Self::UnprovenOwnership(reason) | Self::SerialOnly(reason) => reason,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct UnprovenWorkspaceOwnership(String);
 
 pub(crate) fn plan(repo: &Path, changes: &[ChangedPath], receipt_digest: &str) -> Selection {
     if changes.is_empty() {
@@ -23,12 +40,12 @@ pub(crate) fn plan(repo: &Path, changes: &[ChangedPath], receipt_digest: &str) -
     let result = (|| -> Result<Selection> {
         let (plan, bytes) = resolved_plan(repo, changes, receipt_digest)?;
         let Some((selected, _)) = strict_subset_members(&plan)? else {
-            return Ok(Selection::Full(
+            return Ok(Selection::Full(FullWorkspaceFallback::SerialOnly(
                 plan["reason"]
                     .as_str()
                     .unwrap_or("workspace source closure needs all packages")
                     .to_owned(),
-            ));
+            )));
         };
         let metadata = development_json::selected_metadata(bytes.as_bytes(), selected)?;
         Ok(Selection::Partial {
@@ -37,7 +54,14 @@ pub(crate) fn plan(repo: &Path, changes: &[ChangedPath], receipt_digest: &str) -
             all: plan["allPackages"].clone(),
         })
     })();
-    result.unwrap_or_else(|error| Selection::Full(error.to_string()))
+    result.unwrap_or_else(|error| {
+        let reason = error.to_string();
+        Selection::Full(if error.is::<UnprovenWorkspaceOwnership>() {
+            FullWorkspaceFallback::UnprovenOwnership(reason)
+        } else {
+            FullWorkspaceFallback::SerialOnly(reason)
+        })
+    })
 }
 
 fn resolved_plan(
@@ -122,20 +146,23 @@ fn owned_inputs(changes: &[ChangedPath]) -> Result<Vec<ChangedPath>> {
             .path
             .strip_prefix("crates/")
             .and_then(|rest| rest.split_once('/'))
-            .with_context(|| {
-                format!(
+            .ok_or_else(|| {
+                UnprovenWorkspaceOwnership(format!(
                     "workspace input has no proven package owner: {}",
                     change.path
-                )
+                ))
             })?;
-        anyhow::ensure!(
-            !owner.is_empty()
-                && owned.ends_with(".rs")
-                && (owned.starts_with("src/") || owned.starts_with("tests/"))
-                && !change.path.starts_with("crates/cockpit-verification/src/"),
-            "workspace input is shared or not a bounded Rust source: {}",
-            change.path
-        );
+        if owner.is_empty()
+            || !owned.ends_with(".rs")
+            || !(owned.starts_with("src/") || owned.starts_with("tests/"))
+            || change.path.starts_with("crates/cockpit-verification/src/")
+        {
+            return Err(UnprovenWorkspaceOwnership(format!(
+                "workspace input is shared or not a bounded Rust source: {}",
+                change.path
+            ))
+            .into());
+        }
         inputs.push(change.clone());
     }
     Ok(inputs)
@@ -223,7 +250,15 @@ mod tests {
             let Selection::Full(message) = plan(&repo, &[input], "sha256:fixture") else {
                 panic!("unknown or shared changes must run the existing full path")
             };
-            assert!(message.contains(reason), "{message}");
+            assert!(
+                message.diagnostic().contains(reason),
+                "{}",
+                message.diagnostic()
+            );
+            assert_eq!(
+                matches!(message, FullWorkspaceFallback::UnprovenOwnership(_)),
+                reason != "ambiguous"
+            );
         }
         let docs =
             owned_inputs(&[change("docs/reference/commands.md", ChangeKind::Modified)]).unwrap();

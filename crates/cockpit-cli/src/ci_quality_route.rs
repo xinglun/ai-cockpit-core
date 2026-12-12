@@ -332,6 +332,8 @@ fn evaluate_contract(repo: &Path) -> Result<()> {
 fn run_hosted_gates(repo: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
 
+    use crate::local_repository_gates::hosted::ordinary_step_clock::OriginalStepStart;
+    let started = OriginalStepStart::observe()?;
     verify_hosted_observer(repo)?;
     let contract = env::var("ROUTE_CONTRACT_PATH")?;
     let has_contract = !contract.is_empty();
@@ -356,14 +358,16 @@ fn run_hosted_gates(repo: &Path) -> Result<()> {
         "shadow checker checksum",
     )?;
     let digest = fs::read_to_string(checksum)?;
-    Err(hosted_gate_command(
+    let mut command = hosted_gate_command(
         repo,
         &runtime,
         &verification_repository,
         &checker,
         digest.trim_end_matches('\n'),
         has_contract,
-    )
-    .exec())
-    .context("start registered hosted repository gate")
+    );
+    if !has_contract && env::var("EVENT_NAME").as_deref() == Ok("pull_request") {
+        command.stdin(std::process::Stdio::from(started.seal(repo, &runtime)?));
+    }
+    Err(command.exec()).context("start registered hosted repository gate")
 }

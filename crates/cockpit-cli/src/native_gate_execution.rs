@@ -787,11 +787,30 @@ pub(crate) fn run_supervised_command(
     command: VerificationCommand,
     capture_directory: &Path,
 ) -> Result<VerificationReceipt> {
+    run_supervised_command_until(command, capture_directory, None)
+}
+
+pub(crate) fn run_supervised_command_until(
+    command: VerificationCommand,
+    capture_directory: &Path,
+    deadline: Option<std::time::Instant>,
+) -> Result<VerificationReceipt> {
     let supervisor = VerificationSupervisorLaunch::for_current_executable(vec![
         "__verification-supervisor".into(),
     ])
     .context("resolve native gate Runtime")?
     .with_task_output_capture(capture_directory, MAX_TASK_OUTPUT_CAPTURE_BYTES);
+    #[cfg(unix)]
+    let supervisor = if let Some(deadline) = deadline {
+        supervisor.with_owner_deadline(deadline)
+    } else {
+        supervisor
+    };
+    #[cfg(not(unix))]
+    ensure!(
+        deadline.is_none(),
+        "absolute owner deadline is not supported"
+    );
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> Result<std::process::Child, String>| spawn(),
     );

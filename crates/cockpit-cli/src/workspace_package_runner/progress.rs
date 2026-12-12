@@ -2,6 +2,7 @@ use super::{COVERAGE_PATH, WORKSPACE_PACKAGE_GATE_ID};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Instant,
@@ -26,6 +27,8 @@ struct GroupProgress {
     started_at_ms: Option<u128>,
     stopped_at_ms: Option<u128>,
     duration_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported_cargo_phases: Option<ReportedCargoPhases>,
 }
 
 pub(super) struct Progress {
@@ -81,6 +84,7 @@ impl Progress {
                                 started_at_ms: None,
                                 stopped_at_ms: None,
                                 duration_ms: None,
+                                reported_cargo_phases: None,
                             },
                         )
                     })
@@ -89,9 +93,16 @@ impl Progress {
         }
     }
 
-    pub(super) fn observe(&self, id: &str, running: bool) {
+    pub(super) fn observe(&self, id: &str, running: bool, capture_directory: &Path) {
         if let Ok(mut groups) = self.groups.lock() {
-            self.record(&mut groups, id, running, self.started.elapsed().as_millis());
+            let sampled_at_ms = self.started.elapsed().as_millis();
+            if !running
+                && let Some(group) = groups.get_mut(id)
+                && group.phase == GroupPhase::Running
+            {
+                group.reported_cargo_phases = diagnose_cargo_phases(id, capture_directory);
+            }
+            self.record(&mut groups, id, running, sampled_at_ms);
         }
     }
 
@@ -142,9 +153,125 @@ impl Progress {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportedCargoPhases {
+    cargo_finished_ms: Option<u64>,
+    libtest_finished_ms: Option<u64>,
+    build_lock_message_count: usize,
+}
+
+fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
+    if !matches!(
+        id,
+        "cockpit-cli/test/collaboration_scenario_matrix"
+            | "cockpit-cli/test/contract_amendment_processes"
+            | "cockpit-cli/test/repository_prechecks_regression"
+    ) {
+        return None;
+    }
+    let (stdout, stderr) = cockpit_verification::task_output_capture_paths(root, id);
+    let stdout = read_diagnostic_stream(&stdout)?;
+    let stderr = read_diagnostic_stream(&stderr)?;
+    Some(parse_cargo_phases(&stdout, &stderr))
+}
+
+fn read_diagnostic_stream(path: &Path) -> Option<String> {
+    const LIMIT: u64 = 256 * 1024;
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != metadata.len() {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
+    use crate::no_warnings::strip_ansi_csi;
+
+    let mut compile = Vec::new();
+    let mut running_count = 0;
+    let mut build_lock_message_count = 0;
+    for raw in stderr.lines() {
+        let line = strip_ansi_csi(raw);
+        let line = line.trim_start();
+        if line.starts_with("Finished `test` profile")
+            && let Some((_, elapsed)) = line.rsplit_once(" in ")
+        {
+            compile.push(reported_millis(elapsed));
+        } else if line.starts_with("Running ") {
+            running_count += 1;
+        } else if line == "Blocking waiting for file lock on build directory" {
+            build_lock_message_count += 1;
+        }
+    }
+    let libtest = stdout
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("test result: ")?;
+            let (_, elapsed) = line.rsplit_once("; finished in ")?;
+            Some(reported_millis(elapsed))
+        })
+        .collect::<Vec<_>>();
+    ReportedCargoPhases {
+        cargo_finished_ms: if compile.len() == 1 { compile[0] } else { None },
+        libtest_finished_ms: if running_count == 1 && libtest.len() == 1 {
+            libtest[0]
+        } else {
+            None
+        },
+        build_lock_message_count,
+    }
+}
+
+fn reported_millis(text: &str) -> Option<u64> {
+    let seconds = text.strip_suffix('s')?;
+    let (minutes, seconds) = seconds.split_once("m ").unwrap_or(("0", seconds));
+    let (whole, fraction) = seconds.split_once('.').unwrap_or((seconds, "0"));
+    if whole.is_empty()
+        || fraction.is_empty()
+        || fraction.len() > 3
+        || ![minutes, whole, fraction]
+            .iter()
+            .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let fractional = fraction.parse::<u64>().ok()? * 10_u64.pow(3 - fraction.len() as u32);
+    minutes
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(60_000)?
+        .checked_add(whole.parse::<u64>().ok()?.checked_mul(1000)?)?
+        .checked_add(fractional)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_phase_diagnostic_does_not_convert_ambiguous_output_into_timing() {
+        let cargo = "\x1b[32m    Finished\x1b[0m `test` profile [unoptimized] target(s) in 1m 02.34s\nRunning tests/a.rs (target/a)\nBlocking waiting for file lock on build directory";
+        let tests = "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.45s";
+        let parsed = parse_cargo_phases(tests, cargo);
+        assert_eq!(parsed.cargo_finished_ms, Some(62_340));
+        assert_eq!(parsed.libtest_finished_ms, Some(23_450));
+        assert_eq!(parsed.build_lock_message_count, 1);
+        let ambiguous =
+            parse_cargo_phases(&format!("{tests}\n{tests}"), &format!("{cargo}\n{cargo}"));
+        assert_eq!(ambiguous.cargo_finished_ms, None);
+        assert_eq!(ambiguous.libtest_finished_ms, None);
+        assert_eq!(reported_millis("18446744073709551615m 1s"), None);
+    }
 
     #[test]
     fn interrupted_group_remains_visible_without_a_coverage_claim() {

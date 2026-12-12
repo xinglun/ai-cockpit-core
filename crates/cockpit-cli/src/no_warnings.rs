@@ -170,7 +170,7 @@ fn run_command(
     exact_selectors: Option<BTreeSet<String>>,
 ) -> i32 {
     let require_test_result = require_test_result || exact_selectors.is_some();
-    let mut process = match Command::new(&command[0])
+    let process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -182,6 +182,13 @@ fn run_command(
             return 1;
         }
     };
+    finish_spawned_command(process, require_test_result, exact_selectors)
+}
+pub(crate) fn finish_spawned_command(
+    mut process: std::process::Child,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
     let stdout_thread = thread::spawn(move || {
@@ -322,7 +329,7 @@ pub fn warning_diagnostics(output: &str) -> Vec<String> {
         .collect()
 }
 
-fn strip_ansi_csi(input: &str) -> String {
+pub(crate) fn strip_ansi_csi(input: &str) -> String {
     let characters = input.chars().collect::<Vec<_>>();
     let mut output = String::with_capacity(input.len());
     let mut index = 0;

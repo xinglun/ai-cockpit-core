@@ -4,11 +4,12 @@ use std::{
     os::unix::process::CommandExt,
     process::{self, Child, Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 unsafe extern "C" {
     fn setsid() -> i32;
+    fn getppid() -> i32;
     fn getsid(pid: i32) -> i32;
     fn getpgid(pid: i32) -> i32;
 }
@@ -59,6 +60,33 @@ fn run(mode: &str) -> io::Result<i32> {
                     "fixture child did not enter its own session and process group",
                 ));
             }
+        }
+        "paired-detached-timeout" => {
+            let mut child = spawn_sleep(true)?;
+            let identity = format!(
+                "{} {} {}\n",
+                unsafe { getppid() },
+                process::id(),
+                child.id()
+            );
+            emit(identity.as_bytes(), b"")?;
+            return Ok(child.wait()?.code().unwrap_or(1));
+        }
+        "paired-surviving-marker" => {
+            let release = env::var_os("PAIRED_RELEASE")
+                .ok_or_else(|| io::Error::other("missing paired fixture marker"))?;
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while !fs::exists(&release)? {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "paired fixture marker",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let identity = format!("{} {}\n", unsafe { getppid() }, process::id());
+            emit(identity.as_bytes(), b"")?;
         }
         "normal-output" => emit(b"normal local output", b"")?,
         "late-warning" => {
