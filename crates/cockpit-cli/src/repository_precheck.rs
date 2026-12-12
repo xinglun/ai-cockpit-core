@@ -23,6 +23,7 @@ use windows_workflow_commands::{
 };
 
 mod windows_shard_policy;
+mod windows_task_parity;
 pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
 
 mod hosted_runner_policy;
@@ -814,7 +815,7 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
 
     check_independent_validation_dependencies(&ci)?;
     check_windows_split_policy(&ci)?;
-    windows_workflow_commands::validate_windows_task_parity_registration(root, &ci)?;
+    windows_task_parity::validate_windows_task_parity_registration(root, &ci)?;
     check_macos_workspace_policy(&ci)?;
     check_development_route_policy(root, &ci)?;
     check_hosted_verification_artifact_contract(
