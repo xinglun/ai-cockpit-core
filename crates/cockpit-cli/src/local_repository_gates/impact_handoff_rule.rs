@@ -21,3 +21,14 @@ macro_rules! same_candidate_impact {
 }
 
 pub(super) use same_candidate_impact;
+
+macro_rules! selected_gate_membership {
+    ($current_impact_membership:expr, $route_membership:expr) => {
+        match $current_impact_membership {
+            Some(selected) => selected,
+            None => $route_membership,
+        }
+    };
+}
+
+pub(crate) use selected_gate_membership;

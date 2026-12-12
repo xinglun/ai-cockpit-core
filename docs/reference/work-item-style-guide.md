@@ -66,8 +66,7 @@ boundary, not an authorization to edit or finish.
 ## Prefer the smallest sufficient process
 
 Use the existing lifecycle and verification capabilities. Add a field, gate,
-or approval step only when it preserves review or audit value. Select the
-repository's proportional Light/Standard/Strict profile; a stronger
+or approval step only when it preserves review or audit value. Choose the required checks for this Work Item; a stronger
 Verification Tier is not the same thing as stronger Evidence Assurance.
 
 ## Record executable verification

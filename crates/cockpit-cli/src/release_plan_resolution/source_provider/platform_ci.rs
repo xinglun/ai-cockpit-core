@@ -189,6 +189,8 @@ fn verify_bound_plan(
     ensure!(
         reported["kind"] == "ci_platform_selection"
             && reported["lane"] == "ordinary"
+            && reported.get("profile").is_none()
+            && reported["fallbackReason"].is_null()
             && impact["kind"] == "ci_tested_impact"
             && binding_matches(reported)
             && binding_matches(impact),
@@ -214,10 +216,7 @@ fn verify_bound_plan(
             == json!({"state":"confirmed","baseRevision":evidence.base_revision,"changes":expected_changes}),
         "reported impact disagrees with independently observed Git changes"
     );
-    let profile = reported["profile"]
-        .as_str()
-        .context("missing platform plan profile")?;
-    let selected = select_platform_suites(PR, profile, Some(&changes));
+    let selected = select_platform_suites(PR, Some(&changes));
     ensure!(
         !selected.full && reported["selection"] == selection_value(selected),
         "platform omission is not confirmed by shared impact policy"
@@ -330,12 +329,10 @@ mod tests {
             .as_str()
             .into();
         plan["kind"] = "ci_platform_selection".into();
-        plan["profile"] = "standard".into();
         plan["lane"] = "ordinary".into();
         plan["testedImpactDigest"] = impact["receiptDigest"].clone();
         plan["selection"] = selection_value(select_platform_suites(
             PR,
-            "standard",
             Some(&[("modified", "README.md")]),
         ));
         let authorize = |impact: &Value, plan: &Value, paths: &[&str]| {

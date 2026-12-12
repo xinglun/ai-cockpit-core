@@ -53,6 +53,42 @@ pub(crate) const WORKSPACE_PACKAGE_GATE_COMMAND: [&str; 15] = [
     "target/workspace-package-coverage.json",
 ];
 
+pub(crate) const WORKSPACE_PACKAGE_GATE_ID: &str = "workspace_package_tests";
+const COVERAGE_PATH: &str = "target/workspace-package-coverage.json";
+
+pub(crate) fn passed_workspace_coverage_digest(repo: &Path) -> anyhow::Result<String> {
+    let path = crate::local_repository_gates::resolve_repo_file(
+        repo,
+        Path::new(COVERAGE_PATH),
+        "workspace package coverage receipt",
+    )?;
+    let bytes = crate::read_bounded_regular(repo, &path)?;
+    let report: serde_json::Value =
+        serde_json::from_slice(&bytes).context("read workspace package coverage receipt")?;
+    anyhow::ensure!(
+        report["schemaVersion"] == 1
+            && report["state"] == "passed"
+            && report["complete"].as_bool().is_some_and(|complete| {
+                report["coverage"]
+                    == if complete {
+                        "workspace_complete"
+                    } else {
+                        "development_partial"
+                    }
+            })
+            && report["planned"].as_array().is_some_and(|planned| {
+                !planned.is_empty()
+                    && planned
+                        .iter()
+                        .all(|package| package.as_str().is_some_and(|value| !value.is_empty()))
+            })
+            && report["executed"] == report["planned"]
+            && report["omitted"].as_array().is_some_and(Vec::is_empty),
+        "workspace package coverage receipt does not establish successful execution"
+    );
+    Ok(cockpit_core::Digest::sha256_bytes(&bytes).to_string())
+}
+
 pub(crate) const DEVELOPMENT_PACKAGE_PLAN: &str = "package-plan.json";
 pub(crate) const DEVELOPMENT_PACKAGE_REPORT: &str = "package-report.json";
 

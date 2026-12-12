@@ -199,7 +199,7 @@ fn check_predecessor_and_source(workflow: &str) -> Result<(), Fault> {
         ],
         "release source policy is missing fail-closed bindings: ",
     )?;
-    let plan = "name: Plan the strict release quality route";
+    let plan = "name: Plan the full release quality route";
     if first_index(preflight, "name: Build the shared Rust route tool once", 42)?
         > first_index(preflight, plan, 42)?
     {
@@ -742,12 +742,12 @@ const RULES: &[Rule] = &[
     Rule::RequireIn(
         Input::SourceRoute,
         r#""--stage", "release""#,
-        "release routing must use the release stage floor",
+        "release routing must use the explicit release stage",
     ),
     Rule::RequireIn(
-        Input::SourceRoute,
-        r#"["--profile", "strict"]"#,
-        "release routing must explicitly require the strict profile",
+        Input::PlanAdapter,
+        "validate_release_execution_receipt",
+        "release must bind execution to the complete registered gate inventory",
     ),
     Rule::Require(
         "target/release-quality-route.json",

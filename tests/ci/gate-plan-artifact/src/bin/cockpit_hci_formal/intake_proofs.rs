@@ -14,6 +14,7 @@ use intake_ci_proofs::{
     HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS,
     HOSTED_PROOF_PHASE_COMPLETION, HOSTED_PROOF_PHASE_COMPLETION_INPUTS,
     PARALLEL_CANDIDATE_IMPACT_INPUTS, PARALLEL_CANDIDATE_IMPACT_REPORT,
+    NATIVE_GATE_IMPACT_MEMBERSHIP,
     PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE, PARALLEL_CANDIDATE_RECEIPT_NEGATIVE,
     PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS,
     VERIFIED_NO_CHANGE_DEVELOPMENT, VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS,
@@ -28,6 +29,7 @@ pub(super) use intake_slot_proofs::{
     PARALLEL_SCOPE_OBSERVATION_INPUTS,
 };
 use intake_slot_proofs::{
+    SHARED_PARALLEL_SLOT_STORE_INPUTS,
     PARALLEL_SLOT_AUTHORITY,
     PARALLEL_SLOT_BORROWED_ACTION_NEGATIVE,
     PARALLEL_SLOT_PENDING_RECOVERY_NEGATIVE,
@@ -1135,6 +1137,7 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_legacy_tier_replay", "negativeLegacyTierReplay", &LEGACY_TIER_REPLAY),
     ("cockpit_verus_negative_managed_timeout_binding", "negativeManagedTimeoutBinding", &MANAGED_TIMEOUT_RECONCILIATION),
     ("cockpit_verus_negative_managed_timeout_kernel", "negativeManagedTimeoutKernel", &MANAGED_TIMEOUT_KERNEL),
     ("cockpit_verus_negative_unbound_composition_scope", "negativeUnboundCompositionScope", &COMPOSITION_REGISTERED_SCOPE_UNBOUND),
@@ -1143,6 +1146,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_phantom_projection", "negativeRetryWithoutPublishedProjection", &PHANTOM_RECOVERY_PROJECTION_NEGATIVE),
     ("cockpit_verus_negative_archived_process_owner", "negativeArchivedProcessOwnerContact", &ARCHIVED_PROCESS_OWNER_NEGATIVE),
     ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
+    ("cockpit_verus_native_gate_membership_negative", "negativeUnselectedNativeGate", &NATIVE_GATE_IMPACT_MEMBERSHIP),
     ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
     ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
@@ -1541,6 +1545,7 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/release_version_route/tests.rs",
     ".github/workflows/release.yml",
     "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/repository_precheck/revision_diagnostics.rs",
     "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/full_source_policy.rs",
     "crates/cockpit-cli/tests/version_consistency.rs",
     "crates/cockpit-release/src/version_consistency.rs",
@@ -1655,22 +1660,23 @@ const SHARED_PARALLEL_SLOT_PUBLICATION: ProofRegistration = ProofRegistration {
     assertion: "assert(published)",
 };
 
-const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
-    "crates/cockpit-git/src/lib.rs",
-    "crates/cockpit-repository/src/coordination_store.rs",
-    "crates/cockpit-repository/src/evidence_store.rs",
-    "crates/cockpit-repository/src/legacy_closeout_source.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/publication_tests.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
-    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
-    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
-    "crates/cockpit-repository/tests/parallel_boundary.rs",
+const LEGACY_TIER_REPLAY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/legacy_tier_replay.rs",
+    positive: "legacy_tier_replay::tier_inputs_require_both_historical_formats",
+    negative: "legacy_tier_replay::old_receipt_cannot_apply_a_tier_to_a_current_manifest",
+    assertion: "assert(allowed)",
+};
+
+const LEGACY_TIER_REPLAY_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/gate_wire_schema.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-cli/src/dispatch/legacy_tier_replay_rule.rs",
+    "crates/cockpit-verification/src/gate_plan.rs",
 ];
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("legacyTierReplay", &LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS),
     ("sharedParallelSlotStore", &SHARED_PARALLEL_SLOT_STORE, SHARED_PARALLEL_SLOT_STORE_INPUTS),
     ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
     ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),

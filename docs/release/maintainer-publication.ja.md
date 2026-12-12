@@ -29,16 +29,9 @@ capabilityClaims:
 
 ### CI quality gate と Runtime shadow の境界
 
-CI は versioned `repository_gate_manifest.json` を canonical gate set とします。型付き
-receipt は changed paths、Contract risk、workflow stage から累積的な `light`、
-`standard`、`strict` coverage を選択します。unknown、release-owned、high-risk、merge、
-release inputs は `strict` へ fail closed します。runner は Git revisions、Contract と
-manifest digest を検証し、receipt の順序付き gate ID だけを実行します。任意 command
-で置換できません。
+登録済みのゲート manifest を基準とします。開発 CI は候補の実差分から影響を受ける検査を実行し、影響が不明なら保守的に範囲を広げます。Release はすべての必須検査を新たに実行し、CI 結果を再利用しません。どちらも検証したソースと順序付きゲート ID に証拠を結び付けます。詳細は [CI と Release の証拠](../reference/ci-release-evidence.ja.md) を参照してください。
 
-release source quality は常に `strict` を要求します。manifest-owned Cargo gates は
-deterministic package-by-package tests を使い、CI と release は route/gate receipts を
-upload します。`.gitattributes` は source archive から `.ai` と generated roots を除外し、
+`.gitattributes` は source archive から `.ai` と generated roots を除外し、
 Cargo sources と lockfile を保持します。
 
 `cockpit-runtime-shadow-policy --execute` のレシートは、ルートジョブで検証した Runtime と
@@ -105,7 +98,7 @@ Intel 単一対象公開には、まだ Release のない annotated tag と Inte
 この節のコマンドは Work Item 管理下の候補用です。クリーンソースでは上記の workflow プレビューを使います。
 
 tag は release source を凍結します。workflow は tag の peeled commit を読み、失敗した tag は永久に保持されます。そのため
-`git tag -a` の**前**に、候補に対して strict release route の軽量層を実行します。
+`git tag -a` の**前**に、候補の事前検証を実行します。
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \

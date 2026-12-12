@@ -41,6 +41,7 @@ fn main() {
     let mut original = std::env::args_os().skip(1);
     if let (Some(mode), None) = (original.next(), original.next())
         && let Some(mode) = mode.to_str()
+        && mode != "--pending-parity-regression"
     {
         println!("native governance fixture executed: {mode}");
     }
@@ -145,6 +146,7 @@ fn run() -> Result<(), String> {
         )?;
         check_pending_parity(workspace.path(), true)?;
         println!("pending parity registry regression passed");
+        println!("native governance fixture executed: --pending-parity-regression");
         return Ok(());
     }
     if let [mode] = arguments.as_slice()

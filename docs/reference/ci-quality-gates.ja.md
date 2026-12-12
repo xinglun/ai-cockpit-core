@@ -13,17 +13,7 @@ verificationGate: docs_acceptance
 
 # CI Contract 対応品質ゲート
 
-AI Cockpit はリソースを意識した品質ルートを使用します。すべての変更で
-最も高価な検査を無条件に実行する設計ではありません。
-
-- `light`：ドキュメントだけの変更に対する集中検査
-- `standard`：ソース、テスト、workspace 検査を追加
-- `strict`：ガバナンス、workflow、release-owned、高リスク、未知の表面で必須
-
-ステージ下限とリスクのエスカレーションは profile を引き上げます。要求された
-profile は自動判定を引き上げることだけができ、下げることはできません。
-canonical manifest はコマンド一覧を定義し、route receipt は manifest、Git の
-base/head、変更パス、Contract のパス/digest、有順序の gate ID を束ねます。
+開発 CI は実際の Git 差分とゲート manifest に登録された依存関係から検査を選びます。route receipt は manifest、Git の base/head、変更パス、Contract のパスとダイジェスト、順序付きのゲート ID を束ねます。影響を特定できなければ検査範囲を保守的に広げ、スキップとは見なしません。Release は必要な検査を独立して全件再実行します。詳細は [CI と Release の証拠](ci-release-evidence.ja.md) を参照してください。
 
 Pull Request 向けにこのワークフローを初めて有効にする前に、信頼済みの
 ベースコミットに Rust の `__resolve-work-item` コマンドを含めてください。
@@ -32,7 +22,7 @@ CI は固定されたベースからリゾルバーをビルドして確認し�
 
 ## Rust によるルート選択とゲート
 
-active Contract がある standard/strict の Pull Request では、CI はリポジトリの
+active Contract がある Pull Request では、CI はリポジトリの
 コマンドを実行する前に read-only Rust gate を実行します。
 
 ```text
@@ -74,9 +64,7 @@ base と一致し、重複した誤失敗を防ぎます。review の権威は P
 Pull Request 実行は workflow/PR の concurrency group を共有し、
 `cancel-in-progress` は Pull Request event にだけ設定します。同じ PR の新しい commit
 は古い実行を supersede しますが、`main` push と immutable な release workflow はこの
-方針で cancel されません。dynamic route は最初の小さな job で計画され、documentation-only
-の `light` route では Windows workspace job を省略します。`standard` と `strict` ではこの job を実行します。これはコスト選択であり、選択した profile の必須検査を弱める
-ものではありません。
+方針で cancel されません。初期 job がルートを計算します。検証済みのプラットフォーム選択で影響なしと判定された場合だけ Windows と V1 oracle を省略します。選択失敗時はフォールバックを使用し、成功とは見なしません。
 
 gate 選択の前に active Work Item Summary があれば検査します。`checkpointed` または
 `finish_ready` は checkpoint をちょうど 1 件持ち、`finish_ready` は green preflight に
@@ -138,7 +126,7 @@ request は明示的な `--repo` を持ち、repository Evidence は分離され
 
 CI `route` は共有 Rust ビルド前に `tests/ci/repository-prechecks/Cargo.toml` の Rust ランチャーを実行します。release入力計画はworkflowソースを最初のresolver build前に検査し、release preflightは正確な不変release-sourceをroute tool build前に検査します。元ソースの既存検査を再利用し、旧ソースに新wrapperを要求しません。hosted宣言コマンドも同じ前提を使用します。canonical manifestは全既存ゲートを維持し、軽量前提とその回帰を追加します。全選択ゲートが推移的に依存し、失敗は依存コマンドをblockし、coverage成功とはしません。source／manifest／route／commandの束縛は維持し、古い／別由来の成功reportを暗黙に再利用しません。
 
-`windows-runtime-suites` は元の十三Rustコマンドを `boundaries` と `repository-library` の隔離二組に分け、`max-parallel: 2`／`fail-fast: false` で各一回実行します。完全repository libと厳格workspace Clippyを保ち、部分テストで置換しません。成功時だけのmarkerはsuite、repository、run／attempt、元source／tested receiptを束縛します。失敗時も診断revisionをuploadします。既存名 `windows-runtime` はmatrix全成功と同一runの二artifact／成功marker一致を確認してから成功します。欠落、失敗、取消、別由来を拒否し、light routeはWindowsをskipします。テスト結果cache、新action、credentialは追加しません。
+`windows-runtime-suites` は影響のある `boundaries` と `repository-library` を `max-parallel: 2`／`fail-fast: false` で実行します。選択に失敗した場合は両方を実行します。各組は登録された検査を一度だけ実行し、`windows-runtime` はその回に選択された組の成果物と成功マーカーを照合します。マーカーは組、リポジトリ、run／attempt、検証したリビジョンに結び付きます。欠落・失敗・キャンセル・別実行の結果は必要な証拠の代わりになりません。影響なしで省略した組には実行証拠がありません。
 
 効果は同等な実CIだけで比較します。同じroute、全command、runner／toolchain、source／native laneでroute、quality、二suite、aggregate、全体wall timeと合計runner timeを記録します。隔離suiteではcompileが重複し得ます。構造上の並列化は実装済みでも、比較可能な承認済みhosted evidenceまでは実測速度／cost効果は未測量です。実装runと文書だけのcloseout runを同じbaselineにしません。
 

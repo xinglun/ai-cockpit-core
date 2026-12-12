@@ -18,6 +18,8 @@ mod tested_impact_revision_git;
 
 #[path = "../../../../../crates/cockpit-verification/src/gate_scope_matching.rs"]
 mod gate_scope_matching;
+#[path = "../../../../../crates/cockpit-verification/src/gate_wire_schema.rs"]
+mod gate_wire_schema;
 #[path = "../../../../../crates/cockpit-verification/src/incremental_impact/selection.rs"]
 mod selection;
 #[path = "../../../../../crates/cockpit-verification/src/incremental_impact/hosted_hci.rs"]
@@ -1433,7 +1435,7 @@ mod tests {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert_eq!(gate["minimumProfile"], "light");
+            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
             assert_eq!(
                 gate["command"].as_array().unwrap().last().unwrap(),
                 selector
@@ -1953,7 +1955,7 @@ mod required_workspace_timeout_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered native timeout gate");
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
         let mut result = gate.clone();
         result["state"] = json!("passed");
@@ -2000,7 +2002,7 @@ mod required_dependency_audit_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered dependency audit gate");
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
         let mut result = gate.clone();
         result["state"] = json!("passed");
@@ -2051,7 +2053,7 @@ mod required_receipt_replacement_regression {
                 .iter()
                 .find(|gate| gate["id"] == *id)
                 .expect("registered receipt gate");
-            assert_eq!(gate["minimumProfile"], "light");
+            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
             assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
             let mut result = gate.clone();
             result["state"] = json!("passed");
@@ -2100,7 +2102,7 @@ mod required_composition_outcome_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered composition gate");
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         assert_eq!(
             gate["command"].as_array().unwrap().last().unwrap(),
             "composition::composition_outcome_adapter_tests::"
@@ -2159,7 +2161,7 @@ mod required_verification_restart_regression {
             .iter()
             .find(|gate| gate["id"] == gate_id)
             .expect("native #34 gate registration");
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         let expected_impact = proof
             .2
             .iter()
@@ -2252,7 +2254,7 @@ mod required_activation_publication_prefix_regression {
             .iter()
             .find(|gate| gate["id"] == gate_id)
             .unwrap();
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         let expected_impact = proof
             .2
             .iter()
@@ -2394,7 +2396,7 @@ mod required_ordinary_finish_regression {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert_eq!(gate["minimumProfile"], "light");
+            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
             assert_eq!(gate["command"], json!(command));
             assert_eq!(
                 gate["impactInputs"]
@@ -2482,7 +2484,7 @@ mod required_archived_verification_derivative_regression {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert_eq!(gate["minimumProfile"], "light");
+            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
             let mut command = vec![
                 "cargo",
                 "test",
@@ -2565,7 +2567,7 @@ mod required_archived_verification_derivative_regression {
             .iter()
             .find(|gate| gate["id"] == *gate_id)
             .expect("exact native gate");
-        assert_eq!(gate["minimumProfile"], "light");
+        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
         assert_eq!(
             gate["command"],
             json!([

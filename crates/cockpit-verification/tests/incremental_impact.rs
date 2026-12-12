@@ -123,6 +123,107 @@ fn control_plane_change_falls_back_to_full() {
 }
 
 #[test]
+fn production_readme_only_does_not_schedule_unrelated_workspace_checks() {
+    use cockpit_verification::gate_plan::{GatePlanInput, load_manifest, plan_gate_route};
+    use cockpit_verification::incremental_impact::hosted_hci_impact;
+    use serde_json::json;
+    let manifest_bytes = include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+    let manifest_json = serde_json::from_slice(manifest_bytes).unwrap();
+    let manifest = load_manifest(manifest_bytes).unwrap();
+    let required = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let expensive = [
+        "workspace_clippy",
+        "workspace_format",
+        "workspace_package_tests",
+    ];
+    for path in ["README.md", "README.ja.md", "README.zh-CN.md"] {
+        let changes = [modified(path)];
+        let ordinary = select_manifest_development_gates(&manifest, &required, &changes, false);
+        assert_eq!(ordinary.mode, SelectionMode::Incremental, "{path}");
+        assert!(
+            ordinary
+                .gate_ids
+                .iter()
+                .any(|id| id == "docs_governance_integrity")
+        );
+        assert!(ordinary.gate_ids.iter().any(|id| id == "docs_acceptance"));
+        for id in expensive {
+            assert!(
+                !ordinary.gate_ids.iter().any(|gate| gate == id),
+                "{path} schedules {id}"
+            );
+        }
+        let route = serde_json::to_value(
+            plan_gate_route(
+                &manifest,
+                &GatePlanInput {
+                    base_revision: "a".repeat(40),
+                    head_revision: "b".repeat(40),
+                    stage: "pull_request".into(),
+                    risk: "normal".into(),
+                    manifest_digest: cockpit_core::Digest::sha256_bytes(manifest_bytes).to_string(),
+                    changed_paths: vec![path.into()],
+                    ..GatePlanInput::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut hosted = json!({
+            "schemaVersion": 1,
+            "kind": "ci_tested_impact",
+            "eventName": "pull_request",
+            "sourceHeadRevision": route["headRevision"],
+            "testedManifestDigest": route["manifestDigest"],
+            "testedRevision": "c".repeat(40),
+            "testedTree": "d".repeat(40),
+            "receiptDigest": "sha256:fixture",
+            "observation": {"state": "confirmed", "changes": changes},
+        });
+        let impact = hosted_hci_impact(&manifest_json, &route, &hosted).unwrap();
+        for id in expensive {
+            assert!(
+                impact.unchanged_gate_ids.contains(id),
+                "hosted {path} schedules {id}"
+            );
+        }
+        assert!(!impact.unchanged_gate_ids.contains("docs_acceptance"));
+        hosted["observation"]["state"] = json!("unknown");
+        assert!(hosted_hci_impact(&manifest_json, &route, &hosted).is_none());
+        let release = select_manifest_development_gates(&manifest, &required, &changes, true);
+        assert_eq!(release.gate_ids, required, "{path}");
+    }
+    let rust = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("crates/cockpit-core/src/lib.rs")],
+        false,
+    );
+    for id in expensive {
+        assert!(
+            rust.gate_ids.iter().any(|gate| gate == id),
+            "Rust omitted {id}"
+        );
+    }
+    let doc_input = select_manifest_development_gates(
+        &manifest,
+        &required,
+        &[modified("docs/reference/commands.md")],
+        false,
+    );
+    assert!(
+        doc_input
+            .gate_ids
+            .iter()
+            .any(|gate| gate == "workspace_package_tests")
+    );
+}
+
+#[test]
 fn production_manifest_conservatively_omits_only_independent_gates() {
     let manifest: cockpit_verification::gate_plan::GateManifest = serde_json::from_str(
         include_str!("../../../tests/ci/repository_gate_manifest.json"),
@@ -275,6 +376,8 @@ fn production_manifest_conservatively_omits_only_independent_gates() {
     }
     let main_inputs = [
         "**",
+        "*.rs",
+        "crates/**",
         "crates/cockpit-cli/src/**",
         "crates/cockpit-cli/src/main.rs",
     ];
@@ -713,8 +816,8 @@ fn shared_hosted_hci_selection_rejects_missing_or_final_scope() {
         contract_risk: None,
     };
     let actual = cockpit_verification::gate_plan::plan_gate_route(&production, &input).unwrap();
-    assert_eq!(actual.selected_profile, "strict");
     let actual = serde_json::to_value(actual).unwrap();
+    assert!(actual.get("selectedProfile").is_none());
     push["observation"]["changes"] = json!([{"path":"docs/unrelated.md","kind":"modified"}]);
     let bound = hosted_hci_impact(&manifest_json, &actual, &push).unwrap();
     assert!(
@@ -722,12 +825,29 @@ fn shared_hosted_hci_selection_rejects_missing_or_final_scope() {
             .unchanged_gate_ids
             .contains("ci_hci_receipt_replacement_retry")
     );
-    let mut explicitly_strict = actual.clone();
-    explicitly_strict["requestedProfile"] = json!("strict");
-    assert!(hosted_hci_impact(&manifest_json, &explicitly_strict, &push).is_none());
-    let mut security_path = actual.clone();
-    security_path["pathDecisions"][0]["profile"] = json!("strict");
-    assert!(hosted_hci_impact(&manifest_json, &security_path, &push).is_none());
+    for (field, value) in [
+        ("requestedProfile", json!(null)),
+        ("automaticProfile", json!("")),
+        ("selectedProfile", json!("strict")),
+        ("pathDecisions", json!([])),
+        ("schemaVersion", json!(1)),
+    ] {
+        let mut injected = actual.clone();
+        injected[field] = value;
+        assert!(
+            hosted_hci_impact(&manifest_json, &injected, &push).is_none(),
+            "{field}"
+        );
+    }
+    let mut security_path = push.clone();
+    security_path["observation"]["changes"] =
+        json!([{"path":"tests/ci/repository_gate_manifest.json","kind":"modified"}]);
+    assert!(
+        hosted_hci_impact(&manifest_json, &actual, &security_path)
+            .unwrap()
+            .unchanged_gate_ids
+            .is_empty()
+    );
     witnessed["observation"]["state"] = json!("unknown");
     assert!(hosted_hci_impact(&manifest, &route, &witnessed).is_none());
 }
@@ -843,4 +963,97 @@ fn parallel_boundary_registration_partitions_candidate_coverage_without_loss() {
         (SelectionMode::Full, [true; 3])
     );
     assert_eq!(selected(&[], true), (SelectionMode::Full, [true; 3]));
+}
+
+#[test]
+fn development_selection_uses_actual_diff_but_release_selects_every_gate() {
+    use cockpit_verification::gate_plan::{GatePlanInput, load_manifest, plan_gate_route};
+    use cockpit_verification::incremental_impact::DevelopmentImpactReceipt;
+
+    let manifest = load_manifest(include_bytes!(
+        "../../../tests/ci/repository_gate_manifest.json"
+    ))
+    .unwrap();
+    let path = "docs/reference/source-file-budget.md";
+    let mut input = GatePlanInput {
+        base_revision: "base".into(),
+        head_revision: "head".into(),
+        stage: "merge".into(),
+        risk: "normal".into(),
+        changed_paths: vec![path.into()],
+        manifest_digest: "sha256:manifest".into(),
+        ..GatePlanInput::default()
+    };
+    let dev = plan_gate_route(&manifest, &input).unwrap();
+    let dev = DevelopmentImpactReceipt::derive(&manifest, &dev, vec![modified(path)], false, false)
+        .unwrap();
+    assert_eq!(dev.mode, SelectionMode::Incremental);
+    assert!(
+        !dev.selected_gate_ids
+            .iter()
+            .any(|gate| gate == "ci_hci_ordinary_archive_manifest_origin")
+    );
+
+    input.stage = "release".into();
+    let release = plan_gate_route(&manifest, &input).unwrap();
+    let release =
+        DevelopmentImpactReceipt::derive(&manifest, &release, vec![modified(path)], false, false)
+            .unwrap();
+    assert_eq!(release.mode, SelectionMode::Full);
+    assert_eq!(release.selected_gate_ids.len(), manifest.gates.len());
+}
+
+#[test]
+fn tier_free_hosted_plan_uses_the_complete_registry_and_bound_diff() {
+    use cockpit_verification::{
+        gate_plan::{GatePlanInput, load_manifest, plan_gate_route},
+        incremental_impact::hosted_hci_impact,
+    };
+    use serde_json::json;
+    let manifest = json!({"schemaVersion":3, "gates":[
+        {"id":"base", "category":"ci", "command":["git","--version"], "impactInputs":["src/other.rs"]},
+        {"id":"docs", "category":"docs", "command":["git","status"], "dependsOn":["base"], "impactInputs":["docs/changed.md"]},
+        {"id":"unrelated", "category":"ci", "command":["git","diff"], "impactInputs":["src/unrelated.rs"]}
+    ]});
+    let typed = load_manifest(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+    for (event, stage) in [("pull_request", "pull_request"), ("push", "merge")] {
+        let route = serde_json::to_value(
+            plan_gate_route(
+                &typed,
+                &GatePlanInput {
+                    base_revision: "base".into(),
+                    head_revision: "head".into(),
+                    stage: stage.into(),
+                    risk: "normal".into(),
+                    manifest_digest: "sha256:manifest".into(),
+                    changed_paths: vec!["docs/changed.md".into()],
+                    ..GatePlanInput::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut verified = json!({
+            "schemaVersion":1, "kind":"ci_tested_impact", "eventName":event,
+            "sourceHeadRevision":"head", "testedRevision":"head", "testedTree":"tree",
+            "testedManifestDigest":"sha256:manifest", "receiptDigest":"sha256:receipt",
+            "observation":{"state":"confirmed","baseRevision":"base","changes":[{"path":"docs/changed.md","kind":"modified"}]}
+        });
+        let impact = hosted_hci_impact(&manifest, &route, &verified).unwrap();
+        assert_eq!(impact.unchanged_gate_ids, ["unrelated".to_owned()].into());
+
+        let mut missing_gate = route.clone();
+        missing_gate["requiredGateIds"] = json!(["base", "docs"]);
+        assert!(hosted_hci_impact(&manifest, &missing_gate, &verified).is_none());
+
+        verified["observation"]["changes"] = json!([{"path":"docs/unmapped.md","kind":"modified"}]);
+        assert!(
+            hosted_hci_impact(&manifest, &route, &verified)
+                .unwrap()
+                .unchanged_gate_ids
+                .is_empty()
+        );
+        verified["observation"]["state"] = json!("unknown");
+        assert!(hosted_hci_impact(&manifest, &route, &verified).is_none());
+    }
 }

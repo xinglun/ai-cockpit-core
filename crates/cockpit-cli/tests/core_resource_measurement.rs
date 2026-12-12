@@ -63,7 +63,7 @@ fn core_read_commands_capture_live_resource_evidence() {
             "childResourceUsage": counters
         }));
     }
-    println!(
+    eprintln!(
         "{}",
         serde_json::json!({
             "kind": "core_live_read_resource_evidence",

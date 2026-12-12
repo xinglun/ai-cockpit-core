@@ -167,7 +167,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      profile: ${{ steps.execute.outputs.profile }}
+      route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -311,7 +311,6 @@ jobs:
       - name: Download exact platform route evidence
         id: platform_route
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        continue-on-error: true
         with:
           name: ci-gate-plan-tool
           path: target
@@ -319,7 +318,6 @@ jobs:
       - name: Download same-run tested impact evidence
         id: platform_receipt
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        continue-on-error: true
         with:
           name: ci-tested-impact
           path: target
@@ -327,13 +325,11 @@ jobs:
       - name: Compile trusted platform selection binder
         id: platform_binder
         if: steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success' && steps.platform_receipt.outcome == 'success'
-        continue-on-error: true
         working-directory: ${{ runner.temp }}
         run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/platform-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/platform-tools"
       - name: Verify tested impact and select platform suites
         id: select
         if: steps.platform_binder.outcome == 'success'
-        continue-on-error: true
         working-directory: ${{ runner.temp }}
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -341,6 +337,9 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
         run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --select-platform-impact'
+      - name: Reject missing platform selection evidence
+        if: "!cancelled() && steps.select.outcome != 'success'"
+        run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --reject-missing-platform-impact'
       - name: Retain verified platform selection
         if: steps.select.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -457,22 +456,22 @@ jobs:
           path: target/ci-revision-binding.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Verify the route plan is stable across jobs
+        shell: bash
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
+        run: target/release/ai-cockpit __ci-quality-route verify-shared-route
       - name: verify immutable Runtime shadow
-        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        if: steps.quality_route.outputs.contract_path != ''
         shell: bash
         run: target/release/cockpit-runtime-shadow-policy --execute "$GITHUB_WORKSPACE" target/ci-runtime-verify-shadow.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        if: steps.quality_route.outputs.contract_path != ''
         with:
           name: ci-runtime-verify-shadow
           path: target/ci-runtime-verify-shadow.json
           if-no-files-found: error
           retention-days: 7
-      - name: Verify the route plan is stable across jobs
-        shell: bash
-        env:
-          ROUTE_PROFILE_FROM_PLAN: ${{ needs.route.outputs.profile }}
-        run: target/release/ai-cockpit __ci-quality-route verify-shared-profile
       - name: Block hosted Work Item verification pending trusted bootstrap
         id: hosted_task_authorization_bootstrap
         if: steps.quality_route.outputs.lane == 'active'
@@ -500,7 +499,6 @@ jobs:
           ROUTE_STAGE: ${{ steps.quality_route.outputs.stage }}
         run: target/release/ai-cockpit __ci-quality-route evaluate-contract
       - name: Record quality disk before gates
-        if: steps.quality_route.outputs.profile != 'light'
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: Download hosted tested-source impact
         continue-on-error: true
@@ -525,7 +523,6 @@ jobs:
           CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
           CI_TESTED_IMPACT_BINDER_SHA256: ${{ steps.quality_tools.outputs.tested_impact_binder_sha256 }}
           ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
-          ROUTE_PROFILE: ${{ steps.quality_route.outputs.profile }}
           AI_COCKPIT_GOVERNANCE_TESTED_REVISION: ${{ ((github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'archived') || ((github.event_name == 'pull_request' || github.event_name == 'push') && steps.quality_route.outputs.lane == 'ordinary')) && steps.quality_route.outputs.tested_revision || '' }}
           AI_COCKPIT_VERIFICATION_RECEIPT: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-verification.json' || '' }}
           AI_COCKPIT_VERIFICATION_ORCHESTRATION: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-orchestration.json' || '' }}
@@ -548,10 +545,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Record quality disk after gates
-        if: always() && steps.quality_native_tools.outcome == 'success' && steps.quality_route.outputs.profile != 'light'
+        if: always() && steps.quality_native_tools.outcome == 'success'
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: verify workspace package coverage receipt
-        if: steps.quality_route.outputs.profile != 'light'
+        id: workspace_coverage
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
         run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
       - name: Cleanup hosted Runtime verification worktree
         if: always() && steps.quality_route.outputs.lane == 'active'
@@ -598,11 +597,20 @@ jobs:
           retention-days: 7
       - name: upload workspace package coverage
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''
+        if: steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'
         with:
           name: workspace-package-coverage
           path: |
             target/workspace-package-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: upload workspace package coverage diagnostics
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure() && hashFiles('target/workspace-package-coverage.json') != ''
+        with:
+          name: workspace-package-coverage-diagnostics
+          path: target/workspace-package-coverage.json
           if-no-files-found: error
           retention-days: 7
 
@@ -672,7 +680,7 @@ jobs:
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
       - name: verify Windows task caller CLI and MCP parity
         if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1'
       - name: verify Windows complete staged MCP start
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1'
@@ -780,9 +788,6 @@ jobs:
     needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
     runs-on: macos-15
-    env:
-      GIT_CONFIG_NOSYSTEM: "1"
-      GIT_CONFIG_GLOBAL: /dev/null
     timeout-minutes: 75
     permissions:
       contents: read
@@ -821,15 +826,24 @@ jobs:
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
       - name: Precompile Mac workspace tests
         timeout-minutes: 15
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
       - name: Verify Mac Unix socket scanner fixture
         timeout-minutes: 5
         run: '"$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl"'
       - name: Run exact Mac workspace suite
         timeout-minutes: 45
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
       - name: Verify independent Mac CLI cleanup through a live owner
         timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'
       - name: Upload Mac revision binding
         if: always() && steps.mac_revision_binding.outcome == 'success'

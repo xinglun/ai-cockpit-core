@@ -866,66 +866,58 @@ mod tests {
     #[test]
     fn public_help_route_value_metadata_leaves_string_parser_behavior_unchanged() {
         crate::run_cli_parser_test(|| {
-            let fields = [
-                ("gate-plan", "stage"),
-                ("gate-plan", "profile"),
-                ("local-gates", "profile"),
+            let (command, field) = ("gate-plan", "stage");
+            let mut arguments = vec![
+                "ai-cockpit",
+                command,
+                "--repo",
+                ".",
+                "--manifest",
+                "manifest.json",
             ];
-            for (command, field) in fields {
-                let mut arguments = vec![
-                    "ai-cockpit",
-                    command,
-                    "--repo",
-                    ".",
-                    "--manifest",
-                    "manifest.json",
-                ];
-                if command == "gate-plan" {
-                    arguments.extend(["--receipt", "receipt.json"]);
-                }
-                let plain = || {
-                    crate::Cli::command().mut_subcommand(command, |sub| {
-                        sub.mut_arg(field, |arg| arg.value_parser(StringValueParser::new()))
-                    })
-                };
-                let samples = vec!["", "unrecognized", "pre_ci", "strict", "  mixed Case  "]
-                    .into_iter()
-                    .map(std::ffi::OsString::from)
-                    .collect::<Vec<_>>();
-                #[cfg(unix)]
-                let samples = {
-                    use std::os::unix::ffi::OsStringExt;
-                    let mut samples = samples;
-                    samples.push(std::ffi::OsString::from_vec(vec![0xff]));
-                    samples
-                };
-                for value in samples {
-                    let mut argv: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
-                    argv.push(format!("--{field}").into());
-                    argv.push(value);
-                    match (
-                        plain().try_get_matches_from(&argv),
-                        crate::Cli::command().try_get_matches_from(&argv),
-                    ) {
-                        (Ok(before), Ok(after)) => {
-                            assert_eq!(
-                                before
-                                    .subcommand_matches(command)
-                                    .unwrap()
-                                    .get_one::<String>(field),
-                                after
-                                    .subcommand_matches(command)
-                                    .unwrap()
-                                    .get_one::<String>(field)
-                            );
-                        }
-                        (Err(before), Err(after)) => {
-                            assert_eq!(before.kind(), after.kind());
-                            assert_eq!(before.exit_code(), after.exit_code());
-                            assert_eq!(before.to_string(), after.to_string());
-                        }
-                        pair => panic!("parser behavior changed: {argv:?}, {pair:?}"),
+            arguments.extend(["--receipt", "receipt.json"]);
+            let plain = || {
+                crate::Cli::command().mut_subcommand(command, |sub| {
+                    sub.mut_arg(field, |arg| arg.value_parser(StringValueParser::new()))
+                })
+            };
+            let samples = vec!["", "unrecognized", "pre_ci", "release", "  mixed Case  "]
+                .into_iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>();
+            #[cfg(unix)]
+            let samples = {
+                use std::os::unix::ffi::OsStringExt;
+                let mut samples = samples;
+                samples.push(std::ffi::OsString::from_vec(vec![0xff]));
+                samples
+            };
+            for value in samples {
+                let mut argv: Vec<_> = arguments.iter().map(std::ffi::OsString::from).collect();
+                argv.push(format!("--{field}").into());
+                argv.push(value);
+                match (
+                    plain().try_get_matches_from(&argv),
+                    crate::Cli::command().try_get_matches_from(&argv),
+                ) {
+                    (Ok(before), Ok(after)) => {
+                        assert_eq!(
+                            before
+                                .subcommand_matches(command)
+                                .unwrap()
+                                .get_one::<String>(field),
+                            after
+                                .subcommand_matches(command)
+                                .unwrap()
+                                .get_one::<String>(field)
+                        );
                     }
+                    (Err(before), Err(after)) => {
+                        assert_eq!(before.kind(), after.kind());
+                        assert_eq!(before.exit_code(), after.exit_code());
+                        assert_eq!(before.to_string(), after.to_string());
+                    }
+                    pair => panic!("parser behavior changed: {argv:?}, {pair:?}"),
                 }
             }
         });

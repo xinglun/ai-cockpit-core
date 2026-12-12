@@ -168,3 +168,18 @@ pub(crate) const PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE: ProofRegistration
     negative: "parallel_slot_quarantine::an_unknown_owner_cannot_be_assumed_disjoint_for_archiving",
     assertion: "assert(unknown.1)",
 };
+
+pub(super) const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/legacy_closeout_source.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/publication_tests.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/quarantine_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/shared_admission_rule.rs",
+    "crates/cockpit-repository/src/repository_facade/parallel_slot_leases/store.rs",
+    "crates/cockpit-repository/src/repository_facade/scope_compatibility.rs",
+    "crates/cockpit-repository/tests/parallel_boundary.rs",
+];

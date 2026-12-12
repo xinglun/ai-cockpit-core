@@ -521,66 +521,141 @@ fn workflow_static_policy_rejects_uploads_before_their_report_producers() {
     }
 }
 
-fn run_coverage_file_check(root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-        .args(["__ci-quality-route", "verify-workspace-coverage-receipt"])
-        .env("GITHUB_WORKSPACE", root)
-        .output()
-        .unwrap()
+struct CoverageCheck {
+    temporary: TempDir,
+    digest: String,
+    report: serde_json::Value,
+}
+
+impl CoverageCheck {
+    fn new(selected: bool) -> Self {
+        use cockpit_verification::gate_plan::{GatePlanInput, load_manifest, plan_gate_route};
+        use serde_json::json;
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fs::create_dir(root.join("target")).unwrap();
+        let id = if selected {
+            "workspace_package_tests"
+        } else {
+            "another_gate"
+        };
+        let manifest = load_manifest(&serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "gates": [{"id": id, "minimumProfile": "light", "command": ["git","--version"], "category": "ci"}],
+            "pathProfiles": {"light": ["docs/**"], "standard": ["src/**"], "strict": [".github/**"]},
+            "releaseOwnedPatterns": ["release/**"],
+            "profileOrder": ["light","standard","strict"],
+            "stageFloors": {"task":"light","pre_ci":"light","pull_request":"light","merge":"light","release":"strict"},
+            "unknownProfile":"strict"
+        })).unwrap()).unwrap();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pull_request".into(),
+                risk: "normal".into(),
+                changed_paths: vec!["docs/readme.md".into()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        fs::write(
+            root.join("target/quality-route.json"),
+            serde_json::to_vec(&route).unwrap(),
+        )
+        .unwrap();
+        Self {
+            temporary,
+            digest: route.receipt_digest.clone(),
+            report: json!({
+                "schemaVersion":2, "state":"passed",
+                "route":{"receiptDigest": route.receipt_digest},
+                "executionOrder": route.execution_order,
+                "gates":[{"id": id, "state":"passed"}],
+                "launchedGateIds":[id], "reusedGateIds":[]
+            }),
+        }
+    }
+
+    fn receipt(&self) -> PathBuf {
+        self.temporary
+            .path()
+            .join("target/workspace-package-coverage.json")
+    }
+
+    fn run(&self) -> (Output, String) {
+        let root = self.temporary.path();
+        let output = root.join("github-output");
+        fs::write(&output, "").unwrap();
+        fs::write(
+            root.join("target/repository-gates.json"),
+            serde_json::to_vec(&self.report).unwrap(),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args(["__ci-quality-route", "verify-workspace-coverage-receipt"])
+            .env("GITHUB_WORKSPACE", root)
+            .env("GITHUB_OUTPUT", &output)
+            .env("ROUTE_RECEIPT_DIGEST_FROM_PLAN", &self.digest)
+            .output()
+            .unwrap();
+        (result, fs::read_to_string(output).unwrap())
+    }
 }
 
 #[test]
-fn workspace_coverage_check_accepts_only_the_fixed_regular_file() {
-    let repository = tempfile::tempdir().unwrap();
-    let root = repository.path();
-    let target = root.join("target");
-    let receipt = target.join("workspace-package-coverage.json");
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("other-coverage.json"), "{}").unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("workspace package coverage receipt"),
-        "{result:?}"
-    );
-
-    fs::create_dir(&receipt).unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("regular non-symlink file"),
-        "{result:?}"
-    );
-
-    fs::remove_dir(&receipt).unwrap();
-    fs::write(&receipt, "{}").unwrap();
-    let result = run_coverage_file_check(root);
+fn workspace_coverage_check_uses_selected_gate_result_and_bound_receipt() {
+    use serde_json::json;
+    let absent = CoverageCheck::new(false);
+    fs::write(absent.receipt(), "{}").unwrap();
+    let (result, output) = absent.run();
     assert!(result.status.success(), "{result:?}");
-    assert!(result.stdout.is_empty(), "{result:?}");
-    assert_eq!(fs::read_to_string(&receipt).unwrap(), "{}");
+    assert_eq!(output.trim(), "workspace_coverage_verified=false");
+
+    let mut selected = CoverageCheck::new(true);
+    assert!(!selected.run().0.status.success());
+    fs::write(selected.receipt(), "{}").unwrap();
+    assert!(!selected.run().0.status.success());
+
+    let receipt = serde_json::to_vec(&json!({
+        "schemaVersion":1, "state":"passed", "coverage":"development_partial", "complete":false,
+        "planned":["example"], "executed":["example"], "omitted":[]
+    }))
+    .unwrap();
+    fs::write(selected.receipt(), &receipt).unwrap();
+    selected.report["gates"][0]["workspaceCoverageDigest"] =
+        json!(cockpit_core::Digest::sha256_bytes(&receipt).to_string());
+    let (result, output) = selected.run();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(output.trim(), "workspace_coverage_verified=true");
+
+    let mut replaced = receipt;
+    replaced.push(b' ');
+    fs::write(selected.receipt(), replaced).unwrap();
+    let (result, output) = selected.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("changed after the gate ran"));
+
+    selected.report["state"] = json!("failed");
+    selected.report["gates"][0]["state"] = json!("failed");
+    let (result, output) = selected.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
+    assert!(selected.receipt().is_file());
 }
 
 #[cfg(unix)]
 #[test]
 fn workspace_coverage_check_rejects_a_symlink_even_to_a_regular_receipt() {
-    let repository = tempfile::tempdir().unwrap();
-    let root = repository.path();
-    let target = root.join("target");
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("actual.json"), "{}").unwrap();
-    let receipt = target.join("workspace-package-coverage.json");
-    std::os::unix::fs::symlink("actual.json", &receipt).unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
+    let fixture = CoverageCheck::new(true);
+    let path = fixture.receipt();
+    fs::write(path.with_file_name("actual.json"), "{}").unwrap();
+    std::os::unix::fs::symlink("actual.json", &path).unwrap();
+    let (result, output) = fixture.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("regular non-symlink file"),
         "{result:?}"
     );
-    assert!(fs::symlink_metadata(&receipt).unwrap().is_symlink());
-    assert_eq!(
-        fs::read_to_string(target.join("actual.json")).unwrap(),
-        "{}"
-    );
+    assert!(fs::symlink_metadata(path).unwrap().is_symlink());
 }
 
 #[test]
@@ -594,9 +669,9 @@ fn workflow_static_policy_preserves_workspace_coverage_check() {
             "workspace package coverage must use the Rust receipt file check",
         ),
         (
-            "name: verify workspace package coverage receipt\n        if: steps.quality_route.outputs.profile != 'light'".to_owned(),
+            "name: verify workspace package coverage receipt\n        id: workspace_coverage".to_owned(),
             "name: verify workspace package coverage receipt\n        if: false".to_owned(),
-            "workspace package coverage must apply to non-light routes",
+            "workspace package coverage must check actual selection after successful execution",
         ),
     ] {
         policy_rejects_source_mutation(".github/workflows/ci.yml", &from, &to, diagnosis);
@@ -715,6 +790,31 @@ fn workflow_static_policy_rejects_windows_command_coverage_changes() {
         String::from_utf8(output.stderr)
             .unwrap()
             .contains("Windows command coverage changed")
+    );
+}
+
+#[test]
+fn windows_task_caller_exact_selector_must_match_the_authoritative_gate() {
+    let (_temporary, root) = fixture();
+    let manifest_path = root.join("tests/ci/repository_gate_manifest.json");
+    let canonical = "adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp";
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains(canonical));
+    fs::write(
+        &manifest_path,
+        manifest.replace(
+            canonical,
+            "explicit_task_caller_and_resumption_assessment_match_cli_and_mcp",
+        ),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "Windows task caller parity exact selector must match its registered repository gate"
+        ),
+        "{output:?}"
     );
 }
 
@@ -1152,6 +1252,36 @@ fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> Str
     assert!(block.contains(from), "missing {name} fragment: {from}");
     let changed = block.replacen(from, to, 1);
     format!("{}{}{}", &workflow[..start], changed, &workflow[end..])
+}
+
+#[test]
+fn workflow_static_policy_rejects_green_platform_plan_without_evidence() {
+    let (_temporary, root) = fixture();
+    let path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&path).unwrap();
+    for (from, to) in [
+        (
+            "        id: select",
+            "        id: select\n        continue-on-error: true",
+        ),
+        (
+            "--reject-missing-platform-impact",
+            "--select-platform-impact",
+        ),
+        (
+            "          if-no-files-found: error",
+            "          if-no-files-found: warn",
+        ),
+    ] {
+        let mutated = replace_job_fragment(&workflow, "platform-impact", from, to);
+        fs::write(&path, mutated).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success(), "{from}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("must not appear verified"),
+            "{from}: {output:?}"
+        );
+    }
 }
 
 #[test]

@@ -58,6 +58,13 @@ pub(super) const PARALLEL_CANDIDATE_RECEIPT_NEGATIVE: ProofRegistration = ProofR
     assertion: "assert(same_head_other_base || same_head_and_route_other_receipt)",
 };
 
+pub(super) const NATIVE_GATE_IMPACT_MEMBERSHIP: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::native_gate_uses_current_impact_instead_of_route_membership",
+    negative: "parallel_candidate_impact_report::prior_route_cannot_launch_an_unselected_impact_gate",
+    assertion: "assert(selected)",
+};
+
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
@@ -135,6 +142,7 @@ pub(super) const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/no_warnings.rs",
     "crates/cockpit-cli/src/repository_precheck/windows_shard_policy.rs",
     "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/repository_precheck/revision_diagnostics.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/windows_suite_receipt_rule.rs",
     "crates/cockpit-cli/src/windows_workflow_commands.rs",

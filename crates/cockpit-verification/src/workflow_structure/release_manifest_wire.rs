@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(validate_release_manifest_wiring(RELEASE), Ok(()));
         let renamed = RELEASE
             .replace(
-                "Plan the strict release quality route",
+                "Plan the full release quality route",
                 "Resolve native gate plan",
             )
             .replace("Run source quality gates", "Execute the selected gates");

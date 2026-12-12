@@ -1,0 +1,123 @@
+use super::{
+    Context, Path, Result, ensure, job_block, read_normalized_text, require_before,
+    require_contains, section,
+};
+
+pub(super) fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
+    require_contains(
+        ci,
+        "CI_QUALITY_EVENT_PATH: ${{ github.event_path }}",
+        "CI event path declaration",
+    )?;
+    let verifier =
+        read_normalized_text(&root.join("tests/ci/gate-plan-artifact/src/revision_binding.rs"))?;
+    for (required, label) in [
+        ("eventBaseRevision", "event base revision diagnostic"),
+        ("testedBaseRevision", "tested base revision diagnostic"),
+        (
+            "\"merge-base\", \"--is-ancestor\"",
+            "base ancestry assertion",
+        ),
+        ("exactly two parents", "merge arity assertion"),
+        (
+            "checked-out commit does not match GITHUB_SHA",
+            "checkout revision mismatch diagnostic",
+        ),
+    ] {
+        require_contains(&verifier, required, label)?;
+    }
+
+    let (impact, binding) = verifier
+        .split_once("    if let Some(action) = impact_action {\n")
+        .and_then(|(_, remaining)| remaining.split_once("\n    }\n"))
+        .context("workflow static policy failed: separate read-only tested impact from binding")?;
+    ensure!(
+        !impact.contains("write_binding("),
+        "workflow static policy failed: tested impact must not write revision diagnostics"
+    );
+    let write = "    write_binding(repo, &binding)?;";
+    for assertion in ["    check_lineage(", "        validate_quality_route("] {
+        require_before(
+            binding,
+            write,
+            assertion,
+            "write revision diagnostics before any source/route binding assertion",
+        )?;
+    }
+
+    let suites = job_block(ci, "windows-runtime-suites")?;
+    let binding_name = "      - name: Bind source and tested revisions";
+    let checkout = suites
+        .split_once(binding_name)
+        .map_or(suites, |(checkout, _)| checkout);
+    require_contains(
+        checkout,
+        "fetch-depth: 0",
+        "Windows revision diagnostics need complete checkout history",
+    )?;
+    for (required, label) in [
+        (
+            "runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission",
+            "Windows preflight lock regression",
+        ),
+        (
+            "runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
+            "Windows controls lock regression",
+        ),
+    ] {
+        require_contains(suites, required, label)?;
+    }
+    let composition = section(
+        suites,
+        "      - name: verify Windows process and composition lifecycle boundaries",
+        "      - name:",
+    )?;
+    require_contains(
+        composition,
+        "cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
+        "Windows composition lifecycle command",
+    )?;
+    let upload = section(
+        suites,
+        "      - name: upload Windows revision binding",
+        "      - name:",
+    )?;
+    require_contains(
+        upload,
+        "if: always()",
+        "Windows revision diagnostics are uploaded on failure",
+    )?;
+
+    let binding = section(
+        suites,
+        binding_name,
+        "      - name: Build Rust warning runner",
+    )?;
+    require_contains(
+        binding,
+        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
+        "Windows revision binding must use the native verifier",
+    )?;
+    require_before(
+        suites,
+        "--test revision_binding",
+        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
+        "run the Rust Windows revision binding regressions before verification",
+    )?;
+
+    let quality = section(
+        ci,
+        "      - name: Bind source and tested revisions; validate the shared typed quality route",
+        "      - name: verify immutable Runtime shadow",
+    )?;
+    require_contains(
+        quality,
+        "CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}",
+        "quality revision binder must be built from the workflow revision",
+    )?;
+    require_contains(
+        quality,
+        r#"exec "$CI_QUALITY_REVISION_BINDER" --quality"#,
+        "quality revision binding must use the native verifier",
+    )
+}

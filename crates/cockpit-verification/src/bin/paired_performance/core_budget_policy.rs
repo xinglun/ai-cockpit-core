@@ -140,7 +140,7 @@ impl EffectiveBudgets {
         Ok(Self { digest, budgets })
     }
 
-    pub(super) fn annotate(&self, comparisons: &mut Vec<Value>) -> (&'static str, Value) {
+    pub(super) fn annotate(&self, comparisons: &mut [Value]) -> (&'static str, Value) {
         let mut missing = self
             .budgets
             .keys()

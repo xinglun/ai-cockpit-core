@@ -574,33 +574,28 @@ fn public_help_catalog_identifies_exactly_one_required_argument_for_each_choice(
 
 #[test]
 fn public_help_route_value_metadata_uses_the_gate_planners_authoritative_choices() {
-    use cockpit_verification::gate_plan::{PROFILES, STAGES};
+    use cockpit_verification::gate_plan::STAGES;
 
     let empty = tempfile::tempdir().unwrap();
     let catalog = json_catalog(&["help", "--format", "json"], empty.path());
     let commands = catalog["commands"].as_array().unwrap();
-    for (path, flag, values) in [
-        ("gate-plan", "--stage", STAGES.as_slice()),
-        ("gate-plan", "--profile", PROFILES.as_slice()),
-        ("local-gates", "--profile", PROFILES.as_slice()),
-    ] {
-        let command = commands
-            .iter()
-            .find(|item| item["path"] == serde_json::json!([path]))
-            .unwrap();
-        let argument = command["arguments"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| {
-                item["flags"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|value| value == flag)
-            })
-            .unwrap();
-        assert_eq!(argument["allowedValues"], serde_json::json!(values));
-        assert_eq!(argument["required"], false);
-    }
+    let (path, flag, values) = ("gate-plan", "--stage", STAGES.as_slice());
+    let command = commands
+        .iter()
+        .find(|item| item["path"] == serde_json::json!([path]))
+        .unwrap();
+    let argument = command["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["flags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == flag)
+        })
+        .unwrap();
+    assert_eq!(argument["allowedValues"], serde_json::json!(values));
+    assert_eq!(argument["required"], false);
 }

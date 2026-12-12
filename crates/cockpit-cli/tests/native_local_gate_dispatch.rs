@@ -289,6 +289,10 @@ fn run_workspace_package_local_gate(
         .env("PATH", &tool_path)
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", root.path().join("target/package-cargo"))
+        .env(
+            "CARGO_BUILD_BUILD_DIR",
+            root.path().join("target/package-build"),
+        )
         .current_dir(root.path())
         .output()
         .expect("run Rust local workspace package gate");
@@ -1308,12 +1312,11 @@ fn parity_gate_route_fixture() -> (tempfile::TempDir, Value) {
         fs::copy(source.join(relative), destination).unwrap();
     }
     let manifest_path = root.path().join("tests/ci/repository_gate_manifest.json");
-    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
-    let canonical: Value = serde_json::from_slice(
+    let mut manifest: Value = serde_json::from_slice(
         &fs::read(source.join("tests/ci/repository_gate_manifest.json")).unwrap(),
     )
     .unwrap();
-    let mut parity_gate = canonical["gates"]
+    let mut parity_gate = manifest["gates"]
         .as_array()
         .unwrap()
         .iter()
@@ -2408,6 +2411,8 @@ fn draft_development_governance_binds_actual_tested_merge() {
             .arg("--result")
             .arg(&result)
             .env("PATH", &tools)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GITHUB_ACTIONS", "true")
             .env("GITHUB_EVENT_NAME", "pull_request")
             .env("GITHUB_EVENT_PATH", repo.join(event))
@@ -2421,7 +2426,18 @@ fn draft_development_governance_binds_actual_tested_merge() {
             .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(code), "{name}: {output:?}");
+        let diagnostic = if output.status.code() != Some(code) {
+            let details =
+                output_directory.join("repository-gate-diagnostics/docs_governance_integrity.log");
+            fs::read_to_string(details).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{name}: {output:?} {diagnostic}"
+        );
         let result: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
         assert_eq!(result["complete"], false);
         assert_eq!(result["passed"], code == 0);
@@ -3394,11 +3410,40 @@ fn registered_pending_parity_gate_checks_history_and_requires_its_fixture() {
     );
 
     let tools = local_gate_tool_path(&root, &[]);
-    let real_cargo = Command::new("which").arg("cargo").output().unwrap();
-    assert!(real_cargo.status.success());
-    let real_cargo = std::path::Path::new(std::str::from_utf8(&real_cargo.stdout).unwrap().trim());
-    fs::create_dir(tools.join("real")).unwrap();
-    std::os::unix::fs::symlink(real_cargo, tools.join("real/cargo")).unwrap();
+    let fixture_build = Command::new("cargo")
+        .current_dir(&source)
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "--no-run",
+            "--message-format=json",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "governance_integrity_fixture_tool",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        fixture_build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fixture_build.stderr)
+    );
+    let records = String::from_utf8(fixture_build.stdout).unwrap();
+    let fixture_binaries = records
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|record| {
+            record["reason"] == "compiler-artifact"
+                && record["target"]["name"] == "governance_integrity_fixture_tool"
+        })
+        .filter_map(|record| record["executable"].as_str().map(std::path::PathBuf::from))
+        .collect::<Vec<_>>();
+    assert_eq!(fixture_binaries.len(), 1, "{fixture_binaries:?}");
+    let executable = fixture_binaries[0].canonicalize().unwrap();
+    assert!(executable.is_file());
+    std::os::unix::fs::symlink(executable, tools.join("governance-fixture")).unwrap();
     native_fixture::compile(
         &tools,
         "cargo",
@@ -3408,10 +3453,8 @@ fn main() {
     assert!(args.len() >= 10);
     assert_eq!(&args[..10], ["test", "--locked", "--offline", "--quiet", "-p", "cockpit-cli", "--test", "governance_integrity_fixture_tool", "--", "--pending-parity-regression"]);
     let source = env::current_dir().unwrap().canonicalize().unwrap();
-    let error = Command::new(source.join("target/local-tools/real/cargo"))
-        .args(["test", "--locked", "--offline", "--quiet", "--manifest-path"])
-        .arg(env::var_os("COCKPIT_GOVERNANCE_FIXTURE_MANIFEST").unwrap())
-        .args(["-p", "cockpit-cli", "--test", "governance_integrity_fixture_tool", "--", "--pending-parity-regression", "--fixture-source"])
+    let error = Command::new(source.join("target/local-tools/governance-fixture"))
+        .args(["--pending-parity-regression", "--fixture-source"])
         .arg(&source)
         .args(&args[10..])
         .exec();
@@ -3519,13 +3562,17 @@ fn local_workspace_package_gate_accepts_the_existing_rust_rewritten_manifest() {
     let manifest_path = root.path().join("tests/ci/repository_gate_manifest.json");
     let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).expect("manifest"))
         .expect("manifest JSON");
+    let repository = root.path().canonicalize().expect("canonical fixture root");
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .canonicalize()
+        .expect("canonical fixture executable");
     manifest["gates"][0]["command"] = json!([
-        env!("CARGO_BIN_EXE_ai-cockpit"),
+        executable,
         "__workspace-package-tests",
         "--repo",
-        root.path().display().to_string(),
+        repository.display().to_string(),
         "--report",
-        root.path()
+        repository
             .join("target/workspace-package-coverage.json")
             .display()
             .to_string()
@@ -3542,15 +3589,20 @@ fn local_workspace_package_gate_accepts_the_existing_rust_rewritten_manifest() {
     );
     let (output, summary, report, coverage) =
         run_workspace_package_local_gate(&root, "workspace-package-rewritten", "task");
+    let diagnostic = report["gates"][0]["diagnosticPath"]
+        .as_str()
+        .and_then(|path| fs::read_to_string(root.path().join(path)).ok())
+        .unwrap_or_default();
     assert!(
         output.status.success(),
-        "exit {:?}; stdout: {}; stderr: {}; summary: {}; report: {}; coverage: {}",
+        "exit {:?}; stdout: {}; stderr: {}; summary: {}; report: {}; coverage: {}; diagnostic: {}",
         output.status.code(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
         serde_json::to_string_pretty(&summary).unwrap_or_default(),
         serde_json::to_string_pretty(&report).unwrap_or_default(),
-        serde_json::to_string_pretty(&coverage).unwrap_or_default()
+        serde_json::to_string_pretty(&coverage).unwrap_or_default(),
+        diagnostic
     );
     assert_eq!(summary["passed"], true);
     assert_eq!(report["state"], "passed");

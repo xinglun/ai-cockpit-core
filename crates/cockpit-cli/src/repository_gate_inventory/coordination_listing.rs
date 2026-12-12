@@ -23,35 +23,29 @@ const MISSING: &str = "mandatory coordination gate missing from actual route";
 const COMMAND_DRIFT: &str = "coordination gate command or Runtime path drifted";
 
 fn check_reports(manifest: &Path, source: &Value, output: &Path) -> Result<usize> {
-    let mut reports = Vec::new();
-    for profile in ["standard", "strict"] {
-        let report = output.join(format!("{profile}.json"));
-        let status = write_inventory(Options {
-            manifest: manifest.into(),
-            report: report.clone(),
-            profile: profile.into(),
-            candidate_receipt: None,
-            candidate_head: None,
-            candidate_repository: None,
-        })?;
-        ensure!(status == 0, "{profile} inventory listing failed");
-        reports.push(serde_json::from_slice::<Value>(&fs::read(report)?)?);
-    }
-    for report in reports {
-        ensure!(report["state"] == "listed", "expected a listed report");
-        let selected: Vec<_> = report["gates"]
-            .as_array()
-            .context("listed report gates must be an array")?
-            .iter()
-            .filter(|gate| gate["id"] == GATE_ID)
-            .collect();
-        ensure!(selected.len() == 1, "{MISSING}");
-        ensure!(selected[0]["command"] == json!(COMMAND), "{COMMAND_DRIFT}");
-        ensure!(
-            selected[0]["dependsOn"] == json!(["docs_governance_integrity"]),
-            "coordination gate prerequisite drifted"
-        );
-    }
+    let report = output.join("full.json");
+    let status = write_inventory(Options {
+        manifest: manifest.into(),
+        report: report.clone(),
+        candidate_receipt: None,
+        candidate_head: None,
+        candidate_repository: None,
+    })?;
+    ensure!(status == 0, "full inventory listing failed");
+    let report: Value = serde_json::from_slice(&fs::read(report)?)?;
+    ensure!(report["state"] == "listed", "expected a listed report");
+    let selected: Vec<_> = report["gates"]
+        .as_array()
+        .context("listed report gates must be an array")?
+        .iter()
+        .filter(|gate| gate["id"] == GATE_ID)
+        .collect();
+    ensure!(selected.len() == 1, "{MISSING}");
+    ensure!(selected[0]["command"] == json!(COMMAND), "{COMMAND_DRIFT}");
+    ensure!(
+        selected[0]["dependsOn"] == json!(["docs_governance_integrity"]),
+        "coordination gate prerequisite drifted"
+    );
     let (index, gate) = source["gates"]
         .as_array()
         .context("manifest gates must be an array")?
@@ -60,8 +54,8 @@ fn check_reports(manifest: &Path, source: &Value, output: &Path) -> Result<usize
         .find(|(_, gate)| gate["id"] == GATE_ID)
         .context(MISSING)?;
     ensure!(
-        gate["minimumProfile"] == "standard" && gate["category"] == "conformance",
-        "coordination gate profile or category drifted"
+        gate["category"] == "conformance",
+        "coordination gate category drifted"
     );
     Ok(index)
 }
@@ -73,9 +67,9 @@ pub(super) fn check(manifest: &Path, source: &Value) -> Result<()> {
     for (name, replacement, diagnostic) in [
         ("removed", None, MISSING),
         (
-            "profile",
-            Some(("minimumProfile", json!("strict"))),
-            MISSING,
+            "category",
+            Some(("category", json!("docs"))),
+            "coordination gate category drifted",
         ),
         (
             "command",

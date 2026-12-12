@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact};
+use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -27,6 +27,21 @@ verus! {
             !same_base || !same_head || !same_route || !same_receipt ==> !current,
     {
         same_candidate_impact!(same_base, same_head, same_route, same_receipt)
+    }
+
+    fn native_gate_uses_current_impact_instead_of_route_membership(impact: Option<bool>, route_selected: bool) -> (selected: bool)
+        ensures
+            impact == Some(true) ==> selected,
+            impact == Some(false) ==> !selected,
+            impact.is_none() ==> selected == route_selected,
+    {
+        selected_gate_membership!(impact, route_selected)
+    }
+
+    #[cfg(cockpit_verus_native_gate_membership_negative)]
+    fn prior_route_cannot_launch_an_unselected_impact_gate() {
+        let selected = native_gate_uses_current_impact_instead_of_route_membership(Some(false), true);
+        proof { assert(selected); }
     }
 
     #[cfg(cockpit_verus_batch_receipt_negative)]

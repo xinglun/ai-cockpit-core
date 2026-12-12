@@ -31,10 +31,7 @@ layer is `not_applicable` or `unknown`, never silently green.
 | Release/adopter | immutable public archive, checksum/SBOM/provenance, fresh adopter and N-1 upgrade harnesses |
 | Documentation/governance | tri-language metadata, parity, inventory, status-promotion, and governance-integrity checks |
 
-The dynamic quality route selects `light`, `standard`, or `strict` from changed
-surfaces, Contract policy, and stage. The route is a Verification strength,
-not an Evidence Assurance claim. A lower-cost route may omit unrelated layers,
-but it cannot lower mandatory floors or turn an unknown into a pass.
+Development CI selects checks from the actual Git diff and registered dependencies. A skip is not evidence of passing. Release runs its full required plan from scratch. See [CI and Release evidence](ci-release-evidence.md).
 
 Local checks prove repository facts only. They do not prove provider approval,
 enterprise identity, complete external-consumer compatibility, or universal

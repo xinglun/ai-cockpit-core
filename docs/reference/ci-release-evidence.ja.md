@@ -21,7 +21,7 @@ artifact にあり、PR body、Agent message、local の「passed」主張には
 ## CI evidence
 
 versioned `tests/ci/repository_gate_manifest.json` と CI route は repository、Contract、
-base revision、head revision、selected profile、ordered gate ID、route/manifest digest を
+base revision、head revision、ordered gate ID、route/manifest digest を
 bind します。final gate report は required gate と result を一つずつ記録します。Hosted
 adapter は provider workflow run、job 名、job conclusion、正確な head SHA も保持します。
 
@@ -30,11 +30,10 @@ Required job は明示的な集合です。skipped/failed job は aggregate を 
 一致しなければなりません。PR body や人間の prose は provider run の代わりにならず、local
 fixture も hosted assurance に昇格できません。
 
-Profile は policy が選び、累積します。`light`、`standard`、`strict` は verification
-coverage であり assurance level ではありません。merge/release stage には strict floor が
-あり、unknown path と release-owned file は strict route に fail closed します。repository-bound
-decision の authority は Rust Contract gate にあり、収束期間の script runner は bounded
-execution shadow です。
+開発時の CI は、検証対象の Git 差分とその影響範囲からチェックを選びます。
+影響を確定できない場合は検証範囲を広げ、未検証を成功とは扱いません。
+Release は登録済みの全チェックを改めて実行し、開発時の CI 結果を再利用しません。
+チェックの選択は権限の付与ではありません。repository に紐づく判定は Rust Contract gate が担います。
 
 ## Release evidence
 

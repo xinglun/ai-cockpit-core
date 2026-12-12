@@ -38,6 +38,10 @@ fn check_commands(gates: &Gates<'_>) -> Result<()> {
     let commands: &[(&str, &[&str])] = &[
         (PRECHECKS, &REPOSITORY_PRECHECK_COMMAND),
         (
+            cockpit_verification::retirement_policy::GATE_ID,
+            cockpit_verification::retirement_policy::GATE_COMMAND,
+        ),
+        (
             "conformance_contract_amendment_processes",
             &[
                 "cargo",
@@ -219,15 +223,17 @@ pub(super) fn check(repo: &std::path::Path, source: &Value) -> Result<()> {
             "all gates must wait for the cheap barrier: {id}"
         );
     }
-    for (id, profile) in [
-        (PRECHECKS, "light"),
-        ("conformance_cross_wi_coordination_processes", "standard"),
-        ("release_annotated_tag", "strict"),
-    ] {
-        ensure!(
-            gate(&gates, id)?.minimum_profile == profile,
-            "registered minimum profile drift: {id}"
-        );
+    if manifest.schema_version == 2 {
+        for (id, profile) in [
+            (PRECHECKS, "light"),
+            ("conformance_cross_wi_coordination_processes", "standard"),
+            ("release_annotated_tag", "strict"),
+        ] {
+            ensure!(
+                gate(&gates, id)?.minimum_profile == profile,
+                "registered minimum profile drift: {id}"
+            );
+        }
     }
     ensure!(
         gate(&gates, "release_annotated_tag")?

@@ -34,16 +34,7 @@ If the provider reports `immutable: false`, verify the tag, peeled commit, manif
 
 ### CI quality and Runtime shadow boundary
 
-CI uses versioned `repository_gate_manifest.json` as the canonical gate set. A
-typed receipt selects cumulative `light`, `standard`, or `strict` coverage from
-changed paths, Contract risk, and workflow stage. Unknown, release-owned,
-high-risk, merge, and release inputs fail closed to `strict`. The runner
-validates Git revisions, Contract and manifest digests, then executes only the
-receipt's ordered gate IDs; it cannot accept an arbitrary command instead.
-
-Release source quality always requests `strict`. Manifest-owned Cargo gates use
-deterministic package-by-package tests, while CI and release upload both route
-and gate receipts. `.gitattributes` excludes `.ai` and generated roots from the
+The registered gate manifest is authoritative. Development CI runs only the checks affected by the actual candidate diff, with a conservative fallback if impact is uncertain. Release runs its complete required plan anew and does not reuse CI results. Both routes bind their receipts to the tested source and ordered gate IDs. See [CI and Release evidence](../reference/ci-release-evidence.md). `.gitattributes` excludes `.ai` and generated roots from the
 source archive while retaining Cargo sources and lockfile.
 
 The `cockpit-runtime-shadow-policy --execute` receipt identifies the pinned
@@ -112,7 +103,7 @@ An Intel-only public Release requires an annotated tag with no existing Release 
 The commands in this section are for a Work Item-governed candidate. For clean source, use the workflow preview described above.
 
 The tag freezes the release source: the workflow reads the tag's peeled commit and a failed tag is reserved
-permanently, so run the cheap tier of the strict release route against the candidate **before** `git tag -a`:
+permanently, so run candidate preflight **before** `git tag -a`:
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \

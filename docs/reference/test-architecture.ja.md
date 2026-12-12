@@ -30,6 +30,6 @@ Verification は layered かつ negative-first です。repository に明示的�
 | Release/adopter | immutable public archive、checksum/SBOM/provenance、fresh adopter と N-1 upgrade harness |
 | Documentation/governance | tri-language metadata、parity、inventory、status-promotion、governance-integrity check |
 
-Dynamic quality route は変更 surface、Contract policy、stage から `light`、`standard`、`strict` を選びます。これは Verification strength であり Evidence Assurance ではありません。低コスト route は無関係な layer を省けますが、mandatory floor を下げたり unknown を pass に変えたりしません。
+開発 CI は実際の Git 差分と登録済みの依存関係から検査を選びます。未実行は合格の証拠になりません。Release は必須計画の全項目を新たに実行します。詳細は [CI と Release の証拠](ci-release-evidence.ja.md) を参照してください。
 
 Local check が証明するのは repository fact だけです。provider approval、enterprise identity、全 external consumer compatibility、universal test coverage は証明しません。`target/` の report と generated receipt は evidence output であり、手編集してはいけません。

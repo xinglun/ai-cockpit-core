@@ -13,19 +13,7 @@ verificationGate: docs_acceptance
 
 # CI Contract-aware quality gates
 
-AI Cockpit uses a resource-aware quality route. The route is dynamic, not a
-promise that every change always runs the most expensive profile:
-
-- `light` is the focused route for documentation-only changes;
-- `standard` adds source/test and workspace checks;
-- `strict` is required for governance, workflow, release-owned, high-risk, and
-  unknown surfaces.
-
-The stage floor and risk escalation can raise a profile. A requested profile
-can only raise the automatic result; it can never lower it. The canonical
-manifest remains the list of commands, while the route receipt binds the
-manifest, Git base/head, changed paths, Contract path/digest, and ordered gate
-IDs.
+Development CI selects checks from the actual Git diff and the dependencies declared in the gate manifest. The route receipt binds the manifest, Git base/head, changed paths, Contract path/digest, and ordered gate IDs. If impact cannot be established, CI expands coverage conservatively rather than reporting a skip. Release independently runs its full required set anew. See [CI and Release evidence](ci-release-evidence.md).
 
 Before enabling this workflow for pull requests, ensure the trusted base
 commit already contains the Rust `__resolve-work-item` command. CI builds
@@ -34,7 +22,7 @@ the resolver used to check itself.
 
 ## Native Rust routing and gates
 
-For a standard or strict pull request with an active Contract, CI runs the
+For a pull request with an active Contract with an active Contract, CI runs the
 read-only Rust gate before repository commands:
 
 ```text
@@ -89,10 +77,7 @@ failures while the pull-request event remains the review authority.
 Pull Request runs share a workflow/PR concurrency group and set
 `cancel-in-progress` only for the Pull Request event. A newer commit therefore
 supersedes an older PR run, while `main` pushes and the immutable release
-workflow are not cancelled by this policy. The dynamic route is planned in a
-small first job; documentation-only (`light`) routes skip the Windows and V1
-oracle jobs, while `standard` and `strict` routes retain them. This is a cost
-selection, not a reduction of the required checks for a selected profile.
+workflow are not cancelled by this policy. The initial job computes the route. The verified platform selection skips Windows and V1 oracle jobs only when they are unaffected; a failed selection keeps the fallback and does not count as a pass.
 
 Before selecting gates, the route inspects an active Work Item Summary when it
 exists. A checkpointed or finish-ready item must have exactly one checkpoint,
@@ -171,16 +156,7 @@ gate depends transitively on that barrier. Failure means blocked dependent
 commands, never passed coverage. Source, manifest, route and command bindings
 remain required; a stale or foreign passed report is not an implicit reuse.
 
-`windows-runtime-suites` has two isolated siblings, `boundaries` and
-`repository-library`, with `max-parallel: 2` and `fail-fast: false`. All thirteen
-original Rust commands execute exactly once, including the complete repository
-library and strict workspace Clippy; no test subset replaces full coverage.
-Each success-only marker binds its suite, repository, run/attempt and original
-source/tested revision receipt. Diagnostic revision uploads still run on failure.
-The stable `windows-runtime` check succeeds only when the entire matrix succeeds
-and both exact same-run artifacts and success markers agree. Missing, failed,
-cancelled or foreign records fail closed; a light route skips the Windows work.
-No test-result cache or new action/credential is introduced.
+`windows-runtime-suites` runs the affected `boundaries` and `repository-library` suites, with `max-parallel: 2` and `fail-fast: false`. If platform selection fails, the fallback selects both. Each selected suite executes its registered checks once. The `windows-runtime` check verifies the artifacts and success markers for the suites selected in that run. Markers bind the suite, repository, run/attempt, and tested revision. Missing, failed, cancelled, or foreign results cannot stand in for required evidence. An unaffected suite has no execution evidence.
 
 Measure benefit only after equivalent real CI runs: compare the same route,
 full command set, runner/toolchain and source/native lane, recording route,

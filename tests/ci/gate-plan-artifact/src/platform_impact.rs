@@ -50,11 +50,10 @@ fn reviewed_platform_inputs(path: &str) -> Option<u8> {
 
 pub fn select_platform_suites(
     event: &str,
-    profile: &str,
     verified_ordinary_changes: Option<&[(&str, &str)]>,
 ) -> PlatformSelection {
     let full = || PlatformSelection::from_mask(event, u8::MAX, true);
-    if !matches!(event, "pull_request" | "push") || !matches!(profile, "light" | "standard") {
+    if !matches!(event, "pull_request" | "push") {
         return full();
     }
     let Some(changes) = verified_ordinary_changes else {
@@ -79,7 +78,7 @@ mod tests {
     use super::*;
 
     fn selected(event: &str, path: &str) -> PlatformSelection {
-        select_platform_suites(event, "standard", Some(&[("modified", path)]))
+        select_platform_suites(event, Some(&[("modified", path)]))
     }
 
     #[test]
@@ -108,7 +107,6 @@ mod tests {
         assert_eq!(
             select_platform_suites(
                 "pull_request",
-                "standard",
                 Some(&[("modified", windows), ("modified", mac),])
             ),
             PlatformSelection {
@@ -140,18 +138,16 @@ mod tests {
     #[test]
     fn confirmed_empty_development_diff_selects_no_platform_suite() {
         for event in ["pull_request", "push"] {
-            for profile in ["light", "standard"] {
-                assert_eq!(
-                    select_platform_suites(event, profile, Some(&[])),
-                    PlatformSelection::from_mask(event, 0, false)
-                );
-            }
+            assert_eq!(
+                select_platform_suites(event, Some(&[])),
+                PlatformSelection::from_mask(event, 0, false)
+            );
         }
     }
 
     #[test]
     fn unsafe_or_insufficient_evidence_falls_back_to_full_eligible_fanout() {
-        let full = select_platform_suites("pull_request", "standard", None);
+        let full = select_platform_suites("pull_request", None);
         assert_eq!(
             full,
             PlatformSelection {
@@ -179,16 +175,16 @@ mod tests {
             )],
         ] {
             assert_eq!(
-                select_platform_suites("pull_request", "standard", Some(&untrusted)),
+                select_platform_suites("pull_request", Some(&untrusted)),
                 full
             );
         }
         assert_eq!(
-            select_platform_suites("pull_request", "strict", Some(&[("modified", "README.md")])),
-            full
+            select_platform_suites("workflow_dispatch", Some(&[("modified", "README.md")])),
+            PlatformSelection::from_mask("workflow_dispatch", u8::MAX, true)
         );
         assert_eq!(
-            select_platform_suites("push", "standard", None),
+            select_platform_suites("push", None),
             PlatformSelection {
                 mac_workspace: false,
                 linux_sbom_smoke: false,

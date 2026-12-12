@@ -208,17 +208,50 @@ pub(crate) fn run_check(
     args: Vec<OsString>,
     timeout: u64,
 ) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, executable, args, timeout, false)
+}
+
+pub(crate) fn run_cargo_test_check(
+    id: &str,
+    repo: &Path,
+    args: Vec<OsString>,
+    timeout: u64,
+) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, OsStr::new("cargo"), args, timeout, true)
+}
+
+fn run_check_with_evidence(
+    id: &str,
+    repo: &Path,
+    executable: &OsStr,
+    args: Vec<OsString>,
+    timeout: u64,
+    require_tests: bool,
+) -> Result<(i32, String)> {
     let capture = tempfile::tempdir()?;
     let executable = executable
         .to_str()
         .context("candidate executable path is not UTF-8")?;
-    let args = args
+    let args: Vec<String> = args
         .into_iter()
         .map(|arg| {
             arg.into_string()
                 .map_err(|_| anyhow::anyhow!("candidate check argument is not UTF-8"))
         })
         .collect::<Result<_>>()?;
+    let contract = if require_tests {
+        ensure!(
+            args.first().map(String::as_str) == Some("test"),
+            "candidate regression {id} is not a Cargo test invocation"
+        );
+        Some(
+            std::iter::once("cargo".to_owned())
+                .chain(args.iter().cloned())
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
     let command =
         VerificationCommand::new(id, executable, args, VerificationReusePolicy::NeverReuse)
             .with_current_dir(repo)
@@ -245,7 +278,19 @@ pub(crate) fn run_check(
         .as_ref()
         .filter(|value| value.complete)
         .context("candidate check output capture is incomplete")?;
-    let (_, stderr) = task_output_capture_paths(capture.path(), id);
+    let (stdout, stderr) = task_output_capture_paths(capture.path(), id);
+    if let Some(contract) = contract
+        && record.exit_code == Some(0)
+    {
+        let content = crate::native_gate_execution::read_capture(
+            &stdout,
+            &capture_record.stdout,
+            capture_record.max_bytes,
+        )?;
+        if let Err(reason) = require_captured_cargo_tests(id, &contract, &content) {
+            return Ok((1, reason.to_string()));
+        }
+    }
     let bytes = crate::native_gate_execution::read_capture(
         &stderr,
         &capture_record.stderr,
@@ -255,6 +300,13 @@ pub(crate) fn run_check(
         record.exit_code.unwrap_or(1),
         String::from_utf8_lossy(&bytes).trim().to_owned(),
     ))
+}
+
+fn require_captured_cargo_tests(id: &str, command: &[String], stdout: &[u8]) -> Result<()> {
+    let content =
+        std::str::from_utf8(stdout).context("candidate Cargo test stdout is not UTF-8")?;
+    crate::cargo_test_evidence::require_execution(id, command, content)
+        .map_err(|reason| anyhow::anyhow!("{reason}"))
 }
 
 fn plan_path(
@@ -288,8 +340,6 @@ fn plan_path(
         "release".into(),
         "--risk".into(),
         "high".into(),
-        "--profile".into(),
-        "strict".into(),
         "--receipt".into(),
         receipt.clone().into(),
     ];
@@ -588,10 +638,10 @@ fn preflight(mut options: Options) -> Result<i32> {
                 .context("candidate gate inventory failed")?;
             let route = plan.route();
             report["route"] = json!({
-                "selectedProfile":route.selected_profile,
                 "receiptDigest":route.receipt_digest,
                 "requiredGates":route.required_gate_ids.len(),
             });
+            crate::local_repository_gates::project_legacy_quality_tier(&mut report["route"], route);
             let mut not_run = Vec::new();
             if let Some(path) = path
                 && (options.gate_bin.is_some() || options.gate_plan_bin.is_some())
@@ -673,9 +723,62 @@ fn preflight(mut options: Options) -> Result<i32> {
 #[cfg(test)]
 mod candidate_pr_base_tests {
     use super::*;
+    use std::fs;
 
     fn fixture_git(repo: &Path, args: &[&str]) -> String {
         git(repo, args).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn managed_prepush_rejects_success_with_zero_exact_tests() {
+        let fixture = tempfile::tempdir().unwrap();
+        let repo = fixture.path().canonicalize().unwrap();
+        fs::create_dir(repo.join("src")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"prepush-receipt-fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n").unwrap();
+        fs::write(
+            repo.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname = \"prepush-receipt-fixture\"\nversion = \"0.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("src/lib.rs"), "#[test]\nfn a_real_test() {}\n").unwrap();
+        let invocation = |name| {
+            let mut args = [
+                OsString::from("test"),
+                OsString::from("--target-dir"),
+                repo.join("cargo-target").into_os_string(),
+                OsString::from("--config"),
+                OsString::from(format!(
+                    "build.build-dir={:?}",
+                    repo.join("cargo-build").display().to_string()
+                )),
+            ]
+            .to_vec();
+            args.extend(
+                ["--offline", "--locked", "--lib", "--", "--exact", name].map(OsString::from),
+            );
+            args
+        };
+        let check = |name| {
+            let args = invocation(name);
+            let output = std::process::Command::new("cargo")
+                .current_dir(&repo)
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let contract = std::iter::once("cargo".to_string())
+                .chain(args.into_iter().map(|arg| arg.into_string().unwrap()))
+                .collect::<Vec<_>>();
+            require_captured_cargo_tests("exact-regression", &contract, &output.stdout)
+        };
+        let missed = check("not_its_name").unwrap_err();
+        assert!(
+            missed
+                .to_string()
+                .contains("gate_test_execution_unconfirmed"),
+            "{missed:?}"
+        );
+        check("a_real_test").unwrap();
     }
 
     #[test]

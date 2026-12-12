@@ -2194,7 +2194,8 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
     let without = |needle: &str| original.replace(needle, "omitted");
     let (before_mac, tail) = original.split_once("\n  macos-workspace:\n").unwrap();
     let (mac, after_mac) = tail.split_once("\n  v1-behavioral-oracle:\n").unwrap();
-    let mac_without_git_isolation = mac.replacen("      GIT_CONFIG_GLOBAL: /dev/null\n", "", 1);
+    let mac_without_git_isolation =
+        mac.replacen("\n          GIT_CONFIG_GLOBAL: /dev/null\n", "\n", 1);
     assert_ne!(mac_without_git_isolation, mac);
     let missing_mac_git_isolation = format!(
         "{before_mac}\n  macos-workspace:\n{mac_without_git_isolation}\n  v1-behavioral-oracle:\n{after_mac}"

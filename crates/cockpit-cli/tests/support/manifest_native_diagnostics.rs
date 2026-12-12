@@ -58,7 +58,6 @@ fn gate(id: &str, command: Value, dependencies: &[&str]) -> Value {
     json!({
         "category": "fixture",
         "id": id,
-        "minimumProfile": "light",
         "impactInputs": ["**"],
         "dependsOn": dependencies,
         "command": command,

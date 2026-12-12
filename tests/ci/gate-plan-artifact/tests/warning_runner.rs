@@ -124,15 +124,17 @@ fn standalone_runner_requires_each_selected_cargo_exact_test() {
     fs::create_dir(scratch.path().join("src")).unwrap();
     fs::write(
         scratch.path().join("src/lib.rs"),
-        "#[test]\nfn present() {}\n#[test]\nfn second() {}\n",
+        "#[test]\nfn present() {}\n#[test]\nfn second() {}\n#[test]\nfn prints_stdout() { println!(\"measurement\"); }\n#[test]\nfn prints_stderr() { eprintln!(\"measurement\"); }\n",
     )
     .unwrap();
     let runner = env!("CARGO_BIN_EXE_cockpit-ci-build-warning-runner");
-    for (selectors, should_pass) in [
-        (&["present"][..], true),
-        (&["present", "second"][..], true),
-        (&["missing"][..], false),
-        (&["present", "missing"][..], false),
+    for (selectors, missing) in [
+        (&["present"][..], None),
+        (&["present", "second"][..], None),
+        (&["missing"][..], Some("missing")),
+        (&["present", "missing"][..], Some("missing")),
+        (&["prints_stdout"][..], Some("prints_stdout")),
+        (&["prints_stderr"][..], None),
     ] {
         let result = Command::new(runner)
             .args([
@@ -144,6 +146,8 @@ fn standalone_runner_requires_each_selected_cargo_exact_test() {
                 "--lib",
                 "--",
                 "--exact",
+                "--nocapture",
+                "--test-threads=1",
             ])
             .args(selectors)
             .current_dir(scratch.path())
@@ -155,15 +159,19 @@ fn standalone_runner_requires_each_selected_cargo_exact_test() {
         assert!(stdout.contains("test result: ok."), "{result:?}");
         assert_eq!(
             result.status.success(),
-            should_pass,
+            missing.is_none(),
             "{selectors:?}: {result:?}"
         );
-        if !should_pass {
+        if let Some(missing) = missing {
             assert!(
                 String::from_utf8_lossy(&result.stderr)
-                    .contains("exact Cargo test execution missing: missing"),
+                    .contains(&format!("exact Cargo test execution missing: {missing}")),
                 "{result:?}"
             );
+        }
+        if selectors == ["prints_stderr"] {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("measurement"));
+            assert!(!stdout.contains("measurement"));
         }
     }
 }

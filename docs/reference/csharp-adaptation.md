@@ -80,9 +80,7 @@ ai-cockpit verify --repo "$repo" --work-item WI-csharp-change \
   --command dotnet --args test
 ```
 
-Additional checks can be declared as separate verification entries. A
-repository's proportional `light`, `standard`, or `strict` profile decides
-which checks are required; a stronger Verification Tier is not Evidence
+Additional checks can be declared as separate verification entries. The Work Item's declared checks and applicable policy determine what is required; a stronger Verification Tier is not Evidence
 Assurance. Hosted CI, provider attestations, and enterprise controls remain
 delegated evidence.
 

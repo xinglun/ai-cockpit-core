@@ -1352,12 +1352,12 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
     use cockpit_verification::CompositionRegisteredScope;
     use std::collections::BTreeMap;
 
-    let root = repository();
+    let root = repository_with_native_process_fixture();
     let base = run(root.path(), &["rev-parse", "HEAD"]);
     for replace_generation in [false, true] {
         let state = tempdir("scope-between-nodes");
-        let first = command("first-node", "git", &["rev-parse", "--verify", "HEAD"]);
-        let mut second = command("second-node", "git", &["rev-parse", "--show-toplevel"]);
+        let first = native_process_command("first-node", &["read-file", "README.md"]);
+        let mut second = native_process_command("second-node", &["read-file", "README.md"]);
         second.depends_on.push(first.node_id.clone());
         let binding = binding(&base, vec![base.clone(), base.clone()]);
         let recorded = CompositionRegisteredScope {
@@ -1429,10 +1429,13 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
         let admission: ProcessAdmissionCheck = Arc::new(|_, accept| accept());
         let attempt = run_composition_with_process_gates(input, admission, gate)
             .expect("the attempt must retain its execution evidence");
-        let observed =
-            observed_first.lock().unwrap().clone().expect(
-                "the next node must reach the start gate after the first attempt checkpoint",
+        let observed = observed_first.lock().unwrap().clone().unwrap_or_else(|| {
+            let reason = attempt.failure.as_deref().and_then(|detail| detail.split(':').next());
+            panic!(
+                "the next node must reach the start gate after the first attempt checkpoint: {}; reason={reason:?}",
+                redacted_attempt_state(&attempt)
             );
+        });
         let durable: CompositionAttempt = serde_json::from_slice(
             &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).unwrap(),
         )

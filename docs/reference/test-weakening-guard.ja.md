@@ -24,7 +24,7 @@ Rust Runtime は preflight と Contract quality gate で、宣言された base 
 
 Detector は repository-relative な tracked change、たとえば test の削除、skip/disable marker の追加、negative/security regression の削除、required check の non-blocking 化、coverage requirement の低下、明示的な成功 bypass を観察します。不正な revision、traversal、regular でない file、repository 外へ出る symlink、読めない/binary input は保守的に unknown または blocked とし、green にはしません。
 
-`test_weakening` は blocking governance signal です。Coverage weakening は、適用される Contract/policy が blocking と定義しない限り review/unknown です。Dynamic quality route は変更 surface に応じた分析量を選び、strict/release route は full check を要求できます。
+`test_weakening` は blocking governance signal です。Coverage weakening は、適用される Contract/policy が blocking と定義しない限り review/unknown です。開発 CI は影響範囲に応じて登録済みの検査を選びます。Release は全必須検査を新たに実行します。
 
 continue 以外の結果には stable finding と recovery condition が含まれます。検証強度を戻すか、独立レビュー可能な requirement-change evidence を示し、同じ base に対して再実行します。環境変数、local receipt、人の prose による critical signal の bypass はできません。Provider 側の required check と dynamic/generated test の意味は external または明示的な limitation です。
 

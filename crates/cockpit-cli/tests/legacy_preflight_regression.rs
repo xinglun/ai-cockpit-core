@@ -7,6 +7,10 @@ mod legacy_initialized_merge;
 #[path = "support/legacy_manifest_process.rs"]
 mod legacy_manifest_process;
 
+#[cfg(target_os = "linux")]
+#[path = "support/cross_wi_acceptance_fixture.rs"]
+mod cross_wi_acceptance_fixture;
+
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -902,14 +906,15 @@ fn legacy_structured_diagnostics_are_persisted_and_failure_roots_are_deduplicate
 #[test]
 fn legacy_acceptance_output_persists_complete_output_and_rejects_truncation() {
     const GATE: &str = "conformance_cross_wi_coordination_processes";
-    const PAYLOAD: &str = "{\"mcpToolNames\":[\"work_item_coordination\"],\"schema\":{}}\n";
+    let payload =
+        serde_json::to_string(&cross_wi_acceptance_fixture::complete_report()).unwrap() + "\n";
     for truncated in [false, true] {
         let fixture = Fixture::new();
         let child = fixture.gate_process();
         let command = if truncated {
             json!([child, "oversize", "33000"])
         } else {
-            json!([child, "bytes", PAYLOAD])
+            json!([child, "bytes", &payload])
         };
         let manifest = fixture.repository_manifest(
             "repository_gate_manifest.json",
@@ -937,10 +942,10 @@ fn legacy_acceptance_output_persists_complete_output_and_rejects_truncation() {
             assert_eq!(gate["acceptanceEvidenceTruncated"], false);
             let path = gate["acceptanceEvidencePath"].as_str().unwrap();
             let persisted = fs::read_to_string(fixture.repository.join(path)).unwrap();
-            assert_eq!(persisted.replace("\r\n", "\n"), PAYLOAD);
+            assert_eq!(persisted.replace("\r\n", "\n"), payload);
             assert_eq!(
                 gate["acceptanceEvidenceDigest"],
-                cockpit_core::Digest::sha256_bytes(PAYLOAD.as_bytes()).to_string()
+                cockpit_core::Digest::sha256_bytes(payload.as_bytes()).to_string()
             );
             let receipt = read_json(
                 &fixture
@@ -1174,7 +1179,8 @@ fn registered_profile_escalation_orders_and_blocks_dependents() {
         {"category":"fixture", "id":blocked, "minimumProfile":"standard", "command":[executable,"--help"], "dependsOn":[failing]},
     ]));
     let mut definition = read_json(&manifest);
-    definition["stageFloors"]["merge"] = json!("light");
+    definition["stageFloors"]["merge"] = json!("standard");
+    definition["stageFloors"]["pull_request"] = json!("standard");
     write_json(&manifest, &definition);
     let git = |args: &[&str]| {
         checked(
@@ -1209,7 +1215,7 @@ fn registered_profile_escalation_orders_and_blocks_dependents() {
     let stages = ["merge"];
     for stage in stages {
         let route = target.join(format!("{stage}-profile-route.json"));
-        let plan_command = |profile: &str| {
+        let plan_command = || {
             let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
             command
                 .args(["gate-plan", "--repo"])
@@ -1225,32 +1231,22 @@ fn registered_profile_escalation_orders_and_blocks_dependents() {
                     stage,
                     "--risk",
                     "normal",
-                    "--profile",
-                    profile,
                     "--receipt",
                 ])
                 .arg(&route);
             command
         };
-        let (automatic, requested) = if stage == "release" {
-            let rejected = run(&mut plan_command("standard"));
-            assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
-            assert!(
-                String::from_utf8_lossy(&rejected.stderr)
-                    .contains("explicit profile standard cannot lower automatic profile strict"),
-                "{rejected:?}"
-            );
-            assert!(!route.exists());
-            ("strict", "strict")
+        let automatic = if stage == "release" {
+            "strict"
         } else {
-            ("light", "standard")
+            "standard"
         };
-        checked(&mut plan_command(requested));
+        checked(&mut plan_command());
         let plan = read_json(&route);
         assert_eq!(plan["automaticProfile"], automatic);
-        assert_eq!(plan["requestedProfile"], requested);
+        assert!(plan["requestedProfile"].is_null());
         assert_eq!(plan["selectedProfile"], "strict");
-        if requested == "standard" {
+        if automatic == "standard" {
             assert!(
                 plan["reasons"]
                     .as_array()
@@ -1472,68 +1468,62 @@ fn registered_inventory_reports_exact_commands_without_launching_them() {
         ]),
     );
     let manifest_bytes = fs::read(&manifest).unwrap();
-    let list = |manifest: &Path, report: &Path, profile: &str| {
-        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let inventory = |manifest: &Path, report: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        command
             .current_dir(&fixture.repository)
             .args(["__repository-gate-inventory", "--manifest"])
             .arg(manifest)
-            .args(["--profile", profile, "--report"])
-            .arg(report)
-            .output()
-            .expect("run native repository inventory")
+            .arg("--report")
+            .arg(report);
+        command
     };
-    for profile in ["light", "standard", "strict"] {
-        let report_path = fixture.path(&format!("{profile}-inventory.json"));
-        let output = list(&manifest, &report_path, profile);
-        assert!(output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(output.stderr.is_empty(), "{output:?}");
-        let report = read_json(&report_path);
-        let (selected_profile, required, order): (&str, &[&str], &[&str]) = match profile {
-            "light" => ("standard", &["a", "b"], &["b", "a"]),
-            "standard" => ("standard", &["a", "b"], &["b", "a"]),
-            "strict" => ("strict", &["a", "b", "c"], &["b", "a", "c"]),
-            _ => unreachable!(),
-        };
-        assert_eq!(report["state"], "listed", "{profile}");
-        assert_eq!(report["schemaVersion"], 2, "{profile}");
-        assert_eq!(
-            report["route"]["manifestDigest"],
-            cockpit_core::Digest::sha256_bytes(&manifest_bytes).to_string(),
-            "{profile}"
-        );
-        assert_eq!(report["gates"][1]["command"], command, "{profile}");
-        assert!(!marker.exists(), "{profile}: inventory launched a command");
-        assert_eq!(
-            report["route"]["selectedProfile"], selected_profile,
-            "{profile}"
-        );
-        assert_eq!(
-            report["route"]["requiredGateIds"],
-            serde_json::json!(required)
-        );
-        assert_eq!(report["executionOrder"], serde_json::json!(order));
-        let listed_ids: Vec<_> = report["gates"]
+    let report_path = fixture.path("full-inventory.json");
+    for obsolete in ["light", "standard", "strict"] {
+        let rejected = inventory(&manifest, &report_path)
+            .args(["--profile", obsolete])
+            .output()
+            .unwrap();
+        assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+        assert!(!report_path.exists());
+        assert!(!marker.exists());
+    }
+    let output = inventory(&manifest, &report_path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report = read_json(&report_path);
+    assert_eq!(report["state"], "listed");
+    assert_eq!(report["schemaVersion"], 2);
+    assert_eq!(
+        report["route"]["manifestDigest"],
+        cockpit_core::Digest::sha256_bytes(&manifest_bytes).to_string(),
+    );
+    assert_eq!(report["gates"][1]["command"], command);
+    assert!(!marker.exists(), "inventory launched a command");
+    assert!(report["route"].get("selectedProfile").is_none());
+    assert_eq!(report["route"]["requiredGateIds"], json!(["a", "b", "c"]));
+    assert_eq!(report["executionOrder"], json!(["b", "a", "c"]));
+    let listed_ids: Vec<_> = report["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gate| gate["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed_ids, ["b", "a", "c"]);
+    assert!(
+        report["gates"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|gate| gate["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(listed_ids, order, "{profile}");
-        assert!(
-            report["gates"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|gate| gate["state"] == "listed")
-        );
-    }
+            .all(|gate| gate["state"] == "listed")
+    );
 
     let mut invalid = read_json(&manifest);
     invalid["gates"][0]["command"] = json!([""]);
     write_json(&manifest, &invalid);
     let report = fixture.path("invalid-inventory.json");
-    let output = list(&manifest, &report, "strict");
+    let output = inventory(&manifest, &report).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr: Value = serde_json::from_slice(&output.stderr).expect("structured inventory error");

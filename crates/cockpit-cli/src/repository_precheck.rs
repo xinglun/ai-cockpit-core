@@ -23,6 +23,7 @@ use windows_workflow_commands::{
 };
 
 mod windows_shard_policy;
+mod windows_task_parity;
 pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
 
 mod hosted_runner_policy;
@@ -31,6 +32,8 @@ use hosted_runner_policy::{
 };
 
 pub(crate) mod cargo_regression;
+mod revision_diagnostics;
+use revision_diagnostics::check_revision_diagnostics;
 
 const WORKFLOW_CONVERGENCE_GATE: &str = "ci_workflow_convergence";
 const QUALITY_ROUTE_REGRESSION_GATE: &str = "ci_quality_route_regression";
@@ -344,7 +347,7 @@ fn run_quality_route_verification_cases(root: &Path, gate_id: &str) -> i32 {
     for (target, test) in [
         (
             &["--test", "gate_plan_parity"][..],
-            "strict_repository_route_cannot_drop_gates_or_be_downgraded",
+            "current_repository_route_binds_inventory_and_rejects_retired_tiers",
         ),
         (
             &["--lib"][..],
@@ -760,7 +763,11 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
             "base revision selection",
         ),
         (&ci, "outputs:", "route output declaration"),
-        (&ci, "profile:", "route profile output"),
+        (
+            &ci,
+            "route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}",
+            "route receipt digest output",
+        ),
         (
             &ci,
             "Verify the route plan is stable across jobs",
@@ -808,6 +815,7 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
 
     check_independent_validation_dependencies(&ci)?;
     check_windows_split_policy(&ci)?;
+    windows_task_parity::validate_windows_task_parity_registration(root, &ci)?;
     check_macos_workspace_policy(&ci)?;
     check_development_route_policy(root, &ci)?;
     check_hosted_verification_artifact_contract(
@@ -907,9 +915,15 @@ fn check_hosted_verification_artifact_contract(
     let coverage_step = workflow_step(quality, "verify workspace package coverage receipt")?;
     require_exact_line(
         coverage_step,
-        "if: steps.quality_route.outputs.profile != 'light'",
-        "workspace package coverage must apply to non-light routes",
+        "ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}",
+        "workspace package coverage must verify the bound gate plan",
     )?;
+    if coverage_step
+        .lines()
+        .any(|line| line.trim_start().starts_with("if:"))
+    {
+        bail!("workspace package coverage must check actual selection after successful execution");
+    }
     require_exact_line(
         coverage_step,
         "run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt",
@@ -933,6 +947,20 @@ fn check_hosted_verification_artifact_contract(
     let gate_diagnostic_upload = workflow_step(quality, "upload repository gate diagnostics")?;
     let contract_upload = workflow_step(quality, "Upload Rust Contract gate receipt")?;
     let coverage_upload = workflow_step(quality, "upload workspace package coverage")?;
+    let coverage_diagnostics =
+        workflow_step(quality, "upload workspace package coverage diagnostics")?;
+    for line in [
+        "if: failure() && hashFiles('target/workspace-package-coverage.json') != ''",
+        "name: workspace-package-coverage-diagnostics",
+        "path: target/workspace-package-coverage.json",
+        "if-no-files-found: error",
+    ] {
+        require_exact_line(
+            coverage_diagnostics,
+            line,
+            "workspace coverage failure diagnostic wiring changed",
+        )?;
+    }
     for upload in [
         hosted_upload,
         revision_upload,
@@ -940,6 +968,7 @@ fn check_hosted_verification_artifact_contract(
         gate_diagnostic_upload,
         contract_upload,
         coverage_upload,
+        coverage_diagnostics,
     ] {
         require_exact_line(
             upload,
@@ -1224,7 +1253,7 @@ fn check_hosted_verification_artifact_contract(
         ),
         (
             coverage_upload,
-            "if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''",
+            "if: steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'",
             "workspace package coverage artifact contract changed",
         ),
         (
@@ -1609,125 +1638,6 @@ fn check_parallel_guidance(root: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
-    require_contains(
-        ci,
-        "CI_QUALITY_EVENT_PATH: ${{ github.event_path }}",
-        "CI event path declaration",
-    )?;
-    let verifier =
-        read_normalized_text(&root.join("tests/ci/gate-plan-artifact/src/revision_binding.rs"))?;
-    for (required, label) in [
-        ("eventBaseRevision", "event base revision diagnostic"),
-        ("testedBaseRevision", "tested base revision diagnostic"),
-        (
-            "\"merge-base\", \"--is-ancestor\"",
-            "base ancestry assertion",
-        ),
-        ("exactly two parents", "merge arity assertion"),
-        (
-            "checked-out commit does not match GITHUB_SHA",
-            "checkout revision mismatch diagnostic",
-        ),
-    ] {
-        require_contains(&verifier, required, label)?;
-    }
-
-    let (impact, binding) = verifier
-        .split_once("    if let Some(action) = impact_action {\n")
-        .and_then(|(_, remaining)| remaining.split_once("\n    }\n"))
-        .context("workflow static policy failed: separate read-only tested impact from binding")?;
-    ensure!(
-        !impact.contains("write_binding("),
-        "workflow static policy failed: tested impact must not write revision diagnostics"
-    );
-    let write = "    write_binding(repo, &binding)?;";
-    for assertion in ["    check_lineage(", "        validate_quality_route("] {
-        require_before(
-            binding,
-            write,
-            assertion,
-            "write revision diagnostics before any source/route binding assertion",
-        )?;
-    }
-
-    let suites = job_block(ci, "windows-runtime-suites")?;
-    let binding_name = "      - name: Bind source and tested revisions";
-    let checkout = suites
-        .split_once(binding_name)
-        .map_or(suites, |(checkout, _)| checkout);
-    require_contains(
-        checkout,
-        "fetch-depth: 0",
-        "Windows revision diagnostics need complete checkout history",
-    )?;
-    for (required, label) in [
-        (
-            "runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission",
-            "Windows preflight lock regression",
-        ),
-        (
-            "runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
-            "Windows controls lock regression",
-        ),
-    ] {
-        require_contains(suites, required, label)?;
-    }
-    let composition = section(
-        suites,
-        "      - name: verify Windows process and composition lifecycle boundaries",
-        "      - name:",
-    )?;
-    require_contains(
-        composition,
-        "cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
-        "Windows composition lifecycle command",
-    )?;
-    let upload = section(
-        suites,
-        "      - name: upload Windows revision binding",
-        "      - name:",
-    )?;
-    require_contains(
-        upload,
-        "if: always()",
-        "Windows revision diagnostics are uploaded on failure",
-    )?;
-
-    let binding = section(
-        suites,
-        binding_name,
-        "      - name: Build Rust warning runner",
-    )?;
-    require_contains(
-        binding,
-        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
-        "Windows revision binding must use the native verifier",
-    )?;
-    require_before(
-        suites,
-        "--test revision_binding",
-        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
-        "run the Rust Windows revision binding regressions before verification",
-    )?;
-
-    let quality = section(
-        ci,
-        "      - name: Bind source and tested revisions; validate the shared typed quality route",
-        "      - name: verify immutable Runtime shadow",
-    )?;
-    require_contains(
-        quality,
-        "CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}",
-        "quality revision binder must be built from the workflow revision",
-    )?;
-    require_contains(
-        quality,
-        r#"exec "$CI_QUALITY_REVISION_BINDER" --quality"#,
-        "quality revision binding must use the native verifier",
-    )
 }
 
 fn check_ordinary_no_history_route(_source: &Path) -> Result<()> {
@@ -2121,7 +2031,10 @@ fn check_ci_planning_declarations(root: &Path, ci: &str) -> Result<()> {
     )?;
     for (expected, label) in [
         ("outputs:", "route output declaration"),
-        ("profile:", "route profile output"),
+        (
+            "route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}",
+            "route receipt digest output",
+        ),
         (
             "Verify the route plan is stable across jobs",
             "cross-job route stability check",
@@ -2990,6 +2903,34 @@ fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
     ] {
         require_contains(planner, expected, "trusted platform-impact route")?;
     }
+    if planner
+        .lines()
+        .any(|line| line.trim_start().starts_with("continue-on-error:"))
+    {
+        bail!("missing platform selection evidence must not appear verified");
+    }
+    let reject = workflow_step(planner, "Reject missing platform selection evidence")?;
+    require_exact_line(
+        reject,
+        r#"if: "!cancelled() && steps.select.outcome != 'success'""#,
+        "missing platform selection evidence must fail even when the selector did not start",
+    )?;
+    require_exact_line(
+        reject,
+        r#"run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --reject-missing-platform-impact'"#,
+        "missing platform selection evidence must not appear verified; use the native verifier",
+    )?;
+    let retention = workflow_step(planner, "Retain verified platform selection")?;
+    require_exact_line(
+        retention,
+        "if: steps.select.outcome == 'success'",
+        "only the successful selector may retain verified platform evidence",
+    )?;
+    require_exact_line(
+        retention,
+        "if-no-files-found: error",
+        "missing platform selection artifact must not appear verified",
+    )?;
     for (name, field, pr_only) in PLATFORM_VALIDATION_JOBS {
         let block = job_block(ci, name)?;
         require_contains(

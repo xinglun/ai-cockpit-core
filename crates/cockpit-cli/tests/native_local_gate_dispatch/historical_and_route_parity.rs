@@ -22,13 +22,12 @@ fn historical_gate_applicability_reports_real_absence_and_rejects_incomplete_cor
     let root = fixture("", "", "Cargo.toml");
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
-    let mut definition: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    let source_manifest: Value = serde_json::from_slice(
+    let mut definition: Value = serde_json::from_slice(
         &fs::read(source.join("tests/ci/repository_gate_manifest.json")).unwrap(),
     )
     .unwrap();
     let id = "conformance_reference_file_inventory";
-    let mut gate = source_manifest["gates"]
+    let mut gate = definition["gates"]
         .as_array()
         .unwrap()
         .iter()
@@ -1224,7 +1223,7 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
         ("blocked", 1),
         ("all", 0),
         ("all-failed", 1),
-        ("empty-selection", 1),
+        ("old-tier-ignored", 0),
         ("empty", 1),
     ] {
         let root = incremental_fixture("exit 99", "exit 99");
@@ -1247,7 +1246,7 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
                 "impactInputs": ["other/**"]
             }));
         }
-        if scenario == "empty-selection" {
+        if scenario == "old-tier-ignored" {
             for gate in manifest["gates"].as_array_mut().unwrap() {
                 gate["minimumProfile"] = json!("strict");
             }
@@ -1277,7 +1276,13 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             Some(30),
             Some(tools.as_path()),
         );
-        assert_eq!(native.status.code(), Some(expected), "{native:?} {result}");
+        if native.status.code() != Some(expected) {
+            let diagnostic = report["gates"][0]["diagnosticPath"]
+                .as_str()
+                .and_then(|relative| fs::read_to_string(root.path().join(relative)).ok())
+                .unwrap_or_default();
+            panic!("{scenario}: {native:?} {result}; gate diagnostic: {diagnostic}");
+        }
         if scenario == "empty" {
             assert!(report.is_null());
             assert!(
@@ -1307,15 +1312,6 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             Some(expected),
             "{replayed:?} {replayed_report}"
         );
-        if scenario == "empty-selection" {
-            let plan: Value = serde_json::from_slice(&fs::read(&impact_path).unwrap()).unwrap();
-            assert_eq!(plan["selectedGateIds"], json!([]));
-            assert_eq!(report["failurePhase"], "preflight");
-            assert_eq!(report["launchedGateIds"], json!([]));
-            assert_eq!(report, replayed_report);
-            continue;
-        }
-
         assert_eq!(report["route"]["impactMode"], "incremental");
         assert_eq!(report["executionOrder"], json!(["gate_a", "gate_b"]));
         assert_eq!(gate_facts(&report), gate_facts(&replayed_report));
@@ -1338,10 +1334,17 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             report["route"]["requiredGateIds"],
             impact["selectedGateIds"]
         );
-        assert_eq!(
-            report["route"]["fullRequiredGateIds"],
-            route["requiredGateIds"]
-        );
+        let registered = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|gate| gate["id"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(report["route"]["fullRequiredGateIds"], json!(registered));
+        if scenario == "old-tier-ignored" {
+            assert_eq!(route["requiredGateIds"], json!([]));
+            assert_eq!(report["launchedGateIds"], json!(["gate_a", "gate_b"]));
+        }
         assert_eq!(
             report["state"],
             if expected == 0 { "partial" } else { "failed" }
@@ -1399,11 +1402,13 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             );
             assert_eq!(direct.status.code(), Some(1), "{direct:?} {rejected}");
             assert_eq!(rejected["launchedGateIds"], json!([]));
+            assert_eq!(rejected["failurePhase"], "preflight");
+            assert_eq!(rejected["gates"], json!([]));
             assert!(
                 rejected["failureRoots"][0]["detail"]
                     .as_str()
                     .unwrap()
-                    .contains("validate impact selection"),
+                    .contains("validate development impact failed: impact receipt does not match current repository facts"),
                 "{rejected}"
             );
         }
@@ -1715,8 +1720,6 @@ fn rust_local_entry_escalates_profile_for_failed_prerequisite() {
             "HEAD~1",
             "--stage",
             "pre_ci",
-            "--profile",
-            "standard",
             "--report",
             "target/escalation/gates.json",
             "--timeout-seconds",
@@ -2246,11 +2249,48 @@ fn assert_local_gate_interruption(signal: &str) {
     assert_eq!(report["state"], "interrupted");
     assert_eq!(report["gates"][0]["state"], "interrupted");
     assert_eq!(report["gates"][0]["exitCode"], 130);
-    assert_eq!(report["gates"][0]["failureCode"], "gate_interrupted");
+    let diagnostic = report["gates"][0]["diagnosticPath"]
+        .as_str()
+        .and_then(|path| fs::read_to_string(root.path().join(path)).ok())
+        .unwrap_or_default();
+    if report["gates"][0]["failureCode"] != "gate_interrupted" {
+        let result = fs::read_dir(root.path().join("target/repository-gate-captures"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| read_interruption_fixture_tail(&entry.path().join("native-result.json")))
+            .collect::<Vec<_>>();
+        let executor = diagnostic
+            .lines()
+            .find_map(|line| line.strip_prefix("Retained executor log: "))
+            .map(std::path::Path::new)
+            .filter(|path| {
+                path.starts_with(root.path())
+                    || path.starts_with(root.path().canonicalize().unwrap())
+            })
+            .map(read_interruption_fixture_tail);
+        panic!(
+            "{signal}: {report}; {diagnostic}; native results: {result:?}; executor: {executor:?}"
+        );
+    }
     assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
     assert_native_capture_storage(&root, true);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!root.path().join("target/gate-too-late").exists());
+}
+
+fn read_interruption_fixture_tail(path: &std::path::Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || -> std::io::Result<String> {
+        let mut file = fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(8192)))?;
+        let mut bytes = Vec::new();
+        file.take(8192).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    read().unwrap_or_else(|error| format!("{}: {error}", path.display()))
 }
 
 #[test]

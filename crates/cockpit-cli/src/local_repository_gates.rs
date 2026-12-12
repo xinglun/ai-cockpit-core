@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use cockpit_verification::{
     CapturedOutputStream, MAX_TASK_OUTPUT_CAPTURE_BYTES, TaskOutputCaptureRecord,
     documentation_reader::source_only_terminal_records_unavailable,
-    gate_plan::{GateDefinition, GateManifest, GatePlan},
+    gate_plan::{GATE_PLAN_SCHEMA_VERSION, GateDefinition, GateManifest, GatePlan},
     incremental_impact::{DevelopmentImpactReceipt, SelectionMode},
     task_output_capture_paths,
 };
@@ -34,7 +34,7 @@ mod gate_stop_rule;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
 mod hosted_optional_impact;
-mod impact_handoff_rule;
+pub(crate) mod impact_handoff_rule;
 
 #[derive(Debug, thiserror::Error)]
 #[error("candidate impact changed before gate launch: {0}")]
@@ -55,7 +55,6 @@ pub struct Options {
     pub base: Option<String>,
     pub stage: String,
     pub risk: String,
-    pub profile: Option<String>,
     pub contract: Option<PathBuf>,
     pub route_receipt: Option<PathBuf>,
     pub impact_receipt: Option<PathBuf>,
@@ -263,10 +262,7 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
     }
     let manifest_path = resolve_repo_file(repository, &options.manifest, "gate manifest")?;
     let manifest_bytes = fs::read(&manifest_path).context("read gate manifest")?;
-    let manifest: GateManifest =
-        serde_json::from_slice(&manifest_bytes).context("parse gate manifest")?;
-    cockpit_verification::gate_plan::validate_manifest(&manifest)
-        .map_err(|error| anyhow::anyhow!(error))?;
+    let manifest = cockpit_verification::gate_plan::load_manifest(&manifest_bytes)?;
     let head =
         git_output(repository, &["rev-parse", "HEAD"]).context("cannot resolve current HEAD")?;
     if let Some(expected) = options.expected_head.as_deref()
@@ -321,9 +317,6 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             "--receipt".into(),
             route_path.display().to_string(),
         ];
-        if let Some(profile) = options.profile.as_deref() {
-            command.extend(["--profile".into(), profile.into()]);
-        }
         if let Some(contract) = options.contract.as_ref() {
             let contract = resolve_repo_file(repository, contract, "Contract")?;
             command.extend(["--contract".into(), contract.display().to_string()]);
@@ -348,13 +341,7 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
         &route.head_revision,
     )?;
     crate::first_party_script_policy::reject_retired_gate_entries(&manifest)?;
-    let mut route_binding = json!({
-        "manifestDigest": route.manifest_digest,
-        "receiptDigest": route.receipt_digest,
-        "requiredGateIds": route.required_gate_ids,
-        "executionOrder": route.execution_order,
-        "selectedProfile": route.selected_profile
-    });
+    let mut route_binding = base_route_binding(&route);
     let development = if merge {
         None
     } else {
@@ -405,14 +392,14 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
         if impact.selected_gate_ids.is_empty() && !impact.is_verified_no_change() {
             return Err(EmptyLocalImpact(route_binding).into());
         }
-        validate_selection(&route, &impact, &manifest)?;
+        let registry = validate_selection(&route, &impact, &manifest)?;
         let dispatch = DevelopmentDispatch {
             path: impact_path,
             receipt: impact,
         };
         let impact = &dispatch.receipt;
         route_binding["requiredGateIds"] = json!(impact.selected_gate_ids);
-        route_binding["fullRequiredGateIds"] = json!(route.required_gate_ids);
+        route_binding["fullRequiredGateIds"] = json!(registry);
         route_binding["executionOrder"] = json!(impact.execution_order);
         route_binding["impactReceiptDigest"] = json!(impact.receipt_digest);
         route_binding["impactMode"] = json!(impact.mode);
@@ -540,9 +527,6 @@ fn validate_route(
             repository.join(contract).display().to_string(),
         ]);
     }
-    if let Some(profile) = route.requested_profile.as_deref() {
-        arguments.extend(["--profile".into(), profile.into()]);
-    }
     let stdout = run_runtime(binary, repository, &arguments, "validate gate route")?;
     serde_json::from_slice(&stdout).context("parse validated gate route")
 }
@@ -551,7 +535,7 @@ fn validate_selection(
     route: &GatePlan,
     impact: &DevelopmentImpactReceipt,
     manifest: &GateManifest,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if impact.route_receipt_digest != route.receipt_digest
         || impact.manifest_digest != route.manifest_digest
         || impact.base_revision != route.base_revision
@@ -560,17 +544,16 @@ fn validate_selection(
     {
         bail!("impact selection binding is invalid")
     }
-    let full = route.required_gate_ids.iter().collect::<BTreeSet<_>>();
+    let (registry, _) = cockpit_verification::gate_plan::full_gate_inventory(manifest)?;
+    let full = registry.iter().collect::<BTreeSet<_>>();
     let selected = impact.selected_gate_ids.iter().collect::<BTreeSet<_>>();
     let ordered = impact.execution_order.iter().collect::<BTreeSet<_>>();
-    if full.len() != route.required_gate_ids.len()
-        || selected.len() != impact.selected_gate_ids.len()
+    if selected.len() != impact.selected_gate_ids.len()
         || selected != ordered
         || !selected.is_subset(&full)
-        || (impact.mode == SelectionMode::Full
-            && impact.selected_gate_ids != route.required_gate_ids)
+        || (impact.mode == SelectionMode::Full && impact.selected_gate_ids != registry)
     {
-        bail!("impact selection is not a valid subset of the full route")
+        bail!("impact selection is not a valid subset of the registered gate inventory")
     }
     let by_id = manifest
         .gates
@@ -588,14 +571,15 @@ fn validate_selection(
             .get(id.as_str())
             .context("selected gate is absent from manifest")?;
         for dependency in &gate.depends_on {
-            if selected.contains(dependency)
-                && positions[dependency.as_str()] >= positions[id.as_str()]
+            if positions
+                .get(dependency.as_str())
+                .is_none_or(|dependency_position| *dependency_position >= positions[id.as_str()])
             {
                 bail!("impact execution order violates selected gate dependencies")
             }
         }
     }
-    Ok(())
+    Ok(registry)
 }
 
 fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
@@ -606,9 +590,10 @@ fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
         return None;
     }
     let omitted = prepared
-        .route
-        .required_gate_ids
+        .manifest
+        .gates
         .iter()
+        .map(|gate| &gate.id)
         .filter(|id| {
             impact_handoff_rule::may_report_gate_omission!(
                 current,
@@ -705,9 +690,8 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
             &prepared.route.stage,
         )
-        && prepared.route.contract_path.is_none()
-        && (prepared.route.stage == "merge" || prepared.route.selected_profile != "strict"))
-        .then(|| hosted::verified_hosted_impact(prepared));
+        && prepared.route.contract_path.is_none())
+    .then(|| hosted::verified_hosted_impact(prepared));
     #[cfg(target_os = "linux")]
     let hosted_hci = (|| {
         let verified = hosted_impact.as_ref()?.as_ref().ok()?;
@@ -1103,7 +1087,15 @@ fn prepare_hosted_workspace_impact(
         .as_str()
         .context("verified workspace impact has no digest")?;
     let mut tested = impact.witness.clone();
-    match plan(&prepared.repository, &changes, digest) {
+    let selection = if impact
+        .unchanged_gate_ids
+        .contains(crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID)
+    {
+        Selection::NoChange
+    } else {
+        plan(&prepared.repository, &changes, digest)
+    };
+    match selection {
         Selection::NoChange => {
             let path = resolve_target_output(
                 &prepared.repository,
@@ -1575,6 +1567,27 @@ fn apply_execution_result(
         }
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    if exit_code == 0
+        && prepared.is_hosted()
+        && gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+        && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+    {
+        match crate::workspace_package_runner::passed_workspace_coverage_digest(
+            &prepared.repository,
+        ) {
+            Ok(digest) => result["workspaceCoverageDigest"] = json!(digest),
+            Err(error) => {
+                result["state"] = json!("failed");
+                result["exitCode"] = json!(1);
+                result["processExitCode"] = json!(exit_code);
+                result["failureCode"] = json!("workspace_coverage_evidence_invalid");
+                result["remediation"] =
+                    json!("repair the workspace runner receipt and rerun this gate");
+                persist_diagnostic(prepared, gate, result, &format!("{error:#}"))?;
+            }
+        }
+    }
     if exit_code == 0 && gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID {
         let failure = match persist_acceptance_evidence(prepared, gate, result, &stdout)? {
             None => Some(("acceptance_evidence_missing", None)),
@@ -1761,6 +1774,23 @@ fn record_report_publication_problem(summary: &mut Value, error: &anyhow::Error)
     Ok(())
 }
 
+pub(crate) fn project_legacy_quality_tier(report: &mut Value, route: &GatePlan) {
+    if route.schema_version == GATE_PLAN_SCHEMA_VERSION {
+        report["selectedProfile"] = Value::String(route.selected_profile.clone());
+    }
+}
+
+fn base_route_binding(route: &GatePlan) -> Value {
+    let mut binding = json!({
+        "manifestDigest": route.manifest_digest,
+        "receiptDigest": route.receipt_digest,
+        "requiredGateIds": route.required_gate_ids,
+        "executionOrder": route.execution_order,
+    });
+    project_legacy_quality_tier(&mut binding, route);
+    binding
+}
+
 fn write_preflight_report(
     repository: &Path,
     report_path: &Path,
@@ -1770,13 +1800,7 @@ fn write_preflight_report(
     let detail = format!("{error:#}");
     let remediation = "repair the route, manifest, Contract, or bound evidence before rerunning";
     let bound_route = if let Some(MissingLocalImpact(route)) = error.downcast_ref() {
-        Some(json!({
-            "manifestDigest": route.manifest_digest,
-            "receiptDigest": route.receipt_digest,
-            "requiredGateIds": route.required_gate_ids,
-            "executionOrder": route.execution_order,
-            "selectedProfile": route.selected_profile
-        }))
+        Some(base_route_binding(route))
     } else {
         error
             .downcast_ref::<EmptyLocalImpact>()
@@ -2464,6 +2488,106 @@ fn accept_historical_unavailable(
             "historicalEvaluation": expected
         })
     })
+}
+
+#[cfg(test)]
+mod impact_registry_tests {
+    use super::*;
+    use cockpit_verification::{
+        gate_plan::{GatePlanInput, load_manifest, plan_gate_route},
+        incremental_impact::{ChangeKind, ChangedPath},
+    };
+
+    #[test]
+    fn current_preflight_failure_does_not_publish_a_retired_tier() {
+        let manifest = load_manifest(
+            br#"{"schemaVersion":3,"gates":[{"id":"preflight","category":"ci","command":["git","--version"],"impactInputs":["docs/**"]}]}"#,
+        )
+        .unwrap();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pre_ci".into(),
+                risk: "normal".into(),
+                changed_paths: vec!["docs/readme.md".into()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let report_path = directory.path().join("report.json");
+        write_preflight_report(
+            directory.path(),
+            &report_path,
+            &anyhow::anyhow!("missing development impact")
+                .context(MissingLocalImpact(route.clone())),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(report_path).unwrap()).unwrap();
+        assert_eq!(report["state"], "failed");
+        assert_eq!(report["launchedGateIds"], json!([]));
+        assert_eq!(report["route"]["receiptDigest"], route.receipt_digest);
+        assert_eq!(report["route"]["requiredGateIds"], json!(["preflight"]));
+        assert!(
+            report["route"].get("selectedProfile").is_none(),
+            "retired tier appeared in {report}"
+        );
+    }
+
+    #[test]
+    fn dispatch_accepts_gates_selected_from_the_complete_registered_impact_map() {
+        let manifest = load_manifest(&serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "gates": [
+                {"id": "base_gate", "minimumProfile": "light", "command": ["git","--version"], "category": "ci", "impactInputs": ["docs/**"]},
+                {"id": "docs_gate", "minimumProfile": "strict", "command": ["git","status","--short"], "category": "docs", "impactInputs": ["docs/**"], "dependsOn": ["base_gate"]}
+            ],
+            "pathProfiles": {"light": ["docs/**"], "standard": ["src/**"], "strict": [".github/**"]},
+            "releaseOwnedPatterns": ["release/**"],
+            "profileOrder": ["light","standard","strict"],
+            "stageFloors": {"task":"light","pre_ci":"light","pull_request":"light","merge":"light","release":"strict"},
+            "unknownProfile":"strict"
+        })).unwrap()).unwrap();
+        let path = "docs/readme.md".to_owned();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pre_ci".into(),
+                risk: "normal".into(),
+                changed_paths: vec![path.clone()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(route.required_gate_ids, ["base_gate"]);
+        assert_eq!(base_route_binding(&route)["selectedProfile"], "light");
+        let impact = DevelopmentImpactReceipt::derive(
+            &manifest,
+            &route,
+            vec![ChangedPath {
+                path,
+                kind: ChangeKind::Modified,
+            }],
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(impact.selected_gate_ids, ["base_gate", "docs_gate"]);
+        validate_selection(&route, &impact, &manifest).unwrap();
+        let mut reordered = impact.clone();
+        reordered.execution_order.reverse();
+        assert!(
+            validate_selection(&route, &reordered, &manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("violates selected gate dependencies")
+        );
+        let mut missing_dependency = impact.clone();
+        missing_dependency.selected_gate_ids.remove(0);
+        missing_dependency.execution_order.remove(0);
+        assert!(validate_selection(&route, &missing_dependency, &manifest).is_err());
+    }
 }
 
 #[cfg(test)]

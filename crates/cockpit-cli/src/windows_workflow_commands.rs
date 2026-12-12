@@ -29,7 +29,7 @@ pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 15] = [
     "cargo test --locked -p cockpit-cli --test usage -- --exact process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged --test-threads=1",
     "cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service",
     "cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1",
-    "cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1",
+    "cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1",
     "cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1",
     WINDOWS_REPOSITORY_LIBRARY_SHARDS[0].1,
     WINDOWS_REPOSITORY_LIBRARY_SHARDS[1].1,

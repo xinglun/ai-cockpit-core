@@ -365,7 +365,7 @@ jobs:
         run: cargo build --locked --release --package cockpit-cli --package cockpit-verification --bin ai-cockpit --bin cockpit-runtime-shadow-policy --bin cockpit-process-observer-test-runner
       - name: Seal checksums for the shared release tools
         run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-stage-release-source -- seal-tools
-      - name: Plan the strict release quality route
+      - name: Plan the full release quality route
         shell: bash
         env:
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}

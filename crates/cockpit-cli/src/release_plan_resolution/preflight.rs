@@ -101,7 +101,6 @@ pub(super) fn plan_route(workflow: &Path) -> Result<i32> {
         &request.source_revision,
         contract,
     )?
-    .args(["--profile", "strict"])
     .status()?;
     if !status.success() {
         let code = status_code(status);
@@ -235,7 +234,7 @@ pub(super) fn enforce_policy(workflow: &Path) -> Result<i32> {
         head,
         route.contract_path.as_deref(),
     )?
-    .args(["--validate-receipt", "--profile", "strict"])
+    .arg("--validate-receipt")
     .stdout(Stdio::null())
     .status()?;
     if !validation.success() {

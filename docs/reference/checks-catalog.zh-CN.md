@@ -25,16 +25,13 @@ keywords: [ai-cockpit, checks, governance, verification]
 | 包验证 | `ai-cockpit __workspace-package-tests --repo . --report <path>` | 确定性的包测试覆盖及其 receipt。 | 不证明 provider 分支保护或发布。 |
 | 文档 | `docs_acceptance` | 读者路线和文档不变量。 | 文档文字不能代替可执行证据。 |
 | 历史来源比较 | `cargo run --locked --offline --quiet -p cockpit-cli --bin ai-cockpit -- __reference-inventory optional` | 可选模式下全部输入缺失不阻断该路线，但记为不可用，不算通过。输入不完整或不安全时失败；输入齐全时，当前评估仍阻止。不声称来源覆盖率或兼容性。 | 历史重放已停用，见[历史资料省略说明](reference-file-comparison.zh-CN.md)。 |
-| 发布与 adopter | 严格 manifest 路由中的 `tests/release/*` | 制品身份、校验和、SBOM/provenance 绑定，以及命名 harness 实际运行的隔离 adopter 生命周期。 | staged 或本地结果，除非 provider receipt 明确记录，否则不是公开 Release 证据。 |
+| 发布与 adopter | Release 全量路由中的 `tests/release/*` | 制品身份、校验和、SBOM/provenance 绑定，以及命名 harness 实际运行的隔离 adopter 生命周期。 | staged 或本地结果，除非 provider receipt 明确记录，否则不是公开 Release 证据。 |
 
-规范集合和 profile 下限版本化保存在
-`tests/ci/repository_gate_manifest.json`。路由是累积的：`light` 覆盖文档和低成本
-策略检查；`standard` 增加 Rust workspace 和离线 conformance 检查；`strict` 再增加发布、workflow、性能和 adopter 检查。变更路径、Contract 风险和生命周期阶段共同选择最低
-profile。未知输入或发布所属路径会升级到 `strict`；调用方不能通过传入更快的命令降低
-已选择的 profile。
+版本化清单列出规范检查及其影响输入。开发如何选测、Release 如何全量验证，见
+[CI 与 Release 证据](ci-release-evidence.zh-CN.md#ci-证据)。
 
-`VerificationTier`（执行检查的强度）和 `EvidenceAssurance`（谁可以为结果背书）是
-正交的。严格的本地检查不会自动成为 provider-verified 或 enterprise-verified。
+`VerificationTier`（检查的强度）和 `EvidenceAssurance`（谁为结果背书）是两回事。
+本机查得再全面，也不等于托管平台或组织已经验证。
 
 ## 证据所有权
 

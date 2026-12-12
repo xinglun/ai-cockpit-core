@@ -495,13 +495,17 @@ fn selected_release_request(
             && request.base_revision == route.base_revision
             && contract_path == route.contract_path.as_ref()
             && contract_digest.map(|digest| digest.as_str()) == route.contract_digest.as_deref()
-            && route.selected_profile == "strict"
             && request.tag.as_deref().is_some_and(|tag| {
                 crate::release_plan_resolution::canonical_tag(tag)
                     && tag.strip_prefix('v') == request.version.as_deref()
             }),
         "release governance source, tag or Contract does not match the validated release route"
     );
+    crate::repository_gate_inventory::validate_release_execution_receipt(
+        repository,
+        route,
+        &request.source_revision,
+    )?;
     Ok(request)
 }
 

@@ -7,7 +7,7 @@ use crate::native_governance_integrity;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cockpit_verification::gate_plan::{
-    GateDefinition, GatePlan, RUNTIME_SHADOW_GATE_ID, list_gate_profile,
+    GateDefinition, GatePlan, RUNTIME_SHADOW_GATE_ID, full_gate_inventory,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -255,10 +255,16 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
     crate::first_party_script_policy::reject_retired_gate_entries(&manifest)?;
     #[cfg(windows)]
     crate::repository_gate_inventory::validate_hosted_registration(&manifest)?;
-    let _ = list_gate_profile(&manifest, "strict")?;
+    let (registered_ids, registered_order) = full_gate_inventory(&manifest)?;
     let route_path = resolve_repo_file(repository, &options.route_receipt, "gate route receipt")?;
     let route: GatePlan = super::read_json_regular(&route_path, "gate route receipt")?;
     validate_route_scope(&route, options.contract_gate_report.as_deref())?;
+    if route.stage == "release" {
+        ensure!(
+            route.required_gate_ids == registered_ids && route.execution_order == registered_order,
+            "hosted release must execute every registered gate in canonical order"
+        );
+    }
     ensure!(
         options.release_plan.is_none() || route.stage == "release",
         "selected release plan requires a hosted release route"
@@ -301,13 +307,7 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
     {
         require_hosted_runtime(&binary)?;
     }
-    let mut route_binding = json!({
-        "manifestDigest": route.manifest_digest,
-        "receiptDigest": route.receipt_digest,
-        "requiredGateIds": route.required_gate_ids,
-        "executionOrder": route.execution_order,
-        "selectedProfile": route.selected_profile
-    });
+    let mut route_binding = super::base_route_binding(&route);
     if let Some(path) = options.contract_gate_report.as_deref() {
         let (state, digest) = validate_contract_report(&binary, repository, &route_path, path)?;
         ensure!(
@@ -396,13 +396,7 @@ fn validate_route_scope(route: &GatePlan, contract_report: Option<&Path>) -> Res
         "hosted route has incomplete Contract identity"
     );
     match route.stage.as_str() {
-        "pull_request" | "merge" => {}
-        "release" => {
-            ensure!(
-                route.selected_profile == "strict",
-                "hosted release requires the strict route"
-            );
-        }
+        "pull_request" | "merge" | "release" => {}
         _ => anyhow::bail!("unsupported hosted repository gate route stage"),
     }
     ensure!(
@@ -495,7 +489,6 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
     if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
         &prepared.route.stage,
     ) || prepared.route.contract_path.is_some()
-        || (prepared.route.stage != "merge" && prepared.route.selected_profile == "strict")
     {
         anyhow::bail!("hosted route requires full impact verification");
     }
@@ -721,6 +714,17 @@ fn execute_registered_gate(
         });
     }
     let capture_gate = |mut command: Command| {
+        if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+            ensure!(
+                gate.command.iter().map(String::as_str).eq(
+                    cockpit_verification::retirement_policy::GATE_COMMAND
+                        .iter()
+                        .copied()
+                ),
+                "retirement gate command differs from its registered authority"
+            );
+            command.arg("--base").arg(&prepared.route.base_revision);
+        }
         let workspace_gate = crate::workspace_package_runner::scope_hosted_gate_schedule(
             &mut command,
             &gate.id,
