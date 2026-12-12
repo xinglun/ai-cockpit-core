@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use super::*;
+use crate::workspace_package_runner::owned_failure::OwnedWorkspaceFailure;
 use rustix::{
     fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create},
     process::{Pid, Signal, kill_process},
@@ -27,6 +28,10 @@ const OWNER_SEALS: SealFlags = SealFlags::WRITE
     .union(SealFlags::GROW)
     .union(SealFlags::SHRINK)
     .union(SealFlags::SEAL);
+
+#[derive(Debug, thiserror::Error)]
+#[error("bounded Workspace failure: {0:?}")]
+pub(super) struct WorkspaceFailureDiagnostic(pub(super) Option<OwnedWorkspaceFailure>);
 
 #[derive(Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +116,11 @@ pub(crate) fn dispatch_delegated_owner() -> Option<i32> {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("ordinary owner refused or did not complete: {error:#}");
+            if let Some(failure) = error.downcast_ref::<OwnedWorkspaceFailure>()
+                && let Ok(line) = failure.line()
+            {
+                eprintln!("{line}");
+            }
             if let Some(stage) = error.downcast_ref::<OwnerFailureStage>() {
                 eprintln!("{}{}", OwnerFailureStage::MARKER, stage.code());
             }
@@ -244,15 +254,24 @@ impl OwnerProcess {
         Ok(())
     }
 
-    fn failure_stage(&self) -> Option<&'static str> {
+    fn failure_details(&self) -> Option<(&'static str, Option<OwnedWorkspaceFailure>)> {
         const DETAIL_LIMIT: u64 = 4096;
         let bytes = self.stderr.metadata().ok()?.len();
         let start = bytes.saturating_sub(DETAIL_LIMIT);
         let mut tail = vec![0; usize::try_from(bytes.saturating_sub(start)).ok()?];
         self.stderr.read_exact_at(&mut tail, start).ok()?;
-        let content = String::from_utf8_lossy(&tail);
-        let content = content.strip_suffix('\n')?;
-        OwnerFailureStage::from_marker(content.rsplit_once('\n')?.1)
+        let content = std::str::from_utf8(&tail).ok()?.strip_suffix('\n')?;
+        let (preceding, stage) = content.rsplit_once('\n')?;
+        let stage = OwnerFailureStage::from_marker(stage)?;
+        let detail = if self.lane == OwnedOrdinaryLane::Workspace && stage == "workspace_execution"
+        {
+            preceding
+                .rsplit_once('\n')
+                .and_then(|(_, line)| OwnedWorkspaceFailure::parse(line))
+        } else {
+            None
+        };
+        Some((stage, detail))
     }
 
     fn request_stop(&mut self) {
@@ -397,13 +416,19 @@ fn observe_pair(mut owners: Vec<OwnerProcess>, deadline: Instant) -> Result<Owne
             for owner in &mut owners {
                 owner.observe()?;
                 if let Some(status) = owner.terminal.filter(|status| !status.success()) {
-                    anyhow::bail!(
+                    let (stage, detail) = owner.failure_details().unwrap_or(("unclassified", None));
+                    let error = anyhow::anyhow!(
                         "ordinary {} worker failed (exit={:?}, signal={:?}, stage={})",
                         owner.lane.name(),
                         status.code(),
                         status.signal(),
-                        owner.failure_stage().unwrap_or("unclassified")
+                        stage
                     );
+                    return Err(if owner.lane == OwnedOrdinaryLane::Workspace {
+                        error.context(WorkspaceFailureDiagnostic(detail))
+                    } else {
+                        error
+                    });
                 }
             }
             if owners.iter().all(|owner| owner.terminal.is_some()) {
@@ -456,6 +481,89 @@ mod tests {
             OwnerFailureStage::from_marker("prefix COCKPIT_ORDINARY_OWNER_STAGE:main_preflight"),
             None
         );
+    }
+
+    #[test]
+    #[ignore = "owned Workspace diagnostic child fixture only"]
+    fn owned_workspace_diagnostic_fixture_child() {
+        use std::io::Write;
+        if std::env::var_os("COCKPIT_OWNED_DIAGNOSTIC_FIXTURE").is_none() {
+            return;
+        }
+        let red = OwnedWorkspaceFailure::Group {
+            id: "cockpit-cli/test/fixture".into(),
+            timed_out: false,
+        };
+        writeln!(std::io::stderr(), "raw untrusted stderr must not escape").unwrap();
+        writeln!(std::io::stderr(), "{}", red.line().unwrap()).unwrap();
+        writeln!(
+            std::io::stderr(),
+            "{}workspace_execution",
+            OwnerFailureStage::MARKER
+        )
+        .unwrap();
+        std::process::exit(1);
+    }
+
+    #[test]
+    fn failed_real_owned_child_exports_only_incomplete_typed_group_diagnostic() {
+        let _owner = session::enter().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let repository = fixture.path().canonicalize().unwrap();
+        let stdout = tempfile::tempfile_in(&repository).unwrap();
+        let stderr = tempfile::tempfile_in(&repository).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "local_repository_gates::hosted::ordinary_owner::tests::owned_workspace_diagnostic_fixture_child", "--ignored", "--nocapture"])
+            .env("COCKPIT_OWNED_DIAGNOSTIC_FIXTURE", "1")
+            .stdout(Stdio::from(stdout.try_clone().unwrap()))
+            .stderr(Stdio::from(stderr.try_clone().unwrap()))
+            .spawn()
+            .unwrap();
+        let result = observe_pair(
+            vec![OwnerProcess {
+                lane: OwnedOrdinaryLane::Workspace,
+                child,
+                stdout,
+                stderr,
+                terminal: None,
+            }],
+            Instant::now() + Duration::from_secs(3),
+        );
+        let error = result.err().expect("real child deliberately failed");
+        let detail = error.downcast_ref::<WorkspaceFailureDiagnostic>().unwrap();
+        let message = format!("{error:#}");
+        assert!(message.contains("cockpit-cli/test/fixture"));
+        assert!(!message.contains("raw untrusted stderr"));
+        let revision = "1".repeat(40);
+        let read = |detail| {
+            super::super::ordinary_parent::write_workspace_failure_diagnostic(
+                &repository,
+                &revision,
+                detail,
+            )
+            .unwrap();
+            let bytes = fs::read(
+                repository
+                    .join("target/repository-gate-diagnostics/ordinary-workspace-failure.log"),
+            )
+            .unwrap();
+            assert!(bytes.len() < 1024);
+            assert!(!String::from_utf8_lossy(&bytes).contains("raw untrusted stderr"));
+            assert!(
+                !repository
+                    .join("target/workspace-package-coverage.json")
+                    .exists()
+            );
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let exported = read(detail);
+        assert_eq!(exported["complete"], false);
+        assert_eq!(exported["testedRevision"], revision);
+        assert_eq!(exported["failure"]["id"], "cockpit-cli/test/fixture");
+        assert_eq!(exported["failure"]["timed_out"], false);
+        let missing = read(&WorkspaceFailureDiagnostic(None));
+        assert_eq!(missing["state"], "evidence_unavailable");
+        assert!(missing["failure"].is_null());
     }
 
     #[test]

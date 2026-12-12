@@ -54,12 +54,20 @@ impl Progress {
             return None;
         }
         let revision = std::env::var("GITHUB_SHA").ok()?;
+        Self::for_owned(repository, &revision, groups)
+    }
+
+    pub(super) fn for_owned(
+        repository: &Path,
+        revision: &str,
+        groups: impl IntoIterator<Item = String>,
+    ) -> Option<Arc<Self>> {
         if !matches!(revision.len(), 40 | 64)
             || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return None;
         }
-        let progress = Self::new(repository, revision, groups);
+        let progress = Self::new(repository, revision.to_owned(), groups);
         let groups = progress.groups.lock().ok()?;
         progress.write(&groups, 0);
         drop(groups);

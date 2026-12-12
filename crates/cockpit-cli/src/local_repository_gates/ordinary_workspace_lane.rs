@@ -205,6 +205,7 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
     let report = super::super::workspace_package_runner::run_owned_complete_workspace(
         &current,
         &capture.join("report.json"),
+        &binding.tested_revision,
         deadline,
     )
     .context(OwnerFailureStage::WorkspaceExecution)?;

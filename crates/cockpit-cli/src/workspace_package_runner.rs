@@ -380,25 +380,33 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod owned_failure;
+
 #[cfg(target_os = "linux")]
 pub(crate) fn run_owned_complete_workspace(
     repository: &Path,
     report_path: &Path,
+    tested_revision: &str,
     deadline: std::time::Instant,
 ) -> Result<Vec<u8>> {
-    let guard = OwnerInterruptionGuard::install()
-        .context("install owned workspace interruption handler")?;
-    anyhow::ensure!(
-        std::time::Instant::now() < deadline,
-        "owned workspace deadline expired"
-    );
+    use owned_failure::OwnedWorkspaceFailure as Failure;
+    let failure = |otherwise| {
+        if Instant::now() < deadline {
+            otherwise
+        } else {
+            Failure::Deadline
+        }
+    };
+    let guard = OwnerInterruptionGuard::install().context(Failure::Runner)?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
     let cargo = PathBuf::from("cargo");
-    let (metadata, bytes) = current_workspace_metadata_until(&cargo, repository, Some(deadline))?;
-    let expected = plan_targets(repository, &metadata, &metadata, &bytes)?;
-    anyhow::ensure!(
-        expected.complete && std::time::Instant::now() < deadline,
-        "owned workspace has no complete timely inventory"
-    );
+    let (metadata, bytes) = current_workspace_metadata_until(&cargo, repository, Some(deadline))
+        .with_context(|| failure(Failure::Metadata))?;
+    let expected = plan_targets(repository, &metadata, &metadata, &bytes)
+        .with_context(|| failure(Failure::Inventory))?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
+    anyhow::ensure!(expected.complete, Failure::Inventory);
     let report = execute_inner_until(
         Arguments {
             repo: repository.to_path_buf(),
@@ -412,11 +420,16 @@ pub(crate) fn run_owned_complete_workspace(
             timeout_seconds: None,
         },
         None,
-        Some(deadline),
-    )?;
+        Some((deadline, tested_revision)),
+    )
+    .with_context(|| failure(Failure::Runner))?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
+    if let Some(failure) = owned_failure::first_failed_group(&report, &expected.groups) {
+        return Err(failure.into());
+    }
     let groups = report["groups"]
         .as_array()
-        .context("owned workspace groups missing")?;
+        .context(Failure::EvidenceUnavailable)?;
     let packages = json!(expected.packages);
     anyhow::ensure!(
         report["schemaVersion"] == 1
@@ -444,15 +457,12 @@ pub(crate) fn run_owned_complete_workspace(
                     && result["exitCode"] == 0
                     && result["timedOut"] == false
             })
-            && guard.signal().is_none()
-            && std::time::Instant::now() < deadline,
-        "owned workspace coverage is late, partial, reused, or differs from its exact inventory"
+            && guard.signal().is_none(),
+        Failure::EvidenceUnavailable
     );
     let bytes = serde_json::to_vec(&report)?;
-    anyhow::ensure!(
-        bytes.len() <= 2 * 1024 * 1024,
-        "owned workspace receipt exceeds its channel limit"
-    );
+    anyhow::ensure!(bytes.len() <= 2 * 1024 * 1024, Failure::EvidenceUnavailable);
+    anyhow::ensure!(Instant::now() < deadline, Failure::Deadline);
     Ok(bytes)
 }
 
@@ -591,8 +601,9 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
 fn execute_inner_until(
     arguments: Arguments,
     coverage: Option<AuthenticatedCoverage>,
-    owner_deadline: Option<Instant>,
+    ownership: Option<(Instant, &str)>,
 ) -> Result<Value> {
+    let owner_deadline = ownership.map(|(deadline, _)| deadline);
     let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
@@ -697,11 +708,12 @@ fn execute_inner_until(
         .map(|group| group.id.as_str())
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule);
-    let progress = progress::Progress::for_hosted(
-        &repository,
-        &arguments.report,
-        commands.iter().map(|command| command.id.clone()),
-    );
+    let ids = commands.iter().map(|command| command.id.clone());
+    let progress = if let Some((_, tested_revision)) = ownership {
+        progress::Progress::for_owned(&repository, tested_revision, ids)
+    } else {
+        progress::Progress::for_hosted(&repository, &arguments.report, ids)
+    };
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );

@@ -586,6 +586,19 @@ pub(super) fn stage_and_run_admitted(
     ) {
         Ok(joined) => joined,
         Err(error) => {
+            if let Some(detail) =
+                error.downcast_ref::<super::ordinary_owner::WorkspaceFailureDiagnostic>()
+            {
+                if write_workspace_failure_diagnostic(
+                    &prepared.repository,
+                    &binding.tested_revision,
+                    detail,
+                )
+                .is_err()
+                {
+                    eprintln!("bounded ordinary Workspace failure artifact is unavailable");
+                }
+            }
             let retained = workspace.lease.keep();
             return Err(error).context(format!(
                 "retain interrupted ordinary worker evidence at {retained:?}"
@@ -594,6 +607,28 @@ pub(super) fn stage_and_run_admitted(
     };
     workspace.cleanup()?;
     Ok(Some(publish_join(prepared, joined, original_deadline)?))
+}
+
+pub(super) fn write_workspace_failure_diagnostic(
+    repository: &Path,
+    tested_revision: &str,
+    detail: &super::ordinary_owner::WorkspaceFailureDiagnostic,
+) -> Result<()> {
+    let path = resolve_target_output(
+        repository,
+        Path::new("target/repository-gate-diagnostics/ordinary-workspace-failure.log"),
+    )?;
+    crate::local_repository_gates::write_json_atomically(
+        &path,
+        &json!({
+            "schemaVersion": 1,
+            "kind": "ordinary_workspace_failure_diagnostic",
+            "testedRevision": tested_revision,
+            "complete": false,
+            "state": if detail.0.is_some() { "reported" } else { "evidence_unavailable" },
+            "failure": detail.0
+        }),
+    )
 }
 
 fn collect_phase(

@@ -1,0 +1,131 @@
+use super::{TestGroup, valid_package_name, valid_target_name};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILURE:";
+const MAX_DETAIL_BYTES: usize = 512;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case", tag = "phase", deny_unknown_fields)]
+pub(crate) enum OwnedWorkspaceFailure {
+    #[error("owned Workspace Cargo metadata unavailable")]
+    Metadata,
+    #[error("owned Workspace inventory unverified")]
+    Inventory,
+    #[error("owned Workspace runner unavailable")]
+    Runner,
+    #[error("owned Workspace deadline expired")]
+    Deadline,
+    #[error("owned Workspace evidence unavailable or not complete")]
+    EvidenceUnavailable,
+    #[error("owned Workspace group {id} failed (timed_out={timed_out})")]
+    Group { id: String, timed_out: bool },
+}
+
+impl OwnedWorkspaceFailure {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn line(&self) -> anyhow::Result<String> {
+        Ok(format!("{MARKER}{}", serde_json::to_string(self)?))
+    }
+
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let bytes = line.strip_prefix(MARKER)?;
+        if bytes.len() > MAX_DETAIL_BYTES {
+            return None;
+        }
+        let value = serde_json::from_str::<Self>(bytes).ok()?;
+        match &value {
+            Self::Group { id, .. } if !valid_id(id) => None,
+            _ => Some(value),
+        }
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    if id.len() > 192 {
+        return false;
+    }
+    let mut components = id.split('/');
+    match (
+        components.next(),
+        components.next(),
+        components.next(),
+        components.next(),
+    ) {
+        (Some(package), Some(kind), Some(target), None) => {
+            valid_package_name(package)
+                && matches!(kind, "lib" | "bin" | "test" | "bench" | "example")
+                && valid_target_name(target)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn first_failed_group(
+    report: &Value,
+    expected: &[TestGroup],
+) -> Option<OwnedWorkspaceFailure> {
+    let groups = report["groups"].as_array()?;
+    groups.iter().zip(expected).find_map(|(group, known)| {
+        if group["id"] != known.id || !valid_id(&known.id) || group["state"] != "failed" {
+            return None;
+        }
+        Some(OwnedWorkspaceFailure::Group {
+            id: known.id.clone(),
+            timed_out: group["timedOut"].as_bool()?,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reports_only_registered_group_identity_and_distinguishes_timeouts_and_missing() {
+        let group = TestGroup {
+            id: "cockpit-cli/test/fixture".into(),
+            package: "cockpit-cli".into(),
+            kind: "test".into(),
+            name: "fixture".into(),
+            args: vec![],
+        };
+        let registry = [group];
+        let failed = |id, timed| {
+            json!({"groups": [{"id": id, "state": "failed",
+            "timedOut": timed, "diagnostic": "never export arbitrary child content"}]})
+        };
+        for timed_out in [true, false] {
+            let result =
+                first_failed_group(&failed("cockpit-cli/test/fixture", timed_out), &registry)
+                    .unwrap();
+            assert_eq!(
+                result,
+                OwnedWorkspaceFailure::Group {
+                    id: "cockpit-cli/test/fixture".into(),
+                    timed_out
+                }
+            );
+            let line = format!("{MARKER}{}", serde_json::to_string(&result).unwrap());
+            assert_eq!(OwnedWorkspaceFailure::parse(&line), Some(result));
+        }
+        assert_eq!(
+            first_failed_group(&failed("secret/test/path", false), &registry),
+            None
+        );
+        assert_eq!(first_failed_group(&json!({}), &registry), None);
+        assert_eq!(
+            OwnedWorkspaceFailure::parse(
+                r#"COCKPIT_ORDINARY_WORKSPACE_FAILURE:{"phase":"group","id":"cockpit-cli/test/fixture","timed_out":false,"stderr":"secret"}"#,
+            ),
+            None
+        );
+        assert_eq!(
+            OwnedWorkspaceFailure::parse(
+                r#"COCKPIT_ORDINARY_WORKSPACE_FAILURE:{"phase":"metadata"}"#,
+            ),
+            Some(OwnedWorkspaceFailure::Metadata)
+        );
+    }
+}

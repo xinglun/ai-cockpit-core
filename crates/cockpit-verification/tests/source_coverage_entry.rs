@@ -4,7 +4,7 @@ use std::process::Command;
 fn source_coverage_is_an_opt_in_cargo_alias() {
     let output = Command::new(env!("CARGO"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .arg("--list")
+        .args(["--color", "never", "--list"])
         .output()
         .expect("list Cargo commands at the Core source root");
     assert!(output.status.success(), "{:?}", output.stderr);
