@@ -3715,11 +3715,15 @@ fn status_projection_recommends_resource_actions_in_prerequisite_order() {
         Some("repair_finalization")
     );
 
-    let retained = complete_resource_archive("WI-STATUS-FINALIZATION-RETAINED");
-    record_deleted_finalization(&retained, "WI-STATUS-FINALIZATION-RETAINED");
-    let finalization_path = retained
-        .path()
-        .join(".ai/decisions/WI-STATUS-FINALIZATION-RETAINED.finalize.json");
+    let id = "WI-STATUS-FINALIZATION-RETAINED";
+    let retained = complete_resource_archive(id);
+    record_deleted_finalization(&retained, id);
+    let root = retained.path();
+    let branch = format!("feature/{id}");
+    let worktree = resource_worktree_path(&retained, id);
+    git(root, &["branch", &branch]);
+    git(root, &["worktree", "add", "--detach", &worktree, "HEAD"]);
+    let finalization_path = root.join(format!(".ai/decisions/{id}.finalize.json"));
     let mut receipt: Value =
         serde_json::from_slice(&fs::read(&finalization_path).expect("finalization receipt"))
             .expect("finalization receipt JSON");
@@ -3730,21 +3734,70 @@ fn status_projection_recommends_resource_actions_in_prerequisite_order() {
         &finalization_path,
         serde_json::to_vec_pretty(&receipt).expect("retained receipt bytes"),
     )
-    .expect("write retained finalization");
-    let retained_status = work_item_status_snapshot_with_runtime(
-        retained.path(),
-        "WI-STATUS-FINALIZATION-RETAINED",
-        &runtime(),
-    )
-    .expect("retained finalization status");
+    .expect("write merged retained finalization");
+    let merged_retained = work_item_status_snapshot_with_runtime(root, id, &runtime())
+        .expect("merged retained finalization status");
     assert_eq!(
-        retained_status
+        merged_retained
             .action_explanation
             .as_ref()
-            .expect("retained finalization explanation")
+            .expect("merged retained finalization explanation")
+            .recommended_action
+            .as_deref(),
+        Some("finalize_verify")
+    );
+    for expected in ["finalize_verify", "close"] {
+        assert!(
+            merged_retained
+                .safe_actions
+                .iter()
+                .any(|action| action == expected)
+        );
+    }
+    assert!(
+        !merged_retained
+            .safe_actions
+            .iter()
+            .any(|action| action == "cleanup_resources")
+    );
+
+    git(root, &["branch", "-D", &branch]);
+    assert!(std::path::Path::new(&worktree).is_dir());
+    receipt["after"]["branch"] = json!("deleted");
+    fs::write(
+        &finalization_path,
+        serde_json::to_vec_pretty(&receipt).expect("partially cleaned receipt bytes"),
+    )
+    .expect("write retained worktree after branch deletion");
+    let cleanup_pending = work_item_status_snapshot_with_runtime(root, id, &runtime())
+        .expect("partially cleaned finalization status");
+    assert_eq!(
+        cleanup_pending
+            .action_explanation
+            .as_ref()
+            .expect("partially cleaned finalization explanation")
             .recommended_action
             .as_deref(),
         Some("cleanup_resources")
+    );
+    for expected in [
+        "cleanup_resources",
+        "record_finalization",
+        "finalize_verify",
+        "close_after_cleanup",
+    ] {
+        assert!(
+            cleanup_pending
+                .safe_actions
+                .iter()
+                .any(|action| action == expected)
+        );
+    }
+    assert!(
+        !cleanup_pending
+            .safe_actions
+            .iter()
+            .any(|action| action == "close")
     );
 }
 
