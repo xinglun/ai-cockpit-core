@@ -1994,11 +1994,17 @@ fn mcp_work_item_controls_persists_the_same_bound_preflight_receipt_as_cli() {
 
 #[test]
 fn mcp_parallel_tool_exposes_explicit_repository_bound_slot_list() {
-    let directory = std::env::temp_dir().join(format!(
-        "cockpit-mcp-parallel-list-{}",
-        NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&directory).expect("repository");
+    let directory = TestTempDir::new("cockpit-mcp-parallel-list");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(directory.path())
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_empty_baseline(directory.path());
+    cockpit_repository::attach(directory.path()).expect("attach");
     let runtime = test_runtime_context();
     let response = handle_request_for_repo(
         &serde_json::json!({
@@ -2007,15 +2013,14 @@ fn mcp_parallel_tool_exposes_explicit_repository_bound_slot_list() {
             "method": "tools/call",
             "params": {"name": "work_item_parallel", "arguments": {"action": "list"}}
         }),
-        &directory,
+        directory.path(),
         &runtime,
     );
-    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["isError"], false, "{response:#}");
     assert_eq!(
         response["result"]["structuredContent"]["leases"],
         serde_json::json!([])
     );
-    fs::remove_dir_all(directory).expect("cleanup");
 }
 
 #[test]
@@ -2088,7 +2093,21 @@ fn mcp_work_item_outcome_returns_explicit_human_handoff_with_cli_parity() {
         structured["outcome"]["taskOutcomeReport"]["bindings"]["workItemId"],
         "WI-MCP-HANDOFF"
     );
-    assert!(handoff.starts_with("Outcome: 🟡 验证尚未就绪 — WI-MCP-HANDOFF\n结果"));
+    let mut lines = handoff.lines();
+    assert_eq!(
+        lines.next(),
+        Some("Outcome: 🟡 验证尚未就绪 — WI-MCP-HANDOFF"),
+        "{handoff}"
+    );
+    assert!(
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("人的下一步: "))
+            .is_some_and(|action| !action.trim().is_empty()),
+        "{handoff}"
+    );
+    assert_eq!(lines.next(), Some(""), "{handoff}");
+    assert_eq!(lines.next(), Some("结果"), "{handoff}");
     assert!(handoff.contains("人工决定"));
     assert!(handoff.contains("决定: continue"));
     assert!(handoff.contains("生命周期状态: 实施中"));
