@@ -250,7 +250,7 @@ fn gate_plan_cli_prioritizes_gate_id_order_over_command_collisions() {
         (["fixture_a", "fixture_z"], "gate commands must be unique"),
     ] {
         manifest["gates"] = serde_json::json!(ids.map(|id| serde_json::json!({
-            "category": "fixture", "command": ["true"], "id": id, "minimumProfile": "light",
+            "category": "fixture", "command": ["true"], "id": id,
         })));
         fs::write(&manifest_path, manifest.to_string()).expect("write isolated invalid manifest");
         let args = [
@@ -1145,7 +1145,7 @@ fn candidate_preflight_records_bound_format_result_and_deferrals() {
         let report: Value =
             serde_json::from_slice(&fs::read(root.join("report.json")).expect("report")).unwrap();
         assert_eq!(report["route"]["receiptDigest"], route["receiptDigest"]);
-        assert_eq!(report["route"]["selectedProfile"], "strict");
+        assert!(report["route"].get("selectedProfile").is_none());
         assert_eq!(
             report["route"]["requiredGates"],
             if expected == "failed" { 3 } else { 2 }
@@ -1825,7 +1825,7 @@ impl CandidateIdentityFixture {
         assert_eq!(report["candidate"], route["headRevision"]);
         assert_eq!(report["route"]["receiptDigest"], route["receiptDigest"]);
         assert_eq!(report["route"]["requiredGates"], required);
-        assert_eq!(report["route"]["selectedProfile"], "strict");
+        assert!(report["route"].get("selectedProfile").is_none());
         assert_eq!(report["verdict"], if status == 0 { "pass" } else { "fail" });
         assert_eq!(
             report["launchedGateIds"],
@@ -2480,31 +2480,61 @@ fn candidate_contract_requires_active_record_and_nonprovisional_context() {
 #[test]
 fn quality_route_docs_preserve_boundary_facts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let route_facts = [
-        "light",
-        "standard",
-        "strict",
+    let shared = [
         "SHA-256",
         "verify --command git --args version",
-        "deferred",
+        "deferred_until_synchronized_main",
     ];
-    let release_facts = ["Makefile", ".gitattributes", "staged_adopter_acceptance"];
+    let release = ["Makefile", ".gitattributes", "staged_adopter_acceptance"];
     let missing_fact = |text: &str, facts: &[&'static str]| {
         facts.iter().copied().find(|fact| !text.contains(fact))
     };
-    for (document, extra_facts) in [
-        ("docs/reference/ci-runtime-shadow", &[][..]),
+    for (document, policies, extra_facts) in [
+        (
+            "docs/reference/ci-runtime-shadow",
+            [
+                [
+                    "",
+                    "when it cannot establish the impact",
+                    "every registered check afresh",
+                ],
+                [
+                    ".zh-CN",
+                    "无法确定影响时会扩大检查范围",
+                    "不复用开发 CI 的结果",
+                ],
+                [
+                    ".ja",
+                    "影響範囲を確定できない場合",
+                    "全チェックを改めて実行",
+                ],
+            ],
+            &[][..],
+        ),
         (
             "docs/release/maintainer-publication",
-            release_facts.as_slice(),
+            [
+                [
+                    "",
+                    "affected by the actual candidate diff",
+                    "does not reuse CI results",
+                ],
+                [".zh-CN", "按候选的真实差异运行受影响检查", "不复用 CI 结果"],
+                [
+                    ".ja",
+                    "候補の実差分から影響を受ける検査",
+                    "CI 結果を再利用しません",
+                ],
+            ],
+            release.as_slice(),
         ),
     ] {
-        let facts = route_facts
-            .iter()
-            .chain(extra_facts)
-            .copied()
-            .collect::<Vec<_>>();
-        for suffix in ["", ".zh-CN", ".ja"] {
+        for [suffix, impact_fact, release_fact] in policies {
+            let facts = shared
+                .into_iter()
+                .chain([impact_fact, release_fact])
+                .chain(extra_facts.iter().copied())
+                .collect::<Vec<_>>();
             let relative = format!("{document}{suffix}.md");
             let text = fs::read_to_string(root.join(&relative))
                 .unwrap_or_else(|error| panic!("read {relative}: {error}"));
