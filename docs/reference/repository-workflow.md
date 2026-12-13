@@ -30,7 +30,7 @@ review-required or blocked result stops before editing; yellow
 verification-pending is not passed verification. MCP `work_item_start` has the
 same behavior.
 
-Declare the requested deliverable before starting: use `--deliverable repository_work` for a change in this repository, or `--deliverable project_operation:<id>` for a declared project operation. In MCP, use the same value in `deliverable`. If the operation is unavailable or cannot be confirmed, stop before creating the Work Item. Do not substitute a different deliverable. Source references provide context, not permission.
+Declare the requested deliverable before starting: use `--deliverable repository_work` for a change in this repository, or `--deliverable project_operation:<id>` for a declared project operation. In MCP, use the same value in `deliverable`. If the operation is unavailable or cannot be confirmed, stop before creating the Work Item. Do not substitute a different deliverable. Source references provide context, not permission. A project operation needs a declared capability mapping for the current repository and source snapshot; a missing or stale declaration is unconfirmed, not an approval. Deliverable admission does not grant the actual operation: execution still needs whatever authority and host support that effect requires.
 
 1. Use the development base admitted by the Runtime. A configured base takes
    precedence and must resolve to its exact local tracking commit; it does not

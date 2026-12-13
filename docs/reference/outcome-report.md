@@ -80,6 +80,20 @@ own assistant message without re-reading the repository or summarizing the
 body. The events prove only the prepared handoff payload; they do not upgrade
 `full_handoff_only` or `unknown` into host display confirmation.
 
+### Replying in the current conversation
+
+A newly completed CLI archive with a validated frozen Outcome can also return
+`conversationHandoff.action: present_outcome_summary_now`. Use its inline
+summary and the frozen facts it points to in the same response. If the supplied
+summary is absent, use at most one suggested read; an unbound result describes
+current status only, not the original archive. Reply in the language the user
+requested, or in the current conversation's language if they did not specify
+one. Preserve the native signal and evidence references. When `probeReply` is
+present, report the recorded observed, updated, and remaining counts. Name
+the recorded updates and remaining items with their evidence references; an
+empty remaining list is not proof that no issue remains. This is guidance for
+the Agent's reply, not a report that the Runtime sent or displayed it.
+
 ## Successor delivery continuity
 
 An active successor handoff may add a separately versioned, read-only continuity

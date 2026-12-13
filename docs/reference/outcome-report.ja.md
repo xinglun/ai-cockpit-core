@@ -71,6 +71,18 @@ accepted receipt が必要です。unknown の receipt はこの境界を進め�
 各 segment を独立した assistant message として出力できます。この event は準備済み handoff payload のみを示し、
 `full_handoff_only` や `unknown` を host display confirmation に昇格させるものではありません。
 
+### 現在の会話への返信
+
+確定済みの Outcome を持つ新しい CLI archive は
+`conversationHandoff.action: present_outcome_summary_now` を返すことがあります。
+同じ応答に含まれる簡潔な要約と、その参照先にある確定済みの事実を使います。要約が
+なければ案内された読み取りを最大一回だけ行い、元の archive と照合できない結果は
+現在の状態としてのみ扱います。ユーザーが言語を指定した場合はその言語、指定が
+なければ現在の会話の言語で、元の信号と証拠参照を保って返信します。
+`probeReply` があれば、確認・更新・残りの記録件数と、更新点および残項目の名前と
+証拠参照を伝えます。残りがゼロでも、問題がないことの証明ではありません。
+これは Agent への返信案内であり、Runtime が送信または表示した証拠ではありません。
+
 ## Successor delivery continuity
 
 Runtime が predecessor/successor recovery chain と predecessor archive を検証した場合、active

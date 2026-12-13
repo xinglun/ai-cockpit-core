@@ -147,6 +147,19 @@ Contract ゲートレポートとテスト済みのマージ checkout を使っ�
 active Contract と Summary は PR のソースと一致する必要があります。ガバナンスの
 確認対象パスに許される生成差分は、そのジョブで検証済みの receipt のみです。
 
+## 通常の hosted CI で診断を読む
+
+通常の Linux quality、Mac の workspace role、Windows suite の集約では、ネイティブの
+要約ツールが使える場合に限り、観測できたフェーズを表示します。失敗時は、追跡対象の
+うち最初に失敗が確定したフェーズを示します。skip、cancel、未観測は成功ではありません。
+テスト対象 revision が未確認なら、workflow の候補と同一視しません。診断の案内であり、
+job の証跡や release の証明を置き換えません。
+
+コミット済みのソースゲートは Rust のセットアップ入力と、workflow・job・step にある
+YAML の `RUSTUP_TOOLCHAIN` を解析して確認します。YAML で上書きする場合は、
+`rust-toolchain.toml` にコミット済みの channel と完全に一致させます。上書きの省略は
+有効です。Mac のネイティブヘルパーが検証済みの Cargo/Rustc を選ぶ動作は変更しません。
+
 ## 任意の cognitive-benefit corpus
 
 ソース配布物には過去の Work Item selector を埋め込みません。任意の履歴評価は、明示的な

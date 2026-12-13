@@ -65,6 +65,13 @@ to finish the exact approved transaction on the next managed attach/start or `mi
 approval is needed for that exact continuation. Different files, unsupported intent, or uncertain
 custody are preserved and reported rather than overwritten. There is no generic rollback.
 
+CLI `status` and `observe`, and the corresponding tools on an already connected
+MCP session, display the same pending state without resuming it. A new MCP
+server does not start against a pending checkout. Use the new Runtime's managed
+`attach` or `migrate apply` to reconcile the recorded transaction before
+reconnecting; a managed `start` must also pass deliverable admission before it
+can resume a migration.
+
 For a same-schema Runtime update, leave repository configuration and existing Work Item records in
 place. Let running commands finish, then restart or reconnect any long-lived MCP client to the new
 binary. An existing session keeps the Runtime identity it started with. Compare the new version and

@@ -118,8 +118,9 @@ repository and Work Item. With MCP, use the connection bound to that repository.
 If the read cannot be tied to the same `archiveIdentity`, present it only as
 current Work Item status and say that the original archive could not be
 confirmed. Do not substitute the result of a later close, reopen or archive
-for the original archive. Reply in the conversation's language and preserve
-native terms and evidence references.
+for the original archive. Follow `conversationHandoff.replyLanguage`: use the
+user's explicitly requested language when given, otherwise the current conversation's
+language. Preserve the native signal, terms, evidence references, and uncertainty.
 
 Start the first line with the native 🟢/🟡/🔴 signal and its actual reason from
 the official summary, not a color inferred from test counts. Briefly cover

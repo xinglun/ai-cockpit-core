@@ -120,6 +120,18 @@ CI `route` 在共享 Rust 编译前执行 `tests/ci/repository-prechecks/Cargo.t
 
 只用等价真实 CI 比较收益：相同路由、全部命令、runner／toolchain 和源码／原生材料通道，记录 route、quality、两分组和汇总耗时，以及端到端与 runner 累计时间。隔离分组可能重复编译。结构并行已实现，实际提速与成本在可比、已授权 hosted 证据出现前仍未测量；不能拿实现任务与纯文档收尾互相充当基线。
 
+## 查看普通托管 CI 的诊断
+
+普通 Linux 质量作业、Mac 工作区分组和 Windows 套件汇总在原生摘要工具可用时，会列出
+已观察的阶段。失败时指出跟踪范围内第一个**已确认失败**的阶段。跳过、取消或未观察
+都不算通过；未确认的测试提交也不能用工作流候选提交代替。摘要用于定位问题，不能
+代替作业回执，也不是发布通过的证明。
+
+已提交源码的门禁会检查 Rust 安装参数和 workflow、job、step 三层 YAML 中解码后的
+`RUSTUP_TOOLCHAIN`。若显式覆盖，必须与已提交的 `rust-toolchain.toml` channel 完全
+一致；也可以不覆盖。Mac 原生工具核验后选择成对的 Cargo 和 Rustc，不受这一 YAML
+规则限制。
+
 ## 托管工作项的准入配置
 
 此源码分发包不包含可信的托管 caller provider。活动工作项路径要求 Contract

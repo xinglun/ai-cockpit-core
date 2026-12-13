@@ -166,6 +166,21 @@ parallelism is implemented; actual speedup and cost remain unmeasured until
 comparable authorized hosted evidence exists. An active implementation run and
 a documentation-only closeout run are not interchangeable baselines.
 
+## Reading ordinary hosted CI diagnostics
+
+Ordinary Linux quality, Mac workspace roles, and the Windows suite aggregate
+summarize the phases they observed when their native summary tool is
+available. A failure identifies the first **confirmed** failed tracked phase
+in that summary. A skipped, cancelled, or unobserved phase is not a pass.
+When the tested revision is unconfirmed, do not substitute the workflow
+candidate. These summaries guide diagnosis; they neither replace the job receipts nor certify the release.
+
+The committed source gate checks both the Rust setup input and decoded YAML
+`RUSTUP_TOOLCHAIN` overrides at workflow, job, and step scope. An explicit YAML
+override must equal the committed `rust-toolchain.toml` channel; omitting the
+override is valid. This does not restrict the paired Cargo/Rustc selection made
+by the native Mac helper after it verifies its toolchain.
+
 ## Hosted Work Item bootstrap
 
 This source-only distribution ships no trusted hosted caller provider. On an
