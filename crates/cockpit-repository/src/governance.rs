@@ -7,3 +7,4 @@ pub mod rule_publication;
 
 mod runtime;
 pub use runtime::declared_rule_review;
+pub use runtime::managed_project_effect;

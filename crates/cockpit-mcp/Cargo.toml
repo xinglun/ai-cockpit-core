@@ -20,4 +20,5 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+cap-std.workspace = true
 tempfile.workspace = true

@@ -224,6 +224,7 @@ const ARCHIVED_DERIVATIVE_PRODUCERS: &[&str] = &[
     "crates/cockpit-cli/tests/lifecycle.rs",
 ];
 const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
+    "crates/cockpit-repository/src/final_effect_authority.rs",
     "crates/cockpit-repository/src/governance/runtime/ordinary_git.rs",
     "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
     "crates/cockpit-repository/src/governance/runtime/ordinary_git/confirmed_receipt.rs",

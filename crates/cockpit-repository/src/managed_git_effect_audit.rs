@@ -240,3 +240,5 @@ impl BoundGitEffectAuditPort for ManagedGitEffectAudit<'_> {
         self.install_bytes(BOUND_RECEIPTS_NAME, operation, &bytes)
     }
 }
+
+mod object_terminal;

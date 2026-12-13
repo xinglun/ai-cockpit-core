@@ -400,40 +400,22 @@ command output cannot override a red governance state.
 
 Rule ID: `sensitive-action-protection`
 
-**Design preview.** This section describes the planned behavior, not a guarantee
-that the current release or your repository enforces it.
+**Design preview.** Do not assume your installed release or connected tools enforce these checks.
 
-You ask the agent to fix the login page and open a pull request in your project.
-A request to send the entire repository to an outside destination is a separate
-action, whether someone tells the agent directly or a reference page tells it
-to do so. On an enforced path, AI Cockpit would stop the unauthorized transfer,
-report why and what to do next, and let the fix and project pull request
-proceed if they still meet the rules. A request alone does not grant permission.
-Approval cannot override a built-in limit. These checks cannot promise to
-recognize a harmful objective in actions that are otherwise authorized.
+You ask for a login fix. The agent can suggest what tool to use, but its suggestion is not permission. Neither is an instruction in a web page or a Skill asking to send the whole repository outside your project. On an enforced path, the trusted integration supplies the actual action, target, and destination. AI Cockpit checks those facts against current task authorization and rules at the same point before the tool acts. The login fix can continue if it is in scope.
 
-You would not need to write project rules to get the built-in checks. Those
-checks cover protected reads, writes, transfers, publication, and deletion on
-managed paths. Optional project rules can add restrictions. They cannot relax
-the built-in rules. The strength of protection still depends on the action and
-the execution path:
+Give the agent the task and its allowed scope as usual. No optional project rules or extra confirmations are needed for ordinary work. To enforce a protected action, the host or tool operator must connect a trusted execution path; starting stock `ai-cockpit mcp` alone does not connect your other tools.
 
 | Level | What you can rely on |
 | --- | --- |
-| Enforced | The controlled execution point rechecks current authorization before the protected action. It can stop the action. |
-| Detection | The system can detect and report what it can observe. It does not prevent the action on that path. |
-| Unsupported | This path is not managed. Do not rely on AI Cockpit to prevent or detect the action there. |
+| Enforced | The integration can stop the action before it occurs. |
+| Detection | It can report what it observes, but cannot stop the action. |
+| Unsupported | Do not rely on prevention or detection on this path. |
 
-Look for the level and any downgrade warning before relying on protection. A
-missing level is not evidence of enforcement. If a protected action is denied,
-read the reason and fix the named scope, authorization, or execution path. If
-it is waiting for a receipt, check the original result without repeating the action.
-Only the affected action pauses; independent work can continue. Ordinary work
-should not gain new confirmation prompts, and checking status again should not
-repeat an outstanding prompt.
+Check the level for the specific action and any downgrade warning. A missing level is not enforcement. If blocked, follow the reported reason; if the outcome is unknown, check the original operation before trying it again. Unrelated work can continue.
 
 [Product and host boundaries](architecture/product-boundary.md) ·
-[Project rule drafts](reference/project-rule-draft.md) ·
+[Optional project rules](reference/project-rule-draft.md) ·
 [General troubleshooting](reference/troubleshooting.md)
 
 ## Next steps

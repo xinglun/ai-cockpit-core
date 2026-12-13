@@ -55,6 +55,9 @@ pub fn submit_configured_ordinary_project_rule_report(
         ),
         Outcome::Refused(reason) => {
             let (code, next) = match reason {
+                Reason::CurrentAuthority(refusal) => {
+                    ("ordinary_work_item_required", refusal.guidance())
+                }
                 Reason::MissingSubmissionScope => (
                     "ordinary_work_item_required",
                     "Use the active authorized ordinary Work Item for this rule; this entry does not admit delegated work.",

@@ -8,3 +8,5 @@ pub mod protected_host_write;
 pub mod parent_effect_budget;
 
 pub mod work_item_intake_rule;
+
+pub mod object_execution;

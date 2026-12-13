@@ -251,6 +251,24 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "c39eaa5dc03bc867fb2915cf732604252d9f2ca7d67728e25a8f94ccbe581913",
     ),
     (
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/object_effect_lifecycle_rule.rs",
+        "governance::runtime::managed_project_effect::object_effect_lifecycle_rule",
+        "object_effect_step",
+        "8435f676e1ee70822493a75fd8f2ceaeaca4e6077e5dd433a5464b59aff48f41",
+    ),
+    (
+        "crates/cockpit-core/src/governance/object_execution/rule.rs",
+        "governance::object_execution::rule",
+        "object_execution_early_decision",
+        "7569db6795fa6ca35d05740090436dfe21dfa1f93babbbc21ee9490cd75a3dfe",
+    ),
+    (
+        "crates/cockpit-core/src/governance/object_execution/rule.rs",
+        "governance::object_execution::rule",
+        "object_execution_exact_decision",
+        "0d09721cf7d563cce070d2424b4d740f32cf338ea7d6785b5cb26465f854bdd9",
+    ),
+    (
         "crates/cockpit-core/src/governance/governance_assurance/rule.rs",
         "governance::governance_assurance::rule",
         "strong_path",

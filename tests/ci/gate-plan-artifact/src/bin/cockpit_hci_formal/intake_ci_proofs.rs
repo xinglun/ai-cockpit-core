@@ -416,6 +416,7 @@ pub(super) const GIT_UNCONFIRMED_SEND: ProofRegistration = ProofRegistration {
 };
 
 pub(super) const GIT_SUBMIT_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/final_effect_authority.rs",
     "crates/cockpit-repository/src/governance/runtime/ordinary_git/confirmed_receipt.rs",
     "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
     "crates/cockpit-repository/src/material_candidate_freeze.rs",
@@ -920,4 +921,37 @@ pub(super) const AUDIT_FILE_EXPORT_ENTRY: (&str, &ProofRegistration, &[&str]) = 
     "auditFileExportAdmission",
     &AUDIT_FILE_EXPORT_ADMISSION,
     AUDIT_FILE_EXPORT_INPUTS,
+);
+
+const OBJECT_EXECUTION_DECISION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/object_execution.rs",
+    positive: "object_execution::only_managed_current_protected_paths_reach_binding_check",
+    negative: "object_execution::reference_or_stale_rule_cannot_authorize_a_protected_execution",
+    assertion: "assert(admitted)",
+};
+pub(super) const OBJECT_EXECUTION_DECISION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "objectExecutionDecision", &OBJECT_EXECUTION_DECISION, &[
+        "crates/cockpit-core/src/governance/object_execution.rs",
+        "crates/cockpit-core/src/governance/object_execution/rule.rs",
+        "crates/cockpit-core/src/governance.rs",
+        "crates/cockpit-core/src/governance/governance_assurance.rs",
+        "crates/cockpit-core/tests/object_execution.rs",
+    ],
+);
+
+const MANAGED_OBJECT_EFFECT_LIFECYCLE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_object_effect_lifecycle.rs",
+    positive: "managed_object_effect_lifecycle::original_attempt_never_replays_and_exact_terminal_is_preserved",
+    negative: "managed_object_effect_lifecycle::reopen_cannot_invoke_or_rewrite_terminal",
+    assertion: "assert(matches!(unresolved, ObjectEffectStep::Invoke) ||",
+};
+pub(super) const MANAGED_OBJECT_EFFECT_LIFECYCLE_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "managedObjectEffectLifecycle", &MANAGED_OBJECT_EFFECT_LIFECYCLE, &[
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/object_effect_lifecycle_rule.rs",
+        "crates/cockpit-repository/src/managed_git_effect_audit.rs",
+        "crates/cockpit-repository/src/managed_git_effect_audit/object_terminal.rs",
+        "crates/cockpit-repository/tests/managed_project_effect.rs",
+        "crates/cockpit-core/src/governance/object_execution.rs",
+    ],
 );

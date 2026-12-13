@@ -16,6 +16,7 @@ use crate::governance::{
 };
 use crate::{
     DeclaredVerificationPreflightInput, DeclaredVerificationPurpose,
+    final_effect_authority::{FinalEffectAuthority, FinalEffectAuthorityRefusal},
     material_candidate_freeze::freeze_qualified_project_rule,
     rule_runtime_attempt_journal::{
         RuntimeRuleAttemptJournal, parent_spend::EnrolledParentPublication,
@@ -56,6 +57,7 @@ pub enum QualifiedLocalRuleRefusal {
     FinalCommitUnverified,
     AttemptJournalUnavailable,
     DestinationChanged,
+    CurrentAuthority(FinalEffectAuthorityRefusal),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -178,12 +180,6 @@ pub fn submit_configured_ordinary_project_rule(
     submit_local_project_rule(input, SubmissionBoundary::Ordinary)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum ScopeWitness {
-    Delegated(Digest, Digest),
-    Ordinary(Digest),
-}
-
 enum SubmissionBoundary {
     Ordinary,
     Delegated,
@@ -194,11 +190,11 @@ impl SubmissionBoundary {
         &self,
         input: &DeclaredVerificationPreflightInput<'_>,
         target: Option<&CurrentSubmissionTarget>,
-    ) -> Option<ScopeWitness> {
+    ) -> Option<FinalEffectAuthority> {
         match self {
             Self::Delegated => {
                 let (grant, scope) = current_grant(input, target?)?;
-                Some(ScopeWitness::Delegated(grant, scope))
+                Some(FinalEffectAuthority::CurrentDelegation(grant, scope))
             }
             Self::Ordinary => {
                 if input.caller.is_some() {
@@ -220,7 +216,9 @@ impl SubmissionBoundary {
                 ) {
                     return None;
                 }
-                Some(ScopeWitness::Ordinary(Digest::sha256_bytes(&source)))
+                Some(FinalEffectAuthority::OrdinaryContract(
+                    Digest::sha256_bytes(&source),
+                ))
             }
         }
     }
@@ -340,7 +338,11 @@ fn submit_local_project_rule(
         input.work_item_id,
         input.runtime,
         &qualified,
-        || boundary.scope(&input, Some(&target)).as_ref() == Some(&grant),
+        || {
+            grant
+                .require_current(boundary.scope(&input, Some(&target)))
+                .is_ok()
+        },
     ) {
         Ok(receipt) => receipt,
         Err(crate::ObserverError::State { message, .. }) => {
@@ -357,11 +359,11 @@ fn submit_local_project_rule(
     let Some(fresh) = observe_submission_target(input.root, &boundary) else {
         return Refused(DestinationChanged);
     };
-    if fresh.opaque != target.opaque
-        || !matches_review(&fresh, &qualified)
-        || boundary.scope(&input, Some(&fresh)).as_ref() != Some(&grant)
-    {
+    if fresh.opaque != target.opaque || !matches_review(&fresh, &qualified) {
         return Refused(DestinationChanged);
+    }
+    if let Err(refusal) = grant.require_current(boundary.scope(&input, Some(&fresh))) {
+        return Refused(CurrentAuthority(refusal));
     }
     let Some(push) =
         OrdinaryRulePush::from_qualified_v2(&qualified, &fresh.opaque, &receipt.revision)
@@ -375,7 +377,7 @@ fn submit_local_project_rule(
         {
             return Refused(BudgetOriginUnverified);
         }
-        let ScopeWitness::Delegated(child, _) = &grant else {
+        let FinalEffectAuthority::CurrentDelegation(child, _) = &grant else {
             return Refused(BudgetOriginUnverified);
         };
         let enrolled = EnrolledParentPublication::from_verified_managed_scope(
@@ -405,7 +407,9 @@ fn submit_local_project_rule(
         return AwaitingObservation;
     }
     let scope_is_current = || {
-        boundary.scope(&input, Some(&fresh)).as_ref() == Some(&grant)
+        grant
+            .require_current(boundary.scope(&input, Some(&fresh)))
+            .is_ok()
             && lineage.as_ref().is_none_or(|expected| {
                 publication_budget_receipt::verifies_active_capacity_member(&input, &fresh, &grant)
                     .as_ref()

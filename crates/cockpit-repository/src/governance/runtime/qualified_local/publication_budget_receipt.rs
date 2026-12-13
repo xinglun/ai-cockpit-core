@@ -1,4 +1,4 @@
-use super::{CurrentSubmissionTarget, ScopeWitness};
+use super::{CurrentSubmissionTarget, FinalEffectAuthority};
 use crate::{
     DeclaredVerificationPreflightInput, task_authorization::read_task_authorization_batch_receipt,
     tracked_development_base::project_checkout,
@@ -10,10 +10,10 @@ use cockpit_protocol::{PUBLISH_CONFIGURED_PROJECT_RULES_ACTION, TaskAuthorizatio
 pub(super) fn verifies_original_budget_member(
     input: &DeclaredVerificationPreflightInput<'_>,
     target: &CurrentSubmissionTarget,
-    scope: &ScopeWitness,
+    scope: &FinalEffectAuthority,
 ) -> Option<()> {
     let budget = target.publication_budget.as_ref()?;
-    let ScopeWitness::Delegated(grant, scope_digest) = scope else {
+    let FinalEffectAuthority::CurrentDelegation(grant, scope_digest) = scope else {
         return None;
     };
     let root = input.root.canonicalize().ok()?;
@@ -64,9 +64,9 @@ pub(super) fn verifies_original_budget_member(
 pub(super) fn verifies_active_capacity_member(
     input: &DeclaredVerificationPreflightInput<'_>,
     target: &CurrentSubmissionTarget,
-    scope: &ScopeWitness,
+    scope: &FinalEffectAuthority,
 ) -> Option<Digest> {
-    let ScopeWitness::Delegated(grant, scope_digest) = scope else {
+    let FinalEffectAuthority::CurrentDelegation(grant, scope_digest) = scope else {
         return None;
     };
     let root = input.root.canonicalize().ok()?;

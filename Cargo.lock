@@ -377,6 +377,7 @@ dependencies = [
 name = "cockpit-mcp"
 version = "2.0.0"
 dependencies = [
+ "cap-std",
  "cockpit-agent",
  "cockpit-core",
  "cockpit-git",

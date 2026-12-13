@@ -476,6 +476,7 @@ fn mcp_initialize_and_tool_list_are_read_only_and_deterministic() {
             "evidence_bundle_plan",
             "delegated_evidence_list",
             "repository_observe",
+            "project_rule_submit",
             "gitlab_merge_observe",
             "capability_show",
             "preflight",

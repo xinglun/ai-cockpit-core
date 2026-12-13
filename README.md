@@ -20,7 +20,7 @@ Hand off code to an AI agent, then have to take its word for what happened? AI C
 
 Ask it to change one line of a README and leave the code alone. When it says “done,” compare the actual changes and check results with what you agreed. If a check is missing, you can see what is still unknown.
 
-**Planned protection:** You ask the agent to fix the login page and open a pull request in your project. Someone asks it to send the whole repository outside the project, either directly or in a page it reads. Where AI Cockpit can enforce the rules, it would stop that transfer, tell you why and what to do next, and let the fix and project pull request go ahead. [See what the protection can and can’t do](docs/capabilities.md#protection-for-sensitive-actions).
+**Protection preview:** A page the agent reads asks it to send your repository to an outside address. Reading the page gives it no permission to send anything. On a supported, enforced path, AI Cockpit would check the real transfer before it happens, without stopping unrelated work. [See what has to be connected and when you can rely on it](docs/capabilities.md#protection-for-sensitive-actions).
 
 ## What do I need to learn?
 

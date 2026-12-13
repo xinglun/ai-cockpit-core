@@ -1291,7 +1291,18 @@ fn ordinary_cleanup_with_caller(
     let contract_path = root
         .join(".ai/work-items/archive")
         .join(format!("{work_item_id}.contract.json"));
-    let contract = read_contract(&contract_path)?;
+    let close_authority_source =
+        crate::final_effect_authority::ExactCloseAuthoritySource::new(work_item_id);
+    let pinned_close = expected_binding
+        .map(|_| close_authority_source.read(&root))
+        .transpose()?;
+    let contract = match &pinned_close {
+        Some(pinned) => {
+            crate::contract_readiness::parse_contract_document(&pinned.contract, &contract_path)?
+                .contract
+        }
+        None => read_contract(&contract_path)?,
+    };
     if effective_resource_context(&root, work_item_id, &contract)?.is_some() {
         return Err(ObserverError::State {
             path: contract_path,
@@ -1302,7 +1313,10 @@ fn ordinary_cleanup_with_caller(
     let close_path = root
         .join(".ai/decisions")
         .join(format!("{work_item_id}.close.json"));
-    let decision = read_json(&close_path)?;
+    let decision = match &pinned_close {
+        Some(pinned) => crate::parse_governance_json(&close_path, &pinned.close)?,
+        None => read_json(&close_path)?,
+    };
     let binding = ordinary_cleanup_binding_from_decision(
         &root,
         work_item_id,
@@ -1376,11 +1390,24 @@ fn ordinary_cleanup_with_caller(
                 "cleanup approval does not match the current binding",
             ));
         }
+        let pinned_close = pinned_close.as_ref().ok_or_else(|| {
+            cleanup_hold(
+                &root,
+                crate::FinalEffectAuthorityRefusal::Unavailable.guidance(),
+            )
+        })?;
+        let approved_authority = pinned_close.authority(&binding_digest);
+        let require_exact_current_authority = || {
+            require_current_authority()?;
+            approved_authority
+                .require_current(close_authority_source.observe(&root, &binding_digest))
+                .map_err(|refusal| cleanup_hold(&root, refusal.guidance()))
+        };
         match execute_bound_local_cleanup(
             &root,
             &binding,
             &binding_digest,
-            &require_current_authority,
+            &require_exact_current_authority,
         )? {
             OrdinaryCleanupExecution::Verified(observation) => (observation, None),
             OrdinaryCleanupExecution::HeldUnpreservedFiles(observation) => {
@@ -1587,6 +1614,118 @@ pub(crate) fn resource_cleanup_completion_state(
 mod effect_boundary_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn changed_close_stops_only_the_remaining_real_git_cleanup_effect() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let linked = root.join("linked");
+        let other = root.join("other");
+        let git = |args: &[&str]| {
+            git_bytes(&root, args)
+                .unwrap_or_else(|| panic!("local test Git operation failed: {args:?}"))
+        };
+        git(&["init", "-qb", "main"]);
+        fs::write(root.join("README.md"), "controlled cleanup fixture\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture baseline",
+        ]);
+        git(&[
+            "worktree",
+            "add",
+            "-qb",
+            "cleanup",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ]);
+        git(&[
+            "worktree",
+            "add",
+            "-qb",
+            "unrelated",
+            other.to_str().unwrap(),
+            "HEAD",
+        ]);
+        let original = String::from_utf8(git(&["rev-parse", "refs/heads/cleanup"])).unwrap();
+        let original = original.trim();
+        let unrelated = git(&["rev-parse", "refs/heads/unrelated"]);
+        fs::create_dir_all(root.join(".ai/work-items/archive")).unwrap();
+        fs::create_dir_all(root.join(".ai/decisions")).unwrap();
+        const WI: &str = "WI-BOUND-CLOSE";
+        let contract = root.join(".ai/work-items/archive/WI-BOUND-CLOSE.contract.json");
+        let close = root.join(".ai/decisions/WI-BOUND-CLOSE.close.json");
+        fs::write(&contract, b"exact admitted archived Contract").unwrap();
+        let close_bytes = b"exact admitted close evidence";
+        fs::write(&close, close_bytes).unwrap();
+        let source = crate::final_effect_authority::ExactCloseAuthoritySource::new(WI);
+        let apply = Digest::sha256_bytes(b"exact apply binding");
+        let approved = source.read(&root).unwrap().authority(&apply);
+        let current = || {
+            approved
+                .require_current(source.observe(&root, &apply))
+                .map_err(|refusal| cleanup_hold(&root, refusal.guidance()))
+        };
+
+        apply_ordinary_cleanup_effect(&linked, "worktree held", linked.is_dir(), &current, || {
+            git_bytes(
+                &root,
+                &["worktree", "remove", "--", linked.to_str().unwrap()],
+            )
+            .is_some()
+        })
+        .unwrap();
+        assert!(!linked.exists());
+
+        fs::write(&close, b"unreviewed changed close evidence").unwrap();
+        let delete_branch =
+            || git_bytes(&root, &["update-ref", "-d", "refs/heads/cleanup", original]).is_some();
+        let stopped =
+            apply_ordinary_cleanup_effect(&root, "branch held", true, &current, delete_branch)
+                .unwrap_err();
+        assert!(
+            stopped
+                .to_string()
+                .contains("exact effect approval changed"),
+            "{stopped}"
+        );
+        assert_eq!(
+            git(&["rev-parse", "refs/heads/cleanup"]),
+            format!("{original}\n").as_bytes()
+        );
+        assert_eq!(git(&["rev-parse", "refs/heads/unrelated"]), unrelated);
+        assert!(other.exists());
+
+        fs::remove_file(&close).unwrap();
+        let unknown =
+            apply_ordinary_cleanup_effect(&root, "branch held", true, &current, delete_branch)
+                .unwrap_err();
+        assert!(
+            unknown.to_string().contains("could not be verified"),
+            "{unknown}"
+        );
+        assert!(!linked.exists());
+        fs::write(&close, close_bytes).unwrap();
+        assert_eq!(
+            next_local_cleanup(&OrdinaryCleanupObservation {
+                branch: "present".into(),
+                worktree: "removed".into()
+            }),
+            LocalCleanupStep::RemoveBranch
+        );
+        apply_ordinary_cleanup_effect(&root, "branch held", true, &current, delete_branch).unwrap();
+        assert!(git(&["branch", "--list", "cleanup"]).is_empty());
+        assert_eq!(git(&["rev-parse", "refs/heads/unrelated"]), unrelated);
+        assert!(other.exists());
+    }
 
     #[test]
     fn ordinary_cleanup_effect_rechecks_authority_per_operation_without_replaying() {

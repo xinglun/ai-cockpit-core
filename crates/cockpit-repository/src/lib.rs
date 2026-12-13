@@ -92,6 +92,7 @@ mod coordination_store;
 mod documentation_status;
 mod evidence_store;
 mod execution_context;
+mod final_effect_authority;
 mod governance_controls;
 mod historical_compatibility;
 mod knowledge_projection;
@@ -1929,6 +1930,7 @@ mod core_source_coverage;
 pub use core_source_coverage::observe_after_verification as observe_core_source_coverage;
 
 pub mod governance;
+pub use final_effect_authority::FinalEffectAuthorityRefusal;
 
 #[path = "repository_facade/work_item_intake.rs"]
 mod work_item_intake;

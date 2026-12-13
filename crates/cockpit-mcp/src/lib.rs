@@ -13,6 +13,8 @@ mod detected_verification_policy_rule;
 use detected_verification_policy_rule::detected_requests_profile_reuse;
 
 mod delegated_reopen;
+mod hosted_object_tool;
+pub use hosted_object_tool::{HostedObjectTool, serve_with_hosted_object_tool};
 mod tool_schema;
 mod wire;
 
@@ -2110,13 +2112,52 @@ pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
 }
 
 pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
     schedule_discovery: impl Fn(&Path),
+) -> io::Result<()> {
+    serve_repo_requests(reader, writer, |request, raw| {
+        handle_repo_stdio_request(
+            request,
+            raw,
+            repo,
+            runtime,
+            gitlab_host,
+            reopen_observer,
+            &schedule_discovery,
+        )
+    })
+}
+
+fn handle_repo_stdio_request(
+    request: &Value,
+    raw: &str,
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    gitlab_host: Option<&GitlabObservationHost<'_>>,
+    reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
+    schedule_discovery: &dyn Fn(&Path),
+) -> Value {
+    legacy_wire_error(request, raw).unwrap_or_else(|| {
+        handle_request_for_repo_with_cleanup_discovery(
+            request,
+            repo,
+            runtime,
+            gitlab_host,
+            reopen_observer,
+            schedule_discovery,
+        )
+    })
+}
+
+fn serve_repo_requests<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    mut handle: impl FnMut(&Value, &str) -> Value,
 ) -> io::Result<()> {
     while let Some(line) = read_rpc_line(&mut reader)? {
         if line.trim().is_empty() {
@@ -2124,16 +2165,7 @@ pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
         }
         let request: Value = serde_json::from_str(&line)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let response = legacy_wire_error(&request, &line).unwrap_or_else(|| {
-            handle_request_for_repo_with_cleanup_discovery(
-                &request,
-                repo,
-                runtime,
-                gitlab_host,
-                reopen_observer,
-                &schedule_discovery,
-            )
-        });
+        let response = handle(&request, &line);
         if !response.is_null() {
             writeln!(writer, "{}", response)?;
             writer.flush()?;

@@ -353,6 +353,7 @@ pub(super) const ORDINARY_CLEANUP_APPLY_BINDING: ProofRegistration = ProofRegist
     assertion: "assert(bound || missing || changed_source || changed_revision)",
 };
 pub(super) const ORDINARY_CLEANUP_APPLY_BINDING_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/final_effect_authority.rs",
     "crates/cockpit-cli/tests/support/close_handoff.rs",
     "crates/cockpit-repository/tests/ordinary_cleanup.rs",
     "crates/cockpit-cli/tests/support/automatic_absence.rs",
@@ -1640,6 +1641,8 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     intake_ci_proofs::ORDINARY_PREFIX_DIAGNOSTIC_ENTRY,
     intake_ci_proofs::MANAGED_SUMMARY_WRITE_ENTRY,
+    intake_ci_proofs::OBJECT_EXECUTION_DECISION_ENTRY,
+    intake_ci_proofs::MANAGED_OBJECT_EFFECT_LIFECYCLE_ENTRY,
     intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
     work_item_intake_proof::ENTRY,
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),

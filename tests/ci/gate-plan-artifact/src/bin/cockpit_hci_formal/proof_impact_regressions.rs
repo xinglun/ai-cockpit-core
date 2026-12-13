@@ -977,6 +977,7 @@ fn governance_assurance_binds_its_new_effect_boundary_consumer() {
     ] {
         let mut expected = vec!["governanceAssurance", "governanceRuleEnable"];
         if path.ends_with("/governance_assurance.rs") {
+            expected.insert(0, "objectExecutionDecision");
             expected.push("projectRuleCandidateCertificate");
         }
         expected.push("gitEffectHost");
