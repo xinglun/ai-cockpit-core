@@ -1480,11 +1480,20 @@ fn project_activation_members(
         }
     }
     apply_initial_scenarios(&mut contract, &mut summary, options);
-    crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
-        root,
-        &contract,
-        input.scope_policy,
-    )?;
+    let synchronized_scope =
+        crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+            root,
+            &contract,
+            input.scope_policy,
+        )?;
+    if !cockpit_core::governance::object_execution::may_publish_draft_activation(
+        synchronized_scope.is_some(),
+    ) {
+        return Err(scaffold_recovery_error(
+            &contract_path,
+            "protected_draft_activation_unsupported_without_exact_recovery: preserve this draft; the protected operation requires a fresh declaration through the synchronized host",
+        ));
+    }
     summary["state"] = ActiveWorkItemSummaryState::ImplementationActive
         .as_str()
         .into();

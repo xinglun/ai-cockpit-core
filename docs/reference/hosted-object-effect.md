@@ -16,6 +16,8 @@ An Agent can translate the user’s words into a typed operation proposal using 
 
 A managed call uses the project rule snapshot from the last successful sync of the configured remote branch. AI Cockpit uses that Git revision as the baseline and compares the SHA-256 of the exact local rule file bytes with the synced copy; a local edit, staged change or local-only commit does not activate a rule. Execution does not contact the remote for each call.
 
+When composing Scope planning with a synchronized policy session, start a new protected Work Item directly. Activating an existing protected draft without exact recovery evidence is refused before it changes the Contract or Summary. Ordinary draft activation is unchanged.
+
 1. The host selects the repository and authenticates the task session. From trusted sources, it binds the current caller, Work Item, approved scope, effect, operation, object, and any required destination. It keeps one semantic attempt identity for the same approved invocation, including reconnects.
 2. In host-owned code, compose `RegisteredObjectEffect` with one fixed provider, an authority reader and a durable journal. At the point where the operation takes effect, the provider must enforce AI Cockpit’s decision for that exact operation and independently observe its receipt. The session passes the resulting `HostedObjectTool` to `serve_with_hosted_object_tool`. The [compiled MCP fixture](../../crates/cockpit-mcp/tests/hosted_object_tool.rs) illustrates this wiring using an inert local effect and a test-only journal; it is not a deployment provider. The tool is only listed and dispatched while the served checkout, observed repository identity and Runtime still match the host binding.
 

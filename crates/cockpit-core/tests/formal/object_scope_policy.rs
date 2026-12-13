@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/governance/object_execution/scope_rule.rs"]
 mod rule;
-use rule::propose_scope_rule;
+use rule::{may_publish_draft_activation, propose_scope_rule};
 
 verus! {
     enum ScopeRuleDecision {
@@ -27,6 +27,16 @@ verus! {
             builtin && synced == Some(None) ==> matches!(decision, ScopeRuleDecision::Compatible),
     {
         propose_scope_rule!(builtin, synced, at_preflight)
+    }
+
+    fn draft_without_exact_recovery_cannot_publish_protected_scope(
+        registered_protected: bool,
+    ) -> (publish: bool)
+        ensures
+            registered_protected ==> !publish,
+            !registered_protected ==> publish,
+    {
+        may_publish_draft_activation!(registered_protected)
     }
 
     #[cfg(cockpit_verus_negative)]

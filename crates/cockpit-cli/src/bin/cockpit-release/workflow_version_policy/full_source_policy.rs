@@ -64,7 +64,7 @@ enum Check {
 #[path = "source_lines.rs"]
 mod source_lines;
 
-use source_lines::{LinePattern, action_reference, source_lines};
+use source_lines::{LinePattern, source_lines};
 
 enum Failure {
     Diagnostic(String),
@@ -135,7 +135,9 @@ impl<'a> Policy<'a> {
                 Ok(self.fixed_matches(input, text)?.then(|| message.to_owned()))
             }
             Check::Fact(fact) => Ok(fact.first_failure(self.source.as_bytes())),
-            Check::ActionReferences => self.action_references(),
+            Check::ActionReferences => Ok(
+                cockpit_verification::workflow_structure::validate_release_action_references(&self.source).err()
+            ),
             Check::ContentsPermission => Ok(contents_write_outside_publish(&self.source)
             .then(|| "only general publication and guarded scoped Intel publication may receive contents write".to_owned())),
             Check::AttestationPermission => Ok(build_has_attest_permission(&self.source)
@@ -165,21 +167,6 @@ impl<'a> Policy<'a> {
         Ok(bytes
             .windows(marker.len())
             .any(|window| window == marker.as_bytes()))
-    }
-
-    fn action_references(&self) -> io::Result<Option<String>> {
-        for reference in source_lines(&self.source).filter_map(action_reference) {
-            if reference.len() != 40
-                || !reference
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
-                return Ok(Some(format!(
-                    "action reference is not a full lowercase commit SHA: {reference}",
-                )));
-            }
-        }
-        Ok(None)
     }
 
     fn close_mode(&self) -> io::Result<Option<String>> {
@@ -386,10 +373,6 @@ const CHECKS: &[Check] = &[
     Check::Forbid(
         LinePattern::Contains("macos-14"),
         "macOS 14 runner is in the deprecation window",
-    ),
-    Check::Forbid(
-        LinePattern::MovingScalarAction,
-        "actions must be pinned to full commit SHAs",
     ),
     Check::Forbid(
         LinePattern::PrefixThenSpace("permissions:"),
@@ -1083,23 +1066,7 @@ mod tests {
     }
 
     #[test]
-    fn native_action_extraction_and_line_endings_preserve_the_legacy_boundaries() {
-        for (line, expected) in [
-            (
-                " - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\r",
-                Some("0123456789abcdef0123456789abcdef01234567"),
-            ),
-            ("-uses: action@main # comment", Some("main")),
-            ("- uses: action@main@again", Some("main@again")),
-            ("- uses: @main", Some("main")),
-            ("- uses: action@main#comment", Some("main#comment")),
-            ("uses: action@main", None),
-            ("- uses:@main", None),
-            ("- uses: action@ main", None),
-            ("- uses: action@", None),
-        ] {
-            assert_eq!(action_reference(line), expected, "{line:?}");
-        }
+    fn source_lines_preserve_line_endings_for_diagnostics() {
         assert_eq!(
             source_lines("\u{feff}one\r\n\nthree").collect::<Vec<_>>(),
             ["one\r", "", "three"]

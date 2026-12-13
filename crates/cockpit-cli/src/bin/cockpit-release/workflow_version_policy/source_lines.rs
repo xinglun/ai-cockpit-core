@@ -12,7 +12,6 @@ pub(super) enum LinePattern {
     Value(&'static str, &'static str),
     ValueThenSpace(&'static str, &'static str),
     Ordered(&'static str, &'static [&'static str]),
-    MovingScalarAction,
     ShellBootstrap,
     HelperRebuild,
     Aggregate,
@@ -40,7 +39,6 @@ impl LinePattern {
             Self::Ordered(first, alternatives) => {
                 after(line, first).any(|rest| alternatives.iter().any(|next| rest.contains(next)))
             }
-            Self::MovingScalarAction => moving_scalar_action(line),
             Self::ShellBootstrap => after(line, "curl").any(|rest| {
                 rest.split_once('|').is_some_and(|(body, shell)| {
                     body.strip_prefix(char::is_whitespace)
@@ -95,25 +93,6 @@ fn skip_char(text: &str) -> Option<&str> {
     Some(chars.as_str())
 }
 
-fn moving_scalar_action(line: &str) -> bool {
-    let Some(body) = line.trim_start().strip_prefix("uses:") else {
-        return false;
-    };
-    let before_comment = body.split('#').next().unwrap_or_default();
-    before_comment.match_indices('@').any(|(index, _)| {
-        if index == 0 {
-            return false;
-        }
-        let version = &body[index + 1..];
-        let reference = version
-            .split(char::is_whitespace)
-            .next()
-            .unwrap_or_default();
-        matches!(reference, "stable" | "main" | "master")
-            || matches!(reference.as_bytes(), [b'v', b'0'..=b'9'])
-    })
-}
-
 fn escaped_dispatch_reinference(line: &str) -> bool {
     after(line, "github\\").any(|rest| {
         let input = skip_char(rest)
@@ -132,15 +111,4 @@ fn escaped_dispatch_reinference(line: &str) -> bool {
             .any(|tail| after(tail, "needs\\").any(|value| !value.is_empty()))
         })
     })
-}
-
-pub(super) fn action_reference(line: &str) -> Option<&str> {
-    let (action, tail) = line
-        .trim_start()
-        .strip_prefix('-')?
-        .trim_start()
-        .strip_prefix("uses:")?
-        .split_once('@')?;
-    let reference = tail.split(char::is_whitespace).next()?;
-    (!action.is_empty() && !reference.is_empty()).then_some(reference)
 }

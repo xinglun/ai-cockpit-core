@@ -11,3 +11,11 @@ macro_rules! propose_scope_rule {
 }
 
 pub(super) use propose_scope_rule;
+
+macro_rules! may_publish_draft_activation {
+    ($registered_protected_scope:expr) => {
+        !$registered_protected_scope
+    };
+}
+
+pub(super) use may_publish_draft_activation;

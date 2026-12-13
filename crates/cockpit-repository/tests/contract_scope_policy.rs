@@ -68,6 +68,9 @@ fn real_scope_generation_amendment_and_preflight_use_one_synchronized_policy() {
     let existing = linked(&primary, dir.path(), "scope-existing");
     let denied = linked(&primary, dir.path(), "scope-denied");
     let ordinary = linked(&primary, dir.path(), "scope-ordinary");
+    let protected_draft = linked(&primary, dir.path(), "scope-protected-draft");
+    let protected_amended_draft = linked(&primary, dir.path(), "scope-protected-amended");
+    let ordinary_draft = linked(&primary, dir.path(), "scope-ordinary-draft");
     let repo = cockpit_repository::repository_id(&primary);
     let policy = ConfiguredObjectPolicySession::synchronize(&primary, &repo).unwrap();
     let protected = WorkItemStartOptions {
@@ -109,6 +112,86 @@ fn real_scope_generation_amendment_and_preflight_use_one_synchronized_policy() {
     )
     .unwrap();
     assert!(contract(&existing, existing_id).is_file());
+
+    for (draft, id, amended) in [
+        (&protected_draft, "WI-SCOPE-PROTECTED-DRAFT", false),
+        (&protected_amended_draft, "WI-SCOPE-PROTECTED-AMENDED", true),
+    ] {
+        cockpit_repository::scaffold_work_item(draft, id, "implementation").unwrap();
+        if amended {
+            let original: Value =
+                serde_json::from_slice(&fs::read(contract(draft, id)).unwrap()).unwrap();
+            cockpit_repository::amend_work_item_contract(
+                draft,
+                id,
+                &json!({
+                    "schemaVersion": 1,
+                    "changeId": "ordinary-draft-amendment",
+                    "expectedContractDigest": cockpit_protocol::digest_json(&original).unwrap(),
+                    "reason": "Record an ordinary draft declaration before the protected activation request.",
+                    "changes": [
+                        {"path": "/intent", "operation": "set", "value": "Test concrete Scope restriction"},
+                        {"path": "/goal", "operation": "set", "value": "Keep restricted operations outside the execution plan"},
+                        {"path": "/scope", "operation": "replace", "value": scope},
+                        {"path": "/risk", "operation": "set", "value": "normal"},
+                        {"path": "/authority", "operation": "set", "value": "authorized"},
+                        {"path": "/acceptanceCriteria", "operation": "replace", "value": protected.acceptance_criteria},
+                        {"path": "/verification", "operation": "replace", "value": protected.verification_commands}
+                    ],
+                }),
+                "",
+            ).unwrap();
+        }
+        let before = active_bytes(draft);
+        let history_before =
+            cockpit_repository::read_work_item_contract_amendments(draft, id).unwrap();
+        assert_eq!(history_before.len(), usize::from(amended));
+        let unsupported = start_work_item_with_synced_scope(
+            draft,
+            &declaration(id, &protected),
+            &runtime,
+            &policy,
+        )
+        .expect_err("a protected draft cannot enter publication without exact native recovery");
+        assert!(
+            unsupported
+                .to_string()
+                .contains("protected_draft_activation_unsupported_without_exact_recovery"),
+            "{unsupported}"
+        );
+        assert_eq!(active_bytes(draft), before);
+        assert_eq!(
+            cockpit_repository::read_work_item_contract_amendments(draft, id).unwrap(),
+            history_before
+        );
+        assert!(
+            !draft
+                .join(format!(".ai/evidence/{id}.activation-transition"))
+                .exists()
+        );
+        assert!(
+            !primary
+                .join(format!(".git/cockpit-activation-{id}.json"))
+                .exists()
+        );
+    }
+
+    let ordinary_draft_id = "WI-SCOPE-ORDINARY-DRAFT";
+    cockpit_repository::scaffold_work_item(&ordinary_draft, ordinary_draft_id, "implementation")
+        .unwrap();
+    let ordinary_draft_options = WorkItemStartOptions {
+        deliverable: None,
+        task_authorization: None,
+        ..protected.clone()
+    };
+    let activated = start_work_item_with_synced_scope(
+        &ordinary_draft,
+        &declaration(ordinary_draft_id, &ordinary_draft_options),
+        &runtime,
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(activated.state, "implementation_active");
 
     let absent = start_work_item_with_options_and_runtime(
         &denied,

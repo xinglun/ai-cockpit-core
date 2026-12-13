@@ -2506,7 +2506,9 @@ pub(super) fn require_configured_post_merge_target(
 ) -> Result<(), ObserverError> {
     use cockpit_protocol::superseded_review::HostedReview;
 
-    if !receipt.requires_configured_post_merge_base() {
+    if receipt.schema_version
+        != cockpit_protocol::RESOURCE_FINALIZATION_EVIDENCE_OBSERVATION_SCHEMA_VERSION
+    {
         return Ok(());
     }
     let mismatch = || {

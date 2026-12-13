@@ -287,6 +287,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "6e4777dd293731a0f8decc42e0fa885a6f12b7575794255a68a04cc7abf34954",
     ),
     (
+        "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
+        "governance::object_execution::scope_rule",
+        "may_publish_draft_activation",
+        "f6976d2f9c035a717c85c47bc64aae3b964fe1cffec36232434b4e8a68a2d691",
+    ),
+    (
         "crates/cockpit-core/src/governance/governance_assurance/rule.rs",
         "governance::governance_assurance::rule",
         "strong_path",

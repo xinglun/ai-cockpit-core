@@ -39,6 +39,10 @@ pub use deadlines::{
 mod acceptance_job_wiring;
 pub use acceptance_job_wiring::validate_acceptance_job_wiring;
 
+#[path = "workflow_structure/action_references.rs"]
+mod action_references;
+pub use action_references::validate_release_action_references;
+
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
 const MAX_DEPTH: usize = 64;

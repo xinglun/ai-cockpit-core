@@ -512,7 +512,7 @@ fn post_merge_layout_fixture_for_base(
             "https://github.com/example/ai-cockpit-fixture/pull/9002",
         )
     };
-    if (base_remote, base_branch) != ("origin", "main") {
+    if schema_version == 4 || (base_remote, base_branch) != ("origin", "main") {
         let fetch_url = source_pr_url
             .split_once(if gitlab {
                 "/-/merge_requests/"
@@ -1052,13 +1052,19 @@ fn post_merge_layout_fixture_for_base(
 
 #[test]
 fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
+    for (remote, branch) in [("origin", "main"), ("upstream", "develop")] {
+        github_v4_configured_target(remote, branch);
+    }
+}
+
+fn github_v4_configured_target(remote: &str, branch: &str) {
     let (fixture, root, _, receipt, runtime) =
-        post_merge_layout_fixture_for_base(4, false, false, false, true, ("upstream", "develop"));
+        post_merge_layout_fixture_for_base(4, false, false, false, true, (remote, branch));
     let id = &receipt.work_item_id;
     let context = receipt.resource_context.as_ref().unwrap();
     assert_eq!(
         (&*context.base_remote, &*context.base_branch),
-        ("upstream", "develop")
+        (remote, branch)
     );
 
     let input = fixture.path().join("configured-v4-resource-input.json");
@@ -1081,23 +1087,38 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "remote",
             "set-url",
-            "upstream",
+            remote,
             "https://github.com/example/other-project",
         ],
     );
     refused();
-    git(&root, &["remote", "set-url", "upstream", good]);
-    git(&root, &["config", "--add", "remote.upstream.url", good]);
+    git(&root, &["remote", "set-url", remote, good]);
+    git(
+        &root,
+        &["config", "--add", &format!("remote.{remote}.url"), good],
+    );
     refused();
     git(
         &root,
-        &["config", "--replace-all", "remote.upstream.url", good],
+        &[
+            "config",
+            "--replace-all",
+            &format!("remote.{remote}.url"),
+            good,
+        ],
     );
 
-    let target = "refs/remotes/upstream/develop";
+    let target = &format!("refs/remotes/{remote}/{branch}");
     let tip = git(&root, &["rev-parse", target]);
     git(&root, &["update-ref", "-d", target]);
-    git(&root, &["update-ref", "refs/remotes/origin/develop", &tip]);
+    git(
+        &root,
+        &[
+            "update-ref",
+            &format!("refs/remotes/foreign/{branch}"),
+            &tip,
+        ],
+    );
     refused();
     git(
         &root,
@@ -1111,8 +1132,8 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "config",
             "--replace-all",
-            "remote.upstream.fetch",
-            "+refs/heads/other:refs/remotes/upstream/develop",
+            &format!("remote.{remote}.fetch"),
+            &format!("+refs/heads/other:{target}"),
         ],
     );
     refused();
@@ -1121,8 +1142,8 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "config",
             "--replace-all",
-            "remote.upstream.fetch",
-            "+refs/heads/develop:refs/remotes/upstream/develop",
+            &format!("remote.{remote}.fetch"),
+            &format!("+refs/heads/{branch}:{target}"),
         ],
     );
     assert_eq!(
@@ -1136,7 +1157,7 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "remote",
             "set-url",
-            "upstream",
+            remote,
             "https://github.com/example/other-project",
         ],
     );

@@ -159,6 +159,10 @@ fn project_restriction(
 
 mod scope_rule;
 
+pub fn may_publish_draft_activation(registered_protected_scope: bool) -> bool {
+    scope_rule::may_publish_draft_activation!(registered_protected_scope)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScopeRuleDecision {
     Compatible,

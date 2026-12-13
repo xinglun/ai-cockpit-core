@@ -3,7 +3,7 @@ use vstd::prelude::*;
 #[path = "../../src/lifecycle_lock_guard/batch_ledger_publication_rule.rs"]
 mod rule;
 use rule::{
-    PublicationStartup, ReadMode, public_outcome_read_mode, publication_read_can_recover,
+    PublicationStartup, ReadMode, ordinary_finish_observation_mode, public_outcome_read_mode, publication_read_can_recover,
     publication_read_must_try_lock, publication_startup_route,
 };
 
@@ -46,6 +46,17 @@ verus! {
         }
     }
 
+    fn public_finish_status_never_waits_or_repairs_and_internal_mode_is_unchanged(nested: bool) {
+        let status = ordinary_finish_observation_mode!(true);
+        let ordinary = ordinary_finish_observation_mode!(false);
+        let tries = publication_read_must_try_lock!(nested, status);
+        let recovers = publication_read_can_recover!(status);
+        proof {
+            assert(tries && !recovers);
+            assert(matches!(ordinary, ReadMode::Ordinary));
+        }
+    }
+
     #[cfg(cockpit_verus_negative)]
     fn direct_outcome_cannot_auto_recover_pending_recording() {
         let result = classify_outcome_lookup(ReadMode::PublicOutcome, true);
@@ -54,7 +65,10 @@ verus! {
 
     #[cfg(cockpit_verus_negative_outcome_wait)]
     fn an_inherited_ordinary_read_cannot_wait_for_the_lifecycle_writer() {
-        let try_only = outcome_lock_lookup_is_nonblocking_even_in_legacy_fallback(ReadMode::Ordinary, false);
+        let outcome_try = outcome_lock_lookup_is_nonblocking_even_in_legacy_fallback(ReadMode::Ordinary, false);
+        let status = ordinary_finish_observation_mode!(true);
+        let status_try = publication_read_must_try_lock!(false, status);
+        let try_only = outcome_try && status_try;
         proof { assert(!try_only); }
     }
 

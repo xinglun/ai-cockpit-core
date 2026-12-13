@@ -2630,7 +2630,7 @@ fn work_item_status_in_view(
         safe_actions = vec!["read_outcome".into()];
     } else if !archived {
         use super::lifecycle_lock_guard::ordinary_finish::{self, Observation};
-        match ordinary_finish::observe(&root, work_item_id, Some(runtime)) {
+        match ordinary_finish::observe_for_status(&root, work_item_id, Some(runtime)) {
             Ok(Observation::Absent | Observation::Complete) => {}
             Ok(Observation::Pending) => {
                 completion_domains.insert("workResult".into(), "pending".into());
@@ -2678,6 +2678,23 @@ fn work_item_status_in_view(
                 completion_domains.insert("review".into(), "required".into());
                 safe_actions = vec!["stop".into()];
                 diagnostics.push(ordinary_finish::INVALIDATED.into());
+            }
+            Err(ObserverError::State { message, .. })
+                if message == "verification_publication_busy" =>
+            {
+                governance_state = if governance_state == "red" {
+                    "red"
+                } else {
+                    "yellow"
+                }
+                .into();
+                activity_health = "waiting".into();
+                blocking = true;
+                governance_permissions.retain(|permission| permission != "review_evidence");
+                completion_domains.insert("workResult".into(), "pending".into());
+                completion_domains.insert("review".into(), "required".into());
+                safe_actions = vec!["stop".into()];
+                diagnostics.push("ordinary_finish_publication_busy: a current writer holds this Work Item; recheck after it releases the lock. Do not resend the operation. Independent Work Items can continue.".into());
             }
             Err(error) => {
                 lifecycle_phase = "unknown".into();
