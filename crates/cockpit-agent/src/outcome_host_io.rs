@@ -107,6 +107,22 @@ pub fn run_bounded_prepared_input(
     )
 }
 
+pub fn run_bounded_prepared_input_until(
+    command: Command,
+    input: std::fs::File,
+    deadline: Instant,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Output, BoundedProbeError> {
+    run_bounded_process_until(
+        command,
+        Stdio::from(input),
+        ProbeBudget::Absolute(deadline),
+        stdout_limit,
+        stderr_limit,
+    )
+}
+
 fn run_bounded_process(
     command: Command,
     input: Stdio,
