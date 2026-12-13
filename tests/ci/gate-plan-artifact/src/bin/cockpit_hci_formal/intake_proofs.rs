@@ -729,6 +729,7 @@ const FALLBACK_CLEANUP_OBSERVATION_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/execution/scheduler.rs",
     "crates/cockpit-cli/src/native_gate_execution.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-verification/src/composition/process_observation.rs",
 ];
 
 const ARCHIVE_TERMINAL_OBSERVATION: ProofRegistration = ProofRegistration {

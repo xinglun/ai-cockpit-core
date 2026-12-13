@@ -1349,6 +1349,36 @@ fn process_start_gate_rejection_is_persisted_without_running_the_node() {
 
 #[test]
 fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt() {
+    #[cfg(target_os = "macos")]
+    {
+        const CHILD: &str = "AI_COCKPIT_TEST_SCOPE_TRANSITION_REDUCED_PATH";
+        if std::env::var_os(CHILD).is_none() {
+            let inherited = std::env::var_os("PATH").expect("fixture toolchain PATH");
+            let restricted = std::env::join_paths(
+                std::env::split_paths(&inherited).filter(|entry| !entry.join("lsof").exists()),
+            )
+            .expect("restricted fixture toolchain PATH");
+            let result = Command::new(std::env::current_exe().expect("test executable"))
+                .args(["--exact", "generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt", "--nocapture"])
+                .env(CHILD, "1")
+                .env("PATH", restricted)
+                .output()
+                .expect("run real scope transition with the reduced PATH");
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"),
+                "reduced PATH scope transition failed:\n{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        assert!(
+            !std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .any(|entry| entry.join("lsof").exists())
+        );
+    }
+
     use cockpit_verification::CompositionRegisteredScope;
     use std::collections::BTreeMap;
 

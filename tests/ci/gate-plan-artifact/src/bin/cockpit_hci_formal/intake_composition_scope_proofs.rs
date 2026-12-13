@@ -23,6 +23,7 @@ pub(super) const COMPOSITION_REGISTERED_SCOPE_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/composition/recovery_policy.rs",
     "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
     "crates/cockpit-verification/tests/composition.rs",
+    "crates/cockpit-verification/src/composition/process_observation.rs",
 ];
 
 pub(crate) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistration {

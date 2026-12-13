@@ -112,6 +112,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/tests/verification_pending_withdrawal.rs",
     COMPOSITION_PROTECTIVE_PREDECESSOR.path,
     "crates/cockpit-verification/src/composition/model.rs",
+    "crates/cockpit-verification/src/composition/process_observation.rs",
     "crates/cockpit-verification/src/composition/recovery_policy.rs",
     "crates/cockpit-verification/src/composition/composition_parent_tests.rs",
     "crates/cockpit-verification/src/composition/protective_predecessor_rule.rs",
