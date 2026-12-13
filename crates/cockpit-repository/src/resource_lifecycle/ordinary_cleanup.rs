@@ -1668,8 +1668,24 @@ mod effect_boundary_tests {
         let linked = root.join("linked");
         let other = root.join("other");
         let git = |args: &[&str]| {
-            git_bytes(&root, args)
-                .unwrap_or_else(|| panic!("local test Git operation failed: {args:?}"))
+            with_cleanup_git_budget(|| {
+                let started = std::time::Instant::now();
+                let mut command = cockpit_git::observation_command();
+                command.arg("-C").arg(&root).args(args);
+                let output = cleanup_git_output(command).unwrap_or_else(|error| {
+                    panic!(
+                        "local test Git operation {args:?} failed after {:?}: {error:?}",
+                        started.elapsed()
+                    )
+                });
+                assert!(
+                    output.success,
+                    "local test Git operation {args:?} failed after {:?}: stderr={:?}",
+                    started.elapsed(),
+                    String::from_utf8_lossy(&output.stderr[..output.stderr.len().min(4096)])
+                );
+                output.stdout
+            })
         };
         git(&["init", "-qb", "main"]);
         fs::write(root.join("README.md"), "controlled cleanup fixture\n").unwrap();
@@ -1685,22 +1701,10 @@ mod effect_boundary_tests {
             "-qm",
             "fixture baseline",
         ]);
-        git(&[
-            "worktree",
-            "add",
-            "-qb",
-            "cleanup",
-            linked.to_str().unwrap(),
-            "HEAD",
-        ]);
-        git(&[
-            "worktree",
-            "add",
-            "-qb",
-            "unrelated",
-            other.to_str().unwrap(),
-            "HEAD",
-        ]);
+        git(&["worktree", "add", "-qb", "cleanup", "linked", "HEAD"]);
+        git(&["worktree", "add", "-qb", "unrelated", "other", "HEAD"]);
+        assert!(linked.is_dir());
+        assert!(other.is_dir());
         let original = String::from_utf8(git(&["rev-parse", "refs/heads/cleanup"])).unwrap();
         let original = original.trim();
         let unrelated = git(&["rev-parse", "refs/heads/unrelated"]);
@@ -1722,11 +1726,7 @@ mod effect_boundary_tests {
         };
 
         apply_ordinary_cleanup_effect(&linked, "worktree held", linked.is_dir(), &current, || {
-            git_bytes(
-                &root,
-                &["worktree", "remove", "--", linked.to_str().unwrap()],
-            )
-            .is_some()
+            git_bytes(&root, &["worktree", "remove", "--", "linked"]).is_some()
         })
         .unwrap();
         assert!(!linked.exists());
