@@ -72,6 +72,8 @@ fn closed_work_item(binary: &str) -> tempfile::TempDir {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-OUTCOME-DECISION",
             "--intent",

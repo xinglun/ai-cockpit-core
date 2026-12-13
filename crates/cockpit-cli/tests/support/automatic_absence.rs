@@ -27,6 +27,8 @@ fn prepared_start(binary: &str, repo: &Path, id: &str, use_mcp: bool) -> Value {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 id,
@@ -44,7 +46,7 @@ fn prepared_start(binary: &str, repo: &Path, id: &str, use_mcp: bool) -> Value {
     }
     let request = json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
-        "params": {"name":"work_item_start","arguments":{
+        "params": {"name":"work_item_start","arguments":{"deliverable":"repository_work",
             "workItemId":id, "intent":"observe older cleanup during regular start",
             "goal":"keep independent WI going", "scope":["README.md"],
             "authority":"authorized", "prepare":true

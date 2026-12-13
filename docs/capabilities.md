@@ -142,7 +142,7 @@ would be required for that change.
 `start` creates the contract that `preflight` reads:
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \

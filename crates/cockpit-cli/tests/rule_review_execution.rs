@@ -137,6 +137,8 @@ fn authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt() 
         &repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             WI,
             "--intent",

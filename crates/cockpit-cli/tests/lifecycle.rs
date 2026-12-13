@@ -143,6 +143,8 @@ fn run_interrupted_verification(
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-PARTIAL",
             "--intent",
@@ -927,6 +929,8 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--prepare",
             "--id",
             "WI-INDEPENDENT",
@@ -1123,6 +1127,8 @@ fn prepare_local_work_item_for_finish(repo: &std::path::Path, required_evidence:
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-LOCAL-LIFECYCLE",
             "--intent",
@@ -1250,6 +1256,7 @@ fn mcp_hci_start_continues_the_same_item_after_bound_owner_confirmation() {
     });
     let declaration = serde_json::json!({
         "workItemId": id, "intent": "keep authorized MCP work moving",
+        "deliverable": "repository_work",
         "goal": "continue the original declaration after owner review",
         "scope": ["README.md"], "authority": "authorized",
         "acceptanceCriteria": ["independent review is respected"],
@@ -1352,6 +1359,8 @@ fn hci_start_staged_cli_exposes_its_exact_continue_actions() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HCI-STAGED-CLI",
             "--intent",
@@ -1414,6 +1423,8 @@ fn hci_start_isolates_damaged_archive_from_provably_disjoint_work() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 id,
@@ -1480,6 +1491,8 @@ fn draft_then_checkpoint_schedules_local_cleanup_discovery() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -1560,6 +1573,8 @@ fn prepared_start_records_sources_preflight_and_one_checkpoint_in_one_command_wi
             "--task-caller",
             caller.to_str().unwrap(),
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-AUTO-PREPARE",
             "--intent",
@@ -1673,6 +1688,8 @@ fn amend_cli_reports_automatic_revalidation_and_the_single_next_action() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",
@@ -1807,6 +1824,8 @@ fn prepared_start_preserves_human_review_and_does_not_checkpoint() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-AUTO-REVIEW",
             "--intent",
@@ -1857,7 +1876,7 @@ fn finish_command_requires_finalize_plan_for_bound_resource_and_preserves_active
             .success()
     );
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -1973,7 +1992,7 @@ fn work_item_lifecycle_is_atomic_and_archive_is_content_bound() {
         .expect("attach");
     assert!(attached.status.success());
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2027,7 +2046,7 @@ fn work_item_lifecycle_is_atomic_and_archive_is_content_bound() {
             .is_file()
     );
     let duplicate_start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2159,7 +2178,7 @@ fn start_preserves_commas_inside_repeated_acceptance_criteria() {
         .expect("attach");
     assert!(attached.status.success());
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2206,7 +2225,7 @@ fn current_cli_rejects_foreign_runtime_verification_evidence() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     assert!(run_output(binary, &["attach"], &repo).status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2276,7 +2295,7 @@ fn invalid_work_item_id_is_rejected_without_path_traversal() {
     let repo = repository();
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let output = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2851,7 +2870,7 @@ fn archive_failure_keeps_active_files_for_recovery() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2926,7 +2945,7 @@ fn finish_rejects_self_declared_completion_without_receipt() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2970,6 +2989,8 @@ fn in_scope_committed_changes_do_not_stale_contract_and_unreviewable_scope_escap
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-SCOPE",
                 "--intent",
@@ -3056,6 +3077,8 @@ fn in_scope_committed_changes_do_not_stale_contract_and_unreviewable_scope_escap
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-OUT-OF-SCOPE",
                 "--intent",
@@ -3151,6 +3174,8 @@ fn close_rechecks_governance_after_archive() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-CLOSE-GATE",
                 "--intent",
@@ -3235,6 +3260,8 @@ fn preflight_blocks_prompt_injection_without_echoing_material() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-INPUT-TRUST",
                 "--intent",
@@ -3368,6 +3395,8 @@ fn preflight_is_blocked_by_test_and_coverage_weakening_from_tracked_diff() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-WEAKENING",
                 "--intent",
@@ -3462,6 +3491,8 @@ fn node_subset_repository() -> tempfile::TempDir {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-NODE-SUBSET",
             "--intent",
@@ -3833,6 +3864,8 @@ fn cli_causal_failure_cannot_fall_back_to_the_older_real_profile_receipt() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-DUAL-CACHE",
             "--intent",
@@ -4144,6 +4177,8 @@ fn main() {
         &original,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -4276,6 +4311,8 @@ fn main() {
         &offline,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HOSTED-HANDOFF-OFFLINE",
             "--intent",
@@ -4313,6 +4350,8 @@ fn main() {
         &later,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HOSTED-HANDOFF-NEXT",
             "--intent",
@@ -4351,6 +4390,8 @@ fn main() {
         &offline_retry,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HOSTED-HANDOFF-OFFLINE-RETRY",
             "--intent",
@@ -4411,6 +4452,8 @@ fn main() {
         &wrong_target,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HOSTED-HANDOFF-WRONG-TARGET",
             "--intent",

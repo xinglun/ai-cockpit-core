@@ -690,6 +690,9 @@ fn prepared_start_continuation(
         "scenarioCoverage": options.scenario_coverage,
         "prepare": true
     });
+    if let Some(deliverable) = &options.deliverable {
+        arguments["deliverable"] = serde_json::json!(deliverable.to_string());
+    }
     if let Some(policy) = &options.task_authorization {
         arguments["taskAuthorization"] = serde_json::json!(policy);
     }
@@ -780,8 +783,14 @@ fn resume_uncheckpointed_start(
         fields
             .iter()
             .all(|(key, value)| contract.get(key) == Some(value))
-    }) && policy["taskAuthorization"]
-        == serde_json::json!(options.task_authorization)
+    }) && contract["requestedOperation"]
+        == serde_json::json!(
+            options
+                .deliverable
+                .as_ref()
+                .and_then(|item| item.requested_operation())
+        )
+        && policy["taskAuthorization"] == serde_json::json!(options.task_authorization)
         && policy["developmentReview"] == serde_json::json!(options.development_review)
         && (contract["scenarioCoverage"] == serde_json::json!(options.scenario_coverage)
             || (contract["scenarioCoverage"].is_null() && options.scenario_coverage.is_empty()));
@@ -875,6 +884,9 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     schedule_discovery: &dyn Fn(&Path),
     hosted_observer: Option<&super::super::HostedHandoffObserver<'_>>,
 ) -> Result<serde_json::Value, ObserverError> {
+    if let Some(deliverable) = declaration.options.deliverable.as_ref() {
+        super::super::require_managed_work_item_deliverable(root, Some(deliverable))?;
+    }
     let sources = normalized_start_sources(root, declaration.sources)?;
     let declaration = &super::super::WorkItemStartDeclaration {
         sources: &sources,
@@ -1131,6 +1143,20 @@ fn resume_journal_activation(
         work_item_id,
         runtime,
         |root, record, authenticated_prepared_path| {
+            if record.new_contract["requestedOperation"]
+                != serde_json::json!(
+                    declaration
+                        .options
+                        .deliverable
+                        .as_ref()
+                        .and_then(|item| item.requested_operation())
+                )
+            {
+                return Err(scaffold_recovery_error(
+                    root,
+                    "pending activation deliverable differs from the original declaration",
+                ));
+            }
             if record.new_contract["sources"] != serde_json::json!(declaration.sources) {
                 return Err(scaffold_recovery_error(
                     root,
@@ -1355,6 +1381,19 @@ fn project_activation_members(
                 &contract_path,
                 "activation source references differ from the recorded declaration; amend the original Work Item before activation",
             ));
+        }
+    }
+    if let Some(deliverable) = &options.deliverable {
+        let operation = serde_json::json!(deliverable.requested_operation());
+        if !contract["requestedOperation"].is_null() && contract["requestedOperation"] != operation
+        {
+            return Err(scaffold_recovery_error(
+                &contract_path,
+                "the draft contains a different recorded deliverable",
+            ));
+        }
+        if !operation.is_null() {
+            contract["requestedOperation"] = operation;
         }
     }
     apply_initial_scenarios(&mut contract, &mut summary, options);
@@ -2151,6 +2190,14 @@ pub(super) fn prepare_work_item_scaffold(
         "createdAt": now,
         "updatedAt": now,
     });
+    if let Some(operation) = input
+        .options
+        .deliverable
+        .as_ref()
+        .and_then(|item| item.requested_operation())
+    {
+        contract["requestedOperation"] = serde_json::json!(operation);
+    }
     apply_initial_scenarios(&mut contract, &mut summary, input.options);
     if input.state == ActiveWorkItemSummaryState::ImplementationActive {
         summary["lifecycleFacts"]["start"] = start_lifecycle_fact(

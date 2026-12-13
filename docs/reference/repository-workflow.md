@@ -23,12 +23,14 @@ machines, but Contract, evidence, and repository identity are request-scoped.
 
 ## Start to review
 
-Agents may use `start --prepare --source <reference>` to append source
+Agents may use `start --prepare --deliverable repository_work --source <reference>` to append source
 references, persist preflight, and create exactly one before-edit checkpoint in
 one operation when no blocker or human-confirmation boundary exists. A
 review-required or blocked result stops before editing; yellow
 verification-pending is not passed verification. MCP `work_item_start` has the
 same behavior.
+
+Declare the requested deliverable before starting: use `--deliverable repository_work` for a change in this repository, or `--deliverable project_operation:<id>` for a declared project operation. In MCP, use the same value in `deliverable`. If the operation is unavailable or cannot be confirmed, stop before creating the Work Item. Do not substitute a different deliverable. Source references provide context, not permission.
 
 1. Use the development base admitted by the Runtime. A configured base takes
    precedence and must resolve to its exact local tracking commit; it does not
@@ -39,7 +41,7 @@ same behavior.
    closure](work-item-lifecycle-closure.md) for the supported routes.
 2. Use a dedicated linked worktree and task branch at that exact revision,
    unless the local-only primary checkout is eligible to work in place.
-3. Run `ai-cockpit start --repo <worktree> --id <id> --intent <text> --goal <text>`
+3. Run `ai-cockpit start --repo <worktree> --deliverable repository_work --id <id> --intent <text> --goal <text>`
    with explicit scope, out-of-scope boundaries, authority, acceptance, and
    required evidence.
 4. Run preflight and checkpoint. A yellow or red result is a visible review

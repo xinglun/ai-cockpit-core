@@ -612,6 +612,8 @@ fn hosted_receipt_fixture(
     let contract = ".ai/work-items/active/WI-ROUTE-FIXTURE.contract.json";
     let mut start = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

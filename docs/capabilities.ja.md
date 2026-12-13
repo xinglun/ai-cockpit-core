@@ -119,7 +119,7 @@ baseline の変更には将来の明示的な apply decision が必要です。
 `start` が `preflight` 用の contract を作成します。
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \

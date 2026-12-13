@@ -41,7 +41,7 @@ fn cli_imports_and_lists_a_bound_delegated_evidence_receipt() {
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&repo)
             .args([
                 "--id",
@@ -128,7 +128,7 @@ fn cli_observes_corrected_source_for_identical_raw_bytes_without_replacing_legac
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&repo)
             .args([
                 "--id",
@@ -280,7 +280,7 @@ fn legacy_import_rejects_an_observation_selector_instead_of_ignoring_it() {
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&repo)
             .args([
                 "--id",

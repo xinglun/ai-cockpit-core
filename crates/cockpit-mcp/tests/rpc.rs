@@ -131,7 +131,7 @@ fn linked_attachment_bootstrap_allows_native_mcp_work_item_start() {
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":61,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":work_item,
                 "taskCaller":{"schemaVersion":1,"actor":"agent:fixture","authoritySource":"conversation:fixture","assurance":"self_declared"},
                 "intent":"attach a fresh Git-linked worktree",
@@ -1052,7 +1052,7 @@ fn governance_reachability_mcp_prepared_start_persists_preflight_and_exactly_one
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":31,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-AUTO-START",
                 "taskCaller":{"schemaVersion":1,"actor":"agent:fixture","authoritySource":"conversation:fixture","assurance":"self_declared"},
                 "intent":"reduce repeated lifecycle commands",
@@ -1216,7 +1216,7 @@ fn mcp_staged_start_recommends_knowledge_once_without_preflight_or_query() {
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":41,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-STAGED-KNOWLEDGE","intent":"履歴参照",
                 "goal":"scope advice","scope":["src/api.py","Makefile","packages/web/index.ts"],
                 "authority":"authorized","prepare":false
@@ -1412,7 +1412,7 @@ fn governance_reachability_mcp_prepared_start_preserves_human_review_without_che
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":34,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-AUTO-REVIEW",
                 "intent":"preserve human authority",
                 "goal":"wait for review before creating an implementation checkpoint",
@@ -3106,7 +3106,7 @@ fn mcp_staged_start_preserves_the_complete_plan_without_checkpointing() {
     let response = handle_request_for_repo(
         &::serde_json::json!({
             "jsonrpc":"2.0", "id":910, "method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-STAGED", "intent":"declare first", "goal":"review complete plan",
                 "scope":["README.md"], "authority":"authorized", "prepare":false,
                 "sources":["README.md:staged input"], "verification":["git diff --check"],
@@ -3169,7 +3169,7 @@ fn mcp_non_boolean_prepare_is_rejected_before_any_work_item_write() {
         cockpit_repository::attach(directory.path()).unwrap();
         let response = handle_request_for_repo(
             &::serde_json::json!({
-                "jsonrpc":"2.0", "id":911, "method":"tools/call", "params":{"name":"work_item_start","arguments":{
+                "jsonrpc":"2.0", "id":911, "method":"tools/call", "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                     "workItemId":"WI-MCP-INVALID-PREPARE", "intent":"declare", "goal":"reject before writes", "scope":["README.md"], "prepare":prepare
                 }}
             }),

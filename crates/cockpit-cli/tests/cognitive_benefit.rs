@@ -181,6 +181,8 @@ fn build_synthetic_evaluation_repository() -> tempfile::TempDir {
             repo.path(),
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",

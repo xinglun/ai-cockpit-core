@@ -6,3 +6,5 @@ pub mod project_rule_draft;
 pub mod protected_host_write;
 
 pub mod parent_effect_budget;
+
+pub mod work_item_intake_rule;

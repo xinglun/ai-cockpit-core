@@ -114,6 +114,8 @@ fn candidate_with_scope(
     cli_ok(root, &["attach"]);
     let mut args = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         ID,
         "--intent",

@@ -1458,6 +1458,8 @@ fn collaboration_matrix_fixture_preserves_outcome_semantics_through_cli_and_mcp_
         repository.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",
@@ -1792,6 +1794,8 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
         root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             &work_item_id,
             "--intent",

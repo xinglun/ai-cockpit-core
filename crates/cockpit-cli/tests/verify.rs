@@ -173,7 +173,7 @@ fn wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item() {
             );
         }
         let started = Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(root)
             .args([
                 "--id",
@@ -665,6 +665,8 @@ fn checkpointed_snapshot_drift_rejects_verify_until_explicit_preflight_refresh()
     };
     run_successfully(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         work_item_id,
         "--intent",
@@ -903,6 +905,8 @@ fn work_item_verification_persists_strict_receipt_without_cli_plan_projection() 
     };
     run(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         "WI-CLI-TYPED-RECEIPT",
         "--intent",
@@ -1004,6 +1008,8 @@ fn mac_reaped_managed_command_can_pass_with_visible_scope_on_cold_read() {
     for args in [
         vec![
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",
@@ -1178,6 +1184,8 @@ fn cli_rejected_formal_receipt_supersedes_execution_attempt_in_outcome() {
     };
     run(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         work_item_id,
         "--intent",
@@ -1581,7 +1589,7 @@ fn check_declared_verification_commands(shell_plan_only: bool) {
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&directory)
             .args([
                 "--id",
@@ -2067,6 +2075,8 @@ fn verify_cli_rejects_missing_intent_before_starting_the_command() {
         ],
         vec![
             "start".into(),
+            "--deliverable".into(),
+            "repository_work".into(),
             "--repo".into(),
             directory.display().to_string(),
             "--id".into(),
@@ -2574,6 +2584,8 @@ fn work_item_detected_command_uses_dynamic_profile_authorized_reuse() {
         .env("PATH", &fixture_path)
         .args([
             "start",
+            "--deliverable",
+            "repository_work",
             "--repo",
             directory.to_str().expect("repo path"),
             "--id",
@@ -2762,7 +2774,7 @@ fn main() {
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&directory)
             .args([
                 "--id",
@@ -2927,7 +2939,7 @@ fn verification_rejects_uncommitted_command_side_effects_at_finish() {
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&directory)
             .args([
                 "--id",
@@ -3142,7 +3154,7 @@ fn work_item_parallel_verification_fails_closed_and_serial_execution_remains_ava
     );
     assert!(
         Command::new(binary)
-            .args(["start", "--repo"])
+            .args(["start", "--deliverable", "repository_work", "--repo"])
             .arg(&directory)
             .args([
                 "--id",

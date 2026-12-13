@@ -1125,6 +1125,7 @@ pub struct WorkItemStartObligation {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkItemStartOptions {
+    pub deliverable: Option<cockpit_protocol::WorkItemDeliverable>,
     pub task_authorization: Option<cockpit_protocol::TaskAuthorizationPolicy>,
     pub development_review: Option<cockpit_protocol::DevelopmentReviewPolicy>,
     pub scenario_coverage: Vec<cockpit_protocol::ScenarioCoverageEntry>,
@@ -1930,3 +1931,7 @@ mod core_source_coverage;
 pub use core_source_coverage::observe_after_verification as observe_core_source_coverage;
 
 pub mod governance;
+
+#[path = "repository_facade/work_item_intake.rs"]
+mod work_item_intake;
+pub use work_item_intake::require_managed_work_item_deliverable;

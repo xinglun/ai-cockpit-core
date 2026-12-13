@@ -25,6 +25,8 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
     let wi = "WI-PREPARED-IDLE";
     let start = [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         wi,
         "--intent",
@@ -135,7 +137,8 @@ fn prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_sa
     assert_eq!(fs::read(&contract_path).unwrap(), original_contract);
 }
 
-fn prepared_start_mcp(repo: &Path, arguments: Value) -> Value {
+fn prepared_start_mcp(repo: &Path, mut arguments: Value) -> Value {
+    arguments["deliverable"] = json!("repository_work");
     mcp_tool(repo, "work_item_start", arguments)
 }
 
@@ -195,6 +198,8 @@ fn prepared_preflight_pauses_only_the_affected_work_item_across_cli_and_mcp() {
     let other = "WI-PREFLIGHT-OTHER";
     let first = [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         wi,
         "--intent",
@@ -208,6 +213,8 @@ fn prepared_preflight_pauses_only_the_affected_work_item_across_cli_and_mcp() {
     ];
     let second = [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         other,
         "--intent",

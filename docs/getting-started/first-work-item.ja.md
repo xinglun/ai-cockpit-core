@@ -29,7 +29,7 @@ capabilityClaims:
 以下の変数には実際の合意内容を入れてください。`project_check` は所有者が認めたコマンド全体（引数を含む）、`authority` は実際の権限状態です。変数を設定しても権限は発生しません。
 
 ```bash
-ai-cockpit start --prepare --repo "$repo" --id "$id" \
+ai-cockpit start --prepare --repo "$repo" --id "$id" --deliverable repository_work \
   --intent "$intent" --goal "$goal" --scope "$allowed_paths" \
   --out-of-scope "$excluded_paths" --risk "$risk" --authority "$authority" \
   --acceptance "$acceptance" --verification "$project_check" \

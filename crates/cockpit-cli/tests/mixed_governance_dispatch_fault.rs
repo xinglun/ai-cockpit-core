@@ -98,7 +98,7 @@ impl Fixture {
             &cli,
             root,
             "work_item_start",
-            json!({
+            json!({"deliverable":"repository_work",
                 "workItemId":WI,"intent":"Exercise native mixed publication","goal":"Resume only exact retained controls",
                 "scope":["README.md"],"authority":"authorized","prepare":false,
                 "acceptanceCriteria":["S01: synthetic criterion"],"verification":["git diff --check"],

@@ -223,7 +223,7 @@ fn repeated_preflight_is_idempotent_and_reports_written_paths() {
         String::from_utf8_lossy(&attach.stderr)
     );
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&directory)
         .args([
             "--id",
@@ -334,7 +334,7 @@ fn preflight_and_status_share_versioned_action_admission() {
         String::from_utf8_lossy(&attach.stderr)
     );
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&directory)
         .args([
             "--id",
@@ -427,7 +427,7 @@ fn preflight_turns_green_after_matching_verification_evidence() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&directory)
         .args([
             "--id",
@@ -597,7 +597,7 @@ fn preflight_rejects_a_repository_that_requires_migration() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&directory)
         .args([
             "--id",
@@ -714,7 +714,7 @@ fn assert_documentation_checklist(scope: &str, requires_registration: bool) {
     );
     let id = "WI-993-checklist";
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(root)
         .args([
             "--id",

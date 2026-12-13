@@ -73,6 +73,8 @@ fn register(
         repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

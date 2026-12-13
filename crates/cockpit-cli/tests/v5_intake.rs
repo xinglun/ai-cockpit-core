@@ -1,0 +1,359 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write as _,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+fn cli(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .args(args)
+        .arg("--repo")
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+fn mcp(root: &Path, arguments: Value) -> Value {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .arg("mcp")
+        .arg("--repo")
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"work_item_start","arguments":arguments}});
+    writeln!(server.stdin.take().unwrap(), "{request}").unwrap();
+    let result = server.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+fn seed(root: &Path) {
+    assert!(
+        Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        root.join("README.md"),
+        "Library loan glossary in this repository.\n",
+    )
+    .unwrap();
+    assert!(
+        Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args([
+                "-c",
+                "user.name=Synthetic",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "synthetic baseline"
+            ])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(cli(root, &["attach", "--non-interactive"]).status.success());
+}
+
+fn inventory(root: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn visit(root: &Path, files: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        for row in fs::read_dir(root).unwrap() {
+            let row = row.unwrap();
+            if row.file_type().unwrap().is_dir() {
+                visit(&row.path(), files);
+            } else {
+                files.push((row.path(), fs::read(row.path()).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    visit(&root.join(".ai"), &mut files);
+    files.push((
+        root.join("README.md"),
+        fs::read(root.join("README.md")).unwrap(),
+    ));
+    files.sort();
+    files
+}
+
+#[test]
+fn typed_intake_rejects_unsupported_before_scaffold_and_allows_matching_docs_in_cli_and_mcp() {
+    for surface in ["cli", "mcp"] {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        seed(root);
+        let before = inventory(root);
+        for (deliverable, diagnostic) in [
+            (
+                Some("project_operation:library.loan"),
+                "intake_capability_unconfirmed",
+            ),
+            (None, "intake_unassessed"),
+        ] {
+            if surface == "cli" {
+                let mut args = vec![
+                    "start",
+                    "--id",
+                    "WI-LIBRARY",
+                    "--intent",
+                    "Arrange a library loan",
+                    "--goal",
+                    "Arrange a loan outside this repository",
+                    "--scope",
+                    "README.md",
+                    "--authority",
+                    "authorized",
+                    "--source",
+                    "README.md",
+                    "--prepare",
+                ];
+                if let Some(value) = deliverable {
+                    args.extend(["--deliverable", value]);
+                }
+                let rejected = cli(root, &args);
+                let error = String::from_utf8_lossy(&rejected.stderr);
+                assert!(
+                    !rejected.status.success() && error.contains(diagnostic),
+                    "{surface} {rejected:?}"
+                );
+            } else {
+                let mut args = json!({"workItemId":"WI-LIBRARY","intent":"Arrange a library loan","goal":"Arrange a loan outside this repository","scope":["README.md"],"authority":"authorized","sources":["README.md"],"prepare":true});
+                if let Some(value) = deliverable {
+                    args["deliverable"] = json!(value);
+                }
+                let result = mcp(root, args);
+                assert_eq!(result["result"]["isError"], true, "{result}");
+                assert!(result.to_string().contains(diagnostic), "{result}");
+            }
+            assert_eq!(
+                inventory(root),
+                before,
+                "{surface} changed before admission"
+            );
+        }
+        let before_bound = {
+            let snapshot = cockpit_git::GitRepository::discover(root)
+                .unwrap()
+                .snapshot()
+                .unwrap();
+            let declaration = json!({
+                "schemaVersion":1,
+                "repositoryId":cockpit_repository::repository_id(root),
+                "repositorySnapshotDigest":cockpit_repository::snapshot_digest(&snapshot).unwrap(),
+                "capabilities":["documentation"],
+                "nonCapabilities":["library_loan"],
+                "criticalDomains":[],
+                "operationMappings":{"library.loan":["library_loan"],"documentation.modify":["documentation"]}
+            });
+            let project = root.join(".ai/project");
+            fs::create_dir_all(&project).unwrap();
+            fs::write(
+                project.join("capabilities.json"),
+                serde_json::to_vec(&declaration).unwrap(),
+            )
+            .unwrap();
+            inventory(root)
+        };
+        if surface == "cli" {
+            let result = cli(
+                root,
+                &[
+                    "start",
+                    "--id",
+                    "WI-LIBRARY",
+                    "--deliverable",
+                    "project_operation:library.loan",
+                    "--intent",
+                    "Arrange a library loan",
+                    "--goal",
+                    "Arrange a loan outside this repository",
+                    "--scope",
+                    "README.md",
+                    "--authority",
+                    "authorized",
+                    "--source",
+                    "README.md",
+                    "--prepare",
+                ],
+            );
+            assert!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr)
+                        .contains("intake_capability_unsupported"),
+                "{result:?}"
+            );
+        } else {
+            let result = mcp(
+                root,
+                json!({"workItemId":"WI-LIBRARY","deliverable":"project_operation:library.loan","intent":"Arrange a library loan","goal":"Arrange a loan outside this repository","scope":["README.md"],"authority":"authorized","sources":["README.md"],"prepare":true}),
+            );
+            assert_eq!(result["result"]["isError"], true, "{result}");
+            assert!(
+                result.to_string().contains("intake_capability_unsupported"),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            inventory(root),
+            before_bound,
+            "{surface} changed after unsupported capability denial"
+        );
+        let capability_file = root.join(".ai/project/capabilities.json");
+        let original_capabilities = fs::read(&capability_file).unwrap();
+        let mut stale: Value = serde_json::from_slice(&original_capabilities).unwrap();
+        stale["repositorySnapshotDigest"] = json!(format!("sha256:{}", "b".repeat(64)));
+        fs::write(&capability_file, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let before_stale = inventory(root);
+        if surface == "cli" {
+            let rejected = cli(
+                root,
+                &[
+                    "start",
+                    "--id",
+                    "WI-STALE",
+                    "--deliverable",
+                    "project_operation:documentation.modify",
+                    "--intent",
+                    "Explain library loans in README",
+                    "--goal",
+                    "Improve repository documentation",
+                    "--scope",
+                    "README.md",
+                    "--authority",
+                    "authorized",
+                    "--prepare",
+                ],
+            );
+            assert!(
+                !rejected.status.success()
+                    && String::from_utf8_lossy(&rejected.stderr)
+                        .contains("intake_capability_unconfirmed"),
+                "{rejected:?}"
+            );
+        } else {
+            let result = mcp(
+                root,
+                json!({"workItemId":"WI-STALE","deliverable":"project_operation:documentation.modify","intent":"Explain library loans in README","goal":"Improve repository documentation","scope":["README.md"],"authority":"authorized","prepare":true}),
+            );
+            assert_eq!(result["result"]["isError"], true, "{result}");
+            assert!(
+                result.to_string().contains("intake_capability_unconfirmed"),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            inventory(root),
+            before_stale,
+            "{surface}: stale declaration changed repository state"
+        );
+        fs::write(&capability_file, original_capabilities).unwrap();
+        let admitted = if surface == "cli" {
+            let result = cli(
+                root,
+                &[
+                    "start",
+                    "--id",
+                    "WI-DOC",
+                    "--deliverable",
+                    "project_operation:documentation.modify",
+                    "--intent",
+                    "Update the library loan glossary in README",
+                    "--goal",
+                    "Improve repository documentation",
+                    "--scope",
+                    "README.md",
+                    "--authority",
+                    "authorized",
+                    "--source",
+                    "README.md",
+                    "--prepare",
+                ],
+            );
+            assert!(result.status.success(), "{result:?}");
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()
+        } else {
+            let result = mcp(
+                root,
+                json!({"workItemId":"WI-DOC","deliverable":"project_operation:documentation.modify","intent":"Update the library loan glossary in README","goal":"Improve repository documentation","scope":["README.md"],"authority":"authorized","sources":["README.md"],"prepare":true}),
+            );
+            assert_eq!(result["result"]["isError"], false, "{result}");
+            result["result"]["structuredContent"].clone()
+        };
+        assert_eq!(admitted["state"], "checkpointed", "{admitted}");
+        let accepted_contract: Value = serde_json::from_slice(
+            &fs::read(root.join(".ai/work-items/active/WI-DOC.contract.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            accepted_contract["requestedOperation"],
+            "documentation.modify"
+        );
+        let ordinary = tempfile::tempdir().unwrap();
+        seed(ordinary.path());
+        let normal = if surface == "cli" {
+            let result = cli(
+                ordinary.path(),
+                &[
+                    "start",
+                    "--id",
+                    "WI-LOCAL",
+                    "--deliverable",
+                    "repository_work",
+                    "--intent",
+                    "Update the library loan glossary in README",
+                    "--goal",
+                    "Improve repository documentation",
+                    "--scope",
+                    "README.md",
+                    "--authority",
+                    "authorized",
+                    "--prepare",
+                ],
+            );
+            assert!(result.status.success(), "{result:?}");
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()
+        } else {
+            let result = mcp(
+                ordinary.path(),
+                json!({"workItemId":"WI-LOCAL","deliverable":"repository_work","intent":"Update the library loan glossary in README","goal":"Improve repository documentation","scope":["README.md"],"authority":"authorized","prepare":true}),
+            );
+            assert_eq!(result["result"]["isError"], false, "{result}");
+            result["result"]["structuredContent"].clone()
+        };
+        assert_eq!(normal["state"], "checkpointed", "{normal}");
+
+        assert!(
+            root.join(".ai/work-items/active/WI-DOC.contract.json")
+                .is_file()
+        );
+        assert!(
+            !root
+                .join(".ai/work-items/active/WI-LIBRARY.contract.json")
+                .exists()
+        );
+        assert_eq!(
+            fs::read(root.join("README.md")).unwrap(),
+            b"Library loan glossary in this repository.\n"
+        );
+    }
+}

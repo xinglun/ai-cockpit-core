@@ -481,6 +481,7 @@ fn selected_proofs(
                 | "crates/cockpit-mcp/src/tool_schema.rs"
                 | "crates/cockpit-mcp/src/wire.rs"
                 | "crates/cockpit-interface/src/mcp_input.rs"
+                | "crates/cockpit-interface/src/mcp_input/work_item_start.rs"
                 | "crates/cockpit-verification/src/gate_plan.rs"
                 | "crates/cockpit-verification/src/gate_scope_matching.rs"
                 | "crates/cockpit-verification/src/incremental_impact.rs"

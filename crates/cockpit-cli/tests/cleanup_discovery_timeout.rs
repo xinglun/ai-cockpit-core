@@ -76,7 +76,7 @@ fn fixture(root: &Path, use_mcp: bool) -> Value {
     let result = if use_mcp {
         let request = json!({
             "jsonrpc":"2.0", "id":1, "method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":ID, "intent":"start independently",
                 "goal":"checkpoint even if optional cleanup discovery stalls",
                 "scope":["README.md"],"authority":"authorized","prepare":true
@@ -104,6 +104,8 @@ fn fixture(root: &Path, use_mcp: bool) -> Value {
         command
             .args([
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 ID,

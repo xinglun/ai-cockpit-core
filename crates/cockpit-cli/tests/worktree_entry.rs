@@ -169,6 +169,8 @@ fn primary_worktree_and_default_branch_are_rejected_but_linked_worktree_is_accep
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-PRIMARY-START",
             "--intent",
@@ -613,13 +615,15 @@ fn checkout_selected_development_branch(root: &Path, selected: &str, source: &st
     linked
 }
 
-fn tracked_start_args() -> [&'static str; 11] {
+fn tracked_start_args() -> [&'static str; 13] {
     tracked_start_args_for("WI-TRACKED-BASE")
 }
 
-fn tracked_start_args_for(id: &str) -> [&str; 11] {
+fn tracked_start_args_for(id: &str) -> [&str; 13] {
     [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

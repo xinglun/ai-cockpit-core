@@ -6,6 +6,7 @@ type Object = Map<String, Value>;
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Deliverable,
     Text(Option<&'static str>),
     TextArray(usize),
     Prepare(bool),
@@ -31,6 +32,7 @@ macro_rules! fields {
 
 fields! {
     ID => ("workItemId", Kind::Text(None), true, "Canonical Work Item identifier."),
+    DELIVERABLE => ("deliverable", Kind::Deliverable, false, "Typed deliverable: repository_work or project_operation:<operation-id>. Required by managed intake and never grants an effect."),
     INTENT => ("intent", Kind::Text(None), true, "Human-supplied reason for the Work Item; do not infer missing intent."),
     GOAL => ("goal", Kind::Text(None), true, "Human-supplied bounded outcome."),
     SCOPE => ("scope", Kind::TextArray(1), true, "Repository-relative path or glob."),
@@ -69,6 +71,10 @@ impl Field {
             schema
         };
         match self.kind {
+            Kind::Deliverable => json!({"type":"string","description": self.description,
+                "pattern":cockpit_protocol::WORK_ITEM_DELIVERABLE_PATTERN,
+                "maxLength":cockpit_protocol::WORK_ITEM_DELIVERABLE_MAX_LENGTH}),
+
             Kind::Text(_) => text(),
             Kind::TextArray(0) => json!({"type": "array", "items": array_text()}),
             Kind::TextArray(minimum) => {
@@ -147,6 +153,7 @@ impl Field {
 
 pub struct WorkItemStartInput<'a> {
     pub work_item_id: &'a str,
+    pub deliverable: Option<cockpit_protocol::WorkItemDeliverable>,
     pub intent: &'a str,
     pub goal: &'a str,
     pub scope: Vec<String>,
@@ -174,6 +181,17 @@ impl<'a> WorkItemStartInput<'a> {
         let authority = AUTHORITY.text(input)?;
         Ok(Self {
             work_item_id,
+            deliverable: DELIVERABLE
+                .raw(input)
+                .map(|_| {
+                    DELIVERABLE
+                        .raw(input)
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| DELIVERABLE.invalid("must be a typed deliverable string"))?
+                        .parse::<cockpit_protocol::WorkItemDeliverable>()
+                        .map_err(|error| DELIVERABLE.invalid(error))
+                })
+                .transpose()?,
             intent,
             goal,
             scope,

@@ -159,6 +159,11 @@ pub(super) enum CommandKind {
         #[arg(help = "Work Item identifier")]
         #[arg(long)]
         id: String,
+        #[arg(
+            help = "Typed deliverable: repository_work or project_operation:<operation-id>; required before managed start"
+        )]
+        #[arg(long)]
+        deliverable: Option<String>,
         #[arg(help = "Human-owned intent for the Work Item")]
         #[arg(long)]
         intent: String,

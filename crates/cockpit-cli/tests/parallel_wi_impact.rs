@@ -167,6 +167,8 @@ fn start(primary: &Path, checkout: &Path, branch: &str, id: &str, scope: &str) {
         checkout,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

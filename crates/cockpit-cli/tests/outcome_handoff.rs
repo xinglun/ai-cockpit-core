@@ -123,6 +123,8 @@ fn checkpointed(binary: &str, work_item_id: &str, verified: bool) -> tempfile::T
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",

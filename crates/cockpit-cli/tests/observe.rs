@@ -373,6 +373,8 @@ fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() 
     let id = "WI-PROFILE-SCAN";
     run(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

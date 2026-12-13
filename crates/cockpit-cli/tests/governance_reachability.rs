@@ -56,6 +56,8 @@ fn governance_reachability_prepared_start_makes_the_real_checkpoint_available() 
         repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-GOVERNANCE-PREPARE",
             "--intent",
@@ -178,6 +180,8 @@ fn exercise_native_start(interrupted_before_source_publication: bool) {
     let source = "README.md:original subject";
     let start = [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",
@@ -371,6 +375,8 @@ fn native_sourced_start_resumes_from_its_original_scaffold_intent() {
     let start = || {
         [
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -518,6 +524,8 @@ fn exercise_sourced_activation(existing_sources: bool) {
     assert_eq!(initial["state"], "not_ready");
     let start = [
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

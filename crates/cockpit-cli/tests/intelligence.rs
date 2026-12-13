@@ -116,6 +116,8 @@ fn read_only_projection_commands_leave_repository_bytes_unchanged() {
     ));
     run(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         "WI-READ-ONLY",
         "--intent",
@@ -197,6 +199,8 @@ fn all_work_item_status_cli_emits_stable_repository_index() {
     for id in ["WI-CLI-Z", "WI-CLI-A"] {
         let start = run(&[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -255,7 +259,7 @@ fn intelligence_commands_emit_repository_bound_json_and_unknowns() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(directory.path())
         .args([
             "--id",
@@ -492,6 +496,8 @@ fn cli_status_changes_from_archived_to_closed_only_after_valid_close() {
     assert!(
         run(&[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -614,6 +620,8 @@ fn cli_rejects_tampered_verification_timestamp_before_finish() {
     assert!(
         run(&[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

@@ -39,6 +39,8 @@ fn prepare(root: &Path, id: &str, controls_path: &Path) {
         root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

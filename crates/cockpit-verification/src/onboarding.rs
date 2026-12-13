@@ -237,12 +237,13 @@ fn check_first_item_route(
         .filter(|command| command.starts_with("ai-cockpit start "));
     if !starts.next().is_some_and(|command| {
         command.contains(r#"--repo "$repo" --id "$id""#)
+            && command.contains("--deliverable repository_work")
             && command.contains(r#"--verification "$project_check""#)
             && command.contains(r#"--authority "$authority""#)
     }) || starts.next().is_some()
     {
         failures.push(format!(
-            "{}: start once with the same Work Item ID, its actual authority and explicit owner-approved --verification",
+            "{}: start once with the same Work Item ID, its delivery type --deliverable repository_work, actual authority, and explicit owner-approved --verification",
             path.display()
         ));
     }

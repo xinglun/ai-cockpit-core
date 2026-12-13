@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_work_item_intake_admission",
     "ci_hci_repository_migration_completion",
     "ci_hci_repository_migration_entry",
     "ci_hci_verified_no_change_development",
@@ -96,6 +97,7 @@ pub(super) const MANAGED_RULE_REVIEW_GATES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_work_item_intake_admission", &["typed_intake_rejects_unsupported_before_scaffold_and_allows_matching_docs_in_cli_and_mcp"]),
     ("ci_hci_configured_ssh_target", &["only_literal_unambiguous_ssh_targets_parse", "ssh_scope_requires_matching_raw_and_resolved_fetch_and_push", "ssh_branch_read_refuses_mismatched_config_before_transport"]),
     ("ci_hci_project_rule_candidate_certificate", &["governance::project_rule_draft::candidate_certificate::tests::certificate_covers_each_rule_and_never_weakens_the_current_product_floor", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::every_rule_requires_real_positive_and_negative_cases_and_trusted_facts", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::configured_publication_read_only_review_checks_the_fixed_scope_and_actual_cases"]),
     ("ci_hci_isolated_staged_rule_tree", &["isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs"]),

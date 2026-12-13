@@ -426,20 +426,22 @@ fn cli_and_mcp_start_expose_the_same_optional_host_neutral_usage_advisory() {
         let cli_root = attached_fixture();
         let mcp_root = attached_fixture();
         let mut cli = Command::new(binary);
-        cli.args(["start", "--repo"]).arg(cli_root.path()).args([
-            "--id",
-            id,
-            "--intent",
-            "verify host-neutral usage guidance",
-            "--goal",
-            "confirm transport parity without collecting usage",
-            "--scope",
-            "src/lib.rs",
-            "--authority",
-            "authorized",
-            "--verification",
-            "cargo test",
-        ]);
+        cli.args(["start", "--deliverable", "repository_work", "--repo"])
+            .arg(cli_root.path())
+            .args([
+                "--id",
+                id,
+                "--intent",
+                "verify host-neutral usage guidance",
+                "--goal",
+                "confirm transport parity without collecting usage",
+                "--scope",
+                "src/lib.rs",
+                "--authority",
+                "authorized",
+                "--verification",
+                "cargo test",
+            ]);
         if prepare {
             cli.arg("--prepare");
         }
@@ -452,7 +454,7 @@ fn cli_and_mcp_start_expose_the_same_optional_host_neutral_usage_advisory() {
         let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).expect("CLI start JSON");
         let mcp = cockpit_mcp::handle_request_for_repo(
             &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                "name":"work_item_start","arguments":{
+                "name":"work_item_start","arguments":{"deliverable":"repository_work",
                     "workItemId":id,
                     "intent":"verify host-neutral usage guidance",
                     "goal":"confirm transport parity without collecting usage",

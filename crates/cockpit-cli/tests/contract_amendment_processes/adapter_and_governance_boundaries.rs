@@ -1700,6 +1700,8 @@ fn activation_checkpoint_fixture() -> tempfile::TempDir {
     assert_success(
         &cli(&[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -2882,6 +2884,8 @@ fn delegated_cli_mcp_flow_executes_checks_after_one_synthetic_baseline_review() 
     .expect("input");
     let start = run_cli(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--repo",
         root_path.to_str().expect("path"),
         "--id",
@@ -3300,9 +3304,9 @@ fn initial_verified_or_malformed_scenarios_do_not_create_lifecycle_records() {
         json!({"scenario":"","required":true,"status":"unverified","evidence":[]})].into_iter().enumerate() {
         let root=repository();let wi=format!("WI-INVALID-INITIAL-{i}");let input=tempfile::NamedTempFile::new().expect("input");
         fs::write(input.path(),serde_json::to_vec(&json!([entry.clone()])).expect("JSON")).expect("input");
-        let output=run_cli(&["start","--repo",root.path().to_str().expect("path"),"--id",&wi,"--intent","initial plan","--goal","reject invalid plan","--scope","**","--authority","authorized","--scenario-coverage",input.path().to_str().expect("path")]);
+        let output=run_cli(&["start","--deliverable","repository_work","--repo",root.path().to_str().expect("path"),"--id",&wi,"--intent","initial plan","--goal","reject invalid plan","--scope","**","--authority","authorized","--scenario-coverage",input.path().to_str().expect("path")]);
         assert!(!output.status.success());assert!(!root.path().join(format!(".ai/work-items/active/{wi}.contract.json")).exists());
-        let mcp=mcp_call(root.path(),&candidate_runtime(),"work_item_start",json!({"workItemId":wi,"intent":"initial plan","goal":"reject invalid plan","scope":["**"],"authority":"authorized","scenarioCoverage":[entry]}));
+        let mcp=mcp_call(root.path(),&candidate_runtime(),"work_item_start",json!({"deliverable":"repository_work","workItemId":wi,"intent":"initial plan","goal":"reject invalid plan","scope":["**"],"authority":"authorized","scenarioCoverage":[entry]}));
         assert_eq!(mcp.pointer("/result/isError"),Some(&json!(true)),"{mcp}");
         assert!(!root.path().join(format!(".ai/work-items/active/{wi}.summary.json")).exists());
     }
@@ -3340,6 +3344,8 @@ fn initial_unverified_scenario_with_evidence_is_rejected_before_record_creation(
                     .expect("write scenario input");
                 let output = run_cli(&[
                     "start",
+                    "--deliverable",
+                    "repository_work",
                     "--repo",
                     root_path.to_str().expect("repository path"),
                     "--id",
@@ -3373,7 +3379,7 @@ fn initial_unverified_scenario_with_evidence_is_rejected_before_record_creation(
                     root_path,
                     &candidate_runtime(),
                     "work_item_start",
-                    json!({
+                    json!({"deliverable":"repository_work",
                         "workItemId": wi,
                         "intent": "initial evidence boundary",
                         "goal": "accept an otherwise identical empty-evidence plan",

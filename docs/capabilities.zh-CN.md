@@ -117,7 +117,7 @@ ai-cockpit profile propose --repo /path/to/repository
 `start` 会创建供 `preflight` 读取的 contract：
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \

@@ -745,8 +745,10 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 .map_err(|error| error.to_string())?;
                 serde_json::to_value(receipt).map_err(|error| error.to_string())
             }),
-        ToolCall::WorkItemStart(input) => cockpit_repository::resume_pending_migration(repo, runtime)
+        ToolCall::WorkItemStart(input) => cockpit_repository::require_managed_work_item_deliverable(repo, input.deliverable.as_ref())
             .map_err(|error| error.to_string())
+            .and_then(|_| cockpit_repository::resume_pending_migration(repo, runtime)
+                .map_err(|error| error.to_string()))
             .and_then(|_| require_compatible(repo, runtime)).and_then(|_| {
             work_item_start(
                 repo,
@@ -1192,6 +1194,7 @@ fn work_item_start(
 ) -> Result<Value, String> {
     validate_id(input.work_item_id)?;
     let options = cockpit_repository::WorkItemStartOptions {
+        deliverable: input.deliverable,
         task_authorization: input.task_authorization?,
         out_of_scope: input.out_of_scope,
         risk: input.risk.to_owned(),
@@ -2285,7 +2288,7 @@ mod tests {
             let request = ::serde_json::json!({
                 "jsonrpc":"2.0", "id":1, "method":"tools/call",
                 "params":{"name":"work_item_start","arguments":{
-                    "workItemId":"WI-DISCOVERY-HOST", "intent":"check the cleanup host port",
+                    "workItemId":"WI-DISCOVERY-HOST", "deliverable":"repository_work", "intent":"check the cleanup host port",
                     "goal":"schedule only after the durable start boundary", "scope":scope,
                     "authority":"authorized", "prepare":prepare
                 }}
@@ -2416,7 +2419,7 @@ mod exact_public_shape_tests {
                 cockpit_interface::mcp_input::NON_BLANK_PATTERN
             );
         }
-        let mut input = json!({"workItemId":"WI-SYNTHETIC","intent":"fixture","goal":"fixture","scope":["\u{00a0}\u{2000}"]});
+        let mut input = json!({"workItemId":"WI-SYNTHETIC","deliverable":"repository_work","intent":"fixture","goal":"fixture","scope":["\u{00a0}\u{2000}"]});
         assert_eq!(validate_tool_arguments("work_item_start", &input),
             Err("invalid arguments for work_item_start: scope must contain at least 1 non-empty strings".into()));
         input["scope"] = json!(["\u{00a0}README.md"]);

@@ -410,6 +410,8 @@ fn complete_initial_scenarios_are_saved_before_preflight() {
     fs::write(input.path(), serde_json::to_vec(&scenarios).expect("JSON")).expect("input");
     let output = run_cli(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--repo",
         root.path().to_str().expect("path"),
         "--id",
@@ -454,7 +456,7 @@ fn complete_initial_scenarios_are_saved_before_preflight() {
         root.path(),
         &candidate_runtime(),
         "work_item_start",
-        json!({
+        json!({"deliverable":"repository_work",
             "workItemId": "WI-MCP-COMPLETE-PLAN", "intent": "complete initial plan",
             "goal": "avoid a follow-up scenario amendment", "scope": ["**"],
             "authority": "authorized", "acceptanceCriteria": ["initial plan is intact"],
@@ -753,6 +755,8 @@ fn retained_canonical_fixture_with_profile_reuse(
     }
     let mut start = Vec::from([
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         WORK_ITEM_ID,
         "--intent",

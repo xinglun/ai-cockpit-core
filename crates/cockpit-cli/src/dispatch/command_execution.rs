@@ -348,6 +348,7 @@ pub(super) fn run_with_hosts(
         CommandKind::Start {
             repo,
             id,
+            deliverable,
             intent,
             goal,
             scope,
@@ -363,10 +364,18 @@ pub(super) fn run_with_hosts(
             prepare,
             source,
         } => {
+            let deliverable = deliverable
+                .as_deref()
+                .map(str::parse::<cockpit_protocol::WorkItemDeliverable>)
+                .transpose()
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            cockpit_repository::require_managed_work_item_deliverable(&repo, deliverable.as_ref())
+                .context("classify the Work Item deliverable before repository writes")?;
             cockpit_repository::resume_pending_migration(&repo, &runtime_context)
                 .context("reconcile recorded repository migration before Work Item start")?;
             require_compatible(&repo, &runtime_context)?;
             let options = WorkItemStartOptions {
+                deliverable,
                 task_authorization: task_authorization
                     .map(|path| -> anyhow::Result<_> {
                         Ok(serde_json::from_slice(&fs::read(&path)?)?)

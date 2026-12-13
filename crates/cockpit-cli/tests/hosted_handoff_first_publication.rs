@@ -86,6 +86,8 @@ fn hosted_handoff_mcp_first_publication_requires_exact_open_review_and_current_b
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             WI,
             "--intent",

@@ -3499,3 +3499,8 @@ pub mod source_coverage;
 
 mod repository_file_size_report;
 pub use repository_file_size_report::{RepositoryFileSizeFinding, RepositoryFileSizeReport};
+
+mod work_item_deliverable;
+pub use work_item_deliverable::{
+    WORK_ITEM_DELIVERABLE_MAX_LENGTH, WORK_ITEM_DELIVERABLE_PATTERN, WorkItemDeliverable,
+};

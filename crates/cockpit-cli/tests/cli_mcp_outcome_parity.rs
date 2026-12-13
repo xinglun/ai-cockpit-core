@@ -552,6 +552,8 @@ fn scope_membership_is_shared_by_cli_mcp_and_verification() {
             cockpit_repository::attach(root).expect("attach synthetic repository");
             let mut start = vec![
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",
@@ -1609,6 +1611,8 @@ fn cli_subprocess_and_mcp_handler_agree_on_the_same_outcome() {
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -1809,6 +1813,8 @@ fn successor_continuity_handoff_is_identical_across_cli_and_mcp_without_rewritin
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             predecessor,
             "--intent",
@@ -1956,6 +1962,8 @@ fn successor_continuity_handoff_is_identical_across_cli_and_mcp_without_rewritin
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             successor,
             "--intent",
@@ -2905,6 +2913,8 @@ fn failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries() {
         root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

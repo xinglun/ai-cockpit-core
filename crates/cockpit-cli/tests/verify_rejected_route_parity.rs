@@ -93,6 +93,8 @@ fn rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn()
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -234,6 +236,8 @@ fn ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller
         &checkout,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -434,6 +438,8 @@ fn run_linked_finish_case(corrected: bool) {
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -834,6 +840,8 @@ fn linked_notice_is_returned_only_to_the_current_implementer_plan() {
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

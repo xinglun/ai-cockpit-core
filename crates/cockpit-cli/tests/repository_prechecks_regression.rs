@@ -596,6 +596,8 @@ fn controls_validate_acceptance_id_before_recording_unverified_plan_without_pyth
         let id = "WI-PRECHECK-ID";
         let started = run(&[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -693,6 +695,8 @@ fn admitted_managed_entry_stops_at_missing_source_precheck_without_evidence() {
     let id = "WI-900009-managed-proof";
     let started = run(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

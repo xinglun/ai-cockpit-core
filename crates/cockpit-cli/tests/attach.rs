@@ -231,6 +231,8 @@ fn managed_schema_migration_refuses_active_work_and_preserves_current_source() {
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-SYNTHETIC",
             "--intent",

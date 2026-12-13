@@ -274,6 +274,8 @@ fn mac_cli_hosted_mcp_preserves_failed_command_and_non_reuse() {
         for args in [
             vec![
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 work_item_id,
                 "--intent",

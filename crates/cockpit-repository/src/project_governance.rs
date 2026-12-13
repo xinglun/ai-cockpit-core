@@ -321,10 +321,32 @@ where
         path: path.to_path_buf(),
         source,
     })?;
-    if let Err(_error) = reject_duplicate_json_keys(&bytes) {
+    decode_bound_declaration(
+        path,
+        kind,
+        &bytes,
+        expected_repository_id,
+        expected_snapshot_digest,
+        validate,
+    )
+}
+
+fn decode_bound_declaration<T, V>(
+    path: &Path,
+    kind: &str,
+    bytes: &[u8],
+    expected_repository_id: &str,
+    expected_snapshot_digest: &Digest,
+    validate: V,
+) -> Result<Loaded<T>, ObserverError>
+where
+    T: DeserializeOwned + Serialize,
+    V: FnOnce(&T) -> Option<&'static str>,
+{
+    if let Err(_error) = reject_duplicate_json_keys(bytes) {
         return Ok(Loaded::Invalid("invalid".into()));
     }
-    let value = match serde_json::from_slice::<serde_json::Value>(&bytes)
+    let value = match serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|json| serde_json::from_value::<T>(json).ok())
     {
@@ -556,6 +578,65 @@ pub(crate) fn observe_project_governance(
         declarations,
         projection,
     })
+}
+
+pub(crate) fn intake_capability_facts(
+    root: &Path,
+    snapshot: &RepositorySnapshot,
+    operation: &str,
+) -> Result<Option<(bool, bool, bool)>, ObserverError> {
+    use crate::evidence_store::{
+        open_optional_cap_directory_nofollow, read_optional_cap_file_nofollow_bounded,
+    };
+    use crate::legacy_closeout_source::PinnedRoot;
+    let pin = PinnedRoot::open(root)?;
+    let ai_path = root.join(".ai");
+    let Some(ai) = open_optional_cap_directory_nofollow(&pin.directory()?, ".ai", &ai_path)? else {
+        return Ok(None);
+    };
+    let project_path = ai_path.join("project");
+    let Some(project) = open_optional_cap_directory_nofollow(&ai, "project", &project_path)? else {
+        return Ok(None);
+    };
+    let path = project_path.join("capabilities.json");
+    let Some(bytes) = read_optional_cap_file_nofollow_bounded(
+        &project,
+        "capabilities.json",
+        &path,
+        DECLARATION_MAX_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    pin.require_current()?;
+    let document: Loaded<ProjectCapabilityDeclaration> = decode_bound_declaration(
+        &path,
+        "capabilities",
+        &bytes,
+        &repository_id(root).to_string(),
+        &snapshot_digest(snapshot)?,
+        validate_capabilities,
+    )?;
+    let Some(document) = document.value() else {
+        return Ok(None);
+    };
+    let Some(required) = document.operation_mappings.get(operation) else {
+        return Ok(Some((false, false, false)));
+    };
+    Ok(Some((
+        true,
+        document
+            .non_capabilities
+            .iter()
+            .any(|item| item == operation)
+            || required
+                .iter()
+                .any(|item| document.non_capabilities.contains(item)),
+        required.is_empty()
+            || required
+                .iter()
+                .any(|item| !document.capabilities.contains(item)),
+    )))
 }
 
 pub fn project_governance_projection(

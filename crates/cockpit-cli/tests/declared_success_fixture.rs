@@ -149,6 +149,8 @@ fn prepared_failure_fixture(item: &str) -> (tempfile::TempDir, std::path::PathBu
         &repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             item,
             "--intent",
@@ -262,6 +264,8 @@ fn one_authorized_declared_benign_check_writes_a_bound_receipt() {
         &repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             ITEM,
             "--intent",
