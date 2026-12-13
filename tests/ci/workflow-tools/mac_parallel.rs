@@ -20,18 +20,10 @@ fn bind_args(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn cargo() -> Result<PathBuf> {
-    let output = Command::new("rustup").args(["which", "cargo"]).output()?;
-    if !output.status.success() {
-        return Err("pinned Mac Cargo unavailable".into());
-    }
-    Ok(fs::canonicalize(String::from_utf8(output.stdout)?.trim())?)
-}
-
 fn plan(authority: bool) -> Result<i32> {
     let source = path("GITHUB_WORKSPACE")?;
     let temp = path("RUNNER_TEMP")?;
-    let cargo = cargo()?;
+    let cargo = path("CI_MAC_CARGO")?;
     let authority_dir = temp.join("mac-authority");
     if authority {
         fs::create_dir(&authority_dir)?;

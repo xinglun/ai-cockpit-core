@@ -1,5 +1,7 @@
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
+#[path = "workflow-tools/mac_rust_tools.rs"]
+mod mac_rust_tools;
 
 use std::{
     env, fs,
@@ -12,7 +14,9 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const TRUSTED_INPUTS: &[&str] = &[
+    "rust-toolchain.toml",
     "tests/ci/workflow-tools.rs",
+    "tests/ci/workflow-tools",
     "tests/ci/gate-plan-artifact",
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
@@ -136,11 +140,19 @@ impl Tools {
     }
 }
 
-fn build_tools(tools: Tools, workspace: &Path, runner: &Path) -> Result<(i32, PathBuf)> {
+fn build_tools(
+    tools: Tools,
+    workspace: &Path,
+    runner: &Path,
+    mac_rust: Option<&mac_rust_tools::Tools>,
+) -> Result<(i32, PathBuf)> {
     let source = workspace.join(tools.checkout());
     verify_source(&source, &env::var("GITHUB_WORKFLOW_SHA")?)?;
     let target = runner.join(tools.target_name());
-    let mut build = Command::new("cargo");
+    let mut build = match mac_rust {
+        Some(rust) => rust.cargo_command(),
+        None => Command::new("cargo"),
+    };
     build
         .current_dir(runner)
         .args(["build", "--quiet", "--locked", "--manifest-path"])
@@ -181,7 +193,10 @@ fn execute_tools(tools: Tools) -> Result<i32> {
     }
     let workspace = path("GITHUB_WORKSPACE")?;
     let runner = path("RUNNER_TEMP")?;
-    let (code, bin) = build_tools(tools, &workspace, &runner)?;
+    let mac_rust = matches!(tools, Tools::Mac)
+        .then(mac_rust_tools::Tools::resolve)
+        .transpose()?;
+    let (code, bin) = build_tools(tools, &workspace, &runner, mac_rust.as_ref())?;
     if code != 0 {
         return Ok(code);
     }
@@ -209,6 +224,9 @@ fn execute_tools(tools: Tools) -> Result<i32> {
             status(Command::new(bin.join("cockpit-windows-suite-aggregate")).current_dir(&runner))
         }
         Tools::Mac => {
+            mac_rust
+                .ok_or("missing installed Mac Rust toolchain")?
+                .export()?;
             append_path(
                 "GITHUB_ENV",
                 "CI_MAC_WARNING_RUNNER",

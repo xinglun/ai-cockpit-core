@@ -319,6 +319,26 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
             .any(|input| input == "crates/cockpit-cli/src/ci_quality_route/**")
     );
     assert!(pre_push.impact_inputs.iter().all(|input| input != "**"));
+    let selected = |path| {
+        pre_push.impact_inputs.iter().any(|input| {
+            cockpit_core::authorized_scope::path_membership(input, path).proven() != Some(false)
+        })
+    };
+    for path in [
+        "rust-toolchain.toml",
+        "tests/ci/workflow-tools.rs",
+        "tests/ci/workflow-tools/mac_parallel.rs",
+        "tests/ci/workflow-tools/mac_rust_tools.rs",
+    ] {
+        assert!(selected(path), "unselected: {path}");
+    }
+    for path in [
+        "rust-toolchain.toml.example",
+        "tests/ci/workflow-tools-other/unrelated.rs",
+        "docs/reference/platform-installation.md",
+    ] {
+        assert!(!selected(path), "unexpected: {path}");
+    }
     assert_eq!(manifest["schemaVersion"], 3);
     assert!(manifest.get("profileOrder").is_none());
     let malformed = workspace.join("invalid-manifest.json");

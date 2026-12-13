@@ -549,3 +549,66 @@ fn maintains_the_target_requirement_outside_the_reader_operations_page() {
     assert!(error.contains(path), "{error}");
     assert!(error.contains("x86_64-unknown-linux-gnu"), "{error}");
 }
+
+#[test]
+fn source_version_check_does_not_require_an_unrelated_target_registry_archive() {
+    let root = fixture();
+    let path = root.path();
+    let manifest = fs::read_to_string(path.join("cli/Cargo.toml")).unwrap();
+    write_file(
+        path,
+        "cli/Cargo.toml",
+        &format!(
+            "{manifest}\n[target.'cfg(target_os = \"windows\")'.dependencies]\nfixture-unavailable = \"=1.0.0\"\n"
+        ),
+    );
+    write_file(
+        path,
+        ".cargo/config.toml",
+        "[source.crates-io]\nreplace-with = \"empty\"\n[source.empty]\ndirectory = \"empty-registry\"\n",
+    );
+    fs::create_dir(path.join("empty-registry")).unwrap();
+    let lock_path = path.join("Cargo.lock");
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    write_file(
+        path,
+        "Cargo.lock",
+        &format!(
+            "{lock}dependencies = [\"fixture-unavailable\"]\n\n[[package]]\nname = \"fixture-unavailable\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        ),
+    );
+    let before = fs::read(&lock_path).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-release"))
+        .args(["version-consistency", "--repo"])
+        .arg(path)
+        .env("CARGO_HOME", path.join("empty-cargo-home"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
+    assert_eq!(report["version"], "1.2.3");
+    assert_eq!(report["workspacePackageCount"], 1);
+    assert_eq!(fs::read(&lock_path).unwrap(), before);
+}
+
+#[test]
+fn source_version_check_rejects_stale_local_lock_version_without_updating_it() {
+    let root = fixture();
+    let path = root.path();
+    let lock_path = path.join("Cargo.lock");
+    let before = fs::read_to_string(&lock_path)
+        .unwrap()
+        .replace("1.2.3", "1.2.2");
+    fs::write(&lock_path, &before).unwrap();
+    let error = validate_source(path).unwrap_err().to_string();
+    assert!(
+        error.contains("Cargo.lock") && error.contains("cockpit-cli") && error.contains("1.2.2"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), before);
+}
