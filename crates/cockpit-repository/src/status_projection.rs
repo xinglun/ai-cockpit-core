@@ -2723,6 +2723,27 @@ fn work_item_status_in_view(
         safe_actions = vec!["read_outcome".into()];
         diagnostics.push(format!("{code}: preserve the original evidence; no same-Work-Item retry, cleanup, or close is available. Independent work requires a fresh Work Item and normal authorization."));
     }
+    if !archived
+        && !historical
+        && lifecycle_phase == "implementation_active"
+        && safe_actions.iter().any(|action| action == "run_preflight")
+    {
+        match super::lifecycle::prepared_retry_hold(&root, work_item_id, &contract.repository_id) {
+            Ok(None) => {}
+            hold => {
+                let cause = match hold {
+                    Ok(Some(cause)) => cause,
+                    _ => "prepared_start_retry_observation_unavailable",
+                };
+                governance_state = "red".into();
+                activity_health = "waiting".into();
+                blocking = true;
+                blockers.push(cause.into());
+                diagnostics.push(format!("{cause}: prepared start is paused. Resolve the original blocker before explicitly retrying this Work Item; independent work may continue."));
+                safe_actions.insert(0, "resolve_blockers".into());
+            }
+        }
+    }
     if summary["activationRecovery"]["historicalTransitionAuthentication"] == "unknown" {
         unknowns.push("historical_transition_authentication_unknown".into());
     }

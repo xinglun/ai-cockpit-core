@@ -19,3 +19,11 @@ macro_rules! prepared_checkpoint_idle_transition {
 }
 
 pub(super) use prepared_checkpoint_idle_transition;
+
+macro_rules! prepared_retry_status_holds {
+    ($unchanged_failures:expr) => {
+        $unchanged_failures == unchanged_checkpoint_failure_limit!()
+    };
+}
+
+pub(super) use prepared_retry_status_holds;

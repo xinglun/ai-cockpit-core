@@ -1030,6 +1030,7 @@ const PREPARED_CHECKPOINT_IDLE_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/lifecycle/start.rs",
     "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
     "crates/cockpit-cli/tests/governance_reachability/idle_checkpoint.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
 ];
 
 const PREPARED_START_REACHABLE_RETRY_NEGATIVE: ProofRegistration = ProofRegistration {
@@ -1093,6 +1094,13 @@ const OUTCOME_PUBLICATION_OBSERVATION_NESTED_NEGATIVE: ProofRegistration = Proof
     positive: OUTCOME_PUBLICATION_OBSERVATION.positive,
     negative: "outcome_publication_observation::nested_provider_cannot_reintroduce_recovery_during_plain_outcome",
     assertion: "assert(matches!(result, PublicationStartup::Recover))",
+};
+
+const PREPARED_RETRY_STATUS_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PREPARED_CHECKPOINT_IDLE.path,
+    positive: "prepared_checkpoint_idle::exhausted_prepared_retry_stays_held_on_status",
+    negative: "prepared_checkpoint_idle::refreshing_status_cannot_offer_an_exhausted_prepared_retry",
+    assertion: "assert(!hold)",
 };
 
 const PREPARED_RETRY_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
@@ -1180,6 +1188,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),
     ("cockpit_verus_negative_cli_shape_retirement", "negativePresentCliRetirement", &CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE),
+    ("cockpit_verus_negative_prepared_retry_status", "negativePreparedStatusRetry", &PREPARED_RETRY_STATUS_NEGATIVE),
     ("cockpit_verus_negative_prepared_retry_budget", "negativeRepeatedPreparedBudget", &PREPARED_RETRY_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_outcome_fallback", "negativeOutcomeNestedRecovery", &OUTCOME_PUBLICATION_OBSERVATION_NESTED_NEGATIVE),
     ("cockpit_verus_negative_outcome_wait", "negativeOutcomeObservationMayWait", &OUTCOME_PUBLICATION_OBSERVATION_ADDITIONAL_NEGATIVE),

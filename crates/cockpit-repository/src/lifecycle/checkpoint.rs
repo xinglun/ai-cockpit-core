@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) mod prepared_idle;
+pub(crate) use prepared_idle::prepared_retry_hold;
 mod prepared_idle_rule;
 #[cfg(test)]
 mod prepared_retry_tests;

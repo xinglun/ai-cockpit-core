@@ -194,6 +194,7 @@ mod amendment;
 mod archived_verification_admission;
 mod archived_verification_publication;
 mod checkpoint;
+pub(crate) use checkpoint::prepared_retry_hold;
 mod cross_checkout_closeout;
 mod finish;
 mod legacy_successor;

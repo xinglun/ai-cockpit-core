@@ -485,6 +485,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (
         "ci_hci_prepared_start_cli",
         &[
+            "idle_checkpoint::prepared_preflight_pauses_only_the_affected_work_item_across_cli_and_mcp",
             "idle_checkpoint::prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_safe_exit",
             "governance_reachability_prepared_start_makes_the_real_checkpoint_available",
             "native_sourced_start_resumes_from_its_original_scaffold_intent",
