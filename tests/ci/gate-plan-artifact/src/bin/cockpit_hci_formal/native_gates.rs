@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_committed_workflow_toolchain_authority",
     "ci_hci_work_item_intake_admission",
     "ci_hci_repository_migration_completion",
     "ci_hci_repository_migration_entry",
@@ -174,6 +175,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "ci_hci_object_file_size_advisory_outcome",
         &["object_file_size_is_advisory_even_with_legacy_block_configuration"],
     ),
+    ("ci_hci_committed_workflow_toolchain_authority", &["committed_workflow_rejects_rustup_toolchain_drift_at_every_env_scope"]),
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",

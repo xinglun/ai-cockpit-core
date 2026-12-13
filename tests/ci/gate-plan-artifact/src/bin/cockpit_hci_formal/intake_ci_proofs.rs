@@ -813,3 +813,46 @@ pub(super) const REPEAT_PRIMARY_ATTACHMENT_ENTRY: (&str, &ProofRegistration, &[&
         "crates/cockpit-cli/tests/observe.rs",
     ],
 );
+
+pub(super) const COMMITTED_WORKFLOW_RUSTUP_SELECTOR: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/workflow_rustup_selector.rs",
+    positive: "workflow_rustup_selector::explicit_selector_needs_exact_committed_authority",
+    negative: "workflow_rustup_selector::checked_setup_cannot_authorize_a_conflicting_effective_selector",
+    assertion: "assert(workflow_rustup_selector_allowed!(true, true, false))",
+};
+pub(super) const COMMITTED_WORKFLOW_RUSTUP_SELECTOR_INPUTS: &[&str] = &[
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "crates/cockpit-cli/src/first_party_script_policy.rs",
+    "crates/cockpit-cli/tests/first_party_source_policy.rs",
+    "crates/cockpit-verification/src/workflow_structure.rs",
+    "crates/cockpit-verification/src/workflow_structure/rustup_selector_rule.rs",
+    "rust-toolchain.toml",
+];
+
+pub(super) const RELEASE_VERSION_ROUTE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/release_version_route.rs",
+    positive: "release_version_route::requires_ordered_version_steps",
+    negative: "release_version_route::missing_or_late_version_step_cannot_pass",
+    assertion: "assert(valid)",
+};
+
+pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/bin/cockpit-release/main.rs",
+    "crates/cockpit-verification/src/workflow_structure/release_version_route/tests.rs",
+    ".github/workflows/release.yml",
+    "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/repository_precheck/revision_diagnostics.rs",
+    "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/full_source_policy.rs",
+    "crates/cockpit-cli/tests/version_consistency.rs",
+    "crates/cockpit-release/src/version_consistency.rs",
+    "crates/cockpit-verification/src/workflow_structure.rs",
+    "crates/cockpit-verification/src/workflow_structure/deadlines.rs",
+    "crates/cockpit-verification/src/workflow_structure/release_manifest_wire.rs",
+    "crates/cockpit-verification/src/workflow_structure/release_version_route.rs",
+    "crates/cockpit-verification/tests/formal/release_version_route.rs",
+    "tests/ci/gate-plan-artifact/src/stage_release_source.rs",
+    "tests/ci/gate-plan-artifact/src/release_close.rs",
+    "tests/ci/gate-plan-artifact/src/release_close/public.rs",
+    "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
+];

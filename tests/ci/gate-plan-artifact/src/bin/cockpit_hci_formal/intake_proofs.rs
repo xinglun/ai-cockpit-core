@@ -36,6 +36,8 @@ pub(super) use intake_ci_proofs::{
     MANAGED_VERIFICATION_PREREQUISITE_INPUTS,
 };
 use intake_ci_proofs::{
+    COMMITTED_WORKFLOW_RUSTUP_SELECTOR, COMMITTED_WORKFLOW_RUSTUP_SELECTOR_INPUTS,
+    RELEASE_VERSION_ROUTE, RELEASE_VERSION_ROUTE_INPUTS,
     ASSURANCE, ASSURANCE_INPUTS, DRAFT, DRAFT_SRC, GIT_EFFECT, GIT_EFFECT_AUDIT,
     GIT_EFFECT_AUDIT_SRC, GIT_EFFECT_HOST, GIT_EFFECT_HOST_SRC, GIT_EFFECT_SRC,
     GIT_RECEIPT_BINDING, GIT_RECEIPT_INPUTS, RULE_AUTHORITY_LINEAGE, LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS, PUB_CANDIDATE, PUB_INPUTS, PUB_RULE, RULE_ENABLE, RULE_WRITE, RULE_WRITE_INPUTS,
@@ -1542,33 +1544,6 @@ pub(super) const ORDINARY_ARCHIVE_MANIFEST_SHAPE_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/outcome_render.rs",
 ];
 
-pub(super) const RELEASE_VERSION_ROUTE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-verification/tests/formal/release_version_route.rs",
-    positive: "release_version_route::requires_ordered_version_steps",
-    negative: "release_version_route::missing_or_late_version_step_cannot_pass",
-    assertion: "assert(valid)",
-};
-
-pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
-    "crates/cockpit-cli/src/bin/cockpit-release/main.rs",
-    "crates/cockpit-verification/src/workflow_structure/release_version_route/tests.rs",
-    ".github/workflows/release.yml",
-    "crates/cockpit-cli/src/repository_precheck.rs",
-    "crates/cockpit-cli/src/repository_precheck/revision_diagnostics.rs",
-    "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/full_source_policy.rs",
-    "crates/cockpit-cli/tests/version_consistency.rs",
-    "crates/cockpit-release/src/version_consistency.rs",
-    "crates/cockpit-verification/src/workflow_structure.rs",
-    "crates/cockpit-verification/src/workflow_structure/deadlines.rs",
-    "crates/cockpit-verification/src/workflow_structure/release_manifest_wire.rs",
-    "crates/cockpit-verification/src/workflow_structure/release_version_route.rs",
-    "crates/cockpit-verification/tests/formal/release_version_route.rs",
-    "tests/ci/gate-plan-artifact/src/stage_release_source.rs",
-    "tests/ci/gate-plan-artifact/src/release_close.rs",
-    "tests/ci/gate-plan-artifact/src/release_close/public.rs",
-    "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
-];
-
 pub(super) const HISTORICAL_ARCHIVE_AUTHORITY: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/historical_archive_authority.rs",
     positive: "historical_archive_authority::protected_archive_requires_exact_review_and_active_authority",
@@ -1736,6 +1711,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("ordinaryArchiveManifestShape", &ORDINARY_ARCHIVE_MANIFEST_SHAPE, ORDINARY_ARCHIVE_MANIFEST_SHAPE_INPUTS),
     ("historicalArchiveAuthority", &HISTORICAL_ARCHIVE_AUTHORITY, HISTORICAL_ARCHIVE_AUTHORITY_INPUTS),
     ("releaseVersionRoute", &RELEASE_VERSION_ROUTE, RELEASE_VERSION_ROUTE_INPUTS),
+    ("committedWorkflowRustupSelector", &COMMITTED_WORKFLOW_RUSTUP_SELECTOR, COMMITTED_WORKFLOW_RUSTUP_SELECTOR_INPUTS),
     ("historicalMaterialFinalization", &HISTORICAL_MATERIAL_FINALIZATION, HISTORICAL_MATERIAL_FINALIZATION_INPUTS),
     ("ordinaryCleanupApplyBinding", &ORDINARY_CLEANUP_APPLY_BINDING, ORDINARY_CLEANUP_APPLY_BINDING_INPUTS),
     ("preflightReviewReceiptBinding", &PREFLIGHT_REVIEW_RECEIPT_BINDING, PREFLIGHT_REVIEW_RECEIPT_BINDING_INPUTS),

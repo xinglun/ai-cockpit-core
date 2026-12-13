@@ -1,6 +1,10 @@
 use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "workflow_structure/rustup_selector_rule.rs"]
+mod rustup_selector_rule;
+use rustup_selector_rule::workflow_rustup_selector_allowed;
+
 #[path = "workflow_structure/hci_formal_wiring.rs"]
 mod hci_formal_wiring;
 pub use hci_formal_wiring::validate_required_hci_formal_wiring;
@@ -267,6 +271,34 @@ fn validate_defaults(fields: &BTreeMap<Cow<'_, str>, Node<'_>>) -> Result<(), St
     Ok(())
 }
 
+fn validate_defaults_with_committed_pin(
+    fields: &BTreeMap<Cow<'_, str>, Node<'_>>,
+    expected_rust_toolchain: Option<&str>,
+) -> Result<(), String> {
+    validate_defaults(fields)?;
+    if let Some(env) = fields.get("env") {
+        for (key, selector) in env.map()? {
+            let key = key.to_ascii_uppercase();
+            if !workflow_rustup_selector_allowed!(
+                key == "RUSTUP_TOOLCHAIN",
+                expected_rust_toolchain.is_some(),
+                expected_rust_toolchain.is_some_and(|expected| selector.scalar() == Ok(expected))
+            ) {
+                return Err(match expected_rust_toolchain {
+                    Some(expected) => format!(
+                        "RUSTUP_TOOLCHAIN override must match committed channel {expected} exactly"
+                    ),
+                    None => {
+                        "RUSTUP_TOOLCHAIN override requires a committed rust-toolchain.toml channel"
+                            .into()
+                    }
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_action(
     step: &BTreeMap<Cow<'_, str>, Node<'_>>,
     expected_rust_toolchain: Option<&str>,
@@ -360,7 +392,7 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
     ) -> Result<(), String> {
         for step in body.seq()? {
             let step = step.map()?;
-            validate_defaults(step)?;
+            validate_defaults_with_committed_pin(step, expected_rust_toolchain)?;
             let Some(run) = step.get("run") else {
                 validate_action(step, expected_rust_toolchain)?;
                 continue;
@@ -429,11 +461,11 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
     }
 
     let fields = root.map()?;
-    validate_defaults(fields)?;
+    validate_defaults_with_committed_pin(fields, expected_rust_toolchain)?;
     if let Some(jobs) = fields.get("jobs") {
         for (name, job) in jobs.map()? {
             let job = job.map()?;
-            validate_defaults(job)?;
+            validate_defaults_with_committed_pin(job, expected_rust_toolchain)?;
             if let Some(strategy) = job.get("strategy")
                 && let Some(matrix) = strategy.map()?.get("matrix")
             {
