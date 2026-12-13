@@ -10,4 +10,13 @@ macro_rules! scenario_required_contract_mismatch {
     };
 }
 
-pub(super) use {scenario_coverage_record_blocks, scenario_required_contract_mismatch};
+macro_rules! scenario_unverified_blocks_completion {
+    ($high_risk:expr, $required:expr, $unverified:expr) => {
+        $high_risk && $required && $unverified
+    };
+}
+
+pub(super) use {
+    scenario_coverage_record_blocks, scenario_required_contract_mismatch,
+    scenario_unverified_blocks_completion,
+};

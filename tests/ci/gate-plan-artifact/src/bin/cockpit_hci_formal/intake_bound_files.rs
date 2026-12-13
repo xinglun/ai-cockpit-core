@@ -499,6 +499,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/coordination_pause_request_rule.rs",
     "crates/cockpit-mcp/tests/coordination_pause_request.rs",
     SCENARIO_COVERAGE_RECORD.path,
+    "crates/cockpit-repository/tests/governance_controls.rs",
+    "crates/cockpit-repository/tests/contract_preflight.rs",
     "crates/cockpit-repository/src/scenario_coverage_record_rule.rs",
     "crates/cockpit-mcp/tests/scenario_coverage_control_boundary.rs",
     HOSTED_HANDOFF_PUBLICATION.path,

@@ -1059,6 +1059,12 @@ const MATERIAL_REVIEW_TERMINAL_NEGATIVE: ProofRegistration = ProofRegistration {
     assertion: "assert(clear)",
 };
 
+const SCENARIO_COVERAGE_COMPLETION_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: SCENARIO_COVERAGE_RECORD.path,
+    positive: "scenario_coverage_record::pending_required_scene_blocks_high_risk_completion",
+    negative: "scenario_coverage_record::an_unverified_required_scene_cannot_complete_high_risk",
+    assertion: "assert(!blocked)",
+};
 const SCENARIO_COVERAGE_PLAN_NEGATIVE: ProofRegistration = ProofRegistration {
     path: SCENARIO_COVERAGE_RECORD.path,
     positive: "scenario_coverage_record::only_the_unverified_required_status_has_the_plan_exception",
@@ -1214,6 +1220,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_recorded_snapshot_negative", "negativeRecordedSnapshot", &HOSTED_RECORDED_SNAPSHOT_NEGATIVE),
     ("cockpit_verus_negative_material_review_intent", "negativeMaterialReviewIntent", &MATERIAL_REVIEW_INTENT_NEGATIVE),
     ("cockpit_verus_negative_material_review_terminal", "negativeMaterialReviewTerminal", &MATERIAL_REVIEW_TERMINAL_NEGATIVE),
+    ("cockpit_verus_negative_scenario_completion", "negativeScenarioCompletion", &SCENARIO_COVERAGE_COMPLETION_NEGATIVE),
     ("cockpit_verus_negative_scenario_plan", "negativeScenarioPlan", &SCENARIO_COVERAGE_PLAN_NEGATIVE),
     ("cockpit_verus_negative_evidence_phase", "negativeEvidencePhase", &EVIDENCE_CLASS_PHASE_NEGATIVE),
     ("cockpit_verus_negative_mixed_receipt", "negativeMixedReceipt", &MIXED_GOVERNANCE_FOREIGN_RECEIPT_NEGATIVE),
@@ -1970,6 +1977,8 @@ pub(super) const SCENARIO_COVERAGE_RECORD: ProofRegistration = ProofRegistration
     assertion: "assert(!drift)",
 };
 pub(super) const SCENARIO_COVERAGE_RECORD_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/tests/governance_controls.rs",
+    "crates/cockpit-repository/tests/contract_preflight.rs",
     "crates/cockpit-mcp/tests/standard_governance_controls_boundary.rs",
     "crates/cockpit-repository/src/governance_controls.rs",
     "crates/cockpit-repository/src/scenario_coverage_record_rule.rs",

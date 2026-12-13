@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_scenario_coverage_completion",
     "ci_hci_hosted_quality_summary",
     "ci_hci_committed_workflow_toolchain_authority",
     "ci_hci_work_item_intake_admission",
@@ -438,6 +439,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_coordination_pause_request", &["mcp_pause_request_requires_current_target_and_never_claims_a_safe_stop"]),
     ("ci_hci_mcp_coordination_resume_binding", &["mcp_coordination_resume_updates_only_exact_safely_paused_requests"]),
     ("ci_hci_mcp_selected_lineage_record", &["selected_lineage_mcp_records_and_replays_only_the_exact_archive_binding"]),
+    ("ci_hci_scenario_coverage_completion", &["high_risk_scenario_coverage_fails_closed_until_verified", "scenario_shape_is_checked_without_making_low_risk_coverage_mandatory", "high_risk_scenario_coverage_stops_at_preflight_for_human_review"]),
     ("ci_hci_mcp_scenario_coverage_record", &["mcp_scenario_coverage_records_a_plan_without_marking_it_verified"]),
     ("ci_hci_mcp_hosted_handoff_publication", &["hosted_handoff_mcp_first_publication_requires_exact_open_review_and_current_binding"]),
     ("ci_hci_mcp_batch_ledger_committed_read", &["mcp_batch_ledger_observes_committed_state_without_waiting_for_or_repairing_writers"]),

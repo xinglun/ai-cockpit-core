@@ -1115,3 +1115,31 @@ fn project_rule_template_selects_exact_bound_formal_and_native_evidence() {
     assert_eq!(keys(Route::Quality, Some(&[unknown_sibling])), keys(Route::Release, None));
     assert!(keys(Route::Release, None).contains(&"projectRuleTemplateOffer"));
 }
+
+#[test]
+fn scenario_completion_registration_requires_blocked_and_ordinary_controls() {
+    let id = "ci_hci_scenario_coverage_completion";
+    let names = [
+        "high_risk_scenario_coverage_fails_closed_until_verified",
+        "scenario_shape_is_checked_without_making_low_risk_coverage_mandatory",
+        "high_risk_scenario_coverage_stops_at_preflight_for_human_review",
+    ];
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../../repository_gate_manifest.json")).unwrap();
+    let gate = exact_named_gate(&manifest, id).expect("scenario completion must have a native gate");
+    let command: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+    assert_eq!(named_native_gate_tests(id), Some(names.as_slice()));
+    validate_native_gate_command(id, &command, &names).unwrap();
+    for source in [
+        "crates/cockpit-repository/src/governance_controls.rs",
+        "crates/cockpit-repository/src/scenario_coverage_record_rule.rs",
+        "crates/cockpit-repository/tests/governance_controls.rs",
+        "crates/cockpit-repository/tests/contract_preflight.rs",
+    ] {
+        assert!(gate["impactInputs"].as_array().unwrap().iter().any(|entry| entry == source));
+        assert!(BOUND_FILES.contains(&source));
+        let impact = [source.to_owned()];
+        assert!(selected_proofs(Route::Quality, Some(&impact)).iter()
+            .any(|(name, _)| *name == "scenarioCoverageRecord"));
+    }
+}

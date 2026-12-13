@@ -3,9 +3,28 @@ use vstd::prelude::*;
 #[path = "../../src/scenario_coverage_record_rule.rs"]
 mod rule;
 
-use rule::{scenario_coverage_record_blocks, scenario_required_contract_mismatch};
+use rule::{scenario_coverage_record_blocks, scenario_required_contract_mismatch, scenario_unverified_blocks_completion};
 
 verus! {
+    fn blocks_completion(high_risk: bool, required: bool, unverified: bool) -> (result: bool)
+        ensures result <==> high_risk && required && unverified,
+    {
+        scenario_unverified_blocks_completion!(high_risk, required, unverified)
+    }
+
+    fn pending_required_scene_blocks_high_risk_completion() {
+        let blocked = blocks_completion(true, true, true);
+        let ordinary = blocks_completion(false, true, true);
+        let verified = blocks_completion(true, true, false);
+        proof { assert(blocked && !ordinary && !verified); }
+    }
+
+    #[cfg(cockpit_verus_negative_scenario_completion)]
+    fn an_unverified_required_scene_cannot_complete_high_risk() {
+        let blocked = blocks_completion(true, true, true);
+        proof { assert(!blocked); }
+    }
+
     fn blocks_scenario_coverage_record(
         is_error: bool,
         plan_is_ready: bool,

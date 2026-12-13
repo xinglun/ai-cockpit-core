@@ -20,6 +20,7 @@ mod scenario_coverage_record_rule;
 
 use scenario_coverage_record_rule::{
     scenario_coverage_record_blocks, scenario_required_contract_mismatch,
+    scenario_unverified_blocks_completion,
 };
 
 #[path = "evidence_class_record_rule.rs"]
@@ -717,16 +718,17 @@ pub fn validate_scenario_coverage_values(
                 "error",
             ));
         }
-        if required && status == "unverified" {
+        let unverified = status == "unverified";
+        if required && unverified {
             unknowns.push(format!("required_scenario_unverified:{name}"));
-            if high_risk {
-                blocked = true;
-                findings.push(finding(
-                    "required_scenario_unverified",
-                    format!("required scenario {name} is unverified"),
-                    "error",
-                ));
-            }
+        }
+        if scenario_unverified_blocks_completion!(high_risk, required, unverified) {
+            blocked = true;
+            findings.push(finding(
+                "required_scenario_unverified",
+                format!("required scenario {name} is unverified"),
+                "error",
+            ));
         }
     }
     if blocked {
