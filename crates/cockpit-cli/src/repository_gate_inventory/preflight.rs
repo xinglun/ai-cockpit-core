@@ -217,7 +217,17 @@ pub(crate) fn run_cargo_test_check(
     args: Vec<OsString>,
     timeout: u64,
 ) -> Result<(i32, String)> {
-    run_check_with_evidence(id, repo, OsStr::new("cargo"), args, timeout, true)
+    run_cargo_test_check_with_executable(id, repo, OsStr::new("cargo"), args, timeout)
+}
+
+pub(crate) fn run_cargo_test_check_with_executable(
+    id: &str,
+    repo: &Path,
+    executable: &OsStr,
+    args: Vec<OsString>,
+    timeout: u64,
+) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, executable, args, timeout, true)
 }
 
 fn run_check_with_evidence(

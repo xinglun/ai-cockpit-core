@@ -66,11 +66,34 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
         may_have_released,
         false
     ));
-    assert!(!may_prepare_deferred_scope_successor!(false, true, true));
-    assert!(!may_prepare_deferred_scope_successor!(true, true, false));
-    assert!(may_prepare_deferred_scope_successor!(true, true, true));
-    assert!(!may_retire_deferred_scope_predecessor!(true, false));
-    assert!(may_retire_deferred_scope_predecessor!(true, true));
+    for (parent_absent, armed, exact_predecessor, expected) in [
+        (false, false, false, false),
+        (false, false, true, false),
+        (false, true, false, false),
+        (false, true, true, false),
+        (true, false, false, false),
+        (true, false, true, false),
+        (true, true, false, false),
+        (true, true, true, true),
+    ] {
+        assert_eq!(
+            may_prepare_deferred_scope_successor!(parent_absent, armed, exact_predecessor),
+            expected,
+            "deferred successor: parent_absent={parent_absent}, armed={armed}, exact_predecessor={exact_predecessor}"
+        );
+    }
+    for (retained_predecessor, successor_terminal, expected) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        assert_eq!(
+            may_retire_deferred_scope_predecessor!(retained_predecessor, successor_terminal),
+            expected,
+            "deferred predecessor: retained_predecessor={retained_predecessor}, successor_terminal={successor_terminal}"
+        );
+    }
     let independent = sample("WI-C");
     assert!(independent.conflict(&persisted).is_none());
     let mut overlap = sample("WI-B");

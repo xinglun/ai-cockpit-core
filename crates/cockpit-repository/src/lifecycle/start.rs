@@ -915,21 +915,21 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     let deliverable = declaration.options.deliverable.as_ref();
     super::super::require_managed_work_item_deliverable(root, deliverable)?;
     let resumed_migration = super::super::resume_pending_migration(root, runtime)?.is_some();
-    if let Some(report) = super::super::compatibility_report_for_managed_entry(root, runtime)? {
-        if report.state != "COMPATIBLE" {
-            let message = if report.state == "MIGRATION_PENDING" {
-                report.safe_actions.join("; ")
-            } else {
-                format!(
-                    "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",
-                    report.state
-                )
-            };
-            return Err(ObserverError::State {
-                path: root.into(),
-                message,
-            });
-        }
+    if let Some(report) = super::super::compatibility_report_for_managed_entry(root, runtime)?
+        && report.state != "COMPATIBLE"
+    {
+        let message = if report.state == "MIGRATION_PENDING" {
+            report.safe_actions.join("; ")
+        } else {
+            format!(
+                "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",
+                report.state
+            )
+        };
+        return Err(ObserverError::State {
+            path: root.into(),
+            message,
+        });
     }
     if resumed_migration
         || matches!(

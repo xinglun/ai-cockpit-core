@@ -12,6 +12,10 @@ const NATIVE: &str = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/nat
 const PREFIX: &str = "cli-workflow-shape|";
 const REVIEWED_BASELINE: &str = "5e24f56b027c8ec32c71c60e7d440e6981248d6ccbff6ec7ced5a46a911fd616";
 
+#[path = "formal_registration.rs"]
+pub(super) mod formal_registration;
+use formal_registration::FormalRegistrations;
+
 #[path = "cli_workflow_shape_rule.rs"]
 mod rule;
 use crate::{
@@ -172,38 +176,6 @@ fn const_expr<'a>(file: &'a syn::File, id: &str) -> Option<&'a Expr> {
     })
 }
 
-pub(super) fn proof_registered(file: &syn::File, proof: &str) -> bool {
-    const_expr(file, "PROOF_IMPACT")
-        .and_then(array)
-        .is_some_and(|rows| {
-            rows.elems.iter().any(|row| {
-                let Expr::Tuple(row) = row else { return false };
-                let Some(Expr::Path(reference)) = row.elems.iter().nth(1).map(unreference) else {
-                    return false;
-                };
-                let Some(symbol) = reference.path.get_ident() else {
-                    return false;
-                };
-                let Some(Expr::Struct(proof_spec)) = const_expr(file, &symbol.to_string()) else {
-                    return false;
-                };
-                let field = |name: &str| {
-                    proof_spec
-                        .fields
-                        .iter()
-                        .find_map(|field| match &field.member {
-                            syn::Member::Named(member) if member == name => text(&field.expr),
-                            _ => None,
-                        })
-                };
-                field("path").as_deref() == Some(proof)
-                    && ["positive", "negative", "assertion"]
-                        .iter()
-                        .all(|name| field(name).is_some_and(|value| !value.is_empty()))
-            })
-        })
-}
-
 fn target_name(value: &str) -> bool {
     value
         .as_bytes()
@@ -304,7 +276,7 @@ type Enrollments = BTreeMap<String, Enrollment>;
 fn gate_enrollments(
     manifest: &Value,
     native: &syn::File,
-    proofs: &syn::File,
+    proofs: &FormalRegistrations,
 ) -> Result<Enrollments> {
     let mut patterns = Enrollments::new();
     for row in manifest["gates"]
@@ -333,7 +305,7 @@ fn gate_enrollments(
                 "{id}: invalid CLI shape digest"
             );
             let native_exact = exact_native_registered(native, id, selector, &row["command"]);
-            let formal_registered = proof_registered(proofs, proof);
+            let formal_registered = proofs.contains(proof);
             let exact_evidence = cli_workflow_exact_evidence!(native_exact, formal_registered);
             ensure!(
                 exact_evidence,
@@ -428,8 +400,7 @@ pub(super) fn check(repo: &Path, manifest: &Value) -> Result<()> {
     );
     let native =
         syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
-    let proofs =
-        syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
+    let proofs = FormalRegistrations::read(repo, PROOFS)?;
     check_shapes(
         &shape_inventory(&source)?,
         &baseline(&reviewed)?,
@@ -441,8 +412,7 @@ pub(super) fn check(repo: &Path, manifest: &Value) -> Result<()> {
 pub(super) fn check_historical_artifact_handoff(repo: &Path, manifest: &Value) -> Result<()> {
     let native =
         syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
-    let proofs =
-        syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
+    let proofs = FormalRegistrations::read(repo, PROOFS)?;
     super::historical_artifact_handoff::check(repo, manifest, &native, &proofs)
 }
 
@@ -505,6 +475,19 @@ mod tests {
             ),
         );
         write(repo, PROOFS, &proof_registration);
+        let proof_directory = Path::new(PROOFS).parent().unwrap();
+        for module in std::fs::read_dir(runtime_source.join(proof_directory)).unwrap() {
+            let module = module.unwrap();
+            if module.file_type().unwrap().is_file()
+                && module.path().extension().is_some_and(|part| part == "rs")
+            {
+                let relative = proof_directory.join(module.file_name());
+                let relative = relative.to_str().unwrap();
+                if !matches!(relative, PROOFS | NATIVE) {
+                    write(repo, relative, &read(&runtime_source, relative).unwrap());
+                }
+            }
+        }
         let current_enrollment: Value = serde_json::from_str(
             &read(&runtime_source, "tests/ci/repository_gate_manifest.json").unwrap(),
         )

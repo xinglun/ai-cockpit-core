@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 use syn::{Expr, Item, Stmt, visit::Visit};
 
-use super::cli_workflow_inventory::{exact_native_registered, proof_registered, read};
+use super::cli_workflow_inventory::{exact_native_registered, read};
 
 const RULE: &str = "crates/cockpit-repository/src/archived_reopen/artifact_handoff_rule.rs";
 const PROOF: &str = "crates/cockpit-repository/tests/formal/historical_artifact_handoff.rs";
@@ -88,13 +88,13 @@ pub(super) fn check(
     repo: &Path,
     manifest: &Value,
     native: &syn::File,
-    proofs: &syn::File,
+    proofs: &super::cli_workflow_inventory::formal_registration::FormalRegistrations,
 ) -> Result<()> {
     for &(path, name, refused, custody) in CONTRACTS {
         check_body(&read(repo, path)?, name, refused, custody)?;
     }
     ensure!(
-        proof_registered(proofs, PROOF),
+        proofs.contains(PROOF),
         "historical artifact handoff requires a registered Verus proof"
     );
     let rows = manifest["gates"]

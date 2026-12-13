@@ -20,21 +20,84 @@ use std::{
     process::Command,
     sync::{Arc, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const RULE: &str = PROJECT_RULE_DRAFT_PATH;
 const EMPTY: &str = "schema_version = 2\nrules = []\ncases = []\n";
+
+const CHILD_MODE: &str = "COCKPIT_CAPACITY_NATIVE_TEST_CHILD";
+const ISOLATED_GLOBAL_CONFIG: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+enum CapacityFixtureProcess {
+    Parent,
+    Native,
+    UnexpectedGitOverride,
+}
+
+fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> CapacityFixtureProcess {
+    use CapacityFixtureProcess as Case;
+    match std::env::var(CHILD_MODE).as_deref() {
+        Ok("native") => return Case::Native,
+        Ok("override") => return Case::UnexpectedGitOverride,
+        Err(std::env::VarError::NotPresent) => {}
+        _ => panic!("invalid capacity fixture process"),
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let exact = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
+    let fixture_overrides = std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() == Ok("1")
+        && std::env::var("GIT_CONFIG_GLOBAL").as_deref() == Ok(ISOLATED_GLOBAL_CONFIG);
+    let child = |mode: &str| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &exact, "--nocapture"])
+            .env(CHILD_MODE, mode)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", home.path());
+        if fixture_overrides {
+            command
+                .env_remove("GIT_CONFIG_NOSYSTEM")
+                .env_remove("GIT_CONFIG_GLOBAL");
+        }
+        command
+    };
+    let require_pass = |command: Command| {
+        let result = cockpit_git::with_observation_deadline(
+            Instant::now() + Duration::from_secs(300),
+            || cockpit_git::observation_output(command),
+        )
+        .expect("bounded native capacity fixture child");
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.success && stdout.contains("1 passed; 0 failed; 0 ignored;"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    require_pass(child("native"));
+    if exercise_override_refusal {
+        let overridden = home.path().join("synthetic-empty-global-config");
+        fs::write(&overridden, []).unwrap();
+        let mut misplaced_config = child("override");
+        misplaced_config
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", overridden);
+        require_pass(misplaced_config);
+        let mut altered_identity = child("override");
+        altered_identity.env("GIT_AUTHOR_NAME", "Synthetic Alternate Author");
+        require_pass(altered_identity);
+    }
+    Case::Parent
+}
 
 fn git(root: &Path, args: &[&str]) -> String {
     let result = Command::new("git")
         .current_dir(root)
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env(
-            "GIT_CONFIG_GLOBAL",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-        )
+        .env("GIT_CONFIG_GLOBAL", ISOLATED_GLOBAL_CONFIG)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ALLOW_PROTOCOL", "file")
         .output()
@@ -196,6 +259,14 @@ fn initialize_receiver(primary: &Path, receiver: &Path) {
 
 #[test]
 fn changed_ordinary_contract_at_transport_refuses_without_sending() {
+    let fixture = capacity_fixture_process(
+        "changed_ordinary_contract_at_transport_refuses_without_sending",
+        true,
+    );
+    if matches!(fixture, CapacityFixtureProcess::Parent) {
+        return;
+    }
+
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let primary = root.join("primary");
@@ -212,6 +283,18 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
     add_tree(&primary, &work, "candidate", "HEAD");
     owner(&work, WI, &runtime, None);
     stage(&work, WI, &runtime, None, &format!("{EMPTY}\n"));
+    if matches!(fixture, CapacityFixtureProcess::UnexpectedGitOverride) {
+        let declined = submit(&work, WI, &runtime, None);
+        assert!(
+            matches!(&declined, QualifiedLocalRuleSubmission::Refused(
+                QualifiedLocalRuleRefusal::NativeRuleCommitDeclined(reason)
+            ) if reason.contains("Git environment overrides require the established external Git workflow")),
+            "{declined:?}",
+        );
+        assert_eq!(git(&remote, &["rev-parse", "HEAD"]), prior);
+        assert_eq!(git(&work, &["rev-parse", "HEAD"]), prior);
+        return;
+    }
     let path = work.join(format!(".ai/work-items/active/{WI}.contract.json"));
     let original = fs::read(&path).unwrap();
     let remote_at_transport = remote.clone();
@@ -258,6 +341,14 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
 
 #[test]
 fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
+    match capacity_fixture_process(
+        "fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap",
+        false,
+    ) {
+        CapacityFixtureProcess::Parent => return,
+        CapacityFixtureProcess::Native => {}
+        CapacityFixtureProcess::UnexpectedGitOverride => panic!("unexpected capacity fixture case"),
+    }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let primary = root.join("primary");

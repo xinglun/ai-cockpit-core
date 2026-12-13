@@ -145,8 +145,8 @@ fn prepared_start_mcp(repo: &Path, mut arguments: Value) -> Value {
 fn mcp_tool(repo: &Path, tool: &str, arguments: Value) -> Value {
     let mut mcp = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .args(["mcp", "--repo"])
-        .arg(&repo)
-        .current_dir(&repo)
+        .arg(repo)
+        .current_dir(repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

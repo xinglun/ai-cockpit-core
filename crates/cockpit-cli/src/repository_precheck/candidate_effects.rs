@@ -1,0 +1,354 @@
+use super::*;
+
+use cockpit_verification::gate_plan::{
+    GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST, WORKSPACE_CLIPPY_ID,
+    load_manifest,
+};
+
+const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
+const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+const CHECKS: [&str; 2] = [WORKSPACE_CLIPPY_ID, CLI_REGISTRY];
+
+#[derive(PartialEq, Eq)]
+struct Source {
+    base: String,
+    head: String,
+    changed: Vec<String>,
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut command = cockpit_git::observation_command();
+    command
+        .arg("-C")
+        .arg(root)
+        .arg("--no-replace-objects")
+        .args(args);
+    let output = cockpit_git::observation_output(command)?;
+    ensure!(
+        output.success,
+        "candidate Git identity or impact is unavailable"
+    );
+    Ok(output.stdout)
+}
+
+fn source(root: &Path, base: &str, head: &str) -> Result<Source> {
+    for id in [base, head] {
+        ensure!(
+            matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
+            "candidate base and HEAD must be full commit object IDs"
+        );
+    }
+    cockpit_git::with_observation_deadline(
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        || {
+            let actual = String::from_utf8(git(root, &["rev-parse", "HEAD"])?)?;
+            ensure!(actual.trim() == head, "candidate HEAD changed");
+            git(root, &["merge-base", "--is-ancestor", base, head])?;
+            ensure!(
+                git(
+                    root,
+                    &["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+                )?
+                .is_empty(),
+                "candidate pre-CI requires a clean committed checkout"
+            );
+            for path in cockpit_core::core_source_file_budget::IDENTITY_PATHS {
+                let entry = format!("{head}:{path}");
+                ensure!(
+                    git(root, &["cat-file", "-t", &entry])? == b"blob\n",
+                    "candidate source checks apply only to AI Cockpit Core"
+                );
+            }
+            let changed = String::from_utf8(git(
+                root,
+                &[
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    base,
+                    head,
+                    "--",
+                ],
+            )?)?
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect();
+            Ok(Source {
+                base: base.into(),
+                head: head.into(),
+                changed,
+            })
+        },
+    )
+}
+
+fn registered<'a>(manifest: &'a GateManifest, id: &str) -> Result<&'a GateDefinition> {
+    manifest
+        .gates
+        .iter()
+        .find(|gate| gate.id == id)
+        .with_context(|| format!("required Core candidate gate {id} is missing"))
+}
+
+fn selected<'a>(
+    canonical: &'a GateManifest,
+    candidate: &GateManifest,
+    paths: &[String],
+) -> Result<Vec<&'a GateDefinition>> {
+    let mut gates = Vec::new();
+    for id in CHECKS {
+        let gate = registered(canonical, id)?;
+        ensure!(
+            registered(candidate, id)? == gate,
+            "candidate gate {id} differs from its trusted registration"
+        );
+        if paths.iter().any(|path| {
+            gate.matches_impact_input(path)
+                || (id == CLI_REGISTRY
+                    && (path == MANIFEST
+                        || path.starts_with(
+                            "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/",
+                        )))
+        }) {
+            gates.push(gate);
+        }
+    }
+    Ok(gates)
+}
+
+fn execute(
+    gates: &[&GateDefinition],
+    mut run: impl FnMut(&GateDefinition) -> Result<i32>,
+) -> Result<()> {
+    for gate in gates {
+        ensure!(
+            run(gate)? == 0,
+            "required candidate gate {} did not pass",
+            gate.id
+        );
+    }
+    Ok(())
+}
+
+struct CargoIdentity {
+    path: PathBuf,
+    digest: String,
+}
+
+impl CargoIdentity {
+    fn from_host_toolchain(path: &Path, repo: &Path) -> Result<Self> {
+        ensure!(
+            path.is_absolute(),
+            "candidate Cargo executable must be absolute"
+        );
+        let path = path.canonicalize().context("resolve selected host Cargo")?;
+        ensure!(path.is_file(), "candidate Cargo executable is unavailable");
+        let digest = cockpit_release::manifest::sha256_file(&path)?;
+        let pin: toml::Value =
+            toml::from_str(&fs::read_to_string(repo.join("rust-toolchain.toml"))?)?;
+        let expected = pin
+            .get("toolchain")
+            .and_then(|toolchain| toolchain.get("channel"))
+            .and_then(toml::Value::as_str)
+            .context("candidate has no pinned Rust toolchain channel")?;
+        let mut command = Command::new(&path);
+        command.current_dir(repo).arg("--version");
+        let output = cockpit_git::with_observation_deadline(
+            std::time::Instant::now() + std::time::Duration::from_secs(15),
+            || cockpit_git::observation_output(command),
+        )?;
+        let version = std::str::from_utf8(&output.stdout)?;
+        let mut fields = version.split_ascii_whitespace();
+        ensure!(
+            output.success && fields.next() == Some("cargo") && fields.next() == Some(expected),
+            "candidate Cargo version does not match rust-toolchain.toml"
+        );
+        let identity = Self { path, digest };
+        identity.require_current()?;
+        Ok(identity)
+    }
+
+    fn require_current(&self) -> Result<()> {
+        ensure!(
+            cockpit_release::manifest::sha256_file(&self.path)? == self.digest,
+            "candidate Cargo executable changed"
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn verify(
+    repository: &Path,
+    base: &str,
+    head: &str,
+    cargo_path: &Path,
+    run_prechecks: impl FnOnce() -> i32,
+) -> Result<i32> {
+    let root = source_precheck_root(repository)?;
+    let before = source(&root, base, head)?;
+    let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
+    let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
+    let gates = selected(&expected, &candidate, &before.changed)?;
+    let cargo = (!gates.is_empty())
+        .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
+        .transpose()?;
+    execute(&gates, |gate| {
+        ensure!(
+            source(&root, base, head)? == before,
+            "candidate impact changed before gate execution"
+        );
+        let (program, args) = gate
+            .command
+            .split_first()
+            .context("candidate gate has no command")?;
+        ensure!(
+            program == "cargo",
+            "candidate gate must be a registered Cargo command"
+        );
+        let args = args.iter().map(OsString::from).collect();
+        let deadline = cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS;
+        let cargo = cargo
+            .as_ref()
+            .context("required candidate gate has no bound Cargo executable")?;
+        cargo.require_current()?;
+        let (code, _) = if gate.id == CLI_REGISTRY {
+            crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable(
+                &gate.id,
+                &root,
+                cargo.path.as_os_str(),
+                args,
+                deadline,
+            )?
+        } else {
+            crate::repository_gate_inventory::preflight::run_check(
+                &gate.id,
+                &root,
+                cargo.path.as_os_str(),
+                args,
+                deadline,
+            )?
+        };
+        cargo.require_current()?;
+        if code == 0 {
+            println!("candidate gate passed: {}", gate.id);
+        }
+        Ok(code)
+    })?;
+    let code = run_prechecks();
+    if code != 0 {
+        return Ok(code);
+    }
+    ensure!(
+        source(&root, base, head)? == before,
+        "candidate impact changed during pre-CI"
+    );
+    println!(
+        "candidate pre-CI focused checks passed: {base}..{head}; this does not attest other impact-selected gates, hosted CI, or Release"
+    );
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_prechecks_bind_clean_exact_head_and_ancestral_base() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let g = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        g(&["init", "-q"]);
+        g(&["config", "user.name", "Fixture"]);
+        g(&["config", "user.email", "fixture@example.invalid"]);
+        for path in cockpit_core::core_source_file_budget::IDENTITY_PATHS {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"fixture").unwrap();
+        }
+        g(&["add", "."]);
+        g(&["-c", "commit.gpgsign=false", "commit", "-qm", "base"]);
+        let base = g(&["rev-parse", "HEAD"]);
+        fs::write(root.join("README.md"), b"fixture documentation").unwrap();
+        g(&["add", "."]);
+        g(&["-c", "commit.gpgsign=false", "commit", "-qm", "candidate"]);
+        let head = g(&["rev-parse", "HEAD"]);
+        assert_eq!(source(&root, &base, &head).unwrap().changed, ["README.md"]);
+        assert!(source(&root, &head, &base).is_err());
+        assert!(source(&root, &"f".repeat(40), &head).is_err());
+        fs::write(root.join("untracked"), b"fixture uncommitted bytes").unwrap();
+        assert!(source(&root, &base, &head).is_err());
+    }
+
+    #[test]
+    fn bound_candidate_prechecks_require_real_clippy_and_cli_registry_or_confirmed_docs_only() {
+        let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let paths =
+            ["tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs".into()];
+        let gates = selected(&expected, &expected, &paths).unwrap();
+        assert_eq!(
+            gates
+                .iter()
+                .map(|gate| gate.id.as_str())
+                .collect::<Vec<_>>(),
+            CHECKS
+        );
+        let manifest_diff = selected(&expected, &expected, &[MANIFEST.into()]).unwrap();
+        assert_eq!(
+            manifest_diff
+                .iter()
+                .map(|gate| gate.id.as_str())
+                .collect::<Vec<_>>(),
+            CHECKS
+        );
+        let cargo_diff = selected(
+            &expected,
+            &expected,
+            &["crates/cockpit-cli/Cargo.toml".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            cargo_diff
+                .iter()
+                .map(|gate| gate.id.as_str())
+                .collect::<Vec<_>>(),
+            [WORKSPACE_CLIPPY_ID]
+        );
+        for (failed, reached) in [(WORKSPACE_CLIPPY_ID, 1), (CLI_REGISTRY, 2)] {
+            let mut launched = Vec::new();
+            assert!(
+                execute(&gates, |gate| {
+                    launched.push(gate.id.clone());
+                    Ok(i32::from(gate.id == failed))
+                })
+                .unwrap_err()
+                .to_string()
+                .contains(failed)
+            );
+            assert_eq!(launched.len(), reached);
+            let mut omitted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+            omitted.gates.retain(|gate| gate.id != failed);
+            assert!(selected(&expected, &omitted, &paths).is_err());
+        }
+        let docs = selected(
+            &expected,
+            &expected,
+            &["docs/reference/getting-started.md".into()],
+        )
+        .unwrap();
+        assert!(docs.is_empty());
+        execute(&docs, |_| {
+            panic!("unaffected documentation must not start a gate")
+        })
+        .unwrap();
+    }
+}

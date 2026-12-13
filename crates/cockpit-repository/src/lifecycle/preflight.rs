@@ -299,8 +299,10 @@ fn preflight_work_item_internal_unlocked(
                 &summary_path,
                 &active_contract,
                 &mut summary,
-                &decision,
-                &raw_decision,
+                PreflightSummaryDecisions {
+                    effective: &decision,
+                    raw: &raw_decision,
+                },
                 &snapshot,
                 &mut knowledge_scope,
                 scope_identity,
@@ -345,8 +347,10 @@ fn preflight_work_item_internal_unlocked(
             &summary_path,
             &active_contract,
             &mut summary,
-            &decision,
-            &raw_decision,
+            PreflightSummaryDecisions {
+                effective: &decision,
+                raw: &raw_decision,
+            },
             &snapshot,
             &mut knowledge_scope,
             scope_identity,
@@ -496,24 +500,34 @@ pub(super) fn update_preflight_summary(
         summary_path,
         active_contract,
         summary,
-        decision,
-        raw_decision,
+        PreflightSummaryDecisions {
+            effective: decision,
+            raw: raw_decision,
+        },
         snapshot,
         knowledge_scope,
         None,
     )
 }
 
+struct PreflightSummaryDecisions<'a> {
+    effective: &'a GovernanceDecision,
+    raw: &'a GovernanceDecision,
+}
+
 fn update_preflight_summary_scoped(
     summary_path: &Path,
     active_contract: &Path,
     summary: &mut serde_json::Value,
-    decision: &GovernanceDecision,
-    raw_decision: &GovernanceDecision,
+    decisions: PreflightSummaryDecisions<'_>,
     snapshot: &RepositorySnapshot,
     knowledge_scope: &mut Option<serde_json::Value>,
     scope_identity: Option<&Digest>,
 ) -> Result<bool, ObserverError> {
+    let PreflightSummaryDecisions {
+        effective: decision,
+        raw: raw_decision,
+    } = decisions;
     let root = active_contract
         .parent()
         .and_then(Path::parent)

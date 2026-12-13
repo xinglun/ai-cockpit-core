@@ -31,6 +31,7 @@ use hosted_runner_policy::{
     check_mac_suite_configuration, check_macos_workspace_policy, require_development_runner,
 };
 
+mod candidate_effects;
 pub(crate) mod cargo_regression;
 mod revision_diagnostics;
 use revision_diagnostics::check_revision_diagnostics;
@@ -136,8 +137,14 @@ pub(crate) fn run_source_repository_prechecks_cli(
     struct Options {
         #[arg(long)]
         repo: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "candidate_base")]
         cold_budget: bool,
+        #[arg(long, requires_all = ["expected_head", "candidate_cargo"])]
+        candidate_base: Option<String>,
+        #[arg(long, requires = "candidate_base")]
+        expected_head: Option<String>,
+        #[arg(long, requires = "candidate_base")]
+        candidate_cargo: Option<PathBuf>,
     }
     let options = match Options::try_parse_from(input) {
         Ok(options) => options,
@@ -146,14 +153,32 @@ pub(crate) fn run_source_repository_prechecks_cli(
             return error.exit_code();
         }
     };
-    if options.cold_budget {
-        run_source_prechecks_with_budget(
-            &options.repo,
-            BudgetMode::ColdCompatibility,
-            WorkflowConvergence::Shared,
-        )
-    } else {
-        run_source_repository_prechecks(&options.repo)
+    let run = || {
+        if options.cold_budget {
+            run_source_prechecks_with_budget(
+                &options.repo,
+                BudgetMode::ColdCompatibility,
+                WorkflowConvergence::Shared,
+            )
+        } else {
+            run_source_repository_prechecks(&options.repo)
+        }
+    };
+    match (
+        options.candidate_base,
+        options.expected_head,
+        options.candidate_cargo,
+    ) {
+        (Some(base), Some(head), Some(cargo)) => {
+            match candidate_effects::verify(&options.repo, &base, &head, &cargo, run) {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("candidate pre-CI blocked: {error:#}");
+                    1
+                }
+            }
+        }
+        _ => run(),
     }
 }
 

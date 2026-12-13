@@ -716,18 +716,22 @@ mod tests {
         let unknown = json!({"failureRoots":[{"code":"gate_cleanup_unconfirmed"}]});
         let pending = json!({"failureRoots":[{"code":"gate_interrupted"}],
             "reportPublication":{"state":"pending"}});
-        assert!(!gate_stop_unconfirmed!(
-            true,
-            interruption_cleanup_confirmed(&clean)
-        ));
-        for missing in [unknown, pending, json!({})] {
-            assert!(gate_stop_unconfirmed!(
-                true,
-                interruption_cleanup_confirmed(&missing)
-            ));
+        for (child_terminal, observation, expected) in [
+            (true, clean.clone(), false),
+            (false, clean, true),
+            (true, unknown, true),
+            (true, pending, true),
+            (true, json!({}), true),
+            (false, json!({}), true),
+        ] {
+            assert_eq!(
+                gate_stop_unconfirmed!(
+                    child_terminal,
+                    interruption_cleanup_confirmed(&observation)
+                ),
+                expected
+            );
         }
-        assert!(gate_stop_unconfirmed!(false, true));
-        assert!(gate_stop_unconfirmed!(true, false));
     }
 
     #[cfg(unix)]

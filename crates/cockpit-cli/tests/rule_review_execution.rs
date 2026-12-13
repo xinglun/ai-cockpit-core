@@ -379,7 +379,7 @@ fn authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt() 
         read_only_cases.candidate_bytes(),
         &cockpit_core::Digest::sha256_bytes(SCHEMA_TWO.as_bytes())
     );
-    assert_eq!(git(&remote, &["rev-parse", "refs/heads/main"]).stdout, head);
+    assert_eq!(git(&remote, ["rev-parse", "refs/heads/main"]).stdout, head);
     let copied_rule = prepared.private_revision().root().join(RULE);
     let original_private_bytes = fs::read(&copied_rule).unwrap();
     let mut comment_only_change = original_private_bytes.clone();

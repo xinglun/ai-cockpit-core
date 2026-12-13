@@ -23,6 +23,26 @@ export TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 cargo run --locked --quiet -p cockpit-cli --bin ai-cockpit -- __source-repository-prechecks --repo "$PWD" --cold-budget
 ```
 
+The command above is a source smoke check, not ordinary CI handoff evidence.
+Before sending an ordinary Core candidate to CI, run the candidate-bound form
+from its clean checkout, with the agreed PR base and the exact local commit:
+
+```sh
+CANDIDATE_SHA="$(git rev-parse HEAD)"
+CARGO_BIN="$(rustup which cargo)"
+cargo run --locked --quiet -p cockpit-cli --bin ai-cockpit -- __source-repository-prechecks --repo "$PWD" --candidate-base "$BASE_SHA" --expected-head "$CANDIDATE_SHA" --candidate-cargo "$CARGO_BIN" &&
+  git push origin "$CANDIDATE_SHA:refs/heads/$PR_BRANCH"
+```
+
+Set BASE_SHA to the agreed PR base and PR_BRANCH to the authorized review
+branch before running the chain. The trusted host Cargo must match
+rust-toolchain.toml. The check runs registered Clippy and CLI registry smoke
+when their inputs change; failure, absence or uncertainty blocks the push in
+this chain. The push names the exact tested commit instead of a movable HEAD.
+Other affected gates still need evidence from the existing `local-gates`
+route and hosted CI. This is the controlled maintainer procedure, not a hook
+that intercepts direct Git commands. Release still runs its own full checks.
+
 Run the local historical applicability regression with Cargo. It exercises the
 reference inventory report and the runner’s binding of historical availability.
 
