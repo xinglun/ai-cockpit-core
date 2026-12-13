@@ -513,6 +513,7 @@ jobs:
           path: target
           digest-mismatch: error
       - name: run repository gates exactly once
+        id: quality_repository_gates
         timeout-minutes: 45
         shell: bash
         env:
@@ -536,6 +537,7 @@ jobs:
           AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
         run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
       - name: Verify HCI governance proof and native test coverage
+        id: quality_hci_proof
         timeout-minutes: 10
         uses: ./.github/actions/hci-formal
         with:
@@ -618,6 +620,17 @@ jobs:
           path: target/workspace-package-coverage.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Summarize observed ordinary Linux quality phases
+        if: always() && steps.quality_native_tools.outcome == 'success' && (steps.quality_route.outputs.lane == 'ordinary' || steps.quality_route.outcome != 'success')
+        env:
+          QUALITY_TESTED_REVISION: ${{ steps.quality_route.outputs.tested_revision }}
+          QUALITY_TOOLS_OUTCOME: ${{ steps.quality_tools.outcome }}
+          QUALITY_BINDING_OUTCOME: ${{ steps.quality_route.outcome }}
+          QUALITY_GATES_OUTCOME: ${{ steps.quality_repository_gates.outcome }}
+          QUALITY_PROOF_OUTCOME: ${{ steps.quality_hci_proof.outcome }}
+          QUALITY_COVERAGE_OUTCOME: ${{ steps.workspace_coverage.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" quality-summary'
 
   windows-runtime-suites:
     needs: [route, platform-impact]

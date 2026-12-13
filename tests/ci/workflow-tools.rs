@@ -1,3 +1,5 @@
+#[path = "workflow-tools/quality_summary.rs"]
+mod quality_summary;
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
 #[path = "workflow-tools/mac_rust_tools.rs"]
@@ -378,6 +380,12 @@ fn run() -> Result<i32> {
         .map(String::as_str)
         .filter(|_| mode.len() == 1)
     {
+        Some("quality-summary") => {
+            if quality_summary::run().is_err() {
+                eprintln!("Linux quality summary unavailable; inspect the job timeline and published evidence.");
+            }
+            Ok(0)
+        }
         Some("quality-tools") => execute_tools(Tools::Quality),
         Some("windows-aggregate") => execute_tools(Tools::WindowsAggregate),
         Some("windows-check-result") => suite_success().map(|()| 0),
