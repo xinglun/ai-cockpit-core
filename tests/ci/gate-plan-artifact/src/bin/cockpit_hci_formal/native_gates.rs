@@ -24,6 +24,8 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_repository_migration_completion",
+    "ci_hci_repository_migration_entry",
     "ci_hci_verified_no_change_development",
     "ci_hci_configured_ssh_target",
     "ci_hci_project_rule_candidate_certificate",
@@ -463,6 +465,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_quarantined_close_usage", &["supersede_quarantines_a_bound_optional_archive_report_mismatch", "supersede_accepts_a_successor_bound_before_a_predecessor_amendment"]),
     ("ci_hci_advisory_usage_archive", &["optional_fresh_usage_failure_does_not_block_native_archive_after_finish"]),
     ("ci_hci_mcp_start_cleanup_discovery", &["tests::cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint"]),
+    ("ci_hci_repository_migration_completion", &["repository_migration::tests::migration_publication_cutpoints_never_report_compatible_without_terminal_confirmation", "repository_migration::tests::migration_forward_rejects_unknown_plans_and_external_member_divergence", "repository_migration::tests::migration_forward_refuses_unowned_historical_directory_without_publishing", "repository_migration::tests::incomplete_protocol_cannot_hide_an_approved_migration_from_managed_entry", "repository_migration::tests::migration_recovery_requires_the_original_approved_intent_and_published_pointer"]),
+    ("ci_hci_repository_migration_entry", &["managed_schema_migration_refuses_active_work_and_preserves_current_source", "managed_schema_migration_receipt_destination_failure_keeps_original_schema", "managed_schema_migration_refuses_linked_and_unknown_checkout_work", "same_schema_compatibility_preserves_runtime_independent_repository_bytes", "pending_migration_is_read_only_and_visible_from_real_cli_and_mcp_observers"]),
     ("ci_hci_cleanup_discovery_deadline", &["stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint"]),
     ("ci_hci_start_cleanup_discovery", &["archive_is_not_blocked_by_the_live_cleanup_discovery_publisher"]),
     (

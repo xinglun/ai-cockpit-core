@@ -57,11 +57,21 @@ or edit generated evidence by hand. Managed Agent adapters (including a Cursor
 rule) are explicit repository-local installations with ownership and detach
 paths; they are not silently injected by a Runtime upgrade.
 
-Stop before writing when an active Work Item exists, the remote default branch
-cannot be established, a managed file has diverged, the target is a downgrade,
-or the conflict report is missing or malformed. Resolve the conflict or supply
-explicit base evidence before retrying. Use `--upgrade-with-active` only for an
-intentional, separately reviewed recovery scenario.
+Use a maintenance window for repository migration: finish active Work Items and stop all old and new
+Runtime, CLI, and MCP sessions for this checkout first. Linked worktrees or unconfirmed active state
+stop migration before writes. If interrupted and `compatibility` reports `MIGRATION_PENDING`, keep
+the checkout quiescent and observe the recorded stage with `compatibility`. The current Runtime tries
+to finish the exact approved transaction on the next managed attach/start or `migrate apply`; no new
+approval is needed for that exact continuation. Different files, unsupported intent, or uncertain
+custody are preserved and reported rather than overwritten. There is no generic rollback.
+
+For a same-schema Runtime update, leave repository configuration and existing Work Item records in
+place. Let running commands finish, then restart or reconnect any long-lived MCP client to the new
+binary. An existing session keeps the Runtime identity it started with. Compare the new version and
+binary digest from `compatibility` before writing. For MCP, compare both values with the reconnected session’s `initialize` response under `serverInfo`. If current verification is stale, retain the old
+receipt and use the Work Item status to choose fresh verification; do not treat matching version
+strings alone as permission to finish. A prepared operation bound to the old Runtime may require
+its supported recovery route rather than replay under the new executable.
 
 ## Repository migration
 

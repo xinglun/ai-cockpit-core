@@ -46,7 +46,9 @@ review 用の conflict report を出します。ファイルの上書きや gene
 Cursor rule を含む managed Agent adapter は ownership と detach を持つ明示的な repository-local
 install であり、Runtime upgrade が暗黙に注入するものではありません。
 
-active Work Item がある、remote の既定 branch を確立できない、managed file が diverged、target が downgrade、または conflict report が欠落/不正の場合は write 前に停止します。conflict を解消するか明確な base evidence を用意して retry してください。`--upgrade-with-active` は意図的で別途 review された recovery scenario の場合だけ使います。
+repository migration は保守作業として、active Work Item を終了し、この checkout の新旧 Runtime、CLI、MCP を停止してから行います。linked worktree や確認できない active 状態では書き込みません。`MIGRATION_PENDING` の場合は意図記録と関連ファイルを保全し、`compatibility` で読み取り専用の確認だけを行います。既に承認された正確なトランザクションは、次回の attach、start または migrate apply 時に現行 Runtime が新たな承認なしで完了を試みます。外部の変更や未対応の意図は上書きしません。一般的なロールバックはありません。
+
+同一 schema の Runtime 更新では、設定・ルール・既存 Work Item を変更しません。実行中の処理を終了してから長時間稼働する MCP セッションを再起動または再接続してください。既存セッションは起動時の Runtime identity を保持します。書き込み前に `compatibility` で新しい版とバイナリ digest を確認し、MCP は再接続後の `initialize` 応答の `serverInfo` と照合します。検証証跡が古い場合は元の証跡を残したまま Work Item の状態に従って再検証します。同じ版番号だけで完了とはみなしません。旧 Runtime に拘束された途中の操作は、新 Runtime でそのまま再実行せず、対応する復旧経路を確認します。
 
 ## Repository migration
 

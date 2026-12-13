@@ -1023,6 +1023,30 @@ pub fn load_agent_context(root: &Path) -> Result<AgentRepositoryContext, AgentEr
     })?;
     let manifest_path = canonical_manifest_path(&repository_root);
     reject_symlink(&repository_root.join(".ai"))?;
+    let migrations = repository_root.join(".ai/migrations");
+    match fs::symlink_metadata(&migrations) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let pending = migrations.join(cockpit_protocol::REPOSITORY_MIGRATION_PENDING_FILENAME);
+            match fs::symlink_metadata(&pending) {
+                Ok(_) => return Err(AgentError::State { path: pending, message: "repository migration is incomplete; keep the checkout quiescent and preserve the recorded intent".into() }),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+                Err(source) => return Err(AgentError::Read { path: pending, source }),
+            }
+        }
+        Ok(_) => {
+            return Err(AgentError::State {
+                path: migrations,
+                message: "repository migration custody cannot be observed".into(),
+            });
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(AgentError::Read {
+                path: migrations,
+                source,
+            });
+        }
+    }
     reject_symlink(&manifest_path)?;
     let manifest: AgentInterfaceManifest = read_bounded_json(&manifest_path)?;
     validate_protocol_version(manifest.protocol_version).map_err(|error| AgentError::State {

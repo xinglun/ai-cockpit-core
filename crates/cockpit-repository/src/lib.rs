@@ -1422,7 +1422,8 @@ pub use repository_attachment::{
 #[path = "repository_facade/repository_migration.rs"]
 mod repository_migration;
 pub use repository_migration::{
-    apply_migration, compatibility_report, migration_plan, migration_plan_with_runtime,
+    apply_migration, compatibility_report, compatibility_report_for_managed_entry, migration_plan,
+    migration_plan_with_runtime, pending_repository_migration, resume_pending_migration,
 };
 
 #[path = "repository_facade/start_admission.rs"]

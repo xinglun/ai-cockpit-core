@@ -636,10 +636,12 @@ fn handle_request_for_repo_with_cleanup_discovery(
     }
     let mut activation_recovery_prompt = None;
     let result: Result<Value, String> = match decoded.call {
-        ToolCall::Status => cockpit_repository::status(repo)
-            .map_err(|error| error.to_string())
-            .and_then(|value| serde_json::to_value(value).map_err(|error| error.to_string())),
-        ToolCall::RepositoryObserve => repository_observe(repo),
+        ToolCall::Status => pending_migration_projection(repo, runtime, || {
+            cockpit_repository::status(repo)
+                .map_err(|error| error.to_string())
+                .and_then(|value| serde_json::to_value(value).map_err(|error| error.to_string()))
+        }),
+        ToolCall::RepositoryObserve => pending_migration_projection(repo, runtime, || repository_observe(repo)),
         ToolCall::ProjectRuleSubmit(work_item) => require_compatible(repo, runtime).map(|_| {
             cockpit_repository::governance::rule_publication::qualified_local::submit_configured_ordinary_project_rule_report(
                 repo, work_item, runtime, false,
@@ -743,7 +745,9 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 .map_err(|error| error.to_string())?;
                 serde_json::to_value(receipt).map_err(|error| error.to_string())
             }),
-        ToolCall::WorkItemStart(input) => require_compatible(repo, runtime).and_then(|_| {
+        ToolCall::WorkItemStart(input) => cockpit_repository::resume_pending_migration(repo, runtime)
+            .map_err(|error| error.to_string())
+            .and_then(|_| require_compatible(repo, runtime)).and_then(|_| {
             work_item_start(
                 repo,
                 input,
@@ -1695,18 +1699,31 @@ fn verify_for_repo(
     Ok(output)
 }
 
+fn pending_migration_projection(
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    ready: impl FnOnce() -> Result<Value, String>,
+) -> Result<Value, String> {
+    match cockpit_repository::pending_repository_migration(repo, runtime)
+        .map_err(|error| error.to_string())?
+    {
+        Some(compatibility) => Ok(json!({"compatibility": compatibility})),
+        None => ready(),
+    }
+}
+
 fn require_compatible(
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
 ) -> Result<(), String> {
-    if !["cockpit.toml", "project.json", "agent-interface.json"]
-        .iter()
-        .all(|name| repo.join(".ai").join(name).is_file())
-    {
+    let Some(report) = cockpit_repository::compatibility_report_for_managed_entry(repo, runtime)
+        .map_err(|error| error.to_string())?
+    else {
         return Ok(());
+    };
+    if report.state == "MIGRATION_PENDING" {
+        return Err(report.safe_actions.join("; "));
     }
-    let report = cockpit_repository::compatibility_report(repo, runtime)
-        .map_err(|error| error.to_string())?;
     if report.state != "COMPATIBLE" {
         return Err(format!(
             "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",

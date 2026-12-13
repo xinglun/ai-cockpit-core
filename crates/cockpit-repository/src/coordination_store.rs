@@ -1985,7 +1985,7 @@ pub(crate) fn lock_state_file(path: &Path) -> Result<File, CoordinationError> {
     lock_state_file_handle(open_lock_file(path)?, path)
 }
 
-fn lock_state_file_handle(lock: File, path: &Path) -> Result<File, CoordinationError> {
+pub(crate) fn lock_state_file_handle(lock: File, path: &Path) -> Result<File, CoordinationError> {
     let started = Instant::now();
     loop {
         match try_lock_exclusive(&lock) {

@@ -1,5 +1,17 @@
 use super::*;
 
+#[path = "intake_start_cleanup_proofs.rs"]
+mod intake_start_cleanup_proofs;
+pub(super) use intake_start_cleanup_proofs::{START_CLEANUP, START_CLEANUP_PRODUCERS};
+
+#[path = "intake_migration_proofs.rs"]
+mod intake_migration_proofs;
+pub(super) use intake_migration_proofs::REPOSITORY_MIGRATION_COMPLETION;
+use intake_migration_proofs::{
+    REPOSITORY_MIGRATION_COMPLETION_INPUTS, REPOSITORY_MIGRATION_ORIGINAL_APPROVAL,
+    REPOSITORY_MIGRATION_PREFIX,
+};
+
 #[path = "intake_composition_scope_proofs.rs"]
 mod intake_composition_scope_proofs;
 pub(super) use intake_composition_scope_proofs::{
@@ -297,33 +309,6 @@ pub(super) const UNPREPARED_START_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/tests/rpc/verification_execution.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
-];
-
-pub(super) const START_CLEANUP: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/start_cleanup_discovery.rs",
-    positive: "start_cleanup_discovery::cleanup_schedule_decision",
-    negative: "start_cleanup_discovery::a_prepared_start_can_schedule_before_checkpoint",
-    assertion: "assert(scheduled)",
-};
-pub(super) const START_CLEANUP_PRODUCERS: &[&str] = &[
-    "crates/cockpit-git/src/lib.rs",
-    "crates/cockpit-git/src/observation_budget_rule.rs",
-    "crates/cockpit-git/src/bounded_process.rs",
-    "crates/cockpit-repository/src/status_projection.rs",
-    "crates/cockpit-repository/src/repository_facade/work_item_close.rs",
-    "crates/cockpit-cli/src/dispatch/pre_clap_entry.rs",
-    "crates/cockpit-cli/tests/cleanup_discovery_timeout.rs",
-    "crates/cockpit-cli/tests/support/cleanup_deadline_git.rs",
-    "crates/cockpit-repository/src/lifecycle/start_cleanup_rule.rs",
-    "crates/cockpit-repository/src/lifecycle/start.rs",
-    "crates/cockpit-repository/tests/archive_integrity.rs",
-    "crates/cockpit-cli/src/main.rs",
-    "crates/cockpit-cli/src/dispatch/command_execution.rs",
-    "crates/cockpit-cli/src/dispatch/collaboration.rs",
-    "crates/cockpit-mcp/src/lib.rs",
-    "crates/cockpit-repository/src/cleanup_recheck.rs",
-    "crates/cockpit-repository/src/cleanup_recheck/discovery.rs",
-    "crates/cockpit-cli/tests/lifecycle.rs",
 ];
 
 pub(super) const MATERIAL_CANDIDATE_FIRST_PUBLICATION: ProofRegistration = ProofRegistration {
@@ -1166,6 +1151,8 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_migration_approval", "negativePendingAsOriginalApproval", &REPOSITORY_MIGRATION_ORIGINAL_APPROVAL),
+    ("cockpit_verus_negative_migration_prefix", "negativeOutOfOrderMigrationMember", &REPOSITORY_MIGRATION_PREFIX),
     ("cockpit_verus_negative_rule_destination", "negativeChangedGitRuleDestination", &GIT_CHANGED_DESTINATION),
     ("cockpit_verus_negative_unconfirmed_rule_push", "negativeUnconfirmedGitRulePush", &GIT_UNCONFIRMED_SEND),
     ("cockpit_verus_negative_moved_rule_tip", "negativeMovedGitRuleTip", &GIT_MOVED_TIP),
@@ -1801,6 +1788,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ),
     ("hostedNativeImpactBinding", &HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS),
     ("compositionRegisteredScope", &COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS),
+    ("repositoryMigrationCompletion", &REPOSITORY_MIGRATION_COMPLETION, REPOSITORY_MIGRATION_COMPLETION_INPUTS),
     ("compositionTargetObservation", &COMPOSITION_TARGET_OBSERVATION, COMPOSITION_TARGET_OBSERVATION_INPUTS),
     ("registrationHeadScope", &REGISTRATION_HEAD_SCOPE, REGISTRATION_HEAD_SCOPE_INPUTS),
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),

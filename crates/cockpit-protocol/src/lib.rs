@@ -276,6 +276,7 @@ pub use usage::{
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const AGENT_INTERFACE_VERSION: u32 = 1;
 pub const REPOSITORY_SCHEMA_VERSION: u32 = 2;
+pub const REPOSITORY_MIGRATION_PENDING_FILENAME: &str = ".pending.json";
 pub const DELEGATED_DEVELOPMENT_REVIEW_CAPABILITY: &str = "delegated-development-review";
 
 pub const MATERIAL_INSPECTION_REVIEW_CAPABILITY: &str = "material-inspection-review";

@@ -222,6 +222,18 @@ pub(super) fn run_with_hosts(
             )?;
         }
         CommandKind::Observe { repo } => {
+            if let Some(compatibility) =
+                cockpit_repository::pending_repository_migration(&repo, &runtime_context)
+                    .context("read repository migration state")?
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"compatibility": compatibility})
+                    )?
+                );
+                return Ok(());
+            }
             let (root, observation, changed_paths) =
                 cockpit_repository::observe_project_profile(&repo)
                     .context("observe repository profile inventory")?;
@@ -276,6 +288,10 @@ pub(super) fn run_with_hosts(
             list_development_bases,
             non_interactive,
         } => {
+            if !list_development_bases {
+                cockpit_repository::resume_pending_migration(&repo, &runtime_context)
+                    .context("reconcile recorded repository migration before attachment")?;
+            }
             repository_setup::attach(
                 &repo,
                 development_base.as_deref(),
@@ -284,6 +300,18 @@ pub(super) fn run_with_hosts(
             )?;
         }
         CommandKind::Status { repo, json: _ } => {
+            if let Some(compatibility) =
+                cockpit_repository::pending_repository_migration(&repo, &runtime_context)
+                    .context("read repository migration state")?
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"compatibility": compatibility})
+                    )?
+                );
+                return Ok(());
+            }
             let repository_status =
                 cockpit_repository::status_with_runtime(&repo, Some(&runtime_context))
                     .context("read repository status")?;
@@ -306,13 +334,14 @@ pub(super) fn run_with_hosts(
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             }
             MigrateCommand::Apply { repo, approved } => {
-                if !approved {
-                    anyhow::bail!(
-                        "migration changes repository state; rerun with --approved after reviewing migrate plan"
-                    )
-                }
-                let receipt = cockpit_repository::apply_migration(&repo, &runtime_context)
-                    .context("apply repository migration")?;
+                let receipt = if approved {
+                    cockpit_repository::apply_migration(&repo, &runtime_context)
+                        .context("apply repository migration")?
+                } else {
+                    cockpit_repository::resume_pending_migration(&repo, &runtime_context)
+                        .context("reconcile recorded repository migration")?
+                        .ok_or_else(|| anyhow::anyhow!("migration changes repository state; rerun with --approved after reviewing migrate plan"))?
+                };
                 println!("{}", serde_json::to_string_pretty(&receipt)?);
             }
         },
@@ -334,6 +363,8 @@ pub(super) fn run_with_hosts(
             prepare,
             source,
         } => {
+            cockpit_repository::resume_pending_migration(&repo, &runtime_context)
+                .context("reconcile recorded repository migration before Work Item start")?;
             require_compatible(&repo, &runtime_context)?;
             let options = WorkItemStartOptions {
                 task_authorization: task_authorization

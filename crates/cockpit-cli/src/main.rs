@@ -937,14 +937,14 @@ fn require_compatible(
     repo: &std::path::Path,
     runtime: &cockpit_protocol::RuntimeContext,
 ) -> Result<()> {
-    if !["cockpit.toml", "project.json", "agent-interface.json"]
-        .iter()
-        .all(|name| repo.join(".ai").join(name).is_file())
-    {
+    let Some(report) = cockpit_repository::compatibility_report_for_managed_entry(repo, runtime)
+        .context("read repository compatibility")?
+    else {
         return Ok(());
+    };
+    if report.state == "MIGRATION_PENDING" {
+        anyhow::bail!("{}", report.safe_actions.join("; "));
     }
-    let report = cockpit_repository::compatibility_report(repo, runtime)
-        .context("read repository compatibility")?;
     if report.state != "COMPATIBLE" {
         anyhow::bail!(
             "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",

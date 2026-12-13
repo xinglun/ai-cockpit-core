@@ -2348,7 +2348,7 @@ pub(super) enum MigrateCommand {
         #[arg(long)]
         repo: PathBuf,
         #[arg(
-            help = "Apply only after the repository migration plan has been explicitly approved"
+            help = "Apply only after reviewing the plan and stopping old and new Runtime sessions; requires one checkout and no active or unknown Work Items"
         )]
         #[arg(long)]
         approved: bool,
