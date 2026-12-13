@@ -33,7 +33,7 @@ static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 mod full_fallback_admission;
-mod gate_stop_rule;
+pub(crate) mod gate_stop_rule;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
 mod hosted_optional_impact;
@@ -3098,6 +3098,11 @@ fn write_output_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(unix)]
 extern "C" fn record_interrupt(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+pub(crate) fn interruption_requested() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
 }
 
 pub(crate) fn install_interrupt_handler() -> Result<()> {

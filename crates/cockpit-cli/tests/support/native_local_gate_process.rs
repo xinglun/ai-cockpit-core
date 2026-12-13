@@ -1,6 +1,8 @@
 use std::{env, fs, io::Write, process, thread, time::Duration};
 
 fn main() {
+    #[cfg(unix)]
+    if let Some(code) = development_fixture() { process::exit(code); }
     let args = env::args().skip(1).collect::<Vec<_>>();
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     let code = match args.as_slice() {
@@ -152,4 +154,43 @@ fn linux_timeout_owner() -> ! {
     .expect("record live process identities");
     let status = child.wait().expect("wait for live timeout child");
     process::exit(status.code().unwrap_or(1));
+}
+
+#[cfg(unix)]
+fn development_fixture() -> Option<i32> {
+    use std::{io::Read, os::unix::ffi::OsStrExt, process::Command};
+    let mode = env::var("COCKPIT_DEV_TEST_MODE").ok()?;
+    let mut arguments = env::args_os().skip(1);
+    let first = arguments.next()?;
+    match (mode.as_str(), first.to_str()) {
+        ("exact-input", _) => {
+            let mut output = std::io::stdout().lock();
+            output.write_all(first.as_bytes()).unwrap();
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).unwrap();
+            output.write_all(&input).unwrap();
+            Some(0)
+        }
+        ("stalled-planning", Some("gate-plan")) => {
+            fs::write("target/development/planner-started", b"started").unwrap();
+            thread::sleep(Duration::from_secs(60));
+            Some(0)
+        }
+        ("unconfirmed-driver", Some("local-gates")) => {
+            unsafe extern "C" { fn signal(signal: i32, handler: usize) -> usize; }
+            const SIGTERM: i32 = 15;
+            const IGNORE: usize = 1;
+            assert_ne!(unsafe { signal(SIGTERM, IGNORE) }, usize::MAX);
+            fs::write("target/development-pending/driver-started", b"started").unwrap();
+            thread::sleep(Duration::from_secs(8));
+            fs::write("target/development-pending/driver-settled", b"settled").unwrap();
+            Some(0)
+        }
+        ("unconfirmed-driver", _) => Some(Command::new(env::var_os("COCKPIT_DEV_TEST_RUNTIME").unwrap())
+            .arg(first)
+            .args(arguments)
+            .env_remove("COCKPIT_DEV_TEST_MODE")
+            .status().unwrap().code().unwrap_or(1)),
+        _ => None,
+    }
 }

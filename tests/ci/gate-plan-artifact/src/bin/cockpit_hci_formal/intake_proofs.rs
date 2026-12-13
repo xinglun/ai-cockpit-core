@@ -554,6 +554,7 @@ const LOCAL_GATE_STOP: ProofRegistration = ProofRegistration {
 };
 
 const LOCAL_GATE_STOP_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/development_impact.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/gate_stop_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
