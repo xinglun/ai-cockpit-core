@@ -212,6 +212,23 @@ pub struct GateDefinition {
     pub impact_inputs: Option<Vec<String>>,
     #[serde(default)]
     pub impact_always: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_evidence: Vec<NativeEvidenceRequirement>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeEvidencePlatform {
+    Linux,
+    Macos,
+    Windows,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeEvidenceRequirement {
+    pub platform: NativeEvidencePlatform,
+    pub reason: String,
 }
 
 pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
@@ -866,6 +883,21 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
     }
     let mut ids = BTreeSet::new();
     for gate in &manifest.gates {
+        if !gate
+            .native_evidence
+            .windows(2)
+            .all(|pair| pair[0].platform < pair[1].platform)
+            || gate.native_evidence.iter().any(|requirement| {
+                requirement.reason.trim().is_empty()
+                    || requirement.reason.len() > 240
+                    || requirement.reason.chars().any(char::is_control)
+            })
+        {
+            return Err(GatePlanError::Manifest(format!(
+                "invalid native evidence declaration for {}",
+                gate.id
+            )));
+        }
         if gate.id.trim().is_empty() || !ids.insert(gate.id.clone()) {
             return Err(GatePlanError::Manifest(
                 "gate IDs must be sorted and unique".into(),
@@ -1782,6 +1814,7 @@ mod tests {
                     minimum_profile: "light".into(),
                     impact_inputs: None,
                     impact_always: false,
+                    native_evidence: Vec::new(),
                 },
                 GateDefinition {
                     category: "workspace".into(),
@@ -1792,6 +1825,7 @@ mod tests {
                     minimum_profile: "standard".into(),
                     impact_inputs: None,
                     impact_always: false,
+                    native_evidence: Vec::new(),
                 },
             ],
             pre_push_regressions: Vec::new(),

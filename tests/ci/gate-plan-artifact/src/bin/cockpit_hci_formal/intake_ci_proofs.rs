@@ -65,7 +65,16 @@ pub(super) const NATIVE_GATE_IMPACT_MEMBERSHIP: ProofRegistration = ProofRegistr
     assertion: "assert(selected)",
 };
 
+pub(super) const NATIVE_PREFLIGHT_EVIDENCE_GAP: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::candidate_evidence_gap_projection_requires_a_bound_native_result_to_be_clear",
+    negative: "parallel_candidate_impact_report::selected_native_gap_cannot_be_hidden_without_a_bound_native_result",
+    assertion: "assert(!reported)",
+};
+
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
     "crates/cockpit-cli/src/native_gate_execution.rs",

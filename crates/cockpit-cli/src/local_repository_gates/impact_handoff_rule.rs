@@ -32,3 +32,11 @@ macro_rules! selected_gate_membership {
 }
 
 pub(crate) use selected_gate_membership;
+
+macro_rules! must_report_native_evidence_gap {
+    ($selected:expr, $requires_native:expr, $has_bound_native_result:expr) => {
+        $selected && $requires_native && !$has_bound_native_result
+    };
+}
+
+pub(crate) use must_report_native_evidence_gap;

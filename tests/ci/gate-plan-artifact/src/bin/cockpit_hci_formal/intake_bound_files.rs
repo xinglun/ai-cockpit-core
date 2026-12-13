@@ -56,6 +56,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/tests/parallel_pr_conflict_handoff.rs",
     PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
     "crates/cockpit-cli/tests/parallel_wi_impact.rs",
     VERIFIED_NO_CHANGE_DEVELOPMENT.path,
     "crates/cockpit-cli/src/development_impact.rs",

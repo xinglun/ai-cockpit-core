@@ -4,6 +4,9 @@ use cockpit_verification::gate_plan::{
     GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST, WORKSPACE_CLIPPY_ID,
     load_manifest,
 };
+use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
+
+mod native_evidence;
 
 const DEPENDENCY_DIRECTION: &str = "ci_dependency_direction";
 const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
@@ -20,7 +23,7 @@ const CHECKS: [&str; 4] = [
 struct Source {
     base: String,
     head: String,
-    changed: Vec<String>,
+    changes: Vec<ChangedPath>,
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -66,29 +69,52 @@ fn source(root: &Path, base: &str, head: &str) -> Result<Source> {
                     "candidate source checks apply only to AI Cockpit Core"
                 );
             }
-            let changed = String::from_utf8(git(
+            let changes = git(
                 root,
                 &[
                     "diff",
-                    "--name-only",
+                    "--name-status",
                     "-z",
                     "--no-renames",
                     base,
                     head,
                     "--",
                 ],
-            )?)?
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect();
+            )?;
             Ok(Source {
                 base: base.into(),
                 head: head.into(),
-                changed,
+                changes: parse_changes(&changes)?,
             })
         },
     )
+}
+
+fn parse_changes(bytes: &[u8]) -> Result<Vec<ChangedPath>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut fields = bytes
+        .strip_suffix(b"\0")
+        .context("unterminated candidate Git change list")?
+        .split(|byte| *byte == 0);
+    let mut changes = Vec::new();
+    while let Some(status) = fields.next() {
+        let path = fields.next().context("missing candidate Git change path")?;
+        ensure!(!path.is_empty(), "empty candidate Git change path");
+        let kind = match status {
+            b"A" => ChangeKind::Added,
+            b"M" => ChangeKind::Modified,
+            b"D" => ChangeKind::Deleted,
+            b"T" => ChangeKind::Unknown,
+            _ => bail!("unexpected candidate Git change type"),
+        };
+        changes.push(ChangedPath {
+            path: std::str::from_utf8(path)?.into(),
+            kind,
+        });
+    }
+    Ok(changes)
 }
 
 fn registered<'a>(manifest: &'a GateManifest, id: &str) -> Result<&'a GateDefinition> {
@@ -197,7 +223,23 @@ pub(super) fn verify(
     let before = source(&root, base, head)?;
     let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
-    let gates = selected(&expected, &candidate, &before.changed)?;
+    let changed_paths = before
+        .changes
+        .iter()
+        .map(|change| change.path.clone())
+        .collect::<Vec<_>>();
+    let gates = selected(&expected, &candidate, &changed_paths)?;
+    ensure!(
+        candidate == expected,
+        "candidate evidence inventory differs from its trusted registration"
+    );
+    let gaps = native_evidence::discover(&expected, &before.changes);
+    if !gaps.required.is_empty() {
+        println!(
+            "candidate pre-CI native evidence: {}",
+            serde_json::to_string(&gaps.bind(base, head))?
+        );
+    }
     let cargo = (!gates.is_empty())
         .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
         .transpose()?;
@@ -262,6 +304,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn affected_native_effects_declare_what_their_evidence_must_demonstrate() {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let gates = manifest["gates"].as_array().unwrap();
+        for (id, platform, missing) in [
+            (
+                "ci_hci_batch_authority_inheritance",
+                "windows",
+                "real Git publication, filesystem custody and read-back",
+            ),
+            (
+                "ci_hci_composition_scope_handoff",
+                "linux",
+                "independent work proceeds after owner interruption",
+            ),
+        ] {
+            let definition = gates.iter().find(|gate| gate["id"] == id).unwrap();
+            let declared = definition["nativeEvidence"].as_array();
+            assert!(
+                declared.is_some_and(|evidence| evidence.iter().any(|item| {
+                    item["platform"] == platform
+                        && item["reason"]
+                            .as_str()
+                            .is_some_and(|reason| !reason.is_empty())
+                })),
+                "{id} cannot distinguish {platform} native evidence for {missing} from host compilation"
+            );
+        }
+    }
+
+    #[test]
     fn candidate_prechecks_bind_clean_exact_head_and_ancestral_base() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().canonicalize().unwrap();
@@ -289,7 +362,13 @@ mod tests {
         g(&["add", "."]);
         g(&["-c", "commit.gpgsign=false", "commit", "-qm", "candidate"]);
         let head = g(&["rev-parse", "HEAD"]);
-        assert_eq!(source(&root, &base, &head).unwrap().changed, ["README.md"]);
+        assert_eq!(
+            source(&root, &base, &head).unwrap().changes,
+            [ChangedPath {
+                path: "README.md".into(),
+                kind: ChangeKind::Added
+            }]
+        );
         assert!(source(&root, &head, &base).is_err());
         assert!(source(&root, &"f".repeat(40), &head).is_err());
         fs::write(root.join("untracked"), b"fixture uncommitted bytes").unwrap();

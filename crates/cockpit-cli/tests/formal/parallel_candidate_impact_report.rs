@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership};
+use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -36,6 +36,22 @@ verus! {
             impact.is_none() ==> selected == route_selected,
     {
         selected_gate_membership!(impact, route_selected)
+    }
+
+    fn candidate_evidence_gap_projection_requires_a_bound_native_result_to_be_clear(
+        selected: bool, requires_native: bool, bound_native_result: bool,
+    ) -> (reported: bool)
+        ensures
+            reported <==> selected && requires_native && !bound_native_result,
+            !selected ==> !reported,
+    {
+        must_report_native_evidence_gap!(selected, requires_native, bound_native_result)
+    }
+
+    #[cfg(cockpit_verus_native_preflight_evidence_negative)]
+    fn selected_native_gap_cannot_be_hidden_without_a_bound_native_result() {
+        let reported = candidate_evidence_gap_projection_requires_a_bound_native_result_to_be_clear(true, true, false);
+        proof { assert(!reported); }
     }
 
     #[cfg(cockpit_verus_native_gate_membership_negative)]

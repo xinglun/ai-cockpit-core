@@ -135,6 +135,7 @@ mod tests {
                 minimum_profile: "light".into(),
                 impact_inputs: None,
                 impact_always: false,
+                native_evidence: Vec::new(),
             },
             deferral: None,
         }
