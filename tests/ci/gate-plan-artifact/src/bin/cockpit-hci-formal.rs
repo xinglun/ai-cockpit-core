@@ -495,6 +495,7 @@ fn selected_proofs(
         if umbrella_source_has_unmapped_proof_impact
             || (path
                 != "crates/cockpit-repository/src/contract_amendment/activation_publication_rule.rs"
+                && !RULE_TEMPLATE_EXACT_LEAVES.contains(&path.as_str())
                 && EXTRACTED_SOURCE_FAMILIES.iter().any(|family| {
                     path.as_str() == *family
                         || path

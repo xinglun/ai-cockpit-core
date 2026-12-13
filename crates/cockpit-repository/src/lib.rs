@@ -1416,6 +1416,7 @@ mod repository_attachment;
 pub(crate) use repository_attachment::*;
 pub use repository_attachment::{
     attach, attach_with_development_base, attachment_requires_base_choice,
+    provide_initial_project_rule_template,
 };
 
 #[path = "repository_facade/repository_migration.rs"]

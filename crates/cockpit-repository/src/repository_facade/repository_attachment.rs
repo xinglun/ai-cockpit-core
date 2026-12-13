@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "repository_attachment/project_rule_template.rs"]
+mod project_rule_template;
+pub use project_rule_template::provide_initial_project_rule_template;
+
 pub fn attach(root: &Path) -> Result<AttachedProfile, ObserverError> {
     attach_with_initial_development_base(root, None)
 }

@@ -228,6 +228,12 @@ fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() 
     ] {
         assert!(root.join(artifact).is_file(), "{artifact}");
     }
+    let template = root.join(".ai/rules.template.toml");
+    let template_bytes =
+        fs::read(&template).expect("new CLI attachment must provide inert rules template");
+    let proposal = cockpit_repository::governance::project_rule_draft::review_cases::ProjectRuleReviewCases::parse_exact_candidate(&template_bytes).unwrap();
+    assert_eq!(proposal.rules().rules().len(), 0);
+    assert!(!root.join(".ai/governance/rules.toml").exists());
     let mcp_observe = || {
         let mut child = Command::new(binary)
             .args(["mcp", "--repo"])
@@ -254,6 +260,15 @@ fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() 
         json["result"]["structuredContent"].clone()
     };
     let structured = mcp_observe();
+    assert_eq!(fs::read(&template).unwrap(), template_bytes);
+    assert!(!root.join(".ai/governance/rules.toml").exists());
+
+    let user_template = b"# Maintainer-owned local template; not an active rule\n";
+    fs::write(&template, user_template).unwrap();
+    let _ = run(&["attach"]);
+    assert_eq!(fs::read(&template).unwrap(), user_template);
+    assert!(!root.join(".ai/governance/rules.toml").exists());
+
     assert_eq!(structured["snapshot"]["kind"], "profile_inventory");
     assert!(structured["snapshot"].get("treeDigest").is_none());
     assert_eq!(
@@ -308,6 +323,46 @@ fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() 
         "rev-parse,--is-inside-work-tree",
     ]);
     assert_eq!(calibrated["state"], "calibrated");
+    let blocked_root = fixture.path().join("template-obstruction");
+    let blocked_path = blocked_root.join(".ai/rules.template.toml");
+    #[cfg(unix)]
+    let outside_rule = {
+        fs::create_dir_all(blocked_root.join(".ai")).unwrap();
+        let outside_rule = fixture.path().join("untouched.toml");
+        fs::write(&outside_rule, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&outside_rule, &blocked_path).unwrap();
+        outside_rule
+    };
+    #[cfg(not(unix))]
+    fs::create_dir_all(&blocked_path).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&blocked_root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let blocked = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(&blocked_root)
+        .env("AI_COCKPIT_LANGUAGE", "en")
+        .output()
+        .unwrap();
+    assert!(blocked.status.success(), "{blocked:?}");
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("optional rule template was not written")
+    );
+    #[cfg(unix)]
+    {
+        assert_eq!(fs::read_link(&blocked_path).unwrap(), outside_rule);
+        assert_eq!(fs::read(outside_rule).unwrap(), b"untouched");
+    }
+    #[cfg(not(unix))]
+    assert!(blocked_path.is_dir());
+    assert!(blocked_root.join(".ai/cockpit.toml").is_file());
+    assert!(!blocked_root.join(".ai/governance/rules.toml").exists());
+
     let id = "WI-PROFILE-SCAN";
     run(&[
         "start",

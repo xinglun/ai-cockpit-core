@@ -757,3 +757,29 @@ pub(super) const EVIDENCE_OBSERVATION_ENTRY: (&str, &ProofRegistration, &[&str])
         "crates/cockpit-mcp/tests/security.rs",
     ],
 );
+
+const RULE_TEMPLATE_OFFER: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/project_rule_template_offer.rs",
+    positive: "project_rule_template_offer::only_an_initial_primary_attachment_may_offer_an_absent_template",
+    negative: "project_rule_template_offer::an_existing_template_cannot_be_replaced",
+    assertion: "assert(allowed)",
+};
+
+const RULE_TEMPLATE_WRITER_SOURCE: &str = "crates/cockpit-repository/src/repository_facade/repository_attachment/project_rule_template.rs";
+const RULE_TEMPLATE_DECISION_SOURCE: &str = "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs";
+
+pub(in super::super) const RULE_TEMPLATE_EXACT_LEAVES: &[&str] =
+    &[RULE_TEMPLATE_WRITER_SOURCE, RULE_TEMPLATE_DECISION_SOURCE];
+
+pub(super) const RULE_TEMPLATE_OFFER_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/repository_setup.rs",
+    RULE_TEMPLATE_WRITER_SOURCE,
+    RULE_TEMPLATE_DECISION_SOURCE,
+    "crates/cockpit-repository/src/governance/project_rule_draft/review_cases.rs",
+    "crates/cockpit-repository/tests/formal/project_rule_template_offer.rs",
+    "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
+    "crates/cockpit-cli/tests/observe.rs",
+];
+
+pub(super) const RULE_TEMPLATE_OFFER_ENTRY: (&str, &ProofRegistration, &[&str]) =
+    ("projectRuleTemplateOffer", &RULE_TEMPLATE_OFFER, RULE_TEMPLATE_OFFER_INPUTS);

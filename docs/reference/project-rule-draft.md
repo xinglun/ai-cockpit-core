@@ -14,6 +14,8 @@ verificationGate: docs_acceptance
 
 Use this reference only if your repository needs an extra restriction. In the planned design, basic protection on supported managed paths would not depend on project rules. See [Capabilities](../capabilities.md) for what AI Cockpit Core can enforce and what it can only detect.
 
+On first setup in the primary checkout, `attach` offers an empty optional starter at `.ai/rules.template.toml`. It is never read as the project’s rules and does not enable any checks. Leave it alone unless the project needs extra restrictions. If you use it, prepare the rule change at `.ai/governance/rules.toml` and add the required acceptance cases before submitting it.
+
 ## Preview: prepare a draft
 
 This draft is separate from the regular [repository configuration](../protocol/v1/specification.md). The proposed repository path is `.ai/governance/rules.toml`. The Core parser accepts the following example. The identifiers are examples, not claims about real resources or recipients; do not put paths, URLs, commands, or secrets in their place.

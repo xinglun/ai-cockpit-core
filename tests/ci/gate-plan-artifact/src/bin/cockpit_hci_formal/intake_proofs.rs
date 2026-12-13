@@ -15,6 +15,7 @@ use intake_composition_scope_proofs::{
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;
 pub(super) use intake_ci_proofs::{
+    RULE_TEMPLATE_EXACT_LEAVES,
     FILE_SIZE_EXIT, FILE_SIZE_NATIVE, FILE_SIZE_NATIVE_GATE, FILE_SIZE_PRODUCERS,
     TEST_FINDING_REVIEW_RECORD_INPUTS, MANAGED_VERIFICATION_PREREQUISITE,
     MANAGED_VERIFICATION_PREREQUISITE_INPUTS,
@@ -1805,6 +1806,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     intake_ci_proofs::PROBE_OUTCOME_PUBLICATION_ENTRY,
+    intake_ci_proofs::RULE_TEMPLATE_OFFER_ENTRY,
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
     ("parallelPrConflictHandoff", &PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS),
     ("parallelCandidateImpactReport", &PARALLEL_CANDIDATE_IMPACT_REPORT, PARALLEL_CANDIDATE_IMPACT_INPUTS),

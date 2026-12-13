@@ -15,6 +15,8 @@ verificationGate: docs_acceptance
 
 只有仓库需要额外限制时，才需要看这一页。按设计，在受支持的受管路径上，基本保护不需要配置项目规则。AI Cockpit Core 能强制哪些约束、哪些只能检测，见[功能与保证](../capabilities.zh-CN.md)。
 
+首次接入主工作区时，`attach` 会提供一个空的可选模板 `.ai/rules.template.toml`。模板不会被读取为项目规则，也不会启用任何规则。不需要额外限制就不用处理；需要时，在 `.ai/governance/rules.toml` 准备规则变更，补齐验收用例后再提交审核。
+
 ## 预览：准备草案
 
 草案与常规[仓库配置](../protocol/v1/specification.zh-CN.md)分开。草案路径是 `.ai/governance/rules.toml`。以下示例可由 Core 解析。标识符仅作示例，不代表实际数据或接收方；不要填入路径、URL、命令或秘密信息。

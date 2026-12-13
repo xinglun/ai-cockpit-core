@@ -1077,3 +1077,24 @@ fn rule_publication_requires_real_restart_case_in_single_unfiltered_execution() 
     assert!(observed_native_gate(&receipt, &manifest, id, Some(&impact), true).unwrap().is_none());
     assert!(observed_native_gate(&receipt, &manifest, id, Some(&impact), false).is_err());
 }
+
+#[test]
+fn project_rule_template_selects_exact_bound_formal_and_native_evidence() {
+    let kernel = "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs";
+    let entry = "crates/cockpit-repository/src/repository_facade/repository_attachment/project_rule_template.rs";
+    let gate = "ci_hci_repository_profile_adoption";
+    let manifest = current_manifest();
+    let native = exact_named_gate(&manifest, gate).unwrap();
+    assert_eq!(
+        named_native_gate_tests(gate),
+        Some(&["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"][..])
+    );
+    for path in [kernel, entry] {
+        assert_eq!(keys(Route::Quality, Some(&[path])), ["projectRuleTemplateOffer"]);
+        assert!(BOUND_FILES.contains(&path));
+        assert!(native["impactInputs"].as_array().unwrap().contains(&json!(path)));
+    }
+    let unknown_sibling = "crates/cockpit-repository/src/repository_facade/repository_attachment/unknown.rs";
+    assert_eq!(keys(Route::Quality, Some(&[unknown_sibling])), keys(Route::Release, None));
+    assert!(keys(Route::Release, None).contains(&"projectRuleTemplateOffer"));
+}
