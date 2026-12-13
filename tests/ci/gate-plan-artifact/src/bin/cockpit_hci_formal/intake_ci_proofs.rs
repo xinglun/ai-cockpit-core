@@ -745,6 +745,9 @@ pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE_INPUTS: &[&str] = &
     "crates/cockpit-agent/src/lib.rs",
     "crates/cockpit-protocol/src/lib.rs",
     "crates/cockpit-repository/src/status_projection.rs",
+    "crates/cockpit-cli/src/hosted_runtime_orchestrator.rs",
+    "crates/cockpit-cli/tests/hosted_runtime_artifacts.rs",
+    "crates/cockpit-cli/tests/support/hosted_runtime_fixture.rs",
 ];
 
 const EVIDENCE_OBSERVATION: ProofRegistration = ProofRegistration {

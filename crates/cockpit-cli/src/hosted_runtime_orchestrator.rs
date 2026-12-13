@@ -314,6 +314,19 @@ impl Orchestrator {
             .is_some_and(|actions| actions.iter().any(|value| value == action))
     }
 
+    fn stop_for_prepared_retry_hold(&mut self, status: &Value) -> bool {
+        if !cockpit_protocol::prepared_start_retry_is_held(status, &self.work_item_id) {
+            return false;
+        }
+        self.failure_reason = cockpit_protocol::PREPARED_START_RETRY_HOLD_BLOCKER.into();
+        self.verification_state = "held".into();
+        let _ = self.report();
+        eprintln!(
+            "Prepared start is paused; resolve the reported blocker before explicitly retrying this Work Item"
+        );
+        true
+    }
+
     fn report(&self) -> Result<OutputStatus> {
         let arguments = vec![
             OsString::from("__hosted-runtime-artifacts"),
@@ -460,6 +473,9 @@ impl Orchestrator {
             }
         };
         self.initial_actions = source_status["safeActions"].clone();
+        if self.stop_for_prepared_retry_hold(&source_status) {
+            return 1;
+        }
         if !self
             .query_validation(&self.invocation.source.clone(), "before")
             .is_ok_and(|status| status.success)
@@ -549,7 +565,10 @@ impl Orchestrator {
             }
             let execution_contract = self.execution.join(&self.invocation.contract_relative);
             let before_path = self.status_path("before");
-            let before = Self::read_json(&before_path).unwrap_or(Value::Null);
+            let before = self.valid_status(&before_path).unwrap_or(Value::Null);
+            if self.stop_for_prepared_retry_hold(&before) {
+                return 1;
+            }
             if Self::status_allows(&before, "run_preflight") {
                 self.preflight_state = "admitted".to_string();
                 let preflight = self
@@ -613,6 +632,9 @@ impl Orchestrator {
                 }
             };
             self.refreshed_actions = status_after["safeActions"].clone();
+            if self.stop_for_prepared_retry_hold(&status_after) {
+                return 1;
+            }
             if !Self::status_allows(&status_after, "run_verification") {
                 self.failure_reason = "run_verification_not_admitted_after_refresh".to_string();
                 let _ = self.report();

@@ -107,6 +107,9 @@ fn orchestrate(args: &[String], mode: &str) {
                 "sourceDigests": {"contract": contract_digest(repository, work_item), "repositorySnapshot": snapshot_digest},
                 "safeActions": actions
             });
+            if matches!((mode, count), ("prepared-held-source", 1) | ("prepared-held-isolated", 2) | ("prepared-held-after", 3)) {
+                status["blockers"] = json!(["prepared_start_retry_held"]);
+            }
             if count >= 4 {
                 status["verification"] = json!("verified");
                 status["evidenceFreshness"] = json!({"state": "fresh"});

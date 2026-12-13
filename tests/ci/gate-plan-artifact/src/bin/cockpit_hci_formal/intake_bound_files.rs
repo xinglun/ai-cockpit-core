@@ -75,6 +75,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-protocol/src/superseded_review.rs",
     CANDIDATE_PR_BASE.path,
     MANAGED_VERIFICATION_PREREQUISITE.path,
+    "crates/cockpit-cli/tests/hosted_runtime_artifacts.rs",
+    "crates/cockpit-cli/tests/support/hosted_runtime_fixture.rs",
     "crates/cockpit-cli/src/managed_verification_prerequisite_rule.rs",
     "crates/cockpit-cli/tests/managed_verification_deadline.rs",
     "crates/cockpit-cli/src/repository_gate_inventory/preflight.rs",

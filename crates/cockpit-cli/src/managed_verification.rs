@@ -640,15 +640,7 @@ fn prepared_retry_held(bytes: &[u8], work_item: &str) -> bool {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return false;
     };
-    value.get("workItemId").and_then(Value::as_str) == Some(work_item)
-        && value
-            .get("blockers")
-            .and_then(Value::as_array)
-            .is_some_and(|blockers| {
-                blockers.iter().any(|item| {
-                    item.as_str() == Some(cockpit_protocol::PREPARED_START_RETRY_HOLD_BLOCKER)
-                })
-            })
+    cockpit_protocol::prepared_start_retry_is_held(&value, work_item)
 }
 
 fn regular_non_symlink(path: &Path) -> bool {

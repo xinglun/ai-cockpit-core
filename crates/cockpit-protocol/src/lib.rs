@@ -2999,6 +2999,18 @@ pub struct WorkItemActionIssue {
 
 pub const PREPARED_START_RETRY_HOLD_BLOCKER: &str = "prepared_start_retry_held";
 
+pub fn prepared_start_retry_is_held(status: &serde_json::Value, work_item: &str) -> bool {
+    status.get("workItemId").and_then(serde_json::Value::as_str) == Some(work_item)
+        && status
+            .get("blockers")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|blockers| {
+                blockers
+                    .iter()
+                    .any(|item| item.as_str() == Some(PREPARED_START_RETRY_HOLD_BLOCKER))
+            })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkItemActionExplanation {

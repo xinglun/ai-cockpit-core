@@ -758,3 +758,42 @@ fn synthetic_hosted_runner_defers_worktree_for_receipt_consumer() {
         2
     );
 }
+
+#[test]
+fn hosted_verification_respects_prepared_hold_in_every_observed_checkout() {
+    for (mode, expected_status, expected_preflight) in [
+        ("prepared-held-source", 1, 0),
+        ("prepared-held-isolated", 2, 0),
+        ("prepared-held-after", 3, 1),
+    ] {
+        let fixture = HostedRunnerFixture::new(mode);
+        let before = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
+        let output = fixture.invoke(true, false);
+        let calls = fixture.calls();
+        let count = |action: &str| {
+            calls
+                .iter()
+                .filter(|args| args.first().is_some_and(|a| a == action))
+                .count()
+        };
+        assert_eq!(count("preflight"), expected_preflight, "{mode}: {calls:?}");
+        assert_eq!(count("verify"), 0, "{mode}: {calls:?}");
+        assert_eq!(
+            fs::read_to_string(&fixture.status_counter).unwrap(),
+            expected_status.to_string(),
+            "{mode}"
+        );
+        assert!(!output.status.success(), "{mode}: unexpected success");
+        assert_eq!(
+            fixture.report()["failureReason"],
+            "prepared_start_retry_held"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("resolve"), "{mode}: {stderr}");
+        assert_eq!(
+            git(&fixture.repository, &["worktree", "list", "--porcelain"]),
+            before,
+            "{mode}: worktree leaked"
+        );
+    }
+}
