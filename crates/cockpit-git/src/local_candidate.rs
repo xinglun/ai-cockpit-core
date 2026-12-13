@@ -120,19 +120,17 @@ struct CandidateGitLocks {
 
 impl CandidateGitLocks {
     fn owns(&self, path: &Path) -> bool {
-        if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        use std::io::{Seek, SeekFrom};
+        if !same_local_file_object(path, self.owner_id, self.identity) {
             return false;
         }
-        std::fs::File::open(path)
-            .and_then(|file| {
-                if (self.identity)(&file)? != self.owner_id {
-                    return Ok(false);
-                }
-                let mut content = Vec::new();
-                file.take(129).read_to_end(&mut content)?;
-                Ok(content == self.content)
-            })
-            .unwrap_or(false)
+        let mut owner = &self.owner;
+        let mut content = Vec::new();
+        owner
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| owner.take(129).read_to_end(&mut content))
+            .is_ok()
+            && content == self.content
     }
 
     fn still_held(&self) -> bool {
@@ -1506,7 +1504,8 @@ mod local_material_candidate_lock_tests {
             owner
         );
 
-        fs::write(&locks[0], b"separate fixture owner").unwrap();
+        let foreign_bytes = fs::read(&marker).unwrap();
+        fs::write(&locks[0], &foreign_bytes).unwrap();
         let foreign = file_object(&fs::File::open(&locks[0]).unwrap()).unwrap();
         assert_ne!(foreign, owner);
         assert_eq!(
@@ -1520,7 +1519,7 @@ mod local_material_candidate_lock_tests {
             file_object(&fs::File::open(&locks[0]).unwrap()).unwrap(),
             foreign
         );
-        assert_eq!(fs::read(&locks[0]).unwrap(), b"separate fixture owner");
+        assert_eq!(fs::read(&locks[0]).unwrap(), foreign_bytes);
         fs::remove_file(&locks[0]).unwrap();
         let retried = CandidateGitLocks::acquire(directory.path(), reservation).unwrap();
         assert!(retried.still_held());
