@@ -273,7 +273,19 @@ fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
     );
     let c_passed: Value = serde_json::from_slice(&c_passed.stdout).unwrap();
     assert_eq!(c_passed["result"]["processesSpawned"], 1);
-    assert_eq!(c_passed["result"]["passed"], true);
+    let result = &c_passed["result"];
+    let node = &result["executionRecords"][0];
+    assert_eq!(
+        result["passed"],
+        true,
+        "independent synthetic C failed: failure={}, execution={}, cleanup={}, node exit={}, signal={}, timed out={}",
+        result["failure"],
+        result["executionOutcome"],
+        result["cleanupDisposition"],
+        node["exitCode"],
+        node["terminationSignal"],
+        node["timedOut"]
+    );
     assert!(!claim_path.exists() && !armed_path.exists());
     fs::write(&claim_path, &claim).unwrap();
     fs::write(&armed_path, &armed).unwrap();

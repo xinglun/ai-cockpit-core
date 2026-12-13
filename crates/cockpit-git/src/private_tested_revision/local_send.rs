@@ -223,6 +223,9 @@ fn private_send_config(root: &Path, timeout: Duration) -> bool {
                     let Some(separator) = entry.iter().position(|byte| *byte == b'\n') else {
                         return false;
                     };
+                    if &entry[..separator] == b"core.symlinks" {
+                        return &entry[separator + 1..] == b"false";
+                    }
                     matches!(
                         &entry[..separator],
                         b"core.repositoryformatversion"
@@ -236,4 +239,38 @@ fn private_send_config(root: &Path, timeout: Duration) -> bool {
                 })
             })
     })
+}
+
+#[cfg(test)]
+mod private_init_config_tests {
+    use super::*;
+
+    #[test]
+    fn git_generated_no_symlink_capability_must_not_refuse_an_owned_refs_only_transport() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let git = |args: &[&str]| {
+            let result = bounded_process_output_with_timeout(
+                private_git_command(root, args),
+                4 * 1024,
+                Duration::from_secs(10),
+            )
+            .unwrap();
+            assert!(result.success, "{args:?}");
+        };
+        git(&["init", "-q", "--template="]);
+        assert!(private_send_config(root, Duration::from_secs(10)));
+        git(&["config", "--local", "core.symlinks", "false"]);
+        assert!(
+            private_send_config(root, Duration::from_secs(10)),
+            "a Git-generated filesystem capability is not an external transport override"
+        );
+        git(&["config", "--local", "core.symlinks", "true"]);
+        assert!(!private_send_config(root, Duration::from_secs(10)));
+        git(&["config", "--local", "core.symlinks", "false\ntrue"]);
+        assert!(!private_send_config(root, Duration::from_secs(10)));
+        git(&["config", "--local", "core.symlinks", "false"]);
+        git(&["config", "--local", "core.hooksPath", "unexpected-hooks"]);
+        assert!(!private_send_config(root, Duration::from_secs(10)));
+    }
 }
