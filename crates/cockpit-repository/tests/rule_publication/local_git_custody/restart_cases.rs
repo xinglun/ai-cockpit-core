@@ -104,7 +104,13 @@ fn signed_stale_epoch_after_reopen_is_denied_and_lost_reply_never_republishes() 
         call_with(
             &binary,
             temp.path(),
-            &["init", "--bare", "-q", "synthetic.git"],
+            &[
+                "init",
+                "--bare",
+                "--ref-format=files",
+                "-q",
+                "synthetic.git"
+            ],
             b""
         )
         .status
@@ -112,7 +118,7 @@ fn signed_stale_epoch_after_reopen_is_denied_and_lost_reply_never_republishes() 
     );
     let open = || Store {
         root: &storage,
-        binary: fixture_binary(),
+        binary: binary.clone(),
         endpoint: sha("fixed fixture endpoint"),
     };
     let initial = State {
@@ -143,6 +149,7 @@ fn signed_stale_epoch_after_reopen_is_denied_and_lost_reply_never_republishes() 
         published_request_with_reply_lost(&store, &journal, &approved);
     }
     let h1 = store.head();
+    assert_ne!(h1, h0, "the lost reply must follow a committed publication");
     assert_eq!(store.git(&["rev-parse", &format!("{h1}^")], b""), h0);
     let first_state = store.read(&h1);
     let active = first_state.active.unwrap();

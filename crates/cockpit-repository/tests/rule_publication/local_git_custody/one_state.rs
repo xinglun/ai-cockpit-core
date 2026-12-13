@@ -59,9 +59,14 @@ impl Store<'_> {
             time::Duration,
         };
         const READY: &[u8] = b"start: ok\nprepare: ok\n";
-        if self.git(&["rev-parse", "--show-ref-format"], b"") != "files" {
-            return false;
-        }
+        const READY_CRLF: &[u8] = b"start: ok\r\nprepare: ok\r\n";
+        let format = self.git(&["rev-parse", "--show-ref-format"], b"");
+        assert_eq!(
+            format,
+            "files",
+            "one-state fixture requires the files ref backend before preparing ({})",
+            self.binary.display()
+        );
         struct Transaction(std::process::Child);
         impl Drop for Transaction {
             fn drop(&mut self) {
@@ -86,7 +91,7 @@ impl Store<'_> {
         let (send, recv) = mpsc::sync_channel(1);
         let reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let mut bounded = BufReader::new((&mut output).take(READY.len() as u64));
+            let mut bounded = BufReader::new((&mut output).take(READY_CRLF.len() as u64));
             let _ = bounded.read_until(b'\n', &mut bytes);
             let _ = bounded.read_until(b'\n', &mut bytes);
             let _ = send.send((bytes, output));
@@ -94,17 +99,28 @@ impl Store<'_> {
         let Ok((ready, _output)) = recv.recv_timeout(Duration::from_secs(5)) else {
             drop(transaction);
             let _ = reader.join();
-            return false;
+            panic!("one-state Git fixture did not acknowledge prepare before its deadline");
         };
         let _ = reader.join();
-        if ready != READY || !self.root.join(format!("{REF}.lock")).is_file() {
+        if !matches!(ready.as_slice(), READY | READY_CRLF) {
+            eprintln!("one-state Git fixture did not acknowledge prepare: {ready:?}");
             return false;
         }
+        assert!(
+            self.root.join(format!("{REF}.lock")).is_file(),
+            "one-state Git fixture acknowledged prepare without holding the ref lock"
+        );
         let kind = self.call(&["symbolic-ref", "--quiet", "--no-recurse", REF], b"");
         if kind.status.code() != Some(1) || !kind.stdout.is_empty() || !kind.stderr.is_empty() {
             let _ = input.write_all(b"abort\n");
             drop(input);
             let _ = transaction.0.wait();
+            assert!(
+                kind.status.success() && !kind.stdout.is_empty() && kind.stderr.is_empty(),
+                "one-state Git fixture could not observe the locked ref kind (status {:?}, stderr bytes {})",
+                kind.status.code(),
+                kind.stderr.len()
+            );
             return false;
         }
         if !check_locked() {
@@ -351,19 +367,27 @@ impl AuthenticatedRuleSupervisorSession for Grant {
 
 #[cfg(unix)]
 fn fixture_binary() -> std::path::PathBuf {
-    let fixed = option_env!("COCKPIT_FIXTURE_GIT_BINARY").unwrap_or("/usr/bin/git");
-    let path = Path::new(fixed);
-    assert!(path.is_absolute());
-    let binary = path.canonicalize().unwrap();
-    if let Some(expected) = option_env!("COCKPIT_FIXTURE_GIT_DIGEST") {
-        assert_eq!(
-            Digest::sha256_bytes(&fs::read(&binary).unwrap()).as_str(),
-            expected
-        );
-    } else {
-        assert!(option_env!("COCKPIT_FIXTURE_GIT_BINARY").is_none());
+    match (
+        option_env!("COCKPIT_FIXTURE_GIT_BINARY"),
+        option_env!("COCKPIT_FIXTURE_GIT_DIGEST"),
+    ) {
+        (Some(path), Some(expected)) => {
+            let path = Path::new(path);
+            assert!(path.is_absolute());
+            let binary = path.canonicalize().unwrap();
+            assert_eq!(
+                Digest::sha256_bytes(&fs::read(&binary).unwrap()).as_str(),
+                expected
+            );
+            binary
+        }
+        (None, None) => std::env::split_paths(&std::env::var_os("PATH").expect("native test PATH"))
+            .map(|dir| dir.join("git"))
+            .filter(|candidate| candidate.is_absolute() && candidate.is_file())
+            .find_map(|candidate| candidate.canonicalize().ok())
+            .expect("one-state fixture requires an absolute native Git executable on PATH"),
+        _ => panic!("one-state fixture Git override requires both an absolute path and its digest"),
     }
-    binary
 }
 
 #[cfg(unix)]
@@ -380,7 +404,7 @@ fn one_state_ref_revocation_preserves_the_active_rule_and_original_receipt() {
         call_with(
             &binary,
             fixture.path(),
-            &["init", "--bare", "-q", "remote.git"],
+            &["init", "--bare", "--ref-format=files", "-q", "remote.git"],
             b""
         )
         .status
