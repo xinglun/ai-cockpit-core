@@ -90,6 +90,7 @@ pub(super) const VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/incremental_impact.rs",
     "crates/cockpit-verification/src/incremental_impact/verified_no_change_rule.rs",
     "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs",
+    "crates/cockpit-cli/tests/support/native_local_gate_process.rs",
 ];
 
 pub(super) const HOSTED_PROOF_IMPACT_OBSERVATION: ProofRegistration = ProofRegistration {

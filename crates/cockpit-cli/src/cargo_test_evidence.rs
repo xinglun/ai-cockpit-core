@@ -235,6 +235,78 @@ mod tests {
     }
 
     #[test]
+    fn registered_unix_development_gate_rejects_zero_and_partial_execution() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .unwrap();
+        let id = "ci_hci_verified_no_change_development";
+        let typed_manifest = cockpit_verification::gate_plan::load_manifest(
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        )
+        .unwrap();
+        let required = typed_manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
+        let select = |path: &str, release| {
+            use cockpit_verification::incremental_impact::{
+                ChangeKind, ChangedPath, select_manifest_development_gates,
+            };
+            select_manifest_development_gates(
+                &typed_manifest,
+                &required,
+                &[ChangedPath {
+                    path: path.into(),
+                    kind: ChangeKind::Modified,
+                }],
+                release,
+            )
+            .gate_ids
+            .iter()
+            .any(|selected| selected == id)
+        };
+        assert!(select(
+            "crates/cockpit-cli/tests/support/native_local_gate_process.rs",
+            false
+        ));
+        assert!(!select("docs/reference/parallel-work-items.md", false));
+        assert!(select("docs/reference/parallel-work-items.md", true));
+        let definition = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == id)
+            .unwrap();
+        let command: Vec<String> = serde_json::from_value(definition["command"].clone()).unwrap();
+        let zero = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out";
+        assert!(require_execution(id, &command, zero).is_err());
+        let mut names = command
+            .iter()
+            .skip_while(|arg| *arg != "--")
+            .skip(1)
+            .filter(|arg| *arg != "--exact")
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 3);
+        let full = names
+            .iter()
+            .map(|name| format!("test {name} ... ok\n"))
+            .collect::<String>()
+            + "test result: ok. 3 passed; 0 failed; 0 ignored";
+        assert!(require_execution(id, &command, &full).is_ok());
+        for omitted in names.drain(..) {
+            let missing = full
+                .replace(&format!("test {omitted} ... ok\n"), "")
+                .replace("3 passed", "2 passed");
+            assert!(
+                require_execution(id, &command, &missing).is_err(),
+                "{omitted}"
+            );
+        }
+    }
+
+    #[test]
     fn gate_requires_real_successful_tests_and_each_exact_selector() {
         let exact = argv(&["cargo", "test", "--", "--exact", "a", "b"]);
         let empty = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s";

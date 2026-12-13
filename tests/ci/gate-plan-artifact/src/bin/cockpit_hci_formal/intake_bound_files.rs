@@ -41,6 +41,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/src/dispatch/gate_routing.rs",
     "crates/cockpit-verification/src/incremental_impact/verified_no_change_rule.rs",
     "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs",
+    "crates/cockpit-cli/tests/support/native_local_gate_process.rs",
     "crates/cockpit-git/src/bounded_process.rs",
     "crates/cockpit-repository/src/collaboration/composition_supervision/composition_parent_observation_tests.rs",
     "crates/cockpit-cli/tests/verify_rejected_route_parity.rs",

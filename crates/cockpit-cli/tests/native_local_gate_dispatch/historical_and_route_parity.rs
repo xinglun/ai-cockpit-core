@@ -3479,9 +3479,7 @@ fn unconfirmed_development_driver_cancellation_preserves_original_receipt() {
     use rustix::process::{Pid, Signal, kill_process};
     use std::time::{Duration, Instant};
 
-    let root = fixture_with_gate_commands(
-        json!(["true"]), json!(["false"]), "Cargo.toml", false,
-    );
+    let root = fixture_with_gate_commands(json!(["true"]), json!(["false"]), "Cargo.toml", false);
     let output = root.path().join("target/development-pending");
     fs::create_dir_all(&output).unwrap();
     let (_tools, delegate) = native_dispatch_executable();
@@ -3493,25 +3491,39 @@ fn unconfirmed_development_driver_cancellation_preserves_original_receipt() {
         .current_dir(root.path())
         .env("COCKPIT_DEV_TEST_RUNTIME", binary)
         .env("COCKPIT_DEV_TEST_MODE", "unconfirmed-driver")
-        .args(["__development-impact", "--repo"]).arg(root.path())
-        .args(["--base", "HEAD~1", "--manifest"]).arg(root.path().join("tests/ci/repository_gate_manifest.json"))
-        .arg("--binary").arg(&delegate)
-        .arg("--output-dir").arg(&output)
-        .arg("--result").arg(&result)
+        .args(["__development-impact", "--repo"])
+        .arg(root.path())
+        .args(["--base", "HEAD~1", "--manifest"])
+        .arg(root.path().join("tests/ci/repository_gate_manifest.json"))
+        .arg("--binary")
+        .arg(&delegate)
+        .arg("--output-dir")
+        .arg(&output)
+        .arg("--result")
+        .arg(&result)
         .args(["--gate-timeout-seconds", "30"])
-        .spawn().unwrap();
+        .spawn()
+        .unwrap();
     let launch_deadline = Instant::now() + Duration::from_secs(15);
     while !output.join("driver-started").exists() {
         assert!(child.try_wait().unwrap().is_none(), "driver did not start");
-        assert!(Instant::now() < launch_deadline, "driver did not start before fixture cutoff");
+        assert!(
+            Instant::now() < launch_deadline,
+            "driver did not start before fixture cutoff"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let cancelled = Instant::now();
     let owner = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
     kill_process(owner, Signal::INT).unwrap();
     let status = loop {
-        if let Some(status) = child.try_wait().unwrap() { break status; }
-        assert!(cancelled.elapsed() < Duration::from_secs(7), "owner cancellation did not return within grace");
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            cancelled.elapsed() < Duration::from_secs(7),
+            "owner cancellation did not return within grace"
+        );
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(status.code(), Some(1));
@@ -3519,10 +3531,77 @@ fn unconfirmed_development_driver_cancellation_preserves_original_receipt() {
     assert_eq!(result["gateReportState"], "pending");
     assert_eq!(result["coverageClaimed"], false);
     assert_eq!(result["passed"], false);
-    assert_eq!(result["failureRoots"][0]["code"], "development_owner_observation_pending");
+    assert_eq!(
+        result["failureRoots"][0]["code"],
+        "development_owner_observation_pending"
+    );
     assert_eq!(fs::read(old).unwrap(), b"original receipt");
     while !output.join("driver-settled").exists() {
-        assert!(cancelled.elapsed() < Duration::from_secs(15), "fixture driver did not settle");
+        assert!(
+            cancelled.elapsed() < Duration::from_secs(15),
+            "fixture driver did not settle"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn development_planning_stall_is_bounded_without_replacing_gate_receipts() {
+    use std::time::{Duration, Instant};
+
+    let checkout = tempfile::tempdir().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    git(
+        &root,
+        &["config", "user.name", "Isolated Development Fixture"],
+    );
+    git(
+        &root,
+        &[
+            "config",
+            "user.email",
+            "development-fixture@example.invalid",
+        ],
+    );
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    fs::write(root.join("manifest.json"), "{}").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "first"]);
+    let output_dir = root.join("target/development");
+    fs::create_dir_all(&output_dir).unwrap();
+    let report = output_dir.join("gates.json");
+    fs::write(&report, b"original gate receipt").unwrap();
+    let (_tools, stalled) = native_dispatch_executable();
+
+    let result = output_dir.join("result.json");
+    let started = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .env("COCKPIT_DEV_TEST_MODE", "stalled-planning")
+        .args(["__development-impact", "--repo"])
+        .arg(&root)
+        .args(["--base", "HEAD", "--manifest"])
+        .arg(root.join("manifest.json"))
+        .arg("--binary")
+        .arg(&stalled)
+        .arg("--output-dir")
+        .arg(&output_dir)
+        .arg("--result")
+        .arg(&result)
+        .args(["--gate-timeout-seconds", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(output_dir.join("planner-started").exists());
+    assert!(!output_dir.join("impact.json").exists());
+    assert_eq!(fs::read(report).unwrap(), b"original gate receipt");
+    let report: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+    assert_eq!(report["passed"], false);
+    assert_ne!(report["coverageClaimed"], true);
+    assert!(
+        report["diagnostic"].as_str().unwrap().contains("planning"),
+        "{report}"
+    );
 }

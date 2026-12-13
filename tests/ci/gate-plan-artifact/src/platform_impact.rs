@@ -36,9 +36,10 @@ fn reviewed_platform_inputs(path: &str) -> Option<u8> {
         "crates/cockpit-repository/src/test_windows_junction.rs" => {
             Some(WINDOWS_REPOSITORY_LIBRARY)
         }
-        "crates/cockpit-verification/src/composition/macos_observation_path_tests.rs" => {
-            Some(MAC_WORKSPACE)
-        }
+        "crates/cockpit-verification/src/composition/macos_observation_path_tests.rs"
+        | "crates/cockpit-cli/tests/native_local_gate_dispatch.rs"
+        | "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs"
+        | "crates/cockpit-cli/tests/support/native_local_gate_process.rs" => Some(MAC_WORKSPACE),
         "crates/cockpit-release/tests/archive.rs" => Some(WINDOWS_BOUNDARIES | MAC_WORKSPACE),
         "crates/cockpit-release/src/sbom.rs" => {
             Some(WINDOWS_BOUNDARIES | MAC_WORKSPACE | LINUX_SBOM_SMOKE)
@@ -133,6 +134,27 @@ mod tests {
             }
         );
         assert_eq!(selected("push", mac), neutral);
+    }
+
+    #[test]
+    fn unix_development_tests_select_mac_only_from_native_platform_matrix() {
+        for path in [
+            "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+            "crates/cockpit-cli/tests/native_local_gate_dispatch/historical_and_route_parity.rs",
+            "crates/cockpit-cli/tests/support/native_local_gate_process.rs",
+        ] {
+            assert_eq!(
+                selected("pull_request", path),
+                PlatformSelection::from_mask("pull_request", MAC_WORKSPACE, false)
+            );
+        }
+        assert!(
+            selected(
+                "pull_request",
+                "crates/cockpit-cli/src/development_impact.rs"
+            )
+            .full
+        );
     }
 
     #[test]

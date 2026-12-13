@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_verified_no_change_development",
     "ci_hci_configured_ssh_target",
     "ci_hci_project_rule_candidate_certificate",
     "ci_hci_isolated_staged_rule_tree",
@@ -310,7 +311,11 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
     (
         "ci_hci_verified_no_change_development",
-        &["historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates"],
+        &[
+            "historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates",
+            "historical_and_route_parity::development_planning_stall_is_bounded_without_replacing_gate_receipts",
+            "historical_and_route_parity::unconfirmed_development_driver_cancellation_preserves_original_receipt",
+        ],
     ),
     ("ci_hci_mcp_batch_manifest_review", &["explicit_batch_authorization_manifest_has_cli_mcp_parity"]),
     ("ci_hci_mcp_explicit_verification_admission", &["repository_bound_verify_rejects_missing_custom_evidence_before_spawning"]),
@@ -366,7 +371,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_exact_review_close", &["superseded_review::tests::observation_only_host_never_claims_or_sends_even_with_matching_head", "superseded_review::tests::a_capable_host_requires_independently_approved_head_before_claiming", "superseded_review::tests::an_atomic_adapter_rejects_a_head_change_after_the_last_observation", "hosted_review_api::tests::builtin_review_adapters_are_observation_only"]),
     ("ci_hci_outcome_dispatch_journal", &["accepted_effect_with_lost_receipt_is_not_resent_and_does_not_block_another_wi", "exact_transport_readback_advances_only_to_unsent_part_and_terminal_never_resends", "legacy_partial_progress_is_unknown_not_failed_and_cannot_resend", "process_cut_after_external_effect_keeps_exact_pending_marker_for_next_invocation", "linked_worktrees_share_exact_delivery_lock_without_blocking_another_wi"]),
     ("ci_hci_outcome_dispatch_origin", &["interrupted_host_effect_remains_pending_without_resend_or_rearchive", "historical_outcome_missing_transport_origin_cannot_resend_erased_delivery_history", "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp"]),
-    ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence", "development_impact::tests::development_driver_does_not_claim_cleanup_from_a_terminal_status_alone"]),
+    ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence", "development_impact::tests::development_driver_does_not_claim_cleanup_from_a_terminal_status_alone", "cargo_test_evidence::tests::registered_unix_development_gate_rejects_zero_and_partial_execution"]),
     ("ci_hci_retained_verification_generation", &["lifecycle::verification_publication::verification_retained_generation_tests::explicit_full_capture_recovers_first_record_without_rerunning_verification"]),
     ("ci_hci_outcome_receipt_route", &["mcp_return_only_outcome_does_not_reflect_client_claimed_host_acknowledgement"]),
     ("ci_hci_parallel_slot_authority", &["withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrelated_work_continue"]),
