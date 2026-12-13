@@ -106,7 +106,7 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
         &challenge,
         deadline,
         |prepared, gate, cutoff, report| {
-            super::ordinary_progress::emit(&challenge.nonce, &gate.id, || {
+            super::super::ordinary_progress::emit(&challenge.nonce, &gate.id, || {
                 execute_gate(prepared, gate, cutoff, report)
             })
         },

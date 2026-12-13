@@ -29,8 +29,6 @@ pub(crate) mod ordinary_owner;
 #[cfg(target_os = "linux")]
 mod ordinary_parent;
 #[cfg(target_os = "linux")]
-pub(super) mod ordinary_progress;
-#[cfg(target_os = "linux")]
 pub(crate) mod ordinary_step_clock;
 #[cfg(target_os = "linux")]
 mod session;

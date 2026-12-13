@@ -19,7 +19,7 @@ use std::{
     process::{Child, ExitStatus},
 };
 
-pub(super) const MAX_OWNER_LIFETIME: Duration = Duration::from_secs(45 * 60);
+const MAX_OWNER_LIFETIME: Duration = Duration::from_secs(45 * 60);
 const MAX_REQUEST_BYTES: u64 = 80 * 1024;
 const MAX_INNER_BYTES: usize = 32 * 1024;
 const MAX_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
@@ -208,7 +208,12 @@ fn observe_cutoff(owners: &mut [OwnerProcess], binding: ProgressBinding<'_>) -> 
                     (binding.workspace_nonce, workspace_gate.as_slice())
                 }
             };
-            let latest = super::ordinary_progress::read(&owner.stderr, nonce, gates);
+            let latest = super::super::ordinary_progress::read(
+                &owner.stderr,
+                nonce,
+                gates,
+                MAX_OWNER_LIFETIME.as_millis(),
+            );
             let state = owner.child.try_wait();
             json!({
                 "lane": owner.lane,

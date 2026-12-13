@@ -202,7 +202,7 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
     let deadline = challenge_deadline(&challenge)?;
     let current = std::env::current_dir()?.canonicalize()?;
     let (capture, binding) = verify_private_source(&challenge, &current, deadline)?;
-    let report = super::hosted::ordinary_progress::emit(
+    let report = super::ordinary_progress::emit(
         &challenge.nonce,
         crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID,
         || {
