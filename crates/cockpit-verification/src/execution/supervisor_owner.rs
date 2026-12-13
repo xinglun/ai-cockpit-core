@@ -877,6 +877,10 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
         return None;
     }
     let deadline = Instant::now() + grace;
+    let terminal_ready_after_exit = || {
+        messages.is_some_and(|messages| messages.pump().is_ok() && messages.completed_naturally())
+            && Instant::now() < deadline
+    };
     let signal_at = deadline - grace.min(SUPERVISOR_PROTOCOL_CLOSE_GRACE);
     let mut signalled = false;
     loop {
@@ -898,10 +902,7 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
             }
         } else {
             match observe(child) {
-                Ok(true)
-                    if messages
-                        .is_some_and(VerificationSupervisorMessages::completed_naturally) =>
-                {
+                Ok(true) if terminal_ready_after_exit() => {
                     return reap(child).ok().flatten();
                 }
                 Ok(true) => {
@@ -930,9 +931,12 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
                 }
             }
             if !signalled && Instant::now() >= signal_at {
-                *forced_termination = true;
                 match observe(child) {
+                    Ok(true) if terminal_ready_after_exit() => {
+                        return reap(child).ok().flatten();
+                    }
                     Ok(_) => {
+                        *forced_termination = true;
                         #[cfg(target_os = "macos")]
                         {
                             let signal = mac_signal_owned_group(child, child_id);
@@ -950,7 +954,10 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
                         signalled = true;
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return None,
+                    Err(_) => {
+                        *forced_termination = true;
+                        return None;
+                    }
                 }
             }
         }
@@ -1143,3 +1150,7 @@ fn supervised_pre_spawn_hold_preserves_reason_without_spawn_or_observation() {
         "\nerror: verification_restart_held:held-node: original attempt custody is unconfirmed"
     );
 }
+
+#[cfg(all(test, unix))]
+#[path = "supervisor_cancellation_eof_tests.rs"]
+mod supervisor_cancellation_eof_tests;
