@@ -619,17 +619,24 @@ fn fresh_archive_instructs_the_agent_to_share_one_official_outcome_summary() {
     let finished = run_json(binary, repo.path(), &["finish", "--id", id, "--json"]);
     assert!(finished.get("conversationHandoff").is_none());
 
-    let archive = run_json(
-        binary,
-        repo.path(),
-        &["archive", "--id", id, "--json", "--language", "en"],
-    );
+    let archive = Command::new(binary)
+        .args(["archive", "--id", id, "--json", "--repo"])
+        .arg(repo.path())
+        .current_dir(repo.path())
+        .env("AI_COCKPIT_LANGUAGE", "en")
+        .output()
+        .unwrap();
+    assert!(archive.status.success(), "{archive:?}");
+    let archive: serde_json::Value = serde_json::from_slice(&archive.stdout).unwrap();
     let archive_digest = archive["outcomeDelivery"]["archiveIdentity"].clone();
     let handoff = archive
         .get("conversationHandoff")
         .expect("one new archive action");
     assert_eq!(handoff["action"], "present_outcome_summary_now");
     assert_eq!(handoff["audience"], "current_conversation");
+    assert_eq!(handoff["replyLanguage"]["mode"], "current_conversation");
+    assert!(handoff["replyLanguage"]["explicitLanguage"].is_null());
+    assert_eq!(archive["outcomeDelivery"]["language"], "en");
     assert_eq!(handoff["archiveIdentity"], archive_digest);
     let inline = handoff
         .get("inlineSummary")

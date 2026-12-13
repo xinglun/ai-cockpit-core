@@ -698,6 +698,16 @@ fn run_linked_finish_case(corrected: bool) {
             .pointer(handoff["inlineSummary"]["factsRef"].as_str().unwrap())
             .unwrap();
         assert_eq!(facts["probeSummary"], *probes);
+        assert_eq!(handoff["replyLanguage"]["mode"], "explicit");
+        assert_eq!(handoff["replyLanguage"]["explicitLanguage"], "en");
+        let reply = &handoff["inlineSummary"]["probeReply"];
+        assert_eq!(
+            reply["updated"], probes["updated"],
+            "the active session needs the recorded update names and references inline"
+        );
+        assert_eq!(reply["remaining"], probes["remaining"]);
+        let instruction = reply["instruction"].as_str().unwrap();
+        assert!(instruction.contains("name each recorded update"));
         assert!(
             facts["probeSummary"]["updated"][0]["probeId"]
                 .as_str()

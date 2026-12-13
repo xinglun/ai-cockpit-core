@@ -347,7 +347,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_target_observation_budget", &["collaboration::outcome_publication_tests::stalled_composition_target_git_is_bounded_and_releases_shared_phase"]),
     ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
-    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller", "linked_declaration_is_enforced_at_finish_not_during_verification", "linked_notice_is_returned_only_to_the_current_implementer_plan"]),
+    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller", "linked_declaration_is_enforced_at_finish_not_during_verification", "linked_notice_is_returned_only_to_the_current_implementer_plan", "fresh_archive_instructs_the_agent_to_share_one_official_outcome_summary"]),
     ("ci_hci_ordinary_archive_manifest_origin", &[
         "resource_lifecycle::post_merge_sync_tests::archive_manifest_origin_tests::native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift",
         "resource_lifecycle::post_merge_sync_tests::schema_v3_same_green_finish_requires_valid_material",
