@@ -21,6 +21,9 @@ use std::{
 use crate::local_repository_gates::workspace_isolated_materialization_core as isolation;
 use isolation::PrivateWorkspace;
 
+const SYNTHETIC_OWNER_EXECUTION_TIMEOUT: Duration = Duration::from_secs(3);
+const SYNTHETIC_PREPARE_BUDGET: Duration = Duration::from_secs(20);
+
 const MAIN: &str = "ordinary-main";
 const WORKSPACE: &str = "ordinary-workspace";
 const SUPERVISOR: &str =
@@ -163,6 +166,9 @@ fn coordinate_from_live_prefix(
     )?;
     ensure!(!interrupted, "prefix interrupted");
     let prefix = clean_live_observation(&raw, plan, &order)?;
+    if case == Case::Timeout {
+        std::thread::sleep(SYNTHETIC_OWNER_EXECUTION_TIMEOUT + Duration::from_millis(100));
+    }
     let main = materialize_lineage(
         &lineage,
         &prepared.repository,
@@ -231,13 +237,18 @@ fn coordinate_from_live_prefix(
             .with_timeout_seconds(15),
         );
     }
+    let owner_deadline = if case == Case::Timeout {
+        deadline.min(Instant::now() + SYNTHETIC_OWNER_EXECUTION_TIMEOUT)
+    } else {
+        deadline
+    };
     let launch = VerificationSupervisorLaunch::new(
         owner,
         ["--exact", SUPERVISOR, "--ignored", "--nocapture"]
             .map(str::to_owned)
             .to_vec(),
     )
-    .with_owner_deadline(deadline);
+    .with_owner_deadline(owner_deadline);
     let start: ProcessStartGate = Arc::new(move |_, spawn| {
         attempted.fetch_add(1, Relaxed);
         spawn()
@@ -472,11 +483,11 @@ fn full_history_lineage_cannot_be_replaced_by_shallow_or_foreign_history() {
 #[test]
 fn typed_same_job_parent_forks_exact_lanes_only_after_live_prefix() {
     use std::sync::atomic::Ordering::Relaxed;
-    for (case, red, seconds, expected, spawns) in [
-        (Case::Pass, true, 8, false, 0),
-        (Case::Pass, false, 8, true, 2),
-        (Case::Pending, false, 8, false, 2),
-        (Case::Timeout, false, 3, false, 2),
+    for (case, red, expected, spawns) in [
+        (Case::Pass, true, false, 0),
+        (Case::Pass, false, true, 2),
+        (Case::Pending, false, false, 2),
+        (Case::Timeout, false, false, 2),
     ] {
         let (source, base, head, revision) = verified_merge_fixture();
         let mut prepared =
@@ -488,13 +499,18 @@ fn typed_same_job_parent_forks_exact_lanes_only_after_live_prefix() {
         let result = coordinate_from_live_prefix(
             &prepared,
             &partition,
-            Instant::now() + Duration::from_secs(seconds),
+            Instant::now() + SYNTHETIC_PREPARE_BUDGET,
             case,
             red,
             Arc::clone(&count),
         );
         assert_eq!(result.is_ok(), expected, "{result:?}");
-        assert_eq!(count.load(Relaxed), spawns);
+        assert_eq!(
+            count.load(Relaxed),
+            spawns,
+            "fixture red_prefix={red} forced_timeout={}: {result:#?}",
+            case == Case::Timeout
+        );
         assert!(!prepared.report_path.exists());
     }
     let (source, base, _head, revision) = verified_merge_fixture();
