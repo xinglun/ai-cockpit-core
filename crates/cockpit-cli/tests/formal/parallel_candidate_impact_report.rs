@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap};
+use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -46,6 +46,23 @@ verus! {
             !selected ==> !reported,
     {
         must_report_native_evidence_gap!(selected, requires_native, bound_native_result)
+    }
+
+    fn selected_preflight_evidence_cannot_disappear(
+        selected: bool, verified_locally: bool, requires_native: bool,
+    ) -> (pending: bool)
+        ensures
+            selected && !verified_locally ==> pending,
+            selected && requires_native ==> pending,
+            !selected || (verified_locally && !requires_native) ==> !pending,
+    {
+        selected_preflight_gate_is_pending!(selected, verified_locally, requires_native)
+    }
+
+    #[cfg(cockpit_verus_candidate_preflight_complete_negative)]
+    fn selected_undeclared_gate_cannot_disappear() {
+        let pending = selected_preflight_evidence_cannot_disappear(true, false, false);
+        proof { assert(!pending); }
     }
 
     #[cfg(cockpit_verus_native_preflight_evidence_negative)]

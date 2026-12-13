@@ -58,6 +58,44 @@ pub(super) enum ExpectedExecution {
     Reused,
 }
 
+fn known_observation<'a>(value: &Value, allowed: &[&'a str]) -> &'a str {
+    allowed
+        .iter()
+        .copied()
+        .find(|candidate| value.as_str() == Some(candidate))
+        .unwrap_or("unrecognized")
+}
+
+fn failure_class(result: &Value) -> &'static str {
+    let Some(value) = result.get("failure") else {
+        return "missing";
+    };
+    if value.is_null() {
+        return "none";
+    }
+    let Some(code) = value.as_str().and_then(|summary| summary.split(':').next()) else {
+        return "unrecognized";
+    };
+    [
+        "in_progress",
+        "composition_interrupted",
+        "interrupted_owner_terminated",
+        "worktree_add_failed",
+        "text_conflict_or_merge_failure",
+        "composition_executable_unbound",
+        "command_failed",
+        "command_timed_out",
+        "verifier_descendant_active",
+        "composition_cleanup_deferred",
+        "verifier_process_state_unknown",
+        "composition_cleanup_failed",
+        "unsafe_deferred_cleanup_retry",
+    ]
+    .into_iter()
+    .find(|candidate| *candidate == code)
+    .unwrap_or("unrecognized")
+}
+
 fn verify_completion(result: &Value) -> io::Result<()> {
     if result["schemaVersion"] != 3
         || result["passed"] != true
@@ -65,7 +103,27 @@ fn verify_completion(result: &Value) -> io::Result<()> {
         || result["executionOutcome"] != "passed"
         || result["executionEvidenceComplete"] != true
     {
-        return Err(invalid("missing successful composition evidence"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "missing successful composition evidence: schema={} passed={} failure={} outcome={} evidence_complete={} cleanup={} spawned={}",
+                result["schemaVersion"].as_u64().unwrap_or_default(),
+                result["passed"].as_bool().unwrap_or(false),
+                failure_class(result),
+                known_observation(
+                    &result["executionOutcome"],
+                    &["passed", "failed", "unknown"]
+                ),
+                result["executionEvidenceComplete"]
+                    .as_bool()
+                    .unwrap_or(false),
+                known_observation(
+                    &result["cleanupDisposition"],
+                    &["cleaned", "retained", "deferred", "failed", "unknown"]
+                ),
+                result["processesSpawned"].as_u64().unwrap_or_default(),
+            ),
+        ));
     }
     let cleanup = &result["cleanup"];
     if result["cleanupDisposition"] != "cleaned"
@@ -191,4 +249,27 @@ pub(super) fn verify(
         .filter(|digest| !digest.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| invalid("composition has no observed environment digest"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn completion_error_identifies_the_terminal_failure_without_command_output() {
+        let failed = json!({
+            "schemaVersion": 3, "passed": false,
+            "failure": "verifier_process_state_unknown:detail-not-for-log",
+            "executionOutcome": "unknown", "executionEvidenceComplete": false,
+            "cleanupDisposition": "retained", "processesSpawned": 1,
+            "executionRecords": [{"stdout": "secret-fixture-output"}]
+        });
+        let error = verify_completion(&failed).unwrap_err().to_string();
+        assert!(error.contains("verifier_process_state_unknown"), "{error}");
+        assert!(error.contains("evidence_complete=false"), "{error}");
+        assert!(error.contains("cleanup=retained"), "{error}");
+        assert!(!error.contains("detail-not-for-log"), "{error}");
+        assert!(!error.contains("secret-fixture-output"), "{error}");
+    }
 }

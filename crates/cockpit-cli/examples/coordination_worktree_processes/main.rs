@@ -174,7 +174,7 @@ fn register_and_inspect(
     .map_err(io::Error::other)
 }
 
-fn dependent_result(binary: &Path, fixture: &Path) -> io::Result<Vec<u8>> {
+fn dependent_result(binary: &Path, fixture: &Path, phase: &str) -> io::Result<Vec<u8>> {
     let digest = coordination_receipt::binary_digest(binary)?;
     let output = checked(
         Command::new(binary)
@@ -187,7 +187,8 @@ fn dependent_result(binary: &Path, fixture: &Path) -> io::Result<Vec<u8>> {
         &output.stdout,
         &digest,
         ExpectedExecution::Spawned(DEPENDENT_PROCESSES),
-    )?;
+    )
+    .map_err(|error| io::Error::new(error.kind(), format!("{phase}: {error}")))?;
     Ok(output.stdout)
 }
 
@@ -198,7 +199,7 @@ fn observe_recovered_composition(binary: &Path, fixture: &Path) -> io::Result<Ve
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let raw = dependent_result(binary, fixture)?;
+    let raw = dependent_result(binary, fixture, "dependent_after_recovery")?;
     if !marker.try_exists()? {
         return Err(io::Error::other("post-recovery validation did not spawn"));
     }
@@ -212,10 +213,15 @@ fn observe_unrelated_compositions(
     let mut observations = Vec::new();
     let digest = coordination_receipt::binary_digest(binary)?;
     let mut last_environment = None;
-    for (temporary, expected) in [
-        (None, ExpectedExecution::Spawned(SEPARATE_PROCESSES)),
-        (None, ExpectedExecution::Reused),
+    for (phase, temporary, expected) in [
         (
+            "unrelated_first",
+            None,
+            ExpectedExecution::Spawned(SEPARATE_PROCESSES),
+        ),
+        ("unrelated_reuse", None, ExpectedExecution::Reused),
+        (
+            "unrelated_environment_change",
             Some(fixture.join("composition-tmp-two")),
             ExpectedExecution::Spawned(SEPARATE_PROCESSES),
         ),
@@ -230,7 +236,8 @@ fn observe_unrelated_compositions(
             command.env("TMPDIR", temporary);
         }
         let observed = checked(&mut command)?;
-        let environment = coordination_receipt::verify(&observed.stdout, &digest, expected)?;
+        let environment = coordination_receipt::verify(&observed.stdout, &digest, expected)
+            .map_err(|error| io::Error::new(error.kind(), format!("{phase}: {error}")))?;
         if temporary.is_some() && last_environment.as_ref() == Some(&environment) {
             return Err(io::Error::other(
                 "changing TMPDIR did not change the observed environment digest",

@@ -1,4 +1,6 @@
-use crate::local_repository_gates::impact_handoff_rule::must_report_native_evidence_gap;
+use crate::local_repository_gates::impact_handoff_rule::{
+    must_report_native_evidence_gap, selected_preflight_gate_is_pending,
+};
 use cockpit_verification::{
     gate_plan::{GateManifest, NativeEvidenceRequirement},
     incremental_impact::{ChangedPath, SelectionMode, select_manifest_development_gates},
@@ -16,6 +18,7 @@ pub(super) struct Gap<'a> {
 
 pub(super) struct Discovery<'a> {
     pub(super) required: Vec<Gap<'a>>,
+    selected: Vec<&'a str>,
     mode: SelectionMode,
     reason: String,
 }
@@ -28,6 +31,8 @@ pub(super) struct BoundDiscovery<'a, 'source> {
     impact_mode: SelectionMode,
     impact_reason: &'a str,
     required_native_evidence: &'a [Gap<'a>],
+    pending_gate_ids: Vec<&'a str>,
+    locally_verified_gate_ids: Vec<&'a str>,
 }
 
 impl<'a> Discovery<'a> {
@@ -36,20 +41,59 @@ impl<'a> Discovery<'a> {
         base: &'source str,
         head: &'source str,
     ) -> BoundDiscovery<'a, 'source> {
+        self.bind_local(base, head, &[])
+    }
+
+    pub(super) fn bind_local<'source>(
+        &'a self,
+        base: &'source str,
+        head: &'source str,
+        locally_verified: &[&str],
+    ) -> BoundDiscovery<'a, 'source> {
+        let requires_native = self
+            .required
+            .iter()
+            .map(|gap| gap.gate_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let pending_gate_ids = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| {
+                selected_preflight_gate_is_pending!(
+                    true,
+                    locally_verified.contains(id),
+                    requires_native.contains(id)
+                )
+            })
+            .collect();
+        let locally_verified_gate_ids = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| locally_verified.contains(id))
+            .collect();
         BoundDiscovery {
             base_revision: base,
             head_revision: head,
             impact_mode: self.mode,
             impact_reason: &self.reason,
             required_native_evidence: &self.required,
+            pending_gate_ids,
+            locally_verified_gate_ids,
         }
     }
 }
 
-pub(super) fn discover<'a>(manifest: &'a GateManifest, changes: &[ChangedPath]) -> Discovery<'a> {
-    if changes.is_empty() {
+pub(super) fn discover<'a>(
+    manifest: &'a GateManifest,
+    changes: &[ChangedPath],
+    same_revision: bool,
+) -> Discovery<'a> {
+    if changes.is_empty() && same_revision {
         return Discovery {
             required: Vec::new(),
+            selected: Vec::new(),
             mode: SelectionMode::Incremental,
             reason: "exact candidate has no changed paths".into(),
         };
@@ -60,15 +104,15 @@ pub(super) fn discover<'a>(manifest: &'a GateManifest, changes: &[ChangedPath]) 
         .map(|gate| gate.id.clone())
         .collect::<Vec<_>>();
     let plan = select_manifest_development_gates(manifest, &ids, changes, false);
-    let required = manifest
+    let selected = manifest
         .gates
         .iter()
+        .filter(|gate| plan.gate_ids.contains(&gate.id))
+        .collect::<Vec<_>>();
+    let required = selected
+        .iter()
         .filter(|gate| {
-            must_report_native_evidence_gap!(
-                plan.gate_ids.contains(&gate.id),
-                !gate.native_evidence.is_empty(),
-                false
-            )
+            must_report_native_evidence_gap!(true, !gate.native_evidence.is_empty(), false)
         })
         .flat_map(|gate| {
             gate.native_evidence
@@ -83,6 +127,7 @@ pub(super) fn discover<'a>(manifest: &'a GateManifest, changes: &[ChangedPath]) 
         .collect();
     Discovery {
         required,
+        selected: selected.iter().map(|gate| gate.id.as_str()).collect(),
         mode: plan.mode,
         reason: plan.reason,
     }
@@ -95,6 +140,60 @@ mod tests {
         gate_plan::{REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest},
         incremental_impact::ChangeKind,
     };
+
+    #[test]
+    fn affected_plan_cannot_hide_checks_without_native_metadata() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let changed = ChangedPath {
+            path: ".github/workflows/ci.yml".into(),
+            kind: ChangeKind::Modified,
+        };
+        let plan = discover(&manifest, &[changed], false);
+        let report = serde_json::to_value(plan.bind("base", "current")).unwrap();
+        let expected = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let pending = report["pendingGateIds"]
+            .as_array()
+            .expect("preflight discarded selected gates without native metadata");
+        let reported = pending
+            .iter()
+            .map(|gate| gate.as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(reported, expected);
+        assert_eq!(pending.len(), expected.len());
+        assert!(reported.contains("conformance_cross_wi_coordination_processes"));
+
+        let local = "ci_dependency_direction";
+        let linux = "ci_hci_composition_scope_handoff";
+        let checked = [local, linux, "not_in_current_plan"];
+        let report = serde_json::to_value(plan.bind_local("base", "current", &checked)).unwrap();
+        let pending = report["pendingGateIds"].as_array().unwrap();
+        assert!(!pending.contains(&serde_json::json!(local)));
+        assert!(pending.contains(&serde_json::json!(linux)));
+        assert_eq!(
+            report["locallyVerifiedGateIds"],
+            serde_json::json!([local, linux])
+        );
+
+        let same = discover(&manifest, &[], true);
+        let distinct = discover(&manifest, &[], false);
+        assert!(
+            serde_json::to_value(same.bind("a", "a")).unwrap()["pendingGateIds"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            serde_json::to_value(distinct.bind("a", "b")).unwrap()["pendingGateIds"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected.len()
+        );
+    }
 
     #[test]
     fn existing_impact_map_exposes_platform_gap_without_starting_another_gate() {
@@ -117,6 +216,7 @@ mod tests {
                     path: path.into(),
                     kind: ChangeKind::Modified,
                 }],
+                false,
             );
             let report = serde_json::to_value(plan.bind("base", "current")).unwrap();
             assert_eq!(report["headRevision"], "current");
@@ -132,7 +232,7 @@ mod tests {
             path: "docs/reference/getting-started.md".into(),
             kind: ChangeKind::Modified,
         };
-        assert!(discover(&manifest, &[docs]).required.is_empty());
-        assert!(discover(&manifest, &[]).required.is_empty());
+        assert!(discover(&manifest, &[docs], false).required.is_empty());
+        assert!(discover(&manifest, &[], true).required.is_empty());
     }
 }

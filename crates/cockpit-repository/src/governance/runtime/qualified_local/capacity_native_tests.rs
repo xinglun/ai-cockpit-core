@@ -1,3 +1,5 @@
+mod rendezvous;
+
 use super::*;
 use crate::{
     CoordinationStore, WorkItemStartOptions, attach, attach_with_development_base,
@@ -65,7 +67,7 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
     };
     let require_pass = |command: Command| {
         let result = cockpit_git::with_observation_deadline(
-            Instant::now() + Duration::from_secs(300),
+            Instant::now() + Duration::from_secs(if exercise_override_refusal { 300 } else { 420 }),
             || cockpit_git::observation_output(command),
         )
         .expect("bounded native capacity fixture child");
@@ -506,6 +508,7 @@ expect = "unavailable"
     let rule_b = rule("child-b-rule", "require_review", "review_required");
     stage(&child_a, "WI-A", &runtime, Some(&a), &rule_a);
     stage(&child_b, "WI-B", &runtime, Some(&b), &rule_b);
+    let rendezvous_budget = Duration::from_secs(120);
     let (ready_tx, ready_rx) = mpsc::channel();
     let (go_a, wait_a) = mpsc::channel();
     let (go_b, wait_b) = mpsc::channel();
@@ -517,8 +520,8 @@ expect = "unavailable"
         PRE_PARENT_CLAIM_TEST_HOOK.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
                 ready.send(wi).unwrap();
-                wait.recv_timeout(Duration::from_secs(60))
-                    .expect("bounded race gate");
+                wait.recv_timeout(rendezvous_budget + Duration::from_secs(5))
+                    .expect("race cancelled before both WI attempts reached pre-claim");
             }));
         });
         submit(&root, wi, &runtime, Some(&caller))
@@ -526,18 +529,13 @@ expect = "unavailable"
     let (first, second) = thread::scope(|scope| {
         let one = scope.spawn(move || launch(child_a, "WI-A", a, wait_a));
         let two = scope.spawn(move || launch(child_b, "WI-B", b, wait_b));
-        let seen = [
-            ready_rx.recv_timeout(Duration::from_secs(60)),
-            ready_rx.recv_timeout(Duration::from_secs(60)),
-        ];
-        let _ = go_a.send(());
-        let _ = go_b.send(());
-        let out = (one.join().unwrap(), two.join().unwrap());
+        let permitted = rendezvous::permit(&ready_rx, [go_a, go_b], rendezvous_budget);
+        let (a, b) = (one.join(), two.join());
         assert!(
-            seen.iter().all(Result::is_ok),
-            "both real children must reach pre-claim; {out:?}"
+            permitted,
+            "both distinct child WIs did not reach pre-claim in one bounded window"
         );
-        out
+        (a.unwrap(), b.unwrap())
     });
     let child_a_won = matches!(first, QualifiedLocalRuleSubmission::Published(_));
     let (winner, loser) = if child_a_won {

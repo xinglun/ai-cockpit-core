@@ -72,6 +72,13 @@ pub(super) const NATIVE_PREFLIGHT_EVIDENCE_GAP: ProofRegistration = ProofRegistr
     assertion: "assert(!reported)",
 };
 
+pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::selected_preflight_evidence_cannot_disappear",
+    negative: "parallel_candidate_impact_report::selected_undeclared_gate_cannot_disappear",
+    assertion: "assert(!pending)",
+};
+
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",

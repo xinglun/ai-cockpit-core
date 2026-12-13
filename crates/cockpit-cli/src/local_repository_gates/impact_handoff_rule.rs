@@ -40,3 +40,11 @@ macro_rules! must_report_native_evidence_gap {
 }
 
 pub(crate) use must_report_native_evidence_gap;
+
+macro_rules! selected_preflight_gate_is_pending {
+    ($selected:expr, $verified_locally:expr, $requires_native:expr) => {
+        $selected && (!$verified_locally || $requires_native)
+    };
+}
+
+pub(crate) use selected_preflight_gate_is_pending;

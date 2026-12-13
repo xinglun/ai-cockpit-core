@@ -233,7 +233,11 @@ pub(super) fn verify(
         candidate == expected,
         "candidate evidence inventory differs from its trusted registration"
     );
-    let gaps = native_evidence::discover(&expected, &before.changes);
+    let gaps = native_evidence::discover(&expected, &before.changes, before.base == before.head);
+    println!(
+        "candidate pre-CI selected evidence: {}",
+        serde_json::to_string(&gaps.bind(base, head))?
+    );
     if !gaps.required.is_empty() {
         println!(
             "candidate pre-CI native evidence: {}",
@@ -292,6 +296,14 @@ pub(super) fn verify(
     ensure!(
         source(&root, base, head)? == before,
         "candidate impact changed during pre-CI"
+    );
+    let locally_verified = gates
+        .iter()
+        .map(|gate| gate.id.as_str())
+        .collect::<Vec<_>>();
+    println!(
+        "candidate pre-CI verified evidence: {}",
+        serde_json::to_string(&gaps.bind_local(base, head, &locally_verified))?
     );
     println!(
         "candidate pre-CI focused checks passed: {base}..{head}; this does not attest other impact-selected gates, hosted CI, or Release"

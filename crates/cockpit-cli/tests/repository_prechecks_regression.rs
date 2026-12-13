@@ -1,3 +1,6 @@
+#[path = "repository_prechecks_regression/candidate_evidence_precheck.rs"]
+mod candidate_evidence_precheck;
+
 #[cfg(unix)]
 #[path = "support/native_fixture.rs"]
 mod native_fixture;

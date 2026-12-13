@@ -1191,6 +1191,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_batch_receipt_negative", "negativeForeignBatchReceipt", &PARALLEL_CANDIDATE_RECEIPT_NEGATIVE),
     ("cockpit_verus_native_gate_membership_negative", "negativeUnselectedNativeGate", &NATIVE_GATE_IMPACT_MEMBERSHIP),
     ("cockpit_verus_native_preflight_evidence_negative", "negativeHiddenNativePreflightEvidenceGap", &NATIVE_PREFLIGHT_EVIDENCE_GAP),
+    ("cockpit_verus_candidate_preflight_complete_negative", "negativeMissingSelectedCandidateGate", &intake_ci_proofs::CANDIDATE_PREFLIGHT_COMPLETE),
     ("cockpit_verus_prelaunch_negative", "negativeUnrecordedPrelaunchRefusal", &PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE),
     ("cockpit_verus_negative_withdrawn_close", "negativeWithdrawnCleanupWithoutConfirmedClose", &WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE),
     ("cockpit_verus_negative_timeout_cleanup", "verificationRestartUnknownCleanup", &VERIFIED_TIMEOUT_CLEANUP),
