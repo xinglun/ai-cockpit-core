@@ -265,9 +265,31 @@ fn bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery() 
 
     let user_template = b"# Maintainer-owned local template; not an active rule\n";
     fs::write(&template, user_template).unwrap();
-    let _ = run(&["attach"]);
-    assert_eq!(fs::read(&template).unwrap(), user_template);
-    assert!(!root.join(".ai/governance/rules.toml").exists());
+    let user_config_path = root.join(".ai/cockpit.toml");
+    let mut user_config = fs::read(&user_config_path).unwrap();
+    user_config.extend_from_slice(
+        b"\n# Maintainer-owned limits\n[file_size]\nred_action = \"block\"\n[file_size.source]\nyellow_bytes = 10000\nred_bytes = 20000\n[file_size.documentation]\nyellow_bytes = 5000\nred_bytes = 10000\n",
+    );
+    fs::write(&user_config_path, &user_config).unwrap();
+    for command in ["inspect", "status", "attach"] {
+        let output = Command::new(binary)
+            .args([command, "--repo"])
+            .arg(&root)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}: {output:?}");
+        assert_eq!(
+            fs::read(&user_config_path).unwrap(),
+            user_config,
+            "{command}"
+        );
+        assert_eq!(fs::read(&template).unwrap(), user_template, "{command}");
+        assert!(
+            !root.join(".ai/governance/rules.toml").exists(),
+            "{command}"
+        );
+    }
 
     assert_eq!(structured["snapshot"]["kind"], "profile_inventory");
     assert!(structured["snapshot"].get("treeDigest").is_none());

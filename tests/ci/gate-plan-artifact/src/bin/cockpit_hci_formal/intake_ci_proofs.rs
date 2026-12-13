@@ -783,3 +783,21 @@ pub(super) const RULE_TEMPLATE_OFFER_INPUTS: &[&str] = &[
 
 pub(super) const RULE_TEMPLATE_OFFER_ENTRY: (&str, &ProofRegistration, &[&str]) =
     ("projectRuleTemplateOffer", &RULE_TEMPLATE_OFFER, RULE_TEMPLATE_OFFER_INPUTS);
+
+const REPEAT_PRIMARY_ATTACHMENT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/repeat_primary_attachment.rs",
+    positive: "repeat_primary_attachment::primary_replay_never_publishes_existing_config",
+    negative: "repeat_primary_attachment::primary_replay_can_overwrite_existing_config",
+    assertion: "assert(published)",
+};
+
+pub(super) const REPEAT_PRIMARY_ATTACHMENT_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "repeatPrimaryAttachment",
+    &REPEAT_PRIMARY_ATTACHMENT,
+    &[
+        "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
+        "crates/cockpit-repository/src/repository_facade/repository_attachment/repeat_attachment_rule.rs",
+        "crates/cockpit-cli/src/repository_setup.rs",
+        "crates/cockpit-cli/tests/observe.rs",
+    ],
+);

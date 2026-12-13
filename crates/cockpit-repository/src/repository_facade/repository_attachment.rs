@@ -4,6 +4,10 @@ use super::*;
 mod project_rule_template;
 pub use project_rule_template::provide_initial_project_rule_template;
 
+#[path = "repository_attachment/repeat_attachment_rule.rs"]
+mod repeat_attachment_rule;
+use repeat_attachment_rule::primary_attachment_config_requires_publication;
+
 pub fn attach(root: &Path) -> Result<AttachedProfile, ObserverError> {
     attach_with_initial_development_base(root, None)
 }
@@ -494,6 +498,7 @@ pub(crate) fn attach_with_initial_development_base(
                 observation,
                 &config,
                 Some((&directory, &require_current)),
+                None,
             )
         };
         return linked().map_err(|error| {
@@ -506,14 +511,16 @@ pub(crate) fn attach_with_initial_development_base(
     let config_path = ai.join("cockpit.toml");
     let legacy_id = path_derived_repository_id(&root).to_string();
     let mut id = new_repository_id().to_string();
+    let default_attachment = initial_development_base.is_none();
     let mut development_base = initial_development_base;
+    let mut preserved_primary_config = None;
     let directory = LinkedAttachmentDirectory::open(&root)?;
     if let Some(storage) = directory.ai()?
         && let Some(existing) = read_attachment_artifact(&storage, &ai, "cockpit.toml")?
     {
-        let existing = std::str::from_utf8(&existing)
+        let stored = std::str::from_utf8(&existing)
             .map_err(|error| linked_attachment_error(&config_path, error))?;
-        let config = current_repository_config(&config_path, existing)?;
+        let config = current_repository_config(&config_path, stored)?;
         if let Some(profile) = read_attachment_artifact(&storage, &ai, "project.json")?
             && serde_json::from_slice::<AttachedProfile>(&profile)
                 .is_ok_and(|profile| profile.state == "calibrated")
@@ -523,10 +530,13 @@ pub(crate) fn attach_with_initial_development_base(
             })?;
             return Ok(current);
         }
-        development_base = config.development_base;
+        development_base = config.development_base.clone();
         if config.repository_id == legacy_id {
         } else if config.repository_id.parse::<Digest>().is_ok() {
-            id = config.repository_id;
+            id = config.repository_id.clone();
+            if default_attachment {
+                preserved_primary_config = Some((existing, config));
+            }
         } else {
             return Err(ObserverError::State {
                 path: config_path.clone(),
@@ -547,17 +557,23 @@ pub(crate) fn attach_with_initial_development_base(
             source,
         })?;
     }
+    let initial_config = RepositoryConfig {
+        file_size: None,
+        protocol_version: 1,
+        repository_schema_version: cockpit_protocol::REPOSITORY_SCHEMA_VERSION,
+        repository_id: id,
+        development_base,
+    };
     initialize_attachment(
         &root,
         observation,
-        &RepositoryConfig {
-            file_size: None,
-            protocol_version: 1,
-            repository_schema_version: cockpit_protocol::REPOSITORY_SCHEMA_VERSION,
-            repository_id: id.clone(),
-            development_base,
-        },
+        preserved_primary_config
+            .as_ref()
+            .map_or(&initial_config, |(_, config)| config),
         None,
+        preserved_primary_config
+            .as_ref()
+            .map(|(existing, _)| existing.as_slice()),
     )
 }
 
@@ -578,6 +594,7 @@ pub(crate) fn initialize_attachment(
     observation: RepositoryObservation,
     config: &RepositoryConfig,
     linked: Option<LinkedAttachmentPublication<'_>>,
+    preserved_primary_config: Option<&[u8]>,
 ) -> Result<AttachedProfile, ObserverError> {
     let ai = root.join(".ai");
     let config_path = ai.join("cockpit.toml");
@@ -679,7 +696,22 @@ pub(crate) fn initialize_attachment(
         storage.write(&config_path, draft.config.as_bytes())?;
         storage.require_current(root)?;
     } else {
-        atomic_write(&config_path, draft.config.as_bytes())?;
+        if primary_attachment_config_requires_publication!(preserved_primary_config.is_some()) {
+            atomic_write(&config_path, draft.config.as_bytes())?;
+        } else {
+            let directory = LinkedAttachmentDirectory::open(root)?;
+            let storage = directory.ai()?.ok_or_else(|| {
+                linked_attachment_error(root, "attachment configuration disappeared; retry attach")
+            })?;
+            let current = read_attachment_artifact(&storage, &ai, "cockpit.toml")?;
+            if current.as_deref() != preserved_primary_config {
+                return Err(linked_attachment_error(
+                    &config_path,
+                    "attachment configuration changed; preserve it and retry attach",
+                ));
+            }
+            directory.pinned.require_current()?;
+        }
         for (path, bytes) in artifacts {
             atomic_write(&path, bytes)?;
         }

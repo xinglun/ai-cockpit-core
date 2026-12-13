@@ -7,6 +7,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/registered_worktree_evidence.rs",
     "crates/cockpit-mcp/tests/security.rs",
     "crates/cockpit-repository/tests/formal/project_rule_template_offer.rs",
+    "crates/cockpit-repository/tests/formal/repeat_primary_attachment.rs",
+    "crates/cockpit-repository/src/repository_facade/repository_attachment/repeat_attachment_rule.rs",
     "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs",
     "crates/cockpit-repository/src/repository_facade/repository_attachment/project_rule_template.rs",
     "crates/cockpit-cli/src/repository_setup.rs",
