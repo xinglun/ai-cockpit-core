@@ -397,6 +397,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_recovery_workflow_intake", &["workflow_intake::protected_archive_apply_requires_its_exact_recovery_mode"]),
     ("ci_hci_prepared_retry_budget", &["lifecycle::checkpoint::prepared_retry_tests::repeated_prepared_preflight_blockers_exhaust_only_this_work_item", "lifecycle::checkpoint::prepared_retry_tests::prepared_checkpoint_without_current_authority_never_offers_automatic_retry"]),
     ("ci_hci_cli_workflow_shape", &["repository_gate_inventory::cli_workflow_inventory::tests::authoritative_cli_shape_gate_requires_exact_registrations_for_top_level_and_mode"]),
+    ("ci_hci_managed_verification_prerequisite_deadline", &["managed_prerequisite_deadline_stops_once_and_preserves_final_dispatch"]),
     ("ci_hci_candidate_pr_base", &["repository_gate_inventory::preflight::candidate_pr_base_tests::candidate_pr_base_is_explicit_or_exact_local_bound_tracking_not_release_base"]),
     ("ci_hci_legacy_reopen_bound_remote", &["legacy_reopen_uses_the_exact_bound_remote_never_guesses"]),
     ("ci_hci_adopter_install_cleanup", &["adopter_cleanup::install_cleanup_tests::install_cleanup_reports_a_persistent_removal_error_and_leaves_the_target", "adopter_cleanup::install_cleanup_tests::install_cleanup_retries_a_transient_removal_error_and_preserves_neighbors"]),

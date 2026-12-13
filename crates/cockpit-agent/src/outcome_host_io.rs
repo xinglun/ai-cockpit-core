@@ -76,6 +76,21 @@ pub fn run_bounded_probe(
     run_bounded_process(command, Stdio::null(), timeout, stdout_limit, stderr_limit)
 }
 
+pub fn run_bounded_probe_until(
+    command: Command,
+    deadline: Instant,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Output, BoundedProbeError> {
+    run_bounded_process_until(
+        command,
+        Stdio::null(),
+        ProbeBudget::Absolute(deadline),
+        stdout_limit,
+        stderr_limit,
+    )
+}
+
 pub fn run_bounded_prepared_input(
     command: Command,
     input: std::fs::File,
@@ -93,9 +108,30 @@ pub fn run_bounded_prepared_input(
 }
 
 fn run_bounded_process(
-    mut command: Command,
+    command: Command,
     input: Stdio,
     timeout: Duration,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Output, BoundedProbeError> {
+    run_bounded_process_until(
+        command,
+        input,
+        ProbeBudget::Relative(timeout),
+        stdout_limit,
+        stderr_limit,
+    )
+}
+
+enum ProbeBudget {
+    Relative(Duration),
+    Absolute(Instant),
+}
+
+fn run_bounded_process_until(
+    mut command: Command,
+    input: Stdio,
+    budget: ProbeBudget,
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> Result<Output, BoundedProbeError> {
@@ -106,8 +142,13 @@ fn run_bounded_process(
         message,
     };
     let start = Instant::now();
-    let deadline = start
-        .checked_add(timeout)
+    let (deadline, timeout) = match budget {
+        ProbeBudget::Relative(timeout) => (start.checked_add(timeout), timeout),
+        ProbeBudget::Absolute(deadline) => {
+            (Some(deadline), deadline.saturating_duration_since(start))
+        }
+    };
+    let deadline = deadline
         .filter(|deadline| *deadline > start)
         .ok_or_else(|| {
             not_spawned(

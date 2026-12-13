@@ -720,3 +720,19 @@ pub(in super::super) const FILE_SIZE_PRODUCERS: &[&str] = &[
     "crates/cockpit-git/src/committed_file_sizes.rs",
     "crates/cockpit-core/src/core_source_file_budget.rs",
 ];
+
+
+pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/managed_verification_prerequisite.rs",
+    positive: "managed_verification_prerequisite::prerequisite_requires_time_and_complete_observation",
+    negative: "managed_verification_prerequisite::expired_prerequisite_cannot_admit_verification",
+    assertion: "assert(admitted)",
+};
+
+pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/managed_verification.rs",
+    "crates/cockpit-cli/src/managed_verification_prerequisite_rule.rs",
+    "crates/cockpit-cli/tests/managed_verification_deadline.rs",
+    "crates/cockpit-agent/src/outcome_host_io.rs",
+    "crates/cockpit-agent/src/lib.rs",
+];

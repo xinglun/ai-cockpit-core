@@ -20,7 +20,7 @@ mod outcome_dispatch_journal;
 mod outcome_host_io;
 pub use outcome_host_io::{
     BoundedProbeError, BoundedProbeFailureKind, DirectProbeChild, run_bounded_prepared_input,
-    run_bounded_probe,
+    run_bounded_probe, run_bounded_probe_until,
 };
 mod outcome_host_io_rule;
 mod outcome_receipt_route_rule;

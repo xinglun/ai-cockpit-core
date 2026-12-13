@@ -5,6 +5,43 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+#[path = "managed_verification_prerequisite_rule.rs"]
+mod prerequisite_rule;
+use prerequisite_rule::admit_prerequisite_observation;
+
+const PREREQUISITE_OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum RuntimePhase {
+    Validate,
+    ReadStatus,
+    Preflight,
+    ReadStatusAfterPreflight,
+    RepositoryPrechecks,
+    Verify,
+}
+
+impl RuntimePhase {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Validate => "validate",
+            Self::ReadStatus => "status before preflight",
+            Self::Preflight => "preflight",
+            Self::ReadStatusAfterPreflight => "status after preflight",
+            Self::RepositoryPrechecks => "repository prechecks",
+            Self::Verify => "verify",
+        }
+    }
+
+    fn captures(self) -> bool {
+        matches!(
+            self,
+            Self::Validate | Self::ReadStatus | Self::ReadStatusAfterPreflight
+        )
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Request {
@@ -13,6 +50,7 @@ struct Request {
     work_item: String,
     task_caller: Option<PathBuf>,
     verify_options: Vec<OsString>,
+    prerequisite_budget: Duration,
     plan_only: bool,
     prechecks: Prechecks,
 }
@@ -108,7 +146,7 @@ struct Invocation {
     stdout: Vec<u8>,
 }
 
-type Invoke<'a> = dyn FnMut(&Path, &[OsString], bool) -> Result<Invocation, String> + 'a;
+type Invoke<'a> = dyn FnMut(&Path, &[OsString], RuntimePhase) -> Result<Invocation, String> + 'a;
 
 pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
     let arguments: Vec<_> = arguments.collect();
@@ -162,7 +200,19 @@ fn run_with_prechecks(arguments: impl Iterator<Item = OsString>, prechecks: Prec
         prechecks,
         ..request
     };
-    let mut invoke = invoke_runtime;
+    let Some(deadline) = Instant::now().checked_add(request.prerequisite_budget) else {
+        eprintln!("managed verification prerequisite deadline cannot be represented");
+        return 2;
+    };
+    let mut invoke = |runtime: &Path, arguments: &[OsString], phase| {
+        if matches!(phase, RuntimePhase::Verify)
+            && !request.plan_only
+            && !admit_prerequisite_observation!(Instant::now() < deadline, true)
+        {
+            return Err("managed verification prerequisite deadline expired before verification; inspect the Work Item before retrying; verification was not started".into());
+        }
+        invoke_runtime(runtime, arguments, phase, deadline)
+    };
     run_request(
         &request,
         &mut invoke,
@@ -179,6 +229,8 @@ fn parse_request(arguments: impl Iterator<Item = OsString>) -> Result<Request, S
     let mut work_item = None;
     let mut task_caller = None;
     let mut plan_only = false;
+    let mut prerequisite_budget =
+        Duration::from_secs(cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS);
     let mut verify_options = Vec::new();
     let mut seen = HashSet::new();
     let mut arguments = arguments.peekable();
@@ -218,7 +270,21 @@ fn parse_request(arguments: impl Iterator<Item = OsString>) -> Result<Request, S
                 )
             }
             "--task-caller" => task_caller = Some(PathBuf::from(value)),
-            "--workers" | "--stage" | "--timeout-seconds" | "--base-revision" => {
+            "--timeout-seconds" => {
+                let seconds = value
+                    .to_str()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|seconds| {
+                        (1..=cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS).contains(seconds)
+                    })
+                    .ok_or(
+                        "managed verification timeout must be an integer from 1 to 900 seconds",
+                    )?;
+                prerequisite_budget = Duration::from_secs(seconds);
+                verify_options.push(argument);
+                verify_options.push(value);
+            }
+            "--workers" | "--stage" | "--base-revision" => {
                 verify_options.push(argument);
                 verify_options.push(value);
             }
@@ -231,6 +297,7 @@ fn parse_request(arguments: impl Iterator<Item = OsString>) -> Result<Request, S
         work_item: work_item.ok_or_else(|| format!("usage: {USAGE}"))?,
         task_caller,
         verify_options,
+        prerequisite_budget,
         plan_only,
         prechecks: Prechecks::Native,
     })
@@ -273,7 +340,13 @@ fn run_request(
     verification.extend(caller_options.iter().cloned());
     verification.extend(request.verify_options.iter().cloned());
     if request.plan_only {
-        return invoke_code(invoke, &request.runtime, &verification, false, stderr);
+        return invoke_code(
+            invoke,
+            &request.runtime,
+            &verification,
+            RuntimePhase::Verify,
+            stderr,
+        );
     }
 
     let mut validation = vec![
@@ -286,7 +359,13 @@ fn run_request(
     ];
     validation.extend(caller_options.iter().cloned());
     validation.push(OsString::from("--json"));
-    let result = match invoke_capture(invoke, &request.runtime, &validation, stderr) {
+    let result = match invoke_capture(
+        invoke,
+        &request.runtime,
+        &validation,
+        RuntimePhase::Validate,
+        stderr,
+    ) {
         Ok(result) => result,
         Err(code) => return code,
     };
@@ -302,7 +381,13 @@ fn run_request(
         return 1;
     }
 
-    let mut status = match read_status(request, &caller_options, invoke, stderr) {
+    let mut status = match read_status(
+        request,
+        &caller_options,
+        invoke,
+        RuntimePhase::ReadStatus,
+        stderr,
+    ) {
         Ok(status) => status,
         Err(code) => return code,
     };
@@ -329,11 +414,23 @@ fn run_request(
             contract.into_os_string(),
         ];
         preflight.extend(caller_options.iter().cloned());
-        let code = invoke_code(invoke, &request.runtime, &preflight, false, stderr);
+        let code = invoke_code(
+            invoke,
+            &request.runtime,
+            &preflight,
+            RuntimePhase::Preflight,
+            stderr,
+        );
         if code != 0 {
             return code;
         }
-        status = match read_status(request, &caller_options, invoke, stderr) {
+        status = match read_status(
+            request,
+            &caller_options,
+            invoke,
+            RuntimePhase::ReadStatusAfterPreflight,
+            stderr,
+        ) {
             Ok(status) => status,
             Err(code) => return code,
         };
@@ -360,7 +457,7 @@ fn run_request(
                 OsString::from("--repo"),
                 request.repository.as_os_str().to_owned(),
             ],
-            false,
+            RuntimePhase::RepositoryPrechecks,
             stderr,
         ),
         Prechecks::Source => run_source_prechecks(&request.repository),
@@ -376,7 +473,13 @@ fn run_request(
         );
         return code;
     }
-    invoke_code(invoke, &request.runtime, &verification, false, stderr)
+    invoke_code(
+        invoke,
+        &request.runtime,
+        &verification,
+        RuntimePhase::Verify,
+        stderr,
+    )
 }
 
 fn report_managed_rule_pre_push_destination(
@@ -442,6 +545,7 @@ fn read_status(
     request: &Request,
     caller_options: &[OsString],
     invoke: &mut Invoke<'_>,
+    phase: RuntimePhase,
     stderr: &mut dyn Write,
 ) -> Result<Invocation, i32> {
     let mut status = vec![
@@ -454,16 +558,17 @@ fn read_status(
     ];
     status.extend(caller_options.iter().cloned());
     status.push(OsString::from("--json"));
-    invoke_capture(invoke, &request.runtime, &status, stderr)
+    invoke_capture(invoke, &request.runtime, &status, phase, stderr)
 }
 
 fn invoke_capture(
     invoke: &mut Invoke<'_>,
     runtime: &Path,
     arguments: &[OsString],
+    phase: RuntimePhase,
     stderr: &mut dyn Write,
 ) -> Result<Invocation, i32> {
-    match invoke(runtime, arguments, true) {
+    match invoke(runtime, arguments, phase) {
         Ok(result) => {
             if result.status != 0 {
                 return Err(result.status);
@@ -481,10 +586,10 @@ fn invoke_code(
     invoke: &mut Invoke<'_>,
     runtime: &Path,
     arguments: &[OsString],
-    capture: bool,
+    phase: RuntimePhase,
     stderr: &mut dyn Write,
 ) -> i32 {
-    match invoke(runtime, arguments, capture) {
+    match invoke(runtime, arguments, phase) {
         Ok(result) => result.status,
         Err(error) => {
             let _ = writeln!(stderr, "{error}");
@@ -529,24 +634,46 @@ fn regular_non_symlink(path: &Path) -> bool {
 fn invoke_runtime(
     runtime: &Path,
     arguments: &[OsString],
-    capture: bool,
+    phase: RuntimePhase,
+    deadline: Instant,
 ) -> Result<Invocation, String> {
     let mut command = Command::new(runtime);
     command.args(arguments);
-    if capture {
-        let output = command.output().map_err(|error| error.to_string())?;
-        let _ = io::stderr().write_all(&output.stderr);
-        Ok(Invocation {
-            status: output.status.code().unwrap_or(1),
-            stdout: output.stdout,
-        })
-    } else {
+    if matches!(phase, RuntimePhase::Verify) {
         let status = command.status().map_err(|error| error.to_string())?;
-        Ok(Invocation {
+        return Ok(Invocation {
             status: status.code().unwrap_or(1),
             stdout: Vec::new(),
-        })
+        });
     }
+    let report = cockpit_agent::run_bounded_probe_until(
+        command,
+        deadline,
+        PREREQUISITE_OUTPUT_LIMIT,
+        PREREQUISITE_OUTPUT_LIMIT,
+    );
+    let in_time = Instant::now() < deadline;
+    if !admit_prerequisite_observation!(in_time, report.is_ok()) {
+        let reason = match report {
+            Err(error) => error.to_string(),
+            Ok(_) => {
+                "deadline: completion was observed after the shared prerequisite budget".into()
+            }
+        };
+        return Err(format!(
+            "managed verification prerequisite {} did not finish safely: {reason}; inspect the Work Item before retrying; verification was not started",
+            phase.label()
+        ));
+    }
+    let output = report.map_err(|error| error.to_string())?;
+    let _ = io::stderr().write_all(&output.stderr);
+    if !phase.captures() {
+        let _ = io::stdout().write_all(&output.stdout);
+    }
+    Ok(Invocation {
+        status: output.status.code().unwrap_or(1),
+        stdout: output.stdout,
+    })
 }
 
 #[cfg(test)]
@@ -560,7 +687,9 @@ mod tests {
         run_request(request, invoke, stderr, |_, _, _| 0, source, |_, _| 0)
     }
 
-    use super::{Invocation, Invoke, Prechecks, Request, Write, parse_request, run_request};
+    use super::{
+        Invocation, Invoke, Prechecks, Request, RuntimePhase, Write, parse_request, run_request,
+    };
     use std::ffi::OsString;
     use std::fs;
     use std::io;
@@ -583,6 +712,7 @@ mod tests {
             work_item: "WI-PRECHECK".into(),
             task_caller: Some(PathBuf::from("/synthetic/caller.json")),
             verify_options: vec![OsString::from("--workers"), OsString::from("1")],
+            prerequisite_budget: std::time::Duration::from_secs(900),
             plan_only: false,
             prechecks: Prechecks::Native,
         };
@@ -623,7 +753,8 @@ mod tests {
     fn ready_verification_runs_validation_status_prechecks_then_verify() {
         let (_directory, request) = fixture();
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], capture: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], phase: RuntimePhase| {
+            let capture = phase.captures();
             let strings = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -691,7 +822,8 @@ mod tests {
         let (_directory, request) = fixture();
         let mut calls = Vec::new();
         let mut statuses = [status(&["run_preflight"]), status(&["run_verification"])].into_iter();
-        let mut invoke = |_: &Path, args: &[OsString], capture: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], phase: RuntimePhase| {
+            let capture = phase.captures();
             let strings = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -737,7 +869,7 @@ mod tests {
         request: &Request,
     ) -> (i32, Vec<Vec<String>>, Vec<u8>) {
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], _capture: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], _: RuntimePhase| {
             let strings = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -795,7 +927,7 @@ mod tests {
     fn planning_validation_errors_stop_before_status_or_prechecks() {
         let (_directory, request) = fixture();
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], _: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], _: RuntimePhase| {
             calls.push(
                 args.iter()
                     .map(|arg| arg.to_string_lossy().into_owned())
@@ -818,7 +950,7 @@ mod tests {
     fn denied_status_stops_before_prechecks_and_verification() {
         let (_directory, request) = fixture();
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], _: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], _: RuntimePhase| {
             let strings = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -841,7 +973,7 @@ mod tests {
     fn precheck_failure_exit_code_is_preserved_and_verify_does_not_run() {
         let (_directory, request) = fixture();
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], _: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], _: RuntimePhase| {
             let strings = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -871,7 +1003,8 @@ mod tests {
         let (_directory, mut request) = fixture();
         request.prechecks = Prechecks::Source;
         let mut calls = Vec::new();
-        let mut invoke = |program: &Path, args: &[OsString], capture: bool| {
+        let mut invoke = |program: &Path, args: &[OsString], phase: RuntimePhase| {
+            let capture = phase.captures();
             let args = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
@@ -905,7 +1038,7 @@ mod tests {
     fn failed_affected_regression_stops_after_admission_and_before_managed_verify() {
         let (_directory, request) = fixture();
         let events = std::cell::RefCell::new(Vec::new());
-        let mut invoke = |_: &Path, args: &[OsString], _: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], _: RuntimePhase| {
             let args = args
                 .iter()
                 .map(|argument| argument.to_string_lossy().into_owned())
@@ -951,7 +1084,8 @@ mod tests {
         request.plan_only = true;
         request.verify_options.push(OsString::from("--plan-only"));
         let mut calls = Vec::new();
-        let mut invoke = |_: &Path, args: &[OsString], capture: bool| {
+        let mut invoke = |_: &Path, args: &[OsString], phase: RuntimePhase| {
+            let capture = phase.captures();
             calls.push(
                 args.iter()
                     .map(|arg| arg.to_string_lossy().into_owned())
