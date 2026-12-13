@@ -101,7 +101,10 @@ Rule ID: `work-item.resource-finalization`
 
 After a Work Item successfully reaches `checkpointed`, the shared CLI and MCP
 start path checks unresolved cleanup from this repository's primary worktree.
-Draft and rejected starts do not trigger the scan. Parallel starts in one
+This cleanup recheck is not triggered by draft or rejected starts. A successful
+start without preparation or a successful explicit CLI checkpoint may schedule
+a separate local discovery-index refresh. That refresh neither contacts a
+remote nor deletes resources. Parallel starts in one
 repository, including linked worktrees, share a nonblocking scan lock; work
 continues if another scan is running or an old Work Item is busy. Each scan
 selects one rotating page of up to eight archived items before evaluating

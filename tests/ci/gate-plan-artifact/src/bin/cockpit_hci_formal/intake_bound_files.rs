@@ -513,6 +513,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
     "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
     "crates/cockpit-repository/tests/contract_scope_policy.rs",
+    "crates/cockpit-repository/tests/support/configured_object_rule_checkout.rs",
     "crates/cockpit-core/tests/object_execution.rs",
     "crates/cockpit-mcp/src/hosted_object_tool.rs",
     "crates/cockpit-mcp/tests/hosted_object_tool.rs",

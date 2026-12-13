@@ -115,6 +115,14 @@ pub struct ProjectRuleSelector {
 }
 
 impl ProjectRuleSelector {
+    pub fn configured_publication() -> Self {
+        Self {
+            effect: ProjectRuleEffect::Publish,
+            target: ProjectRuleTarget("repository-revision".into()),
+            destination: Some(ProjectRuleDestination("configured-branch".into())),
+        }
+    }
+
     pub fn new(
         effect: ProjectRuleEffect,
         target: ProjectRuleTarget,

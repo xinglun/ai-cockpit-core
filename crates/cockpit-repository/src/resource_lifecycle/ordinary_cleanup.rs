@@ -13,7 +13,7 @@ use super::{
     Command, Contract, Deserialize, Digest, FinalizationErrorCode, MAX_EXTERNAL_EVIDENCE_BYTES,
     ObserverError, Path, PathBuf, RuntimeContext, Serialize, acquire_lifecycle_lock, atomic_json,
     close_decision_is_valid_for_status, contract_digest, discover_worktree_layout,
-    effective_resource_context, fs, git_text, now, read_contract, read_json, repository_readiness,
+    effective_resource_context, fs, now, read_contract, read_json, repository_readiness,
     resource_finalization_decision_path, valid_git_object_id, validate_work_item_id,
     verify_resource_finalization_internal,
 };
@@ -94,21 +94,46 @@ pub(crate) struct GitWorktreeRecord {
     pub(crate) branch_ref: Option<String>,
 }
 
+const CLEANUP_GIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn with_cleanup_git_budget<T>(operation: impl FnOnce() -> T) -> T {
+    cockpit_git::with_observation_deadline(
+        std::time::Instant::now() + CLEANUP_GIT_BUDGET,
+        operation,
+    )
+}
+
+fn cleanup_git_output(
+    command: Command,
+) -> Result<cockpit_git::BoundedGitOutput, cockpit_git::GitError> {
+    with_cleanup_git_budget(|| cockpit_git::observation_output(command))
+}
+
 fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(root).args(args);
-    let output = cockpit_git::observation_output(command).ok()?;
-    output.success.then_some(output.stdout)
+    with_cleanup_git_budget(|| {
+        let mut command = cockpit_git::observation_command();
+        command.arg("-C").arg(root).args(args);
+        let output = cleanup_git_output(command).ok()?;
+        output.success.then_some(output.stdout)
+    })
+}
+
+fn cleanup_git_text(root: &Path, args: &[&str]) -> Option<String> {
+    Some(
+        String::from_utf8(git_bytes(root, args)?)
+            .ok()?
+            .trim()
+            .to_owned(),
+    )
 }
 
 pub(crate) fn git_worktree_records(root: &Path) -> Result<Vec<GitWorktreeRecord>, ObserverError> {
-    let output = git_text(root, &["worktree", "list", "--porcelain"]).ok_or_else(|| {
-        ObserverError::State {
+    let output = cleanup_git_text(root, &["worktree", "list", "--porcelain"])
+        .ok_or_else(|| ObserverError::State {
             path: root.into(),
-            message: "ordinary close cannot prove an exact worktree: `git worktree list --porcelain` failed"
+            message: "ordinary close cannot prove an exact worktree: a bounded Git worktree list did not complete successfully"
                 .into(),
-        }
-    })?;
+        })?;
     let mut records = Vec::new();
     for block in output
         .split("\n\n")
@@ -241,12 +266,13 @@ pub(crate) fn capture_ordinary_cleanup_binding(
                 "ordinary close requires an exact local branch ref, found {branch_ref}"
             ),
         })?;
-    let symbolic_ref = git_text(root, &["symbolic-ref", "--quiet", "HEAD"]).ok_or_else(|| {
-        ObserverError::State {
-            path: root.into(),
-            message: "ordinary close cannot prove the current symbolic branch ref".into(),
-        }
-    })?;
+    let symbolic_ref =
+        cleanup_git_text(root, &["symbolic-ref", "--quiet", "HEAD"]).ok_or_else(|| {
+            ObserverError::State {
+                path: root.into(),
+                message: "ordinary close cannot prove the current symbolic branch ref".into(),
+            }
+        })?;
     if symbolic_ref != branch_ref {
         return Err(ObserverError::State {
             path: root.into(),
@@ -255,12 +281,10 @@ pub(crate) fn capture_ordinary_cleanup_binding(
             ),
         });
     }
-    let head_revision =
-        git_text(root, &["rev-parse", "--verify", "HEAD^{commit}"]).ok_or_else(|| {
-            ObserverError::State {
-                path: root.into(),
-                message: "ordinary close cannot prove an exact current HEAD commit".into(),
-            }
+    let head_revision = cleanup_git_text(root, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .ok_or_else(|| ObserverError::State {
+            path: root.into(),
+            message: "ordinary close cannot prove an exact current HEAD commit".into(),
         })?;
     if !valid_git_object_id(&head_revision)
         || record.head.as_deref() != Some(head_revision.as_str())
@@ -271,7 +295,7 @@ pub(crate) fn capture_ordinary_cleanup_binding(
                 .into(),
         });
     }
-    let git_dir = git_text(root, &["rev-parse", "--absolute-git-dir"])
+    let git_dir = cleanup_git_text(root, &["rev-parse", "--absolute-git-dir"])
         .map(PathBuf::from)
         .and_then(|path| fs::canonicalize(path).ok())
         .ok_or_else(|| ObserverError::State {
@@ -399,7 +423,7 @@ pub(crate) fn ordinary_cleanup_binding_from_decision(
             message: "ordinary cleanup binding worktree identity digest mismatch".into(),
         });
     }
-    let common_dir = git_text(
+    let common_dir = cleanup_git_text(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
@@ -645,7 +669,7 @@ fn observe_bound_ordinary_resources(
             }
         };
         let canonical_git_dir = if canonical_path.is_some() {
-            match git_text(path, &["rev-parse", "--absolute-git-dir"]) {
+            match cleanup_git_text(path, &["rev-parse", "--absolute-git-dir"]) {
                 Some(git_dir) => match fs::canonicalize(git_dir) {
                     Ok(path) => Some(path),
                     Err(_) => {
@@ -894,28 +918,21 @@ fn prove_landed_ordinary_close_child(
         }
 
         let excluded = format!(":(exclude,literal){close_relative}");
-        let unchanged = cockpit_git::observation_command()
-            .arg("-C")
-            .arg(root)
-            .args([
-                "--no-replace-objects",
-                "diff",
-                "--quiet",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-renames",
-                "--ignore-submodules=none",
-                &binding.head_revision,
-                child,
-                "--",
-                &excluded,
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .ok()?;
-        if !unchanged.success()
+        let mut command = cockpit_git::observation_command();
+        command.arg("-C").arg(root).args([
+            "--no-replace-objects",
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--ignore-submodules=none",
+            &binding.head_revision,
+            child,
+            "--",
+            &excluded,
+        ]);
+        if !cleanup_git_output(command).ok()?.success
             || git.committed_head_bounded().ok()? != primary
             || git.exact_commit_ref_bounded(&base, MAX_GIT_BYTES).ok()? != primary
             || read_close()? != bytes.stdout
@@ -1127,6 +1144,15 @@ pub fn ordinary_cleanup_continuation_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Option<OrdinaryCleanupContinuation> {
+    with_cleanup_git_budget(|| ordinary_cleanup_continuation(root, snapshot, runtime, caller))
+}
+
+fn ordinary_cleanup_continuation(
+    root: &Path,
+    snapshot: &cockpit_protocol::WorkItemStatusSnapshot,
+    runtime: &RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) -> Option<OrdinaryCleanupContinuation> {
     use OrdinaryCleanupContinuation::*;
     if snapshot.lifecycle_phase != "closed"
         || !snapshot
@@ -1251,6 +1277,26 @@ pub(crate) fn record_ordinary_cleanup_if_already_absent(
 }
 
 fn ordinary_cleanup_with_caller(
+    root: &Path,
+    work_item_id: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+    expected_binding: Option<&Digest>,
+    already_absent_only: bool,
+) -> Result<OrdinaryCleanupReceipt, ObserverError> {
+    with_cleanup_git_budget(|| {
+        ordinary_cleanup_within_budget(
+            root,
+            work_item_id,
+            runtime,
+            caller,
+            expected_binding,
+            already_absent_only,
+        )
+    })
+}
+
+fn ordinary_cleanup_within_budget(
     root: &Path,
     work_item_id: &str,
     runtime: &RuntimeContext,
@@ -1725,6 +1771,49 @@ mod effect_boundary_tests {
         assert!(git(&["branch", "--list", "cleanup"]).is_empty());
         assert_eq!(git(&["rev-parse", "refs/heads/unrelated"]), unrelated);
         assert!(other.exists());
+    }
+
+    #[test]
+    #[ignore]
+    fn delayed_cleanup_git_fixture() {
+        assert_eq!(
+            std::env::var("COCKPIT_DELAYED_CLEANUP_TEST_CHILD").as_deref(),
+            Ok("1")
+        );
+        std::thread::sleep(std::time::Duration::from_secs(8));
+    }
+
+    #[test]
+    fn ordinary_cleanup_git_proof_cannot_outlive_inherited_budget_or_start_after_expiry() {
+        let current = std::env::current_exe().unwrap();
+        let started = std::time::Instant::now();
+        let stalled = cockpit_git::with_observation_deadline(
+            started + std::time::Duration::from_millis(150),
+            || {
+                let mut command = Command::new(&current);
+                command.env("COCKPIT_DELAYED_CLEANUP_TEST_CHILD", "1").args([
+                    "--ignored",
+                    "--exact",
+                    "resource_lifecycle::ordinary_cleanup::effect_boundary_tests::delayed_cleanup_git_fixture",
+                ]);
+                cleanup_git_output(command)
+            },
+        );
+        assert!(matches!(
+            stalled,
+            Err(cockpit_git::GitError::CommandTimeout { .. })
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        let expired = cockpit_git::with_observation_deadline(started, || {
+            cleanup_git_output(Command::new("/fixture-must-not-start"))
+        });
+        assert!(matches!(
+            expired,
+            Err(cockpit_git::GitError::CommandTimeout { timeout_ms: 0 })
+        ));
+        let mut normal = Command::new(current);
+        normal.arg("--list");
+        assert!(cleanup_git_output(normal).unwrap().success);
     }
 
     #[test]

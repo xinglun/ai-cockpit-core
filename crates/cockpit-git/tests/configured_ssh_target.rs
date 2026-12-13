@@ -1,3 +1,7 @@
+#[path = "../../../tests/support/ssh_test_fixture_directory.rs"]
+mod ssh_test_fixture_directory;
+use ssh_test_fixture_directory::validated_platform_ssh_fixture;
+
 use cockpit_git::{CanonicalSshTarget, GitRepository};
 use std::{path::Path, process::Command};
 
@@ -131,12 +135,8 @@ fn ssh_branch_read_refuses_mismatched_config_before_transport() {
 fn exact_ssh_fixture_reader() {
     use cockpit_git::RemoteBranchFile;
     let root = std::path::PathBuf::from(std::env::var_os("COCKPIT_SSH_FIXTURE_CHECKOUT").unwrap());
-    assert!(
-        root.canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("/private/tmp/cockpit-v5-ssh-git.")
-    );
+    let root = validated_platform_ssh_fixture(&root, "cockpit-v5-ssh-git.")
+        .expect("SSH fixture must be an immediate, named, nonsymlink directory in the platform test temp directory");
     let url = std::env::var("COCKPIT_SSH_FIXTURE_URL").unwrap();
     let target = CanonicalSshTarget::parse(&url).unwrap();
     assert!(
@@ -176,12 +176,8 @@ fn exact_ssh_fixture_sender() {
     const RULE: &str = ".ai/governance/rules.toml";
     const REF: &str = "refs/heads/main";
     let root = std::path::PathBuf::from(std::env::var_os("COCKPIT_SSH_FIXTURE_CHECKOUT").unwrap());
-    assert!(
-        root.canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("/private/tmp/cockpit-v5-ssh-git.")
-    );
+    let root = validated_platform_ssh_fixture(&root, "cockpit-v5-ssh-git.")
+        .expect("SSH fixture must be an immediate, named, nonsymlink directory in the platform test temp directory");
     let url = std::env::var("COCKPIT_SSH_FIXTURE_URL").unwrap();
     let target = CanonicalSshTarget::parse(&url).unwrap();
     assert!(

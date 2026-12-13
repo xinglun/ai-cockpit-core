@@ -5,7 +5,7 @@ use cockpit_core::{
     governance::{
         governance_assurance::Effect,
         object_execution::{ScopeRuleDecision, evaluate_registered_scope_rule},
-        project_rule_draft::{ProjectRuleEffect, ProjectRuleSelector},
+        project_rule_draft::ProjectRuleSelector,
     },
 };
 use cockpit_protocol::{Contract, TaskAuthorizationPolicy};
@@ -17,19 +17,10 @@ struct RegisteredScopeOperation {
     selector: fn() -> ProjectRuleSelector,
 }
 
-fn configured_publication_selector() -> ProjectRuleSelector {
-    ProjectRuleSelector::new(
-        ProjectRuleEffect::Publish,
-        "repository-revision".parse().expect("built-in target"),
-        Some("configured-branch".parse().expect("built-in destination")),
-    )
-    .expect("registered publish selector")
-}
-
 const PROTECTED_SCOPE_OPERATIONS: &[RegisteredScopeOperation] = &[RegisteredScopeOperation {
     wire: "publish_branch",
     effect: Effect::Publish,
-    selector: configured_publication_selector,
+    selector: ProjectRuleSelector::configured_publication,
 }];
 
 pub(crate) struct ScopeRuleObservation<'a>(LocalPolicyObservation<'a>);

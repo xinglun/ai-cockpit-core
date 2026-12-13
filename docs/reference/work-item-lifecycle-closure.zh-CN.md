@@ -71,6 +71,8 @@ verify → finish → push → reviewed PR 与 hosted checks → merge
 → record finalize receipt → finalize-verify → close → clean closure/control context
 ```
 
+清理复查只在准备式启动成功进入 `checkpointed` 后执行；草稿或被拒绝的启动不会触发复查。但不带准备的启动成功后，或 CLI 显式建立检查点成功后，可以另行安排刷新本地发现索引。这项刷新不访问远端，也不删除资源。
+
 准备式启动结果中的 `cleanupRecheck.items[].localObservationReason` 为
 `awaiting_retained_receipt` 时，表示原 Work Item 还缺少首份与其准确绑定的 `Retained` 回执；
 为 `local_binding_blocked` 时，表示无法确认本地绑定。这两种情况都未查询该 Work Item 的远端，

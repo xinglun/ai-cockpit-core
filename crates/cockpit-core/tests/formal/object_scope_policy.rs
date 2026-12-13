@@ -22,6 +22,8 @@ verus! {
             builtin && synced == Some(Some(true)) ==> matches!(decision, ScopeRuleDecision::ProjectDenied),
             builtin && synced == Some(Some(false)) && at_preflight ==>
                 matches!(decision, ScopeRuleDecision::ProjectReviewRequired),
+            builtin && synced == Some(Some(false)) && !at_preflight ==>
+                matches!(decision, ScopeRuleDecision::Compatible),
             builtin && synced == Some(None) ==> matches!(decision, ScopeRuleDecision::Compatible),
     {
         propose_scope_rule!(builtin, synced, at_preflight)

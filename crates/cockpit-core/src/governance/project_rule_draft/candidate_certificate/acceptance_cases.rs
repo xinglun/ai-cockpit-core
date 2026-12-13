@@ -99,16 +99,10 @@ impl CheckedRuleAcceptance {
         draft: &ProjectRuleDraft,
         cases: &[RuleAcceptanceCase],
     ) -> Result<Self, RuleAcceptanceError> {
-        const RESOURCE: &str = "repository-revision";
-        const DESTINATION: &str = "configured-branch";
+        let configured_publication = super::super::ProjectRuleSelector::configured_publication();
         let mut floors = BTreeMap::new();
         for rule in draft.rules() {
-            let selector = rule.selector();
-            let configured_publish = selector.effect() == ProjectRuleEffect::Publish
-                && selector.target().as_str() == RESOURCE
-                && selector
-                    .destination()
-                    .is_some_and(|value| value.as_str() == DESTINATION);
+            let configured_publish = rule.selector() == &configured_publication;
             let floor = review_project_selector!(
                 configured_publish.then_some(RuleFloor::RequireReview),
                 rule.restriction()
@@ -247,13 +241,13 @@ mod tests {
         ));
 
         let id: ProjectRuleId = "publish-rule".parse().unwrap();
-        let draft_with = |destination: &str| {
+        let draft_with = |effect, target: &str, destination: Option<&str>| {
             ProjectRuleDraft::new(vec![ProjectRule::new(
                 id.clone(),
                 ProjectRuleSelector::new(
-                    ProjectRuleEffect::Publish,
-                    "repository-revision".parse().unwrap(),
-                    Some(destination.parse().unwrap()),
+                    effect,
+                    target.parse().unwrap(),
+                    destination.map(|name| name.parse().unwrap()),
                 )
                 .unwrap(),
                 ProjectRuleRestriction::Deny,
@@ -269,22 +263,47 @@ mod tests {
                 CaseOutcome::Unavailable
             },
         });
-        let valid = draft_with("configured-branch");
+        let valid = draft_with(
+            ProjectRuleEffect::Publish,
+            "repository-revision",
+            Some("configured-branch"),
+        );
         assert_eq!(
             CheckedRuleAcceptance::review_configured_publication(&valid, &cases)
                 .unwrap()
                 .verified_cases(),
             3
         );
-        assert!(matches!(
-            CheckedRuleAcceptance::review_configured_publication(
-                &draft_with("arbitrary-branch"),
-                &cases
+        for (effect, target, destination) in [
+            (
+                ProjectRuleEffect::Export,
+                "repository-revision",
+                Some("configured-branch"),
             ),
-            Err(RuleAcceptanceError::Candidate(
-                RuleCandidateError::Selector { .. }
-            ))
-        ));
+            (
+                ProjectRuleEffect::Publish,
+                "other-revision",
+                Some("configured-branch"),
+            ),
+            (
+                ProjectRuleEffect::Publish,
+                "repository-revision",
+                Some("arbitrary-branch"),
+            ),
+        ] {
+            assert!(
+                matches!(
+                    CheckedRuleAcceptance::review_configured_publication(
+                        &draft_with(effect, target, destination),
+                        &cases
+                    ),
+                    Err(RuleAcceptanceError::Candidate(
+                        RuleCandidateError::Selector { .. }
+                    ))
+                ),
+                "{effect:?} {target} {destination:?}"
+            );
+        }
         cases[0].expect = CaseOutcome::ReviewRequired;
         assert_eq!(
             CheckedRuleAcceptance::review_configured_publication(&valid, &cases).unwrap_err(),

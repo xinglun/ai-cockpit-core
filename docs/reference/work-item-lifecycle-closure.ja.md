@@ -80,6 +80,8 @@ verify → finish → push → reviewed PR と hosted checks → merge
 → record finalize receipt → finalize-verify → close → clean closure/control context
 ```
 
+クリーンアップの再確認は、準備付きの起票が成功して `checkpointed` に達した場合に実行されます。ドラフトや拒否された起票では実行されません。一方、準備なしの起票や CLI での明示的なチェックポイントが成功した場合、別処理としてローカルの探索インデックスを更新することがあります。この更新はリモートに接続せず、リソースも削除しません。
+
 準備付きの起票で `cleanupRecheck.items[].localObservationReason` が
 `awaiting_retained_receipt` の場合は、元の Work Item に紐づく最初の `Retained`
 レシートが未記録です。`local_binding_blocked` の場合は、ローカルで紐づけを確認できません。

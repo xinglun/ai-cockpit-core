@@ -1,3 +1,7 @@
+#[path = "../../../tests/support/ssh_test_fixture_directory.rs"]
+mod ssh_test_fixture_directory;
+use ssh_test_fixture_directory::validated_platform_ssh_fixture;
+
 use std::{
     fs,
     path::Path,
@@ -618,12 +622,8 @@ fn first_rule_requires_verified_remote_absence_in_both_cli_and_mcp() {
 #[ignore = "explicit fixture-only loopback SSH server + isolated agent"]
 fn submit_project_rule_uses_configured_ssh_and_one_attempt() {
     let root = std::path::PathBuf::from(std::env::var_os("COCKPIT_SSH_APP_FIXTURE").unwrap());
-    assert!(
-        root.canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("/private/tmp/cockpit-v5-ssh-app.")
-    );
+    let root = validated_platform_ssh_fixture(&root, "cockpit-v5-ssh-app.")
+        .expect("SSH fixture must be an immediate, named, nonsymlink directory in the platform test temp directory");
     let use_mcp = std::env::var("COCKPIT_SSH_APP_SURFACE").as_deref() == Ok("mcp");
     exercise_exact_configured_rule_submission(true, use_mcp, Some(&root));
 }

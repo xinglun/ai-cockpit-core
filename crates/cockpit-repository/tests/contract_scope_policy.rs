@@ -37,6 +37,20 @@ fn contract(root: &Path, wi: &str) -> PathBuf {
     root.join(format!(".ai/work-items/active/{wi}.contract.json"))
 }
 
+fn active_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let dir = root.join(".ai/work-items/active");
+    match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name().into(), fs::read(entry.path()).unwrap())
+            })
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(error) => panic!("{error}"),
+    }
+}
+
 fn runtime() -> RuntimeContext {
     RuntimeContext {
         runtime_version: env!("CARGO_PKG_VERSION").into(),
@@ -114,50 +128,11 @@ fn real_scope_generation_amendment_and_preflight_use_one_synchronized_policy() {
     );
     assert!(!contract(&denied, denied_id).exists());
 
-    let rules_path = ".ai/governance/rules.toml";
-    let file = primary.join(rules_path);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, b"schema_version = 1\n[[rules]]\nid = 'deny-project-publish'\neffect = 'publish'\ntarget = 'repository-revision'\ndestination = 'configured-branch'\nrestriction = 'deny'\n").unwrap();
-    let remote = remote.to_str().unwrap();
-    let worktree = primary.to_str().unwrap();
-    checkout::git(
-        &primary,
-        &[
-            "--git-dir",
-            remote,
-            "--work-tree",
-            worktree,
-            "read-tree",
-            "HEAD",
-        ],
-    );
-    checkout::git(
-        &primary,
-        &[
-            "--git-dir",
-            remote,
-            "--work-tree",
-            worktree,
-            "add",
-            "-f",
-            "--",
-            rules_path,
-        ],
-    );
-    checkout::git(
-        &primary,
-        &[
-            "--git-dir",
-            remote,
-            "--work-tree",
-            worktree,
-            "commit",
-            "-qm",
-            "synthetic synchronized project deny",
-        ],
-    );
+    publish_restriction(&primary, &remote, "deny");
     policy.refresh().unwrap();
 
+    let denied_before = active_bytes(&denied);
+    let existing_before = active_bytes(&existing);
     let blocked = start_work_item_with_synced_scope(
         &denied,
         &declaration(denied_id, &protected),
@@ -207,6 +182,33 @@ fn real_scope_generation_amendment_and_preflight_use_one_synchronized_policy() {
         "{amendment}"
     );
     assert_eq!(fs::read(&old_path).unwrap(), old_bytes);
+    assert_eq!(active_bytes(&existing), existing_before);
+    assert_eq!(active_bytes(&denied), denied_before);
+
+    publish_restriction(&primary, &remote, "require_review");
+    policy.refresh().unwrap();
+    start_work_item_with_synced_scope(
+        &denied,
+        &declaration(denied_id, &protected),
+        &runtime,
+        &policy,
+    )
+    .unwrap();
+    let review_before = active_bytes(&denied);
+    let review = preflight_work_item_with_synced_scope(
+        &denied,
+        &contract(&denied, denied_id),
+        &runtime,
+        &policy,
+    )
+    .unwrap_err();
+    assert!(
+        review
+            .to_string()
+            .contains("protected_scope_project_review_required"),
+        "{review}"
+    );
+    assert_eq!(active_bytes(&denied), review_before);
 
     let ordinary_options = WorkItemStartOptions {
         deliverable: None,
@@ -233,5 +235,50 @@ fn real_scope_generation_amendment_and_preflight_use_one_synchronized_policy() {
             .blockers
             .iter()
             .any(|item| item.contains("protected_scope_"))
+    );
+}
+
+fn publish_restriction(primary: &Path, remote: &Path, restriction: &str) {
+    let rules_path = ".ai/governance/rules.toml";
+    let file = primary.join(rules_path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("schema_version = 1\n[[rules]]\nid = 'restrict-project-publish'\neffect = 'publish'\ntarget = 'repository-revision'\ndestination = 'configured-branch'\nrestriction = '{restriction}'\n")).unwrap();
+    let remote = remote.to_str().unwrap();
+    let worktree = primary.to_str().unwrap();
+    checkout::git(
+        primary,
+        &[
+            "--git-dir",
+            remote,
+            "--work-tree",
+            worktree,
+            "read-tree",
+            "HEAD",
+        ],
+    );
+    checkout::git(
+        primary,
+        &[
+            "--git-dir",
+            remote,
+            "--work-tree",
+            worktree,
+            "add",
+            "-f",
+            "--",
+            rules_path,
+        ],
+    );
+    checkout::git(
+        primary,
+        &[
+            "--git-dir",
+            remote,
+            "--work-tree",
+            worktree,
+            "commit",
+            "-qm",
+            "synthetic synchronized project restriction",
+        ],
     );
 }

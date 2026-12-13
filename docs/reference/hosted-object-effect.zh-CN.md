@@ -19,6 +19,8 @@ Agent 可以参考宿主提供的显示名称，把用户的话翻译成类型�
 
 1. 宿主选择目标仓库并认证任务会话，从可信来源精确绑定当前调用者、工作项、批准范围、效果、操作、对象和必要的目的地。对同一个已批准的调用，重连后仍使用同一尝试标识。
 2. 宿主用一个固定提供方、权限读取器和持久记录组成 `RegisteredObjectEffect`。操作生效时，提供方必须执行 AI Cockpit 对这一次具体操作的判定，并独立核对其回执。随后将 `HostedObjectTool` 传给 `serve_with_hosted_object_tool`。[可编译的 MCP 测试](../../crates/cockpit-mcp/tests/hosted_object_tool.rs) 展示了接法，使用无害的本地操作和测试记录，不是生产提供方。 只有当前服务的工作树、观察到的仓库标识和 Runtime 仍与宿主绑定一致时，才会列出或执行该工具。
+
+   公开工具前，用已接入的精确工作树与仓库调用 `ConfiguredObjectPolicySession::synchronize`，并通过 `.with_synced_policy(&session)` 绑定执行器。如果同步版本中存在项目规则，用 `.with_policy_selector(binding, selector)` 登记精确的操作绑定和选择器；不要从请求参数推导。已证实没有项目规则，与无法观察规则是两回事。需要采用更新的版本时，宿主调用 `session.refresh()`；规则提交是独立操作。
 3. 只有该宿主连接才会列出 `invoke_hosted_object_effect`。它不接受业务参数，不能选对象或目的地、生成批准，也不会返回可在别处执行的许可。已记录的结果包含独立观察到的证据摘要。结果未确认不等于成功，不要重新执行或换一个尝试标识绕行。
 
 这里管的是 Agent 通过已注册路径执行的动作，不是人的手工操作。例如，Agent 能不能通过已接入的工具发邮件，由 AI Cockpit 判断；人自己在邮箱里发邮件，不归 AI Cockpit 管。未接入的 Agent 路径也不在保护范围内。无法执行判定或独立核对结果的操作，不能当作受保护能力开放。

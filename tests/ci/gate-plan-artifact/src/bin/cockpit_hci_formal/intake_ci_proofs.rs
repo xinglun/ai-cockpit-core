@@ -998,6 +998,14 @@ const OBJECT_SCOPE_POLICY: ProofRegistration = ProofRegistration {
 };
 pub(super) const OBJECT_SCOPE_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) = (
     "objectScopePolicy", &OBJECT_SCOPE_POLICY, &[
+        "crates/cockpit-git/src/remote_branch_file.rs",
+        "crates/cockpit-git/src/remote_ref_observation.rs",
+        "crates/cockpit-core/src/governance/project_rule_draft.rs",
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session/selection_rule.rs",
+        "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
+        "crates/cockpit-repository/src/repository_facade/repository_attachment/hosted_attachment_rule.rs",
         "crates/cockpit-core/src/governance/object_execution.rs",
         "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",

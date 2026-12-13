@@ -252,10 +252,10 @@ pub const WORK_ITEM_USAGE_RECORD_REQUEST_DESCRIPTION: &str =
     "Strict UsageRecordRequest object; sourceKind is a caller label, not verified provenance.";
 
 pub fn normalize_work_item_outcome_language(value: &str) -> &'static str {
-    let normalized = value.trim().to_ascii_lowercase();
-    if normalized.starts_with("zh") {
+    let primary = value.trim().split(['-', '_', '.', '@', ':']).next();
+    if primary.is_some_and(|tag| tag.eq_ignore_ascii_case("zh")) {
         "zh"
-    } else if normalized.starts_with("ja") {
+    } else if primary.is_some_and(|tag| tag.eq_ignore_ascii_case("ja")) {
         "ja"
     } else {
         "en"
