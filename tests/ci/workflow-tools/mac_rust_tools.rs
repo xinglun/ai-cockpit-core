@@ -5,6 +5,7 @@ const TOOLCHAIN_LOCK: &str = include_str!("../../../rust-toolchain.toml");
 pub(super) struct Tools {
     cargo: PathBuf,
     rustc: PathBuf,
+    rustup_toolchain: String,
 }
 
 fn channel(lock: &str) -> Result<&str> {
@@ -52,6 +53,30 @@ fn check_version(path: &Path, binary: &str, pin: &str) -> Result<()> {
     Ok(())
 }
 
+fn active_toolchain(pin: &str, rustc: &Path) -> Result<String> {
+    let expected = rustc
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .ok_or("installed Mac rustc does not have a Rustup toolchain identity")?;
+    let output = Command::new("rustup")
+        .args(["show", "active-toolchain"])
+        .env("RUSTUP_TOOLCHAIN", pin)
+        .output()?;
+    let active = std::str::from_utf8(&output.stdout)?
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    if !output.status.success() || active != expected {
+        return Err(format!(
+            "installed Mac Rustup selector does not resolve Rust {pin}; check the runner's prepared toolchain"
+        )
+        .into());
+    }
+    Ok(active.to_owned())
+}
+
 impl Tools {
     pub(super) fn resolve() -> Result<Self> {
         let pin = channel(TOOLCHAIN_LOCK)?;
@@ -65,12 +90,19 @@ impl Tools {
         }
         check_version(&cargo, "cargo", pin)?;
         check_version(&rustc, "rustc", pin)?;
-        Ok(Self { cargo, rustc })
+        let rustup_toolchain = active_toolchain(pin, &rustc)?;
+        Ok(Self {
+            cargo,
+            rustc,
+            rustup_toolchain,
+        })
     }
 
     pub(super) fn cargo_command(&self) -> Command {
         let mut command = Command::new(&self.cargo);
-        command.env("RUSTC", &self.rustc);
+        command
+            .env("RUSTC", &self.rustc)
+            .env("RUSTUP_TOOLCHAIN", &self.rustup_toolchain);
         command
     }
 
@@ -85,6 +117,12 @@ impl Tools {
         }
         append_path("GITHUB_ENV", "CI_MAC_CARGO", &self.cargo, "")?;
         append_path("GITHUB_ENV", "RUSTC", &self.rustc, "")?;
+        append_path(
+            "GITHUB_ENV",
+            "RUSTUP_TOOLCHAIN",
+            Path::new(&self.rustup_toolchain),
+            "",
+        )?;
         writeln!(
             fs::OpenOptions::new()
                 .append(true)
@@ -121,12 +159,19 @@ mod tests {
         let rust = Tools {
             cargo: "/native rust/bin/cargo".into(),
             rustc: "/native rust/bin/rustc".into(),
+            rustup_toolchain: "1.100.1-x86_64-apple-darwin".into(),
         };
         let command = rust.cargo_command();
         assert_eq!(command.get_program(), rust.cargo);
         assert_eq!(
             command.get_envs().collect::<Vec<_>>(),
-            [(std::ffi::OsStr::new("RUSTC"), Some(rust.rustc.as_os_str()))],
+            [
+                (std::ffi::OsStr::new("RUSTC"), Some(rust.rustc.as_os_str())),
+                (
+                    std::ffi::OsStr::new("RUSTUP_TOOLCHAIN"),
+                    Some(std::ffi::OsStr::new(&rust.rustup_toolchain)),
+                ),
+            ],
         );
     }
 }
