@@ -24,6 +24,9 @@ use intake_composition_scope_proofs::{
     COMPOSITION_TARGET_OBSERVATION_INPUTS,
 };
 
+#[path = "work_item_intake_proof.rs"]
+mod work_item_intake_proof;
+
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;
 pub(super) use intake_ci_proofs::{
@@ -1652,33 +1655,9 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/lifecycle_entry.rs",
 ];
 
-const WORK_ITEM_INTAKE_ADMISSION: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-core/tests/formal/work_item_intake_admission.rs",
-    positive: "work_item_intake_admission::classify_only_exact_typed_repository_or_proved_capability",
-    negative: "work_item_intake_admission::untyped_or_unproved_intake_cannot_be_reported_as_admitted",
-    assertion: "assert(untyped == 1 || unknown == 1 || unsupported == 1)",
-};
-
-const WORK_ITEM_INTAKE_ADMISSION_INPUTS: &[&str] = &[
-    "crates/cockpit-core/src/governance.rs",
-    "crates/cockpit-interface/src/mcp_input/work_item_start.rs",
-    "crates/cockpit-protocol/src/work_item_deliverable.rs",
-    "crates/cockpit-repository/src/project_governance.rs",
-    "crates/cockpit-repository/src/repository_facade/work_item_intake.rs",
-    "crates/cockpit-core/src/governance/work_item_intake_rule.rs",
-    "crates/cockpit-core/src/lib.rs",
-    "crates/cockpit-cli/src/dispatch/command_schema.rs",
-    "crates/cockpit-cli/src/dispatch/command_execution.rs",
-    "crates/cockpit-mcp/src/lib.rs",
-    "crates/cockpit-mcp/src/tool_schema.rs",
-    "crates/cockpit-mcp/src/wire.rs",
-    "crates/cockpit-repository/src/lifecycle/start.rs",
-    "crates/cockpit-cli/tests/v5_intake.rs",
-];
-
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
-    ("workItemIntakeAdmission", &WORK_ITEM_INTAKE_ADMISSION, WORK_ITEM_INTAKE_ADMISSION_INPUTS),
+    work_item_intake_proof::ENTRY,
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),
     ("managedRuleReadback", &MANAGED_RULE_READBACK, MANAGED_RULE_READBACK_SRC),
     ("legacyTierReplay", &LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS),
