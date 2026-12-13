@@ -312,6 +312,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_activates_an_empty_scaffold_with_initial_sources_not_an_amendment",
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
+    ("ci_hci_hosted_handoff_lifecycle", &["hosted_handoff_registration_is_visible_without_observation_or_writes", "hosted_handoff_resume_finds_original_work_after_a_squash_in_a_new_cli_process"]),
     ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
     (
         "ci_hci_verified_no_change_development",
