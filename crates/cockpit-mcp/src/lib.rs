@@ -1952,20 +1952,16 @@ fn requested_language(request: Option<&str>) -> &'static str {
 }
 
 fn evidence_get(repo: &Path, requested: &str) -> Result<Value, String> {
-    let path = if requested.contains('/') || requested.ends_with(".json") {
-        repository_path(repo, requested)?
-    } else {
-        repository_path(repo, &format!(".ai/evidence/{requested}.json"))?
-    };
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let (path, bytes) = cockpit_repository::governance::evidence_observation::read_repository_evidence_record(
+        repo, requested,
+    )
+    .map_err(str::to_owned)?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let digest = format!("sha256:{}", hex::encode(hasher.finalize()));
     let content = serde_json::from_slice(&bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-    Ok(
-        json!({"path": path.strip_prefix(fs::canonicalize(repo).map_err(|error| error.to_string())?).unwrap_or(&path), "digest": digest, "content": content}),
-    )
+    Ok(json!({"path": path, "digest": digest, "content": content}))
 }
 
 fn repository_path(repo: &Path, requested: &str) -> Result<PathBuf, String> {

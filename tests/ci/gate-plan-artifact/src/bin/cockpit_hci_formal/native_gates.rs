@@ -417,6 +417,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_legacy_closeout_extension", &["complete_source_parity::mcp_extend_and_resume_extension_require_exact_bound_obligation"]),
     ("ci_hci_mcp_coordination_track_unknown", &["track_unknown::mcp_tracks_only_the_current_unresolved_composition_without_execution"]),
     ("ci_hci_mcp_evidence_class_record", &["mcp_evidence_class_record_binds_stage_contract_and_file_digest"]),
+    ("ci_hci_mcp_evidence_observation_boundary", &["evidence_get_reads_only_bounded_canonical_repository_records"]),
     ("ci_hci_mcp_intent_alignment_control", &["mcp_intent_alignment_records_only_structurally_complete_claims"]),
     ("ci_hci_mcp_standard_controls_atomic_projection", &["mcp_standard_overlay_never_partially_writes_summary"]),
     ("ci_hci_mcp_final_dimensions_control_boundary", &["mcp_final_dimensions_only_publishes_current_repository_and_runtime_receipts"]),

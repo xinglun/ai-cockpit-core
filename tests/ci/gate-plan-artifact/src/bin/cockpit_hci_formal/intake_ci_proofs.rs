@@ -736,3 +736,23 @@ pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE_INPUTS: &[&str] = &
     "crates/cockpit-agent/src/outcome_host_io.rs",
     "crates/cockpit-agent/src/lib.rs",
 ];
+
+const EVIDENCE_OBSERVATION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/evidence_observation.rs",
+    positive: "evidence_observation::evidence_observation_requires_its_exact_namespace_and_canonical_reference",
+    negative: "evidence_observation::a_non_evidence_reference_can_reach_the_observation_reader",
+    assertion: "assert(allowed)",
+};
+
+pub(super) const EVIDENCE_OBSERVATION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "evidenceObservation",
+    &EVIDENCE_OBSERVATION,
+    &[
+        "crates/cockpit-repository/src/governance/evidence_observation.rs",
+        "crates/cockpit-repository/src/governance/evidence_observation_rule.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-mcp/src/lib.rs",
+        "crates/cockpit-mcp/src/wire.rs",
+        "crates/cockpit-mcp/tests/security.rs",
+    ],
+);

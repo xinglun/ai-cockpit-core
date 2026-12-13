@@ -74,3 +74,68 @@ fn verification_surface_rejects_untrusted_programs() {
     assert_eq!(response["result"]["isError"], true);
     fs::remove_dir_all(directory).expect("cleanup");
 }
+
+#[test]
+fn evidence_get_reads_only_bounded_canonical_repository_records() {
+    let directory = repo();
+    let regular = br#"{"message":"normal evidence"}"#;
+    let secret = "SYNTHETIC-NOT-EVIDENCE";
+    fs::create_dir(directory.join("private-records")).unwrap();
+    fs::write(directory.join("private-records/ordinary.json"), secret).unwrap();
+    fs::write(directory.join(".ai/evidence/normal.json"), regular).unwrap();
+    fs::write(
+        directory.join(".ai/evidence/oversized.json"),
+        vec![0_u8; 4 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let read = |key: &str, value: &str| {
+        let mut request = serde_json::json!({
+            "jsonrpc":"2.0", "id":5, "method":"tools/call",
+            "params":{"name":"evidence_get", "arguments":{}}
+        });
+        request["params"]["arguments"][key] = value.into();
+        cockpit_mcp::handle_request_for_repo(&request, &directory, &test_runtime_context())
+    };
+    for (key, requested) in [
+        ("id", "normal"),
+        ("path", ".ai/evidence/normal.json"),
+        ("evidencePath", ".ai/evidence/normal.json"),
+    ] {
+        let result = read(key, requested);
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        let output = &result["result"]["structuredContent"];
+        assert_eq!(output["path"], ".ai/evidence/normal.json");
+        assert_eq!(
+            output["digest"],
+            cockpit_core::Digest::sha256_bytes(regular).to_string()
+        );
+        assert_eq!(output["content"]["message"], "normal evidence");
+    }
+    let deny = |key, value| {
+        let result = read(key, value);
+        let serialized = result.to_string();
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        assert!(serialized.contains("evidence record unavailable"));
+        assert!(!serialized.contains(secret));
+        assert!(!serialized.contains(directory.to_str().unwrap()));
+    };
+    deny("path", "private-records/ordinary.json");
+    deny("path", ".ai/evidence/../ordinary.json");
+    deny("path", ".ai/evidence/oversized.json");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            directory.join("private-records/ordinary.json"),
+            directory.join(".ai/evidence/linked.json"),
+        )
+        .unwrap();
+        deny("path", ".ai/evidence/linked.json");
+    }
+    fs::hard_link(
+        directory.join("private-records/ordinary.json"),
+        directory.join(".ai/evidence/hard-linked.json"),
+    )
+    .unwrap();
+    deny("path", ".ai/evidence/hard-linked.json");
+    fs::remove_dir_all(directory).unwrap();
+}

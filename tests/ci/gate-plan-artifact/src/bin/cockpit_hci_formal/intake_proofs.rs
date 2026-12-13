@@ -1654,6 +1654,7 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 ];
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),
     ("managedRuleReadback", &MANAGED_RULE_READBACK, MANAGED_RULE_READBACK_SRC),
     ("legacyTierReplay", &LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS),
