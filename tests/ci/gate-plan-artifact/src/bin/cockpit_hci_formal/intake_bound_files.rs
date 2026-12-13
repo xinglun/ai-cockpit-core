@@ -675,6 +675,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/tests/usage.rs",
     "crates/cockpit-cli/tests/verify.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_composition_scope_proofs.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_slot_proofs.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
