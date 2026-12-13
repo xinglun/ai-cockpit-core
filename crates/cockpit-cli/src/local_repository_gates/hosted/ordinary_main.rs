@@ -101,8 +101,17 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
         impact["receiptDigest"] == challenge.binding.impact_digest,
         "owned Main tested impact differs from the admitted parent"
     );
-    let phase = evaluate(&prepared, &challenge, deadline, execute_gate)
-        .context(OwnerFailureStage::MainExecution)?;
+    let phase = evaluate(
+        &prepared,
+        &challenge,
+        deadline,
+        |prepared, gate, cutoff, report| {
+            super::ordinary_progress::emit(&challenge.nonce, &gate.id, || {
+                execute_gate(prepared, gate, cutoff, report)
+            })
+        },
+    )
+    .context(OwnerFailureStage::MainExecution)?;
     verify_exact_source(&binding, &source, deadline)?;
     ensure!(Instant::now() < deadline, "owned Main missed its cutoff");
     let result = json!({

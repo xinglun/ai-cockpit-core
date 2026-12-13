@@ -48,8 +48,10 @@ fn pending_path(root: &Path) -> PathBuf {
 }
 
 fn observed_pending(root: &Path) -> Result<Option<PendingMigration>, ObserverError> {
-    let pinned = PinnedRoot::open(root)?;
-    let ai = open_cap_directory_nofollow_strict(&pinned.directory()?, ".ai", &root.join(".ai"))?;
+    let directory = LinkedAttachmentDirectory::open(root)?;
+    let Some(ai) = directory.ai()? else {
+        return Ok(None);
+    };
     let migrations_path = root.join(".ai/migrations");
     let Some(migrations) =
         open_optional_cap_directory_nofollow(&ai, "migrations", &migrations_path)?
@@ -78,7 +80,7 @@ fn observed_pending(root: &Path) -> Result<Option<PendingMigration>, ObserverErr
     {
         return Err(state_error(&path, PENDING_HELP));
     }
-    pinned.require_current()?;
+    directory.pinned.require_current()?;
     Ok(Some(pending))
 }
 
@@ -344,9 +346,6 @@ pub fn pending_repository_migration(
     runtime: &RuntimeContext,
 ) -> Result<Option<RepositoryCompatibility>, ObserverError> {
     let root = migration_root(root)?;
-    if !root.join(".ai").exists() {
-        return Ok(None);
-    }
     let pending = match observed_pending(&root)? {
         Some(pending) => pending,
         None => return Ok(None),

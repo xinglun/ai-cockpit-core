@@ -850,10 +850,13 @@ impl GitRepository {
     ) -> Result<LocalCandidateCommit, GitError> {
         with_read_only_observation(|| {
             if candidate.topology.kind != GitTopologyKind::LinkedWorktree
-                || candidate.topology.worktree_path != self.root
                 || commit_message.trim().is_empty()
                 || commit_message.len() > 2048
                 || commit_message.contains('\0')
+                || !self
+                    .root
+                    .canonicalize()
+                    .is_ok_and(|current| current == candidate.topology.worktree_path)
             {
                 return Err(local_candidate_error(
                     "invalid local candidate commit inputs",
@@ -1034,7 +1037,6 @@ impl GitRepository {
         reobserve: impl FnOnce() -> Result<bool, GitError>,
     ) -> Result<LocalCandidateReservationCleanup, GitError> {
         if topology.kind != GitTopologyKind::LinkedWorktree
-            || topology.worktree_path != self.root
             || with_read_only_observation(|| self.topology())? != *topology
         {
             return Err(local_candidate_error(
@@ -1177,6 +1179,199 @@ mod local_material_candidate_lock_tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn configured_local_candidate_accepts_same_physical_checkout_only() {
+        use super::{
+            CONFIGURED_RULE_PATH, GitTopologyKind, LocalCandidateReservationCleanup,
+            LocalConfiguredRuleFreeze,
+        };
+        use std::cell::Cell;
+        const CHILD: &str = "AI_COCKPIT_TEST_PHYSICAL_CANDIDATE_ROOT_CHILD";
+        if std::env::var_os(CHILD).is_none()
+            && std::env::var_os("GIT_CONFIG_NOSYSTEM").as_deref() == Some(std::ffi::OsStr::new("1"))
+            && std::env::var_os("GIT_CONFIG_GLOBAL").as_deref()
+                == Some(std::ffi::OsStr::new("/dev/null"))
+        {
+            let home = tempfile::tempdir().unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "local_candidate::local_material_candidate_lock_tests::configured_local_candidate_accepts_same_physical_checkout_only"])
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path())
+                .env_remove("GIT_CONFIG_NOSYSTEM")
+                .env_remove("GIT_CONFIG_GLOBAL")
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{child:?}");
+            assert!(
+                String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),
+                "{child:?}"
+            );
+            return;
+        }
+        const PLAN: &str =
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let primary = base.join("primary");
+        let approved_path = base.join("approved");
+        let other_path = base.join("other");
+        fs::create_dir(&primary).unwrap();
+        git(&primary, &["init", "-qb", "main"]);
+        for (key, value) in [
+            ("user.name", "Synthetic Fixture"),
+            ("user.email", "fixture@example.invalid"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
+            git(&primary, &["config", key, value]);
+        }
+        fs::create_dir_all(primary.join(".ai/governance")).unwrap();
+        fs::write(
+            primary.join(CONFIGURED_RULE_PATH),
+            "schema_version = 2\nrules = []\n",
+        )
+        .unwrap();
+        git(&primary, &["add", "--", CONFIGURED_RULE_PATH]);
+        git(&primary, &["commit", "-qm", "synthetic baseline"]);
+        git(
+            &primary,
+            &["worktree", "add", "-qb", "approved", "../approved", "HEAD"],
+        );
+        git(
+            &primary,
+            &["worktree", "add", "-qb", "other", "../other", "HEAD"],
+        );
+        fs::write(
+            approved_path.join(CONFIGURED_RULE_PATH),
+            "schema_version = 2\nrules = []\ncases = []\n",
+        )
+        .unwrap();
+        git(&approved_path, &["add", "--", CONFIGURED_RULE_PATH]);
+        let discovered = GitRepository::discover(&approved_path).unwrap();
+        let approved = discovered.local_configured_rule_candidate().unwrap();
+        let topology = &approved.observed().topology;
+        assert_eq!(topology.kind, GitTopologyKind::LinkedWorktree);
+        assert_eq!(topology.worktree_path, approved_path);
+        let primary_repo = GitRepository::discover(&primary).unwrap();
+        let identity = primary_repo
+            .local_candidate_identity(&primary_repo.topology().unwrap())
+            .unwrap();
+        let request = || LocalConfiguredRuleFreeze {
+            candidate: &approved,
+            identity: &identity,
+            primary: &primary,
+            commit_message: "synthetic configured candidate",
+        };
+        let reservation = LocalCandidateReservation {
+            plan_digest: PLAN,
+            file_identity: file_object,
+        };
+        let other = GitRepository::discover(&other_path).unwrap();
+        let other_before = other.topology().unwrap();
+        assert_eq!(other_before.common_dir, topology.common_dir);
+        let error = other
+            .freeze_local_configured_rule(request(), reservation, |_, _| {
+                panic!("different checkout must not persist a candidate")
+            })
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid local candidate commit inputs"),
+            "{error}"
+        );
+        assert_eq!(other.topology().unwrap(), other_before);
+        assert_eq!(discovered.topology().unwrap(), *topology);
+        for name in super::CANDIDATE_LOCK_NAMES {
+            assert!(!topology.git_dir.join(name).exists());
+            assert!(!other_before.git_dir.join(name).exists());
+        }
+        let alternative = GitRepository {
+            root: primary.join("..").join("approved"),
+        };
+        assert_ne!(alternative.root(), topology.worktree_path);
+        assert_eq!(
+            alternative.root().canonicalize().unwrap(),
+            topology.worktree_path
+        );
+        let prepared = Cell::new(false);
+        let result = alternative
+            .freeze_local_configured_rule(request(), reservation, |_, _| {
+                assert!(!prepared.replace(true));
+                Ok(())
+            })
+            .unwrap();
+        assert!(prepared.get());
+        assert_eq!(
+            alternative.topology().unwrap().head.as_deref(),
+            Some(result.revision.as_str())
+        );
+        assert_eq!(other.topology().unwrap(), other_before);
+
+        let published = alternative.topology().unwrap();
+        let interrupted = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "local_candidate::local_material_candidate_lock_tests::local_candidate_reservation_survives_a_process_exit_without_drop",
+            ])
+            .env("AI_COCKPIT_TEST_CANDIDATE_RESERVATION_DIR", &published.git_dir)
+            .output()
+            .unwrap();
+        assert_eq!(interrupted.status.code(), Some(69), "{interrupted:?}");
+        for name in super::CANDIDATE_LOCK_NAMES {
+            assert!(published.git_dir.join(name).is_file());
+        }
+        assert!(
+            other
+                .reconcile_replayed_local_candidate_reservation_with(
+                    &published,
+                    reservation,
+                    || { panic!("foreign checkout cannot reobserve or remove this reservation") }
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("published candidate worktree changed")
+        );
+        for name in super::CANDIDATE_LOCK_NAMES {
+            assert!(published.git_dir.join(name).is_file());
+        }
+        let mut outdated = published.clone();
+        outdated.head.clone_from(&topology.head);
+        assert!(
+            alternative
+                .reconcile_replayed_local_candidate_reservation_with(&outdated, reservation, || {
+                    panic!("stale head cannot reobserve or remove this reservation")
+                })
+                .unwrap_err()
+                .to_string()
+                .contains("published candidate worktree changed")
+        );
+        for name in super::CANDIDATE_LOCK_NAMES {
+            assert!(published.git_dir.join(name).is_file());
+        }
+        let reobserved = Cell::new(false);
+        assert_eq!(
+            alternative
+                .reconcile_replayed_local_candidate_reservation_with(
+                    &published,
+                    reservation,
+                    || {
+                        reobserved.set(true);
+                        Ok(alternative.topology()? == published)
+                    }
+                )
+                .unwrap(),
+            LocalCandidateReservationCleanup::Settled
+        );
+        assert!(reobserved.get());
+        for name in super::CANDIDATE_LOCK_NAMES {
+            assert!(!published.git_dir.join(name).exists());
+        }
+        assert_eq!(alternative.topology().unwrap(), published);
+        assert_eq!(other.topology().unwrap(), other_before);
     }
 
     #[test]

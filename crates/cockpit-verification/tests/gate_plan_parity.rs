@@ -218,6 +218,26 @@ fn current_prepush_registry_executes_exact_binary_and_integration_targets() {
             .find(|entry| entry.id == id)
             .expect("registered pre-push regression")
     };
+    let attachment = lookup("linked_attachment_storage");
+    assert_eq!(
+        attachment.arguments(),
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "work_item_scaffold",
+            "--",
+            "--exact",
+            "fresh_linked_attach_inherits_the_primary_and_starts_without_base_reselection",
+        ]
+    );
+    assert!(!manifest.gates.iter().any(|gate| {
+        gate.command
+            .iter()
+            .any(|arg| arg == &attachment.exact_tests[0])
+    }));
     let binary = lookup("cli_profile_retirement").arguments();
     assert_eq!(
         &binary[..8],

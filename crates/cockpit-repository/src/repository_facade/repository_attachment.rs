@@ -90,7 +90,7 @@ impl LinkedAttachmentDirectory {
             }
             Ok(_) => Err(linked_attachment_error(
                 &path,
-                ".ai must be a regular directory",
+                ".ai must be a regular directory. Keep the existing entry unchanged; for a linked checkout, use a fresh linked worktree.",
             )),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(ObserverError::Read { path, source }),

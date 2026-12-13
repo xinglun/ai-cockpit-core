@@ -19,7 +19,7 @@ use std::{
     process::{Child, ExitStatus},
 };
 
-const MAX_OWNER_LIFETIME: Duration = Duration::from_secs(45 * 60);
+pub(super) const MAX_OWNER_LIFETIME: Duration = Duration::from_secs(45 * 60);
 const MAX_REQUEST_BYTES: u64 = 80 * 1024;
 const MAX_INNER_BYTES: usize = 32 * 1024;
 const MAX_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
@@ -185,6 +185,46 @@ fn delegate(stdin: impl Read) -> Result<()> {
         OwnedOrdinaryLane::Workspace => println!("{observed}"),
     }
     Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("ordinary cutoff progress is partial and grants no coverage")]
+pub(super) struct CutoffProgress(pub(super) Value);
+
+pub(super) struct ProgressBinding<'a> {
+    pub(super) main_nonce: &'a str,
+    pub(super) workspace_nonce: &'a str,
+    pub(super) main_gates: &'a [&'a str],
+}
+
+fn observe_cutoff(owners: &mut [OwnerProcess], binding: ProgressBinding<'_>) -> CutoffProgress {
+    let lanes: Vec<_> = owners
+        .iter_mut()
+        .map(|owner| {
+            let workspace_gate = [crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID];
+            let (nonce, gates) = match owner.lane {
+                OwnedOrdinaryLane::Main => (binding.main_nonce, binding.main_gates),
+                OwnedOrdinaryLane::Workspace => {
+                    (binding.workspace_nonce, workspace_gate.as_slice())
+                }
+            };
+            let latest = super::ordinary_progress::read(&owner.stderr, nonce, gates);
+            let state = owner.child.try_wait();
+            json!({
+                "lane": owner.lane,
+                "ownerObservation": match state {
+                    Ok(None) => "active_before_cleanup",
+                    Ok(Some(_)) => "exit_observed_before_cleanup",
+                    Err(_) => "unknown_before_cleanup",
+                },
+                "lastInvocation": latest.map(|sample| json!({
+                    "gateId": sample.gate,
+                    "endedElapsedMs": sample.ended_elapsed_ms
+                }))
+            })
+        })
+        .collect();
+    CutoffProgress(json!(lanes))
 }
 
 struct OwnerProcess {
@@ -353,6 +393,7 @@ pub(super) fn run_pair(
     original: &Path,
     workspace: &Path,
     requests: [Vec<u8>; 2],
+    progress: ProgressBinding<'_>,
     capture: &Path,
     deadline: Instant,
 ) -> Result<OwnedPairOutput> {
@@ -405,10 +446,19 @@ pub(super) fn run_pair(
             return Err(error);
         }
     }
-    observe_pair(owners, deadline)
+    observe_pair_with_progress(owners, deadline, Some(progress))
 }
 
-fn observe_pair(mut owners: Vec<OwnerProcess>, deadline: Instant) -> Result<OwnedPairOutput> {
+#[cfg(test)]
+fn observe_pair(owners: Vec<OwnerProcess>, deadline: Instant) -> Result<OwnedPairOutput> {
+    observe_pair_with_progress(owners, deadline, None)
+}
+
+fn observe_pair_with_progress(
+    mut owners: Vec<OwnerProcess>,
+    deadline: Instant,
+    progress: Option<ProgressBinding<'_>>,
+) -> Result<OwnedPairOutput> {
     let result = (|| {
         loop {
             remaining_owner_time(deadline)?;
@@ -438,6 +488,13 @@ fn observe_pair(mut owners: Vec<OwnerProcess>, deadline: Instant) -> Result<Owne
         }
     })();
     if let Err(error) = result {
+        let error = if (Instant::now() >= deadline || interrupted())
+            && let Some(binding) = progress
+        {
+            error.context(observe_cutoff(&mut owners, binding))
+        } else {
+            error
+        };
         stop_and_reap_pair(&mut owners).context("fixed pair cleanup did not close")?;
         return Err(error);
     }
@@ -612,8 +669,56 @@ mod tests {
         assert_eq!(done.workspace, b"workspace\n");
         let (main_pid, main) = launch("/bin/sleep", &["3"]);
         let (workspace_pid, workspace) = launch("/bin/echo", &["workspace"]);
+        use std::io::Write;
+        let mut main = main;
+        let mut workspace = workspace;
+        workspace.lane = OwnedOrdinaryLane::Workspace;
+        main.stderr.write_all(&[b'x'; 32 * 1024]).unwrap();
+        writeln!(
+            main.stderr,
+            "\nordinary fixture text\nCOCKPIT_ORDINARY_PROGRESS:main-nonce:gate_a:start"
+        )
+        .unwrap();
+        writeln!(
+            workspace.stderr,
+            "COCKPIT_ORDINARY_PROGRESS:main-nonce:workspace_package_tests:start"
+        )
+        .unwrap();
         let deadline = Instant::now() + Duration::from_millis(150);
-        assert!(observe_pair(vec![main, workspace], deadline).is_err());
+        let error = observe_pair_with_progress(
+            vec![main, workspace],
+            deadline,
+            Some(ProgressBinding {
+                main_nonce: "main-nonce",
+                workspace_nonce: "workspace-nonce",
+                main_gates: &["gate_a"],
+            }),
+        )
+        .err()
+        .expect("short cutoff cannot return terminal success");
+        let diagnostic = error.downcast_ref::<CutoffProgress>().unwrap();
+        assert_eq!(diagnostic.0[0]["ownerObservation"], "active_before_cleanup");
+        assert_eq!(diagnostic.0[0]["lastInvocation"]["gateId"], "gate_a");
+        assert!(diagnostic.0[0]["lastInvocation"]["endedElapsedMs"].is_null());
+        assert!(diagnostic.0[1]["lastInvocation"].is_null());
+        assert!(!diagnostic.0.to_string().contains("ordinary fixture text"));
+        assert!(diagnostic.0.to_string().len() < 1024);
+        let repository = fixture.path().canonicalize().unwrap();
+        let revision = "1".repeat(40);
+        let route_digest = format!("sha256:{}", "2".repeat(64));
+        let exported = super::ordinary_parent::write_cutoff_progress_diagnostic(
+            &repository,
+            &revision,
+            &route_digest,
+            diagnostic,
+        )
+        .unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(exported).unwrap()).unwrap();
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["coverageClaimed"], false);
+        assert_eq!(report["testedRevision"], revision);
+        assert_eq!(report["routeDigest"], route_digest);
+        assert!(!repository.join("target/repository-gates.json").exists());
         assert!(!Path::new(&format!("/proc/{main_pid}")).exists());
         assert!(!Path::new(&format!("/proc/{workspace_pid}")).exists());
     }

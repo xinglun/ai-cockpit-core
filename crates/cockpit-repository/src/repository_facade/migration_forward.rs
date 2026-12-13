@@ -204,9 +204,6 @@ pub(super) fn resume_migration(
     after_publication: &mut impl FnMut(usize) -> Result<(), ObserverError>,
 ) -> Result<Option<MigrationReceipt>, ObserverError> {
     let root = migration_root(root)?;
-    if !root.join(".ai").exists() {
-        return Ok(None);
-    }
     let Some(initial) = observed_pending(&root)? else {
         return Ok(None);
     };

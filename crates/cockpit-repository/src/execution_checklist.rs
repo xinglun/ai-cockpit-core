@@ -991,6 +991,9 @@ mod tests {
         let relative = "crates/cockpit-repository/src/execution_checklist.rs";
         fs::create_dir_all(root.join(relative).parent().unwrap()).unwrap();
         fs::write(root.join(relative), b"baseline").unwrap();
+        let attachment_path = root.join("crates/cockpit-cli/tests/work_item_scaffold.rs");
+        fs::create_dir_all(attachment_path.parent().unwrap()).unwrap();
+        fs::write(&attachment_path, b"baseline attachment").unwrap();
         fs::create_dir_all(root.join("tests/ci")).unwrap();
         fs::write(root.join("tests/ci/repository_gate_manifest.json"), b"{}").unwrap();
         fs::write(root.join(".gitignore"), b".ai/\n").unwrap();
@@ -1031,6 +1034,12 @@ mod tests {
                 .checks
                 .is_empty()
         );
+        fs::write(&attachment_path, b"updated attachment").unwrap();
+        let attachment = pre_push_regression_plan(root, "WI-990-checklist").unwrap();
+        assert_eq!(attachment.checks.len(), 1);
+        assert_eq!(attachment.checks[0].id, "linked_attachment_storage");
+        fs::write(&attachment_path, b"baseline attachment").unwrap();
+
         fs::write(root.join(relative), b"rule change").unwrap();
         let plan = pre_push_regression_plan(root, "WI-990-checklist").unwrap();
         assert_eq!(plan.checks.len(), 1);

@@ -202,11 +202,17 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
     let deadline = challenge_deadline(&challenge)?;
     let current = std::env::current_dir()?.canonicalize()?;
     let (capture, binding) = verify_private_source(&challenge, &current, deadline)?;
-    let report = super::super::workspace_package_runner::run_owned_complete_workspace(
-        &current,
-        &capture.join("report.json"),
-        &binding.tested_revision,
-        deadline,
+    let report = super::hosted::ordinary_progress::emit(
+        &challenge.nonce,
+        crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID,
+        || {
+            super::super::workspace_package_runner::run_owned_complete_workspace(
+                &current,
+                &capture.join("report.json"),
+                &binding.tested_revision,
+                deadline,
+            )
+        },
     )
     .context(OwnerFailureStage::WorkspaceExecution)?;
     verify_exact_source(&binding, &current, deadline)?;

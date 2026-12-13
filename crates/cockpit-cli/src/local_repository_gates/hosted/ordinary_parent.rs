@@ -396,6 +396,11 @@ fn run_admitted_fixed_pair(
             setup.main_challenge.clone(),
             setup.workspace_challenge.clone(),
         ],
+        super::ordinary_owner::ProgressBinding {
+            main_nonce: &setup.main_nonce,
+            workspace_nonce: &setup.workspace_nonce,
+            main_gates: &admission.partition.remaining_order,
+        },
         capture,
         original_deadline,
     )?;
@@ -584,6 +589,17 @@ pub(super) fn stage_and_run_admitted(
     ) {
         Ok(joined) => joined,
         Err(error) => {
+            if let Some(progress) = error.downcast_ref::<super::ordinary_owner::CutoffProgress>() {
+                let evidence = write_cutoff_progress_diagnostic(
+                    &prepared.repository,
+                    &binding.tested_revision,
+                    &prepared.route.receipt_digest,
+                    progress,
+                );
+                if evidence.is_err() {
+                    eprintln!("bounded ordinary cutoff progress artifact is unavailable");
+                }
+            }
             if let Some(detail) =
                 error.downcast_ref::<super::ordinary_owner::WorkspaceFailureDiagnostic>()
                 && write_workspace_failure_diagnostic(
@@ -603,6 +619,31 @@ pub(super) fn stage_and_run_admitted(
     };
     workspace.cleanup()?;
     Ok(Some(publish_join(prepared, joined, original_deadline)?))
+}
+
+pub(super) fn write_cutoff_progress_diagnostic(
+    repository: &Path,
+    tested_revision: &str,
+    route_digest: &str,
+    progress: &super::ordinary_owner::CutoffProgress,
+) -> Result<PathBuf> {
+    let path = resolve_target_output(
+        repository,
+        Path::new("target/repository-gate-diagnostics/ordinary-cutoff-progress.log"),
+    )?;
+    crate::local_repository_gates::write_json_atomically(
+        &path,
+        &json!({
+            "schemaVersion": 1,
+            "kind": "ordinary_cutoff_progress",
+            "testedRevision": tested_revision,
+            "routeDigest": route_digest,
+            "complete": false,
+            "coverageClaimed": false,
+            "lanes": progress.0
+        }),
+    )?;
+    Ok(path)
 }
 
 pub(super) fn write_workspace_failure_diagnostic(

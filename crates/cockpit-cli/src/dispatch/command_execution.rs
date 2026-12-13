@@ -310,7 +310,7 @@ pub(super) fn run_with_hosts(
         } => {
             if !list_development_bases {
                 cockpit_repository::resume_pending_migration(&repo, &runtime_context)
-                    .context("reconcile recorded repository migration before attachment")?;
+                    .context("prepare repository attachment")?;
             }
             repository_setup::attach(
                 &repo,

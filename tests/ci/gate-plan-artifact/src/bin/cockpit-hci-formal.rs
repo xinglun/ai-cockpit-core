@@ -229,6 +229,7 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
     "crates/cockpit-repository/src/governance/runtime/ordinary_git/confirmed_receipt.rs",
     "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+    "crates/cockpit-git/src/local_candidate.rs",
     "crates/cockpit-git/src/private_tested_revision/local_send.rs",
     PROTOCOL_TASK_AUTHORIZATION,
     "crates/cockpit-repository/src/authorization_rules.rs",
