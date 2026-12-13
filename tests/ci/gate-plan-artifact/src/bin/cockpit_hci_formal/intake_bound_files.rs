@@ -1,6 +1,10 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-cli/src/local_repository_gates/ordinary_diagnostics.rs",
+    "crates/cockpit-cli/src/local_repository_gates/ordinary_prefix_failure_rule.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
+    "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
     "crates/cockpit-repository/tests/formal/evidence_observation.rs",
     "crates/cockpit-repository/src/governance/evidence_observation.rs",
     "crates/cockpit-repository/src/governance/evidence_observation_rule.rs",

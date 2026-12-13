@@ -1631,6 +1631,7 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 ];
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    intake_ci_proofs::ORDINARY_PREFIX_DIAGNOSTIC_ENTRY,
     intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
     work_item_intake_proof::ENTRY,
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),

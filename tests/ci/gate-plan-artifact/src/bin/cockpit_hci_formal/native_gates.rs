@@ -367,6 +367,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ]),
     ("ci_hci_composition_exact_target_snapshot", &["collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target"]),
     ("ci_hci_configured_finish_recovery", &["configured_finish::configured_finish_preserves_unjournaled_reports_and_stops_retrying"]),
+    ("ci_hci_ordinary_prefix_failure_diagnostic", &["local_repository_gates::ordinary_diagnostics::tests::ordinary_prefix_fault_diagnostic_is_accountable"]),
     ("ci_hci_ordinary_verification_without_projection", &["failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries"]),
     ("ci_hci_finish_reverification_projection", &[
         "verification_promotes_initial_yellow_preflight_and_allows_recovery",

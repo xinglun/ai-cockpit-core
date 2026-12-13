@@ -856,3 +856,22 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/release_close/public.rs",
     "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
 ];
+
+
+const ORDINARY_PREFIX_DIAGNOSTIC: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
+    positive: "ordinary_prefix_failure_diagnostic::prefix_failure_requires_confirmed_and_unambiguous_evidence",
+    negative: "ordinary_prefix_failure_diagnostic::absent_execution_evidence_cannot_be_a_gate_failure",
+    assertion: "assert(kind == 1)",
+};
+
+pub(super) const ORDINARY_PREFIX_DIAGNOSTIC_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "ordinaryPrefixFailureDiagnostic",
+    &ORDINARY_PREFIX_DIAGNOSTIC,
+    &[
+        "crates/cockpit-cli/src/local_repository_gates/ordinary_diagnostics.rs",
+        "crates/cockpit-cli/src/local_repository_gates/ordinary_prefix_failure_rule.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
+        "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
+    ],
+);
