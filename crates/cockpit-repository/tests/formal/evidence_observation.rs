@@ -1,6 +1,6 @@
 use vstd::prelude::*;
 
-#[path = "../../src/governance/evidence_observation_rule.rs"]
+#[path = "../../src/governance/runtime/evidence_observation_rule.rs"]
 mod rule;
 use rule::observe_evidence_record;
 

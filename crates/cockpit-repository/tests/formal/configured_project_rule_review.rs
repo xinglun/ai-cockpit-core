@@ -1,4 +1,4 @@
-#[path = "../../src/governance/effective_project_rule/configured/target_rule.rs"]
+#[path = "../../src/governance/runtime/effective_project_rule/configured/target_rule.rs"]
 mod target_rule;
 use target_rule::same_configured_target;
 use vstd::prelude::*;

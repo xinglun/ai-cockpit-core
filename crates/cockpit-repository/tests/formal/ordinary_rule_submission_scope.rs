@@ -1,4 +1,4 @@
-#[path = "../../src/governance/rule_publication/qualified_local/ordinary_scope_rule.rs"]
+#[path = "../../src/governance/runtime/qualified_local/ordinary_scope_rule.rs"]
 mod ordinary_scope_rule;
 use ordinary_scope_rule::ordinary_submission_scope;
 use vstd::prelude::*;

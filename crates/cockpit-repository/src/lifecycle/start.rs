@@ -829,7 +829,10 @@ pub fn start_work_item_with_preparation_and_cleanup_discovery(
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     schedule_discovery: &dyn Fn(&Path),
 ) -> Result<serde_json::Value, ObserverError> {
-    start_work_item_with_preparation_and_hosted_handoff(
+    if let Some(deliverable) = declaration.options.deliverable.as_ref() {
+        super::super::require_managed_work_item_deliverable(root, Some(deliverable))?;
+    }
+    start_work_item_with_preparation_internal(
         root,
         declaration,
         runtime,
@@ -884,9 +887,51 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     schedule_discovery: &dyn Fn(&Path),
     hosted_observer: Option<&super::super::HostedHandoffObserver<'_>>,
 ) -> Result<serde_json::Value, ObserverError> {
-    if let Some(deliverable) = declaration.options.deliverable.as_ref() {
-        super::super::require_managed_work_item_deliverable(root, Some(deliverable))?;
+    let deliverable = declaration.options.deliverable.as_ref();
+    super::super::require_managed_work_item_deliverable(root, deliverable)?;
+    let resumed_migration = super::super::resume_pending_migration(root, runtime)?.is_some();
+    if let Some(report) = super::super::compatibility_report_for_managed_entry(root, runtime)? {
+        if report.state != "COMPATIBLE" {
+            let message = if report.state == "MIGRATION_PENDING" {
+                report.safe_actions.join("; ")
+            } else {
+                format!(
+                    "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",
+                    report.state
+                )
+            };
+            return Err(ObserverError::State {
+                path: root.into(),
+                message,
+            });
+        }
     }
+    if resumed_migration
+        || matches!(
+            deliverable,
+            Some(cockpit_protocol::WorkItemDeliverable::ProjectOperation(_))
+        )
+    {
+        super::super::require_managed_work_item_deliverable(root, deliverable)?;
+    }
+    start_work_item_with_preparation_internal(
+        root,
+        declaration,
+        runtime,
+        caller,
+        schedule_discovery,
+        hosted_observer,
+    )
+}
+
+fn start_work_item_with_preparation_internal(
+    root: &Path,
+    declaration: &super::super::WorkItemStartDeclaration<'_>,
+    runtime: &RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+    schedule_discovery: &dyn Fn(&Path),
+    hosted_observer: Option<&super::super::HostedHandoffObserver<'_>>,
+) -> Result<serde_json::Value, ObserverError> {
     let sources = normalized_start_sources(root, declaration.sources)?;
     let declaration = &super::super::WorkItemStartDeclaration {
         sources: &sources,

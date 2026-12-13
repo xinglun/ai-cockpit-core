@@ -12,5 +12,3 @@ pub(crate) const RULE_PUBLICATION_COMMAND: &[&str] = &[
 pub(crate) const RULE_PUBLICATION_NATIVE: &[&str] = &[
     "local_git_custody::one_state::restart_cases::signed_stale_epoch_after_reopen_is_denied_and_lost_reply_never_republishes",
 ];
-
-pub(crate) const RULE_PUBLICATION_RECEIPT_FIELD: &str = "rulePublicationExecutedCases";

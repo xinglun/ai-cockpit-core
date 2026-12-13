@@ -2,10 +2,8 @@ use crate::gate_root_diagnostic::{GateRootDiagnostic, RootCause};
 use std::collections::BTreeSet;
 #[path = "governance_rule_publication_gate_contract.rs"]
 mod governance_rule_publication_gate_contract;
+pub(crate) use governance_rule_publication_gate_contract::RULE_PUBLICATION_NATIVE;
 use governance_rule_publication_gate_contract::{RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE};
-pub(crate) use governance_rule_publication_gate_contract::{
-    RULE_PUBLICATION_NATIVE, RULE_PUBLICATION_RECEIPT_FIELD,
-};
 
 pub(crate) fn rule_publication_requires_unix_evidence(gate_id: &str, command: &[String]) -> bool {
     gate_id == RULE_PUBLICATION_GATE

@@ -1,4 +1,4 @@
-#[path = "../../src/governance/rule_publication/ordinary_git/commit_rule.rs"]
+#[path = "../../src/governance/runtime/ordinary_git/commit_rule.rs"]
 mod commit_rule;
 use commit_rule::{
     confirmed_rule_push, exact_reviewed_git_commit, same_reviewed_remote_base, same_rule_push_target,

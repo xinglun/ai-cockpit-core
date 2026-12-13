@@ -1,4 +1,4 @@
-#[path = "../../src/governance/declared_rule_review/selection_rule.rs"]
+#[path = "../../src/governance/runtime/declared_rule_review/selection_rule.rs"]
 mod selection_rule;
 use selection_rule::prepare_project_rule_review;
 use vstd::prelude::*;

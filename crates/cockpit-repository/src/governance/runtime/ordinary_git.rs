@@ -1,4 +1,8 @@
-use super::{
+use crate::governance::effective_project_rule::{
+    ConfiguredRuleReviewBase, observe_configured_local_rule_transport,
+    observe_configured_ordinary_rule_transport,
+};
+use crate::governance::rule_publication::{
     PublicationResult, RulePrecommitObservation, RulePublicationRequest, inspect_rule_publication,
     publish_project_rules,
     runtime_port::{
@@ -6,10 +10,6 @@ use super::{
         SupervisorRulePublication, SupervisorRuleSink,
     },
     runtime_record::RuntimeRuleRecord,
-};
-use crate::governance::effective_project_rule::{
-    ConfiguredRuleReviewBase, observe_configured_local_rule_transport,
-    observe_configured_ordinary_rule_transport,
 };
 use cockpit_git::{GitRepository, ImportedFinalCommit, LocalOrdinaryGitSend};
 use std::path::Path;

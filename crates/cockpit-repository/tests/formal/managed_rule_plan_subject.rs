@@ -1,4 +1,4 @@
-#[path = "../../src/governance/declared_rule_review/prepared_subject/prepared_rule.rs"]
+#[path = "../../src/governance/runtime/declared_rule_review/prepared_subject/prepared_rule.rs"]
 mod prepared_rule;
 use prepared_rule::{same_configured_review_gate, same_prepared_subject};
 use vstd::prelude::*;

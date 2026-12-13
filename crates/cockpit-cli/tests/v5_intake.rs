@@ -98,9 +98,53 @@ fn inventory(root: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
 
 #[test]
 fn typed_intake_rejects_unsupported_before_scaffold_and_allows_matching_docs_in_cli_and_mcp() {
+    let direct = tempfile::tempdir().unwrap();
+    let direct_root = direct.path().canonicalize().unwrap();
+    seed(&direct_root);
+    let migrations = direct_root.join(".ai/migrations");
+    fs::create_dir_all(&migrations).unwrap();
+    fs::write(
+        migrations.join(cockpit_protocol::REPOSITORY_MIGRATION_PENDING_FILENAME),
+        b"not an approved transaction",
+    )
+    .unwrap();
+    let before = inventory(&direct_root);
+    let options = cockpit_repository::WorkItemStartOptions::default();
+    let runtime = cockpit_protocol::RuntimeContext {
+        runtime_version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: cockpit_core::Digest::sha256_bytes(b"repository-managed-intake-fixture"),
+    };
+    let rejected = cockpit_repository::start_work_item_with_preparation_and_hosted_handoff(
+        &direct_root,
+        &cockpit_repository::WorkItemStartDeclaration {
+            work_item_id: "WI-DIRECT-UNTYPED",
+            intent: "Update documentation",
+            goal: "Correct the glossary",
+            scope: &["README.md".into()],
+            options: &options,
+            sources: &[],
+            prepare: false,
+        },
+        &runtime,
+        None,
+        &|_| panic!("untyped start reached discovery"),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        rejected.to_string().contains("intake_unassessed"),
+        "{rejected}"
+    );
+    assert_eq!(
+        inventory(&direct_root),
+        before,
+        "direct service changed repository evidence"
+    );
     for surface in ["cli", "mcp"] {
         let repo = tempfile::tempdir().unwrap();
-        let root = repo.path();
+        let physical_root = repo.path().canonicalize().unwrap();
+        let root = physical_root.as_path();
         seed(root);
         let before = inventory(root);
         for (deliverable, diagnostic) in [

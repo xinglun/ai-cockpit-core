@@ -1673,11 +1673,7 @@ fn knowledge_source_digest(archive: &Path) -> Result<String, ObserverError> {
 }
 
 pub fn validate_work_item_id(id: &str) -> Result<(), ObserverError> {
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    {
+    if !cockpit_core::is_canonical_work_item_id(id) {
         return Err(ObserverError::State {
             path: PathBuf::from(id),
             message: "invalid work item id".into(),

@@ -1,4 +1,4 @@
-#[path = "../../src/governance/rule_publication/ordinary_git/readback_rule.rs"]
+#[path = "../../src/governance/runtime/ordinary_git/readback_rule.rs"]
 mod readback_rule;
 use readback_rule::{managed_rule_confirmed_readback, retain_confirmed_rule_readback};
 use vstd::prelude::*;

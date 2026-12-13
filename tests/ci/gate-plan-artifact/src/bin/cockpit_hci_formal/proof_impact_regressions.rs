@@ -348,7 +348,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
     let gate_id = "ci_hci_batch_authority_inheritance";
     let name = "withdrawn_parent_cannot_reserve_or_replay_a_batch_member";
     let registered = "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots";
-    let effect = "governance::rule_publication::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap";
+    let effect = "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap";
     let restart = "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim";
     let parallel = "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost";
     let key = "batchAuthorityInheritance";
@@ -1045,8 +1045,13 @@ fn rule_publication_requires_real_restart_case_in_single_unfiltered_execution() 
     let path = "crates/cockpit-repository/tests/rule_publication/local_git_custody/restart_cases.rs";
     assert!(BOUND_FILES.contains(&path));
     assert!(keys(Route::Quality, Some(&[path])).contains(&"runtimeRuleRecord"));
-    let contract = "crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs";
-    assert!(keys(Route::Quality, Some(&[contract])).contains(&"runtimeRuleRecord"));
+    for contract in [
+        "crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs",
+        "crates/cockpit-cli/src/repository_gate_report/rule_publication_receipt.rs",
+    ] {
+        assert!(BOUND_FILES.contains(&contract));
+        assert!(keys(Route::Quality, Some(&[contract])).contains(&"runtimeRuleRecord"));
+    }
     validate_native_gate_command(id, &command, expected).unwrap();
 
     let mut old = manifest.clone();

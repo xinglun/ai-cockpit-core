@@ -1885,7 +1885,7 @@ fn apply_execution_result(
     if exit_code == 0
         && let Some(cases) = crate::cargo_test_evidence::required_rule_publication_cases(&gate.id)
     {
-        result[crate::cargo_test_evidence::RULE_PUBLICATION_RECEIPT_FIELD] = json!(cases);
+        result[crate::repository_gate_report::rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD] = json!(cases);
     }
     if let Some(unavailable) =
         verify_historical_unavailable(&prepared.repository, gate, exit_code, &stdout, &stderr)

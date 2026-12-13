@@ -5,10 +5,8 @@ use cockpit_core::governance::governance_rule_change::{
 
 use super::project_rule_draft::{ProjectRuleDraftError, parse_project_rule_draft};
 
-pub mod managed_review_evidence;
-pub mod ordinary_git;
-pub mod qualified_local;
-mod rule;
+pub use crate::governance::runtime::{managed_review_evidence, ordinary_git, qualified_local};
+pub(in crate::governance) mod rule;
 pub mod runtime_port;
 pub mod runtime_record;
 pub mod supervisor_entry;
@@ -36,7 +34,7 @@ pub enum AttemptClaim {
     Unverifiable,
 }
 
-enum AttemptRoute {
+pub(in crate::governance) enum AttemptRoute {
     CommitOnce,
     ObserveExisting,
     AwaitEvidence,

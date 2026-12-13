@@ -238,6 +238,7 @@ pub(super) const RUNTIME_RULE_RECORD: ProofRegistration = ProofRegistration {
 
 pub(super) const RUNTIME_RULE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs",
+    "crates/cockpit-cli/src/repository_gate_report/rule_publication_receipt.rs",
     "crates/cockpit-repository/src/governance/rule_publication/rule.rs",
     "crates/cockpit-repository/src/governance/rule_publication/runtime_record.rs",
     "crates/cockpit-repository/src/governance/rule_publication/runtime_port.rs",
@@ -417,7 +418,7 @@ pub(super) const GIT_UNCONFIRMED_SEND: ProofRegistration = ProofRegistration {
 pub(super) const GIT_SUBMIT_SRC: &[&str] = &[
     "crates/cockpit-repository/src/material_candidate_freeze.rs",
     "crates/cockpit-repository/src/material_candidate_freeze/qualified_rule.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
     "crates/cockpit-repository/src/rule_runtime_attempt_journal.rs",
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-git/src/local_candidate.rs",
@@ -426,10 +427,10 @@ pub(super) const GIT_SUBMIT_SRC: &[&str] = &[
     "crates/cockpit-git/src/private_tested_revision/local_send.rs",
     "crates/cockpit-git/src/private_tested_revision/final_commit.rs",
     "crates/cockpit-git/src/private_tested_revision.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/commit_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git.rs",
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
     "crates/cockpit-repository/tests/ordinary_git_rule_publication.rs",
     "crates/cockpit-repository/src/governance/rule_publication.rs",
     "crates/cockpit-repository/src/governance/rule_publication/runtime_port.rs",
@@ -447,7 +448,7 @@ pub(super) const RR_INPUTS: &[&str] = &[
     "crates/cockpit-git/src/remote_branch_file/rule.rs",
     "crates/cockpit-git/src/remote_ref_observation.rs",
     "crates/cockpit-git/src/lib.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
     "crates/cockpit-repository/src/governance/project_rule_draft.rs",
     "crates/cockpit-repository/src/governance.rs",
     "crates/cockpit-repository/tests/effective_project_rule.rs",
@@ -460,9 +461,9 @@ pub(super) const CONFIGURED_RULE_REVIEW: ProofRegistration = ProofRegistration {
     assertion: "assert(accepted)",
 };
 pub(super) const CONFIGURED_RULE_REVIEW_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured/target_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured/target_rule.rs",
     "crates/cockpit-repository/tests/effective_project_rule.rs",
     "crates/cockpit-repository/src/tracked_development_base.rs",
     "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
@@ -479,13 +480,13 @@ pub(super) const DECLARED_RULE_REVIEW: ProofRegistration = ProofRegistration {
 pub(super) const DECLARED_RULE_REVIEW_INPUTS: &[&str] = &[
     "crates/cockpit-git/src/staged_review.rs",
     "crates/cockpit-git/src/lib.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review/selection_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/selection_rule.rs",
     "crates/cockpit-repository/tests/effective_project_rule.rs",
     "crates/cockpit-repository/src/verification_use_case.rs",
     "crates/cockpit-cli/src/dispatch/verification.rs",
     "crates/cockpit-mcp/src/lib.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
 ];
 
 pub(super) const STAGED_RULE_TREE: ProofRegistration = ProofRegistration {
@@ -542,11 +543,11 @@ pub(super) const MANAGED_PLAN_SUBJECT: ProofRegistration = ProofRegistration {
     assertion: "assert(admitted)",
 };
 pub(super) const MANAGED_PLAN_SUBJECT_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject/prepared_rule.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/managed_review_evidence.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject/prepared_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review.rs",
+    "crates/cockpit-repository/src/governance/runtime/managed_review_evidence.rs",
     "crates/cockpit-cli/tests/rule_review_execution.rs",
 ];
 
@@ -584,8 +585,8 @@ pub(super) const RULE_CASES: ProofRegistration = ProofRegistration {
     assertion: "assert(accept)",
 };
 pub(super) const RULE_CASES_SRC: &[&str] = &[
-    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review/managed_pre_push.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/managed_pre_push.rs",
     "crates/cockpit-cli/tests/rule_review_execution.rs",
     "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_cases.rs",
     "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
@@ -603,9 +604,9 @@ pub(super) const RULE_DEST: ProofRegistration = ProofRegistration {
 };
 pub(super) const RULE_DEST_SRC: &[&str] = &[
     "crates/cockpit-cli/src/managed_verification.rs",
-    "crates/cockpit-repository/src/governance/declared_rule_review/managed_pre_push.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured/push_target_rule.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/managed_pre_push.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured/push_target_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
     "crates/cockpit-git/src/lib.rs",
     "crates/cockpit-cli/tests/rule_review_execution.rs",
 ];
@@ -638,10 +639,10 @@ pub(super) const ORDINARY_RULE_SUBMISSION_SCOPE: ProofRegistration = ProofRegist
     assertion: "assert(admitted)",
 };
 pub(super) const ORDINARY_RULE_SUBMISSION_SCOPE_SRC: &[&str] = &[
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/ordinary_scope_rule.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local/ordinary_scope_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
     "crates/cockpit-cli/src/dispatch/project_rule_submission.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/outcome.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local/outcome.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/tool_schema.rs",
     "crates/cockpit-mcp/src/wire.rs",
@@ -671,12 +672,12 @@ pub(super) const MANAGED_RULE_READBACK: ProofRegistration = ProofRegistration {
     assertion: "assert(confirmed)",
 };
 pub(super) const MANAGED_RULE_READBACK_SRC: &[&str] = &[
-    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/readback_rule.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/confirmed_receipt.rs",
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git/readback_rule.rs",
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git/confirmed_receipt.rs",
     "crates/cockpit-repository/src/rule_runtime_attempt_journal.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
-    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+    "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
     "crates/cockpit-cli/tests/rule_review_execution.rs",
 ];
 
@@ -761,8 +762,8 @@ pub(super) const EVIDENCE_OBSERVATION_ENTRY: (&str, &ProofRegistration, &[&str])
     "evidenceObservation",
     &EVIDENCE_OBSERVATION,
     &[
-        "crates/cockpit-repository/src/governance/evidence_observation.rs",
-        "crates/cockpit-repository/src/governance/evidence_observation_rule.rs",
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation.rs",
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation_rule.rs",
         "crates/cockpit-repository/src/registered_worktree_evidence.rs",
         "crates/cockpit-mcp/src/lib.rs",
         "crates/cockpit-mcp/src/wire.rs",

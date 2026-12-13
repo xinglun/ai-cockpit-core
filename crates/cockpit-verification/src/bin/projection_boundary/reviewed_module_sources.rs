@@ -35,6 +35,18 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "721fb1e26001ca1aa02c16c0e5f167d367033f78fdfe99eb77a7262cfa354fea",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "may_prepare_deferred_scope_successor",
+        "0d58ba7cd93b1bcce5a9a7c852da6493a1f2339d07a1506b8677c79ea4d36a94",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "may_retire_deferred_scope_predecessor",
+        "c65403d873fa30804539b4c308c2354fe8318ab09c862012969785db2321d43b",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/coordination_confirmed_pause_rule.rs",
         "collaboration::coordination_confirmed_pause_rule",
         "pause_after_exact_stop_receipt",
@@ -298,6 +310,174 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "exact_rule_runtime_record",
         "c08b5d684f385b098ffbbbd2aeea4a60efa71655789845b5340281bc1a125658",
     ),
+    (
+        "crates/cockpit-core/src/governance/git_effect_authority/rule.rs",
+        "governance::git_effect_authority::rule",
+        "configured_publication_matches",
+        "84fc7de0b56eaced6d24eae6f8018f9a7c4ee74d1277a2400fe13d5302d51531",
+    ),
+    (
+        "crates/cockpit-core/src/governance/governance_rule_change/publication_budget.rs",
+        "governance::governance_rule_change::publication_budget",
+        "configured_budget_transition",
+        "d064355d898f2673ce08430aeaba106eacfe29eed1007d2ecf5d41e9c39da767",
+    ),
+    (
+        "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
+        "governance::parent_effect_budget::rule",
+        "parent_spend_decision",
+        "abab8e69336cbd2dd51563841b7f7b016ae2b03d670fd3e571780f7dd2126266",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_case_rule",
+        "configured_publication_case",
+        "e5607f577a7fd7c6f0160c45f98c1bc15fcf1c614b525e7512170280570dc5c4",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_cases::acceptance_case_rule",
+        "configured_publication_case",
+        "e5607f577a7fd7c6f0160c45f98c1bc15fcf1c614b525e7512170280570dc5c4",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_case_rule",
+        "required_case_agrees",
+        "a13086f7b632ea3470b6a4c771b71803cae5e0a52231e64e8f42c83c825db8bd",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_cases::acceptance_case_rule",
+        "required_case_agrees",
+        "a13086f7b632ea3470b6a4c771b71803cae5e0a52231e64e8f42c83c825db8bd",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
+        "governance::project_rule_draft::candidate_certificate_rule",
+        "checked_effect_decision",
+        "cc33faa00018ad16315c094e0212d37328af564b70a1d7b8df63858d949e431c",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
+        "governance::project_rule_draft::candidate_certificate_rule",
+        "protected_rule_effect",
+        "2b18f0c347741a11fcdb785196ece3e325fdc07011ad71e60720ec0a84c87bd6",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
+        "governance::project_rule_draft::candidate_certificate_rule",
+        "restriction_floor",
+        "b7d0fff56797b15e29343f4bfa92121d54f5c80df349b8c4e8cd16079a9b844a",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
+        "governance::project_rule_draft::candidate_certificate_rule",
+        "review_project_selector",
+        "cb2bfd9c782f1029bd548c804ed14bae702fd06c65d8cd44526e320234c343bb",
+    ),
+    (
+        "crates/cockpit-core/src/governance/protected_host_write/rule.rs",
+        "governance::protected_host_write::rule",
+        "protected_host_write_matches",
+        "5b238a28b7de1cdf01462f0f83ae5da36aed4701f06cf509caf7d6899a5be0ae",
+    ),
+    (
+        "crates/cockpit-core/src/governance/work_item_intake_rule.rs",
+        "governance::work_item_intake_rule",
+        "work_item_intake_admission",
+        "b4c58c50b80c611e422e54b7730a4fc4f6c8eade0bfd3fde2e10d7c9854ed9e0",
+    ),
+    (
+        "crates/cockpit-repository/src/collaboration/composition_target_observation/rule.rs",
+        "collaboration::composition_target_observation::rule",
+        "target_allows_start",
+        "0f9abc3c8d538798a1daa96255421dcf8391e3676a8f79f64c207e52fa615f5b",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject/prepared_rule.rs",
+        "governance::runtime::declared_rule_review::prepared_subject::prepared_rule",
+        "same_configured_review_gate",
+        "0eea7ec95064aad45aa255fd9bb93ae8d58046a36b4ea9e01b61b00d02581546",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject/prepared_rule.rs",
+        "governance::runtime::declared_rule_review::prepared_subject::prepared_rule",
+        "same_prepared_subject",
+        "8673f9e78599a10d3549b2b4a827076de9ee6b6b6d29e4e6085292d328792402",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/declared_rule_review/selection_rule.rs",
+        "governance::runtime::declared_rule_review::selection_rule",
+        "prepare_project_rule_review",
+        "e39b158525d4457916fe19b32a76bad0601f8bee4158ca11326cdde27744bccd",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured/push_target_rule.rs",
+        "governance::runtime::effective_project_rule::configured::push_target_rule",
+        "same_push_target",
+        "82ad337b36e7c92f8919bf2ecdb9ff6c1b5cc9878eb896f7f117a7d3e8375455",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured/target_rule.rs",
+        "governance::runtime::effective_project_rule::configured::target_rule",
+        "same_configured_target",
+        "d0c6a608c54c533625ac8a6bb544f9402d551577bb97cef2453f50b253b25f2a",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation_rule.rs",
+        "governance::runtime::evidence_observation_rule",
+        "observe_evidence_record",
+        "7159a0d5c8f7455572a9d5689893b327f8dc8729aa415fd523cef027e8bdaec5",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation_rule.rs",
+        "governance::runtime::evidence_observation::rule",
+        "observe_evidence_record",
+        "7159a0d5c8f7455572a9d5689893b327f8dc8729aa415fd523cef027e8bdaec5",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
+        "governance::runtime::ordinary_git::commit_rule",
+        "confirmed_rule_push",
+        "ee980087a60fe9673810c916d5808a50a523ffcaf24dea0219361f7931c54f00",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
+        "governance::runtime::ordinary_git::commit_rule",
+        "exact_reviewed_git_commit",
+        "493f9ea4cb296325497e6f9defedcaa8c3a95a9e45ce3941d92ca6bc413677e4",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
+        "governance::runtime::ordinary_git::commit_rule",
+        "same_reviewed_remote_base",
+        "a448d8896b04bfac3e82a9af13c9b6a3d15dbdf79cadf4fe613f5cad69abfbf5",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
+        "governance::runtime::ordinary_git::commit_rule",
+        "same_rule_push_target",
+        "76b62802e6843f6a023a38742999ca17fcb4f760e4f8213947e6a47f7e7dc9de",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/readback_rule.rs",
+        "governance::runtime::ordinary_git::readback_rule",
+        "managed_rule_confirmed_readback",
+        "048a82360fd7db6a859432ab46ef77dca787412158d4b0cfd5b39c419b8801b8",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/readback_rule.rs",
+        "governance::runtime::ordinary_git::readback_rule",
+        "retain_confirmed_rule_readback",
+        "ebf854b7d688f4cdc32043a01fd188a79d829e154b0f8638dd77fcc690a442b2",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/qualified_local/ordinary_scope_rule.rs",
+        "governance::runtime::qualified_local::ordinary_scope_rule",
+        "ordinary_submission_scope",
+        "ea483d1ef3947c3aa76dde1da59c61f1b82b676e9bc68ba8f3a3e644bf42bac7",
+    ),
 ];
 
 fn canonical_macro_digest(item: &ItemMacro) -> String {
@@ -350,7 +530,14 @@ fn canonical_macro_digest(item: &ItemMacro) -> String {
 }
 
 pub(super) fn reviewed_macro(path: &str, scope: &[String], item: &ItemMacro) -> bool {
-    if !item.attrs.is_empty() || !item.mac.path.is_ident("macro_rules") {
+    let exact_intake_export = path == "crates/cockpit-core/src/governance/work_item_intake_rule.rs"
+        && item
+            .ident
+            .as_ref()
+            .is_some_and(|name| name == "work_item_intake_admission")
+        && matches!(item.attrs.as_slice(), [attribute]
+            if matches!(&attribute.meta, Meta::Path(name) if name.is_ident("macro_export")));
+    if (!item.attrs.is_empty() && !exact_intake_export) || !item.mac.path.is_ident("macro_rules") {
         return false;
     }
     let Some(name) = &item.ident else {
@@ -484,6 +671,18 @@ const OTHER_CHILDREN: &[(&str, &str, &str, &str)] = &[
         "exact_close_rule",
         "superseded_review/exact_close_rule.rs",
         "crates/cockpit-agent/src/superseded_review/exact_close_rule.rs",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation.rs",
+        "rule",
+        "evidence_observation_rule.rs",
+        "crates/cockpit-repository/src/governance/runtime/evidence_observation_rule.rs",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_cases.rs",
+        "acceptance_case_rule",
+        "acceptance_case_rule.rs",
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
     ),
 ];
 

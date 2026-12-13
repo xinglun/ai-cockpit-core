@@ -745,19 +745,9 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 .map_err(|error| error.to_string())?;
                 serde_json::to_value(receipt).map_err(|error| error.to_string())
             }),
-        ToolCall::WorkItemStart(input) => cockpit_repository::require_managed_work_item_deliverable(repo, input.deliverable.as_ref())
-            .map_err(|error| error.to_string())
-            .and_then(|_| cockpit_repository::resume_pending_migration(repo, runtime)
-                .map_err(|error| error.to_string()))
-            .and_then(|_| require_compatible(repo, runtime)).and_then(|_| {
-            work_item_start(
-                repo,
-                input,
-                decoded.caller.as_ref(),
-                runtime,
-                schedule_discovery,
-            )
-        }),
+        ToolCall::WorkItemStart(input) => work_item_start(
+            repo, input, decoded.caller.as_ref(), runtime, schedule_discovery,
+        ),
         ToolCall::WorkItemOutcome(input) => {
             require_compatible(repo, runtime).and_then(|_| work_item_outcome(repo, input, runtime))
         }

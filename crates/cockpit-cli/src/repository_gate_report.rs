@@ -16,6 +16,7 @@ static TEMPORARY_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 mod candidate;
 pub(crate) mod diagnostic;
 pub(crate) mod platform_requirement;
+pub(crate) mod rule_publication_receipt;
 use self::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE;
 pub(crate) const UNIX_RULE_PUBLICATION_EVIDENCE_PENDING: &str =
     "native_rule_publication_unix_evidence_pending";
@@ -426,7 +427,7 @@ fn write_gate_receipt(
         "acceptanceEvidencePath",
         "acceptanceEvidenceDigest",
         "acceptanceEvidenceTruncated",
-        crate::cargo_test_evidence::RULE_PUBLICATION_RECEIPT_FIELD,
+        self::rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD,
     ] {
         if let Some(value) = result.get(key) {
             receipt.insert(key.into(), value.clone());

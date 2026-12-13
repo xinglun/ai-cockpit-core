@@ -1,4 +1,4 @@
-use super::{
+use crate::governance::rule_publication::{
     AttemptClaim, AttemptRoute,
     ordinary_git::{OrdinaryRulePush, OrdinaryRuleTarget},
     rule::attempt_route,

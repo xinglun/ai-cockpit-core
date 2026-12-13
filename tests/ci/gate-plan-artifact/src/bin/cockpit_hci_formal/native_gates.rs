@@ -594,7 +594,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ),
     (
         "ci_hci_batch_authority_inheritance",
-        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::rule_publication::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap", "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim", "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost"],
+        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap", "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim", "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost"],
     ),
     (ARCHIVED_DERIVATIVE_GATE, &[ARCHIVED_DERIVATIVE_NATIVE_TEST]),
     (SCOPE_OLD_GREEN_GATE, &[SCOPE_OLD_GREEN_NATIVE]),

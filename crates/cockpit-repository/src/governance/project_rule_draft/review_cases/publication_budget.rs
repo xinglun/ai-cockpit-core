@@ -56,7 +56,7 @@ impl BudgetConfig {
                 let mut members = BTreeMap::new();
                 for member in raw_members {
                     if member.work_item.len() > 128
-                        || crate::validate_work_item_id(&member.work_item).is_err()
+                        || !cockpit_core::is_canonical_work_item_id(&member.work_item)
                         || members
                             .insert(member.work_item, member.grant.parse().ok()?)
                             .is_some()

@@ -1,4 +1,4 @@
-#[path = "../../src/governance/effective_project_rule/configured/push_target_rule.rs"]
+#[path = "../../src/governance/runtime/effective_project_rule/configured/push_target_rule.rs"]
 mod push_target_rule;
 use push_target_rule::same_push_target;
 use vstd::prelude::*;

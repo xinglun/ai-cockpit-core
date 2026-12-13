@@ -1,4 +1,4 @@
-use super::project_rule_draft::{
+use crate::governance::project_rule_draft::{
     MAX_DRAFT_BYTES, PROJECT_RULE_DRAFT_PATH, ProjectRuleDraftError, parse_project_rule_draft,
     review_cases::{ConfiguredPublicationBudget, ProjectRuleReviewCases},
 };

@@ -56,8 +56,11 @@ mod native_gates;
 use native_gates::{EXPLICIT_EXACT_GATES, GATES, MANAGED_RULE_REVIEW_GATES};
 #[path = "../../../../../crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs"]
 mod governance_rule_publication_gate_contract;
+#[path = "../../../../../crates/cockpit-cli/src/repository_gate_report/rule_publication_receipt.rs"]
+mod rule_publication_receipt;
+use rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD;
 use governance_rule_publication_gate_contract::{
-    RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE, RULE_PUBLICATION_RECEIPT_FIELD,
+    RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE,
 };
 #[path = "cockpit_hci_formal/intake_proofs.rs"]
 mod intake_proofs;
@@ -229,7 +232,7 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/task_authorization/registered_publication_batch.rs",
     "crates/cockpit-repository/tests/task_authorization/registered_publication.rs",
     "crates/cockpit-repository/src/task_authorization/capacity_roster.rs",
-    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/capacity_native_tests.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
     "crates/cockpit-repository/src/rule_runtime_attempt_journal/parent_spend.rs",
     "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
     "crates/cockpit-core/src/governance/parent_effect_budget.rs",

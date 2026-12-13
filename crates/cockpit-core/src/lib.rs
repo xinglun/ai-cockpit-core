@@ -1248,3 +1248,10 @@ pub mod cleanup_policy;
 pub mod governance_reachability;
 
 pub mod governance;
+
+pub fn is_canonical_work_item_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}

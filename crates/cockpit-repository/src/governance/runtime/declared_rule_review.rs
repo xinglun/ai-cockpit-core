@@ -1,4 +1,4 @@
-use super::{
+use crate::governance::{
     effective_project_rule::{
         ConfiguredRuleReviewBase, ConfiguredRuleReviewError, observe_configured_rule_review_base,
     },
