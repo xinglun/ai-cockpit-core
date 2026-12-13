@@ -2738,6 +2738,7 @@ fn work_item_status_in_view(
                 governance_state = "red".into();
                 activity_health = "waiting".into();
                 blocking = true;
+                blockers.push(cockpit_protocol::PREPARED_START_RETRY_HOLD_BLOCKER.into());
                 blockers.push(cause.into());
                 diagnostics.push(format!("{cause}: prepared start is paused. Resolve the original blocker before explicitly retrying this Work Item; independent work may continue."));
                 safe_actions.insert(0, "resolve_blockers".into());

@@ -2997,6 +2997,8 @@ pub struct WorkItemActionIssue {
     pub message: String,
 }
 
+pub const PREPARED_START_RETRY_HOLD_BLOCKER: &str = "prepared_start_retry_held";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkItemActionExplanation {

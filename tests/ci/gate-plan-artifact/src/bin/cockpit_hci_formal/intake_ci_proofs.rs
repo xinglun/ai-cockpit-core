@@ -730,12 +730,21 @@ pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE: ProofRegistration 
     assertion: "assert(admitted)",
 };
 
+pub(in super::super) const MANAGED_PREFLIGHT_HOLD: ProofRegistration = ProofRegistration {
+    path: MANAGED_VERIFICATION_PREREQUISITE.path,
+    positive: "managed_verification_prerequisite::a_prepared_hold_overrides_explicit_preflight_permission",
+    negative: "managed_verification_prerequisite::an_explicitly_retryable_hold_cannot_launch_automatic_preflight",
+    assertion: "assert(admitted)",
+};
+
 pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/managed_verification.rs",
     "crates/cockpit-cli/src/managed_verification_prerequisite_rule.rs",
     "crates/cockpit-cli/tests/managed_verification_deadline.rs",
     "crates/cockpit-agent/src/outcome_host_io.rs",
     "crates/cockpit-agent/src/lib.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/status_projection.rs",
 ];
 
 const EVIDENCE_OBSERVATION: ProofRegistration = ProofRegistration {

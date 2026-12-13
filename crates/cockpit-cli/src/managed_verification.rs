@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 #[path = "managed_verification_prerequisite_rule.rs"]
 mod prerequisite_rule;
-use prerequisite_rule::admit_prerequisite_observation;
+use prerequisite_rule::{admit_prerequisite_observation, permit_automatic_managed_preflight};
 
 const PREREQUISITE_OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -391,9 +391,11 @@ fn run_request(
         Ok(status) => status,
         Err(code) => return code,
     };
-    if !has_action(&status.stdout, &request.work_item, "run_verification")
-        && has_action(&status.stdout, &request.work_item, "run_preflight")
-    {
+    if permit_automatic_managed_preflight!(
+        has_action(&status.stdout, &request.work_item, "run_verification"),
+        has_action(&status.stdout, &request.work_item, "run_preflight"),
+        prepared_retry_held(&status.stdout, &request.work_item)
+    ) {
         let contract = request
             .repository
             .join(".ai/work-items/active")
@@ -435,12 +437,20 @@ fn run_request(
             Err(code) => return code,
         };
     }
-    if !has_action(&status.stdout, &request.work_item, "run_verification") {
+    let paused = prepared_retry_held(&status.stdout, &request.work_item);
+    if paused || !has_action(&status.stdout, &request.work_item, "run_verification") {
         let _ = stderr.write_all(&status.stdout);
         if !status.stdout.ends_with(b"\n") {
             let _ = writeln!(stderr);
         }
-        let _ = writeln!(stderr, "Runtime does not admit Work Item verification");
+        if paused {
+            let _ = writeln!(
+                stderr,
+                "Prepared start is paused; resolve the reported blocker before explicitly retrying this Work Item"
+            );
+        } else {
+            let _ = writeln!(stderr, "Runtime does not admit Work Item verification");
+        }
         return 1;
     }
 
@@ -624,6 +634,21 @@ fn has_action(bytes: &[u8], work_item: &str, action: &str) -> bool {
             .get("safeActions")
             .and_then(Value::as_array)
             .is_some_and(|actions| actions.iter().any(|item| item.as_str() == Some(action)))
+}
+
+fn prepared_retry_held(bytes: &[u8], work_item: &str) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    value.get("workItemId").and_then(Value::as_str) == Some(work_item)
+        && value
+            .get("blockers")
+            .and_then(Value::as_array)
+            .is_some_and(|blockers| {
+                blockers.iter().any(|item| {
+                    item.as_str() == Some(cockpit_protocol::PREPARED_START_RETRY_HOLD_BLOCKER)
+                })
+            })
 }
 
 fn regular_non_symlink(path: &Path) -> bool {

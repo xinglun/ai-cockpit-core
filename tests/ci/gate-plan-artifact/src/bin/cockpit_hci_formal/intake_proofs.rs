@@ -1188,6 +1188,7 @@ pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     ("cockpit_verus_negative_handoff_subject", "historicalArtifactHandoffSubject", &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT),
     ("cockpit_verus_negative_handoff_content", "historicalArtifactHandoffContent", &HISTORICAL_ARTIFACT_HANDOFF_CONTENT),
     ("cockpit_verus_negative_cli_shape_retirement", "negativePresentCliRetirement", &CLI_WORKFLOW_SHAPE_RETIREMENT_NEGATIVE),
+    ("cockpit_verus_negative_managed_preflight_hold", "negativeManagedPreflightHold", &intake_ci_proofs::MANAGED_PREFLIGHT_HOLD),
     ("cockpit_verus_negative_prepared_retry_status", "negativePreparedStatusRetry", &PREPARED_RETRY_STATUS_NEGATIVE),
     ("cockpit_verus_negative_prepared_retry_budget", "negativeRepeatedPreparedBudget", &PREPARED_RETRY_BUDGET_NEGATIVE),
     ("cockpit_verus_negative_outcome_fallback", "negativeOutcomeNestedRecovery", &OUTCOME_PUBLICATION_OBSERVATION_NESTED_NEGATIVE),

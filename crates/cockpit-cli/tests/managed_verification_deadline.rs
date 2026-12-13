@@ -32,6 +32,8 @@ fn main() {
     }
     match phase {
         "validate" => println!("{{\"findings\":[]}}"),
+        "status" if scenario == "prepared-held" =>
+            println!("{{\"workItemId\":\"WI-DEADLINE\",\"safeActions\":[\"run_preflight\"],\"blockers\":[\"prepared_start_retry_held\"]}}"),
         "status" if ["preflight", "refresh"].contains(&scenario.as_str()) =>
             println!("{{\"workItemId\":\"WI-DEADLINE\",\"safeActions\":[\"run_preflight\"]}}"),
         "status" | "status-after" =>
@@ -144,4 +146,36 @@ fn managed_prerequisite_deadline_stops_once_and_preserves_final_dispatch() {
             );
         }
     }
+}
+
+#[test]
+fn managed_verification_never_redispatches_an_exhausted_prepared_start() {
+    let fixture = tempfile::tempdir().unwrap();
+    let runtime = native_fixture::compile(fixture.path(), "managed-paused-runtime", RUNTIME);
+    let marker = fixture.path().join("started");
+    let contract = fixture
+        .path()
+        .join(".ai/work-items/active/WI-DEADLINE.contract.json");
+    fs::create_dir_all(contract.parent().unwrap()).unwrap();
+    fs::write(&contract, b"{}").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+    child
+        .args(["verify-managed", "--runtime"])
+        .arg(runtime)
+        .arg("--repo")
+        .arg(fixture.path())
+        .args(["--work-item", "WI-DEADLINE", "--timeout-seconds", "5"])
+        .env("MANAGED_DEADLINE_MARKER", &marker)
+        .env("MANAGED_DEADLINE_SCENARIO", "prepared-held");
+    let output = cockpit_agent::run_bounded_probe(child, Duration::from_secs(8), 64_000, 64_000)
+        .expect("held driver must finish without running preflight");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        fs::read_to_string(marker).unwrap(),
+        "validate\nstatus\n",
+        "{stderr}"
+    );
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("prepared_start_retry_held"), "{stderr}");
+    assert!(stderr.contains("resolve"), "{stderr}");
 }
