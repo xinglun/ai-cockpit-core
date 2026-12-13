@@ -513,6 +513,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/governance/rule_publication/qualified_local/capacity_native_tests.rs",
     "crates/cockpit-repository/src/rule_runtime_attempt_journal/parent_spend.rs",
     "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
+    "crates/cockpit-core/src/governance/parent_effect_budget.rs",
     "crates/cockpit-repository/src/task_authorization/registered_publication_batch.rs",
     "crates/cockpit-repository/tests/task_authorization/registered_publication.rs",
     INITIAL_ACTIVATION_SOURCE_SELECTION.path,

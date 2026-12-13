@@ -7,7 +7,28 @@ use rules::{
     classify_preflight_correction,
 };
 
+#[path = "../../../cockpit-core/src/governance/parent_effect_budget/rule.rs"]
+mod parent_spend;
+use parent_spend::parent_spend_decision;
+
 verus! {
+    enum ParentSlotFact { InstalledHere, ExactExisting, OtherOperation, Unknown }
+    enum ParentSpendDecision { InvokeOnce, ObserveOnly, Exhausted, Unavailable, NotEnrolled }
+
+    fn parent_debit_route(enrolled: bool, slot: ParentSlotFact) -> (result: ParentSpendDecision)
+        ensures
+            (result is InvokeOnce) <==> enrolled && slot is InstalledHere,
+            enrolled && slot is ExactExisting ==> result is ObserveOnly,
+    {
+        parent_spend_decision!(enrolled, slot)
+    }
+
+    #[cfg(cockpit_verus_negative_parent_restart)]
+    fn prior_debit_must_not_reinvoke_on_restart() {
+        let route = parent_debit_route(true, ParentSlotFact::ExactExisting);
+        proof { assert(route is InvokeOnce); }
+    }
+
     #[verifier::external_type_specification]
     struct BatchAuthorityGateSpec(BatchAuthorityGate);
 

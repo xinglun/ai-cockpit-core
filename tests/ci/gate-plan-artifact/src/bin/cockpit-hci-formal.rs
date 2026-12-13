@@ -232,6 +232,7 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/governance/rule_publication/qualified_local/capacity_native_tests.rs",
     "crates/cockpit-repository/src/rule_runtime_attempt_journal/parent_spend.rs",
     "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
+    "crates/cockpit-core/src/governance/parent_effect_budget.rs",
 ];
 const VERIFICATION_RESTART_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/lifecycle/processes.rs",
