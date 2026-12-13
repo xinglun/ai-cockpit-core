@@ -1354,16 +1354,26 @@ fn concurrent_composition_requests_run_the_same_verifier_once() {
         fs::write(&gate, b"ready").expect("release the first supervisor");
         let racing = racing.expect("one caller returns while the first supervisor is held");
         let error = racing.expect_err("second request cannot race the pending registration");
-        assert!(
-            error
-                .to_string()
-                .contains("a composition request is already in progress"),
-            "{error}"
-        );
+        let cockpit_repository::CollaborationExecutionError::Coordination(
+            cockpit_repository::CoordinationError::CompositionScopeConflict {
+                owning_work_item_id,
+                owning_attempt_id,
+                subject,
+                human_action_required,
+                ..
+            },
+        ) = error
+        else {
+            panic!("the pending registered owner must supply an exact scope conflict: {error}");
+        };
+        assert_eq!(owning_work_item_id, "WI-CONSUMER");
+        assert_eq!(subject, "participant WI-CONSUMER");
+        assert!(!human_action_required, "the live owner is still running");
         let executed = receive
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("first caller returns")
             .expect("first request executes");
+        assert_eq!(owning_attempt_id, executed.attempt_id);
         assert_eq!(executed.processes_spawned, 1);
         assert!(executed.is_coherent_successful_terminal());
         assert!(executed.supervisor_receipt.as_ref().is_some_and(|receipt| {
@@ -1472,9 +1482,15 @@ fn interrupted_started_verifier_remains_unknown_after_reopen() {
         input.clone(),
         Some(&first.attempt_id),
     )
-    .expect_err("the sleep fixture is outside the allowlist");
+    .expect_err("the exact interrupted predecessor cannot prove termination");
     assert!(
-        denied.to_string().contains("outside the safe retry rules"),
+        matches!(
+            denied,
+            cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(&first.attempt_id)
+                && reason.contains("cannot prove that the original supervisor and its owned processes stopped")
+        ),
         "{denied}"
     );
     for _ in 0..2 {
@@ -1851,26 +1867,6 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
             );
             std::thread::sleep(Duration::from_millis(20));
         };
-        let refused = cockpit_repository::run_admitted_composition_with_retry(
-            &store,
-            "WI-CONSUMER",
-            1,
-            input.clone(),
-            Some("selection-while-in-progress"),
-        )
-        .expect_err("do not start another attempt while the supervisor is active");
-        assert!(
-            refused.to_string().contains("already in progress"),
-            "{refused}"
-        );
-        let pause = cockpit_repository::pause_unknown_composition(
-            &store,
-            "WI-CONSUMER",
-            "selection-while-in-progress",
-        )
-        .expect_err("an active composition cannot be confirmed paused");
-        assert!(pause.to_string().contains("already in progress"), "{pause}");
-        assert!(store.inspect().unwrap().requests.is_empty());
         assert!(
             observed
                 .next_action
@@ -1882,6 +1878,44 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
             .and_then(|text| text.split_whitespace().next())
             .expect("Outcome identifies the selected attempt");
         assert!(observed.next_action.contains("track-unknown-composition"));
+        let stale = cockpit_repository::run_admitted_composition_with_retry(
+            &store,
+            "WI-CONSUMER",
+            1,
+            input.clone(),
+            Some("selection-while-in-progress"),
+        )
+        .expect_err("a made-up predecessor cannot select the live attempt");
+        assert!(
+            matches!(stale, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains("the selected attempt is no longer current")),
+            "{stale}"
+        );
+        let refused = cockpit_repository::run_admitted_composition_with_retry(
+            &store,
+            "WI-CONSUMER",
+            1,
+            input.clone(),
+            Some(attempt),
+        )
+        .expect_err("the exact running attempt cannot grant a retry");
+        assert!(
+            matches!(refused, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(attempt) && reason.contains("is still running") && reason.contains("cannot prove that the original supervisor and its owned processes stopped")),
+            "{refused}"
+        );
+        let pause = cockpit_repository::pause_unknown_composition(&store, "WI-CONSUMER", attempt)
+            .expect_err("the exact running attempt cannot be confirmed paused");
+        assert!(
+            matches!(pause, cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+                if reason.contains(attempt)
+                    && reason.contains("is still running")
+                    && reason.contains("cannot prove that the original supervisor and its owned processes stopped")),
+            "{pause}"
+        );
+        assert!(store.inspect().unwrap().requests.is_empty());
         let tracked = cockpit_repository::track_unknown_composition(&store, "WI-CONSUMER", attempt)
             .expect("persist tracking without stopping the verifier");
         assert_eq!(tracked.state, CoordinationRequestState::Requested);
@@ -1923,7 +1957,9 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
         let blocked = run_admitted_composition(&store, "WI-CONSUMER", 1, input.clone())
             .expect_err("tracking cannot release the running attempt");
         assert!(
-            blocked.to_string().contains("already in progress"),
+            matches!(blocked, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(attempt) && reason.contains("is still running")),
             "{blocked}"
         );
         let completed = original.join().unwrap().expect("same attempt returned");
