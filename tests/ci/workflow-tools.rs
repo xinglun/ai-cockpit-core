@@ -26,6 +26,13 @@ const TRUSTED_INPUTS: &[&str] = &[
 ];
 const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
 
+fn workflow_summary(platform: quality_summary::Platform) -> Result<i32> {
+    if quality_summary::run(platform).is_err() {
+        eprintln!("Quality summary unavailable; inspect the job timeline and published evidence.");
+    }
+    Ok(0)
+}
+
 fn path(key: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(
         env::var_os(key)
@@ -380,12 +387,9 @@ fn run() -> Result<i32> {
         .map(String::as_str)
         .filter(|_| mode.len() == 1)
     {
-        Some("quality-summary") => {
-            if quality_summary::run().is_err() {
-                eprintln!("Linux quality summary unavailable; inspect the job timeline and published evidence.");
-            }
-            Ok(0)
-        }
+        Some("quality-summary") => workflow_summary(quality_summary::Platform::Linux),
+        Some("mac-quality-summary") => workflow_summary(quality_summary::Platform::Mac),
+        Some("windows-quality-summary") => workflow_summary(quality_summary::Platform::Windows),
         Some("quality-tools") => execute_tools(Tools::Quality),
         Some("windows-aggregate") => execute_tools(Tools::WindowsAggregate),
         Some("windows-check-result") => suite_success().map(|()| 0),

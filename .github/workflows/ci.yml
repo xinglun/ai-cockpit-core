@@ -769,6 +769,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Compile native Windows aggregate workflow tools
+        id: windows_aggregate_tools
         if: steps.windows_aggregate_workflow_source.outputs.commit == github.workflow_sha
         working-directory: ${{ runner.temp }}
         run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/windows-aggregate-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
@@ -793,6 +794,7 @@ jobs:
           skip-decompress: true
           digest-mismatch: error
       - name: Verify complete same-run Windows suite receipts
+        id: windows_suite_receipts
         working-directory: ${{ runner.temp }}
         shell: bash
         env:
@@ -801,6 +803,12 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" windows-aggregate'
+      - name: Summarize observed Windows quality phases
+        if: always() && steps.windows_aggregate_tools.outcome == 'success'
+        env:
+          WINDOWS_SUMMARY_SUITES: ${{ needs.windows-runtime-suites.result }}
+          WINDOWS_SUMMARY_RECEIPTS: ${{ steps.windows_suite_receipts.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" windows-quality-summary'
 
   macos-workspace:
     needs: [route, platform-impact, macos-workspace-authority, macos-workspace-shards, macos-workspace-cleanup]
@@ -984,23 +992,27 @@ jobs:
       - name: Use canonical Mac test temp
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
       - name: Download authoritative Mac population
+        id: mac_summary_population
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: mac-observation-authority-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mac-authority
       - name: Precompile Mac workspace tests
+        id: mac_summary_precompile
         timeout-minutes: 15
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
       - name: Build exact local Mac role plan
+        id: mac_summary_plan
         timeout-minutes: 5
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-plan'
       - name: Run exact Mac workspace suite
+        id: mac_summary_run
         timeout-minutes: 45
         env:
           GIT_CONFIG_NOSYSTEM: "1"
@@ -1014,6 +1026,15 @@ jobs:
           path: ${{ runner.temp }}/mac-role-result
           if-no-files-found: error
           retention-days: 7
+      - name: Summarize observed Mac workspace role phases
+        if: always() && steps.mac_native_tools.outcome == 'success'
+        env:
+          MAC_SUMMARY_BINDING: ${{ steps.mac_revision_binding.outcome }}
+          MAC_SUMMARY_POPULATION: ${{ steps.mac_summary_population.outcome }}
+          MAC_SUMMARY_PRECOMPILE: ${{ steps.mac_summary_precompile.outcome }}
+          MAC_SUMMARY_PLAN: ${{ steps.mac_summary_plan.outcome }}
+          MAC_SUMMARY_RUN: ${{ steps.mac_summary_run.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-quality-summary'
 
   macos-workspace-cleanup:
     needs: [macos-workspace-authority, macos-workspace-shards]

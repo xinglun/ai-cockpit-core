@@ -21,7 +21,9 @@ impl Observed {
     }
 }
 
-const PHASES: [(&str, &str, &str, &str); 5] = [
+type Phase = (&'static str, &'static str, &'static str, &'static str);
+
+const PHASES: [Phase; 5] = [
     (
         "QUALITY_TOOLS_OUTCOME",
         "gate tools preparation",
@@ -54,6 +56,71 @@ const PHASES: [(&str, &str, &str, &str); 5] = [
     ),
 ];
 
+const MAC_PHASES: [Phase; 5] = [
+    (
+        "MAC_SUMMARY_BINDING",
+        "tested-revision binding",
+        "source prerequisite",
+        "Verify the reported workflow candidate and Mac revision-binding receipt.",
+    ),
+    (
+        "MAC_SUMMARY_POPULATION",
+        "authoritative population download",
+        "input prerequisite",
+        "Inspect the Mac authority job and retry only after its same-attempt inventory exists.",
+    ),
+    (
+        "MAC_SUMMARY_PRECOMPILE",
+        "workspace test precompile",
+        "build preparation; exact cause not bound at job level",
+        "Inspect the Mac precompile step for the first compiler or toolchain diagnostic.",
+    ),
+    (
+        "MAC_SUMMARY_PLAN",
+        "exact Mac role plan",
+        "plan verification",
+        "Compare the Mac worker inventory and role plan against the authoritative inventory.",
+    ),
+    (
+        "MAC_SUMMARY_RUN",
+        "exact Mac workspace suite",
+        "native suite; exact cause not bound at job level",
+        "Open this Mac role's native suite evidence and find the first confirmed failed group or test.",
+    ),
+];
+
+const WINDOWS_PHASES: [Phase; 2] = [
+    (
+        "WINDOWS_SUMMARY_SUITES",
+        "Windows native suites",
+        "aggregate job observation; failing suite or test not bound",
+        "Open the Windows native suite jobs to find the first confirmed failure; check cancellation separately.",
+    ),
+    (
+        "WINDOWS_SUMMARY_RECEIPTS",
+        "same-run Windows suite receipt reconciliation",
+        "receipt verification",
+        "Check that every selected Windows suite has a valid, bound same-run receipt.",
+    ),
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum Platform {
+    Linux,
+    Mac,
+    Windows,
+}
+
+impl Platform {
+    fn contract(self) -> (&'static str, &'static [Phase]) {
+        match self {
+            Self::Linux => ("Linux", &PHASES),
+            Self::Mac => ("macOS", &MAC_PHASES),
+            Self::Windows => ("Windows", &WINDOWS_PHASES),
+        }
+    }
+}
+
 fn revision(value: &str) -> Option<&str> {
     (matches!(value.len(), 40 | 64)
         && value
@@ -62,9 +129,10 @@ fn revision(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
-fn render(tested: &str, workflow: &str, states: [Observed; PHASES.len()]) -> String {
-    let mut text = String::from("### Linux quality phase evidence\n\n");
-    if let Some(sha) = revision(tested).filter(|_| states[1] == Observed::Success) {
+fn render(platform: Platform, tested: &str, workflow: &str, states: &[Observed]) -> String {
+    let (name, phases) = platform.contract();
+    let mut text = format!("### {name} quality phase evidence\n\n");
+    if let Some(sha) = revision(tested) {
         text.push_str(&format!("Bound tested candidate: `{sha}`\n\n"));
     } else if let Some(sha) = revision(workflow) {
         text.push_str(&format!(
@@ -74,7 +142,7 @@ fn render(tested: &str, workflow: &str, states: [Observed; PHASES.len()]) -> Str
         text.push_str("Candidate unavailable; tested revision not confirmed.\n\n");
     }
     if let Some(index) = states.iter().position(|state| *state == Observed::Failure) {
-        let (_, phase, kind, action) = PHASES[index];
+        let (_, phase, kind, action) = phases[index];
         text.push_str(&format!(
             "**RED: first confirmed failed tracked phase: {phase}.** Classification: {kind}.\n\nNext: {action}\n\n"
         ));
@@ -85,7 +153,7 @@ fn render(tested: &str, workflow: &str, states: [Observed; PHASES.len()]) -> Str
     } else {
         text.push_str("No confirmed failure in the tracked phases; completion is not established.\n\nNext: open this job's timeline for the last observed phase and confirm a fresh run if necessary.\n\n");
     }
-    for ((_, phase, _, _), state) in PHASES.iter().zip(states) {
+    for ((_, phase, _, _), state) in phases.iter().zip(states) {
         let outcome = match state {
             Observed::Success => "succeeded",
             Observed::Failure => "failed",
@@ -98,13 +166,21 @@ fn render(tested: &str, workflow: &str, states: [Observed; PHASES.len()]) -> Str
     text
 }
 
-pub(super) fn run() -> crate::Result<()> {
+pub(super) fn run(platform: Platform) -> crate::Result<()> {
     let value = |key: &str| env::var(key).unwrap_or_default();
-    let rendered = render(
-        &value("QUALITY_TESTED_REVISION"),
-        &value("GITHUB_SHA"),
-        PHASES.map(|(key, _, _, _)| Observed::from_provider(&value(key))),
-    );
+    let (_, phases) = platform.contract();
+    let states: Vec<_> = phases
+        .iter()
+        .map(|(key, _, _, _)| Observed::from_provider(&value(key)))
+        .collect();
+    let workflow = value("GITHUB_SHA");
+    let linux_tested = value("QUALITY_TESTED_REVISION");
+    let tested = match platform {
+        Platform::Linux if states[1] == Observed::Success => linux_tested.as_str(),
+        Platform::Mac if states[0] == Observed::Success => workflow.as_str(),
+        _ => "",
+    };
+    let rendered = render(platform, tested, &workflow, &states);
     let mut target = OpenOptions::new()
         .append(true)
         .create(true)
@@ -121,9 +197,10 @@ mod tests {
     fn failure_names_first_confirmed_phase_without_attributing_unknown_steps() {
         let sha = "a".repeat(40);
         let summary = render(
+            Platform::Linux,
             &sha,
             "",
-            [
+            &[
                 Observed::Success,
                 Observed::Success,
                 Observed::Failure,
@@ -142,9 +219,10 @@ mod tests {
     fn prerequisites_unbound_metadata_and_clean_control_remain_distinct() {
         let secret = "unknown SECRET-TEST-PAYLOAD";
         let bad = render(
+            Platform::Linux,
             secret,
             "",
-            [
+            &[
                 Observed::Failure,
                 Observed::Skipped,
                 Observed::from_provider(secret),
@@ -156,9 +234,14 @@ mod tests {
         assert!(bad.contains("environment prerequisite"));
         assert!(bad.contains("unobserved; execution unknown"));
         assert!(!bad.contains(secret));
-        let unknown = render("", "", [Observed::Unknown; PHASES.len()]);
+        let unknown = render(Platform::Linux, "", "", &[Observed::Unknown; PHASES.len()]);
         assert!(!unknown.contains("RED:"));
-        let clean = render(&"a".repeat(40), "", [Observed::Success; PHASES.len()]);
+        let clean = render(
+            Platform::Linux,
+            &"a".repeat(40),
+            "",
+            &[Observed::Success; PHASES.len()],
+        );
         assert!(clean.contains("All tracked phases succeeded"));
         assert!(!clean.contains("RED:"));
     }
