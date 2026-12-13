@@ -21,3 +21,19 @@ macro_rules! scope_custody_needs_review {
 }
 
 pub(crate) use scope_custody_needs_review;
+
+macro_rules! may_prepare_deferred_scope_successor {
+    ($parent_absent:expr, $armed:expr, $exact_predecessor:expr) => {
+        $parent_absent && $armed && $exact_predecessor
+    };
+}
+
+pub(crate) use may_prepare_deferred_scope_successor;
+
+macro_rules! may_retire_deferred_scope_predecessor {
+    ($retained_predecessor:expr, $successor_terminal:expr) => {
+        $retained_predecessor && $successor_terminal
+    };
+}
+
+pub(crate) use may_retire_deferred_scope_predecessor;

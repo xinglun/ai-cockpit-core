@@ -66,6 +66,11 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
         may_have_released,
         false
     ));
+    assert!(!may_prepare_deferred_scope_successor!(false, true, true));
+    assert!(!may_prepare_deferred_scope_successor!(true, true, false));
+    assert!(may_prepare_deferred_scope_successor!(true, true, true));
+    assert!(!may_retire_deferred_scope_predecessor!(true, false));
+    assert!(may_retire_deferred_scope_predecessor!(true, true));
     let independent = sample("WI-C");
     assert!(independent.conflict(&persisted).is_none());
     let mut overlap = sample("WI-B");

@@ -2952,6 +2952,14 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
     let (first, old_attempt_path, old_worktree, old_marker) =
         defer_successful_composition_cleanup(&store, input.clone(), &fault);
 
+    let active_scope_count = || {
+        fs::read_dir(store.root().join("composition-scopes/active"))
+            .expect("read active composition scope directory")
+            .map(|entry| entry.expect("scope entry"))
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".scope.json"))
+            .count()
+    };
+    assert_eq!(active_scope_count(), 1);
     let executable = std::env::current_exe().expect("controlled test helper path");
     let mut unsafe_input = input.clone();
     unsafe_input.commands[0]
@@ -2966,12 +2974,12 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("wrong command effects produce a separate no-worktree diagnostic");
-    assert_eq!(refusal.processes_spawned, 0);
-    assert!(refusal.isolated_worktree.is_empty());
+    .expect_err("wrong command effects are denied before acquisition");
+    assert_deferred_command_refusal(refusal, &first.attempt_id);
     assert_eq!(
-        refusal.reuse_decision.predecessor_attempt_id.as_deref(),
-        Some(first.attempt_id.as_str())
+        active_scope_count(),
+        1,
+        "rejected request retains the original custody"
     );
     let second = run_admitted_composition_with_supervisor_environment(
         &store,
@@ -2982,6 +2990,15 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
         &fault.supervisor_environment,
     )
     .expect("safe retry creates a fresh formal attempt");
+    assert_eq!(
+        active_scope_count(),
+        if second.is_coherent_successful_terminal() {
+            0
+        } else {
+            2
+        },
+        "an unconfirmed fresh outcome must not drop custody of either claim"
+    );
     let fresh_attempt_path =
         persist_composition_attempt_snapshot(root.path(), "fresh-attempt", &second);
     let diagnostic = format!(
@@ -3518,6 +3535,21 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         .push("README.md".into());
     unsafe_input.identity.command_digest = composition_commands_digest(&unsafe_input.commands);
     let executable = std::env::current_exe().expect("controlled test helper path");
+    let state_dir = unsafe_input.state_dir.clone();
+    let counts = || {
+        ["", "supervisors", "parent-observations"].map(|relative| {
+            match fs::read_dir(state_dir.join(relative)) {
+                Ok(entries) => entries
+                    .map(|entry| entry.expect("formal evidence entry").file_name())
+                    .collect::<std::collections::BTreeSet<_>>(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::collections::BTreeSet::new()
+                }
+                Err(error) => panic!("cannot inspect formal evidence directory: {error}"),
+            }
+        })
+    };
+    let before = counts();
     let blocked = run_admitted_composition_with_supervisor_environment(
         &store,
         "WI-CONSUMER",
@@ -3526,16 +3558,8 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("unsafe repeat is recorded as a blocked formal attempt");
-    assert!(!blocked.passed);
-    assert_eq!(blocked.processes_spawned, 0);
-    assert!(blocked.execution_records.is_empty());
-    assert!(
-        blocked
-            .failure
-            .as_deref()
-            .is_some_and(|failure| failure.starts_with("unsafe_deferred_cleanup_retry:"))
-    );
+    .expect_err("unsafe repeat cannot acquire a supervisor");
+    assert_deferred_command_refusal(blocked, &first.attempt_id);
     assert!(
         old_marker.is_file(),
         "unsafe retry must preserve the old tree"
@@ -3552,19 +3576,31 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("another unsafe repeat remains a refusal rather than a verifier start");
-    assert_ne!(third.attempt_id, blocked.attempt_id);
-    assert_eq!(third.processes_spawned, 0);
-    assert!(third.isolated_worktree.is_empty());
+    .expect_err("same unsafe repeat remains refused");
+    assert_deferred_command_refusal(third, &first.attempt_id);
     assert_eq!(
-        third.reuse_decision.predecessor_attempt_id.as_deref(),
-        Some(first.attempt_id.as_str())
+        counts(),
+        before,
+        "denial must not launch or register a successor"
     );
     assert!(old_worktree.is_dir());
     assert!(old_marker.is_file());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&fs::read(&attempt_path).unwrap()).unwrap(),
         old_attempt
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn assert_deferred_command_refusal(
+    error: cockpit_repository::CollaborationExecutionError,
+    original_attempt: &str,
+) {
+    assert!(
+        matches!(error, cockpit_repository::CollaborationExecutionError::Coordination(
+        cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+    ) if reason.contains(original_attempt) && reason.contains("command effects are outside the safe retry allowlist")),
+        "{error}"
     );
 }
 

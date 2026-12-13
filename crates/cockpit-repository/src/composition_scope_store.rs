@@ -1,7 +1,9 @@
 use crate::{
     CoordinationError, CoordinationStore,
     collaboration::composition_scope_rule::{
-        may_reconcile_composition_scope, scope_custody_needs_review, scopes_require_isolation,
+        may_prepare_deferred_scope_successor, may_reconcile_composition_scope,
+        may_retire_deferred_scope_predecessor, scope_custody_needs_review,
+        scopes_require_isolation,
     },
     composition_egress::CompositionCustodyHandoff,
     evidence_store::{
@@ -337,6 +339,7 @@ pub(crate) struct CompositionScopeLease<'a> {
     claim: CompositionScopeClaim,
     _attempt_lock: File,
     _compatibility_lock: File,
+    deferred_predecessor: Option<(CompositionScopeClaim, File)>,
 }
 
 impl<'a> CompositionScopeLease<'a> {
@@ -349,12 +352,37 @@ impl<'a> CompositionScopeLease<'a> {
         binding: CompositionBinding,
         exact_stop_proof: impl Fn(&CompositionScopeClaim) -> bool,
     ) -> Result<Self, CoordinationError> {
+        Self::begin_with_deferred_predecessor(
+            store,
+            owner,
+            generation,
+            attempt_id,
+            run_nonce,
+            binding,
+            (exact_stop_proof, None),
+        )
+    }
+
+    pub(crate) fn begin_with_deferred_predecessor(
+        store: &'a CoordinationStore,
+        owner: &str,
+        generation: u64,
+        attempt_id: String,
+        run_nonce: String,
+        binding: CompositionBinding,
+        proofs: (
+            impl Fn(&CompositionScopeClaim) -> bool,
+            Option<&CompositionSupervisorReceipt>,
+        ),
+    ) -> Result<Self, CoordinationError> {
+        let (exact_stop_proof, deferred_successor) = proofs;
         let compatibility = store.try_begin_composition_compatibility()?;
         store.with_lock(|| {
             let storage = ScopeStorage::open(store)?;
             let claim = CompositionScopeClaim::footprint(
                 store, owner, generation, attempt_id, run_nonce, binding,
             )?;
+            let mut deferred_predecessor = None;
             for occupied in storage.claims()? {
                 let Some(conflict) = claim.conflict(&occupied) else {
                     continue;
@@ -362,6 +390,17 @@ impl<'a> CompositionScopeLease<'a> {
                 let attempt_lock = storage.attempt_lock(&occupied.attempt_id)?;
                 let armed = storage.may_have_released(&occupied)?;
                 let parent_absent = attempt_lock.is_some();
+                let exact_predecessor = deferred_successor
+                    .is_some_and(|receipt| occupied.matches_receipt(receipt))
+                    && occupied.owner_work_item_id == owner
+                    && occupied.binding == claim.binding
+                    && deferred_predecessor.is_none();
+                if may_prepare_deferred_scope_successor!(parent_absent, armed, exact_predecessor)
+                    && let Some(lock) = attempt_lock
+                {
+                    deferred_predecessor = Some((occupied, lock));
+                    continue;
+                }
                 let exact_stop = parent_absent && armed && exact_stop_proof(&occupied);
                 if may_reconcile_composition_scope!(parent_absent, armed, exact_stop) {
                     storage.remove(&occupied)?;
@@ -389,6 +428,7 @@ impl<'a> CompositionScopeLease<'a> {
                 claim,
                 _attempt_lock: attempt_lock,
                 _compatibility_lock: compatibility,
+                deferred_predecessor,
             })
         })
     }
@@ -428,7 +468,23 @@ impl<'a> CompositionScopeLease<'a> {
     }
 
     pub(crate) fn finish(self) -> Result<(), CoordinationError> {
-        self.store.with_lock(|| self.storage.remove(&self.claim))
+        self.finish_successor(false)
+    }
+
+    pub(crate) fn finish_successor(
+        self,
+        retire_predecessor: bool,
+    ) -> Result<(), CoordinationError> {
+        self.store.with_lock(|| {
+            if may_retire_deferred_scope_predecessor!(
+                self.deferred_predecessor.is_some(),
+                retire_predecessor
+            ) && let Some((predecessor, _lock)) = &self.deferred_predecessor
+            {
+                self.storage.remove(predecessor)?;
+            }
+            self.storage.remove(&self.claim)
+        })
     }
 }
 

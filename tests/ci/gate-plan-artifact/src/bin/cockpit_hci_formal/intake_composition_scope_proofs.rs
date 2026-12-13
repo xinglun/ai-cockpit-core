@@ -40,6 +40,9 @@ pub(crate) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/collaboration.rs",
     "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
     "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-verification/src/composition/recovery_policy.rs",
+    "crates/cockpit-verification/src/composition/runner.rs",
+    "crates/cockpit-repository/tests/collaboration_admission.rs",
 ];
 
 
