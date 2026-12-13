@@ -580,13 +580,23 @@ pub(super) fn stage_and_run_admitted(
             return Ok(None);
         }
     };
-    let joined = match run_admitted_fixed_pair(
+    let owned = run_admitted_fixed_pair(
         prepared,
         &admission,
         &workspace.source,
         &workspace.capture,
         original_deadline,
-    ) {
+    );
+    if crate::workspace_package_runner::publish_owned_snapshot(
+        &workspace.source,
+        &prepared.repository,
+        &binding.tested_revision,
+    )
+    .is_err()
+    {
+        eprintln!("bounded ordinary Workspace group progress artifact is unavailable");
+    }
+    let joined = match owned {
         Ok(joined) => joined,
         Err(error) => {
             if let Some(progress) = error.downcast_ref::<super::ordinary_owner::CutoffProgress>() {

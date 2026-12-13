@@ -682,6 +682,16 @@ impl GitRepository {
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0");
         if let Some(index) = private_index {
+            #[cfg(windows)]
+            let index =
+                crate::local_transport::canonical_windows_git_operand(index).ok_or_else(|| {
+                    local_candidate_error(
+                        "private candidate Git index path is not an exact supported local path",
+                    )
+                })?;
+            #[cfg(windows)]
+            command.env("GIT_INDEX_FILE", index.as_ref());
+            #[cfg(not(windows))]
             command.env("GIT_INDEX_FILE", index);
         }
         #[cfg(unix)]
@@ -1157,6 +1167,84 @@ pub(super) fn canonical_tree_index_digest(entries: &[u8]) -> Result<String, GitE
         bytes.push(0);
     }
     Ok(digest(&bytes))
+}
+
+#[cfg(test)]
+mod local_candidate_index_path_tests {
+    use super::GitRepository;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn canonical_candidate_index_works_with_native_git_lock_creation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        git(&["init", "-qb", "main"]);
+        fs::write(root.join("fixture"), "original candidate fixture\n").unwrap();
+        git(&["add", "fixture"]);
+        git(&[
+            "-c",
+            "user.name=Synthetic Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "initial fixture",
+        ]);
+        let repo = GitRepository::discover(&root).unwrap();
+        let topology = repo.topology().unwrap();
+        let git_dir = topology.git_dir;
+        let index = git_dir.join("index");
+        let original = fs::read(&index).unwrap();
+        let private_name = "cockpit-candidate-index-exact space #%";
+        let private = git_dir.join(private_name);
+        fs::copy(&index, &private).unwrap();
+        let before = fs::read(&private).unwrap();
+        assert_eq!(before, original);
+        let expected = repo
+            .local_candidate_git(&["rev-parse", "HEAD^{tree}"], None)
+            .unwrap();
+        assert_eq!(
+            repo.local_candidate_git(&["write-tree"], Some(&private))
+                .unwrap(),
+            expected
+        );
+        assert_eq!(fs::read(&index).unwrap(), original);
+        assert!(!git_dir.join(format!("{private_name}.lock")).exists());
+
+        #[cfg(windows)]
+        {
+            let detected = crate::local_transport::canonical_windows_git_operand(&private).unwrap();
+            assert!(detected.as_bytes().get(1..3) == Some(b":/"));
+            assert_eq!(
+                std::path::Path::new(detected.as_ref())
+                    .canonicalize()
+                    .unwrap(),
+                private
+            );
+            let missing = git_dir.join("missing-exact-candidate-index");
+            let refusal = repo
+                .local_candidate_git(&["write-tree"], Some(&missing))
+                .unwrap_err();
+            assert!(
+                refusal.to_string().contains(
+                    "private candidate Git index path is not an exact supported local path"
+                ),
+                "{refusal}"
+            );
+            assert!(!missing.exists());
+            assert!(!git_dir.join("missing-exact-candidate-index.lock").exists());
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

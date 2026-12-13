@@ -354,6 +354,7 @@ fn mac_cleanup() -> Result<i32> {
                 "-p",
                 "cockpit-verification",
                 "--lib",
+                "--",
                 "retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner",
                 "--ignored",
                 "--exact",

@@ -629,6 +629,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     MATERIAL_CANDIDATE_FIRST_PUBLICATION.path,
     "crates/cockpit-repository/src/material_candidate_first_publication_rule.rs",
     "crates/cockpit-git/src/local_candidate.rs",
+    "crates/cockpit-git/src/local_transport.rs",
     UNPREPARED_START_SCAFFOLD.path,
     "crates/cockpit-repository/src/lifecycle/scaffold_start_rule.rs",
     "crates/cockpit-cli/tests/work_item_scaffold.rs",

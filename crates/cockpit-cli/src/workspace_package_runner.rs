@@ -7,6 +7,8 @@ mod package_selection;
 #[cfg(test)]
 mod probe_tests;
 mod progress;
+#[cfg(target_os = "linux")]
+pub(crate) use progress::publish_owned_snapshot;
 mod target_plan;
 mod timeout_policy;
 

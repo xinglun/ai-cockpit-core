@@ -41,7 +41,7 @@ impl OwnedWorkspaceFailure {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     if id.len() > 192 {
         return false;
     }

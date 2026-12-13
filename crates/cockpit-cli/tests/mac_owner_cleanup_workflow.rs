@@ -1,0 +1,110 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn compile(root: &Path, source: &Path, output: &Path) {
+    let result = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .current_dir(root)
+        .args(["--edition=2024", "-D", "warnings"])
+        .arg(source)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+fn put(root: &Path, name: &str, contents: &str) {
+    let destination = root.join(name);
+    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    fs::write(destination, contents).unwrap();
+}
+
+#[test]
+fn mac_owner_cleanup_adapter_executes_the_exact_ignored_native_case() {
+    let fixture = tempfile::tempdir().unwrap();
+    let workspace = fixture.path();
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let executable =
+        |name| -> PathBuf { workspace.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)) };
+    let adapter = executable("workflow-tools");
+    compile(root, Path::new("tests/ci/workflow-tools.rs"), &adapter);
+    put(
+        workspace,
+        "forward.rs",
+        r#"fn main() {
+    let mut args = std::env::args_os().skip(1);
+    assert_eq!(args.next().unwrap(), "check-command");
+    assert_eq!(args.next().unwrap(), "--");
+    let status = std::process::Command::new(args.next().unwrap())
+        .args(args)
+        .status()
+        .unwrap();
+    std::process::exit(status.code().unwrap_or(1));
+}"#,
+    );
+    let forward = executable("forward");
+    compile(workspace, Path::new("forward.rs"), &forward);
+
+    put(
+        workspace,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"cli\", \"verification\"]\nresolver = \"3\"\n",
+    );
+    for (path, name) in [
+        ("cli", "cockpit-cli"),
+        ("verification", "cockpit-verification"),
+    ] {
+        put(
+            workspace,
+            &format!("{path}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"),
+        );
+    }
+    put(workspace, "cli/src/bin/ai-cockpit.rs", "fn main() {}\n");
+    put(
+        workspace,
+        "verification/src/lib.rs",
+        r#"#[cfg(test)]
+mod retained_owner_cleanup_tests {
+    #[test]
+    #[ignore]
+    fn independent_cli_requests_cleanup_from_real_owner() {
+        let cli = std::path::PathBuf::from(std::env::var_os("AI_COCKPIT_TEST_CLI").unwrap());
+        assert_eq!(cli.file_name().unwrap(), "ai-cockpit");
+        assert!(cli.with_extension(std::env::consts::EXE_EXTENSION).is_file());
+        std::fs::write(std::env::var_os("CLEANUP_CASE_PROOF").unwrap(), b"exact ignored test ran").unwrap();
+    }
+    #[test]
+    #[ignore]
+    fn independent_cli_requests_cleanup_from_real_owner_unrelated() {
+        panic!("unrelated ignored case must not run");
+    }
+}"#,
+    );
+    let lock = Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(workspace)
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let proof = workspace.join("proof");
+    let result = Command::new(&adapter)
+        .arg("mac-cleanup")
+        .current_dir(workspace)
+        .env("CI_MAC_WARNING_RUNNER", forward)
+        .env("GITHUB_WORKSPACE", workspace)
+        .env("CARGO_TARGET_DIR", workspace.join("target"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CLEANUP_CASE_PROOF", &proof)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "cleanup adapter failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(proof).unwrap(), b"exact ignored test ran");
+}

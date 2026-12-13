@@ -6,22 +6,16 @@ pub(crate) struct LocalGitTransport<'a> {
 
 impl<'a> LocalGitTransport<'a> {
     pub(crate) fn from_exact_target(bound: &'a str) -> Option<Self> {
-        let path = Path::new(bound);
-        if !path.is_absolute() {
-            return None;
-        }
         #[cfg(windows)]
-        let operand = native_operand(bound)?;
+        let operand = canonical_windows_git_operand(Path::new(bound))?;
         #[cfg(not(windows))]
-        let operand = Cow::Borrowed(bound);
-        let actual = Path::new(operand.as_ref()).canonicalize().ok()?;
-        #[cfg(windows)]
-        let matches_bound = actual.as_os_str() == path.as_os_str();
-        #[cfg(not(windows))]
-        let matches_bound = actual == path;
-        if !matches_bound {
-            return None;
-        }
+        let operand = {
+            let path = Path::new(bound);
+            if !path.is_absolute() || path.canonicalize().ok()? != path {
+                return None;
+            }
+            Cow::Borrowed(bound)
+        };
         Some(Self { operand })
     }
 
@@ -67,6 +61,13 @@ impl<'a> ObservationTransport<'a> {
             command.env("GIT_ALLOW_PROTOCOL", "file");
         }
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn canonical_windows_git_operand(path: &Path) -> Option<Cow<'_, str>> {
+    let operand = native_operand(path.to_str()?)?;
+    let actual = Path::new(operand.as_ref()).canonicalize().ok()?;
+    (actual.as_os_str() == path.as_os_str()).then_some(operand)
 }
 
 #[cfg(windows)]

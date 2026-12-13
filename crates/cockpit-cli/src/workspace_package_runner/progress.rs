@@ -1,5 +1,5 @@
 use super::{COVERAGE_PATH, WORKSPACE_PACKAGE_GATE_ID};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io::Read,
@@ -12,7 +12,7 @@ const PATH: &str = "target/repository-gate-diagnostics/workspace-package-progres
 const MAX_GROUPS: usize = 512;
 const MAX_ID_BYTES: usize = 192;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GroupPhase {
     NotStarted,
@@ -20,8 +20,8 @@ enum GroupPhase {
     Stopped,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct GroupProgress {
     phase: GroupPhase,
     started_at_ms: Option<u128>,
@@ -29,6 +29,111 @@ struct GroupProgress {
     duration_ms: Option<u128>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reported_cargo_phases: Option<ReportedCargoPhases>,
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OwnedProgressSnapshot {
+    schema_version: u32,
+    kind: String,
+    tested_revision: String,
+    complete: bool,
+    sampled_at_ms: u128,
+    groups: BTreeMap<String, GroupProgress>,
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) fn publish_owned_snapshot(
+    private_source: &Path,
+    reporting_source: &Path,
+    revision: &str,
+) -> anyhow::Result<bool> {
+    use anyhow::{Context, ensure};
+    const MAX_DIAGNOSTIC_BYTES: u64 = 256 * 1024;
+    ensure!(
+        private_source != reporting_source,
+        "ordinary Workspace diagnostics require distinct sources"
+    );
+    let Some(file) = open_owned_snapshot(private_source)? else {
+        return Ok(false);
+    };
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= MAX_DIAGNOSTIC_BYTES,
+        "owned Workspace progress exceeded its byte limit"
+    );
+    let mut bytes = Vec::new();
+    file.take(MAX_DIAGNOSTIC_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == metadata.len(),
+        "owned Workspace progress changed during observation"
+    );
+    let snapshot: OwnedProgressSnapshot =
+        serde_json::from_slice(&bytes).context("parse owned Workspace progress")?;
+    ensure!(
+        snapshot.schema_version == 2
+            && snapshot.kind == "workspace_package_progress_diagnostic"
+            && snapshot.tested_revision == revision
+            && !snapshot.complete
+            && !snapshot.groups.is_empty()
+            && snapshot.groups.len() <= MAX_GROUPS
+            && snapshot.groups.iter().all(|(id, row)| {
+                super::owned_failure::valid_id(id)
+                    && match (
+                        row.phase,
+                        row.started_at_ms,
+                        row.stopped_at_ms,
+                        row.duration_ms,
+                    ) {
+                        (GroupPhase::NotStarted, None, None, None) => {
+                            row.reported_cargo_phases.is_none()
+                        }
+                        (GroupPhase::Running, Some(start), None, None) => {
+                            start <= snapshot.sampled_at_ms && row.reported_cargo_phases.is_none()
+                        }
+                        (GroupPhase::Stopped, Some(start), Some(end), Some(duration)) => {
+                            end <= snapshot.sampled_at_ms
+                                && end.checked_sub(start) == Some(duration)
+                        }
+                        _ => false,
+                    }
+            }),
+        "owned Workspace progress did not match its bounded diagnostic contract"
+    );
+    let destination =
+        crate::local_repository_gates::resolve_target_output(reporting_source, Path::new(PATH))?;
+    crate::local_repository_gates::write_json_atomically(
+        &destination,
+        &serde_json::to_value(snapshot)?,
+    )?;
+    Ok(true)
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn open_owned_snapshot(private_source: &Path) -> anyhow::Result<Option<std::fs::File>> {
+    use rustix::{
+        fs::{CWD, Mode, OFlags, openat},
+        io::Errno,
+    };
+
+    let open_dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+    let mut current = openat(CWD, private_source, open_dir, Mode::empty())?;
+    let mut parts = PATH.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let flags = if parts.peek().is_some() {
+            open_dir
+        } else {
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK
+        };
+        current = match openat(&current, part, flags, Mode::empty()) {
+            Ok(descriptor) => descriptor,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+    }
+    Ok(Some(std::fs::File::from(current)))
 }
 
 pub(super) struct Progress {
@@ -161,8 +266,8 @@ impl Progress {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ReportedCargoPhases {
     cargo_finished_ms: Option<u64>,
     libtest_finished_ms: Option<u64>,
@@ -279,6 +384,47 @@ mod tests {
         assert_eq!(ambiguous.cargo_finished_ms, None);
         assert_eq!(ambiguous.libtest_finished_ms, None);
         assert_eq!(reported_millis("18446744073709551615m 1s"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_workspace_progress_handoff_is_bounded_and_never_promotes_partial_coverage() {
+        let owner = tempfile::tempdir().unwrap();
+        let reporter = tempfile::tempdir().unwrap();
+        let source = owner.path().canonicalize().unwrap();
+        let destination = reporter.path().canonicalize().unwrap();
+        let revision = "1".repeat(40);
+        let group = "cockpit-cli/test/fixture";
+        let progress = Progress::new(&source, revision.clone(), [group.to_owned()]);
+        assert!(!publish_owned_snapshot(&source, &destination, &revision).unwrap());
+        progress.record(&mut progress.groups.lock().unwrap(), group, true, 123);
+        assert!(publish_owned_snapshot(&source, &destination, &revision).unwrap());
+        let bytes = std::fs::read(destination.join(PATH)).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["groups"][group]["phase"], "running");
+        assert_eq!(report["groups"][group]["startedAtMs"], 123);
+        assert!(!destination.join(COVERAGE_PATH).exists());
+        assert!(publish_owned_snapshot(&source, &destination, &"2".repeat(40)).is_err());
+        for (key, replacement) in [
+            ("complete", serde_json::json!(true)),
+            ("coverageClaimed", serde_json::json!(true)),
+            (
+                "groups",
+                serde_json::json!({"invalid group": report["groups"][group]}),
+            ),
+        ] {
+            let mut altered = report.clone();
+            altered[key] = replacement;
+            std::fs::write(source.join(PATH), altered.to_string()).unwrap();
+            assert!(publish_owned_snapshot(&source, &destination, &revision).is_err());
+        }
+        std::fs::write(source.join(PATH), vec![b'x'; 256 * 1024 + 1]).unwrap();
+        assert!(publish_owned_snapshot(&source, &destination, &revision).is_err());
+        std::fs::remove_file(source.join(PATH)).unwrap();
+        std::os::unix::fs::symlink(destination.join(PATH), source.join(PATH)).unwrap();
+        assert!(publish_owned_snapshot(&source, &destination, &revision).is_err());
+        assert_eq!(std::fs::read(destination.join(PATH)).unwrap(), bytes);
     }
 
     #[test]
