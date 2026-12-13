@@ -73,3 +73,5 @@ Contract→可评审、验证→finish 和合并后清理的周期成本仍单�
 设置 `AI_COCKPIT_BENCHMARK_DIAGNOSTICS=on` 与 `AI_COCKPIT_BENCHMARK_CAPTURE_DIAGNOSIS=1`，可将只读 Runtime diagnosis 绑定到每个测量样本。该 diagnosis 是顺序执行的独立 CLI 边界，耗时会保留；用其他条件相同的 on/off 采集测量开销。Runtime 未提供的计数会带明确 unavailable 原因。
 每个夹具/场景应单独采集 schema 2 文件，再交给配对报告；一次调用不会静默代替未选择的场景。
 使用 Rust 命令 `cargo run --locked -p cockpit-verification --bin cockpit-development-cycle-cost -- INPUT.json OUTPUT.json` 读取独立的生命周期采集，分别报告 Contract→可评审、验证→finish 和合并后清理的原始样本、p50/p95、agent 操作次数与前置拒绝次数；provider 阶段缺失时返回 unavailable，不写零。
+
+在 Linux 和 macOS 的串行 CLI 采样中，可记录内核为本次回收的确切子进程报告的常驻内存峰值（字节）。这个值可能含已回收后代的最大值，不是整棵进程树的同时峰值。其他平台或缺少绑定证据时记为不可用。它是诊断数据，不是已批准的内存阈值。

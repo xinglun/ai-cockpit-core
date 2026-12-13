@@ -14,6 +14,8 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 mod benchmark_io;
+#[path = "runtime_benchmark/direct_child_memory.rs"]
+mod direct_child_memory;
 #[path = "runtime_benchmark/host.rs"]
 mod host;
 #[path = "runtime_benchmark/measure.rs"]
@@ -232,7 +234,7 @@ fn run(args: &[String], repo: &Path, binary: &Path, iterations: usize) -> Result
         }
     };
     let resource = json!({"actualReadBytes":counter("readBytes"),"actualHashedBytes":counter("hashedBytes"),"gitCalls":counter("gitCalls"),
-        "runtimeChildProcesses":host::unavailable("runtime_does_not_expose_process_tree"),"peakMemoryBytes":host::unavailable("platform_metric_unavailable"),
+        "runtimeChildProcesses":host::unavailable("runtime_does_not_expose_process_tree"),"peakMemoryBytes":direct_child_memory::peak_for_samples(&samples),
         "processesSpawned":{"available":true,"value":total,"scope":"all benchmark-spawned external CLI processes; metadata Git is separate","byScope":scopes},
         "measuredCommandProcesses":{"available":true,"value":sampler.measured,"scope":"measured command processes only; excludes probes and warmups"},
         "metadataGitProcesses":{"available":true,"value":git_calls,"scope":"benchmark metadata Git subprocesses only; excludes measured commands"}});

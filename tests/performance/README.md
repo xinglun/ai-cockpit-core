@@ -127,3 +127,9 @@ explicit in the capture.
 Collect one schema-2 capture per fixture/scenario and pass all captures to the
 paired report; a single invocation does not silently stand in for unselected
 scenarios.
+
+On Linux and macOS, each valid serial CLI sample can include the kernel's peak
+resident bytes reported for the exact reaped child. This figure may include the
+maximum attributed to a reaped descendant, and is not the simultaneous peak of
+the process tree. It is unavailable on other platforms or when a bound sample
+is missing. It is diagnostic evidence, not an approved memory threshold.
