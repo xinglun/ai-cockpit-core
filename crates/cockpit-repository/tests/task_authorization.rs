@@ -2138,3 +2138,6 @@ fn authority_withdrawal_keeps_an_exact_pending_finish_unpublished() {
         drifted_evidence
     );
 }
+
+#[path = "task_authorization/registered_publication.rs"]
+mod registered_publication;

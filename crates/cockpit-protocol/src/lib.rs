@@ -1013,6 +1013,7 @@ fn is_environment_assignment(token: &str) -> bool {
 pub const RESERVE_PARALLEL_SLOT_ACTION: &str = "reserve_parallel_slot";
 pub const RECORD_RECOVERY_DECISION_ACTION: &str = "record_recovery_decision";
 pub const REOPEN_ARCHIVED_WORK_ITEM_ACTION: &str = "reopen_archived_work_item";
+pub const PUBLISH_CONFIGURED_PROJECT_RULES_ACTION: &str = "publish_configured_project_rules";
 pub const FREEZE_LOCAL_CANDIDATE_ACTION: &str = "freeze_local_candidate";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1136,6 +1137,11 @@ const TASK_AUTHORIZATION_ACTION_CATALOG: &[TaskAuthorizationActionSpec] = &[
         HostBoundary,
         PUBLIC_DESTINATION,
         DELIVERY_CONTINUATION
+    ),
+    task_action_spec!(
+        PUBLISH_CONFIGURED_PROJECT_RULES_ACTION,
+        HostBoundary,
+        PUBLIC_DESTINATION
     ),
     task_action_spec!(
         "create_pull_request",

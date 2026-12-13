@@ -30,6 +30,9 @@ const CLOSEOUT_RULES: &[&str] = &["closeout_rules"];
 const CLOSEOUT_USE_CASE: &[&str] = &["closeout_use_case"];
 const CLOSEOUT_STORAGE: &[&str] = &["closeout_storage"];
 
+const GOVERNANCE_DOMAIN: &[&str] = &["governance", "domain"];
+const GOVERNANCE_APPLICATION: &[&str] = &["governance", "application"];
+
 fn hardened_boundary(boundary: &[&str]) -> bool {
     matches!(
         boundary,
@@ -38,6 +41,8 @@ fn hardened_boundary(boundary: &[&str]) -> bool {
             | CLOSEOUT_RULES
             | CLOSEOUT_USE_CASE
             | CLOSEOUT_STORAGE
+            | GOVERNANCE_DOMAIN
+            | GOVERNANCE_APPLICATION
     )
 }
 
@@ -69,6 +74,20 @@ fn forbidden_hardened_path(boundary: &[&str], path: &[String]) -> bool {
             concrete_effect || concrete_storage || host_adapter || outer_service || parent_glob
         }
         CLOSEOUT_STORAGE => concrete_effect || host_adapter || has("cockpit_agent"),
+        GOVERNANCE_DOMAIN | GOVERNANCE_APPLICATION => {
+            let root = path.first().map(String::as_str);
+            let next = path.get(1).map(String::as_str);
+            match root {
+                Some("std" | "core") => !matches!(next, Some("collections" | "str" | "num")),
+                Some("crate") => !matches!(next, Some("Digest" | "governance")),
+                Some("cockpit_core") if boundary == GOVERNANCE_APPLICATION => {
+                    !matches!(next, Some("Digest" | "governance"))
+                }
+                Some(name) if name.starts_with("cockpit_") => true,
+                Some("cap_std" | "libc" | "rustix" | "git2" | "gix" | "tokio" | "reqwest") => true,
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -149,7 +168,115 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
         &[],
         None,
     )?;
-    validate_hardened(repo)
+    validate_hardened(repo)?;
+    validate_governance(repo)
+}
+
+const GOVERNANCE_OWNERS: &[(&str, &[&str], &[&str])] = &[
+    (
+        "cockpit-core",
+        GOVERNANCE_DOMAIN,
+        &[
+            "git_effect_authority",
+            "governance_assurance",
+            "governance_rule_change",
+            "project_rule_draft",
+        ],
+    ),
+    (
+        "cockpit-repository",
+        GOVERNANCE_APPLICATION,
+        &[
+            "audit",
+            "managed_git_effect",
+            "project_rule_draft",
+            "rule_publication",
+        ],
+    ),
+];
+
+fn module_declarations(source: &str) -> Result<Vec<ItemMod>, String> {
+    Ok(syn::parse_file(source)
+        .map_err(|error| format!("parse Rust module: {error}"))?
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) => Some(module),
+            _ => None,
+        })
+        .collect())
+}
+
+fn require_local_governance_module(parent: &[ItemMod], name: &str) -> Result<(), String> {
+    let check = |module: &&ItemMod| module.ident == name;
+    let mut found = parent.iter().filter(check);
+    if found
+        .next()
+        .is_some_and(|module| module.content.is_none() && module.attrs.is_empty())
+        && found.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} must be declared once as an unconditional local governance module"
+        ))
+    }
+}
+
+fn reject_duplicate_governance_owner(
+    root: &Path,
+    declared: &[ItemMod],
+    name: &str,
+) -> Result<(), String> {
+    if declared.iter().any(|module| module.ident == name) {
+        return Err(format!(
+            "{}: {name} must not be declared outside its governance owner",
+            root.display()
+        ));
+    }
+    for leaf in [name.to_owned(), format!("{name}.rs")] {
+        match fs::symlink_metadata(root.join(&leaf)) {
+            Ok(_) => {
+                return Err(format!(
+                    "{}/{leaf}: duplicate governance source; keep only the canonical owner",
+                    root.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}/{leaf}: {error}", root.display())),
+        }
+    }
+    Ok(())
+}
+
+fn validate_governance(repo: &Path) -> Result<(), String> {
+    let read = |path: &Path| {
+        fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    for &(krate, boundary, names) in GOVERNANCE_OWNERS {
+        let root = repo.join("crates").join(krate).join("src");
+        let root_modules = module_declarations(&read(&root.join("lib.rs"))?)?;
+        require_local_governance_module(&root_modules, "governance")?;
+        let context = root.join("governance.rs");
+        let declared = module_declarations(&read(&context)?)?;
+        for name in names {
+            require_local_governance_module(&declared, name)?;
+            reject_duplicate_governance_owner(&root, &root_modules, name)?;
+        }
+        check_file(&context, boundary, &["governance"], Some(repo))?;
+        check_directory(
+            &root.join("governance"),
+            boundary,
+            &["governance"],
+            Some(repo),
+        )?;
+    }
+    let root = repo.join("crates/cockpit-protocol/src");
+    reject_duplicate_governance_owner(
+        &root,
+        &module_declarations(&read(&root.join("lib.rs"))?)?,
+        "governance_rule_change",
+    )
 }
 
 fn check_directory(
@@ -313,7 +440,9 @@ impl Check<'_> {
             return;
         }
         if hardened_boundary(self.boundary) {
-            if forbidden_hardened_path(self.boundary, path) {
+            let upward = matches!(self.boundary, GOVERNANCE_DOMAIN | GOVERNANCE_APPLICATION)
+                && path.iter().take_while(|part| *part == "super").count() >= self.module.len();
+            if upward || forbidden_hardened_path(self.boundary, path) {
                 self.violations.insert(path.join("::"));
             }
             return;
@@ -1166,6 +1295,76 @@ mod hardened_tests {
     }
 
     #[test]
+    fn governance_domain_has_one_owner_in_the_actual_source() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        validate_governance(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_host_or_work_item_authority_and_accepts_value_inputs() {
+        let domain_scope = &["governance", "rule"];
+        let app_scope = &["governance", "managed_git_effect"];
+        for (boundary, scope, source, reason) in [
+            (
+                GOVERNANCE_DOMAIN,
+                domain_scope,
+                "use std::{fs as storage, collections::BTreeSet};",
+                "std::fs",
+            ),
+            (
+                GOVERNANCE_DOMAIN,
+                domain_scope,
+                "use crate::work_item_contract::Contract;",
+                "crate::work_item_contract",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "use cockpit_agent::github_rule_observation as host;",
+                "cockpit_agent::github_rule_observation",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "fn f() { crate::managed_git_effect_audit::open(); }",
+                "crate::managed_git_effect_audit",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "fn f() { super::super::workflow(); }",
+                "super::super::workflow",
+            ),
+        ] {
+            let error = check_source(source, boundary, scope).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(
+            check_source(
+                "use crate::Digest; use super::assurance::Evidence;",
+                GOVERNANCE_DOMAIN,
+                domain_scope
+            )
+            .is_ok()
+        );
+        assert!(
+            check_source(
+                "use cockpit_core::governance::Policy; use super::audit::Port;",
+                GOVERNANCE_APPLICATION,
+                app_scope
+            )
+            .is_ok()
+        );
+        assert!(
+            require_local_governance_module(
+                &module_declarations("#[path = \"other.rs\"] mod governance;").unwrap(),
+                "governance"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn gate_selection_includes_every_protected_module() {
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../tests/ci/repository_gate_manifest.json"
@@ -1185,6 +1384,17 @@ mod hardened_tests {
             "crates/cockpit-cli/src/candidate_version.rs",
             "crates/cockpit-cli/src/candidate_version/**",
             "crates/cockpit-release/src/**",
+        ] {
+            assert!(impact.iter().any(|value| value == path), "{path}");
+        }
+        for path in [
+            "crates/cockpit-core/src/lib.rs",
+            "crates/cockpit-core/src/governance.rs",
+            "crates/cockpit-core/src/governance/**",
+            "crates/cockpit-repository/src/lib.rs",
+            "crates/cockpit-repository/src/governance.rs",
+            "crates/cockpit-repository/src/governance/**",
+            "crates/cockpit-protocol/src/lib.rs",
         ] {
             assert!(impact.iter().any(|value| value == path), "{path}");
         }

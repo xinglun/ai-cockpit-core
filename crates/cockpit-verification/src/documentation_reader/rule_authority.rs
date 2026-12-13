@@ -21,10 +21,16 @@ pub(super) fn check(root: &Path, rules: &[Rule], findings: &mut Vec<String>) {
     check_loaded(rules, |path| read_page(root, path), findings);
 }
 
+pub(super) struct PreviewRule {
+    pub id: &'static str,
+    pub owners: [&'static str; 3],
+}
+
 pub(super) fn check_declared_rules(
     path: &Path,
     text: &str,
     rules: &[Rule],
+    previews: &[PreviewRule],
     findings: &mut Vec<String>,
 ) {
     if !text.contains("Rule ID:") {
@@ -32,7 +38,11 @@ pub(super) fn check_declared_rules(
     }
     for (line, heading) in Parsed::new(text).markers {
         let admitted = marker(line).is_some_and(|id| {
-            rules.iter().any(|rule| {
+            previews.iter().any(|preview| {
+                preview.id == id
+                    && heading.is_some()
+                    && preview.owners.iter().any(|owner| Path::new(owner) == path)
+            }) || rules.iter().any(|rule| {
                 rule.id == id
                     && rule.owner.iter().any(|section| {
                         Path::new(section.path) == path && Some(section.heading) == heading
@@ -43,6 +53,52 @@ pub(super) fn check_declared_rules(
             findings.push(format!(
                 "{}: {line:?} is outside its registered owner section; register a unique trilingual owner or link to it, then rerun documentation acceptance",
                 path.display(),
+            ));
+        }
+    }
+}
+
+pub(super) fn check_preview_family(root: &Path, rule: &PreviewRule, findings: &mut Vec<String>) {
+    let pages = rule.owners.map(|path| read_page(root, path));
+    check_preview_pages(rule, &pages, findings);
+}
+
+fn check_preview_pages(
+    rule: &PreviewRule,
+    pages: &[Result<String, String>; 3],
+    findings: &mut Vec<String>,
+) {
+    let pages = pages
+        .each_ref()
+        .map(|page| page.as_ref().ok().map(|text| Parsed::new(text)));
+    let declared = |page: &Parsed<'_>| {
+        page.markers
+            .iter()
+            .filter(|(line, _)| marker(line) == Some(rule.id))
+            .count()
+    };
+    if !pages.iter().flatten().any(|page| declared(page) > 0) {
+        return;
+    }
+    for (path, page) in rule.owners.into_iter().zip(pages) {
+        let Some(page) = page else {
+            findings.push(format!(
+                "{path}: restore the localized owner for {}",
+                rule.id
+            ));
+            continue;
+        };
+        let valid = declared(&page) == 1
+            && page.markers.iter().any(|(line, heading)| {
+                marker(line) == Some(rule.id)
+                    && heading
+                        .and_then(|title| page.section(path, title, &BTreeSet::new()))
+                        .is_some_and(|section| section.first() == Some(line) && section.len() > 1)
+            });
+        if !valid {
+            findings.push(format!(
+                "{path}: declare one nonempty owner section for {}; other pages link to this owner",
+                rule.id
             ));
         }
     }

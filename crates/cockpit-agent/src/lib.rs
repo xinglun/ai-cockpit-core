@@ -2180,6 +2180,7 @@ fn replace_file(temporary: &Path, destination: &Path) -> Result<(), AgentError> 
 
 pub mod superseded_review;
 
+pub mod github_rule_observation;
 pub mod hosted_review_api;
 
 #[cfg(test)]

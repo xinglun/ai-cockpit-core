@@ -31,6 +31,21 @@ pub(super) enum CommandKind {
         json: bool,
     },
     #[command(
+        about = "Check and submit the exact staged project rule for an ordinary Work Item to its exact configured local or canonical SSH Git destination"
+    )]
+    SubmitProjectRule {
+        #[arg(
+            long,
+            help = "Linked Work Item checkout containing only the staged project rule"
+        )]
+        repo: PathBuf,
+        #[arg(
+            long,
+            help = "Current Work Item with the project rule in its Contract scope"
+        )]
+        work_item: String,
+    },
+    #[command(
         about = "Evaluate a Contract against current repository facts and record its preflight decision"
     )]
     Preflight {

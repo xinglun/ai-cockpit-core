@@ -17,6 +17,8 @@ mod candidate;
 pub(crate) mod diagnostic;
 pub(crate) mod platform_requirement;
 use self::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE;
+pub(crate) const UNIX_RULE_PUBLICATION_EVIDENCE_PENDING: &str =
+    "native_rule_publication_unix_evidence_pending";
 
 pub(crate) use self::candidate::finish as finish_candidate;
 
@@ -246,9 +248,15 @@ fn aggregate_report(request: &Request) -> Result<Value> {
                 .iter()
                 .filter_map(|gate| {
                     (gate["state"] == "not_applicable"
-                        && gate["notApplicableReason"] == NATIVE_HOSTED_SESSION_UNAVAILABLE)
-                        .then(|| gate["id"].as_str())
-                        .flatten()
+                        && matches!(
+                            gate["notApplicableReason"].as_str(),
+                            Some(
+                                NATIVE_HOSTED_SESSION_UNAVAILABLE
+                                    | UNIX_RULE_PUBLICATION_EVIDENCE_PENDING
+                            )
+                        ))
+                    .then(|| gate["id"].as_str())
+                    .flatten()
                 })
                 .collect::<Vec<_>>();
             let state = if failed {
@@ -418,6 +426,7 @@ fn write_gate_receipt(
         "acceptanceEvidencePath",
         "acceptanceEvidenceDigest",
         "acceptanceEvidenceTruncated",
+        crate::cargo_test_evidence::RULE_PUBLICATION_RECEIPT_FIELD,
     ] {
         if let Some(value) = result.get(key) {
             receipt.insert(key.into(), value.clone());

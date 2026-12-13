@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+mod manifest_order;
+use manifest_order::strictly_ordered_gate_ids;
+
 pub const GATE_PLAN_SCHEMA_VERSION: u32 = 1;
 pub use crate::gate_wire_schema::{
     IMPACT_GATE_MANIFEST_SCHEMA_VERSION, IMPACT_GATE_PLAN_SCHEMA_VERSION,
@@ -906,11 +909,7 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             }
         }
     }
-    if manifest
-        .gates
-        .windows(2)
-        .any(|window| window[0].id >= window[1].id)
-    {
+    if !strictly_ordered_gate_ids(manifest.gates.iter().map(|gate| gate.id.as_str())) {
         return Err(GatePlanError::Manifest(
             "gate IDs must be sorted and unique".into(),
         ));

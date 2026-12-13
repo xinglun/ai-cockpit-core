@@ -1,6 +1,7 @@
 use crate::native_gate_host_capability::{
     NATIVE_HOSTED_SESSION_SUPPORTED, requires_native_hosted_session,
 };
+use crate::repository_gate_report::UNIX_RULE_PUBLICATION_EVIDENCE_PENDING;
 use crate::repository_gate_report::diagnostic::{
     DiagnosticMetadata, persist_gate_diagnostic, persist_gate_evidence,
 };
@@ -937,13 +938,24 @@ fn execute_admitted_with_coverage(
                 result["remediation"] =
                     json!("repair the prerequisite gate(s), then rerun this route once");
                 result["state"] = json!("blocked");
-            } else if !hosted
-                && matches!(prepared.route.stage.as_str(), "task" | "pre_ci")
-                && prepared.route.contract_path.is_none()
-                && prepared
-                    .development
-                    .as_ref()
-                    .is_none_or(|dispatch| !dispatch.receipt.final_candidate)
+            } else if !cfg!(unix)
+                && crate::cargo_test_evidence::rule_publication_requires_unix_evidence(
+                    &gate.id,
+                    &gate.command,
+                )
+            {
+                result["coverageClaimed"] = json!(false);
+                let remediation = "Run this rule publication source gate on its Unix host; no signed restart or revocation fixture was executed here.";
+                result["remediation"] = json!(remediation);
+                if allows_local_platform_pending(prepared, hosted) {
+                    result["state"] = json!("not_applicable");
+                    result["notApplicableReason"] = json!(UNIX_RULE_PUBLICATION_EVIDENCE_PENDING);
+                } else {
+                    result["state"] = json!("failed");
+                    result["failureCode"] = json!(UNIX_RULE_PUBLICATION_EVIDENCE_PENDING);
+                    persist_diagnostic(prepared, gate, result, remediation)?;
+                }
+            } else if allows_local_platform_pending(prepared, hosted)
                 && !NATIVE_HOSTED_SESSION_SUPPORTED
                 && requires_native_hosted_session(&gate.command)
             {
@@ -1406,6 +1418,16 @@ fn prepare_hosted_workspace_impact<'a>(
     }
 }
 
+fn allows_local_platform_pending(prepared: &Prepared, hosted: bool) -> bool {
+    !hosted
+        && matches!(prepared.route.stage.as_str(), "task" | "pre_ci")
+        && prepared.route.contract_path.is_none()
+        && prepared
+            .development
+            .as_ref()
+            .is_none_or(|dispatch| !dispatch.receipt.final_candidate)
+}
+
 fn execute_gate(
     prepared: &Prepared,
     gate: &GateDefinition,
@@ -1594,6 +1616,9 @@ fn execute_gate_node(
         process.arg("--workspace-shard").arg(shard.to_string());
     }
     process.arg("--").args(&command);
+    if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
+        process.env_remove("RUST_TEST_NOCAPTURE");
+    }
     process
         .current_dir(&prepared.repository)
         .env("AI_COCKPIT_GATE_ID", &gate.id)
@@ -1857,6 +1882,11 @@ fn apply_execution_result(
     }
     result["exitCode"] = json!(exit_code);
     result["state"] = json!(if exit_code == 0 { "passed" } else { "failed" });
+    if exit_code == 0
+        && let Some(cases) = crate::cargo_test_evidence::required_rule_publication_cases(&gate.id)
+    {
+        result[crate::cargo_test_evidence::RULE_PUBLICATION_RECEIPT_FIELD] = json!(cases);
+    }
     if let Some(unavailable) =
         verify_historical_unavailable(&prepared.repository, gate, exit_code, &stdout, &stderr)
     {

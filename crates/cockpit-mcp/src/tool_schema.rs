@@ -710,6 +710,10 @@ pub(super) fn mcp_tool_schema(tool: ToolName) -> Value {
         ToolName::Status | ToolName::WorkItemList | ToolName::RepositoryObserve => {
             object_schema(json!({}), &[])
         }
+        ToolName::ProjectRuleSubmit => object_schema(
+            json!({"workItemId": string_property("Current ordinary Work Item that owns the staged rule."), "apply": {"type":"boolean","const":true,"description":"Explicitly apply this Git state-changing operation."}}),
+            &["workItemId", "apply"],
+        ),
         ToolName::GitlabMergeObserve => object_schema(
             json!({(OBSERVE_IID): {"type": "integer", "minimum": 1, "description": OBSERVE_IID_HELP}}),
             &[OBSERVE_IID],

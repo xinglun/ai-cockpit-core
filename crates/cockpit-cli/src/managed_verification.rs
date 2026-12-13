@@ -167,6 +167,7 @@ fn run_with_prechecks(arguments: impl Iterator<Item = OsString>, prechecks: Prec
         &request,
         &mut invoke,
         &mut io::stderr(),
+        report_managed_rule_pre_push_destination,
         crate::repository_precheck::run_managed_source_prechecks,
         run_pre_push_regressions,
     )
@@ -251,6 +252,7 @@ fn run_request(
     request: &Request,
     invoke: &mut Invoke<'_>,
     stderr: &mut dyn Write,
+    observe_rule_destination: impl FnOnce(&Path, &str, &mut dyn Write) -> i32,
     run_source_prechecks: impl FnOnce(&Path) -> i32,
     run_pre_push: impl FnOnce(&Path, &str) -> i32,
 ) -> i32 {
@@ -345,6 +347,10 @@ fn run_request(
         return 1;
     }
 
+    let code = observe_rule_destination(&request.repository, &request.work_item, stderr);
+    if code != 0 {
+        return code;
+    }
     let code = match request.prechecks {
         Prechecks::Native => invoke_code(
             invoke,
@@ -371,6 +377,28 @@ fn run_request(
         return code;
     }
     invoke_code(invoke, &request.runtime, &verification, false, stderr)
+}
+
+fn report_managed_rule_pre_push_destination(
+    repository: &Path,
+    work_item: &str,
+    stderr: &mut dyn Write,
+) -> i32 {
+    use cockpit_repository::governance::declared_rule_review::observe_managed_rule_pre_push_destination;
+    match observe_managed_rule_pre_push_destination(repository, work_item) {
+        Ok(Some(_)) => {
+            let _ = writeln!(
+                stderr,
+                "managed_rule_destination_observed: configured branch identified; publication not authorized"
+            );
+            0
+        }
+        Ok(None) => 0,
+        Err(error) => {
+            let _ = writeln!(stderr, "{error}");
+            1
+        }
+    }
 }
 
 fn run_pre_push_regressions(repository: &Path, work_item: &str) -> i32 {
@@ -529,7 +557,7 @@ mod tests {
         stderr: &mut dyn Write,
         source: impl FnOnce(&Path) -> i32,
     ) -> i32 {
-        run_request(request, invoke, stderr, source, |_, _| 0)
+        run_request(request, invoke, stderr, |_, _, _| 0, source, |_, _| 0)
     }
 
     use super::{Invocation, Invoke, Prechecks, Request, Write, parse_request, run_request};
@@ -896,6 +924,7 @@ mod tests {
             &request,
             &mut invoke,
             &mut message,
+            |_, _, _| 0,
             |_| panic!("unexpected source precheck"),
             |root, id| {
                 assert_eq!(root, request.repository);

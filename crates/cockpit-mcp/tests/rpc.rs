@@ -2887,6 +2887,18 @@ fn repository_observe_accepts_the_attached_profile_wrapper() {
     );
     assert_eq!(response["result"]["isError"], false);
     assert!(response["result"]["structuredContent"]["evolution"].is_array());
+    assert_eq!(
+        response["result"]["structuredContent"]["governanceAssurance"],
+        serde_json::json!({
+            "assurance": "unsupported",
+            "projectRulesCanBeEnabled": false,
+            "protectedAction": {
+                "disposition": "denied",
+                "reason": "enforcement_unavailable",
+                "nextAction": "use_enforced_path"
+            }
+        })
+    );
     fs::remove_dir_all(directory).expect("cleanup");
 }
 

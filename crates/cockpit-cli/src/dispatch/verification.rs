@@ -218,6 +218,11 @@ pub(super) fn run_verification_command(
         && !archived_recovery
         && let Err(rejection) = cockpit_repository::check_declared_verification_preconditions(
             cockpit_repository::DeclaredVerificationPreflightInput {
+                purpose: if plan_only {
+                    cockpit_repository::DeclaredVerificationPurpose::PlanOnly
+                } else {
+                    cockpit_repository::DeclaredVerificationPurpose::Execute
+                },
                 root: &root,
                 work_item_id,
                 runtime: &runtime_context,

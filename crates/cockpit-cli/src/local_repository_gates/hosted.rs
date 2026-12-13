@@ -1050,6 +1050,9 @@ fn registered_command(
         _ => {
             let mut command = Command::new(program);
             command.args(args);
+            if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
+                command.env_remove("RUST_TEST_NOCAPTURE");
+            }
             Ok(command)
         }
     }

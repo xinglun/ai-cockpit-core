@@ -169,6 +169,20 @@ pub(crate) const PARALLEL_SLOT_QUARANTINE_ADDITIONAL_NEGATIVE: ProofRegistration
     assertion: "assert(unknown.1)",
 };
 
+pub(super) const SHARED_PARALLEL_SLOT_STORE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+    positive: "shared_parallel_slot_store::shared_slot_requires_resolved_legacy_and_a_vacant_index",
+    negative: "shared_parallel_slot_store::occupied_shared_index_cannot_be_admitted_by_a_second_worktree",
+    assertion: "assert(admitted)",
+};
+
+pub(super) const SHARED_PARALLEL_SLOT_PUBLICATION: ProofRegistration = ProofRegistration {
+    path: SHARED_PARALLEL_SLOT_STORE.path,
+    positive: "shared_parallel_slot_store::shared_slot_publication_requires_exact_topology",
+    negative: "shared_parallel_slot_store::changed_shared_slot_topology_cannot_validate_publication",
+    assertion: "assert(published)",
+};
+
 pub(super) const SHARED_PARALLEL_SLOT_STORE_INPUTS: &[&str] = &[
     "crates/cockpit-git/src/lib.rs",
     "crates/cockpit-repository/src/coordination_store.rs",

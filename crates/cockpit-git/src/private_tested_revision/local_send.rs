@@ -1,0 +1,182 @@
+use super::{ImportedFinalCommit, private_git_command, selection_rule::local_ordinary_send_ready};
+use crate::{
+    CanonicalSshTarget, GitRepository, READ_ONLY_OBSERVATION, RemoteBranchObservation,
+    bounded_process_output_with_timeout, configured_ssh_target::impose_configured_ssh_command,
+    with_observation_deadline,
+};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const SEND_BUDGET: Duration = Duration::from_secs(15);
+const SEND_OUTPUT_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalOrdinaryGitSend {
+    Refused,
+    Unconfirmed,
+    Confirmed,
+}
+
+impl ImportedFinalCommit<'_> {
+    pub fn send_bound_local_branch_once(
+        self,
+        source: &GitRepository,
+        remote: &str,
+        configured_target: &str,
+        full_ref: &str,
+    ) -> LocalOrdinaryGitSend {
+        self.send_bound_branch_once(source, remote, configured_target, full_ref, None)
+    }
+
+    pub fn send_bound_configured_ssh_branch_once(
+        self,
+        source: &GitRepository,
+        remote: &str,
+        target: &CanonicalSshTarget<'_>,
+        full_ref: &str,
+    ) -> LocalOrdinaryGitSend {
+        self.send_bound_branch_once(source, remote, target.literal(), full_ref, Some(target))
+    }
+
+    fn send_bound_branch_once(
+        self,
+        source: &GitRepository,
+        remote: &str,
+        configured_target: &str,
+        full_ref: &str,
+        ssh: Option<&CanonicalSshTarget<'_>>,
+    ) -> LocalOrdinaryGitSend {
+        use LocalOrdinaryGitSend::{Confirmed, Refused, Unconfirmed};
+        let target = Path::new(configured_target);
+        let is_exact_local_path = target.is_absolute()
+            && target
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == target);
+        if READ_ONLY_OBSERVATION.get() || (ssh.is_none() && !is_exact_local_path) {
+            return Refused;
+        }
+        let deadline = Instant::now() + SEND_BUDGET;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        let configured_matches = || {
+            with_observation_deadline(deadline, || match ssh {
+                Some(target) => source.configured_ssh_target_matches(remote, target),
+                None => {
+                    source.unique_fetch_remote_url(remote).as_deref() == Some(configured_target)
+                        && source.unique_push_remote_url(remote).as_deref()
+                            == Some(configured_target)
+                }
+            })
+        };
+        let observe = |expected| {
+            configured_matches()
+                && matches!(
+                    source.observe_bound_remote_branch_using(
+                        remote, configured_target, full_ref, remaining(), ssh,
+                    ),
+                    RemoteBranchObservation::Present { oid } if oid == expected
+                )
+        };
+        let transport_verified = if ssh.is_some() {
+            configured_matches()
+        } else {
+            let bare = bounded_process_output_with_timeout(
+                private_git_command(
+                    self.checkout().root(),
+                    &[
+                        "--git-dir",
+                        configured_target,
+                        "rev-parse",
+                        "--is-bare-repository",
+                    ],
+                ),
+                64,
+                remaining(),
+            );
+            bare.is_ok_and(|result| result.success && result.stdout.trim_ascii_end() == b"true")
+        };
+        if !local_ordinary_send_ready!(
+            transport_verified,
+            self.checkout()
+                .observes_final_source(source, self.revision(), deadline),
+            observe(self.checkout().original_parent_oid()),
+            private_send_config(self.checkout().root(), remaining()),
+            configured_matches(),
+            !remaining().is_zero()
+        ) {
+            return Refused;
+        }
+        let refspec = format!("{}:{full_ref}", self.revision());
+        let mut send = private_git_command(
+            self.checkout().root(),
+            &[
+                "push",
+                "--porcelain",
+                "--no-follow-tags",
+                "--recurse-submodules=no",
+                "--",
+                configured_target,
+                &refspec,
+            ],
+        );
+        if ssh.is_some() {
+            impose_configured_ssh_command(&mut send);
+        } else {
+            send.env("GIT_ALLOW_PROTOCOL", "file");
+        }
+        let output = bounded_process_output_with_timeout(send, SEND_OUTPUT_LIMIT, remaining());
+        if output.is_ok_and(|result| result.success) && observe(self.revision()) {
+            Confirmed
+        } else {
+            Unconfirmed
+        }
+    }
+}
+
+fn private_send_config(root: &Path, timeout: Duration) -> bool {
+    let git = root.join(".git");
+    let owned_directory = fs::symlink_metadata(&git).is_ok_and(|s| s.file_type().is_dir());
+    let plain_config =
+        fs::symlink_metadata(git.join("config")).is_ok_and(|s| s.file_type().is_file());
+    let hooks = git.join("hooks");
+    let no_hooks = match fs::symlink_metadata(&hooks) {
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            fs::read_dir(hooks).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    };
+    if !owned_directory || !plain_config || !no_hooks || timeout.is_zero() {
+        return false;
+    }
+    bounded_process_output_with_timeout(
+        private_git_command(
+            root,
+            &["config", "--local", "--no-includes", "--null", "--list"],
+        ),
+        SEND_OUTPUT_LIMIT,
+        timeout,
+    )
+    .is_ok_and(|result| {
+        result.success
+            && result.stdout.strip_suffix(&[0]).is_some_and(|values| {
+                values.split(|byte| *byte == 0).all(|entry| {
+                    let Some(separator) = entry.iter().position(|byte| *byte == b'\n') else {
+                        return false;
+                    };
+                    matches!(
+                        &entry[..separator],
+                        b"core.repositoryformatversion"
+                            | b"core.filemode"
+                            | b"core.bare"
+                            | b"core.logallrefupdates"
+                            | b"core.ignorecase"
+                            | b"core.precomposeunicode"
+                            | b"extensions.objectformat"
+                    )
+                })
+            })
+    })
+}

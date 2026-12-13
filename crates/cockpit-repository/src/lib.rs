@@ -114,6 +114,7 @@ pub use material_candidate_freeze::{
     preserve_local_material_recovery,
 };
 mod historical_material_finalization_rule;
+pub mod managed_git_effect_audit;
 mod material_review;
 mod material_source_inventory;
 mod observation_ledger;
@@ -124,6 +125,10 @@ mod resource_claim_rule;
 mod resource_lifecycle;
 mod retirement_archive;
 mod review_ledger;
+pub mod rule_runtime_attempt_journal;
+pub mod rule_supervisor_grants;
+pub mod rule_supervisor_peer;
+pub mod rule_supervisor_transport;
 mod rust_material;
 mod rust_source_comments;
 mod scope_observation;
@@ -185,13 +190,14 @@ mod windows_unc_checkout;
 pub use verification_use_case::{
     DeclaredVerificationCommandSet, DeclaredVerificationHandoffError,
     DeclaredVerificationHandoffInput, DeclaredVerificationPreflightInput,
-    LocalVerificationRequestSchedule, ResolvedDeclaredVerificationCommand,
-    VerificationAttemptOutcome, VerificationCommandExecutionInput,
-    VerificationCommandExecutionMode, VerificationRouteResolutionInput,
-    check_declared_verification_preconditions, detect_default_verification_commands,
-    execute_verification_command, record_declared_verification_handoff,
-    resolve_declared_verification_commands, resolve_verification_route_for_execution,
-    schedule_local_verification_request, try_plan_current_declared_local_node,
+    DeclaredVerificationPurpose, LocalVerificationRequestSchedule,
+    ResolvedDeclaredVerificationCommand, VerificationAttemptOutcome,
+    VerificationCommandExecutionInput, VerificationCommandExecutionMode,
+    VerificationRouteResolutionInput, check_declared_verification_preconditions,
+    detect_default_verification_commands, execute_verification_command,
+    record_declared_verification_handoff, resolve_declared_verification_commands,
+    resolve_verification_route_for_execution, schedule_local_verification_request,
+    try_plan_current_declared_local_node,
 };
 #[cfg(windows)]
 pub use windows_unc_checkout::{
@@ -1651,7 +1657,7 @@ fn knowledge_source_digest(archive: &Path) -> Result<String, ObserverError> {
     )
 }
 
-fn validate_work_item_id(id: &str) -> Result<(), ObserverError> {
+pub fn validate_work_item_id(id: &str) -> Result<(), ObserverError> {
     if id.is_empty()
         || !id
             .bytes()
@@ -1908,3 +1914,5 @@ fn finish_preparation_preserves_native_report_and_event_identity() {
 
 mod core_source_coverage;
 pub use core_source_coverage::observe_after_verification as observe_core_source_coverage;
+
+pub mod governance;

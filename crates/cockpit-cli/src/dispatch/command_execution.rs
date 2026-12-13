@@ -213,6 +213,14 @@ pub(super) fn run_with_hosts(
             }
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
+        CommandKind::SubmitProjectRule { repo, work_item } => {
+            project_rule_submission::submit(
+                &repo,
+                &work_item,
+                &runtime_context,
+                task_caller.is_some(),
+            )?;
+        }
         CommandKind::Observe { repo } => {
             let (root, observation, changed_paths) =
                 cockpit_repository::observe_project_profile(&repo)
@@ -241,6 +249,10 @@ pub(super) fn run_with_hosts(
             let mut output = serde_json::to_value(observation)?;
             output["evolution"] = serde_json::to_value(evolution)?;
             output["profileUpdateProposal"] = serde_json::to_value(profile_update_proposal)?;
+            output["governanceAssurance"] = serde_json::to_value(
+                cockpit_repository::governance::assurance_projection::observed_governance_assurance(
+                ),
+            )?;
             println!("{}", serde_json::to_string_pretty(&output)?);
         }
         CommandKind::IsolationManifest { .. } => {

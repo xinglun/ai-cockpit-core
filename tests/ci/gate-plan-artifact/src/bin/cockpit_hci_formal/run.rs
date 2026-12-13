@@ -99,7 +99,7 @@ pub(super) fn run() -> Result<()> {
             let list = |ignored| -> Result<String> {
                 let mut list = Command::new(&command[0]);
                 list.current_dir(&source)
-                    .args(native_gate_inventory_arguments(&command, ignored));
+                    .args(required_native_gate_inventory_arguments(id, &command, ignored));
                 let operation = if ignored {
                     "list ignored tests"
                 } else {

@@ -21,7 +21,16 @@ use super::{
 
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
+use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
+
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_configured_ssh_target",
+    "ci_hci_project_rule_candidate_certificate",
+    "ci_hci_isolated_staged_rule_tree",
+    "ci_hci_declared_rule_review_execution",
+    "ci_governance_effective_project_rule",
+    "ci_governance_ordinary_git_rule_publication",
+    "ci_governance_rule_write_binding",
     "ci_hci_retired_tier_cli_contract",
     "ci_hci_dependency_cycle_consumers",
     "ci_hci_composition_registered_scope",
@@ -40,6 +49,8 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_parallel_slot_quarantine_observation",
     "ci_hci_composition_supervisor_registration_portable_staging",
     "ci_hci_repository_profile_adoption",
+    "ci_hci_governance_assurance_cli_observe",
+    "ci_hci_governance_assurance_mcp_observe",
     "ci_hci_repository_profile_reobservation",
     "ci_hci_repository_profile_trust",
     CHECKLIST_PREPARATION_GATE,
@@ -52,7 +63,40 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_object_file_size_advisory_outcome",
 ];
 
+pub(super) const MANAGED_RULE_REVIEW_GATES: &[(&str, &[&str])] = &[
+    (
+        "ci_governance_effective_project_rule",
+        &[
+            "current_remote_rule_ignores_worktree_index_local_commit_and_stale_tracking",
+            "missing_malformed_and_unavailable_remote_are_distinct_and_never_use_local_shadow",
+            "nonregular_and_oversize_remote_rules_cannot_become_effective",
+            "configured_rule_review_reads_fresh_selected_base_without_a_tracking_ref",
+            "detached_or_mismatched_local_attachment_never_supplies_rule_review_authority",
+        ],
+    ),
+    (
+        "ci_governance_ordinary_git_rule_publication",
+        &[
+            "ordinary_local_git_requires_current_review_and_records_exact_original",
+        ],
+    ),
+    (
+        "ci_governance_rule_write_binding",
+        &[
+            "candidate_must_match_the_exact_reviewed_source",
+            "cannot_use_same_bytes_on_another_hosted_endpoint",
+            "stale_parent_and_revoked_authority_do_not_prepare_write",
+            "unknown_is_not_an_empty_rule_history_and_missing_proof_is_not_green",
+        ],
+    ),
+];
+
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_configured_ssh_target", &["only_literal_unambiguous_ssh_targets_parse", "ssh_scope_requires_matching_raw_and_resolved_fetch_and_push", "ssh_branch_read_refuses_mismatched_config_before_transport"]),
+    ("ci_hci_project_rule_candidate_certificate", &["governance::project_rule_draft::candidate_certificate::tests::certificate_covers_each_rule_and_never_weakens_the_current_product_floor", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::every_rule_requires_real_positive_and_negative_cases_and_trusted_facts", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::configured_publication_read_only_review_checks_the_fixed_scope_and_actual_cases"]),
+    ("ci_hci_isolated_staged_rule_tree", &["isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs"]),
+    ("ci_hci_declared_rule_review_execution", &["authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt", "configured_rule_submission_uses_exact_wi_grant_and_local_git_readback", "submit_project_rule_cli_checks_ordinary_wi_and_reads_back_local_git", "submit_project_rule_mcp_requires_explicit_apply_and_reads_back_local_git", "configured_budget_with_no_original_receipt_cannot_mint_or_send", "confirmed_rule_receipt_write_failure_never_resends", "capacity_bootstrap_is_published_but_unbound_effect_stays_closed"]),
+    (RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE),
     ("ci_hci_retired_tier_cli_contract", &["current_gate_commands_reject_removed_tier_options"]),
     ("ci_hci_shared_parallel_slot_store", &["linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks", "linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate", "linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption"]),
     ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
@@ -74,6 +118,14 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (
         "ci_hci_repository_profile_adoption",
         &["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"],
+    ),
+    (
+        "ci_hci_governance_assurance_cli_observe",
+        &["observe_returns_languages_build_systems_and_evolution"],
+    ),
+    (
+        "ci_hci_governance_assurance_mcp_observe",
+        &["repository_observe_accepts_the_attached_profile_wrapper"],
     ),
     (
         "ci_hci_repository_profile_reobservation",
@@ -515,7 +567,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ),
     (
         "ci_hci_batch_authority_inheritance",
-        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member"],
+        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::rule_publication::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap"],
     ),
     (ARCHIVED_DERIVATIVE_GATE, &[ARCHIVED_DERIVATIVE_NATIVE_TEST]),
     (SCOPE_OLD_GREEN_GATE, &[SCOPE_OLD_GREEN_NATIVE]),
@@ -543,3 +595,50 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+mod managed_rule_review_tests {
+    use super::MANAGED_RULE_REVIEW_GATES;
+    use super::super::{
+        RULE_REVIEW_CANDIDATE_PATH, RULE_REVIEW_PROOF_FAMILIES, Route, exact_named_gate,
+        named_native_gate_tests, selected_proofs, validate_native_gate_command,
+    };
+
+    #[test]
+    fn rules_only_selects_exact_rule_proofs_and_release_keeps_full_family_set() {
+        fn selected(route: Route, path: &str) -> std::collections::BTreeSet<&'static str> {
+            selected_proofs(route, Some(&[path.to_owned()]))
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        }
+        let required = RULE_REVIEW_PROOF_FAMILIES.iter().copied().collect();
+        assert_eq!(selected(Route::Quality, RULE_REVIEW_CANDIDATE_PATH), required);
+        assert!(selected(Route::Quality, "docs/README.md").is_disjoint(&required));
+        assert!(selected(Route::Release, "docs/README.md").is_superset(&required));
+        assert!(selected(Route::Quality, ".ai/governance/unknown.toml").is_superset(&required));
+    }
+
+    #[test]
+    fn registered_managed_rule_review_gates_require_every_exact_native_case() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../repository_gate_manifest.json"
+        ))
+        .unwrap();
+        for (id, registered) in MANAGED_RULE_REVIEW_GATES.iter().copied() {
+            let gate = exact_named_gate(&manifest, id).unwrap();
+            let arguments: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+            let tests = named_native_gate_tests(id).unwrap();
+            assert_eq!(tests, registered);
+            assert!(validate_native_gate_command(id, &arguments, tests).is_ok());
+            let mut incomplete = arguments.clone();
+            incomplete.pop();
+            assert!(validate_native_gate_command(id, &incomplete, tests).is_err());
+            let unfiltered = arguments
+                .into_iter()
+                .take_while(|argument| argument != "--")
+                .collect::<Vec<_>>();
+            assert!(validate_native_gate_command(id, &unfiltered, tests).is_err());
+        }
+    }
+}

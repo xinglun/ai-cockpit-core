@@ -329,6 +329,26 @@ evidence または adopter の責任です。
 missing または矛盾した evidence への安全な応答は、停止し、Work Item と receipt を保持し、gap を説明し、
 関連 fact を修復してから rerun することです。green の command output で red の governance state を上書きしません。
 
+## 注意が必要な操作の保護
+
+Rule ID: `sensitive-action-protection`
+
+**設計プレビュー。** 現行版では未検証です。
+
+指示は許可ではありません。承認でも基本ルールは覆せず、許可された操作の悪意までは見抜けません。
+
+管理対象の経路では、保護情報の読み取り・書き込み・外部送信・公開・削除を確認します。基本保護に独自ルールは不要です。
+
+| レベル | できること |
+| --- | --- |
+| 強制 | 実行直前に許可を再確認し、操作を止める。 |
+| 検知 | 観測できた問題を報告する。操作は止められない。 |
+| 非対応 | この経路の防止や検知は保証しない。 |
+
+レベルと降格通知を確認します。表示なしは強制と見なしません。拒否理由に沿って範囲・許可・経路を見直します。結果が不明なら再実行せず照合します。無関係な作業は続けられます。通常時の確認は増やさず、同じ確認は繰り返しません。
+
+[製品の境界](architecture/product-boundary.ja.md) · [追加ルール](reference/project-rule-draft.ja.md)
+
 ## 次に読むもの
 
 1. [Installation と distribution](release/distribution.ja.md)

@@ -31,7 +31,14 @@ pub struct DeclaredVerificationHandoffInput<'a> {
     pub checkpoint: Option<&'a VerificationRunCheckpoint>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclaredVerificationPurpose {
+    PlanOnly,
+    Execute,
+}
+
 pub struct DeclaredVerificationPreflightInput<'a> {
+    pub purpose: DeclaredVerificationPurpose,
     pub root: &'a Path,
     pub work_item_id: &'a str,
     pub runtime: &'a RuntimeContext,
@@ -269,6 +276,9 @@ pub fn check_declared_verification_preconditions(
             {
                 super::repository_file_size::enforce_file_size_report(input.root, &report)?;
             }
+            crate::governance::declared_rule_review::require_review_producer_for_declared_execution(
+                input.root, input.purpose, &contract.scope, &contract.out_of_scope,
+            )?;
             Ok(())
         });
     decision.map_err(|error| {

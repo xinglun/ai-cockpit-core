@@ -7,6 +7,8 @@ use std::{
 };
 
 mod common;
+#[path = "observe_fixture/rule_authority.rs"]
+mod rule_authority;
 
 static NEXT_REPOSITORY_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -52,6 +54,18 @@ fn observe_returns_languages_build_systems_and_evolution() {
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(
+        json["governanceAssurance"],
+        serde_json::json!({
+            "assurance": "unsupported",
+            "projectRulesCanBeEnabled": false,
+            "protectedAction": {
+                "disposition": "denied",
+                "reason": "enforcement_unavailable",
+                "nextAction": "use_enforced_path"
+            }
+        })
+    );
     assert!(
         json["languages"]
             .as_array()
@@ -65,6 +79,10 @@ fn observe_returns_languages_build_systems_and_evolution() {
             .expect("build systems")
             .iter()
             .any(|value| value == "Cargo")
+    );
+    rule_authority::assert_local_governance_cannot_inject_launcher_authority(
+        &directory,
+        env!("CARGO_BIN_EXE_ai-cockpit"),
     );
     fs::remove_dir_all(directory).expect("cleanup");
 }

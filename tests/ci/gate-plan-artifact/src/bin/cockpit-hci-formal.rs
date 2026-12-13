@@ -53,7 +53,12 @@ mod mixed_governance_paired_contract;
 
 #[path = "cockpit_hci_formal/native_gates.rs"]
 mod native_gates;
-use native_gates::{EXPLICIT_EXACT_GATES, GATES};
+use native_gates::{EXPLICIT_EXACT_GATES, GATES, MANAGED_RULE_REVIEW_GATES};
+#[path = "../../../../../crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs"]
+mod governance_rule_publication_gate_contract;
+use governance_rule_publication_gate_contract::{
+    RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE, RULE_PUBLICATION_RECEIPT_FIELD,
+};
 #[path = "cockpit_hci_formal/intake_proofs.rs"]
 mod intake_proofs;
 use intake_proofs::*;
@@ -221,6 +226,12 @@ const BATCH_AUTHORITY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-repository/src/governance_controls.rs",
     "crates/cockpit-repository/tests/task_authorization.rs",
+    "crates/cockpit-repository/src/task_authorization/registered_publication_batch.rs",
+    "crates/cockpit-repository/tests/task_authorization/registered_publication.rs",
+    "crates/cockpit-repository/src/task_authorization/capacity_roster.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/capacity_native_tests.rs",
+    "crates/cockpit-repository/src/rule_runtime_attempt_journal/parent_spend.rs",
+    "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
 ];
 const VERIFICATION_RESTART_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/lifecycle/processes.rs",
@@ -425,6 +436,14 @@ fn bounded_tested_changes(
     observed_impact_or_failure!(failed_capture.into_inner(), facts.ok())
 }
 
+const RULE_REVIEW_CANDIDATE_PATH: &str = ".ai/governance/rules.toml";
+const RULE_REVIEW_PROOF_FAMILIES: &[&str] = &[
+    "governanceRuleWrite",
+    "ruleAuthorityLineage",
+    "ordinaryGitRuleSubmission",
+    "remoteRuleTip",
+];
+
 fn selected_proofs(
     route: Route,
     paths: Option<&[String]>,
@@ -440,6 +459,10 @@ fn selected_proofs(
     };
     let mut selected = BTreeSet::new();
     for path in paths {
+        if path == RULE_REVIEW_CANDIDATE_PATH {
+            selected.extend(RULE_REVIEW_PROOF_FAMILIES.iter().copied());
+            continue;
+        }
         let umbrella_source_has_unmapped_proof_impact = matches!(
             path.as_str(),
             "crates/cockpit-repository/src/lib.rs"
@@ -696,6 +719,9 @@ fn require_same_inventory(
     Ok(())
 }
 
+#[path = "../../../../../crates/cockpit-verification/src/gate_plan/manifest_order.rs"]
+mod manifest_order;
+
 fn validate_registration_inventory(
     manifest: &Value,
     roots: &BTreeSet<String>,
@@ -726,6 +752,13 @@ fn validate_registration_inventory(
         );
     }
     require_same_inventory(&registered_gates, &manifest_gates, "native HCI gates")?;
+    ensure!(
+        manifest_order::strictly_ordered_gate_ids(
+            manifest["gates"].as_array().context("missing native gate manifest inventory")?
+                .iter().filter_map(|gate| gate["id"].as_str())
+        ),
+        "gate IDs must be sorted and unique"
+    );
 
     let mut proof_keys = BTreeSet::new();
     let mut registered_roots = BTreeSet::new();
@@ -871,6 +904,12 @@ fn passed_gate(receipt: &Value, manifest: &Value, id: &str) -> Result<Vec<String
             && launched.iter().filter(|reported| *reported == id).count() == 1,
         "required native gate {id} did not execute successfully"
     );
+    if id == RULE_PUBLICATION_GATE {
+        ensure!(
+            gate[RULE_PUBLICATION_RECEIPT_FIELD] == json!(RULE_PUBLICATION_NATIVE),
+            "{id}: required native rule publication execution evidence is missing or invalid"
+        );
+    }
     let command: Vec<String> = serde_json::from_value(gate["command"].clone())?;
     let names = named_native_gate_tests(id).context("unregistered native HCI gate")?;
     validate_native_gate_command(id, &command, names)?;
@@ -885,10 +924,20 @@ const STANDALONE_PHASE_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml"
 fn named_native_gate_tests(id: &str) -> Option<&'static [&'static str]> {
     GATES
         .iter()
+        .chain(MANAGED_RULE_REVIEW_GATES)
         .find_map(|(registered, names)| (*registered == id).then_some(*names))
 }
 
 fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str]) -> Result<()> {
+    if id == RULE_PUBLICATION_GATE {
+        ensure!(
+            command.iter().map(String::as_str).eq(RULE_PUBLICATION_COMMAND.iter().copied())
+                && registered == RULE_PUBLICATION_NATIVE,
+            "{id}: expected unfiltered rule publication suite exactly once"
+        );
+        return Ok(());
+    }
+
     if let Some(profile) = mixed_governance_paired_contract::registration(id, command)? {
         ensure!(
             registered == profile.tests(),
@@ -1004,6 +1053,19 @@ fn native_gate_inventory_arguments(command: &[String], ignored: bool) -> Vec<&st
     arguments.extend(["--list", "--format", "terse"]);
     if ignored {
         arguments.push("--ignored");
+    }
+    arguments
+}
+
+fn required_native_gate_inventory_arguments<'a>(
+    id: &str,
+    command: &'a [String],
+    ignored: bool,
+) -> Vec<&'a str> {
+    let mut arguments = native_gate_inventory_arguments(command, ignored);
+    if id == RULE_PUBLICATION_GATE {
+        arguments.push("--exact");
+        arguments.extend_from_slice(RULE_PUBLICATION_NATIVE);
     }
     arguments
 }

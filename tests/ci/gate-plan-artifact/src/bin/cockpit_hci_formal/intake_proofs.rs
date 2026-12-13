@@ -2,6 +2,10 @@ use super::*;
 
 #[path = "intake_composition_scope_proofs.rs"]
 mod intake_composition_scope_proofs;
+pub(super) use intake_composition_scope_proofs::{
+    COMPOSITION_SCOPE_CUSTODY, COMPOSITION_SCOPE_CUSTODY_INPUTS,
+    COMPOSITION_SCOPE_HANDOFF, COMPOSITION_SCOPE_HANDOFF_INPUTS,
+};
 use intake_composition_scope_proofs::{
     COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS,
     COMPOSITION_REGISTERED_SCOPE_UNBOUND,
@@ -9,12 +13,30 @@ use intake_composition_scope_proofs::{
 
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;
+pub(super) use intake_ci_proofs::TEST_FINDING_REVIEW_RECORD_INPUTS;
 use intake_ci_proofs::{
+    ASSURANCE, ASSURANCE_INPUTS, DRAFT, DRAFT_SRC, GIT_EFFECT, GIT_EFFECT_AUDIT,
+    GIT_EFFECT_AUDIT_SRC, GIT_EFFECT_HOST, GIT_EFFECT_HOST_SRC, GIT_EFFECT_SRC,
+    GIT_RECEIPT_BINDING, GIT_RECEIPT_INPUTS, RULE_AUTHORITY_LINEAGE, LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS, PUB_CANDIDATE, PUB_INPUTS, PUB_RULE, RULE_ENABLE, RULE_WRITE, RULE_WRITE_INPUTS,
     HOSTED_NATIVE_IMPACT_BINDING, HOSTED_NATIVE_IMPACT_BINDING_INPUTS,
     HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS,
     HOSTED_PROOF_PHASE_COMPLETION, HOSTED_PROOF_PHASE_COMPLETION_INPUTS,
     PARALLEL_CANDIDATE_IMPACT_INPUTS, PARALLEL_CANDIDATE_IMPACT_REPORT,
-    NATIVE_GATE_IMPACT_MEMBERSHIP,
+    NATIVE_GATE_IMPACT_MEMBERSHIP, RUNTIME_RULE_RECORD, RUNTIME_RULE_INPUTS,
+    RULE_SUPERVISOR_PEER, RULE_SUPERVISOR_PEER_INPUTS,
+    RULE_SUPERVISOR_DUPLEX, RULE_SUPERVISOR_DUPLEX_INPUTS,
+    GIT_CHANGED_DESTINATION, GIT_MOVED_TIP, GIT_SUBMIT, GIT_SUBMIT_SRC, GIT_UNCONFIRMED_SEND,
+    LOCAL_RULE_SCOPE, LOCAL_RULE_SCOPE_SRC, ORDINARY_RULE_SUBMISSION_SCOPE,
+    ORDINARY_RULE_SUBMISSION_SCOPE_SRC, SSH_SCOPE, SSH_SCOPE_SRC,
+    MANAGED_RULE_READBACK, MANAGED_RULE_READBACK_SRC,
+    CONFIGURED_RULE_REVIEW, CONFIGURED_RULE_REVIEW_INPUTS,
+    DECLARED_RULE_REVIEW, DECLARED_RULE_REVIEW_INPUTS, STAGED_RULE_TREE, STAGED_RULE_TREE_INPUTS,
+    STAGED_RULE_SNAPSHOT, STAGED_RULE_SNAPSHOT_INPUTS,
+    STAGED_RULE_REVISION, STAGED_RULE_REVISION_INPUTS,
+    PROJECT_CERT_KERNEL, PROJECT_CERT_KERNEL_INPUTS, PROJECT_CERT_STALE, PROJECT_CERT_UNKNOWN,
+    MANAGED_PLAN_SUBJECT, MANAGED_PLAN_SUBJECT_INPUTS,
+    RULE_CASES, RULE_CASES_SRC, RULE_CASES_UNEXECUTED, RULE_DEST, RULE_DEST_SRC,
+    HOST_WRITE, HOST_WRITE_SRC, RR, RR_INPUTS,
     PARALLEL_CANDIDATE_PRELAUNCH_NEGATIVE, PARALLEL_CANDIDATE_RECEIPT_NEGATIVE,
     PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS,
     VERIFIED_NO_CHANGE_DEVELOPMENT, VERIFIED_NO_CHANGE_DEVELOPMENT_INPUTS,
@@ -29,7 +51,7 @@ pub(super) use intake_slot_proofs::{
     PARALLEL_SCOPE_OBSERVATION_INPUTS,
 };
 use intake_slot_proofs::{
-    SHARED_PARALLEL_SLOT_STORE_INPUTS,
+    SHARED_PARALLEL_SLOT_PUBLICATION, SHARED_PARALLEL_SLOT_STORE, SHARED_PARALLEL_SLOT_STORE_INPUTS,
     PARALLEL_SLOT_AUTHORITY,
     PARALLEL_SLOT_BORROWED_ACTION_NEGATIVE,
     PARALLEL_SLOT_PENDING_RECOVERY_NEGATIVE,
@@ -1137,6 +1159,12 @@ const WITHDRAWN_ARCHIVE_CONFIRMED_CLOSE_NEGATIVE: ProofRegistration = ProofRegis
 };
 
 pub(super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
+    ("cockpit_verus_negative_rule_destination", "negativeChangedGitRuleDestination", &GIT_CHANGED_DESTINATION),
+    ("cockpit_verus_negative_unconfirmed_rule_push", "negativeUnconfirmedGitRulePush", &GIT_UNCONFIRMED_SEND),
+    ("cockpit_verus_negative_moved_rule_tip", "negativeMovedGitRuleTip", &GIT_MOVED_TIP),
+    ("cockpit_verus_stale_rule_check", "negativeStaleRuleAuthority", &PROJECT_CERT_STALE),
+    ("cockpit_verus_unknown_rule_selector", "negativeUnknownRuleSelector", &PROJECT_CERT_UNKNOWN),
+    ("cockpit_verus_unexecuted_project_case", "negativeUnexecutedProjectCase", &RULE_CASES_UNEXECUTED),
     ("cockpit_verus_negative_legacy_tier_replay", "negativeLegacyTierReplay", &LEGACY_TIER_REPLAY),
     ("cockpit_verus_negative_managed_timeout_binding", "negativeManagedTimeoutBinding", &MANAGED_TIMEOUT_RECONCILIATION),
     ("cockpit_verus_negative_managed_timeout_kernel", "negativeManagedTimeoutKernel", &MANAGED_TIMEOUT_KERNEL),
@@ -1339,14 +1367,6 @@ pub(super) const TEST_FINDING_REVIEW_RECORD: ProofRegistration = ProofRegistrati
     negative: "test_finding_review_record::stale_test_plan_does_not_allow_manual_review",
     assertion: "assert(reviewable)",
 };
-pub(super) const TEST_FINDING_REVIEW_RECORD_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/test_finding_review.rs",
-    "crates/cockpit-repository/src/test_finding_review/review_record_rule.rs",
-    "crates/cockpit-mcp/tests/test_finding_review_boundary.rs",
-    "crates/cockpit-repository/src/governance_controls.rs",
-    "crates/cockpit-mcp/src/lib.rs",
-];
-
 pub(super) const FILE_SIZE_EXIT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-core/tests/formal/file_size_exit.rs",
     positive: "file_size_exit::select_file_size_exit",
@@ -1452,6 +1472,8 @@ pub(super) const BATCH_MANIFEST_REVIEW_INPUTS: &[&str] = &[
     "crates/cockpit-cli/tests/cli_mcp_outcome_parity.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-repository/src/task_authorization/registered_publication_batch.rs",
+    "crates/cockpit-repository/tests/task_authorization/registered_publication.rs",
 ];
 
 pub(super) const COORDINATION_IMPACT_BINDING: ProofRegistration = ProofRegistration {
@@ -1646,37 +1668,38 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/lifecycle_entry.rs",
 ];
 
-const SHARED_PARALLEL_SLOT_STORE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
-    positive: "shared_parallel_slot_store::shared_slot_requires_resolved_legacy_and_a_vacant_index",
-    negative: "shared_parallel_slot_store::occupied_shared_index_cannot_be_admitted_by_a_second_worktree",
-    assertion: "assert(admitted)",
-};
-
-const SHARED_PARALLEL_SLOT_PUBLICATION: ProofRegistration = ProofRegistration {
-    path: SHARED_PARALLEL_SLOT_STORE.path,
-    positive: "shared_parallel_slot_store::shared_slot_publication_requires_exact_topology",
-    negative: "shared_parallel_slot_store::changed_shared_slot_topology_cannot_validate_publication",
-    assertion: "assert(published)",
-};
-
-const LEGACY_TIER_REPLAY: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-cli/tests/formal/legacy_tier_replay.rs",
-    positive: "legacy_tier_replay::tier_inputs_require_both_historical_formats",
-    negative: "legacy_tier_replay::old_receipt_cannot_apply_a_tier_to_a_current_manifest",
-    assertion: "assert(allowed)",
-};
-
-const LEGACY_TIER_REPLAY_INPUTS: &[&str] = &[
-    "crates/cockpit-verification/src/gate_wire_schema.rs",
-    "crates/cockpit-cli/src/dispatch/command_schema.rs",
-    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
-    "crates/cockpit-cli/src/dispatch/legacy_tier_replay_rule.rs",
-    "crates/cockpit-verification/src/gate_plan.rs",
-];
-
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),
+    ("managedRuleReadback", &MANAGED_RULE_READBACK, MANAGED_RULE_READBACK_SRC),
     ("legacyTierReplay", &LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS),
+    ("governanceAssurance", &ASSURANCE, ASSURANCE_INPUTS),
+    ("governanceRuleEnable", &RULE_ENABLE, ASSURANCE_INPUTS),
+    ("governanceRuleWrite", &RULE_WRITE, RULE_WRITE_INPUTS),
+    ("ruleAuthorityLineage", &RULE_AUTHORITY_LINEAGE, RULE_WRITE_INPUTS),
+    ("rulePublication", &PUB_RULE, PUB_INPUTS),
+    ("rulePublishCandidate", &PUB_CANDIDATE, PUB_INPUTS),
+    ("runtimeRuleRecord", &RUNTIME_RULE_RECORD, RUNTIME_RULE_INPUTS),
+    ("ruleDraft", &DRAFT, DRAFT_SRC),
+    ("projectRuleCandidateCertificate", &PROJECT_CERT_KERNEL, PROJECT_CERT_KERNEL_INPUTS),
+    ("gitEffectAuthority", &GIT_EFFECT, GIT_EFFECT_SRC),
+    ("gitEffectHost", &GIT_EFFECT_HOST, GIT_EFFECT_HOST_SRC),
+    ("gitReceiptBinding", &GIT_RECEIPT_BINDING, GIT_RECEIPT_INPUTS),
+    ("gitEffectAudit", &GIT_EFFECT_AUDIT, GIT_EFFECT_AUDIT_SRC),
+    ("ruleSupervisorPeer", &RULE_SUPERVISOR_PEER, RULE_SUPERVISOR_PEER_INPUTS),
+    ("ruleSupervisorDuplex", &RULE_SUPERVISOR_DUPLEX, RULE_SUPERVISOR_DUPLEX_INPUTS),
+    ("ordinaryGitRuleSubmission", &GIT_SUBMIT, GIT_SUBMIT_SRC),
+    ("localRuleCandidateScope", &LOCAL_RULE_SCOPE, LOCAL_RULE_SCOPE_SRC),
+    ("ordinaryRuleSubmissionScope", &ORDINARY_RULE_SUBMISSION_SCOPE, ORDINARY_RULE_SUBMISSION_SCOPE_SRC),
+    ("protectedHostWrite", &HOST_WRITE, HOST_WRITE_SRC),
+    ("remoteRuleTip", &RR, RR_INPUTS),
+    ("configuredRuleReview", &CONFIGURED_RULE_REVIEW, CONFIGURED_RULE_REVIEW_INPUTS),
+    ("declaredRuleReview", &DECLARED_RULE_REVIEW, DECLARED_RULE_REVIEW_INPUTS),
+    ("isolatedStagedRuleTree", &STAGED_RULE_TREE, STAGED_RULE_TREE_INPUTS),
+    ("isolatedStagedRuleSnapshot", &STAGED_RULE_SNAPSHOT, STAGED_RULE_SNAPSHOT_INPUTS),
+    ("isolatedStagedRuleRevision", &STAGED_RULE_REVISION, STAGED_RULE_REVISION_INPUTS),
+    ("managedRulePlanSubject", &MANAGED_PLAN_SUBJECT, MANAGED_PLAN_SUBJECT_INPUTS),
+    ("projectRuleAcceptanceCases", &RULE_CASES, RULE_CASES_SRC),
+    ("managedRulePushDestination", &RULE_DEST, RULE_DEST_SRC),
     ("sharedParallelSlotStore", &SHARED_PARALLEL_SLOT_STORE, SHARED_PARALLEL_SLOT_STORE_INPUTS),
     ("windowsRepositoryShardReceipt", &WINDOWS_REPOSITORY_SHARD_RECEIPT, WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS),
     ("committedCloseOutcomeHandoff", &COMMITTED_CLOSE_OUTCOME_HANDOFF, COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS),
@@ -2291,49 +2314,4 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store/logical_resource_retirement.rs",
-];
-
-pub(super) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/composition_scope_custody.rs",
-    positive: "composition_scope_custody::covered_scope_cannot_skip_live_or_unproven_owner",
-    negative: "composition_scope_custody::absent_owner_releases_an_armed_scope_without_exact_stop",
-    assertion: "assert(decision.0)",
-};
-pub(super) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
-    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
-    "crates/cockpit-repository/src/resource_claim_rule.rs",
-    "crates/cockpit-protocol/src/lib.rs",
-    "crates/cockpit-repository/src/composition_scope_store.rs",
-    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
-    "crates/cockpit-repository/src/collaboration.rs",
-    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
-    "crates/cockpit-repository/src/coordination_store.rs",
-];
-
-
-pub(super) const COMPOSITION_SCOPE_HANDOFF: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
-    positive: "composition_scope_handoff::waiting_and_human_review_never_replace_stop_evidence",
-    negative: "composition_scope_handoff::active_owner_should_not_require_a_human_handoff",
-    assertion: "assert(status.0)",
-};
-pub(super) const COMPOSITION_SCOPE_HANDOFF_INPUTS: &[&str] = &[
-    "crates/cockpit-cli/src/dispatch/collaboration.rs",
-    "crates/cockpit-cli/tests/collaboration_outcome_parity.rs",
-    "crates/cockpit-cli/tests/collaboration_scenario_matrix.rs",
-    "crates/cockpit-cli/tests/collaboration_scenario_matrix/parallel_handoff.rs",
-    "crates/cockpit-mcp/src/lib.rs",
-    "crates/cockpit-protocol/src/lib.rs",
-    "crates/cockpit-repository/src/collaboration.rs",
-    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
-    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
-    "crates/cockpit-repository/src/composition_egress.rs",
-    "crates/cockpit-repository/src/composition_scope_store.rs",
-    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
-    "crates/cockpit-repository/src/coordination_store.rs",
-    "crates/cockpit-repository/src/evidence_store.rs",
-    "crates/cockpit-repository/src/outcome_render.rs",
-    "crates/cockpit-repository/src/resource_claim_rule.rs",
-    "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
-    "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
 ];

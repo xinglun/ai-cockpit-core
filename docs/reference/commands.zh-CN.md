@@ -28,6 +28,7 @@ Agent 可用 `ai-cockpit help --format json` 获取公开 CLI 目录；在末尾
 | --- | --- | --- |
 | `ai-cockpit` | `--task-caller`, `-V / --version`, `-h / --help` |  |
 | `ai-cockpit inspect` | `--json`, `--repo`, `--task-caller`, `-h / --help` |  |
+| `ai-cockpit submit-project-rule` | `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
 | `ai-cockpit preflight` | `--contract`, `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit observe` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit isolation-manifest` | `--check-containment-of`, `--mask-ancestors-of`, `--output`, `--paths-file`, `--root`, `--source-checkout-output`, `--task-caller`, `-h / --help` |  |
@@ -335,6 +336,7 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
 | 工具 | 参数 | 常用调用 |
 | --- | --- | --- |
 | `status`、`work_item_list`、`repository_observe`、`capability_show` | `{}`；`capability_show` 还可选 `surface`、`format` 和 `language` 获取只读接口描述。 | 读取仓库事实或能力注册表。 |
+| `project_rule_submit` | `workItemId`, `apply: true` | 检查普通 Work Item 中准确暂存的规则，并提交到已配置的本地 Git 或规范 SSH 目标。此操作会写入 Git。 |
 | `gitlab_merge_observe` | `mergeRequestIid`（正整数） | 只读观察可信宿主绑定的 GitLab MR。未配置宿主时返回 `unknown`。 两条已绑定 MR 及其落地历史经验证后，宿主可报告同步源 ref 存在或在观察时不存在。判定不存在，须由同一认证身份确认对精确 ref 的完整可见性。该结果不能证明曾执行删除，也不授予终结权限。 |
 | `work_item_get`、`work_item_validate` | 必须且只能提供一个 `workItemId`（或旧别名 `id`）。 | `{"workItemId":"WI-990003-example"}` |
 | `work_item_outcome` | 必须且只能提供一个 `workItemId`（或旧别名 `id`）。语言、视图和生命周期显示时区的选项见自动生成的 `work-item-outcome` 接口事实。交付不可变的归档内容时，请设置 `delivery: true`，且不要传入 `displayTimezone`。传入的 `deliveryProgress` 不授权发送。宿主是否接收仍未知时，使用本地完整结果，不要重发。 | `{"workItemId":"WI-990003-example","view":"full","displayTimezone":"Asia/Tokyo"}` |

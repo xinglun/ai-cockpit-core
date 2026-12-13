@@ -1,5 +1,23 @@
 use crate::gate_root_diagnostic::{GateRootDiagnostic, RootCause};
 use std::collections::BTreeSet;
+#[path = "governance_rule_publication_gate_contract.rs"]
+mod governance_rule_publication_gate_contract;
+use governance_rule_publication_gate_contract::{RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE};
+pub(crate) use governance_rule_publication_gate_contract::{
+    RULE_PUBLICATION_NATIVE, RULE_PUBLICATION_RECEIPT_FIELD,
+};
+
+pub(crate) fn rule_publication_requires_unix_evidence(gate_id: &str, command: &[String]) -> bool {
+    gate_id == RULE_PUBLICATION_GATE
+        && command
+            .iter()
+            .map(String::as_str)
+            .eq(RULE_PUBLICATION_COMMAND.iter().copied())
+}
+
+pub(crate) fn required_rule_publication_cases(gate_id: &str) -> Option<&'static [&'static str]> {
+    (gate_id == RULE_PUBLICATION_GATE).then_some(RULE_PUBLICATION_NATIVE)
+}
 
 fn cargo_test_harness(command: &[String]) -> Option<(&[String], &[String])> {
     command
@@ -27,8 +45,11 @@ pub(crate) fn require_execution(
     command: &[String],
     stdout: &str,
 ) -> Result<(), Box<GateRootDiagnostic>> {
-    let Some((cargo, harness)) = cargo_test_harness(command) else {
-        return Ok(());
+    let publication_cases = required_rule_publication_cases(gate_id);
+    let (cargo, harness) = match cargo_test_harness(command) {
+        Some(parts) => parts,
+        None if publication_cases.is_some() => (command, &[][..]),
+        None => return Ok(()),
     };
     let registry = "tests/ci/repository_gate_manifest.json";
     let failure = |fact: String, known: Option<&str>, custom: bool| {
@@ -111,6 +132,44 @@ pub(crate) fn require_execution(
             None,
             false,
         ));
+    }
+    if let Some(cases) = publication_cases {
+        if !stdout
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .is_some_and(|line| {
+                line.starts_with("test result: ok. ") && line.contains(" passed; 0 failed; ")
+            })
+        {
+            return Err(failure(
+                "required rule publication suite did not finish successfully".into(),
+                None,
+                false,
+            ));
+        }
+        if !command
+            .iter()
+            .map(String::as_str)
+            .eq(RULE_PUBLICATION_COMMAND.iter().copied())
+        {
+            return Err(failure(
+                "registered rule publication command was filtered or replaced".into(),
+                Some("required unfiltered suite changed"),
+                false,
+            ));
+        }
+        for case in cases {
+            let verdict = format!("test {case} ... ok");
+            if stdout.lines().filter(|line| *line == verdict).count() != 1 {
+                return Err(failure(
+                    format!(
+                        "no unique successful execution for required native Cargo test: {case}"
+                    ),
+                    None,
+                    false,
+                ));
+            }
+        }
     }
     if harness.iter().any(|arg| arg == "--exact") {
         let observed = stdout
@@ -214,6 +273,51 @@ mod tests {
         let intact =
             "running 1 test\ntest sample ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored";
         assert!(require_execution("sample", &exact, intact).is_ok());
+    }
+
+    #[test]
+    fn unfiltered_rule_publication_gate_requires_the_named_live_case_in_actual_stdout() {
+        let command = argv(RULE_PUBLICATION_COMMAND);
+        let footer = "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out";
+        let case = RULE_PUBLICATION_NATIVE[0];
+        assert!(
+            require_execution(
+                RULE_PUBLICATION_GATE,
+                &command,
+                &format!("test sibling ... ok\n{footer}")
+            )
+            .is_err()
+        );
+        assert!(
+            require_execution(
+                RULE_PUBLICATION_GATE,
+                &command,
+                &format!("test {case} ... ignored\n{footer}")
+            )
+            .is_err()
+        );
+        assert!(
+            require_execution(
+                RULE_PUBLICATION_GATE,
+                &command,
+                &format!("test {case} ... ok\ntest {case} ... ok\n{footer}")
+            )
+            .is_err()
+        );
+        assert!(
+            require_execution(
+                RULE_PUBLICATION_GATE,
+                &command,
+                &format!("test {case} ... FAILED\n{footer}")
+            )
+            .is_err()
+        );
+        let named = format!("test sibling ... ok\ntest {case} ... ok\n{footer}");
+        assert!(require_execution(RULE_PUBLICATION_GATE, &command, &named).is_ok());
+        let mut filtered = command.clone();
+        filtered.extend(["--".into(), "--skip".into(), case.into()]);
+        assert!(require_execution(RULE_PUBLICATION_GATE, &filtered, &named).is_err());
+        assert!(require_execution(RULE_PUBLICATION_GATE, &argv(&["other-tool"]), &named).is_err());
     }
 
     #[test]

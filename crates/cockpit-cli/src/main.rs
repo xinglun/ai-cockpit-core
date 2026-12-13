@@ -595,6 +595,9 @@ fn run() -> Result<()> {
 mod command_execution;
 use command_execution::*;
 
+#[path = "dispatch/project_rule_submission.rs"]
+mod project_rule_submission;
+
 #[path = "dispatch/verification.rs"]
 mod verification;
 use verification::*;

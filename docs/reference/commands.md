@@ -28,6 +28,7 @@ Generated from the current Clap command tree, including inherited global argumen
 | --- | --- | --- |
 | `ai-cockpit` | `--task-caller`, `-V / --version`, `-h / --help` |  |
 | `ai-cockpit inspect` | `--json`, `--repo`, `--task-caller`, `-h / --help` |  |
+| `ai-cockpit submit-project-rule` | `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
 | `ai-cockpit preflight` | `--contract`, `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit observe` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit isolation-manifest` | `--check-containment-of`, `--mask-ancestors-of`, `--output`, `--paths-file`, `--root`, `--source-checkout-output`, `--task-caller`, `-h / --help` |  |
@@ -690,6 +691,7 @@ before any repository operation runs.
 | Tool | Arguments | Typical call |
 | --- | --- | --- |
 | `status`, `work_item_list`, `repository_observe`, `capability_show` | `{}`; `capability_show` also accepts optional `surface`, `format`, and `language` for a read-only interface description. | Read repository facts or the capability registry. |
+| `project_rule_submit` | `workItemId`, `apply: true` | Review and apply the exact staged rule for an ordinary Work Item to its configured local or canonical SSH Git destination. This writes Git state. |
 | `gitlab_merge_observe` | `mergeRequestIid` (positive integer) | Read the host-bound GitLab merge observation. An unconfigured host returns `unknown`. After both bound MRs and their landing history are verified, the host can report the synchronization source ref as present or absent at the time of observation. Absence requires complete visibility of the exact ref under the same authenticated identity and does not establish deletion or grant finalization. |
 | `work_item_get`, `work_item_validate` | Exactly one `workItemId` (or legacy `id`). | `{"workItemId":"WI-990003-example"}` |
 | `work_item_outcome` | Exactly one `workItemId` (or legacy `id`). The generated `work-item-outcome` facts list the options for language, view, and lifecycle timezone. For immutable archive delivery, set `delivery: true` without `displayTimezone`. Supplied `deliveryProgress` does not authorize sending. Use the full local handoff if host acceptance is unknown; do not resend. | `{"workItemId":"WI-990003-example","view":"full","displayTimezone":"Asia/Tokyo"}` |

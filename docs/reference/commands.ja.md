@@ -28,6 +28,7 @@ capabilityClaims:
 | --- | --- | --- |
 | `ai-cockpit` | `--task-caller`, `-V / --version`, `-h / --help` |  |
 | `ai-cockpit inspect` | `--json`, `--repo`, `--task-caller`, `-h / --help` |  |
+| `ai-cockpit submit-project-rule` | `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
 | `ai-cockpit preflight` | `--contract`, `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit observe` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit isolation-manifest` | `--check-containment-of`, `--mask-ancestors-of`, `--output`, `--paths-file`, `--root`, `--source-checkout-output`, `--task-caller`, `-h / --help` |  |
@@ -357,6 +358,7 @@ Agent は次の順序で capability を発見します。repository-bound の st
 | Tool | 引数 | 典型的な call |
 | --- | --- | --- |
 | `status`、`work_item_list`、`repository_observe`、`capability_show` | `{}`。`capability_show` は read-only interface description 用に `surface`、`format`、`language` も任意で受け付けます。 | repository の事実または capability registry を読む。 |
+| `project_rule_submit` | `workItemId`, `apply: true` | 通常の Work Item に対し、ステージ済みのルールを検証し、設定済みのローカル Git または正式な SSH 宛先に反映します。Git の状態を変更します。 |
 | `gitlab_merge_observe` | `mergeRequestIid`（正の整数） | ホストに結び付けられた GitLab MR を読み取り専用で観測する。未設定のホストは `unknown` を返す。 結び付けられた二つの MR と取り込み履歴を検証した後、ホストは同期元 ref の存在、または観測時点での不在を報告できる。不在の判定には同じ認証主体による対象 ref の完全な可視性が必要であり、削除の証明や終結権限にはならない。 |
 | `work_item_get`、`work_item_validate` | `workItemId`（または旧形式の `id`）を一つだけ指定します。 | `{"workItemId":"WI-990003-example"}` |
 | `work_item_outcome` | `workItemId`（または旧形式の `id`）を一つだけ指定します。言語、表示形式、ライフサイクル時刻のタイムゾーンのオプションは、生成された `work-item-outcome` のインターフェース事実を参照してください。変更不可のアーカイブ配信には `delivery: true` を指定し、`displayTimezone` は渡しません。渡された `deliveryProgress` は送信の根拠になりません。ホストの受付が不明な場合は、完全なローカル結果を使い、再送しないでください。 | `{"workItemId":"WI-990003-example","view":"full","displayTimezone":"Asia/Tokyo"}` |

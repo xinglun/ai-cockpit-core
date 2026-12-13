@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "local_candidate/scope_rule.rs"]
+mod scope_rule;
+use scope_rule::candidate_source_path_allowed;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalStagedCandidate {
     pub topology: GitTopology,
@@ -7,6 +11,46 @@ pub struct LocalStagedCandidate {
     pub parent: String,
     pub index_digest: String,
     pub staged_paths: Vec<String>,
+}
+
+const CONFIGURED_RULE_PATH: &str = ".ai/governance/rules.toml";
+
+#[derive(Clone, Copy)]
+enum CandidateBoundary {
+    OrdinaryMaterial,
+    ConfiguredProjectRule,
+}
+
+impl CandidateBoundary {
+    fn accepts(self, path: &str) -> bool {
+        candidate_source_path_allowed!(
+            matches!(self, Self::ConfiguredProjectRule),
+            is_ai_path(path.as_bytes()),
+            path == CONFIGURED_RULE_PATH
+        )
+    }
+
+    fn accepts_new_mode(self, mode: &str) -> bool {
+        match self {
+            Self::OrdinaryMaterial => true,
+            Self::ConfiguredProjectRule => mode == "100644",
+        }
+    }
+}
+
+pub struct LocalConfiguredRuleCandidate(LocalStagedCandidate);
+
+impl LocalConfiguredRuleCandidate {
+    pub fn observed(&self) -> &LocalStagedCandidate {
+        &self.0
+    }
+}
+
+pub struct LocalConfiguredRuleFreeze<'a> {
+    pub candidate: &'a LocalConfiguredRuleCandidate,
+    pub identity: &'a LocalCandidateIdentity,
+    pub primary: &'a Path,
+    pub commit_message: &'a str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -366,6 +410,7 @@ impl GitRepository {
         &self,
         parent: &str,
         tree: Option<&str>,
+        boundary: CandidateBoundary,
     ) -> Result<Vec<String>, GitError> {
         if !valid_commit_oid(parent) || tree.is_some_and(|tree| !valid_commit_oid(tree)) {
             return Err(local_candidate_error(
@@ -440,7 +485,8 @@ impl GitRepository {
                 || !valid_commit_oid(fields[2])
                 || !valid_commit_oid(fields[3])
                 || validate_literal_repo_path(path).is_err()
-                || is_ai_path(path.as_bytes())
+                || !boundary.accepts(path)
+                || !boundary.accepts_new_mode(fields[1])
                 || !paths.insert(path.to_owned())
             {
                 return Err(local_candidate_error(
@@ -457,6 +503,20 @@ impl GitRepository {
     }
 
     pub fn local_staged_candidate(&self) -> Result<LocalStagedCandidate, GitError> {
+        self.local_staged_candidate_at(CandidateBoundary::OrdinaryMaterial)
+    }
+
+    pub fn local_configured_rule_candidate(
+        &self,
+    ) -> Result<LocalConfiguredRuleCandidate, GitError> {
+        self.local_staged_candidate_at(CandidateBoundary::ConfiguredProjectRule)
+            .map(LocalConfiguredRuleCandidate)
+    }
+
+    fn local_staged_candidate_at(
+        &self,
+        boundary: CandidateBoundary,
+    ) -> Result<LocalStagedCandidate, GitError> {
         with_read_only_observation(|| {
             self.require_candidate_without_active_filters()?;
             let topology = self.topology()?;
@@ -558,7 +618,8 @@ impl GitRepository {
                     || fields[1] != "N..."
                     || !matches!(fields[4], "100644" | "100755" | "000000")
                     || validate_literal_repo_path(fields[7]).is_err()
-                    || is_ai_path(fields[7].as_bytes())
+                    || !boundary.accepts(fields[7])
+                    || !boundary.accepts_new_mode(fields[4])
                 {
                     return Err(local_candidate_error(
                         "candidate requires only explicitly staged regular source paths",
@@ -592,7 +653,7 @@ impl GitRepository {
                     "candidate worktree changed during discovery",
                 ));
             }
-            let staged_paths = self.exact_candidate_delta_paths(&parent, None)?;
+            let staged_paths = self.exact_candidate_delta_paths(&parent, None, boundary)?;
             if !staged.iter().eq(staged_paths.iter()) {
                 return Err(local_candidate_error(
                     "Git status and the complete staged source delta disagree",
@@ -742,6 +803,40 @@ impl GitRepository {
 
     pub fn freeze_local_staged_candidate(
         &self,
+        request: LocalCandidateFreeze<'_>,
+        reservation: LocalCandidateReservation<'_>,
+        persist_prepared: impl FnOnce(&str, &str) -> Result<(), GitError>,
+    ) -> Result<LocalCandidateCommit, GitError> {
+        self.freeze_local_candidate_at(
+            request,
+            reservation,
+            CandidateBoundary::OrdinaryMaterial,
+            persist_prepared,
+        )
+    }
+
+    pub fn freeze_local_configured_rule(
+        &self,
+        request: LocalConfiguredRuleFreeze<'_>,
+        reservation: LocalCandidateReservation<'_>,
+        persist_prepared: impl FnOnce(&str, &str) -> Result<(), GitError>,
+    ) -> Result<LocalCandidateCommit, GitError> {
+        self.freeze_local_candidate_at(
+            LocalCandidateFreeze {
+                candidate: request.candidate.observed(),
+                identity: request.identity,
+                primary: request.primary,
+                commit_message: request.commit_message,
+                prepared: None,
+            },
+            reservation,
+            CandidateBoundary::ConfiguredProjectRule,
+            persist_prepared,
+        )
+    }
+
+    fn freeze_local_candidate_at(
+        &self,
         LocalCandidateFreeze {
             candidate,
             identity,
@@ -750,6 +845,7 @@ impl GitRepository {
             prepared,
         }: LocalCandidateFreeze<'_>,
         reservation: LocalCandidateReservation<'_>,
+        boundary: CandidateBoundary,
         persist_prepared: impl FnOnce(&str, &str) -> Result<(), GitError>,
     ) -> Result<LocalCandidateCommit, GitError> {
         with_read_only_observation(|| {
@@ -775,7 +871,7 @@ impl GitRepository {
                 ));
             }
             let locks = CandidateGitLocks::acquire(&candidate.topology.git_dir, reservation)?;
-            if self.local_staged_candidate()? != *candidate
+            if self.local_staged_candidate_at(boundary)? != *candidate
                 || self.local_candidate_identity(&candidate.topology)? != *identity
                 || primary.topology()? != primary_topology
                 || primary.local_candidate_identity(&primary_topology)? != *identity
@@ -837,7 +933,7 @@ impl GitRepository {
                 ));
             }
             if self.candidate_tree_index_digest(&tree)? != candidate.index_digest
-                || self.exact_candidate_delta_paths(&candidate.parent, Some(&tree))?
+                || self.exact_candidate_delta_paths(&candidate.parent, Some(&tree), boundary)?
                     != candidate.staged_paths
             {
                 return Err(local_candidate_error(
@@ -888,7 +984,7 @@ impl GitRepository {
             if commit_identity != exact
                 || self.local_candidate_git(&["show", "-s", "--format=%B", &revision], None)?
                     != commit_message
-                || self.local_staged_candidate()? != *candidate
+                || self.local_staged_candidate_at(boundary)? != *candidate
                 || self.local_candidate_identity(&candidate.topology)? != *identity
             {
                 return Err(local_candidate_error(
@@ -897,7 +993,7 @@ impl GitRepository {
             }
             persist_prepared(&revision, &tree)?;
             if !locks.still_held()
-                || self.local_staged_candidate()? != *candidate
+                || self.local_staged_candidate_at(boundary)? != *candidate
                 || self.local_candidate_identity(&candidate.topology)? != *identity
                 || primary.topology()? != primary_topology
                 || primary.local_candidate_identity(&primary_topology)? != *identity
@@ -1020,43 +1116,47 @@ impl GitRepository {
         if !entries.success {
             return Err(command_error(&entries.stderr));
         }
-        let mut index = BTreeMap::new();
-        for row in entries
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|row| !row.is_empty())
-        {
-            let offset = row.iter().position(|byte| *byte == b'\t').ok_or_else(|| {
-                local_candidate_error("candidate tree path could not be identified")
-            })?;
-            let header = std::str::from_utf8(&row[..offset]).map_err(|_| GitError::InvalidUtf8)?;
-            let header: Vec<_> = header.split_ascii_whitespace().collect();
-            if header.len() != 3
-                || !valid_commit_oid(header[2])
-                || !matches!(
-                    (header[0], header[1]),
-                    ("100644" | "100755" | "120000", "blob") | ("160000", "commit")
-                )
-                || index
-                    .insert(
-                        &row[offset + 1..],
-                        format!("{} {} 0\t", header[0], header[2]),
-                    )
-                    .is_some()
-            {
-                return Err(local_candidate_error(
-                    "candidate tree entries do not match Git index facts",
-                ));
-            }
-        }
-        let mut bytes = Vec::new();
-        for (path, header) in index {
-            bytes.extend_from_slice(header.as_bytes());
-            bytes.extend_from_slice(path);
-            bytes.push(0);
-        }
-        Ok(digest(&bytes))
+        canonical_tree_index_digest(&entries.stdout)
     }
+}
+
+pub(super) fn canonical_tree_index_digest(entries: &[u8]) -> Result<String, GitError> {
+    let mut index = BTreeMap::new();
+    for row in entries
+        .split(|byte| *byte == 0)
+        .filter(|row| !row.is_empty())
+    {
+        let offset = row
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(|| local_candidate_error("candidate tree path could not be identified"))?;
+        let header = std::str::from_utf8(&row[..offset]).map_err(|_| GitError::InvalidUtf8)?;
+        let header: Vec<_> = header.split_ascii_whitespace().collect();
+        if header.len() != 3
+            || !valid_commit_oid(header[2])
+            || !matches!(
+                (header[0], header[1]),
+                ("100644" | "100755" | "120000", "blob") | ("160000", "commit")
+            )
+            || index
+                .insert(
+                    &row[offset + 1..],
+                    format!("{} {} 0\t", header[0], header[2]),
+                )
+                .is_some()
+        {
+            return Err(local_candidate_error(
+                "candidate tree entries do not match Git index facts",
+            ));
+        }
+    }
+    let mut bytes = Vec::new();
+    for (path, header) in index {
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(path);
+        bytes.push(0);
+    }
+    Ok(digest(&bytes))
 }
 
 #[cfg(all(test, unix))]

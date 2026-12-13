@@ -3653,3 +3653,7 @@ fn local_workspace_package_gate_preserves_package_failure_evidence() {
 
 #[path = "native_local_gate_dispatch/historical_and_route_parity.rs"]
 mod historical_and_route_parity;
+
+#[cfg(unix)]
+#[path = "native_local_gate_dispatch/rule_publication_receipt.rs"]
+mod rule_publication_receipt;

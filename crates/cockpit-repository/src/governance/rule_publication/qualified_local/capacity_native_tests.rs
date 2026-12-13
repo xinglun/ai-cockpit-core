@@ -1,0 +1,522 @@
+use super::*;
+use crate::{
+    CoordinationStore, WorkItemStartOptions, attach, attach_with_development_base,
+    checkpoint_work_item_with_caller, preflight_work_item_with_runtime_report,
+    prepare_task_authorization_batch_manifest, record_task_authorization_batch_review,
+    record_work_item_governance_controls_with_caller,
+    record_work_item_governance_controls_with_runtime, repository_id, start_work_item_with_options,
+};
+use cockpit_protocol::{
+    AssuranceLevel, COLLABORATION_CAPABILITY, CollaborationDeclaration, DevelopmentBaseSelection,
+    FREEZE_LOCAL_CANDIDATE_ACTION, RuntimeCapabilityBinding, RuntimeContext,
+    TaskAuthorizationBatchBudget, TaskAuthorizationBatchDecision,
+    TaskAuthorizationBatchMemberRequest, TaskAuthorizationBatchRequest,
+    TaskAuthorizationBatchReview, TaskAuthorizationCaller, TaskAuthorizationPolicy,
+    WorktreeRegistration,
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    process::Command,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
+
+const RULE: &str = PROJECT_RULE_DRAFT_PATH;
+const EMPTY: &str = "schema_version = 2\nrules = []\ncases = []\n";
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let result = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn add_tree(primary: &Path, root: &Path, name: &str, base: &str) {
+    git(
+        primary,
+        &["worktree", "add", "-qb", name, root.to_str().unwrap(), base],
+    );
+    attach(root).unwrap();
+}
+
+fn owner(
+    root: &Path,
+    wi: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+) {
+    start_work_item_with_options(
+        root,
+        wi,
+        "review configured rules",
+        "review exactly one rule file",
+        &[RULE.into()],
+        &WorkItemStartOptions {
+            authority: "authorized".into(),
+            acceptance_criteria: vec!["A1: exact candidate verified".into()],
+            verification_commands: vec!["git diff --check".into()],
+            task_authorization: caller.map(|caller| TaskAuthorizationPolicy {
+                schema_version: 1,
+                agent_actor: caller.actor.clone(),
+                authority_source: caller.authority_source.clone(),
+                allowed_actions: [
+                    "checkpoint",
+                    "run_preflight",
+                    "run_verification",
+                    "record_governance_controls",
+                    FREEZE_LOCAL_CANDIDATE_ACTION,
+                    PUBLISH_CONFIGURED_PROJECT_RULES_ACTION,
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                closeout_actions: vec![],
+                expires_at: Some("2099-01-01T00:00:00Z".into()),
+                public_target: configured_local_rule_owner_target(root),
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = root.join(format!(".ai/work-items/active/{wi}.contract.json"));
+    preflight_work_item_with_runtime_report(root, &path, runtime).unwrap();
+    let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let summary: Value = serde_json::from_slice(
+        &fs::read(root.join(format!(".ai/work-items/active/{wi}.summary.json"))).unwrap(),
+    )
+    .unwrap();
+    record_work_item_governance_controls_with_runtime(
+        root,
+        wi,
+        &json!({"decisionEvidence":{
+            "schemaVersion":1,"decisionId":"contract-preflight-review","decision":"confirm_review",
+            "workItemId":wi,"repositoryId":repository_id(root),
+            "contractDigest":cockpit_protocol::digest_json(&contract).unwrap(),
+            "preflightDecisionDigest":summary["preflightDecisionDigest"],
+            "repositorySnapshotDigest":summary["preflightRepositorySnapshotDigest"],
+            "recordedAt":"2026-12-07T12:00:00Z","recordedBy":"fixture:local-owner",
+            "reason":"Synthetic evidence from the real workflow."
+        }}),
+        runtime,
+    )
+    .unwrap();
+    checkpoint_work_item_with_caller(root, wi, runtime, caller).unwrap();
+}
+
+fn stage(
+    root: &Path,
+    wi: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    rules: &str,
+) {
+    fs::write(root.join(RULE), rules).unwrap();
+    git(root, &["add", "--", RULE]);
+    record_work_item_governance_controls_with_caller(root, wi, &json!({
+        "acceptanceEvidence":[{"acceptanceId":"A1","evidence":[{"type":"test","path":RULE,"locator":"fixture","verification":"passed"}]}],
+        "intentAlignment":{"state":"resolved","evidence":[RULE]}
+    }), runtime, caller).unwrap();
+}
+
+fn submit(
+    root: &Path,
+    wi: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+) -> QualifiedLocalRuleSubmission {
+    let snapshot = GitRepository::discover(root).unwrap().snapshot().unwrap();
+    let input = DeclaredVerificationPreflightInput {
+        purpose: DeclaredVerificationPurpose::Execute,
+        root,
+        work_item_id: wi,
+        runtime,
+        snapshot: &snapshot,
+        caller,
+    };
+    if caller.is_some() {
+        submit_configured_local_project_rule(input)
+    } else {
+        submit_configured_ordinary_project_rule(input)
+    }
+}
+
+#[test]
+fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let primary = root.join("primary");
+    let receiver = root.join("receiver.git");
+    let issuer = root.join("issuer");
+    let child_a = root.join("child-a");
+    let child_b = root.join("child-b");
+    fs::create_dir(&primary).unwrap();
+    git(&primary, &["init", "-qb", "main"]);
+    git(&primary, &["config", "user.name", "Synthetic Owner"]);
+    git(&primary, &["config", "user.email", "owner@example.invalid"]);
+    git(&primary, &["config", "commit.gpgsign", "false"]);
+    fs::create_dir_all(primary.join(".ai/governance")).unwrap();
+    fs::write(primary.join(RULE), EMPTY).unwrap();
+    git(&primary, &["add", "--", RULE]);
+    git(&primary, &["commit", "-qm", "baseline"]);
+    git(
+        &primary,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            "--no-local",
+            ".",
+            receiver.to_str().unwrap(),
+        ],
+    );
+    git(
+        &primary,
+        &["remote", "add", "origin", receiver.to_str().unwrap()],
+    );
+    git(&primary, &["fetch", "-q", "origin", "main"]);
+    attach_with_development_base(
+        &primary,
+        &DevelopmentBaseSelection {
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+    )
+    .unwrap();
+    let runtime = RuntimeContext {
+        runtime_version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: Digest::sha256_bytes(b"synthetic native runtime"),
+    };
+    add_tree(&primary, &issuer, "issuer", "HEAD");
+    owner(&issuer, "WI-ISSUER", &runtime, None);
+    let capacity = format!(
+        "{EMPTY}\n[publication_budget]\nfamily = \"configured_rule_publication\"\ncapacity = 1\nparent_origin = \"{}\"\n",
+        Digest::sha256_bytes(b"reviewed parent")
+    );
+    stage(&issuer, "WI-ISSUER", &runtime, None, &capacity);
+    let issued = submit(&issuer, "WI-ISSUER", &runtime, None);
+    let QualifiedLocalRuleSubmission::Published(armed_tip) = issued else {
+        panic!("bootstrap refused: {issued:?}")
+    };
+    assert_eq!(git(&receiver, &["rev-parse", "HEAD"]), armed_tip);
+    git(&primary, &["fetch", "-q", "origin", "main"]);
+    let binding = RuntimeCapabilityBinding {
+        schema_version: 1,
+        runtime_version: runtime.runtime_version.clone(),
+        runtime_digest: runtime.runtime_digest.clone(),
+        capability: COLLABORATION_CAPABILITY.into(),
+    };
+    let store =
+        CoordinationStore::open(&GitRepository::discover(&primary).unwrap(), binding.clone())
+            .unwrap();
+    let caller = |wi: &str| TaskAuthorizationCaller {
+        schema_version: 1,
+        actor: format!("agent:{wi}"),
+        authority_source: format!("conversation:owner-{wi}"),
+        assurance: AssuranceLevel::SelfDeclared,
+    };
+    let a = caller("WI-A");
+    let b = caller("WI-B");
+    for (child, name, wi, caller) in [
+        (&child_a, "child-a", "WI-A", &a),
+        (&child_b, "child-b", "WI-B", &b),
+    ] {
+        add_tree(&primary, child, name, &armed_tip);
+        owner(child, wi, &runtime, Some(caller));
+        let checked = child.join(format!(".ai/work-items/active/{wi}.contract.json"));
+        let contract: Value = serde_json::from_slice(&fs::read(checked).unwrap()).unwrap();
+        let topology = GitRepository::discover(child).unwrap().topology().unwrap();
+        store
+            .register(WorktreeRegistration {
+                schema_version: 1,
+                repository_id: repository_id(child),
+                work_item_id: wi.into(),
+                contract_digest: cockpit_protocol::digest_json(&contract).unwrap(),
+                worktree_path: topology.worktree_path.to_str().unwrap().into(),
+                branch: topology.branch.unwrap(),
+                head: topology.head.unwrap(),
+                generation: 1,
+                declaration: CollaborationDeclaration::default(),
+                runtime: binding.clone(),
+                environment: None,
+            })
+            .unwrap();
+    }
+    let request = TaskAuthorizationBatchRequest {
+        schema_version: 1,
+        repository_id: repository_id(&primary).to_string(),
+        members: ["WI-A", "WI-B"]
+            .map(|wi| TaskAuthorizationBatchMemberRequest {
+                work_item_id: wi.into(),
+                actions: vec![PUBLISH_CONFIGURED_PROJECT_RULES_ACTION.into()],
+                expires_at: "2098-01-01T00:00:00Z".into(),
+                budget: TaskAuthorizationBatchBudget {
+                    start_quota: 1,
+                    retry_budget_by_check: Default::default(),
+                },
+            })
+            .to_vec(),
+    };
+    let manifest = prepare_task_authorization_batch_manifest(&primary, &request, &runtime).unwrap();
+    let review = TaskAuthorizationBatchReview {
+        schema_version: 1,
+        repository_id: manifest.repository_id.clone(),
+        manifest_digest: manifest.manifest_digest.clone(),
+        decision: TaskAuthorizationBatchDecision::ConfirmReview,
+        reviewer_actor: "human:synthetic-owner".into(),
+        authority_source: "conversation:synthetic-owner".into(),
+        recorded_at: chrono::Utc::now().to_rfc3339(),
+        reason: "approve exact fresh synthetic children".into(),
+    };
+    record_task_authorization_batch_review(&primary, &manifest, &review, &runtime).unwrap();
+    let rule = |id, restriction, outcome| {
+        let capacity_only = capacity.strip_prefix(EMPTY).unwrap();
+        format!(
+            r#"schema_version = 2
+{capacity_only}
+[[rules]]
+id = "{id}"
+effect = "publish"
+target = "repository-revision"
+destination = "configured-branch"
+restriction = "{restriction}"
+[[cases]]
+rule = "{id}"
+scenario = "exact_selector"
+expect = "{outcome}"
+[[cases]]
+rule = "{id}"
+scenario = "wrong_effect"
+expect = "unavailable"
+[[cases]]
+rule = "{id}"
+scenario = "missing_authority"
+expect = "unavailable"
+"#
+        )
+    };
+    let rule_a = rule("child-a-rule", "deny", "denied");
+    let rule_b = rule("child-b-rule", "require_review", "review_required");
+    stage(&child_a, "WI-A", &runtime, Some(&a), &rule_a);
+    stage(&child_b, "WI-B", &runtime, Some(&b), &rule_b);
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (go_a, wait_a) = mpsc::channel();
+    let (go_b, wait_b) = mpsc::channel();
+    let launch = |root: std::path::PathBuf, wi: &'static str, caller: TaskAuthorizationCaller, wait: mpsc::Receiver<()>| {
+        let ready = Arc::new(ready_tx.clone());
+        PRE_PARENT_CLAIM_TEST_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                ready.send(wi).unwrap();
+                wait.recv_timeout(Duration::from_secs(60))
+                    .expect("bounded race gate");
+            }));
+        });
+        submit(&root, wi, &runtime, Some(&caller))
+    };
+    let (first, second) = thread::scope(|scope| {
+        let one = scope.spawn(move || launch(child_a, "WI-A", a, wait_a));
+        let two = scope.spawn(move || launch(child_b, "WI-B", b, wait_b));
+        let seen = [
+            ready_rx.recv_timeout(Duration::from_secs(60)),
+            ready_rx.recv_timeout(Duration::from_secs(60)),
+        ];
+        let _ = go_a.send(());
+        let _ = go_b.send(());
+        let out = (one.join().unwrap(), two.join().unwrap());
+        assert!(
+            seen.iter().all(Result::is_ok),
+            "both real children must reach pre-claim; {out:?}"
+        );
+        out
+    });
+    let child_a_won = matches!(first, QualifiedLocalRuleSubmission::Published(_));
+    let (winner, loser) = if child_a_won {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let QualifiedLocalRuleSubmission::Published(revision) = winner else {
+        panic!("no managed send: {winner:?}")
+    };
+    assert_eq!(
+        loser,
+        QualifiedLocalRuleSubmission::Refused(QualifiedLocalRuleRefusal::BudgetExhausted)
+    );
+    assert_eq!(git(&receiver, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(
+        git(
+            &receiver,
+            &["rev-list", "--count", &format!("{armed_tip}..HEAD")]
+        ),
+        "1"
+    );
+    assert_eq!(
+        git(&receiver, &["show", &format!("HEAD:{RULE}")]),
+        if child_a_won {
+            rule_a.trim_end()
+        } else {
+            rule_b.trim_end()
+        }
+    );
+    let journal = GitRepository::discover(&primary)
+        .unwrap()
+        .topology()
+        .unwrap()
+        .common_dir
+        .join("cockpit-rule-submissions-v2");
+    assert_eq!(
+        fs::read_dir(&journal)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("parent-"))
+            .count(),
+        1
+    );
+    let original_repository = repository_id(&primary);
+    let stable_files = |prefix: &str| {
+        fs::read_dir(&journal)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+            .map(|entry| (entry.file_name(), fs::read(entry.path()).unwrap()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let previous_roster = stable_files("roster-");
+    let previous_debit = stable_files("parent-");
+    assert_eq!(previous_roster.len(), 1);
+    assert_eq!(previous_debit.len(), 1);
+    let alternate = root.join("alternate.git");
+    git(
+        &primary,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            "--no-local",
+            receiver.to_str().unwrap(),
+            alternate.to_str().unwrap(),
+        ],
+    );
+    git(
+        &alternate,
+        &["update-ref", "refs/heads/adjusted", &revision],
+    );
+    git(
+        &primary,
+        &[
+            "remote",
+            "add",
+            "adjusted-alias",
+            alternate.to_str().unwrap(),
+        ],
+    );
+    git(&primary, &["fetch", "-q", "adjusted-alias", "adjusted"]);
+    attach_with_development_base(
+        &primary,
+        &DevelopmentBaseSelection {
+            remote: "adjusted-alias".into(),
+            branch: "adjusted".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(repository_id(&primary), original_repository);
+
+    let c = caller("WI-C");
+    let d = caller("WI-D");
+    let child_c = root.join("child-c");
+    let child_d = root.join("child-d");
+    for (checkout, name, wi, actor) in [
+        (&child_c, "child-c", "WI-C", &c),
+        (&child_d, "child-d", "WI-D", &d),
+    ] {
+        add_tree(&primary, checkout, name, &revision);
+        owner(checkout, wi, &runtime, Some(actor));
+        let checked = checkout.join(format!(".ai/work-items/active/{wi}.contract.json"));
+        let contract: Value = serde_json::from_slice(&fs::read(checked).unwrap()).unwrap();
+        let topology = GitRepository::discover(checkout)
+            .unwrap()
+            .topology()
+            .unwrap();
+        store
+            .register(WorktreeRegistration {
+                schema_version: 1,
+                repository_id: repository_id(checkout),
+                work_item_id: wi.into(),
+                contract_digest: cockpit_protocol::digest_json(&contract).unwrap(),
+                worktree_path: topology.worktree_path.to_str().unwrap().into(),
+                branch: topology.branch.unwrap(),
+                head: topology.head.unwrap(),
+                generation: 1,
+                declaration: CollaborationDeclaration::default(),
+                runtime: binding.clone(),
+                environment: None,
+            })
+            .unwrap();
+    }
+    let request = TaskAuthorizationBatchRequest {
+        schema_version: 1,
+        repository_id: original_repository.to_string(),
+        members: ["WI-C", "WI-D"]
+            .map(|wi| TaskAuthorizationBatchMemberRequest {
+                work_item_id: wi.into(),
+                actions: vec![PUBLISH_CONFIGURED_PROJECT_RULES_ACTION.into()],
+                expires_at: "2098-01-01T00:00:00Z".into(),
+                budget: TaskAuthorizationBatchBudget {
+                    start_quota: 1,
+                    retry_budget_by_check: Default::default(),
+                },
+            })
+            .to_vec(),
+    };
+    let alternate_manifest =
+        prepare_task_authorization_batch_manifest(&primary, &request, &runtime).unwrap();
+    let alternate_review = TaskAuthorizationBatchReview {
+        manifest_digest: alternate_manifest.manifest_digest.clone(),
+        ..review
+    };
+    assert!(
+        record_task_authorization_batch_review(
+            &primary,
+            &alternate_manifest,
+            &alternate_review,
+            &runtime
+        )
+        .is_err()
+    );
+    stage(
+        &child_c,
+        "WI-C",
+        &runtime,
+        Some(&c),
+        &rule("child-c-rule", "deny", "denied"),
+    );
+    assert_eq!(
+        submit(&child_c, "WI-C", &runtime, Some(&c)),
+        QualifiedLocalRuleSubmission::Refused(QualifiedLocalRuleRefusal::BudgetOriginUnverified)
+    );
+    assert_eq!(
+        git(&alternate, &["rev-parse", "refs/heads/adjusted"]),
+        revision
+    );
+    assert_eq!(git(&receiver, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(stable_files("roster-"), previous_roster);
+    assert_eq!(stable_files("parent-"), previous_debit);
+}

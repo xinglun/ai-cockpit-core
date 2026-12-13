@@ -156,3 +156,525 @@ pub(super) const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/windows_main.rs",
     "tests/ci/gate-plan-artifact/tests/warning_runner.rs",
 ];
+
+pub(super) const LEGACY_TIER_REPLAY_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/gate_wire_schema.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-cli/src/dispatch/legacy_tier_replay_rule.rs",
+    "crates/cockpit-verification/src/gate_plan.rs",
+];
+
+pub(super) const LEGACY_TIER_REPLAY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/legacy_tier_replay.rs",
+    positive: "legacy_tier_replay::tier_inputs_require_both_historical_formats",
+    negative: "legacy_tier_replay::old_receipt_cannot_apply_a_tier_to_a_current_manifest",
+    assertion: "assert(allowed)",
+};
+
+pub(super) const ASSURANCE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/governance_assurance.rs",
+    positive: "governance_assurance::a_protected_effect_requires_known_effect_and_strong_path",
+    negative: "governance_assurance::a_downgraded_path_cannot_still_check_at_commit",
+    assertion: "assert(checked)",
+};
+
+pub(super) const RULE_ENABLE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/governance_project_enablement.rs",
+    positive: "governance_project_enablement::project_rules_require_a_trusted_project_write",
+    negative: "governance_project_enablement::detection_only_cannot_enable_project_rules",
+    assertion: "assert(enabled)",
+};
+
+pub(super) const ASSURANCE_INPUTS: &[&str] = &[
+    "crates/cockpit-core/src/governance/governance_assurance.rs",
+    "crates/cockpit-core/src/governance/governance_assurance/rule.rs",
+    "crates/cockpit-core/tests/governance_assurance.rs",
+    "crates/cockpit-repository/src/governance/assurance_projection.rs",
+];
+
+pub(super) const RULE_WRITE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+    positive: "governance_rule_change::requires_current_reviewed_rule_facts",
+    negative: "governance_rule_change::unknown_parent_cannot_be_treated_as_first_publication",
+    assertion: "assert(blocked.is_none())",
+};
+
+pub(super) const RULE_AUTHORITY_LINEAGE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/governance_rule_authority_lineage.rs",
+    positive: "governance_rule_authority_lineage::exact_authority_lineage_is_required",
+    negative: "governance_rule_authority_lineage::same_epoch_does_not_authorize_another_lineage",
+    assertion: "assert(matched)",
+};
+
+pub(super) const RULE_WRITE_INPUTS: &[&str] = &[
+    "crates/cockpit-core/src/governance/governance_rule_change.rs",
+    "crates/cockpit-core/src/governance/governance_rule_change/rule.rs",
+    "crates/cockpit-core/src/governance/governance_rule_change/publication_budget.rs",
+    "crates/cockpit-core/tests/governance_rule_change.rs",
+];
+
+pub(super) const PUB_RULE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/rule_publication.rs",
+    positive: "rule_publication::route_recorded_attempt",
+    negative: "rule_publication::an_existing_attempt_cannot_start_over_after_a_lost_reply",
+    assertion: "assert(selected is CommitOnce)",
+};
+
+pub(super) const PUB_CANDIDATE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+    positive: "rule_publication_candidate::check_candidate",
+    negative: "rule_publication_candidate::exact_bytes_do_not_rescue_an_invalid_draft",
+    assertion: "assert(selected is Ok)",
+};
+
+pub(super) const RUNTIME_RULE_RECORD: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/rule_publication_runtime_record.rs",
+    positive: "rule_publication_runtime_record::exact_runtime_record_is_required",
+    negative: "rule_publication_runtime_record::edited_rule_material_cannot_keep_the_original_receipt",
+    assertion: "assert(matched)",
+};
+
+pub(super) const RUNTIME_RULE_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/rule.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/runtime_record.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/runtime_port.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/supervisor_entry.rs",
+    "crates/cockpit-repository/src/rule_supervisor_transport.rs",
+    "crates/cockpit-repository/src/rule_supervisor_grants.rs",
+    "crates/cockpit-repository/tests/rule_publication/supervisor_entry.rs",
+    "crates/cockpit-repository/tests/rule_publication/private_supervisor_lifecycle.rs",
+    "crates/cockpit-repository/src/rule_runtime_attempt_journal.rs",
+    "crates/cockpit-repository/tests/rule_publication/local_git_custody.rs",
+    "crates/cockpit-repository/tests/rule_publication/local_git_custody/one_state.rs",
+    "crates/cockpit-repository/tests/rule_publication/local_git_custody/pilot_worker.rs",
+    "crates/cockpit-repository/tests/rule_publication/local_git_custody/restart_cases.rs",
+];
+
+pub(super) const PUB_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/governance/rule_publication.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/rule.rs",
+    "crates/cockpit-repository/tests/rule_publication.rs",
+    "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+    "crates/cockpit-repository/src/governance/project_rule_draft.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft.rs",
+];
+
+pub(super) const DRAFT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/project_rule_draft.rs",
+    positive: "project_rule_draft::accepts_destination_shape",
+    negative: "project_rule_draft::destination_effect_cannot_pass_with_an_implicit_destination",
+    assertion: "assert(accepted)",
+};
+
+pub(super) const DRAFT_SRC: &[&str] = &[
+    "crates/cockpit-core/src/governance/project_rule_draft.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+    "crates/cockpit-repository/src/governance/project_rule_draft.rs",
+    "crates/cockpit-repository/tests/project_rule_draft.rs",
+];
+
+pub(crate) const TEST_FINDING_REVIEW_RECORD_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/test_finding_review.rs",
+    "crates/cockpit-repository/src/test_finding_review/review_record_rule.rs",
+    "crates/cockpit-mcp/tests/test_finding_review_boundary.rs",
+    "crates/cockpit-repository/src/governance_controls.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+];
+
+pub(super) const GIT_EFFECT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/git_effect_authority.rs",
+    positive: "git_effect_authority::protected_boundary_requires_intent_scope_and_current_authority",
+    negative: "git_effect_authority::untrusted_content_cannot_convert_an_existing_grant_into_authority",
+    assertion: "assert(verdict is CheckAtProtectedBoundary)",
+};
+
+pub(super) const GIT_EFFECT_SRC: &[&str] = &[
+    "crates/cockpit-core/src/governance/git_effect_authority.rs",
+    "crates/cockpit-core/src/governance/git_effect_authority/rule.rs",
+    "crates/cockpit-core/tests/git_effect_authority.rs",
+    "crates/cockpit-repository/src/governance/managed_git_effect.rs",
+    "crates/cockpit-repository/tests/managed_git_effect.rs",
+];
+
+pub(super) const GIT_EFFECT_HOST: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_git_effect_boundary.rs",
+    positive: "managed_git_effect_boundary::callable_boundary_requires_both_approval_and_enforcement",
+    negative: "managed_git_effect_boundary::detection_only_cannot_commit_a_protected_effect",
+    assertion: "assert(decided is CheckAtProtectedBoundary)",
+};
+
+pub(super) const GIT_RECEIPT_BINDING: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_git_effect_receipt_binding.rs",
+    positive: "managed_git_effect_receipt_binding::receipt_requires_operation_and_exact_binding",
+    negative: "managed_git_effect_receipt_binding::mismatched_binding_cannot_authorize_external_receipt",
+    assertion: "assert(matched)",
+};
+
+pub(super) const GIT_EFFECT_HOST_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/managed_git_effect.rs",
+    "crates/cockpit-repository/tests/managed_git_effect.rs",
+    "crates/cockpit-repository/src/governance/managed_git_effect/boundary_rule.rs",
+    "crates/cockpit-repository/src/governance/managed_git_effect/audited_run.rs",
+    "crates/cockpit-repository/src/governance/managed_git_effect/protected_action_notice.rs",
+    "crates/cockpit-core/src/governance/governance_assurance.rs",
+    "crates/cockpit-core/src/governance/governance_assurance/rule.rs",
+];
+
+pub(super) const GIT_RECEIPT_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/governance/managed_git_effect/audited_run.rs",
+    "crates/cockpit-repository/src/governance/managed_git_effect/boundary_rule.rs",
+    "crates/cockpit-repository/tests/managed_git_effect.rs",
+];
+
+pub(super) const GIT_EFFECT_AUDIT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_git_effect_audit.rs",
+    positive: "managed_git_effect_audit::read_acceptance_requires_exact_identity_and_known_version",
+    negative: "managed_git_effect_audit::a_receipt_cannot_be_moved_to_another_operation",
+    assertion: "assert(audit_receipt_identity_matches!(true, 1u128, 2u128))",
+};
+
+pub(super) const GIT_EFFECT_AUDIT_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/audit.rs",
+    "crates/cockpit-repository/src/managed_git_effect_audit.rs",
+    "crates/cockpit-repository/src/managed_git_effect_audit/identity_rule.rs",
+    "crates/cockpit-repository/tests/managed_git_effect_audit.rs",
+];
+
+pub(super) const RULE_SUPERVISOR_PEER: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/rule_supervisor_peer.rs",
+    positive: "rule_supervisor_peer::admission_requires_exact_bindings_and_verified_proof",
+    negative: "rule_supervisor_peer::missing_or_mismatched_proof_cannot_be_admitted",
+    assertion: "assert(admitted)",
+};
+
+pub(super) const RULE_SUPERVISOR_PEER_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/rule_supervisor_peer.rs",
+    "crates/cockpit-repository/src/rule_supervisor_peer/admission_rule.rs",
+    "crates/cockpit-repository/tests/rule_supervisor_peer.rs",
+];
+
+pub(super) const RULE_SUPERVISOR_DUPLEX: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/rule_supervisor_duplex.rs",
+    positive: "rule_supervisor_duplex::send_permission_requires_exact_coupled_peer_and_command",
+    negative: "rule_supervisor_duplex::a_live_peer_cannot_rescue_a_wrong_payload",
+    assertion: "assert(may_send)",
+};
+
+pub(super) const RULE_SUPERVISOR_DUPLEX_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/rule_supervisor_peer/duplex.rs",
+    "crates/cockpit-repository/src/rule_supervisor_peer/duplex/request_rule.rs",
+    "crates/cockpit-repository/tests/rule_supervisor_duplex.rs",
+    "crates/cockpit-repository/src/rule_supervisor_peer.rs",
+    "crates/cockpit-repository/src/rule_supervisor_transport.rs",
+    "crates/cockpit-repository/src/rule_supervisor_transport/wire_reply.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/supervisor_entry.rs",
+];
+
+pub(super) const HOST_WRITE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/protected_host_write.rs",
+    positive: "protected_host_write::a_current_protected_host_write_requires_all_exact_inputs",
+    negative: "protected_host_write::current_executor_cannot_bypass_a_changed_old_rule",
+    assertion: "assert(accepted)",
+};
+
+pub(super) const HOST_WRITE_SRC: &[&str] = &[
+    "crates/cockpit-core/src/governance/protected_host_write.rs",
+    "crates/cockpit-core/src/governance/protected_host_write/rule.rs",
+    "crates/cockpit-repository/tests/rule_publication/local_git_custody/one_state.rs",
+];
+
+pub(super) const GIT_SUBMIT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/ordinary_git_rule_publication.rs",
+    positive: "ordinary_git_rule_publication::exact_commit_requires_reviewed_parent_tree_and_rules",
+    negative: "ordinary_git_rule_publication::matching_rule_bytes_do_not_rescue_a_different_tree",
+    assertion: "assert(accepted)",
+};
+
+pub(super) const GIT_MOVED_TIP: ProofRegistration = ProofRegistration {
+    path: GIT_SUBMIT.path,
+    positive: GIT_SUBMIT.positive,
+    negative: "ordinary_git_rule_publication::matching_rule_bytes_cannot_authorize_a_moved_git_tip",
+    assertion: "assert(accepted)",
+};
+
+pub(super) const GIT_CHANGED_DESTINATION: ProofRegistration = ProofRegistration {
+    path: GIT_SUBMIT.path,
+    positive: GIT_SUBMIT.positive,
+    negative: "ordinary_git_rule_publication::same_repository_and_tip_cannot_rescue_a_changed_destination",
+    assertion: "assert(admitted)",
+};
+
+pub(super) const GIT_UNCONFIRMED_SEND: ProofRegistration = ProofRegistration {
+    path: GIT_SUBMIT.path,
+    positive: GIT_SUBMIT.positive,
+    negative: "ordinary_git_rule_publication::a_sent_command_does_not_prove_the_new_remote_tip",
+    assertion: "assert(confirmed)",
+};
+
+pub(super) const GIT_SUBMIT_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/material_candidate_freeze.rs",
+    "crates/cockpit-repository/src/material_candidate_freeze/qualified_rule.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
+    "crates/cockpit-repository/src/rule_runtime_attempt_journal.rs",
+    "crates/cockpit-repository/src/task_authorization.rs",
+    "crates/cockpit-git/src/local_candidate.rs",
+    "crates/cockpit-git/src/local_candidate/scope_rule.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-git/src/private_tested_revision/local_send.rs",
+    "crates/cockpit-git/src/private_tested_revision/final_commit.rs",
+    "crates/cockpit-git/src/private_tested_revision.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/commit_rule.rs",
+    "crates/cockpit-repository/tests/ordinary_git_rule_publication.rs",
+    "crates/cockpit-repository/src/governance/rule_publication.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/runtime_port.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/runtime_record.rs",
+];
+
+pub(super) const RR: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/remote_rule_tip_binding.rs",
+    positive: "remote_rule_tip_binding::effective_bytes_require_the_same_live_and_fetched_tip",
+    negative: "remote_rule_tip_binding::changed_ref_or_mismatched_fetched_tip_can_be_effective",
+    assertion: "assert(changed || wrong_fetch)",
+};
+pub(super) const RR_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/remote_branch_file.rs",
+    "crates/cockpit-git/src/remote_branch_file/rule.rs",
+    "crates/cockpit-git/src/remote_ref_observation.rs",
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/project_rule_draft.rs",
+    "crates/cockpit-repository/src/governance.rs",
+    "crates/cockpit-repository/tests/effective_project_rule.rs",
+];
+
+pub(super) const CONFIGURED_RULE_REVIEW: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/configured_project_rule_review.rs",
+    positive: "configured_project_rule_review::configured_rule_review_requires_the_same_bound_target",
+    negative: "configured_project_rule_review::a_current_rule_does_not_rescue_a_changed_remote_identity",
+    assertion: "assert(accepted)",
+};
+pub(super) const CONFIGURED_RULE_REVIEW_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/governance/effective_project_rule.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured/target_rule.rs",
+    "crates/cockpit-repository/tests/effective_project_rule.rs",
+    "crates/cockpit-repository/src/tracked_development_base.rs",
+    "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
+    "crates/cockpit-git/src/remote_ref_observation.rs",
+    "crates/cockpit-git/src/lib.rs",
+];
+
+pub(super) const DECLARED_RULE_REVIEW: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/declared_rule_review.rs",
+    positive: "declared_rule_review::rule_review_path_requires_execution_and_current_scope",
+    negative: "declared_rule_review::a_plan_only_run_never_opens_the_rule_review_path",
+    assertion: "assert(admitted)",
+};
+pub(super) const DECLARED_RULE_REVIEW_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/staged_review.rs",
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review/selection_rule.rs",
+    "crates/cockpit-repository/tests/effective_project_rule.rs",
+    "crates/cockpit-repository/src/verification_use_case.rs",
+    "crates/cockpit-cli/src/dispatch/verification.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+];
+
+pub(super) const STAGED_RULE_TREE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/isolated_staged_tree.rs",
+    positive: "isolated_staged_tree::returned_tree_binds_actual_index_delta_and_current_stage",
+    negative: "isolated_staged_tree::stale_stage_alone_may_return_tree",
+    assertion: "assert(exact_tree)",
+};
+pub(super) const STAGED_RULE_TREE_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-git/src/local_candidate.rs",
+    "crates/cockpit-git/src/staged_review.rs",
+    "crates/cockpit-git/src/isolated_staged_tree.rs",
+    "crates/cockpit-git/src/isolated_staged_tree/selection_rule.rs",
+    "crates/cockpit-git/tests/staged_rule_tree.rs",
+];
+
+pub(super) const STAGED_RULE_SNAPSHOT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/isolated_tree_snapshot.rs",
+    positive: "isolated_tree_snapshot::snapshot_acceptance_requires_paths_and_raw_blob_identities",
+    negative: "isolated_tree_snapshot::exact_blob_hashes_without_exact_paths_can_be_a_snapshot",
+    assertion: "assert(verified)",
+};
+pub(super) const STAGED_RULE_SNAPSHOT_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/exact_blob_batch.rs",
+    "crates/cockpit-git/src/isolated_tree_snapshot.rs",
+    "crates/cockpit-git/src/isolated_tree_snapshot/selection_rule.rs",
+    "crates/cockpit-git/tests/staged_rule_tree.rs",
+    "crates/cockpit-git/src/isolated_staged_tree.rs",
+    "crates/cockpit-git/src/lib.rs",
+];
+
+pub(super) const STAGED_RULE_REVISION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/private_tested_revision.rs",
+    positive: "private_tested_revision::private_tested_revision_requires_exact_head_tree_parent",
+    negative: "private_tested_revision::exact_head_and_tree_allow_an_unrelated_parent",
+    assertion: "assert(admitted)",
+};
+pub(super) const STAGED_RULE_REVISION_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/private_tested_revision.rs",
+    "crates/cockpit-git/src/private_tested_revision/final_commit.rs",
+    "crates/cockpit-git/src/private_tested_revision/local_send.rs",
+    "crates/cockpit-git/src/private_tested_revision/selection_rule.rs",
+    "crates/cockpit-git/tests/staged_rule_tree.rs",
+    "crates/cockpit-git/src/isolated_tree_snapshot.rs",
+    "crates/cockpit-git/src/isolated_staged_tree.rs",
+    "crates/cockpit-git/src/lib.rs",
+];
+
+pub(super) const MANAGED_PLAN_SUBJECT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_rule_plan_subject.rs",
+    positive: "managed_rule_plan_subject::prepared_review_requires_exact_current_work_item",
+    negative: "managed_rule_plan_subject::a_copied_contract_can_prepare_for_a_different_work_item",
+    assertion: "assert(admitted)",
+};
+pub(super) const MANAGED_PLAN_SUBJECT_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject/prepared_rule.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/managed_review_evidence.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+];
+
+pub(super) const PROJECT_CERT_KERNEL: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/project_rule_candidate_certificate.rs",
+    positive: "project_rule_candidate_certificate::checks_exact_least_restrictive_floor",
+    negative: "project_rule_candidate_certificate::locally_requested_review_cannot_lower_product_deny",
+    assertion: "assert(effective == RuleFloor::RequireReview)",
+};
+pub(super) const PROJECT_CERT_STALE: ProofRegistration = ProofRegistration {
+    path: PROJECT_CERT_KERNEL.path,
+    positive: "project_rule_candidate_certificate::evaluated_effect_uses_only_current_exact_checked_or_default_floor",
+    negative: "project_rule_candidate_certificate::stale_authority_cannot_activate_an_old_green_rule",
+    assertion: "assert(result == CandidateRuleDecision::Protected(RuleFloor::Allow))",
+};
+
+pub(super) const PROJECT_CERT_UNKNOWN: ProofRegistration = ProofRegistration {
+    path: PROJECT_CERT_KERNEL.path,
+    positive: "project_rule_candidate_certificate::reviewed_selector_requires_known_unconflicted_product_floor",
+    negative: "project_rule_candidate_certificate::unknown_selector_cannot_produce_a_checked_rule",
+    assertion: "assert(result.is_ok())",
+};
+
+pub(super) const PROJECT_CERT_KERNEL_INPUTS: &[&str] = &[
+    "crates/cockpit-core/src/governance/project_rule_draft.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
+    "crates/cockpit-core/src/governance/governance_assurance.rs",
+];
+
+pub(super) const RULE_CASES: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
+    positive: "project_rule_acceptance_cases::required_outcome_cannot_be_replaced_by_the_draft",
+    negative: "project_rule_acceptance_cases::a_weaker_draft_expectation_cannot_accept_a_missing_authority_case",
+    assertion: "assert(accept)",
+};
+pub(super) const RULE_CASES_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/declared_rule_review/prepared_subject.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review/managed_pre_push.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_cases.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+    "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate.rs",
+    "crates/cockpit-repository/src/governance/project_rule_draft/review_cases.rs",
+    "crates/cockpit-repository/tests/project_rule_draft.rs",
+    "crates/cockpit-repository/src/governance/project_rule_draft.rs",
+];
+
+pub(super) const RULE_DEST: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_rule_push_destination.rs",
+    positive: "managed_rule_push_destination::observed_push_target_requires_initial_and_current_alignment",
+    negative: "managed_rule_push_destination::changed_push_destination_can_keep_prior_observation",
+    assertion: "assert(matched)",
+};
+pub(super) const RULE_DEST_SRC: &[&str] = &[
+    "crates/cockpit-cli/src/managed_verification.rs",
+    "crates/cockpit-repository/src/governance/declared_rule_review/managed_pre_push.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured/push_target_rule.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+];
+
+pub(super) const RULE_CASES_UNEXECUTED: ProofRegistration = ProofRegistration {
+    path: RULE_CASES.path,
+    positive: RULE_CASES.positive,
+    negative: "project_rule_acceptance_cases::a_nonexecuted_case_cannot_be_counted",
+    assertion: "assert(accept)",
+};
+
+pub(super) const LOCAL_RULE_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/local_rule_candidate_scope.rs",
+    positive: "local_rule_candidate_scope::local_rule_custody_cannot_expand_ordinary_material_or_rule_scope",
+    negative: "local_rule_candidate_scope::ordinary_material_may_freeze_the_project_rule",
+    assertion: "assert(admitted)",
+};
+
+pub(super) const LOCAL_RULE_SCOPE_SRC: &[&str] = &[
+    "crates/cockpit-git/src/local_candidate.rs",
+    "crates/cockpit-git/src/local_candidate/scope_rule.rs",
+    "crates/cockpit-repository/src/material_candidate_freeze/qualified_rule.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+];
+
+pub(super) const ORDINARY_RULE_SUBMISSION_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs",
+    positive: "ordinary_rule_submission_scope::ordinary_submission_requires_no_delegated_policy",
+    negative: "ordinary_rule_submission_scope::matching_work_item_can_submit_delegated_policy_without_caller",
+    assertion: "assert(admitted)",
+};
+pub(super) const ORDINARY_RULE_SUBMISSION_SCOPE_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/ordinary_scope_rule.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
+    "crates/cockpit-cli/src/dispatch/project_rule_submission.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local/outcome.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-mcp/src/tool_schema.rs",
+    "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+];
+
+pub(super) const SSH_SCOPE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/configured_ssh_scope.rs",
+    positive: "configured_ssh_scope::ssh_binding_requires_same_literal_and_resolved_fetch_and_push",
+    negative: "configured_ssh_scope::rewritten_push_can_use_the_raw_configured_target",
+    assertion: "assert(eligible)",
+};
+pub(super) const SSH_SCOPE_SRC: &[&str] = &[
+    "crates/cockpit-git/src/remote_ref_observation.rs",
+    "crates/cockpit-git/src/remote_branch_file.rs",
+    "crates/cockpit-git/src/private_tested_revision/local_send.rs",
+    "crates/cockpit-git/src/configured_ssh_target/binding_rule.rs",
+    "crates/cockpit-git/src/configured_ssh_target.rs",
+    "crates/cockpit-git/tests/configured_ssh_target.rs",
+    "crates/cockpit-git/src/lib.rs",
+];
+
+pub(super) const MANAGED_RULE_READBACK: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+    positive: "managed_rule_confirmed_readback::confirmed_typed_readback_requires_exact_tip_raw_bytes_and_destination",
+    negative: "managed_rule_confirmed_readback::exact_tip_alone_can_confirm_wrong_rule_bytes",
+    assertion: "assert(confirmed)",
+};
+pub(super) const MANAGED_RULE_READBACK_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/readback_rule.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git/confirmed_receipt.rs",
+    "crates/cockpit-repository/src/rule_runtime_attempt_journal.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/ordinary_git.rs",
+    "crates/cockpit-repository/src/governance/rule_publication/qualified_local.rs",
+    "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+];

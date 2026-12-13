@@ -287,6 +287,22 @@ impl CoordinationStore {
         Ok(registration)
     }
 
+    pub(crate) fn read_validated_publication_registration(
+        &self,
+        work_item_id: &str,
+    ) -> Result<WorktreeRegistration, CoordinationError> {
+        let registration = self.read_composition_scope_registration(work_item_id)?;
+        if registration.work_item_id != work_item_id
+            || !registration.runtime.same_identity(&self.runtime)
+        {
+            return Err(CoordinationError::RecoveryRequired(
+                "registered publication Work Item or Runtime identity changed".into(),
+            ));
+        }
+        self.validate_registration_facts(&registration)?;
+        Ok(registration)
+    }
+
     pub fn register(
         &self,
         registration: WorktreeRegistration,

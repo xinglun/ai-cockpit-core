@@ -24,3 +24,48 @@ pub(super) const COMPOSITION_REGISTERED_SCOPE_INPUTS: &[&str] = &[
     "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
     "crates/cockpit-verification/tests/composition.rs",
 ];
+
+pub(crate) const COMPOSITION_SCOPE_CUSTODY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_scope_custody.rs",
+    positive: "composition_scope_custody::covered_scope_cannot_skip_live_or_unproven_owner",
+    negative: "composition_scope_custody::absent_owner_releases_an_armed_scope_without_exact_stop",
+    assertion: "assert(decision.0)",
+};
+pub(crate) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/resource_claim_rule.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/composition_scope_store.rs",
+    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+];
+
+
+pub(crate) const COMPOSITION_SCOPE_HANDOFF: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+    positive: "composition_scope_handoff::waiting_and_human_review_never_replace_stop_evidence",
+    negative: "composition_scope_handoff::active_owner_should_not_require_a_human_handoff",
+    assertion: "assert(status.0)",
+};
+pub(crate) const COMPOSITION_SCOPE_HANDOFF_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/dispatch/collaboration.rs",
+    "crates/cockpit-cli/tests/collaboration_outcome_parity.rs",
+    "crates/cockpit-cli/tests/collaboration_scenario_matrix.rs",
+    "crates/cockpit-cli/tests/collaboration_scenario_matrix/parallel_handoff.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-protocol/src/lib.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/composition_egress.rs",
+    "crates/cockpit-repository/src/composition_scope_store.rs",
+    "crates/cockpit-repository/src/composition_scope_store/tests.rs",
+    "crates/cockpit-repository/src/coordination_store.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/outcome_render.rs",
+    "crates/cockpit-repository/src/resource_claim_rule.rs",
+    "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+    "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
+];
