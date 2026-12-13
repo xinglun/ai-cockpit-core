@@ -1061,6 +1061,13 @@ fn handle_request_for_repo_with_cleanup_discovery(
                     value["invocationStatus"]["guidance"][requested_language(None)].as_str()
             {
                 guidance.to_owned()
+            } else if name == "verify" && value.get("implementerNotices").is_some() {
+                let mut display = value.clone();
+                display
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("implementerNotices");
+                serde_json::to_string(&display).unwrap_or_default()
             } else {
                 serde_json::to_string(&value).unwrap_or_default()
             };
@@ -1346,11 +1353,20 @@ fn verify_for_repo(
             node_id,
         } => {
             validate_id(work_item_id)?;
-            return cockpit_repository::try_plan_current_declared_local_node(
+            let recipient = cockpit_repository::LinkedImplementerRecipient::capture(
+                &root,
+                work_item_id,
+                caller,
+            );
+            let mut plan = cockpit_repository::try_plan_current_declared_local_node(
                 &root, work_item_id, node_id, runtime, caller,
             )
             .map_err(|error| error.to_string())?
-            .ok_or_else(|| "nodeId requires exactly one typed local Contract verification check without workspace expansion".into());
+            .ok_or("nodeId requires exactly one typed local Contract verification check without workspace expansion")?;
+            if let Some(recipient) = recipient {
+                recipient.annotate(runtime, caller, &mut plan);
+            }
+            return Ok(plan);
         }
         VerifyInput::Command {
             work_item_id,
@@ -1363,6 +1379,13 @@ fn verify_for_repo(
     if let Some(work_item_id) = work_item_id {
         validate_id(work_item_id)?;
     }
+    let implementer = if plan_only {
+        work_item_id.and_then(|id| {
+            cockpit_repository::LinkedImplementerRecipient::capture(&root, id, caller)
+        })
+    } else {
+        None
+    };
     let initial_snapshot = if work_item_id.is_some() || plan_only {
         Some(
             cockpit_repository::verification_input_snapshot(&root, work_item_id)
@@ -1509,7 +1532,7 @@ fn verify_for_repo(
         };
         let reused = planned["action"] == "reuse";
         let timeout_seconds = planned["timeoutSeconds"].clone();
-        return Ok(::serde_json::json!({
+        let mut plan = ::serde_json::json!({
             "state": "planned",
             "workItemId": work_item_id,
             "repositoryId": cockpit_repository::repository_id(&root).to_string(),
@@ -1530,7 +1553,11 @@ fn verify_for_repo(
                 "timeoutSeconds": timeout_seconds,
             }],
             "plannedNodes": [planned],
-        }));
+        });
+        if let Some(recipient) = implementer {
+            recipient.annotate(runtime, caller, &mut plan);
+        }
+        return Ok(plan);
     }
     #[cfg(target_os = "macos")]
     let execution_mode = {

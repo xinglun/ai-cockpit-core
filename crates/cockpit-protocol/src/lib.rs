@@ -2916,6 +2916,8 @@ pub struct OutcomeV2 {
     pub finalization: Option<OutcomeFinalizationProjection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_coverage: Option<Box<source_coverage::SourceCoverageAdvisory>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_summary: Option<Box<probe_outcome::ProbeOutcomeSummary>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -3477,6 +3479,7 @@ mod evidence_class_stage_tests {
     }
 }
 
+pub mod probe_outcome;
 pub mod source_coverage;
 
 mod repository_file_size_report;

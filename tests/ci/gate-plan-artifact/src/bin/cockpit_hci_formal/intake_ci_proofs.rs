@@ -678,3 +678,45 @@ pub(super) const MANAGED_RULE_READBACK_SRC: &[&str] = &[
     "crates/cockpit-repository/src/governance/effective_project_rule/configured.rs",
     "crates/cockpit-cli/tests/rule_review_execution.rs",
 ];
+
+const PROBE_OUTCOME_PUBLICATION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-protocol/tests/formal/probe_outcome_publication.rs",
+    positive: "probe_outcome_publication::publication_requires_current_unambiguous_nonempty_evidence",
+    negative: "probe_outcome_publication::stale_or_conflicting_evidence_can_be_published",
+    assertion: "assert(stale || conflicting)",
+};
+
+const PROBE_OUTCOME_PUBLICATION_INPUTS: &[&str] = &[
+    "crates/cockpit-protocol/src/probe_outcome.rs",
+    "crates/cockpit-protocol/src/probe_outcome_publish_rule.rs",
+    "crates/cockpit-repository/src/project_governance/linked_update.rs",
+    "crates/cockpit-repository/src/lifecycle/finish.rs",
+    "crates/cockpit-repository/src/repository_facade/outcome_observation.rs",
+    "crates/cockpit-cli/tests/verify_rejected_route_parity.rs",
+];
+
+pub(super) const PROBE_OUTCOME_PUBLICATION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "probeOutcomePublication",
+    &PROBE_OUTCOME_PUBLICATION,
+    PROBE_OUTCOME_PUBLICATION_INPUTS,
+);
+
+pub(in super::super) const FILE_SIZE_EXIT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/file_size_exit.rs",
+    positive: "file_size_exit::select_file_size_exit",
+    negative: "file_size_exit::an_unobserved_hard_gate_can_continue",
+    assertion: "assert(exit is Continue)",
+};
+pub(in super::super) const FILE_SIZE_NATIVE_GATE: &str = "ci_hci_file_size_native_feedback";
+pub(in super::super) const FILE_SIZE_NATIVE: &str =
+    "file_size_is_reported_immediately_in_cli_and_mcp_for_core_and_object_repositories";
+pub(in super::super) const FILE_SIZE_PRODUCERS: &[&str] = &[
+    "crates/cockpit-core/src/file_size_exit_rule.rs",
+    "crates/cockpit-core/src/file_size_policy.rs",
+    "crates/cockpit-repository/src/repository_file_size.rs",
+    "crates/cockpit-repository/src/verification_use_case.rs",
+    "crates/cockpit-repository/src/lifecycle/finish.rs",
+    "crates/cockpit-cli/tests/committed_scope_admission.rs",
+    "crates/cockpit-git/src/committed_file_sizes.rs",
+    "crates/cockpit-core/src/core_source_file_budget.rs",
+];

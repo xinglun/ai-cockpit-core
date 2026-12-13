@@ -1,7 +1,7 @@
 mod committed_file_sizes;
 mod configured_ssh_target;
-pub use configured_ssh_target::CanonicalSshTarget;
 pub use committed_file_sizes::CommittedFileSizeInventory;
+pub use configured_ssh_target::CanonicalSshTarget;
 mod exact_blob_batch;
 #[cfg(test)]
 mod governance_ref_cas;

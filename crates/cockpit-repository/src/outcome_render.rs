@@ -2,6 +2,7 @@ mod presentation;
 pub(super) use presentation::localized_report_usage_items;
 use presentation::*;
 mod file_size;
+mod probe_summary;
 mod source_coverage;
 
 use cockpit_core::{DecisionState, Digest};
@@ -1501,6 +1502,13 @@ fn render_with_finish_usage_reference(
             normalized_language(language),
         ));
     }
+    if let Some(summary) = input.outcome.probe_summary.as_deref() {
+        body.push_str("\n\n");
+        body.push_str(&probe_summary::render(
+            summary,
+            normalized_language(language),
+        ));
+    }
     body
 }
 
@@ -1882,9 +1890,10 @@ fn prepare_archive_outcome_transport_bound(
         path: outcome_path.clone(),
         source,
     })?;
+    let outcome_matches_manifest = manifest["files"]["outcomeDigest"].as_str()
+        == Some(Digest::sha256_bytes(&outcome_bytes).as_str());
     if (expected_archive_identity.is_some() || allows_initial_host_dispatch)
-        && manifest["files"]["outcomeDigest"].as_str()
-            != Some(Digest::sha256_bytes(&outcome_bytes).as_str())
+        && !outcome_matches_manifest
     {
         return Err(ObserverError::State {
             path: outcome_path,
@@ -1896,7 +1905,7 @@ fn prepare_archive_outcome_transport_bound(
             path: outcome_path.clone(),
             message: format!("archived Outcome is not valid JSON: {error}"),
         })?;
-    let outcome: OutcomeV2 = serde_json::from_value(archived_outcome_v2_value(&legacy_outcome))
+    let mut outcome: OutcomeV2 = serde_json::from_value(archived_outcome_v2_value(&legacy_outcome))
         .map_err(|error| ObserverError::State {
             path: outcome_path.clone(),
             message: format!("archived Outcome does not match the current protocol: {error}"),
@@ -1908,6 +1917,9 @@ fn prepare_archive_outcome_transport_bound(
             path: outcome_path,
             message: "archived Outcome identity does not match the repository or Work Item".into(),
         });
+    }
+    if outcome_matches_manifest {
+        outcome.probe_summary = super::frozen_finish_probe_summary(&verified);
     }
     let input = archive_outcome_render_input(outcome, legacy_outcome, &manifest);
     let language = normalized_language(language).to_owned();

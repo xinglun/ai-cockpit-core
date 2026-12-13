@@ -296,6 +296,11 @@ fn ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller
         &checkout,
         &["finish", "--id", id, "--task-caller", caller_path],
     );
+    assert!(
+        read(&checkout.join(format!(".ai/work-items/active/{id}.outcome.json")))
+            .get("probeSummary")
+            .is_none()
+    );
     cli(
         &checkout,
         &["archive", "--id", id, "--task-caller", caller_path],
@@ -385,4 +390,590 @@ fn ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller
     }
     assert_eq!(fs::read(&held).unwrap(), b"unpreserved fixture data");
     assert_eq!(fs::read(&close).unwrap(), original_close);
+}
+
+#[test]
+fn linked_declaration_is_enforced_at_finish_not_during_verification() {
+    run_linked_finish_case(true);
+    run_linked_finish_case(false);
+}
+
+fn run_linked_finish_case(corrected: bool) {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap().join("checkout");
+    initialize(&root);
+    cli(&root, &["attach"]);
+    commit(&root);
+    let id = "WI-PARITY-LINKED-VERIFY";
+    let policy_path = ".ai/project/profile-policy.json";
+    let old = "src/orders.ts";
+    let new = "src/purchases.ts";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".ai/project")).unwrap();
+    fs::write(root.join(old), "export const orderLimit = 42;\n").unwrap();
+    let policy = |critical: &str| {
+        let snapshot = cockpit_git::GitRepository::discover(&root)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "repositoryId": cockpit_repository::repository_id(&root),
+            "repositorySnapshotDigest": cockpit_repository::snapshot_digest(&snapshot).unwrap(),
+            "approvedBoundaries": {
+                "productionRoots": ["src"], "featureRoots": [], "testRoots": [],
+                "generatedPaths": [], "criticalPaths": [critical]
+            },
+            "criticalDomains": [], "reviewRequirements": [], "unknowns": []
+        }))
+        .unwrap()
+    };
+    fs::write(root.join(policy_path), policy(old)).unwrap();
+    commit(&root);
+    cli(
+        &root,
+        &[
+            "start",
+            "--id",
+            id,
+            "--intent",
+            "Rename a critical source file",
+            "--goal",
+            "Keep critical declarations current",
+            "--scope",
+            "src/**",
+            "--scope",
+            policy_path,
+            "--authority",
+            "authorized",
+            "--acceptance",
+            "Do not verify a candidate with stale declarations",
+            "--required-evidence",
+            "verification",
+        ],
+    );
+    let contract = root.join(format!(".ai/work-items/active/{id}.contract.json"));
+    cli(
+        &root,
+        &["preflight", "--contract", contract.to_str().unwrap()],
+    );
+    cli(&root, &["checkpoint", "--id", id]);
+    let refresh_if_needed = || {
+        let status = cli(&root, &["work-item", "status", "--id", id, "--json"]);
+        if status["safeActions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "run_preflight")
+        {
+            cli(
+                &root,
+                &["preflight", "--contract", contract.to_str().unwrap()],
+            );
+        }
+    };
+    let cli_verify = |plan_only| {
+        let mut args = vec!["verify", "--work-item", id, "--command", "true"];
+        if plan_only {
+            args.push("--plan-only");
+        }
+        cli_output(&root, &args)
+    };
+    let mcp_verify = |plan_only| {
+        mcp(
+            &root,
+            "verify",
+            json!({"workItemId":id,"command":"true","planOnly":plan_only}),
+        )
+    };
+    let unbound: cockpit_protocol::TaskAuthorizationCaller = serde_json::from_value(json!({
+        "schemaVersion":1,"actor":"agent:test","authoritySource":"fixture","assurance":"self_declared"
+    })).unwrap();
+    assert!(
+        cockpit_repository::LinkedImplementerRecipient::capture(&root, id, Some(&unbound))
+            .is_none()
+    );
+    let assert_plans = || {
+        let command = cli_verify(true);
+        let tool = mcp_verify(true);
+        assert!(command.status.success(), "{command:?}");
+        assert_eq!(tool["result"]["isError"], false, "{tool}");
+        let cli_result: Value = serde_json::from_slice(&command.stdout).unwrap();
+        assert_eq!(cli_result["state"], "planned", "{cli_result}");
+        assert_eq!(
+            tool["result"]["structuredContent"]["state"], "planned",
+            "{tool}"
+        );
+        assert_eq!(
+            tool["result"]["structuredContent"]["processesSpawned"], 0,
+            "{tool}"
+        );
+    };
+    assert_plans();
+    git(&root, &["mv", old, new]);
+    assert!(git(&root, &["diff", "--cached", "--name-status"]).contains("R100"));
+    for plan_only in [true, false] {
+        let command = cli_verify(plan_only);
+        let tool = mcp_verify(plan_only);
+        assert!(!command.status.success() && tool["result"]["isError"] == true);
+        for diagnostic in [
+            String::from_utf8(command.stderr).unwrap(),
+            tool["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ] {
+            assert!(
+                diagnostic.contains("material_candidate_not_committed"),
+                "{diagnostic}"
+            );
+        }
+    }
+    let evidence = attempts(&root, id);
+    assert!(!evidence.is_empty());
+    for bytes in evidence.values() {
+        let attempt: Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(attempt["state"], "precondition_rejected", "{attempt}");
+        assert_eq!(attempt["processesSpawned"], 0, "{attempt}");
+    }
+    assert!(
+        !root
+            .join(format!(".ai/evidence/{id}.verification.json"))
+            .exists()
+    );
+
+    let before = cockpit_repository::verification_input_snapshot(&root, Some(id)).unwrap();
+    let before_digest = cockpit_repository::snapshot_digest(&before).unwrap();
+    fs::write(root.join(policy_path), policy(new)).unwrap();
+    git(&root, &["add", policy_path]);
+    let after = cockpit_repository::verification_input_snapshot(&root, Some(id)).unwrap();
+    assert_eq!(before.head, after.head);
+    assert_eq!(
+        before_digest,
+        cockpit_repository::snapshot_digest(&after).unwrap()
+    );
+    if !corrected {
+        git(
+            &root,
+            &[
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                policy_path,
+            ],
+        );
+    }
+    commit(&root);
+    refresh_if_needed();
+    assert_plans();
+    let controls = mcp(
+        &root,
+        "work_item_controls",
+        json!({"workItemId":id,"controls":{
+            "acceptanceEvidence":[{"acceptanceId":"A1","evidence":[{"type":"test","path":new,"locator":"Synthetic rules are present","verification":"passed"}]}],
+            "intentAlignment":{"state":"resolved","evidence":[new]}
+        }}),
+    );
+    assert_eq!(controls["result"]["isError"], false, "{controls}");
+    let cli_actual = cli_verify(false);
+    let mcp_actual = mcp_verify(false);
+    assert!(cli_actual.status.success(), "{cli_actual:?}");
+    assert_eq!(mcp_actual["result"]["isError"], false, "{mcp_actual}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cli_actual.stdout).unwrap()["passed"],
+        true
+    );
+    assert_eq!(mcp_actual["result"]["structuredContent"]["passed"], true);
+    let active = root.join(".ai/work-items/active");
+    let outcome_path = active.join(format!("{id}.outcome.json"));
+    let summary_path = active.join(format!("{id}.summary.json"));
+    assert!(
+        !outcome_path.exists(),
+        "ordinary internal verification must not publish a terminal human Outcome"
+    );
+    assert_eq!(read(&summary_path)["state"], "checkpointed");
+    let finish = cli_output(&root, &["finish", "--id", id]);
+    if corrected {
+        assert!(finish.status.success(), "corrected case: {finish:?}");
+        assert_eq!(read(&summary_path)["state"], "finish_ready");
+        let persisted = read(&outcome_path);
+        let probes = &persisted["probeSummary"];
+        assert_eq!(
+            probes["observed"].as_array().map(Vec::len),
+            Some(1),
+            "{persisted}"
+        );
+        assert_eq!(
+            probes["updated"].as_array().map(Vec::len),
+            Some(1),
+            "{probes}"
+        );
+        assert_eq!(probes["remaining"], json!([]), "{probes}");
+        assert_ne!(
+            probes["observed"][0]["evidenceDigest"],
+            probes["updated"][0]["evidenceDigest"]
+        );
+        assert_eq!(probes["updated"][0]["evidenceRef"], policy_path);
+        assert_eq!(probes["binding"]["workItemId"], id);
+        let view = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en"}),
+        );
+        assert_eq!(view["result"]["isError"], false, "{view}");
+        assert_eq!(
+            view["result"]["structuredContent"]["outcome"]["probeSummary"], *probes,
+            "{view}"
+        );
+        assert!(
+            view["result"]["structuredContent"]["humanHandoff"]
+                .as_str()
+                .unwrap()
+                .contains("1 observed, 1 recorded updates, 0 recorded remaining")
+        );
+        let rendered = cli(&root, &["work-item", "outcome", "--id", id, "--json"]);
+        assert_eq!(rendered["probeSummary"], *probes, "{rendered}");
+        let policy_bytes = fs::read(root.join(policy_path)).unwrap();
+        let policy_digest = cockpit_core::Digest::sha256_bytes(&policy_bytes);
+        assert_eq!(
+            probes["binding"]["declarationPolicyDigest"],
+            policy_digest.to_string()
+        );
+        assert_eq!(
+            probes["updated"][0]["evidenceDigest"],
+            policy_digest.to_string()
+        );
+        let bound_source =
+            cockpit_repository::verification_input_snapshot(&root, Some(id)).unwrap();
+        let mut altered = policy_bytes.clone();
+        altered.push(b'\n');
+        fs::write(root.join(policy_path), altered).unwrap();
+        let same_source = cockpit_repository::verification_input_snapshot(&root, Some(id)).unwrap();
+        assert_eq!(
+            cockpit_repository::snapshot_digest(&bound_source).unwrap(),
+            cockpit_repository::snapshot_digest(&same_source).unwrap()
+        );
+        let stale_view = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en"}),
+        );
+        assert_eq!(stale_view["result"]["isError"], false, "{stale_view}");
+        assert!(
+            stale_view["result"]["structuredContent"]["outcome"]
+                .get("probeSummary")
+                .is_none(),
+            "{stale_view}"
+        );
+        assert_eq!(read(&outcome_path), persisted);
+        fs::write(root.join(policy_path), policy_bytes).unwrap();
+        let archive_delivery = cli(
+            &root,
+            &["archive", "--id", id, "--language", "en", "--json"],
+        );
+        let guidance = cli_output(&root, &["agent", "first-start"]);
+        assert!(guidance.status.success());
+        let guidance = String::from_utf8(guidance.stdout).unwrap();
+        assert!(
+            guidance
+                .contains("Post the official summary as your reply in your current conversation")
+        );
+        assert!(guidance.contains("name the recorded updates and remaining items"));
+        assert!(guidance.contains("not evidence of zero findings"));
+        let handoff = &archive_delivery["conversationHandoff"];
+        assert_eq!(handoff["action"], "present_outcome_summary_now");
+        assert_eq!(handoff["audience"], "current_conversation");
+        assert_eq!(
+            handoff["archiveIdentity"],
+            archive_delivery["outcomeDelivery"]["archiveIdentity"]
+        );
+        let facts = archive_delivery
+            .pointer(handoff["inlineSummary"]["factsRef"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(facts["probeSummary"], *probes);
+        assert!(
+            facts["probeSummary"]["updated"][0]["probeId"]
+                .as_str()
+                .is_some_and(|name| name.contains(old) && name.contains(new))
+        );
+        let delivered = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en","delivery":true}),
+        );
+        assert_eq!(delivered["result"]["isError"], false, "{delivered}");
+        let mcp_delivery = &delivered["result"]["structuredContent"];
+        assert_eq!(
+            archive_delivery["assistantMessageEvents"],
+            mcp_delivery["assistantMessageEvents"]
+        );
+        for handoff in [&archive_delivery, mcp_delivery] {
+            let events = handoff["assistantMessageEvents"].as_array().unwrap();
+            let segments = handoff["outcomeDelivery"]["segments"].as_array().unwrap();
+            assert_eq!(events.len(), segments.len());
+            assert!(events.iter().zip(segments).all(|(event, segment)| {
+                event["event"] == "assistant_message"
+                    && event["segment"] == *segment
+                    && segment["workItemId"] == id
+            }));
+            assert!(events.iter().any(|event| {
+                event["segment"]["body"].as_str().is_some_and(|body| {
+                    body.contains("1 observed, 1 recorded updates, 0 recorded remaining")
+                })
+            }));
+            assert_eq!(handoff["hostDeliveryMode"], "full_handoff_only");
+            assert_eq!(handoff["hostDisplayConfirmation"], "unknown");
+        }
+        let archive_outcome = root.join(format!(".ai/work-items/archive/{id}.outcome.json"));
+        let frozen = read(&archive_outcome);
+        assert_eq!(frozen["probeSummary"], *probes);
+        fs::remove_file(root.join(policy_path)).unwrap();
+        let archived = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en"}),
+        );
+        assert_eq!(archived["result"]["isError"], false, "{archived}");
+        assert_eq!(
+            archived["result"]["structuredContent"]["outcome"]["probeSummary"],
+            *probes
+        );
+        let archived_cli = cli(&root, &["work-item", "outcome", "--id", id, "--json"]);
+        assert_eq!(archived_cli["probeSummary"], *probes);
+        assert_eq!(read(&archive_outcome), frozen);
+        let mut corrupt = frozen;
+        corrupt["probeSummary"]["observed"] = json!([]);
+        fs::write(&archive_outcome, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        let unbound = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en"}),
+        );
+        assert!(
+            unbound["result"]["structuredContent"]["outcome"]
+                .get("probeSummary")
+                .is_none(),
+            "{unbound}"
+        );
+        let corrupt_delivery = mcp(
+            &root,
+            "work_item_outcome",
+            json!({"workItemId":id,"language":"en","delivery":true}),
+        );
+        assert_eq!(
+            corrupt_delivery["result"]["isError"], true,
+            "{corrupt_delivery}"
+        );
+        assert!(
+            corrupt_delivery["result"]["structuredContent"]
+                .get("assistantMessageEvents")
+                .is_none(),
+            "{corrupt_delivery}"
+        );
+        assert_eq!(read(&archive_outcome), corrupt);
+
+        return;
+    }
+    assert!(
+        !finish.status.success(),
+        "stale committed declaration admitted at finish"
+    );
+    assert_eq!(read(&summary_path)["state"], "checkpointed");
+    let outcome = read(&outcome_path);
+    assert_eq!(outcome["decisionState"], "red", "{outcome}");
+    let view = mcp(
+        &root,
+        "work_item_outcome",
+        json!({"workItemId":id,"language":"en"}),
+    );
+    assert_eq!(view["result"]["isError"], false, "{view}");
+    let presented = view["result"]["structuredContent"].to_string();
+    for expected in [old, policy_path] {
+        assert!(
+            presented.contains(expected),
+            "{expected:?} missing from Outcome: {view}"
+        );
+    }
+}
+
+#[test]
+fn linked_notice_is_returned_only_to_the_current_implementer_plan() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap().join("checkout");
+    initialize(&root);
+    cli(&root, &["attach"]);
+    commit(&root);
+    let id = "WI-PARITY-NOTICE";
+    let declaration = ".ai/project/profile-policy.json";
+    let reference = "src/orders.ts";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".ai/project")).unwrap();
+    fs::write(root.join(reference), "export const orderLimit = 42;\n").unwrap();
+    let snapshot = cockpit_git::GitRepository::discover(&root)
+        .unwrap()
+        .snapshot()
+        .unwrap();
+    fs::write(root.join(declaration), serde_json::to_vec(&json!({
+        "schemaVersion":1, "repositoryId":cockpit_repository::repository_id(&root),
+        "repositorySnapshotDigest":cockpit_repository::snapshot_digest(&snapshot).unwrap(),
+        "approvedBoundaries":{"productionRoots":["src"],"featureRoots":[],"testRoots":[],"generatedPaths":[],"criticalPaths":[reference]},
+        "criticalDomains":[],"reviewRequirements":[],"unknowns":[]
+    })).unwrap()).unwrap();
+    commit(&root);
+    let caller = json!({"schemaVersion":1,"actor":"agent:linked-fixture","authoritySource":"conversation:linked-fixture","assurance":"self_declared"});
+    let caller_path = fixture.path().join("caller.json");
+    fs::write(&caller_path, serde_json::to_vec(&caller).unwrap()).unwrap();
+    let policy_path = fixture.path().join("task-policy.json");
+    fs::write(&policy_path, serde_json::to_vec(&json!({
+        "schemaVersion":1,"agentActor":caller["actor"],"authoritySource":caller["authoritySource"],
+        "allowedActions":["checkpoint","run_preflight","run_verification","record_governance_controls"],
+        "closeoutActions":[],"publicTarget":null
+    })).unwrap()).unwrap();
+    cli(
+        &root,
+        &[
+            "start",
+            "--id",
+            id,
+            "--intent",
+            "Rename synthetic source",
+            "--goal",
+            "Keep project declarations current",
+            "--scope",
+            "src/**",
+            "--scope",
+            declaration,
+            "--authority",
+            "authorized",
+            "--acceptance",
+            "Fixture source remains valid",
+            "--verification",
+            "true",
+            "--required-evidence",
+            "verification",
+            "--task-authorization",
+            policy_path.to_str().unwrap(),
+        ],
+    );
+    let active = root.join(".ai/work-items/active");
+    let contract = active.join(format!("{id}.contract.json"));
+    let summary = active.join(format!("{id}.summary.json"));
+    cli(
+        &root,
+        &["preflight", "--contract", contract.to_str().unwrap()],
+    );
+    let seen = read(&summary);
+    let doc = read(&contract);
+    let reviewed = mcp(
+        &root,
+        "work_item_controls",
+        json!({"workItemId":id,"controls":{"decisionEvidence":{
+            "schemaVersion":1,"decisionId":"contract-preflight-review","decision":"confirm_review",
+            "workItemId":id,"repositoryId":doc["repositoryId"],
+            "contractDigest":seen["preflightContractDigest"],"preflightDecisionDigest":seen["preflightDecisionDigest"],
+            "repositorySnapshotDigest":seen["preflightRepositorySnapshotDigest"],"recordedAt":seen["preflightAt"],
+            "recordedBy":"human:synthetic-fixture","reason":"Synthetic fixture only.",
+        }}}),
+    );
+    assert_eq!(reviewed["result"]["isError"], false, "{reviewed}");
+    let caller_path = caller_path.to_str().unwrap();
+    cli(
+        &root,
+        &["checkpoint", "--id", id, "--task-caller", caller_path],
+    );
+    git(&root, &["mv", reference, "src/purchases.ts"]);
+    commit(&root);
+    cli(
+        &root,
+        &[
+            "preflight",
+            "--contract",
+            contract.to_str().unwrap(),
+            "--task-caller",
+            caller_path,
+        ],
+    );
+
+    let read_only = fs::read(&summary).unwrap();
+    let cli_plan = cli(
+        &root,
+        &[
+            "verify",
+            "--work-item",
+            id,
+            "--command",
+            "true",
+            "--plan-only",
+            "--task-caller",
+            caller_path,
+        ],
+    );
+    let response = mcp(
+        &root,
+        "verify",
+        json!({"workItemId":id,"command":"true","planOnly":true,"taskCaller":caller}),
+    );
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let mcp_plan = &response["result"]["structuredContent"];
+    let notice = &cli_plan["implementerNotices"][0];
+    assert_eq!(notice["kind"], "linked_declaration_stale", "{cli_plan}");
+    assert_eq!(notice["reference"], reference, "{notice}");
+    assert_eq!(notice["declaration"], declaration, "{notice}");
+    assert_eq!(notice["workItemId"], id, "{notice}");
+    assert!(notice["projectPolicyDigest"].is_string(), "{notice}");
+    assert_eq!(
+        mcp_plan["implementerNotices"],
+        cli_plan["implementerNotices"]
+    );
+    assert!(
+        !response["result"]["content"]
+            .to_string()
+            .contains("implementerNotices")
+    );
+    let task_caller: cockpit_protocol::TaskAuthorizationCaller =
+        serde_json::from_value(caller.clone()).unwrap();
+    let runtime = cockpit_protocol::RuntimeContext {
+        runtime_version: cli_plan["runtimeVersion"].as_str().unwrap().into(),
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: cli_plan["runtimeDigest"].as_str().unwrap().parse().unwrap(),
+    };
+    for (key, changed) in [
+        ("workItemId", "WI-SIBLING"),
+        ("repositorySnapshotDigest", "wrong"),
+    ] {
+        let recipient =
+            cockpit_repository::LinkedImplementerRecipient::capture(&root, id, Some(&task_caller))
+                .unwrap();
+        let mut replay = cli_plan.clone();
+        replay.as_object_mut().unwrap().remove("implementerNotices");
+        replay[key] = json!(changed);
+        recipient.annotate(&runtime, Some(&task_caller), &mut replay);
+        assert!(replay.get("implementerNotices").is_none(), "{replay}");
+    }
+    for plan in [&cli_plan, mcp_plan] {
+        assert_eq!(plan["processesSpawned"], 0);
+        assert_eq!(plan["state"], "planned");
+    }
+
+    let mut wrong = caller.clone();
+    wrong["actor"] = json!("agent:wrong");
+    for (target, claim) in [
+        (id, wrong),
+        (id, Value::Null),
+        ("WI-SIBLING", caller.clone()),
+    ] {
+        let mut args = json!({"workItemId":target,"command":"true","planOnly":true});
+        if !claim.is_null() {
+            args["taskCaller"] = claim;
+        }
+        let checked = mcp(&root, "verify", args);
+        assert!(
+            !checked.to_string().contains("implementerNotices"),
+            "{checked}"
+        );
+        assert!(!checked.to_string().contains(reference), "{checked}");
+    }
+    assert_eq!(fs::read(&summary).unwrap(), read_only);
+    assert!(!active.join(format!("{id}.outcome.json")).exists());
 }

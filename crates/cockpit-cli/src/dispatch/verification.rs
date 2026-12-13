@@ -57,6 +57,13 @@ pub(super) fn run_verification_command(
         other => VerificationStage::parse(other).map_err(|error| anyhow::anyhow!(error))?,
     };
     let root = std::fs::canonicalize(&repo).context("canonicalize repository")?;
+    let implementer = if plan_only && stage == VerificationStage::Task && !archived_recovery {
+        work_item.as_deref().and_then(|id| {
+            cockpit_repository::LinkedImplementerRecipient::capture(&root, id, task_caller.as_ref())
+        })
+    } else {
+        None
+    };
     if plan_only
         && stage == VerificationStage::Task
         && !archived_recovery
@@ -67,7 +74,7 @@ pub(super) fn run_verification_command(
         && timeout_seconds.is_none()
         && base_revision.is_none()
         && let (Some(work_item_id), [node_id]) = (work_item.as_deref(), node.as_slice())
-        && let Some(plan) = cockpit_repository::try_plan_current_declared_local_node(
+        && let Some(mut plan) = cockpit_repository::try_plan_current_declared_local_node(
             &root,
             work_item_id,
             node_id,
@@ -75,6 +82,9 @@ pub(super) fn run_verification_command(
             task_caller.as_ref(),
         )?
     {
+        if let Some(recipient) = implementer {
+            recipient.annotate(&runtime_context, task_caller.as_ref(), &mut plan);
+        }
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
@@ -483,7 +493,7 @@ pub(super) fn run_verification_command(
             .iter()
             .filter(|node| node["action"] == "reuse")
             .count();
-        let plan = ::serde_json::json!({
+        let mut plan = ::serde_json::json!({
             "coverageManifest": coverage_manifest,
             "declaredCoverage": declared_coverage,
             "requests": requests.iter().zip(&planned_nodes).map(|(request, node)| ::serde_json::json!({
@@ -510,6 +520,9 @@ pub(super) fn run_verification_command(
                 .unwrap_or(cockpit_verification::DEFAULT_EXECUTION_SECONDS),
             "plannedNodes": planned_nodes,
         });
+        if let Some(recipient) = implementer {
+            recipient.annotate(&runtime_context, task_caller.as_ref(), &mut plan);
+        }
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }

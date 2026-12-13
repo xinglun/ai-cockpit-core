@@ -345,6 +345,12 @@ fn finish_work_item_internal_unlocked(
         message,
     })?;
     super::super::require_outcome_usage_policy(&projection_policy, &contract, &summary_path)?;
+    super::super::project_governance::require_linked_submission(
+        &root,
+        &contract,
+        &snapshot,
+        &contract_hash,
+    )?;
     if evidence["runtimeVersion"].as_str()
         != Some(projection_policy.producer_runtime_version.as_str())
         || serde_json::from_value::<Digest>(evidence["runtimeDigest"].clone()).ok()
@@ -513,6 +519,18 @@ fn finish_work_item_internal_unlocked(
                 message: error.to_string(),
             })?;
     }
+    let probe_summary = super::super::project_governance::completed_linked_update(
+        &root,
+        &contract,
+        &snapshot,
+        &contract_hash,
+        &current_digest,
+    )
+    .and_then(|report| {
+        let digest = cockpit_protocol::digest_json(&report).ok()?;
+        summary["lifecycleFacts"]["finish"]["probeSummaryDigest"] = digest.to_string().into();
+        Some(report)
+    });
     let evidence_ref = format!(".ai/evidence/{work_item_id}.verification.json");
     let task_report = task_outcome_report(TaskOutcomeReportInput {
         root: &root,
@@ -601,6 +619,7 @@ fn finish_work_item_internal_unlocked(
     let outcome_v2 = OutcomeV2 {
         schema_version: 2,
         source_coverage: super::super::core_source_coverage::for_outcome(&root, work_item_id, &snapshot),
+        probe_summary,
         repository_id: contract.repository_id.clone(),
         work_item_id: work_item_id.into(),
         state: OutcomeState::Verified,

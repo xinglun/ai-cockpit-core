@@ -1509,6 +1509,7 @@ mod tests {
     fn native_gate_commands_accept_only_the_registered_test_shapes() {
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
+        let mut mismatches = Vec::new();
         for (id, expected) in GATES {
             let gate = manifest["gates"]
                 .as_array()
@@ -1517,9 +1518,11 @@ mod tests {
                 .find(|gate| gate["id"] == *id)
                 .expect("registered gate");
             let command: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
-            validate_native_gate_command(id, &command, expected)
-                .unwrap_or_else(|error| panic!("{id}: {command:?}: {error:#}"));
+            if let Err(error) = validate_native_gate_command(id, &command, expected) {
+                mismatches.push(format!("{id}: {command:?}: {error:#}"));
+            }
         }
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
 
     #[test]

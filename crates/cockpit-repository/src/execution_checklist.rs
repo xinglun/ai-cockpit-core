@@ -1046,6 +1046,93 @@ mod tests {
     }
 
     #[test]
+    fn submission_gate_requires_the_same_wi_to_update_a_removed_declared_critical_path() {
+        let fixture = crate::tests::initialized_git_fixture();
+        let root = fixture.path();
+        let policy_path = ".ai/project/profile-policy.json";
+        let old = "src/orders.rs";
+        let new = "src/purchases.rs";
+        fs::create_dir_all(root.join(".ai/project")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join(".gitignore"), ".ai/work-items/\n").unwrap();
+        let policy = |path: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 1,
+                "repositoryId": crate::repository_id(root),
+                "repositorySnapshotDigest": crate::snapshot_digest(
+                    &GitRepository::discover(root).unwrap().snapshot().unwrap()
+                ).unwrap(),
+                "approvedBoundaries": {
+                    "productionRoots": ["src"],
+                    "featureRoots": [],
+                    "testRoots": [],
+                    "generatedPaths": [],
+                    "criticalPaths": [path]
+                },
+                "criticalDomains": [],
+                "reviewRequirements": [],
+                "unknowns": []
+            }))
+            .unwrap()
+        };
+        fs::write(root.join(policy_path), policy(old)).unwrap();
+        fs::write(root.join(old), "business rules").unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ]);
+        let mut active = contract(&["src/**", policy_path]);
+        active.base_revision = git(&["rev-parse", "HEAD"]);
+        let contract_path = root.join(".ai/work-items/active/WI-990-checklist.contract.json");
+        fs::create_dir_all(contract_path.parent().unwrap()).unwrap();
+        fs::write(contract_path, serde_json::to_vec(&active).unwrap()).unwrap();
+        let verify_submission = || {
+            let snapshot = pre_push_snapshot(root, &active).unwrap();
+            crate::project_governance::require_linked_submission(
+                root,
+                &active,
+                &snapshot,
+                &crate::contract_digest(&contract_path).unwrap(),
+            )
+        };
+
+        fs::write(root.join("src/unrelated.rs"), "unrelated change").unwrap();
+        assert!(verify_submission().is_ok());
+
+        fs::rename(root.join(old), root.join(new)).unwrap();
+        git(&["add", "-A"]);
+        let error = verify_submission()
+            .expect_err("a proven invalidated critical path must be reported before submission");
+        let message = error.to_string();
+        assert!(message.contains(policy_path), "{message}");
+        assert!(message.contains(old), "{message}");
+
+        fs::write(root.join(policy_path), policy(new)).unwrap();
+        git(&["add", policy_path]);
+        assert!(verify_submission().is_ok());
+
+        git(&["rm", "-f", "--", policy_path]);
+        let removed = verify_submission()
+            .expect_err("removing the same declaration cannot satisfy linked maintenance");
+        assert!(removed.to_string().contains(policy_path), "{removed}");
+    }
+
+    #[test]
     fn missing_committed_core_manifest_is_advisory_and_never_skips_affected_pre_push_checks() {
         let mut cases = [
             (crate::tests::initialized_git_fixture(), false),

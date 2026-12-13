@@ -13,7 +13,10 @@ use intake_composition_scope_proofs::{
 
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;
-pub(super) use intake_ci_proofs::TEST_FINDING_REVIEW_RECORD_INPUTS;
+pub(super) use intake_ci_proofs::{
+    FILE_SIZE_EXIT, FILE_SIZE_NATIVE, FILE_SIZE_NATIVE_GATE, FILE_SIZE_PRODUCERS,
+    TEST_FINDING_REVIEW_RECORD_INPUTS,
+};
 use intake_ci_proofs::{
     ASSURANCE, ASSURANCE_INPUTS, DRAFT, DRAFT_SRC, GIT_EFFECT, GIT_EFFECT_AUDIT,
     GIT_EFFECT_AUDIT_SRC, GIT_EFFECT_HOST, GIT_EFFECT_HOST_SRC, GIT_EFFECT_SRC,
@@ -1367,27 +1370,6 @@ pub(super) const TEST_FINDING_REVIEW_RECORD: ProofRegistration = ProofRegistrati
     negative: "test_finding_review_record::stale_test_plan_does_not_allow_manual_review",
     assertion: "assert(reviewable)",
 };
-pub(super) const FILE_SIZE_EXIT: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-core/tests/formal/file_size_exit.rs",
-    positive: "file_size_exit::select_file_size_exit",
-    negative: "file_size_exit::an_unobserved_hard_gate_can_continue",
-    assertion: "assert(exit is Continue)",
-};
-pub(super) const FILE_SIZE_NATIVE_GATE: &str = "ci_hci_file_size_native_feedback";
-pub(super) const FILE_SIZE_NATIVE: &str =
-    "file_size_is_reported_immediately_in_cli_and_mcp_for_core_and_object_repositories";
-pub(super) const FILE_SIZE_PRODUCERS: &[&str] = &[
-    "crates/cockpit-core/src/file_size_exit_rule.rs",
-    "crates/cockpit-core/src/file_size_policy.rs",
-    "crates/cockpit-repository/src/repository_file_size.rs",
-    "crates/cockpit-repository/src/verification_use_case.rs",
-    "crates/cockpit-repository/src/lifecycle/finish.rs",
-    "crates/cockpit-cli/tests/committed_scope_admission.rs",
-    "crates/cockpit-git/src/committed_file_sizes.rs",
-    "crates/cockpit-core/src/core_source_file_budget.rs",
-];
-
-
 pub(super) const COORDINATION_REGISTRATION_ROUTE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/coordination_registration_route.rs",
     positive: "coordination_registration_route::exact_replay_or_strictly_new_generation",
@@ -1817,6 +1799,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("registrationHeadScope", &REGISTRATION_HEAD_SCOPE, REGISTRATION_HEAD_SCOPE_INPUTS),
     ("dependencyCycleProjection", &DEPENDENCY_CYCLE_PROJECTION, DEPENDENCY_CYCLE_PROJECTION_INPUTS),
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
+    intake_ci_proofs::PROBE_OUTCOME_PUBLICATION_ENTRY,
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
     ("parallelPrConflictHandoff", &PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS),
     ("parallelCandidateImpactReport", &PARALLEL_CANDIDATE_IMPACT_REPORT, PARALLEL_CANDIDATE_IMPACT_INPUTS),

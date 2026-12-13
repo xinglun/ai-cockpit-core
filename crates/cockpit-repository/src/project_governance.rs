@@ -13,6 +13,248 @@ use super::{ObserverError, reject_duplicate_json_keys, repository_id, snapshot_d
 
 const DECLARATION_MAX_BYTES: u64 = 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
+pub(super) const PROFILE_POLICY_PATH: &str = ".ai/project/profile-policy.json";
+
+mod linked_update;
+pub(crate) use linked_update::completed_linked_update;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkedImplementationFinding {
+    pub(crate) reference: String,
+    pub(crate) declaration: &'static str,
+    pub(crate) project_policy_digest: Option<Digest>,
+}
+
+pub(crate) fn observe_linked_implementation_notice(
+    root: &Path,
+    contract: &Contract,
+    snapshot: &RepositorySnapshot,
+) -> Result<Option<LinkedImplementationFinding>, ObserverError> {
+    use cockpit_git::GitRepository;
+    let base_revision = &contract.base_revision;
+    let path = root.join(PROFILE_POLICY_PATH);
+    let failure = |message: String| ObserverError::State {
+        path: path.clone(),
+        message,
+    };
+    let directory = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+        .map_err(|source| ObserverError::Read {
+            path: root.to_owned(),
+            source,
+        })?;
+    let candidate = read_linked_profile_policy(root, &directory)?;
+    let base_policy;
+    let bytes = if let Some(bytes) = candidate.as_ref() {
+        bytes
+    } else {
+        let git = GitRepository::discover(root).map_err(|error| failure(error.to_string()))?;
+        base_policy = linked_profile_at_base(&git, base_revision, &path)?;
+        let Some(bytes) = base_policy.as_ref() else {
+            return Ok(None);
+        };
+        bytes
+    };
+    reject_duplicate_json_keys(bytes).map_err(|error| failure(error.to_string()))?;
+    let policy: ProjectProfilePolicy = serde_json::from_slice(bytes).map_err(|error| {
+        failure(format!(
+            "cannot inspect linked project declaration: {error}"
+        ))
+    })?;
+    if validate_profile_policy(&policy).is_some()
+        || policy.repository_id != repository_id(root).to_string()
+    {
+        return Err(failure(
+            "cannot inspect an invalid or foreign linked project declaration".into(),
+        ));
+    }
+    let mut references = Vec::new();
+    for reference in &policy.approved_boundaries.critical_paths {
+        if reference.contains(['*', '?', '[']) || reference.starts_with(".ai/") {
+            continue;
+        }
+        match directory.symlink_metadata(reference) {
+            Ok(_) => {}
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                references.push(reference);
+            }
+            Err(source) => {
+                return Err(ObserverError::Read {
+                    path: root.join(reference),
+                    source,
+                });
+            }
+        }
+    }
+    if references.is_empty() {
+        return Ok(None);
+    }
+    let git = GitRepository::discover(root).map_err(|error| failure(error.to_string()))?;
+    let head = snapshot
+        .head
+        .as_deref()
+        .ok_or_else(|| failure("submission review has no candidate revision".into()))?;
+    let paths = git
+        .observe_scope_paths(base_revision, head)
+        .map_err(|error| failure(error.to_string()))?;
+    for reference in references {
+        if (paths.committed_paths.contains(reference) || paths.working_paths.contains(reference))
+            && git
+                .committed_regular_paths_bounded(base_revision, &[reference], 4096)
+                .map_err(|error| failure(error.to_string()))?
+        {
+            return Ok(Some(LinkedImplementationFinding {
+                reference: reference.clone(),
+                declaration: PROFILE_POLICY_PATH,
+                project_policy_digest: candidate.as_ref().map(|bytes| Digest::sha256_bytes(bytes)),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LinkedSubmissionBinding {
+    pub(crate) contract_digest: Digest,
+    pub(crate) source_snapshot_digest: Digest,
+    pub(crate) project_policy_digest: Option<Digest>,
+}
+
+pub(crate) fn linked_submission_binding(
+    root: &Path,
+    contract_path: &Path,
+    source_snapshot_digest: &Digest,
+) -> Result<LinkedSubmissionBinding, ObserverError> {
+    let dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).map_err(
+        |source| ObserverError::Read {
+            path: root.to_owned(),
+            source,
+        },
+    )?;
+    Ok(LinkedSubmissionBinding {
+        contract_digest: crate::contract_digest(contract_path)?,
+        source_snapshot_digest: source_snapshot_digest.clone(),
+        project_policy_digest: read_linked_profile_policy(root, &dir)?
+            .map(|bytes| Digest::sha256_bytes(&bytes)),
+    })
+}
+
+pub(crate) fn require_linked_submission(
+    root: &Path,
+    contract: &Contract,
+    snapshot: &RepositorySnapshot,
+    contract_digest: &Digest,
+) -> Result<(), ObserverError> {
+    if let Some(finding) = observe_linked_implementation_notice(root, contract, snapshot)? {
+        return Err(ObserverError::LinkedDeclarationStale {
+            declaration: finding.declaration,
+            reference: finding.reference,
+            project_policy_digest: finding.project_policy_digest,
+            source_snapshot_digest: crate::snapshot_digest(snapshot)?,
+            contract_digest: contract_digest.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn read_linked_profile_policy(
+    root: &Path,
+    directory: &cap_std::fs::Dir,
+) -> Result<Option<Vec<u8>>, ObserverError> {
+    use std::io::Read;
+    let path = root.join(PROFILE_POLICY_PATH);
+    let Some(ai) = crate::evidence_store::open_optional_cap_directory_nofollow(
+        directory,
+        ".ai",
+        &root.join(".ai"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(project) = crate::evidence_store::open_optional_cap_directory_nofollow(
+        &ai,
+        "project",
+        &root.join(".ai/project"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let file = match crate::evidence_store::open_cap_existing_nofollow(
+        &project,
+        "profile-policy.json",
+        &path,
+    ) {
+        Ok(file) => file,
+        Err(ObserverError::Read { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(DECLARATION_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| ObserverError::Read {
+            path: path.clone(),
+            source,
+        })?;
+    if bytes.len() as u64 > DECLARATION_MAX_BYTES {
+        return Err(ObserverError::State {
+            path,
+            message: "project profile policy exceeds its input bound".into(),
+        });
+    }
+    Ok(Some(bytes))
+}
+
+fn linked_profile_at_base(
+    git: &cockpit_git::GitRepository,
+    base: &str,
+    path: &Path,
+) -> Result<Option<Vec<u8>>, ObserverError> {
+    let failure = |error: &str| ObserverError::State {
+        path: path.to_owned(),
+        message: format!("cannot establish the baseline project declaration: {error}"),
+    };
+    if !matches!(base.len(), 40 | 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let tree = git
+        .committed_path_bounded(base, PROFILE_POLICY_PATH, 4096)
+        .map_err(|error| failure(&error.to_string()))?;
+    if !tree.success {
+        return Err(failure("Git could not read the baseline"));
+    }
+    if tree.stdout.is_empty() {
+        return Ok(None);
+    }
+    let entry = tree
+        .stdout
+        .strip_suffix(&[0])
+        .and_then(|entry| std::str::from_utf8(entry).ok())
+        .ok_or_else(|| failure("invalid tree entry"))?;
+    let (header, name) = entry
+        .split_once('\t')
+        .ok_or_else(|| failure("invalid tree entry"))?;
+    let mut fields = header.split_ascii_whitespace();
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some("100644" | "100755"), Some("blob"), Some(id), None)
+            if name == PROFILE_POLICY_PATH =>
+        {
+            let blob = git
+                .blob_bounded(id, DECLARATION_MAX_BYTES as usize)
+                .map_err(|error| failure(&error.to_string()))?;
+            if !blob.success {
+                return Err(failure("Git could not read the declared file"));
+            }
+            Ok(Some(blob.stdout))
+        }
+        _ => Err(failure(
+            "the project declaration is not a regular committed file",
+        )),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Loaded<T> {

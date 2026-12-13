@@ -184,7 +184,9 @@ pub(crate) fn bound_linux_timeout_wait(
 }
 
 pub use repository_file_size::assess_repository_file_sizes;
+mod linked_implementer_delivery;
 mod verification_use_case;
+pub use linked_implementer_delivery::LinkedImplementerRecipient;
 #[cfg(windows)]
 mod windows_unc_checkout;
 pub use verification_use_case::{
@@ -1315,6 +1317,16 @@ pub enum ObserverError {
     SnapshotRootMismatch,
     #[error("repository protocol state error at {path}: {message}")]
     State { path: PathBuf, message: String },
+    #[error(
+        "the Work Item removes the declared critical path {reference:?}; update {declaration} in this submission"
+    )]
+    LinkedDeclarationStale {
+        declaration: &'static str,
+        reference: String,
+        project_policy_digest: Option<Digest>,
+        source_snapshot_digest: Digest,
+        contract_digest: Digest,
+    },
     #[error(
         "historical material digest recipe is unsupported at {path}; preserve the original evidence; do not retry this Work Item, delete resources, or close it"
     )]

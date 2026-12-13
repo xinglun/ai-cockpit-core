@@ -231,12 +231,14 @@ pub(crate) fn documentation_projection_is_required(
         return Ok(true);
     }
 
-    if documentation_scope_requires_projection(&contract.scope, &contract.work_item_id)
-        || contract.acceptance_criteria.iter().any(|criterion| {
-            let criterion = criterion.to_ascii_lowercase();
-            criterion.contains("parity ledger") || criterion.contains("parity registration")
-        })
-    {
+    if documentation_scope_requires_projection_with_exclusions(
+        &contract.scope,
+        &contract.out_of_scope,
+        &contract.work_item_id,
+    ) || contract.acceptance_criteria.iter().any(|criterion| {
+        let criterion = criterion.to_ascii_lowercase();
+        criterion.contains("parity ledger") || criterion.contains("parity registration")
+    }) {
         return Ok(true);
     }
 
@@ -252,13 +254,32 @@ pub(crate) fn scope_requires_documentation_projection(
     scope: &[String],
     projection_paths: &[String],
 ) -> bool {
+    exact_projection_intent_matches(scope, projection_paths, |_| true)
+}
+
+fn exact_projection_intent_matches(
+    scope: &[String],
+    projection_paths: &[String],
+    eligible: impl Fn(&str) -> bool,
+) -> bool {
     scope.iter().any(|entry| {
-        !scope_pattern_is_unsafe(entry)
-            && projection_paths.contains(&normalized_scope_pattern(entry))
+        if scope_pattern_is_unsafe(entry) {
+            return false;
+        }
+        let exact_path = normalized_scope_pattern(entry);
+        projection_paths.contains(&exact_path) && eligible(&exact_path)
     })
 }
 
 pub fn documentation_scope_requires_projection(scope: &[String], work_item_id: &str) -> bool {
+    documentation_scope_requires_projection_with_exclusions(scope, &[], work_item_id)
+}
+
+fn documentation_scope_requires_projection_with_exclusions(
+    scope: &[String],
+    exclusions: &[String],
+    work_item_id: &str,
+) -> bool {
     let projection_paths = PROJECTION_LOCALE_SUFFIXES
         .into_iter()
         .flat_map(|suffix| {
@@ -268,7 +289,12 @@ pub fn documentation_scope_requires_projection(scope: &[String], work_item_id: &
             ]
         })
         .collect::<Vec<_>>();
-    scope_requires_documentation_projection(scope, &projection_paths)
+    if exclusions.is_empty() {
+        return scope_requires_documentation_projection(scope, &projection_paths);
+    }
+    exact_projection_intent_matches(scope, &projection_paths, |path| {
+        declared_scope_allows_path(scope, exclusions, path)
+    })
 }
 
 pub(crate) const PROJECTION_LOCALE_SUFFIXES: [&str; 3] = ["", ".zh-CN", ".ja"];
@@ -546,5 +572,70 @@ pub(crate) fn optional_regular_artifact(path: &Path, label: &str) -> Result<bool
             path: path.into(),
             source,
         }),
+    }
+}
+
+#[cfg(test)]
+mod scope_intent_tests {
+    use super::*;
+
+    #[test]
+    fn exact_projection_intent_respects_exclusions_without_affecting_other_items() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let policy = documentation_projection_policy(root).unwrap();
+        let mut item: Contract = serde_json::from_value(serde_json::json!({
+            "protocolVersion":1,
+            "repositoryId":"fixture",
+            "workItemId":"WI-990-document-scope",
+            "intent":"link documentation only to admitted scope",
+            "goal":"keep excluded writes out of the workflow",
+            "scope":["docs/reference/**","docs/reference/reference-parity.ja.md"],
+            "outOfScope":[],
+            "risk":"normal",
+            "authority":"authorized",
+            "acceptanceCriteria":[],
+            "requiredEvidenceClasses":["verification"],
+            "verification":["cargo fmt --all -- --check"],
+            "baseRevision":"1111111111111111111111111111111111111111",
+            "projectProfileDigest":format!("sha256:{}", "1".repeat(64)),
+            "repositorySnapshotDigest":format!("sha256:{}", "2".repeat(64)),
+        }))
+        .unwrap();
+        let mut unrelated = item.clone();
+        unrelated.work_item_id = "WI-991-independent".into();
+        unrelated.scope = vec!["src/**".into()];
+        assert!(!documentation_projection_is_required(root, &unrelated, &policy).unwrap());
+        assert!(documentation_projection_is_required(root, &item, &policy).unwrap());
+
+        for exclusion in [
+            "docs/reference/reference-parity.ja.md",
+            "docs/reference/reference-parity*",
+            "docs/reference/**",
+        ] {
+            item.out_of_scope = vec![exclusion.into()];
+            assert!(
+                !documentation_projection_is_required(root, &item, &policy).unwrap(),
+                "{exclusion}"
+            );
+        }
+        assert!(!documentation_projection_is_required(root, &unrelated, &policy).unwrap());
+
+        item.out_of_scope = vec!["docs/reference/another-page.md".into()];
+        assert!(documentation_projection_is_required(root, &item, &policy).unwrap());
+        item.scope.pop();
+        assert!(!documentation_projection_is_required(root, &item, &policy).unwrap());
+
+        item.operation = Some("documentation.modify".into());
+        assert!(documentation_projection_is_required(root, &item, &policy).unwrap());
+        item.operation = None;
+        std::fs::create_dir_all(root.join("docs/work-items")).unwrap();
+        std::fs::write(
+            root.join(projection_page_path(&item.work_item_id, "")),
+            "existing registration fixture",
+        )
+        .unwrap();
+        assert!(documentation_projection_is_required(root, &item, &policy).unwrap());
+        assert!(!documentation_projection_is_required(root, &unrelated, &policy).unwrap());
     }
 }

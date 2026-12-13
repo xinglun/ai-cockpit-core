@@ -1,7 +1,6 @@
 use super::{
     effective_project_rule::{
-        ConfiguredRuleReviewBase, ConfiguredRuleReviewError,
-        observe_configured_rule_review_base,
+        ConfiguredRuleReviewBase, ConfiguredRuleReviewError, observe_configured_rule_review_base,
     },
     project_rule_draft::{
         MAX_DRAFT_BYTES, PROJECT_RULE_DRAFT_PATH,

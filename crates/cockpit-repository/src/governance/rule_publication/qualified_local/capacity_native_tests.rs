@@ -320,7 +320,10 @@ expect = "unavailable"
     let (ready_tx, ready_rx) = mpsc::channel();
     let (go_a, wait_a) = mpsc::channel();
     let (go_b, wait_b) = mpsc::channel();
-    let launch = |root: std::path::PathBuf, wi: &'static str, caller: TaskAuthorizationCaller, wait: mpsc::Receiver<()>| {
+    let launch = |root: std::path::PathBuf,
+                  wi: &'static str,
+                  caller: TaskAuthorizationCaller,
+                  wait: mpsc::Receiver<()>| {
         let ready = Arc::new(ready_tx.clone());
         PRE_PARENT_CLAIM_TEST_HOOK.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {

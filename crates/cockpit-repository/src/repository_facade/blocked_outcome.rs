@@ -41,6 +41,19 @@ pub(crate) fn persist_blocked_lifecycle_outcome(
     let snapshot_digest = snapshot
         .as_ref()
         .and_then(|value| snapshot_digest(value).ok());
+    let linked_submission_binding = match error {
+        ObserverError::LinkedDeclarationStale {
+            contract_digest,
+            source_snapshot_digest,
+            project_policy_digest,
+            ..
+        } => Some(crate::project_governance::LinkedSubmissionBinding {
+            contract_digest: contract_digest.clone(),
+            source_snapshot_digest: source_snapshot_digest.clone(),
+            project_policy_digest: project_policy_digest.clone(),
+        }),
+        _ => None,
+    };
     let unknowns = vec!["lifecycle_gate_failed".to_string()];
     let usage_cutoff = usage::now_nanos();
     let task_report = task_outcome_report(TaskOutcomeReportInput {
@@ -77,6 +90,7 @@ pub(crate) fn persist_blocked_lifecycle_outcome(
         let outcome_v2 = OutcomeV2 {
             schema_version: 2,
             source_coverage: None,
+            probe_summary: None,
             repository_id: contract.repository_id.clone(),
             work_item_id: work_item_id.into(),
             state: OutcomeState::Unknown,
@@ -109,6 +123,9 @@ pub(crate) fn persist_blocked_lifecycle_outcome(
                 path: outcome_path.clone(),
                 message: serialization.to_string(),
             })?;
+        if let Some(binding) = linked_submission_binding {
+            value["linkedSubmissionBinding"] = serde_json::json!(binding);
+        }
         value["protocolVersion"] = serde_json::json!(1);
         value["workItemId"] = serde_json::json!(work_item_id);
         value["state"] = serde_json::json!("blocked");
@@ -130,6 +147,19 @@ pub(crate) fn persist_blocked_lifecycle_outcome(
 }
 
 pub(crate) fn lifecycle_failure_metadata(error: &ObserverError) -> (String, String) {
+    if let ObserverError::LinkedDeclarationStale {
+        declaration,
+        reference,
+        ..
+    } = error
+    {
+        return (
+            "finish.linked_project_declaration".into(),
+            format!(
+                "Update the reference to {reference:?} in {declaration} within this Work Item, then retry finish."
+            ),
+        );
+    }
     let message = match error {
         ObserverError::State { message, .. } => message.as_str(),
         _ => "",

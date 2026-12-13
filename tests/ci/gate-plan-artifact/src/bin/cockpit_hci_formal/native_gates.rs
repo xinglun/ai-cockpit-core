@@ -107,6 +107,9 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (
         "ci_hci_composition_supervisor_registration_portable_staging",
         &[
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_rechecks_child_published_after_listing",
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_does_not_discard_malformed_committed_child",
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_continuous_writes_stay_unknown_with_recheck",
             "collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target",
             "collaboration::composition_supervision::composition_parent_observation_tests::supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name",
         ],
@@ -181,7 +184,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "command_host_marks_delivery_unknown_when_output_does_not_complete_before_deadline",
         "command_host_rejects_receipts_over_the_capture_limit",
     ]),
-    ("ci_hci_start_cleanup_continuation", &["ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands"]),
+    ("ci_hci_start_cleanup_continuation", &["ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands", "status_projection_recommends_resource_actions_in_prerequisite_order"]),
     ("ci_hci_verification_late_projection_rollback", &["lifecycle::verification_publication::verification_publication_rollback_tests::late_outcome_refresh_failure_restores_previous_generation_and_allows_native_retry"]),
     ("ci_hci_reservation_lifetime", &["released_reservation_id_cannot_be_reused_by_a_later_occupation"]),
     ("ci_hci_archive_publication_recovery", &[
@@ -328,7 +331,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_registered_scope_transition", &["generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt"]),
     ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
-    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller"]),
+    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller", "linked_declaration_is_enforced_at_finish_not_during_verification", "linked_notice_is_returned_only_to_the_current_implementer_plan"]),
     ("ci_hci_ordinary_archive_manifest_origin", &[
         "resource_lifecycle::post_merge_sync_tests::archive_manifest_origin_tests::native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift",
         "resource_lifecycle::post_merge_sync_tests::schema_v3_same_green_finish_requires_valid_material",

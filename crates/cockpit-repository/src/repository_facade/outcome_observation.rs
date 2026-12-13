@@ -1,4 +1,7 @@
 use super::*;
+use cockpit_protocol::probe_outcome::{
+    ProbeOutcomeBinding, ProbeOutcomeSummary, project_probe_outcome,
+};
 
 pub(crate) fn outcome_v2_internal(
     root: &Path,
@@ -34,6 +37,7 @@ pub(crate) fn outcome_with_finish_publication_notice(
             outcome.unknowns.push("ordinary_finish_invalidated".into());
             outcome.unknowns.push(ORDINARY_FINISH_PENDING_VIEW.into());
             outcome.task_outcome_report = None;
+            outcome.probe_summary = None;
             outcome.finalization = None;
             return outcome;
         }
@@ -59,6 +63,7 @@ pub(crate) fn outcome_with_finish_publication_notice(
     }.into();
     outcome.unknowns.push(ORDINARY_FINISH_PENDING_VIEW.into());
     outcome.task_outcome_report = None;
+    outcome.probe_summary = None;
     outcome.finalization = None;
     outcome
 }
@@ -109,28 +114,106 @@ pub(crate) fn has_unconfirmed_finish_diagnostic(
     work_item_id: &str,
     repository_id: &str,
 ) -> bool {
-    let observe = || {
-        let pinned = legacy_closeout_source::PinnedRoot::open(root).ok()?;
-        let mut directory = pinned.directory().ok()?;
-        let mut path = root.to_path_buf();
-        for name in [".ai", "work-items", "active"] {
-            path.push(name);
-            directory = open_cap_directory_nofollow_strict(&directory, name, &path).ok()?;
-        }
-        let name = format!("{work_item_id}.outcome.json");
-        path.push(&name);
-        let bytes =
-            legacy_closeout_source::read_regular_cap_bounded(&directory, &name, &path, 64 * 1024)
-                .ok()?;
-        pinned.require_current().ok()?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        Some(
-            value["state"] == "blocked"
-                && value["repositoryId"] == repository_id
-                && value["workItemId"] == work_item_id,
-        )
-    };
-    observe() == Some(true)
+    active_finish_diagnostic(root, work_item_id, repository_id).is_some()
+}
+
+fn active_finish_diagnostic(
+    root: &Path,
+    work_item_id: &str,
+    repository_id: &str,
+) -> Option<serde_json::Value> {
+    read_active_finish_record(root, work_item_id, repository_id)
+        .filter(|record| record["state"] == "blocked")
+}
+
+fn read_active_finish_record(
+    root: &Path,
+    work_item_id: &str,
+    repository_id: &str,
+) -> Option<serde_json::Value> {
+    let pinned = legacy_closeout_source::PinnedRoot::open(root).ok()?;
+    let mut directory = pinned.directory().ok()?;
+    let mut path = root.to_path_buf();
+    for name in [".ai", "work-items", "active"] {
+        path.push(name);
+        directory = open_cap_directory_nofollow_strict(&directory, name, &path).ok()?;
+    }
+    let name = format!("{work_item_id}.outcome.json");
+    path.push(&name);
+    let bytes =
+        legacy_closeout_source::read_regular_cap_bounded(&directory, &name, &path, 64 * 1024)
+            .ok()?;
+    pinned.require_current().ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    (value["repositoryId"] == repository_id && value["workItemId"] == work_item_id).then_some(value)
+}
+
+fn current_finish_probe_summary(
+    root: &Path,
+    contract_path: &Path,
+    contract: &Contract,
+    summary: &serde_json::Value,
+    source_snapshot_digest: impl FnOnce() -> Option<Digest>,
+) -> Option<Box<cockpit_protocol::probe_outcome::ProbeOutcomeSummary>> {
+    if summary["state"] != "finish_ready" {
+        return None;
+    }
+    let expected = summary
+        .pointer("/lifecycleFacts/finish/probeSummaryDigest")?
+        .as_str()?;
+    let record = read_active_finish_record(root, &contract.work_item_id, &contract.repository_id)?;
+    if record["state"] != "finish_ready" {
+        return None;
+    }
+    let report = recorded_finish_probe_summary(&record, expected)?;
+    let binding = crate::project_governance::linked_submission_binding(
+        root,
+        contract_path,
+        &source_snapshot_digest()?,
+    )
+    .ok()?;
+    project_probe_outcome(
+        &ProbeOutcomeBinding {
+            repository_id: contract.repository_id.clone(),
+            work_item_id: contract.work_item_id.clone(),
+            contract_digest: binding.contract_digest,
+            source_snapshot_digest: binding.source_snapshot_digest,
+            declaration_policy_digest: binding.project_policy_digest?,
+        },
+        report.facts(),
+    )
+    .map(Box::new)
+}
+
+fn recorded_finish_probe_summary(
+    record: &serde_json::Value,
+    expected: &str,
+) -> Option<ProbeOutcomeSummary> {
+    let report = serde_json::from_value(record.get("probeSummary")?.clone()).ok()?;
+    (cockpit_protocol::digest_json(&report).ok()?.as_str() == expected).then_some(report)
+}
+
+pub(crate) fn frozen_finish_probe_summary(
+    verified: &VerifiedArchiveArtifacts,
+) -> Option<Box<ProbeOutcomeSummary>> {
+    let expected = verified
+        .archived_summary
+        .pointer("/lifecycleFacts/finish/probeSummaryDigest")?
+        .as_str()?;
+    let report = recorded_finish_probe_summary(&verified.archived_outcome, expected)?;
+    let task = verified.task_outcome_report.as_ref()?;
+    let declaration = &report.facts().binding.declaration_policy_digest;
+    project_probe_outcome(
+        &ProbeOutcomeBinding {
+            repository_id: task.bindings.repository_id.clone(),
+            work_item_id: task.bindings.work_item_id.clone(),
+            contract_digest: verified.archived_contract_digest.clone(),
+            source_snapshot_digest: task.bindings.repository_snapshot_digest.clone()?,
+            declaration_policy_digest: declaration.clone(),
+        },
+        report.facts(),
+    )
+    .map(Box::new)
 }
 
 pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
@@ -321,6 +404,7 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
             Err(_) => (None, true),
         };
     let mut frozen_archived_task_report: Option<TaskOutcomeReport> = None;
+    let mut frozen_probe_summary = None;
     let mut captured_finish_usage = None;
     let mut frozen_archived_summary: Option<serde_json::Value> = None;
     let mut frozen_archive_manifest: Option<(serde_json::Value, bool)> = None;
@@ -385,6 +469,7 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
             } else {
                 let verified = verified_archive.expect("verified archive result was checked above");
                 if verified.markdown_digest_mismatch.is_none() {
+                    frozen_probe_summary = frozen_finish_probe_summary(&verified);
                     captured_finish_usage = verified.finish_bound_usage;
                 }
                 frozen_archived_summary = Some(verified.archived_summary);
@@ -628,6 +713,44 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
         unknowns.sort();
         unknowns.dedup();
     }
+    let linked_diagnostic = if !archived
+        && historical_status.is_none()
+        && summary_value.as_ref().is_some_and(|summary| {
+            summary["state"] == "checkpointed"
+                && summary["failedGate"] == "finish.linked_project_declaration"
+        }) {
+        active_finish_diagnostic(&root, work_item_id, &contract.repository_id).filter(|record| {
+            if record["failedGate"] != "finish.linked_project_declaration" {
+                return false;
+            }
+            let source = provided_snapshot_digest
+                .cloned()
+                .or_else(|| snapshot_digest(snapshot).ok());
+            let current = source.and_then(|digest| {
+                crate::project_governance::linked_submission_binding(&root, &contract_path, &digest)
+                    .ok()
+            });
+            let recorded = serde_json::from_value::<
+                crate::project_governance::LinkedSubmissionBinding,
+            >(record["linkedSubmissionBinding"].clone())
+            .ok();
+            current.is_some() && current == recorded
+        })
+    } else {
+        None
+    };
+    let linked_condition = linked_diagnostic
+        .as_ref()
+        .and_then(|record| record["recoveryCondition"].as_str());
+    if linked_condition.is_some() {
+        state = OutcomeState::Unknown;
+        decision_state = DecisionState::Red;
+        summary =
+            "Declared verification passed, but finish is blocked by a stale project declaration.";
+        unknowns.push("linked_project_declaration_stale".into());
+        unknowns.sort();
+        unknowns.dedup();
+    }
     let current_task_report = task_outcome_report(TaskOutcomeReportInput {
         root: &root,
         contract_path: &contract_path,
@@ -641,8 +764,8 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
         summary_text: summary,
         unknowns: &unknowns,
         evidence_ref: &evidence_ref,
-        failed_gate_override: None,
-        recovery_condition_override: None,
+        failed_gate_override: linked_condition.map(|_| "finish.linked_project_declaration"),
+        recovery_condition_override: linked_condition,
         historical,
         usage_cutoff: None,
         closed_usage_validation: Some(&closed_usage_validation),
@@ -665,9 +788,21 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
     }
     let failed_gate = task_report.failed_gate.clone();
     let recovery_condition = task_report.recovery_condition.clone();
+    let probe_summary = if !archived && !historical {
+        summary_value.as_ref().and_then(|summary| {
+            current_finish_probe_summary(&root, &contract_path, &contract, summary, || {
+                provided_snapshot_digest
+                    .cloned()
+                    .or_else(|| snapshot_digest(snapshot).ok())
+            })
+        })
+    } else {
+        frozen_probe_summary
+    };
     Ok(OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        probe_summary,
         repository_id: contract.repository_id,
         work_item_id: work_item_id.into(),
         state,

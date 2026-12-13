@@ -54,6 +54,7 @@ fn base_outcome() -> OutcomeV2 {
     OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        probe_summary: None,
         repository_id: "sha256:aaaa".into(),
         work_item_id: "WI-RENDER-TEST".into(),
         state: OutcomeState::Verified,
@@ -133,6 +134,70 @@ fn input(human_decision: HumanDecisionProjection, archived_unclosed: bool) -> Ou
         reason_keys: Vec::new(),
         assembly: None,
     }
+}
+
+#[test]
+fn probe_summary_adds_only_recorded_evidence_to_all_human_views() {
+    use cockpit_protocol::probe_outcome::{
+        ProbeOutcomeBinding, ProbeOutcomeEvidence, ProbeOutcomeFacts, project_probe_outcome,
+    };
+    let no_facts = input(HumanDecisionProjection::Missing, false);
+    let binding = ProbeOutcomeBinding {
+        repository_id: no_facts.outcome.repository_id.clone(),
+        work_item_id: no_facts.outcome.work_item_id.clone(),
+        contract_digest: Digest::sha256_bytes(b"contract"),
+        source_snapshot_digest: Digest::sha256_bytes(b"candidate"),
+        declaration_policy_digest: Digest::sha256_bytes(b"policy"),
+    };
+    let facts = ProbeOutcomeFacts {
+        binding: binding.clone(),
+        observed: vec![ProbeOutcomeEvidence {
+            probe_id: "documentation-scope".into(),
+            evidence_ref: ".ai/evidence/WI-RENDER-TEST/receipt.json".into(),
+            evidence_digest: Digest::sha256_bytes(b"recorded evidence"),
+        }],
+        updated: vec![],
+        remaining: vec![],
+    };
+    let mut with_facts = no_facts.clone();
+    with_facts.outcome.probe_summary = project_probe_outcome(&binding, &facts).map(Box::new);
+    for view in [
+        super::OutcomeRenderView::Summary,
+        super::OutcomeRenderView::Full,
+    ] {
+        for (language, advisory) in [
+            (
+                "en",
+                "Probe evidence: 1 observed, 0 recorded updates, 0 recorded remaining.",
+            ),
+            (
+                "zh-CN",
+                "检查记录：发现 1 项，记录更新 0 项，记录仍有问题 0 项。",
+            ),
+            (
+                "ja",
+                "確認記録: 検出 1 件、更新の記録 0 件、残件の記録 0 件。",
+            ),
+        ] {
+            let ordinary = super::render_human_outcome_with_view(&no_facts, language, view);
+            assert_eq!(
+                super::render_human_outcome_with_view(&with_facts, language, view),
+                format!("{ordinary}\n\n{advisory}")
+            );
+            assert!(!ordinary.contains(advisory));
+        }
+    }
+    let machine = serde_json::to_value(&with_facts.outcome).unwrap();
+    assert_eq!(
+        machine["probeSummary"]["observed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let ordinary = serde_json::to_value(&no_facts.outcome).unwrap();
+    assert_eq!(machine["decisionState"], ordinary["decisionState"]);
+    assert!(ordinary.get("probeSummary").is_none());
 }
 
 fn decision() -> HumanDecision {
