@@ -1,12 +1,12 @@
 use super::*;
 
-pub(super) const START_CLEANUP: ProofRegistration = ProofRegistration {
+pub(crate) const START_CLEANUP: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/start_cleanup_discovery.rs",
     positive: "start_cleanup_discovery::cleanup_schedule_decision",
     negative: "start_cleanup_discovery::a_prepared_start_can_schedule_before_checkpoint",
     assertion: "assert(scheduled)",
 };
-pub(super) const START_CLEANUP_PRODUCERS: &[&str] = &[
+pub(crate) const START_CLEANUP_PRODUCERS: &[&str] = &[
     "crates/cockpit-git/src/lib.rs",
     "crates/cockpit-git/src/observation_budget_rule.rs",
     "crates/cockpit-git/src/bounded_process.rs",
