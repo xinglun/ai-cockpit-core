@@ -107,6 +107,7 @@ pub use configured::{
 };
 
 pub(crate) use configured::{
-    observe_configured_local_rule_transport, observe_configured_ordinary_rule_transport,
+    observe_configured_local_rule_transport, observe_configured_object_rule_endpoint,
+    observe_configured_object_rules, observe_configured_ordinary_rule_transport,
     observe_configured_rule_review_base, observe_configured_rule_transport,
 };

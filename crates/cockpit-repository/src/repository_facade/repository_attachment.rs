@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "repository_attachment/hosted_attachment_rule.rs"]
+mod hosted_attachment_rule;
+use hosted_attachment_rule::hosted_attachment_matches;
+
 #[path = "repository_attachment/project_rule_template.rs"]
 mod project_rule_template;
 pub use project_rule_template::provide_initial_project_rule_template;
@@ -311,6 +315,74 @@ pub(crate) fn linked_primary_config(
         tracked_development_base::resolve_tracked_development_base(&primary, base)?;
     }
     Ok(config)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttachedCheckoutIdentity {
+    checkout: PathBuf,
+    git_directory: PathBuf,
+    common_directory: PathBuf,
+    repository: Digest,
+}
+
+impl AttachedCheckoutIdentity {
+    pub fn checkout(&self) -> &Path {
+        &self.checkout
+    }
+
+    pub(crate) fn same_registered_project(&self, other: &Self) -> bool {
+        self.repository == other.repository && self.common_directory == other.common_directory
+    }
+
+    pub fn repository(&self) -> &Digest {
+        &self.repository
+    }
+}
+
+pub fn observe_attached_checkout_identity(
+    checkout: &Path,
+    expected_repository: &Digest,
+) -> Result<AttachedCheckoutIdentity, ObserverError> {
+    cockpit_git::with_read_only_observation(|| {
+        let root = fs::canonicalize(checkout)
+            .map_err(|source| linked_attachment_error(checkout, source))?;
+        let git = cockpit_git::GitRepository::discover(&root)
+            .map_err(|error| linked_attachment_error(&root, error))?;
+        let topology = git
+            .topology()
+            .map_err(|error| linked_attachment_error(&root, error))?;
+        if topology.repository_root != root {
+            return Err(linked_attachment_error(
+                &root,
+                "expected the exact attached checkout root",
+            ));
+        }
+        let (config, _) = LinkedAttachmentDirectory::open(&root)?
+            .binding(false)?
+            .ok_or_else(|| linked_attachment_error(&root, "complete attachment is required"))?;
+        if topology.kind == cockpit_git::GitTopologyKind::LinkedWorktree
+            && linked_primary_config(&root, &topology)? != config
+        {
+            return Err(linked_attachment_error(
+                &root,
+                "linked attachment differs from its registered primary",
+            ));
+        }
+        let repository = hosted_attachment_matches!(
+            config.repository_id.parse::<Digest>().ok(),
+            observed,
+            &observed == expected_repository
+        )
+        .ok_or_else(|| {
+            linked_attachment_error(&root, "attachment differs from the bound repository")
+        })?;
+        Ok(AttachedCheckoutIdentity {
+            checkout: root,
+            git_directory: topology.git_dir,
+            common_directory: topology.common_dir,
+            repository,
+        })
+    })
 }
 
 pub fn attach_with_development_base(

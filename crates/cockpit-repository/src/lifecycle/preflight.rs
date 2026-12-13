@@ -11,7 +11,7 @@ pub fn preflight_work_item_report(
     root: &Path,
     contract_path: &Path,
 ) -> Result<PreflightResult, ObserverError> {
-    preflight_work_item_internal(root, contract_path, None, None, None)
+    preflight_work_item_internal(root, contract_path, None, None, None, None)
 }
 
 pub fn preflight_work_item_with_runtime(
@@ -45,7 +45,16 @@ pub fn preflight_work_item_with_caller(
     runtime: &RuntimeContext,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<PreflightResult, ObserverError> {
-    preflight_work_item_internal(root, contract_path, Some(runtime), caller, None)
+    preflight_work_item_internal(root, contract_path, Some(runtime), caller, None, None)
+}
+
+pub fn preflight_work_item_with_synced_scope(
+    root: &Path,
+    contract_path: &Path,
+    runtime: &RuntimeContext,
+    policy: &crate::governance::managed_project_effect::ConfiguredObjectPolicySession,
+) -> Result<PreflightResult, ObserverError> {
+    preflight_work_item_internal(root, contract_path, Some(runtime), None, None, Some(policy))
 }
 
 pub(super) fn preflight_prepared_start(
@@ -55,8 +64,14 @@ pub(super) fn preflight_prepared_start(
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
 ) -> Result<(PreflightResult, Option<serde_json::Value>), ObserverError> {
     let mut idle = None;
-    let result =
-        preflight_work_item_internal(root, contract_path, Some(runtime), caller, Some(&mut idle))?;
+    let result = preflight_work_item_internal(
+        root,
+        contract_path,
+        Some(runtime),
+        caller,
+        Some(&mut idle),
+        None,
+    )?;
     Ok((result, idle))
 }
 
@@ -128,6 +143,7 @@ pub fn preflight_activation_recovery_with_caller(
         work_item_id,
         Some(runtime),
         caller,
+        None,
     )
 }
 
@@ -137,6 +153,7 @@ fn preflight_work_item_internal(
     current_runtime: Option<&RuntimeContext>,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     prepared_idle: Option<&mut Option<serde_json::Value>>,
+    scope_policy: Option<&crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 ) -> Result<PreflightResult, ObserverError> {
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.into(),
@@ -166,6 +183,7 @@ fn preflight_work_item_internal(
         &work_item_id,
         current_runtime,
         caller,
+        scope_policy,
     )?;
     if let Some(idle) = prepared_idle
         && result.decision.prepared_start_transition().action
@@ -188,6 +206,7 @@ fn preflight_work_item_internal_unlocked(
     expected_work_item_id: &str,
     current_runtime: Option<&RuntimeContext>,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+    scope_policy: Option<&crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 ) -> Result<PreflightResult, ObserverError> {
     let contract = read_contract(contract_path)?;
     if contract.work_item_id != expected_work_item_id {
@@ -197,6 +216,14 @@ fn preflight_work_item_internal_unlocked(
                 .into(),
         });
     }
+    let scope_rule =
+        crate::governance::managed_project_effect::contract_scope_policy::check_contract_scope(
+            root,
+            &contract,
+            scope_policy,
+            true,
+        )?;
+    let scope_identity = scope_rule.as_ref().map(crate::governance::managed_project_effect::contract_scope_policy::ScopeRuleObservation::identity);
     validate_required_evidence_classes(&contract.required_evidence_classes).map_err(|message| {
         ObserverError::State {
             path: contract_path.to_path_buf(),
@@ -268,7 +295,7 @@ fn preflight_work_item_internal_unlocked(
         let active_state = ActiveWorkItemSummaryState::from_wire(current_state);
         let mut knowledge_scope = None;
         if active_state == Some(ActiveWorkItemSummaryState::NotReady) {
-            if update_preflight_summary(
+            if update_preflight_summary_scoped(
                 &summary_path,
                 &active_contract,
                 &mut summary,
@@ -276,6 +303,7 @@ fn preflight_work_item_internal_unlocked(
                 &raw_decision,
                 &snapshot,
                 &mut knowledge_scope,
+                scope_identity,
             )? {
                 changed_paths.push(format!(
                     ".ai/work-items/active/{}.summary.json",
@@ -313,7 +341,7 @@ fn preflight_work_item_internal_unlocked(
                 ),
             });
         }
-        if update_preflight_summary(
+        if update_preflight_summary_scoped(
             &summary_path,
             &active_contract,
             &mut summary,
@@ -321,6 +349,7 @@ fn preflight_work_item_internal_unlocked(
             &raw_decision,
             &snapshot,
             &mut knowledge_scope,
+            scope_identity,
         )? {
             changed_paths.push(format!(
                 ".ai/work-items/active/{}.summary.json",
@@ -381,6 +410,7 @@ fn preflight_decision_binding_value(
     digest: &Digest,
     summary: &serde_json::Value,
     raw: &GovernanceDecision,
+    scope_identity: Option<&Digest>,
 ) -> Result<(serde_json::Value, bool), ObserverError> {
     let mut value = serde_json::to_value(raw).map_err(|error| ObserverError::State {
         path: contract_path.into(),
@@ -401,6 +431,10 @@ fn preflight_decision_binding_value(
     let bound_to_resource = resource.is_some();
     if let Some(resource) = resource {
         value = serde_json::json!({"governanceDecision":value,"resourceTransition":resource});
+    }
+    if let Some(scope_identity) = scope_identity {
+        value =
+            serde_json::json!({"governanceDecision":value,"synchronizedScopeRule":scope_identity});
     }
     Ok((value, bound_to_resource))
 }
@@ -439,6 +473,7 @@ pub(crate) fn current_preflight_supports_knowledge_advice(
             &evidence.contract_digest,
             summary,
             &raw,
+            None,
         )?;
         observation.validate_current()?;
         Ok(cockpit_protocol::digest_json(&value).ok().as_ref()
@@ -447,6 +482,7 @@ pub(crate) fn current_preflight_supports_knowledge_advice(
     current().unwrap_or(false)
 }
 
+#[cfg(test)]
 pub(super) fn update_preflight_summary(
     summary_path: &Path,
     active_contract: &Path,
@@ -455,6 +491,28 @@ pub(super) fn update_preflight_summary(
     raw_decision: &GovernanceDecision,
     snapshot: &RepositorySnapshot,
     knowledge_scope: &mut Option<serde_json::Value>,
+) -> Result<bool, ObserverError> {
+    update_preflight_summary_scoped(
+        summary_path,
+        active_contract,
+        summary,
+        decision,
+        raw_decision,
+        snapshot,
+        knowledge_scope,
+        None,
+    )
+}
+
+fn update_preflight_summary_scoped(
+    summary_path: &Path,
+    active_contract: &Path,
+    summary: &mut serde_json::Value,
+    decision: &GovernanceDecision,
+    raw_decision: &GovernanceDecision,
+    snapshot: &RepositorySnapshot,
+    knowledge_scope: &mut Option<serde_json::Value>,
+    scope_identity: Option<&Digest>,
 ) -> Result<bool, ObserverError> {
     let root = active_contract
         .parent()
@@ -474,6 +532,7 @@ pub(super) fn update_preflight_summary(
         &digest,
         summary,
         raw_decision,
+        scope_identity,
     )?;
     if bound_to_resource {
         super::super::contract_amendment::resource_transition_record_preflight_proof(

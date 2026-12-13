@@ -42,6 +42,10 @@ fn mcp_command_serves_json_rpc_over_stdio() {
     let initialized = serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"});
     let list = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}});
     let expected_tools = cockpit_mcp::handle_request(&list, &runtime);
+    let hosted_invocation = serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "invoke_hosted_object_effect", "arguments": {}}
+    });
     for repository in [git_directory.path(), outside.path()] {
         let mut child = Command::new(binary)
             .args(["mcp", "--repo"])
@@ -54,7 +58,7 @@ fn mcp_command_serves_json_rpc_over_stdio() {
             .spawn()
             .expect("MCP over stdio");
         let mut stdin = child.stdin.take().expect("MCP request stream");
-        for request in [&initialize, &initialized, &list] {
+        for request in [&initialize, &initialized, &list, &hosted_invocation] {
             writeln!(stdin, "{request}").expect("MCP request");
         }
         drop(stdin);
@@ -66,7 +70,7 @@ fn mcp_command_serves_json_rpc_over_stdio() {
             .lines()
             .map(|line| serde_json::from_str(line).expect("one JSON-RPC frame per line"))
             .collect();
-        assert_eq!(responses.len(), 2, "notification does not emit a response");
+        assert_eq!(responses.len(), 3, "notification does not emit a response");
         assert_eq!(
             responses[0],
             serde_json::json!({
@@ -85,6 +89,20 @@ fn mcp_command_serves_json_rpc_over_stdio() {
             })
         );
         assert_eq!(responses[1], expected_tools);
+        let tools = responses[1]["result"]["tools"].as_array().unwrap();
+        assert!(!tools.is_empty());
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool["name"] == "invoke_hosted_object_effect")
+        );
+        assert_eq!(
+            responses[2],
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 3,
+                "error": {"code": -32602, "message": "unknown tool"}
+            }),
+        );
         assert!(!repository.join(".ai").exists());
     }
     assert_eq!(outside.path().read_dir().expect("empty fixture").count(), 0);

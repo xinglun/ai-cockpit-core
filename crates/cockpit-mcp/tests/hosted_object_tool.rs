@@ -1,20 +1,21 @@
+#[path = "../../cockpit-repository/tests/support/configured_object_rule_checkout.rs"]
+mod configured_checkout;
+use configured_checkout::prepare_configured_object_rule_checkout;
+
 use cockpit_core::Digest;
 use cockpit_core::governance::{
     governance_assurance::{Effect, ExecutionPath, HostEvidence, RuleAuthority},
     governance_rule_change::RuleAuthorityVersion,
-    object_execution::{
-        ObjectExecutionBinding, ObjectExecutionOrigin, ObjectExecutionRuleBinding,
-        ObjectRuleDecision,
-    },
+    object_execution::{ObjectExecutionBinding, ObjectExecutionOrigin, ObjectExecutionRuleBinding},
 };
 use cockpit_mcp::{HostedObjectTool, serve_with_hosted_object_tool, serve_with_repo};
 use cockpit_protocol::{PROTOCOL_VERSION, RuntimeContext};
 use cockpit_repository::governance::{
     audit::{BoundGitEffectAuditPort, GitEffectAuditError, OperationId, RecordOutcome},
     managed_project_effect::{
-        BoundObjectEffect, ManagedObjectEffectJournalPort, ObjectEffectAuthority,
-        ObjectEffectAuthorization, ObjectEffectCommit, ObjectEffectReceipt, ObjectEffectSink,
-        ObjectEffectTerminal, RegisteredObjectEffect,
+        BoundObjectEffect, ConfiguredObjectPolicySession, ManagedObjectEffectJournalPort,
+        ObjectEffectAuthority, ObjectEffectAuthorization, ObjectEffectCommit, ObjectEffectReceipt,
+        ObjectEffectSink, ObjectEffectTerminal, RegisteredObjectEffect,
     },
 };
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ fn binding(root: &std::path::Path) -> ObjectExecutionBinding {
     ObjectExecutionBinding {
         repository: cockpit_repository::repository_id(&root.canonicalize().unwrap()),
         work_item: digest("fixture work item"),
+        attempt: 418u128.try_into().unwrap(),
         actor: digest("fixture actor"),
         scope: digest("fixture scope"),
         effect: Effect::Write,
@@ -158,11 +160,9 @@ fn authority(bound: &ObjectExecutionBinding) -> Authority {
     Authority {
         reads: Cell::new(0),
         facts: ObjectEffectAuthorization::Current {
-            attempt: OperationId::new(418u128.try_into().unwrap()),
             admitted: Box::new(bound.clone()),
             reviewed_rules: rules(),
             live_rules: rules(),
-            effect: ObjectRuleDecision::Permit,
             host: HostEvidence::Current {
                 execution: ExecutionPath::Enforced,
                 rule_authority: RuleAuthority::BuiltIn,
@@ -189,7 +189,7 @@ fn responses(bytes: &[u8]) -> Vec<Value> {
         .unwrap()
 }
 
-fn init_repository() -> tempfile::TempDir {
+fn init_unattached_repository() -> tempfile::TempDir {
     let repository = tempfile::tempdir().unwrap();
     assert!(
         std::process::Command::new("git")
@@ -199,6 +199,31 @@ fn init_repository() -> tempfile::TempDir {
             .unwrap()
             .success()
     );
+    repository
+}
+
+fn init_repository() -> tempfile::TempDir {
+    let repository = init_unattached_repository();
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "synthetic baseline",
+            ])
+            .current_dir(repository.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    prepare_configured_object_rule_checkout(repository.path());
     repository
 }
 
@@ -225,12 +250,74 @@ fn actual_mcp_stdio_runs_only_the_host_bound_effect_with_current_authority() {
 
     let bound = binding(repository.path());
     let auth = authority(&bound);
+    let policy =
+        ConfiguredObjectPolicySession::synchronize(repository.path(), &bound.repository).unwrap();
     let journal = Journal::default();
     let mut sink = Sink {
         output: output.clone(),
         acknowledge: true,
         receipt: None,
     };
+    {
+        let unattached = init_unattached_repository();
+        let fallback = binding(unattached.path());
+        let op = RegisteredObjectEffect::new(
+            fallback.operation.clone(),
+            fallback.effect,
+            &auth,
+            &mut sink,
+            &journal,
+        )
+        .with_synced_policy(&policy);
+        assert!(
+            HostedObjectTool::bind(
+                op,
+                "Append inert fixture marker",
+                unattached.path(),
+                &runtime,
+                ObjectExecutionOrigin::AuthenticatedTask,
+                fallback,
+            )
+            .is_err(),
+            "a path-derived repository ID must not mount an Agent effect"
+        );
+        assert_eq!(auth.reads.get(), 0);
+        assert!(!output.exists());
+    }
+    {
+        let copied_configuration = init_unattached_repository();
+        fs::create_dir(copied_configuration.path().join(".ai")).unwrap();
+        fs::copy(
+            repository.path().join(".ai/cockpit.toml"),
+            copied_configuration.path().join(".ai/cockpit.toml"),
+        )
+        .unwrap();
+        let copied = binding(copied_configuration.path());
+        assert_eq!(copied.repository, bound.repository);
+        let op = RegisteredObjectEffect::new(
+            bound.operation.clone(),
+            bound.effect,
+            &auth,
+            &mut sink,
+            &journal,
+        )
+        .with_synced_policy(&policy);
+        assert!(
+            HostedObjectTool::bind(
+                op,
+                "Append inert fixture marker",
+                copied_configuration.path(),
+                &runtime,
+                ObjectExecutionOrigin::AuthenticatedTask,
+                copied,
+            )
+            .is_err(),
+            "an isolated copied configuration is not a verified attachment"
+        );
+        assert_eq!(auth.reads.get(), 0);
+        assert!(journal.0.lock().unwrap().is_none());
+        assert!(!output.exists());
+    }
     let mut actual = bound.clone();
     actual.object = digest("different prebound object");
     {
@@ -240,7 +327,8 @@ fn actual_mcp_stdio_runs_only_the_host_bound_effect_with_current_authority() {
             &auth,
             &mut sink,
             &journal,
-        );
+        )
+        .with_synced_policy(&policy);
         let mut hosted = HostedObjectTool::bind(
             op,
             "Append inert fixture marker",
@@ -277,7 +365,8 @@ fn actual_mcp_stdio_runs_only_the_host_bound_effect_with_current_authority() {
         &auth,
         &mut sink,
         &journal,
-    );
+    )
+    .with_synced_policy(&policy);
     let mut hosted = HostedObjectTool::bind(
         op,
         "Append inert fixture marker",
@@ -287,6 +376,27 @@ fn actual_mcp_stdio_runs_only_the_host_bound_effect_with_current_authority() {
         bound,
     )
     .unwrap();
+    {
+        let interface = repository.path().join(".ai/agent-interface.json");
+        let hidden = repository.path().join("inert-fixture-interface");
+        fs::rename(&interface, &hidden).unwrap();
+        bytes.clear();
+        serve_with_hosted_object_tool(
+            Cursor::new([LIST, UNRELATED, CALL].join("\n")),
+            &mut bytes,
+            repository.path(),
+            &runtime,
+            &mut hosted,
+        )
+        .unwrap();
+        let responses = responses(&bytes);
+        assert_eq!(responses[0]["result"]["tools"], stock[0]["result"]["tools"]);
+        assert_eq!(responses[1], stock[1]);
+        assert_eq!(responses[2]["error"]["message"], "unknown tool");
+        assert!(journal.0.lock().unwrap().is_none());
+        assert!(!output.exists());
+        fs::rename(&hidden, &interface).unwrap();
+    }
     let other = init_repository();
     let mut other_runtime = runtime.clone();
     other_runtime.runtime_digest = digest("different live runtime");
@@ -382,6 +492,8 @@ fn actual_mcp_stdio_preserves_unknown_result_and_does_not_repeat_after_reconnect
     };
     let bound = binding(repository.path());
     let auth = authority(&bound);
+    let policy =
+        ConfiguredObjectPolicySession::synchronize(repository.path(), &bound.repository).unwrap();
     let journal = Journal::default();
     let mut sink = Sink {
         output: output.clone(),
@@ -396,7 +508,8 @@ fn actual_mcp_stdio_preserves_unknown_result_and_does_not_repeat_after_reconnect
             &auth,
             &mut sink,
             &journal,
-        );
+        )
+        .with_synced_policy(&policy);
         let mut hosted = HostedObjectTool::bind(
             op,
             "Append inert fixture marker",

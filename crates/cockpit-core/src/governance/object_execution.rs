@@ -1,8 +1,12 @@
 use crate::Digest;
+use std::num::NonZeroU128;
 
 use super::{
     governance_assurance::{Effect, GovernanceAction, HostEvidence},
     governance_rule_change::RuleAuthorityVersion,
+    project_rule_draft::{
+        ProjectRuleDraft, ProjectRuleEffect, ProjectRuleRestriction, ProjectRuleSelector,
+    },
 };
 
 mod rule;
@@ -26,6 +30,7 @@ pub struct ObjectExecutionBinding {
     pub repository: Digest,
     pub work_item: Digest,
     pub actor: Digest,
+    pub attempt: NonZeroU128,
     pub scope: Digest,
     pub effect: Effect,
     pub operation: Digest,
@@ -40,11 +45,14 @@ pub struct ObjectExecutionRuleBinding {
     pub authority: RuleAuthorityVersion,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObjectRuleDecision {
-    Permit,
-    Deny,
-    Unverified,
+pub enum ObjectExecutionProjectRules<'a> {
+    VerifiedAbsent,
+    Current {
+        digest: &'a Digest,
+        rules: &'a ProjectRuleDraft,
+        selector: &'a ProjectRuleSelector,
+    },
+    Unavailable,
 }
 
 pub enum ObjectExecutionAuthority<'a> {
@@ -52,7 +60,7 @@ pub enum ObjectExecutionAuthority<'a> {
         admitted: &'a ObjectExecutionBinding,
         reviewed_rules: &'a ObjectExecutionRuleBinding,
         live_rules: &'a ObjectExecutionRuleBinding,
-        effect: ObjectRuleDecision,
+        project_rules: ObjectExecutionProjectRules<'a>,
     },
     Withdrawn,
     Unverified,
@@ -77,6 +85,7 @@ pub enum ObjectExecutionRefusal {
     BindingMismatch,
     RuleVersionChanged,
     PolicyDenied,
+    PolicyReviewRequired,
     PolicyUnverified,
 }
 
@@ -91,6 +100,7 @@ pub fn authorize_object_execution(view: ObjectExecutionView<'_>) -> ObjectExecut
     use ObjectExecutionDecision::{Blocked, ContinueIndependent, PermitExact};
     use ObjectExecutionOrigin::*;
     use ObjectExecutionRefusal::*;
+    use ProjectRuleRestriction::{Deny, RequireReview};
 
     let effect = view.actual.effect;
     let destination_bound =
@@ -106,20 +116,84 @@ pub fn authorize_object_execution(view: ObjectExecutionView<'_>) -> ObjectExecut
         return decision;
     }
 
-    let (admitted, reviewed, current, policy) = match view.authority {
+    let (admitted, reviewed, current, project_rules) = match view.authority {
         ObjectExecutionAuthority::Current {
             admitted,
             reviewed_rules,
             live_rules,
-            effect,
-        } => (admitted, reviewed_rules, live_rules, effect),
+            project_rules,
+        } => (admitted, reviewed_rules, live_rules, project_rules),
         ObjectExecutionAuthority::Withdrawn => return Blocked(AuthorityWithdrawn),
         ObjectExecutionAuthority::Unverified => return Blocked(AuthorityUnverified),
     };
     object_execution_exact_decision!(
         admitted == view.actual,
         reviewed == current,
-        policy == ObjectRuleDecision::Permit,
-        policy == ObjectRuleDecision::Deny
+        project_restriction(view.host, current, effect, project_rules)
     )
+}
+
+fn project_restriction(
+    host: HostEvidence,
+    current: &ObjectExecutionRuleBinding,
+    effect: Effect,
+    evidence: ObjectExecutionProjectRules<'_>,
+) -> Result<Option<ProjectRuleRestriction>, ObjectExecutionRefusal> {
+    match evidence {
+        ObjectExecutionProjectRules::VerifiedAbsent if current.effective_project_rule.is_none() => {
+            Ok(None)
+        }
+        ObjectExecutionProjectRules::Current {
+            digest,
+            rules,
+            selector,
+        } if host.can_enable_project_rules()
+            && current.effective_project_rule.as_ref() == Some(digest)
+            && ProjectRuleEffect::try_from(effect).ok() == Some(selector.effect()) =>
+        {
+            Ok(exact_project_restriction(rules, selector))
+        }
+        _ => Err(ObjectExecutionRefusal::PolicyUnverified),
+    }
+}
+
+mod scope_rule;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopeRuleDecision {
+    Compatible,
+    BuiltInConflict,
+    PolicyUnavailable,
+    ProjectDenied,
+    ProjectReviewRequired,
+}
+
+pub fn evaluate_registered_scope_rule(
+    effect: Effect,
+    selector: &ProjectRuleSelector,
+    exact_built_in_target: bool,
+    synchronized_rules: Option<Option<&ProjectRuleDraft>>,
+    at_preflight: bool,
+) -> ScopeRuleDecision {
+    let supported = ProjectRuleEffect::try_from(effect).ok() == Some(selector.effect());
+    let restriction = synchronized_rules.map(|rules| {
+        rules
+            .and_then(|policy| exact_project_restriction(policy, selector))
+            .map(|rule| matches!(rule, ProjectRuleRestriction::Deny))
+    });
+    scope_rule::propose_scope_rule!(
+        supported && exact_built_in_target,
+        restriction,
+        at_preflight
+    )
+}
+
+fn exact_project_restriction(
+    rules: &ProjectRuleDraft,
+    selector: &ProjectRuleSelector,
+) -> Option<ProjectRuleRestriction> {
+    rules
+        .rules()
+        .find(|rule| rule.selector() == selector)
+        .map(|rule| rule.restriction())
 }

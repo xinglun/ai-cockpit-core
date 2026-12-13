@@ -61,6 +61,38 @@ pub(crate) fn observe_configured_rule_review_base(
         .map(|(base, target)| (base, target.endpoint))
 }
 
+pub(crate) fn observe_configured_object_rules(
+    checkout: &Path,
+    repository: &Digest,
+) -> Result<(ConfiguredRuleReviewBase, ConfiguredRuleTransport), ConfiguredRuleReviewError> {
+    let (base, target) =
+        observe_configured_rule_base_for(checkout, false, SupportedTransport::ExistingReads)?;
+    if target.repository_id != repository.as_str() {
+        return Err(ConfiguredRuleReviewError::SelectionChanged);
+    }
+    Ok((base, target))
+}
+
+pub(crate) fn observe_configured_object_rule_endpoint(
+    checkout: &Path,
+    repository: &Digest,
+) -> Result<Digest, ConfiguredRuleReviewError> {
+    use ConfiguredRuleReviewError as Error;
+    let primary = project_checkout(checkout).map_err(|_| Error::RepositoryUnavailable)?;
+    let attachment =
+        LinkedAttachmentDirectory::open(&primary).map_err(|_| Error::AttachmentUnverified)?;
+    let selected = read_selection(&attachment)?;
+    if selected.repository_id != repository.as_str() {
+        return Err(Error::SelectionChanged);
+    }
+    let git = GitRepository::discover(&primary).map_err(|_| Error::RepositoryUnavailable)?;
+    let url = git
+        .unique_fetch_remote_url(&selected.branch_selection.remote)
+        .ok_or(Error::RemoteBindingUnavailable)?;
+    let branch = format!("refs/heads/{}", selected.branch_selection.branch);
+    configured_endpoint_digest(&selected, &branch, &url)
+}
+
 pub(crate) fn observe_configured_rule_transport(
     checkout: &Path,
 ) -> Result<(ConfiguredRuleReviewBase, ConfiguredRuleTransport), ConfiguredRuleReviewError> {
@@ -153,15 +185,7 @@ fn observe_configured_rule_base_for(
     if verify_push_target && !same_push_target!(initial_push_matches, push_matches()) {
         return Err(Error::PushDestinationUnverified);
     }
-    let endpoint = serde_json::to_vec(&(
-        "cockpit-configured-rule-endpoint-v1",
-        &selected.repository_id,
-        &selected.branch_selection.remote,
-        &branch,
-        &url,
-    ))
-    .map(|bytes| Digest::sha256_bytes(&bytes))
-    .map_err(|_| Error::RemoteBindingUnavailable)?;
+    let endpoint = configured_endpoint_digest(&selected, &branch, &url)?;
     let base = match read {
         EffectiveProjectRule::Current {
             commit_oid,
@@ -197,6 +221,22 @@ fn observe_configured_rule_base_for(
 struct ConfiguredProjectSelection {
     repository_id: String,
     branch_selection: DevelopmentBaseSelection,
+}
+
+fn configured_endpoint_digest(
+    selected: &ConfiguredProjectSelection,
+    branch: &str,
+    url: &str,
+) -> Result<Digest, ConfiguredRuleReviewError> {
+    serde_json::to_vec(&(
+        "cockpit-configured-rule-endpoint-v1",
+        &selected.repository_id,
+        &selected.branch_selection.remote,
+        branch,
+        url,
+    ))
+    .map(|bytes| Digest::sha256_bytes(&bytes))
+    .map_err(|_| ConfiguredRuleReviewError::RemoteBindingUnavailable)
 }
 
 fn read_selection(

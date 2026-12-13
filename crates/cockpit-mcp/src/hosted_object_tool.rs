@@ -6,19 +6,19 @@ use cockpit_core::{
     Digest,
     governance::object_execution::{ObjectExecutionBinding, ObjectExecutionOrigin},
 };
-use cockpit_git::{GitRepository, with_observation_deadline};
+use cockpit_git::with_observation_deadline;
 use cockpit_protocol::RuntimeContext;
 use cockpit_repository::governance::managed_project_effect::{
     ManagedObjectEffectJournalPort, ManagedObjectEffectResult, ObjectEffectAuthority,
     ObjectEffectSink, RegisteredObjectEffect,
 };
+use cockpit_repository::{AttachedCheckoutIdentity, observe_attached_checkout_identity};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs,
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -67,23 +67,16 @@ pub(super) fn valid_invocation(line: &str) -> bool {
     })
 }
 
-fn observe_hosted_repository(repo: &Path, identity: &Digest) -> Option<PathBuf> {
+fn observe_hosted_repository(repo: &Path, identity: &Digest) -> Option<AttachedCheckoutIdentity> {
     with_observation_deadline(Instant::now() + Duration::from_secs(5), || {
-        let root = fs::canonicalize(repo).ok()?;
-        let checkout = GitRepository::discover(&root).ok()?;
-        if fs::canonicalize(checkout.root()).ok()? != root
-            || &cockpit_repository::repository_id(&root) != identity
-        {
-            return None;
-        }
-        Some(root)
+        observe_attached_checkout_identity(repo, identity).ok()
     })
 }
 
 pub struct HostedObjectTool<'a, A, S, J> {
     executor: RegisteredObjectEffect<'a, A, S, J>,
     title: &'static str,
-    root: PathBuf,
+    repository: AttachedCheckoutIdentity,
     runtime: RuntimeContext,
     origin: ObjectExecutionOrigin,
     binding: ObjectExecutionBinding,
@@ -109,12 +102,19 @@ where
                 "hosted_object_repository_binding_unavailable",
             )
         };
-        let root = observe_hosted_repository(repo, &binding.repository).ok_or_else(unavailable)?;
-        require_compatible(&root, runtime).map_err(|_| unavailable())?;
+        let repository =
+            observe_hosted_repository(repo, &binding.repository).ok_or_else(unavailable)?;
+        if !executor.is_policy_bound_to(&repository) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "hosted_object_synchronized_policy_unavailable",
+            ));
+        }
+        require_compatible(repository.checkout(), runtime).map_err(|_| unavailable())?;
         Ok(Self {
             executor,
             title,
-            root,
+            repository,
             runtime: runtime.clone(),
             origin,
             binding,
@@ -123,9 +123,9 @@ where
 
     fn matches_server(&self, repo: &Path, runtime: &RuntimeContext) -> bool {
         runtime == &self.runtime
-            && observe_hosted_repository(repo, &self.binding.repository).as_ref()
-                == Some(&self.root)
-            && require_compatible(&self.root, runtime).is_ok()
+            && observe_hosted_repository(repo, self.repository.repository()).as_ref()
+                == Some(&self.repository)
+            && require_compatible(self.repository.checkout(), runtime).is_ok()
     }
 
     fn handle(
@@ -152,34 +152,36 @@ where
         if !valid_invocation(raw) {
             return Some(tool_error_response(id, "invalid_hosted_object_invocation"));
         }
-        Some(match self.executor.execute(self.origin, &self.binding) {
-            ManagedObjectEffectResult::Recorded { evidence } => json!({
-                "jsonrpc":"2.0","id":id,"result":{
-                    "content":[{"type":"text","text":"The registered effect has an independently observed receipt."}],
-                    "structuredContent":{"state":"recorded","evidence":evidence},
-                    "isError":false,
+        Some(
+            match self.executor.execute(repo, self.origin, &self.binding) {
+                ManagedObjectEffectResult::Recorded { evidence } => json!({
+                    "jsonrpc":"2.0","id":id,"result":{
+                        "content":[{"type":"text","text":"The registered effect has an independently observed receipt."}],
+                        "structuredContent":{"state":"recorded","evidence":evidence},
+                        "isError":false,
+                    }
+                }),
+                ManagedObjectEffectResult::EnforcementUnavailable
+                | ManagedObjectEffectResult::ContinueIndependent => {
+                    tool_error_response(id, "hosted_object_enforcement_unavailable")
                 }
-            }),
-            ManagedObjectEffectResult::EnforcementUnavailable
-            | ManagedObjectEffectResult::ContinueIndependent => {
-                tool_error_response(id, "hosted_object_enforcement_unavailable")
-            }
-            ManagedObjectEffectResult::Blocked(_) => {
-                tool_error_response(id, "hosted_object_authority_denied")
-            }
-            ManagedObjectEffectResult::AttemptConflict => {
-                tool_error_response(id, "hosted_object_attempt_conflict")
-            }
-            ManagedObjectEffectResult::AuditUnavailableBeforeEffect => {
-                tool_error_response(id, "hosted_object_audit_unavailable_before_effect")
-            }
-            ManagedObjectEffectResult::RejectedAtCommit => {
-                tool_error_response(id, "hosted_object_authority_changed_before_effect")
-            }
-            ManagedObjectEffectResult::AwaitingIndependentReceipt => {
-                tool_error_response(id, "hosted_object_outcome_unconfirmed_do_not_retry")
-            }
-        })
+                ManagedObjectEffectResult::Blocked(_) => {
+                    tool_error_response(id, "hosted_object_authority_denied")
+                }
+                ManagedObjectEffectResult::AttemptConflict => {
+                    tool_error_response(id, "hosted_object_attempt_conflict")
+                }
+                ManagedObjectEffectResult::AuditUnavailableBeforeEffect => {
+                    tool_error_response(id, "hosted_object_audit_unavailable_before_effect")
+                }
+                ManagedObjectEffectResult::RejectedAtCommit => {
+                    tool_error_response(id, "hosted_object_authority_changed_before_effect")
+                }
+                ManagedObjectEffectResult::AwaitingIndependentReceipt => {
+                    tool_error_response(id, "hosted_object_outcome_unconfirmed_do_not_retry")
+                }
+            },
+        )
     }
 }
 

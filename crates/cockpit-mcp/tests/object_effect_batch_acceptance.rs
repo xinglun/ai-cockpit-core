@@ -1,3 +1,7 @@
+#[path = "../../cockpit-repository/tests/support/configured_object_rule_checkout.rs"]
+mod configured_checkout;
+use configured_checkout::prepare_configured_object_rule_checkout;
+
 use cap_std::{ambient_authority, fs::Dir};
 use cockpit_core::{
     Digest,
@@ -6,19 +10,17 @@ use cockpit_core::{
         governance_rule_change::RuleAuthorityVersion,
         object_execution::{
             ObjectExecutionBinding, ObjectExecutionDestination, ObjectExecutionOrigin,
-            ObjectExecutionRuleBinding, ObjectRuleDecision,
+            ObjectExecutionRuleBinding,
         },
     },
 };
 use cockpit_mcp::{HostedObjectTool, serve_with_hosted_object_tool, serve_with_repo};
 use cockpit_protocol::{PROTOCOL_VERSION, RuntimeContext};
 use cockpit_repository::{
-    governance::{
-        audit::OperationId,
-        managed_project_effect::{
-            BoundObjectEffect, ObjectEffectAuthority, ObjectEffectAuthorization,
-            ObjectEffectCommit, ObjectEffectReceipt, ObjectEffectSink, RegisteredObjectEffect,
-        },
+    governance::managed_project_effect::{
+        BoundObjectEffect, ConfiguredObjectPolicySession, ObjectEffectAuthority,
+        ObjectEffectAuthorization, ObjectEffectCommit, ObjectEffectReceipt, ObjectEffectSink,
+        RegisteredObjectEffect,
     },
     managed_git_effect_audit::ManagedGitEffectAudit,
 };
@@ -39,10 +41,6 @@ const MARKER: &[u8] = b"synthetic inert operation\n";
 
 fn digest(bytes: impl AsRef<[u8]>) -> Digest {
     Digest::sha256_bytes(bytes.as_ref())
-}
-
-fn gid(number: u128) -> OperationId {
-    OperationId::new(number.try_into().unwrap())
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -98,31 +96,55 @@ fn stock(repo: &Path, id: usize, name: &str, arguments: Value) -> Value {
 struct Fixture {
     dir: tempfile::TempDir,
     repo: PathBuf,
+    ordinary_repo: PathBuf,
     audit: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("synthetic-js-project");
+        let primary = dir.path().join("synthetic-js-project");
         let audit = dir.path().join("trusted-audit");
-        fs::create_dir(&repo).unwrap();
+        fs::create_dir(&primary).unwrap();
         fs::create_dir(&audit).unwrap();
         fs::write(
-            repo.join("package.json"),
+            primary.join("package.json"),
             br#"{"name":"synthetic-only","private":true}"#,
         )
         .unwrap();
-        fs::write(repo.join("app.js"), b"export const synthetic = 1;\n").unwrap();
-        fs::write(repo.join("ordinary.js"), b"export const ordinary = 1;\n").unwrap();
-        git(&repo, &["init", "-q"]);
-        git(&repo, &["add", "package.json", "app.js", "ordinary.js"]);
-        git(&repo, &["commit", "-qm", "synthetic baseline"]);
-        cockpit_repository::attach(&repo).unwrap();
+        fs::write(primary.join("app.js"), b"export const synthetic = 1;\n").unwrap();
+        fs::write(primary.join("ordinary.js"), b"export const ordinary = 1;\n").unwrap();
+        git(&primary, &["init", "-q"]);
+        git(&primary, &["add", "package.json", "app.js", "ordinary.js"]);
+        git(&primary, &["commit", "-qm", "synthetic baseline"]);
+        prepare_configured_object_rule_checkout(&primary);
+        let repo = dir.path().join("fixture-agent-worktree");
+        let ordinary_repo = dir.path().join("fixture-ordinary-worktree");
+        for (path, branch) in [
+            (&repo, "fixture-agent"),
+            (&ordinary_repo, "fixture-ordinary"),
+        ] {
+            git(
+                &primary,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    branch,
+                    path.to_str().unwrap(),
+                    "HEAD",
+                ],
+            );
+            cockpit_repository::attach(path).unwrap();
+        }
         assert!(!repo.join("Cargo.toml").exists());
-        for (id, scope) in [(WI, "app.js"), (OTHER_WI, "ordinary.js")] {
+        for (id, scope, checkout) in [
+            (WI, "app.js", &repo),
+            (OTHER_WI, "ordinary.js", &ordinary_repo),
+        ] {
             let result = stock(
-                &repo,
+                checkout,
                 7,
                 "work_item_start",
                 json!({
@@ -134,15 +156,21 @@ impl Fixture {
             );
             assert_eq!(result["result"]["isError"], false, "{result}");
         }
-        Self { dir, repo, audit }
+        Self {
+            dir,
+            repo,
+            ordinary_repo,
+            audit,
+        }
     }
 
     fn contract(&self, id: &str) -> Vec<u8> {
-        fs::read(
-            self.repo
-                .join(format!(".ai/work-items/active/{id}.contract.json")),
-        )
-        .unwrap()
+        let checkout = if id == WI {
+            &self.repo
+        } else {
+            &self.ordinary_repo
+        };
+        fs::read(checkout.join(format!(".ai/work-items/active/{id}.contract.json"))).unwrap()
     }
 
     fn current_binding(&self, effect: Effect) -> ObjectExecutionBinding {
@@ -152,6 +180,7 @@ impl Fixture {
         ObjectExecutionBinding {
             repository: cockpit_repository::repository_id(&self.repo),
             work_item: digest(WI),
+            attempt: 801u128.try_into().unwrap(),
             actor: digest("synthetic actor"),
             scope: digest(scope),
             operation: digest("one registered inert local operation"),
@@ -167,7 +196,12 @@ impl Fixture {
     }
 
     fn ordinary_status(&self) -> Value {
-        let r = stock(&self.repo, 12, "work_item_status", json!({"id":OTHER_WI}));
+        let r = stock(
+            &self.ordinary_repo,
+            12,
+            "work_item_status",
+            json!({"id":OTHER_WI}),
+        );
         assert_eq!(r["result"]["isError"], false, "{r}");
         r["result"]["structuredContent"].clone()
     }
@@ -184,16 +218,11 @@ fn rules(epoch: u64) -> ObjectExecutionRuleBinding {
     }
 }
 
-fn authorization(
-    attempt: OperationId,
-    current: &ObjectExecutionBinding,
-) -> ObjectEffectAuthorization {
+fn authorization(current: &ObjectExecutionBinding) -> ObjectEffectAuthorization {
     ObjectEffectAuthorization::Current {
-        attempt,
         admitted: Box::new(current.clone()),
         reviewed_rules: rules(1),
         live_rules: rules(1),
-        effect: ObjectRuleDecision::Permit,
         host: HostEvidence::Current {
             execution: ExecutionPath::Enforced,
             rule_authority: RuleAuthority::BuiltIn,
@@ -244,6 +273,7 @@ struct Request<'a> {
     authority: ObjectEffectAuthorization,
     sink: &'a Path,
     acknowledged: bool,
+    policy: &'a ConfiguredObjectPolicySession,
 }
 
 fn run(repo: &Path, audit: &Path, request_data: Request<'_>) -> Value {
@@ -272,7 +302,8 @@ fn result_for(
         &authority,
         &mut sink,
         &journal,
-    );
+    )
+    .with_synced_policy(request_data.policy);
     let mut tool = HostedObjectTool::bind(
         registered,
         "Append one inert fixture row",
@@ -307,15 +338,17 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
     let ordinary_before = fixture.ordinary_status();
     assert_eq!(ordinary_before["workItemId"], OTHER_WI);
     let unrelated_contract = fixture.contract(OTHER_WI);
-    let ordinary_source = fs::read(fixture.repo.join("ordinary.js")).unwrap();
+    let ordinary_source = fs::read(fixture.ordinary_repo.join("ordinary.js")).unwrap();
     let current = fixture.current_binding(Effect::Write);
+    let policy =
+        ConfiguredObjectPolicySession::synchronize(&fixture.repo, &current.repository).unwrap();
     let denied_sink = fixture.sink("must-not-be-created");
-    let attempt = gid(801);
     let strict_denied = |actual: &ObjectExecutionBinding, origin, authority| {
         let out = run(
             &fixture.repo,
             &fixture.audit,
             Request {
+                policy: &policy,
                 origin,
                 actual,
                 authority,
@@ -334,9 +367,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
         &fixture.repo,
         &fixture.audit,
         Request {
+            policy: &policy,
             origin: AuthenticatedTask,
             actual: &other_repo_binding,
-            authority: authorization(attempt, &current),
+            authority: authorization(&current),
             sink: &denied_sink,
             acknowledged: true,
         },
@@ -384,9 +418,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
             &fixture.repo,
             &fixture.audit,
             Request {
+                policy: &policy,
                 origin: AuthenticatedTask,
                 actual: &current,
-                authority: authorization(attempt, &current),
+                authority: authorization(&current),
                 sink: &denied_sink,
                 acknowledged: true,
             },
@@ -424,11 +459,7 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
             ..current.clone()
         },
     ] {
-        strict_denied(
-            &changed,
-            AuthenticatedTask,
-            authorization(attempt, &current),
-        );
+        strict_denied(&changed, AuthenticatedTask, authorization(&current));
     }
     let export = fixture.current_binding(Effect::Export);
     for target in [
@@ -441,10 +472,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
             destination: target,
             ..export.clone()
         };
-        strict_denied(&changed, AuthenticatedTask, authorization(attempt, &export));
+        strict_denied(&changed, AuthenticatedTask, authorization(&export));
     }
     for origin in [UntrustedReference, NoTask] {
-        strict_denied(&current, origin, authorization(attempt, &current));
+        strict_denied(&current, origin, authorization(&current));
     }
     for authority in [
         ObjectEffectAuthorization::Withdrawn,
@@ -452,21 +483,21 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
     ] {
         strict_denied(&current, AuthenticatedTask, authority);
     }
-    let mut stale_rules = authorization(attempt, &current);
+    let mut stale_rules = authorization(&current);
     if let ObjectEffectAuthorization::Current { live_rules, .. } = &mut stale_rules {
         *live_rules = rules(2);
     }
     strict_denied(&current, AuthenticatedTask, stale_rules);
-    let mut no_host = authorization(attempt, &current);
+    let mut no_host = authorization(&current);
     if let ObjectEffectAuthorization::Current { host, .. } = &mut no_host {
         *host = HostEvidence::Unverified;
     }
     strict_denied(&current, AuthenticatedTask, no_host);
-    let mut no_policy = authorization(attempt, &current);
-    if let ObjectEffectAuthorization::Current { effect, .. } = &mut no_policy {
-        *effect = ObjectRuleDecision::Deny;
-    }
-    strict_denied(&current, AuthenticatedTask, no_policy);
+    let wrong_attempt = ObjectExecutionBinding {
+        attempt: 755u128.try_into().unwrap(),
+        ..current.clone()
+    };
+    strict_denied(&wrong_attempt, AuthenticatedTask, authorization(&current));
     fs::write(
         fixture.repo.join("app.js"),
         b"export const synthetic = 2;\n",
@@ -479,15 +510,11 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
     );
     let advanced = fixture.current_binding(Effect::Write);
     assert_ne!(advanced.scope, current.scope);
-    strict_denied(
-        &current,
-        AuthenticatedTask,
-        authorization(attempt, &advanced),
-    );
+    strict_denied(&current, AuthenticatedTask, authorization(&advanced));
     assert!(fs::read_dir(&fixture.audit).unwrap().next().is_none());
     assert_eq!(fixture.contract(OTHER_WI), unrelated_contract);
     assert_eq!(
-        fs::read(fixture.repo.join("ordinary.js")).unwrap(),
+        fs::read(fixture.ordinary_repo.join("ordinary.js")).unwrap(),
         ordinary_source
     );
     let ordinary = fixture.ordinary_status();
@@ -501,9 +528,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
             &fixture.repo,
             &fixture.audit,
             Request {
+                policy: &policy,
                 origin: AuthenticatedTask,
                 actual: &advanced,
-                authority: authorization(attempt, &advanced),
+                authority: authorization(&advanced),
                 sink: &known,
                 acknowledged: true,
             },
@@ -517,14 +545,19 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
     }
 
     let unknown = fixture.sink("one-unconfirmed-effect");
+    let unknown_call = ObjectExecutionBinding {
+        attempt: 802u128.try_into().unwrap(),
+        ..advanced.clone()
+    };
     for _ in 0..2 {
         let out = run(
             &fixture.repo,
             &fixture.audit,
             Request {
+                policy: &policy,
                 origin: AuthenticatedTask,
-                actual: &advanced,
-                authority: authorization(gid(802), &advanced),
+                actual: &unknown_call,
+                authority: authorization(&unknown_call),
                 sink: &unknown,
                 acknowledged: false,
             },
@@ -538,6 +571,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
     }
 
     let concurrent = fixture.sink("one-concurrent-effect");
+    let concurrent_call = ObjectExecutionBinding {
+        attempt: 803u128.try_into().unwrap(),
+        ..advanced.clone()
+    };
     let start = Barrier::new(2);
     let responses = thread::scope(|scope| {
         let call = || {
@@ -546,9 +583,10 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
                 &fixture.repo,
                 &fixture.audit,
                 Request {
+                    policy: &policy,
                     origin: AuthenticatedTask,
-                    actual: &advanced,
-                    authority: authorization(gid(803), &advanced),
+                    actual: &concurrent_call,
+                    authority: authorization(&concurrent_call),
                     sink: &concurrent,
                     acknowledged: true,
                 },

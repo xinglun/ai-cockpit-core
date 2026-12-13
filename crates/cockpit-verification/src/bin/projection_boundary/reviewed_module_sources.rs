@@ -257,6 +257,18 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "8435f676e1ee70822493a75fd8f2ceaeaca4e6077e5dd433a5464b59aff48f41",
     ),
     (
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session/selection_rule.rs",
+        "governance::runtime::managed_project_effect::configured_policy_session::selection_rule",
+        "select_synced_object_policy",
+        "230ebf94860a3211fdbb66c77694f03393edffb289e474dfdb25c3002668a1ca",
+    ),
+    (
+        "crates/cockpit-repository/src/repository_facade/repository_attachment/hosted_attachment_rule.rs",
+        "repository_facade::repository_attachment::hosted_attachment_rule",
+        "hosted_attachment_matches",
+        "74e136be1818d134b3e399eef602d3197fb60ee5bb5aee0e450bcd4b9a05bfc5",
+    ),
+    (
         "crates/cockpit-core/src/governance/object_execution/rule.rs",
         "governance::object_execution::rule",
         "object_execution_early_decision",
@@ -266,7 +278,13 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "crates/cockpit-core/src/governance/object_execution/rule.rs",
         "governance::object_execution::rule",
         "object_execution_exact_decision",
-        "0d09721cf7d563cce070d2424b4d740f32cf338ea7d6785b5cb26465f854bdd9",
+        "930e97020644fb8c8660b8b5fe22d365da500e8668501239759fb0f0ffa6508a",
+    ),
+    (
+        "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
+        "governance::object_execution::scope_rule",
+        "propose_scope_rule",
+        "6e4777dd293731a0f8decc42e0fa885a6f12b7575794255a68a04cc7abf34954",
     ),
     (
         "crates/cockpit-core/src/governance/governance_assurance/rule.rs",

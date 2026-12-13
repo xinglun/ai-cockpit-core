@@ -14,6 +14,7 @@ verus! {
         BindingMismatch,
         RuleVersionChanged,
         PolicyDenied,
+        PolicyReviewRequired,
         PolicyUnverified,
     }
 
@@ -23,6 +24,12 @@ verus! {
         Blocked(Refusal),
     }
 
+    enum ProjectRuleRestriction {
+        Deny,
+        RequireReview,
+    }
+
+    use ProjectRuleRestriction::*;
     use Refusal::*;
     use ObjectExecutionDecision::*;
 
@@ -41,14 +48,21 @@ verus! {
     }
 
     fn exact_current_effect_and_review_must_agree(
-        exact_scope: bool, current_rules: bool, policy_permits: bool, policy_denies: bool,
+        exact_scope: bool, current_rules: bool,
+        restriction: Result<Option<ProjectRuleRestriction>, ()>,
     ) -> (decision: ObjectExecutionDecision)
         ensures
             decision == PermitExact <==>
-                exact_scope && current_rules && policy_permits && !policy_denies,
+                exact_scope && current_rules && restriction == Ok(None),
+            exact_scope && current_rules && restriction == Err(())
+                ==> decision == Blocked(PolicyUnverified),
+            exact_scope && current_rules && restriction == Ok(Some(Deny))
+                ==> decision == Blocked(PolicyDenied),
+            exact_scope && current_rules && restriction == Ok(Some(RequireReview))
+                ==> decision == Blocked(PolicyReviewRequired),
             decision != ContinueIndependent,
     {
-        object_execution_exact_decision!(exact_scope, current_rules, policy_permits, policy_denies)
+        object_execution_exact_decision!(exact_scope, current_rules, restriction)
     }
 
     #[cfg(cockpit_verus_negative)]
@@ -56,8 +70,13 @@ verus! {
         let early = only_managed_current_protected_paths_reach_binding_check(
             true, false, false, true, true, true,
         );
-        let stale = exact_current_effect_and_review_must_agree(true, false, true, false);
-        let admitted = early.is_none() || matches!(stale, PermitExact);
+        let stale = exact_current_effect_and_review_must_agree(true, false, Ok(None));
+        let unknown = exact_current_effect_and_review_must_agree(true, true, Err(()));
+        let denied = exact_current_effect_and_review_must_agree(true, true, Ok(Some(Deny)));
+        let requires_review = exact_current_effect_and_review_must_agree(true, true, Ok(Some(RequireReview)));
+        let admitted = early.is_none() || matches!(stale, PermitExact)
+            || matches!(unknown, PermitExact) || matches!(denied, PermitExact)
+            || matches!(requires_review, PermitExact);
         proof { assert(admitted); }
     }
 }

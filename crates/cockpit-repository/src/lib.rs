@@ -247,7 +247,8 @@ pub use collaboration::{
     track_unknown_composition,
 };
 pub use contract_amendment::{
-    ContractAmendmentChangedValue, ContractAmendmentReceipt, plan_activation_recovery,
+    ContractAmendmentChangedValue, ContractAmendmentReceipt,
+    apply_work_item_contract_amendment_with_synced_scope, plan_activation_recovery,
     read_work_item_contract_amendments, record_activation_recovery,
     record_activation_recovery_from_input, render_activation_recovery_prompt,
 };
@@ -1419,7 +1420,8 @@ pub use verification_execution::{
 mod repository_attachment;
 pub(crate) use repository_attachment::*;
 pub use repository_attachment::{
-    attach, attach_with_development_base, attachment_requires_base_choice,
+    AttachedCheckoutIdentity, attach, attach_with_development_base,
+    attachment_requires_base_choice, observe_attached_checkout_identity,
     provide_initial_project_rule_template,
 };
 

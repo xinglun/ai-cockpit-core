@@ -948,10 +948,64 @@ const MANAGED_OBJECT_EFFECT_LIFECYCLE: ProofRegistration = ProofRegistration {
 pub(super) const MANAGED_OBJECT_EFFECT_LIFECYCLE_ENTRY: (&str, &ProofRegistration, &[&str]) = (
     "managedObjectEffectLifecycle", &MANAGED_OBJECT_EFFECT_LIFECYCLE, &[
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect.rs",
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
+        "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session.rs",
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect/object_effect_lifecycle_rule.rs",
         "crates/cockpit-repository/src/managed_git_effect_audit.rs",
         "crates/cockpit-repository/src/managed_git_effect_audit/object_terminal.rs",
         "crates/cockpit-repository/tests/managed_project_effect.rs",
         "crates/cockpit-core/src/governance/object_execution.rs",
+    ],
+);
+
+const HOSTED_AGENT_ATTACHMENT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/hosted_agent_attachment.rs",
+    positive: "hosted_agent_attachment::only_a_matching_observed_attachment_enables_agent_mount",
+    negative: "hosted_agent_attachment::a_path_or_config_label_alone_cannot_enable_a_hosted_agent_mount",
+    assertion: "assert(mount.is_some())",
+};
+pub(super) const HOSTED_AGENT_ATTACHMENT_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "hostedAgentAttachment", &HOSTED_AGENT_ATTACHMENT, &[
+        "crates/cockpit-repository/src/lib.rs",
+        "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
+        "crates/cockpit-repository/src/repository_facade/repository_attachment/hosted_attachment_rule.rs",
+        "crates/cockpit-mcp/src/hosted_object_tool.rs",
+        "crates/cockpit-mcp/tests/hosted_object_tool.rs",
+    ],
+);
+
+const SYNCED_OBJECT_POLICY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/synced_object_policy.rs",
+    positive: "synced_object_policy::synchronized_rule_never_falls_back_to_local",
+    negative: "synced_object_policy::local_rule_or_wrong_endpoint_cannot_mint_a_sync",
+    assertion: "assert(local_only.is_some() || wrong_endpoint.is_some())",
+};
+pub(super) const SYNCED_OBJECT_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "syncedObjectPolicy", &SYNCED_OBJECT_POLICY, &[
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session/selection_rule.rs",
+        "crates/cockpit-repository/tests/managed_project_effect.rs",
+    ],
+);
+
+const OBJECT_SCOPE_POLICY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/object_scope_policy.rs",
+    positive: "object_scope_policy::scope_cannot_override_builtin_or_project_rules",
+    negative: "object_scope_policy::matching_project_deny_cannot_be_planned_or_preflighted",
+    assertion: "assert(matches!(planned, ScopeRuleDecision::Compatible)",
+};
+pub(super) const OBJECT_SCOPE_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "objectScopePolicy", &OBJECT_SCOPE_POLICY, &[
+        "crates/cockpit-core/src/governance/object_execution.rs",
+        "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session.rs",
+        "crates/cockpit-repository/src/contract_amendment.rs",
+        "crates/cockpit-repository/src/lifecycle/preflight.rs",
+        "crates/cockpit-repository/src/lifecycle/start.rs",
+        "crates/cockpit-repository/src/lifecycle/successor.rs",
+        "crates/cockpit-repository/tests/contract_scope_policy.rs",
     ],
 );

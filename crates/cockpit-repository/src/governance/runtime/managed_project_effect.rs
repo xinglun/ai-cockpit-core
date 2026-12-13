@@ -1,3 +1,4 @@
+use super::effective_project_rule::ConfiguredRuleReviewBase;
 use crate::governance::audit::{
     BoundGitEffectAuditPort, GitEffectAuditError, OperationId, RecordOutcome,
 };
@@ -7,13 +8,20 @@ use cockpit_core::{
         governance_assurance::{Effect, HostEvidence},
         object_execution::{
             ObjectExecutionAuthority, ObjectExecutionBinding, ObjectExecutionDecision,
-            ObjectExecutionDestination, ObjectExecutionOrigin, ObjectExecutionRefusal,
-            ObjectExecutionRuleBinding, ObjectExecutionView, ObjectRuleDecision,
+            ObjectExecutionDestination, ObjectExecutionOrigin, ObjectExecutionProjectRules,
+            ObjectExecutionRefusal, ObjectExecutionRuleBinding, ObjectExecutionView,
             authorize_object_execution,
         },
+        project_rule_draft::{ProjectRuleEffect, ProjectRuleSelector},
     },
 };
+use std::path::Path;
 
+mod configured_policy_session;
+pub(crate) mod contract_scope_policy;
+pub use configured_policy_session::{
+    ConfiguredObjectPolicySession, ConfiguredObjectPolicySyncError, LocalObjectRuleConsistency,
+};
 mod object_effect_lifecycle_rule;
 use object_effect_lifecycle_rule::object_effect_step;
 
@@ -26,11 +34,9 @@ enum ObjectEffectStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ObjectEffectAuthorization {
     Current {
-        attempt: OperationId,
         admitted: Box<ObjectExecutionBinding>,
         reviewed_rules: ObjectExecutionRuleBinding,
         live_rules: ObjectExecutionRuleBinding,
-        effect: ObjectRuleDecision,
         host: HostEvidence,
     },
     Withdrawn,
@@ -46,6 +52,7 @@ pub struct BoundObjectEffect<'a> {
     rules: &'a ObjectExecutionRuleBinding,
     attempt: OperationId,
     receipt_binding: Digest,
+    local_rule_consistency: LocalObjectRuleConsistency,
 }
 
 impl BoundObjectEffect<'_> {
@@ -55,6 +62,10 @@ impl BoundObjectEffect<'_> {
     pub fn rules(&self) -> &ObjectExecutionRuleBinding {
         self.rules
     }
+    pub fn local_rule_consistency(&self) -> LocalObjectRuleConsistency {
+        self.local_rule_consistency
+    }
+
     pub fn attempt(&self) -> OperationId {
         self.attempt
     }
@@ -139,6 +150,8 @@ pub struct RegisteredObjectEffect<'a, A, S, J> {
     authority: &'a A,
     sink: &'a mut S,
     journal: &'a J,
+    policy_selector: Option<(ObjectExecutionBinding, ProjectRuleSelector)>,
+    policy_session: Option<&'a ConfiguredObjectPolicySession>,
 }
 
 impl<'a, A, S, J> RegisteredObjectEffect<'a, A, S, J>
@@ -160,11 +173,41 @@ where
             authority,
             sink,
             journal,
+            policy_selector: None,
+            policy_session: None,
         }
+    }
+
+    pub fn with_synced_policy(mut self, policy: &'a ConfiguredObjectPolicySession) -> Self {
+        self.policy_session = Some(policy);
+        self
+    }
+
+    pub fn is_policy_bound_to(&self, repository: &crate::AttachedCheckoutIdentity) -> bool {
+        self.policy_session
+            .is_some_and(|policy| policy.is_bound_to(repository))
+    }
+
+    pub fn with_policy_selector(
+        mut self,
+        registered: ObjectExecutionBinding,
+        selector: ProjectRuleSelector,
+    ) -> Option<Self> {
+        if self.operation != registered.operation
+            || self.effect != registered.effect
+            || ProjectRuleEffect::try_from(registered.effect).ok()? != selector.effect()
+            || matches!(registered.effect, Effect::Export | Effect::Publish)
+                != registered.destination.is_some()
+        {
+            return None;
+        }
+        self.policy_selector = Some((registered, selector));
+        Some(self)
     }
 
     pub fn execute(
         &mut self,
+        checkout: &Path,
         origin: ObjectExecutionOrigin,
         actual: &ObjectExecutionBinding,
     ) -> ManagedObjectEffectResult {
@@ -188,23 +231,56 @@ where
         if self.operation != actual.operation || self.effect != actual.effect {
             return Run::EnforcementUnavailable;
         }
-        let (attempt, admitted, reviewed_rules, live_rules, effect, host) =
-            match self.authority.current(actual) {
-                ObjectEffectAuthorization::Current {
-                    attempt,
-                    admitted,
-                    reviewed_rules,
-                    live_rules,
-                    effect,
-                    host,
-                } => (attempt, admitted, reviewed_rules, live_rules, effect, host),
-                ObjectEffectAuthorization::Withdrawn => {
-                    return Run::Blocked(Refusal::AuthorityWithdrawn);
+        let (admitted, reviewed_rules, mut live_rules, host) = match self.authority.current(actual)
+        {
+            ObjectEffectAuthorization::Current {
+                admitted,
+                reviewed_rules,
+                live_rules,
+                host,
+            } => (admitted, reviewed_rules, live_rules, host),
+            ObjectEffectAuthorization::Withdrawn => {
+                return Run::Blocked(Refusal::AuthorityWithdrawn);
+            }
+            ObjectEffectAuthorization::Unverified => {
+                return Run::Blocked(Refusal::AuthorityUnverified);
+            }
+        };
+        let selector = self
+            .policy_selector
+            .as_ref()
+            .and_then(|(registered, selector)| (registered == actual).then_some(selector));
+        if self.policy_selector.is_some() && selector.is_none() {
+            return Run::Blocked(Refusal::BindingMismatch);
+        }
+        let Some(session) = self.policy_session else {
+            return Run::Blocked(Refusal::PolicyUnverified);
+        };
+        let Some(observation) = session.observe_local(checkout, &actual.repository) else {
+            return Run::Blocked(Refusal::PolicyUnverified);
+        };
+        let project_rules = match observation.base() {
+            ConfiguredRuleReviewBase::NoProjectRules { .. } => {
+                live_rules.effective_project_rule = None;
+                ObjectExecutionProjectRules::VerifiedAbsent
+            }
+            ConfiguredRuleReviewBase::Current {
+                rules_digest,
+                rules,
+                ..
+            } => {
+                live_rules.effective_project_rule = Some(rules_digest.clone());
+                match selector {
+                    Some(selector) => ObjectExecutionProjectRules::Current {
+                        digest: rules_digest,
+                        rules,
+                        selector,
+                    },
+                    None => ObjectExecutionProjectRules::Unavailable,
                 }
-                ObjectEffectAuthorization::Unverified => {
-                    return Run::Blocked(Refusal::AuthorityUnverified);
-                }
-            };
+            }
+        };
+        let attempt = OperationId::new(actual.attempt);
         match authorize_object_execution(ObjectExecutionView {
             origin,
             host,
@@ -213,7 +289,7 @@ where
                 admitted: &admitted,
                 reviewed_rules: &reviewed_rules,
                 live_rules: &live_rules,
-                effect,
+                project_rules,
             },
         }) {
             Decision::ContinueIndependent => Run::ContinueIndependent,
@@ -222,7 +298,14 @@ where
                 binding: actual,
                 rules: &live_rules,
                 attempt,
-                receipt_binding: bind_receipt(attempt, actual, &live_rules),
+                receipt_binding: bind_receipt(
+                    attempt,
+                    actual,
+                    &live_rules,
+                    selector,
+                    observation.identity(),
+                ),
+                local_rule_consistency: observation.local_rule_consistency(),
             }),
         }
     }
@@ -288,13 +371,19 @@ fn bind_receipt(
     attempt: OperationId,
     binding: &ObjectExecutionBinding,
     rules: &ObjectExecutionRuleBinding,
+    selector: Option<&ProjectRuleSelector>,
+    policy_snapshot: &Digest,
 ) -> Digest {
-    fn append_digest(bytes: &mut Vec<u8>, digest: &Digest) {
-        let text = digest.as_str().as_bytes();
+    fn append_text(bytes: &mut Vec<u8>, text: &str) {
         bytes.extend_from_slice(&(text.len() as u64).to_be_bytes());
-        bytes.extend_from_slice(text);
+        bytes.extend_from_slice(text.as_bytes());
     }
-    let mut bytes = b"ai-cockpit/managed-object-effect-receipt/v1".to_vec();
+
+    fn append_digest(bytes: &mut Vec<u8>, digest: &Digest) {
+        append_text(bytes, digest.as_str());
+    }
+
+    let mut bytes = b"ai-cockpit/managed-object-effect-receipt/v2".to_vec();
     bytes.extend_from_slice(&attempt.as_number().to_be_bytes());
     bytes.push(match binding.effect {
         Effect::Independent => 0,
@@ -317,6 +406,7 @@ fn bind_receipt(
     ] {
         append_digest(&mut bytes, digest);
     }
+    append_digest(&mut bytes, policy_snapshot);
     bytes.extend_from_slice(&rules.authority.epoch.to_be_bytes());
     match &rules.effective_project_rule {
         Some(rule) => {
@@ -333,6 +423,20 @@ fn bind_receipt(
         Some(ObjectExecutionDestination::Endpoint(destination)) => {
             bytes.push(2);
             append_digest(&mut bytes, destination);
+        }
+        None => bytes.push(0),
+    }
+    match selector {
+        Some(selector) => {
+            bytes.push(1);
+            append_text(&mut bytes, selector.target().as_str());
+            match selector.destination() {
+                Some(destination) => {
+                    bytes.push(1);
+                    append_text(&mut bytes, destination.as_str());
+                }
+                None => bytes.push(0),
+            }
         }
         None => bytes.push(0),
     }

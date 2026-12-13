@@ -1359,6 +1359,41 @@ pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
     runtime: &RuntimeContext,
     legacy_input_digest: Option<Digest>,
 ) -> Result<ContractAmendmentReceipt, ObserverError> {
+    apply_work_item_contract_amendment_scoped(
+        root,
+        work_item_id,
+        request,
+        runtime,
+        legacy_input_digest,
+        None,
+    )
+}
+
+pub fn apply_work_item_contract_amendment_with_synced_scope(
+    root: &Path,
+    work_item_id: &str,
+    request: &ContractAmendmentRequest,
+    runtime: &RuntimeContext,
+    policy: &crate::governance::managed_project_effect::ConfiguredObjectPolicySession,
+) -> Result<ContractAmendmentReceipt, ObserverError> {
+    apply_work_item_contract_amendment_scoped(
+        root,
+        work_item_id,
+        request,
+        runtime,
+        None,
+        Some(policy),
+    )
+}
+
+fn apply_work_item_contract_amendment_scoped(
+    root: &Path,
+    work_item_id: &str,
+    request: &ContractAmendmentRequest,
+    runtime: &RuntimeContext,
+    legacy_input_digest: Option<Digest>,
+    policy: Option<&crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
+) -> Result<ContractAmendmentReceipt, ObserverError> {
     super::validate_work_item_id(work_item_id)?;
     let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
         path: root.to_path_buf(),
@@ -1415,6 +1450,7 @@ pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
             &pending.prepared.previous_contract,
             &pending.prepared.new_contract,
         )?;
+        let _scope = crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(&root, &pending.prepared.new_contract, policy)?;
         finish_prepared(&root, &pending)?;
         (history, _) = load_history(&root, work_item_id, false)?;
     }
@@ -1487,6 +1523,12 @@ pub(crate) fn apply_work_item_contract_amendment_with_legacy_input(
     let next_contract = apply_typed_amendment(&previous_contract, request)
         .and_then(apply_runtime_capability_requirements)
         .map_err(|errors| state_error(&contract_path, amendment_error_message(&errors)))?;
+    let _scope =
+        crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+            &root,
+            &next_contract,
+            policy,
+        )?;
     require_parallel_scope_amendment_exit(&root, work_item_id, &previous_contract, &next_contract)?;
     let required_evidence_classes = next_contract["requiredEvidenceClasses"]
         .as_array()

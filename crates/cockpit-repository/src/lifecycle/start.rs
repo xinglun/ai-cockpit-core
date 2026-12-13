@@ -49,6 +49,7 @@ pub fn start_work_item_with_options(
             prepare: false,
         },
         None,
+        None,
     )
 }
 
@@ -73,13 +74,24 @@ pub fn start_work_item_with_options_and_runtime(
             prepare: false,
         },
         Some(runtime),
+        None,
     )
+}
+
+pub fn start_work_item_with_synced_scope(
+    root: &Path,
+    declaration: &crate::WorkItemStartDeclaration<'_>,
+    runtime: &RuntimeContext,
+    policy: &crate::governance::managed_project_effect::ConfiguredObjectPolicySession,
+) -> Result<LifecycleReceipt, ObserverError> {
+    start_work_item_with_options_internal(root, declaration, Some(runtime), Some(policy))
 }
 
 fn start_work_item_with_options_internal(
     root: &Path,
     declaration: &super::super::WorkItemStartDeclaration<'_>,
     runtime: Option<&RuntimeContext>,
+    scope_policy: Option<&crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 ) -> Result<LifecycleReceipt, ObserverError> {
     let super::super::WorkItemStartDeclaration {
         work_item_id,
@@ -106,6 +118,18 @@ fn start_work_item_with_options_internal(
             message,
         }
     })?;
+    let _scope =
+        crate::governance::managed_project_effect::contract_scope_policy::check_declared_scope(
+            root,
+            crate::repository_id(root).as_str(),
+            options
+                .deliverable
+                .as_ref()
+                .and_then(|item| item.requested_operation()),
+            options.task_authorization.as_ref(),
+            scope_policy,
+            false,
+        )?;
     let recovery_continuation = recovery_scaffold_exists(root, work_item_id);
     let mut start_advisory =
         work_item_start_advisory_with_mode(root, work_item_id, recovery_continuation)?;
@@ -133,6 +157,7 @@ fn start_work_item_with_options_internal(
         state: ActiveWorkItemSummaryState::ImplementationActive,
         development_base: development_base.as_ref(),
         runtime,
+        scope_policy,
     };
     let activation = activate_not_ready_scaffold(root, &scaffold)?;
     if activation.is_none() {
@@ -938,12 +963,24 @@ fn start_work_item_with_preparation_internal(
         ..*declaration
     };
     let work_item_id = declaration.work_item_id;
+    crate::governance::managed_project_effect::contract_scope_policy::check_declared_scope(
+        root,
+        crate::repository_id(root).as_str(),
+        declaration
+            .options
+            .deliverable
+            .as_ref()
+            .and_then(|item| item.requested_operation()),
+        declaration.options.task_authorization.as_ref(),
+        None,
+        false,
+    )?;
     let mut start = if let Some(resumed) = resume_journal_activation(root, declaration, runtime)? {
         resumed
     } else if let Some(resumed) = resume_uncheckpointed_start(root, declaration)? {
         resumed
     } else {
-        start_work_item_with_options_internal(root, declaration, Some(runtime))?
+        start_work_item_with_options_internal(root, declaration, Some(runtime), None)?
     };
     let usage_tracking = serde_json::json!({
         "workItemId": work_item_id,
@@ -1230,6 +1267,7 @@ fn resume_journal_activation(
                 state: ActiveWorkItemSummaryState::ImplementationActive,
                 development_base: development_base.as_ref(),
                 runtime: Some(runtime),
+                scope_policy: None,
             };
             project_activation_members(
                 root,
@@ -1442,6 +1480,11 @@ fn project_activation_members(
         }
     }
     apply_initial_scenarios(&mut contract, &mut summary, options);
+    crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+        root,
+        &contract,
+        input.scope_policy,
+    )?;
     summary["state"] = ActiveWorkItemSummaryState::ImplementationActive
         .as_str()
         .into();
@@ -1536,6 +1579,7 @@ fn scaffold_work_item_internal(
             state: ActiveWorkItemSummaryState::NotReady,
             development_base,
             runtime: None,
+            scope_policy: None,
         },
     )?;
     Ok(WorkItemScaffoldReceipt {
@@ -1572,6 +1616,8 @@ pub(super) struct ContractScaffoldInput<'a> {
     pub(super) state: ActiveWorkItemSummaryState,
     pub(super) development_base: Option<&'a TrackedDevelopmentBase>,
     pub(super) runtime: Option<&'a RuntimeContext>,
+    pub(super) scope_policy:
+        Option<&'a crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 }
 
 pub(super) const SCAFFOLD_INTENT_LIMIT: u64 = 8 * 1024 * 1024;
@@ -2244,6 +2290,11 @@ pub(super) fn prepare_work_item_scaffold(
         contract["requestedOperation"] = serde_json::json!(operation);
     }
     apply_initial_scenarios(&mut contract, &mut summary, input.options);
+    crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+        root,
+        &contract,
+        input.scope_policy,
+    )?;
     if input.state == ActiveWorkItemSummaryState::ImplementationActive {
         summary["lifecycleFacts"]["start"] = start_lifecycle_fact(
             &super::super::usage::lifecycle_now(),

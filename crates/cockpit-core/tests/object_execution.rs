@@ -5,9 +5,13 @@ use cockpit_core::{
         governance_rule_change::RuleAuthorityVersion,
         object_execution::{
             ObjectExecutionAuthority, ObjectExecutionBinding, ObjectExecutionDecision,
-            ObjectExecutionDestination, ObjectExecutionOrigin, ObjectExecutionRefusal,
-            ObjectExecutionRuleBinding, ObjectExecutionView, ObjectRuleDecision,
+            ObjectExecutionDestination, ObjectExecutionOrigin, ObjectExecutionProjectRules,
+            ObjectExecutionRefusal, ObjectExecutionRuleBinding, ObjectExecutionView,
             authorize_object_execution,
+        },
+        project_rule_draft::{
+            ProjectRule, ProjectRuleDraft, ProjectRuleEffect, ProjectRuleRestriction,
+            ProjectRuleSelector,
         },
     },
 };
@@ -26,6 +30,7 @@ fn binding(effect: Effect) -> ObjectExecutionBinding {
         repository: digest("exact repository"),
         work_item: digest("current work item"),
         actor: digest("authenticated task actor"),
+        attempt: 41.try_into().unwrap(),
         scope: digest("exact current task scope"),
         effect,
         operation: digest("exact operation"),
@@ -64,13 +69,13 @@ fn current<'a>(
     admitted: &'a ObjectExecutionBinding,
     reviewed_rules: &'a ObjectExecutionRuleBinding,
     live_rules: &'a ObjectExecutionRuleBinding,
-    effect: ObjectRuleDecision,
+    project_rules: ObjectExecutionProjectRules<'a>,
 ) -> ObjectExecutionAuthority<'a> {
     ObjectExecutionAuthority::Current {
         admitted,
         reviewed_rules,
         live_rules,
-        effect,
+        project_rules,
     }
 }
 
@@ -92,7 +97,12 @@ fn only_exact_current_protected_effect_can_proceed() {
                 actual,
                 ObjectExecutionOrigin::AuthenticatedTask,
                 ENFORCED,
-                current(&exact, &rules, live, ObjectRuleDecision::Permit),
+                current(
+                    &exact,
+                    &rules,
+                    live,
+                    ObjectExecutionProjectRules::VerifiedAbsent,
+                ),
             )
         };
         assert_eq!(permit(&exact, &rules), PermitExact);
@@ -108,6 +118,10 @@ fn only_exact_current_protected_effect_can_proceed() {
             },
             ObjectExecutionBinding {
                 actor: foreign(),
+                ..exact.clone()
+            },
+            ObjectExecutionBinding {
+                attempt: 42.try_into().unwrap(),
                 ..exact.clone()
             },
             ObjectExecutionBinding {
@@ -169,20 +183,20 @@ fn only_exact_current_protected_effect_can_proceed() {
         ] {
             assert_eq!(permit(&exact, &stale), Blocked(RuleVersionChanged));
         }
-        for (decision, refusal) in [
-            (ObjectRuleDecision::Deny, PolicyDenied),
-            (ObjectRuleDecision::Unverified, PolicyUnverified),
-        ] {
-            assert_eq!(
-                check(
+        assert_eq!(
+            check(
+                &exact,
+                ObjectExecutionOrigin::AuthenticatedTask,
+                ENFORCED,
+                current(
                     &exact,
-                    ObjectExecutionOrigin::AuthenticatedTask,
-                    ENFORCED,
-                    current(&exact, &rules, &rules, decision)
-                ),
-                Blocked(refusal)
-            );
-        }
+                    &rules,
+                    &rules,
+                    ObjectExecutionProjectRules::Unavailable
+                )
+            ),
+            Blocked(PolicyUnverified),
+        );
     }
 }
 
@@ -192,7 +206,14 @@ fn untrusted_unknown_and_unverified_routes_never_acquire_authority() {
     use ObjectExecutionRefusal::*;
     let protected = binding(Effect::Publish);
     let rules = rules();
-    let authority = || current(&protected, &rules, &rules, ObjectRuleDecision::Permit);
+    let authority = || {
+        current(
+            &protected,
+            &rules,
+            &rules,
+            ObjectExecutionProjectRules::VerifiedAbsent,
+        )
+    };
     assert_eq!(
         check(
             &protected,
@@ -285,5 +306,119 @@ fn untrusted_unknown_and_unverified_routes_never_acquire_authority() {
             ObjectExecutionAuthority::Unverified
         ),
         Blocked(ReferenceDoesNotAuthorize),
+    );
+}
+
+#[test]
+fn current_project_rules_only_restrict_an_exact_builtin_admission() {
+    use ObjectExecutionDecision::{Blocked, PermitExact};
+    use ObjectExecutionProjectRules::{Current, Unavailable, VerifiedAbsent};
+    use ObjectExecutionRefusal::*;
+    use ProjectRuleRestriction::{Deny, RequireReview};
+
+    let exact = binding(Effect::Export);
+    let rule_digest = digest("live exact project rule bytes");
+    let base = rules();
+    let live = ObjectExecutionRuleBinding {
+        effective_project_rule: Some(rule_digest.clone()),
+        ..base.clone()
+    };
+    let selector = |effect, target: &str, dest: Option<&str>| {
+        ProjectRuleSelector::new(
+            effect,
+            target.parse().unwrap(),
+            dest.map(|s| s.parse().unwrap()),
+        )
+        .unwrap()
+    };
+    let actual = selector(ProjectRuleEffect::Export, "designs", Some("partner"));
+    let sibling = selector(ProjectRuleEffect::Export, "designs", Some("other"));
+    let wrong_effect = selector(ProjectRuleEffect::ReadProtected, "designs", None);
+    let draft = |selector, restriction| {
+        ProjectRuleDraft::new(vec![ProjectRule::new(
+            "rule-1".parse().unwrap(),
+            selector,
+            restriction,
+        )])
+        .unwrap()
+    };
+    let deny = draft(actual.clone(), Deny);
+    let require_review = draft(actual.clone(), RequireReview);
+    let unrelated = draft(sibling, Deny);
+    let facts = |rules, selector| Current {
+        digest: &rule_digest,
+        rules,
+        selector,
+    };
+    let host = HostEvidence::Current {
+        execution: ExecutionPath::Enforced,
+        rule_authority: RuleAuthority::Enforced,
+    };
+    let decide = |admitted, current_rules, evidence| {
+        check(
+            &exact,
+            ObjectExecutionOrigin::AuthenticatedTask,
+            host,
+            current(admitted, current_rules, current_rules, evidence),
+        )
+    };
+    assert_eq!(
+        decide(&exact, &live, facts(&deny, &actual)),
+        Blocked(PolicyDenied)
+    );
+    assert_eq!(
+        decide(&exact, &live, facts(&require_review, &actual)),
+        Blocked(PolicyReviewRequired)
+    );
+    assert_eq!(
+        decide(&exact, &live, facts(&unrelated, &actual)),
+        PermitExact
+    );
+    assert_eq!(
+        decide(&exact, &live, facts(&unrelated, &wrong_effect)),
+        Blocked(PolicyUnverified)
+    );
+    assert_eq!(
+        decide(&exact, &live, VerifiedAbsent),
+        Blocked(PolicyUnverified)
+    );
+    assert_eq!(
+        decide(&exact, &base, facts(&unrelated, &actual)),
+        Blocked(PolicyUnverified)
+    );
+    assert_eq!(
+        decide(&exact, &base, Unavailable),
+        Blocked(PolicyUnverified)
+    );
+    assert_eq!(decide(&exact, &base, VerifiedAbsent), PermitExact);
+    let stale_digest = digest("stale observation");
+    assert_eq!(
+        decide(
+            &exact,
+            &live,
+            Current {
+                digest: &stale_digest,
+                rules: &unrelated,
+                selector: &actual
+            }
+        ),
+        Blocked(PolicyUnverified)
+    );
+    assert_eq!(
+        check(
+            &exact,
+            ObjectExecutionOrigin::AuthenticatedTask,
+            ENFORCED,
+            current(&exact, &live, &live, facts(&unrelated, &actual))
+        ),
+        Blocked(PolicyUnverified)
+    );
+    let out_of_scope = ObjectExecutionBinding {
+        object: digest("another object"),
+        ..exact.clone()
+    };
+    assert_eq!(
+        decide(&out_of_scope, &live, facts(&unrelated, &actual)),
+        Blocked(BindingMismatch)
     );
 }

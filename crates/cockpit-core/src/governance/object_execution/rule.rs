@@ -20,17 +20,18 @@ macro_rules! object_execution_early_decision {
 pub(super) use object_execution_early_decision;
 
 macro_rules! object_execution_exact_decision {
-    ($binding_exact:expr, $rules_current:expr, $policy_permits:expr, $policy_denies:expr) => {
+    ($binding_exact:expr, $rules_current:expr, $project_restriction:expr) => {
         if !$binding_exact {
             Blocked(BindingMismatch)
         } else if !$rules_current {
             Blocked(RuleVersionChanged)
-        } else if $policy_denies {
-            Blocked(PolicyDenied)
-        } else if !$policy_permits {
-            Blocked(PolicyUnverified)
         } else {
-            PermitExact
+            match $project_restriction {
+                Err(_) => Blocked(PolicyUnverified),
+                Ok(Some(Deny)) => Blocked(PolicyDenied),
+                Ok(Some(RequireReview)) => Blocked(PolicyReviewRequired),
+                Ok(None) => PermitExact,
+            }
         }
     };
 }

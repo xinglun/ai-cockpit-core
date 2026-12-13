@@ -300,6 +300,7 @@ impl SuccessorPublication<'_> {
                     state: ActiveWorkItemSummaryState::NotReady,
                     development_base: None,
                     runtime: None,
+                    scope_policy: None,
                 },
             )?;
             (
