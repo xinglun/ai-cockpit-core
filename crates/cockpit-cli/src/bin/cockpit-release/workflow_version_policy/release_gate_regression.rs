@@ -143,6 +143,10 @@ fn check_source_quality_failure_receipt(quality: &str) -> Result<(), Fault> {
     );
     let required = [
         failure_condition.as_str(),
+        "        env:",
+        "          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}",
+        "          EXPECTED_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}",
+        "          SOURCE_QUALITY_OUTCOME: ${{ steps.source_quality_gates.outcome }}",
         "        working-directory: ${{ runner.temp }}",
         r#"        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- record-source-quality-failure"#,
     ];
@@ -1380,6 +1384,14 @@ mod tests {
             (
                 " && steps.release_source_stager.outputs.commit == github.workflow_sha",
                 "",
+            ),
+            (
+                "EXPECTED_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}",
+                "EXPECTED_RELEASE_PLAN_DIGEST: unbound",
+            ),
+            (
+                "SOURCE_QUALITY_OUTCOME: ${{ steps.source_quality_gates.outcome }}",
+                "SOURCE_QUALITY_OUTCOME: failure",
             ),
             ("-- record-source-quality-failure", "-- prepare"),
             (

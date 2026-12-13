@@ -554,11 +554,6 @@ const CHECKS: &[Check] = &[
         "canonical repository manifest must derive workspace package tests from cargo metadata",
     ),
     Check::ReleaseVersionRoute,
-    Check::RequireLiteral(
-        RepositoryInput::PlanAdapter,
-        r#".args(["metadata", "--locked", "--format-version", "1"])"#,
-        "source quality must gate locked workspace metadata",
-    ),
     Check::Fact(VersionCheck::ReleaseSourceIdentity),
     Check::RequireLiteral(
         RepositoryInput::HandoffDriver,

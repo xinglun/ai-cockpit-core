@@ -295,7 +295,76 @@ pub fn check_ci_timeouts(workflow: &str) -> Result<(), String> {
 }
 
 pub fn check_release_timeouts(workflow: &str) -> Result<(), String> {
-    check_workflow_timeouts(workflow, RELEASE_DEADLINES)
+    check_workflow_timeouts(workflow, RELEASE_DEADLINES)?;
+    check_preview_install_route(workflow)
+}
+
+fn check_preview_install_route(workflow: &str) -> Result<(), String> {
+    const INSTALL: &str = r#"tools/${{ matrix.helper_binary }} verify-preview-native-install --target "${{ matrix.target }}""#;
+    const SEALED: &str =
+        r#"tools/${{ matrix.helper_binary }} verify-build-source --target "${{ matrix.target }}""#;
+    const MODE: &str = "needs.release_input_preflight.outputs.plan_mode == 'source_only_preview'";
+    const RECEIPT_NAME: &str =
+        "ai-cockpit-preview-native-install-${{ matrix.target }}-${{ github.run_attempt }}";
+    let root = parse(workflow)?;
+    let jobs = jobs(&root)?;
+    let build = jobs.get("build").ok_or("missing Release build matrix")?;
+    let steps = steps(build.map()?)?;
+    let (sealed_at, sealed) =
+        exact_step(steps, SEALED).map_err(|_| "preview install requires sealed platform source")?;
+    let (install_at, install) =
+        exact_step(steps, INSTALL).map_err(|_| "missing exact native preview install step")?;
+    let environment = install
+        .get("env")
+        .ok_or("preview install has no plan mode binding")?
+        .map()?;
+    if sealed_at >= install_at
+        || sealed.contains_key("if")
+        || sealed.contains_key("continue-on-error")
+        || scalar(install, "id")? != Some("preview_native_install")
+        || scalar(install, "if")? != Some(MODE)
+        || install.contains_key("continue-on-error")
+        || !timeout(install).is_some_and(|minutes| (1..=5).contains(&minutes))
+        || scalar(environment, "PLAN_MODE")?
+            != Some("${{ needs.release_input_preflight.outputs.plan_mode }}")
+        || scalar(environment, "CARGO_NET_OFFLINE")? != Some("true")
+    {
+        return Err(
+            "native preview install must run only after sealing, with a bounded preview plan"
+                .into(),
+        );
+    }
+    let mut found = 0;
+    for (index, step) in steps.iter().enumerate() {
+        let step = step.map()?;
+        let Some(inputs) = step.get("with") else {
+            continue;
+        };
+        let inputs = inputs.map()?;
+        if scalar(inputs, "name")? != Some(RECEIPT_NAME) {
+            continue;
+        }
+        found += 1;
+        let condition = format!("{MODE} && steps.preview_native_install.outcome == 'success'");
+        if index <= install_at
+            || scalar(step, "if")? != Some(condition.as_str())
+            || scalar(step, "uses")?
+                != Some("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a")
+            || step.contains_key("continue-on-error")
+            || scalar(inputs, "path")? != Some("${{ runner.temp }}/preview-native-install.json")
+            || scalar(inputs, "if-no-files-found")? != Some("error")
+        {
+            return Err(
+                "native preview upload must require a successful, distinct preview receipt".into(),
+            );
+        }
+    }
+    if found != 1 {
+        return Err(
+            "native preview requires exactly one distinct per-target receipt upload".into(),
+        );
+    }
+    Ok(())
 }
 
 pub fn check_hosted_dispatch_environment(workflow: &str) -> Result<(), String> {
@@ -614,6 +683,32 @@ mod tests {
         );
         assert_eq!(check_ci_timeouts(&ci), Ok(()));
         assert_eq!(check_release_timeouts(&release), Ok(()));
+    }
+
+    #[test]
+    fn native_preview_install_is_bounded_and_uploads_only_success() {
+        assert_eq!(check_release_timeouts(RELEASE), Ok(()));
+        for (from, to) in [
+            ("id: preview_native_install", "id: different_install"),
+            (
+                "verify-preview-native-install --target",
+                "run-smoke-archive --target",
+            ),
+            (" && steps.preview_native_install.outcome == 'success'", ""),
+            (
+                "${{ runner.temp }}/preview-native-install.json",
+                "dist/release-manifest.json",
+            ),
+            (
+                "ai-cockpit-preview-native-install-${{ matrix.target }}-${{ github.run_attempt }}",
+                "candidate-receipt",
+            ),
+        ] {
+            assert!(
+                check_release_timeouts(&changed(RELEASE, from, to)).is_err(),
+                "{from}"
+            );
+        }
     }
 
     #[test]

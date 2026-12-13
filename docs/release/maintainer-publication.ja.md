@@ -53,7 +53,7 @@ Rust resolver は source、証拠、許可段階を `ReleasePlan` の `planDiges
 | Dispatch の経路 | 証拠と実行範囲 |
 | --- | --- |
 | Work Item 管理下の全対象公開（`normal_release`） | `publish_candidate=true` と `work_item_id` または `contract_path` を指定します。`resourceContext`、Contract、引き渡し証拠を使い、5 ターゲットを検証後に公開します。 |
-| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。5 対象を検証し、公開・tag 作成・集約・close はしません。 |
+| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。5 対象それぞれでパッケージと SBOM を作成し、対応するネイティブ環境で導入を確認します。公開・tag 作成・集約・close はしません。 |
 | クリーンソースの全対象公開（`source_only_release`） | `publish_candidate=true`、同じ merge 済み PR と CI run、対象コミットの annotated `to_tag` を指定。Work Item・Contract・close なし。 |
 | 対象を限定した macOS | `stage_intel_candidate=true` または `stage_apple_silicon_candidate=true` は 1 ターゲットのみステージング。公開・close なし。Work Item 証拠付き `publish_intel_candidate=true` のみが単一対象を公開します。フラグの併用は禁止です。 |
 | 公開済み資産の確認と復旧 | `post_release_acceptance` は既存の引き渡し証拠を照合します。再ビルド・再公開なし。`close_only` は以前の成功した証拠を使います。`independent_public_acceptance` は公開済みの組を確認し、公開や Work Item の close は行いません。 |
@@ -67,7 +67,7 @@ Rule ID: `release.clean-source`
 検証済み source の provider 証拠が必要です。Work Item、Contract、復旧、run 再利用、対象限定と併用せず、旧履歴を使いません。`from_tag` は直前の安定版です。初回と確認できる場合だけ省略できます。
 
 1. **タグ作成前に確認。** コミット、マージ済み PR、成功した通常 CI、予定タグを照合します。事前検査は版、対象、タグ衝突、計画を表示するだけで、ビルド・公開・権限付与はしません。
-2. **タグなしでプレビュー。** 上表のクリーンソースのプレビューで 5 対象のパッケージを確認します。公開はしません。
+2. **タグなしでプレビュー。** 5 対象のパッケージと `ai-cockpit-preview-native-install-*` の証跡を確認します。証跡はソース、アーカイブ、SBOM、実行ファイルを結び付け、アーカイブから導入した Runtime による新規 Git リポジトリの `attach` と `status` を確認します。公開ダウンロードや Homebrew tap の検証ではありません。正式 Release はプレビューの結果を再利用せず、全検証を実施します。
 3. **通過後に正式公開。** 権限を持つ管理者またはメンテナーが不変の注釈付きタグを作り、既定ブランチから正式実行します。タグ、権限、CI、ソースを再照合します。5 対象の品質、SBOM、ハッシュ、導入と公開後の受け入れ確認は必須です。
 
 #### Work Item 管理経路の dispatch

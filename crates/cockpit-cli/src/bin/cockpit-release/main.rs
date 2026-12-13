@@ -38,6 +38,7 @@ mod homebrew_smoke;
 mod isolation_fallback;
 #[cfg(unix)]
 mod isolation_fixture;
+mod preview_install;
 mod staged_acceptance_archive;
 mod staged_acceptance_checksums;
 mod staged_attempt_artifact;
@@ -361,6 +362,11 @@ enum Command {
     RunHomebrewSmoke {
         #[arg(long)]
         dist: PathBuf,
+        #[arg(long)]
+        target: String,
+    },
+    #[command(hide = true)]
+    VerifyPreviewNativeInstall {
         #[arg(long)]
         target: String,
     },
@@ -899,6 +905,7 @@ fn run(
         Command::VerifyMacosRuntime { target } => build_artifacts::verify_macos_runtime(&target)?,
         Command::SealPlatformHelper { lane } => build_artifacts::seal_platform_helper(&lane)?,
         Command::RunHomebrewSmoke { dist, target } => homebrew_smoke::run(&dist, &target)?,
+        Command::VerifyPreviewNativeInstall { target } => preview_install::run(&target)?,
         Command::RunSmokeArchive { dist, target } => {
             return build_artifacts::run_smoke_archive(&dist, &target);
         }

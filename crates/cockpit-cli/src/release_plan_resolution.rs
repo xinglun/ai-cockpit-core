@@ -172,38 +172,10 @@ pub(crate) fn run_source_quality_preflight(
     );
     match arguments.as_slice() {
         [operation] if operation == "workspace-versions" => {
-            let output = Command::new("cargo")
-                .args(["metadata", "--locked", "--format-version", "1"])
-                .current_dir(&source)
-                .output()
-                .context("read the release workspace metadata")?;
-            ensure!(
-                output.status.success(),
-                "release workspace metadata failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let metadata: Value = serde_json::from_slice(&output.stdout)?;
-            let packages = metadata["packages"]
-                .as_array()
-                .context("release workspace has no packages")?;
-            let mut cli = packages
-                .iter()
-                .filter(|package| package["name"] == "cockpit-cli");
-            let version = cli
-                .next()
-                .and_then(|package| package["version"].as_str())
-                .context("release workspace has no cockpit-cli version")?;
-            ensure!(
-                cli.next().is_none(),
-                "release workspace has multiple cockpit-cli packages"
-            );
-            ensure!(
-                packages
-                    .iter()
-                    .filter(|package| package["source"].is_null())
-                    .all(|package| package["version"].as_str() == Some(version)),
-                "release source workspace packages do not share the version {version}"
-            );
+            require_clean_workspace_version_inputs(&source)?;
+            cockpit_release::version_consistency::validate_workspace_versions(&source)
+                .context("validate selected release workspace version and Cargo.lock")?;
+            require_clean_workspace_version_inputs(&source)?;
             Ok(0)
         }
         #[cfg(unix)]
@@ -898,6 +870,36 @@ fn validate_historical_source(
     source_blob("Cargo.toml")?.context("historical source has no Cargo manifest")?;
     source_blob("Cargo.lock")?.context("historical source has no Cargo lockfile")?;
     Ok(route)
+}
+
+fn require_clean_workspace_version_inputs(source: &Path) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    let mut command = cockpit_git::observation_command();
+    command
+        .arg("--no-replace-objects")
+        .args([
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            "Cargo.toml",
+            "Cargo.lock",
+            ":(glob)**/Cargo.toml",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+        ])
+        .current_dir(source);
+    let status = cockpit_git::with_observation_deadline(
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        || cockpit_git::observation_output(command),
+    )
+    .context("observe selected release version inputs")?;
+    ensure!(
+        status.success && status.stdout.is_empty(),
+        "release workspace versions require unchanged Cargo manifests and Cargo.lock"
+    );
+    Ok(())
 }
 
 fn git(root: &Path, arguments: &[&str]) -> Option<Output> {

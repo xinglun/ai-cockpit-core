@@ -51,7 +51,7 @@ Rust 源码包不复制参考项目的 `Makefile.ai`。发布使用 `.gitattribu
 | Dispatch 路线 | 证据和执行边界 |
 | --- | --- |
 | 工作项治理下的全平台发布（`normal_release`） | 使用 `publish_candidate=true`，指定 `work_item_id` 或 `contract_path`。选定工作项必须有 `resourceContext`、Contract 和生命周期交接证据。构建五个平台，候选验收完成后才可发布。 |
-| 干净源码预演（`source_only_preview`） | 指定 `source_only_preview=true`、`to_tag`、`source_only_pull_request` 和 `source_only_ci_run`，不打开发布。核对准确的已合并 PR 和成功的常规 CI，为五个平台原生构建、打包并绑定 SBOM。不要求创建 tag，不聚合公开发布包、不发布、不关闭工作项。 |
+| 干净源码预演（`source_only_preview`） | 指定 `source_only_preview=true`、`to_tag`、`source_only_pull_request` 和 `source_only_ci_run`，不打开发布。核对准确的已合并 PR 和成功的常规 CI，为五个平台原生构建、打包并绑定 SBOM，再分别实测归档安装。不要求创建 tag，不聚合公开发布包、不发布、不关闭工作项。 |
 | 干净源码全平台发布（`source_only_release`） | 使用 `publish_candidate=true`、同一份准确的已合并 PR 和 CI，以及已绑定到该源码的 annotated `to_tag`，不打开预演。不传工作项或 Contract，不执行工作项关闭；仍需候选验收和发布后公开验证。 |
 | macOS 单目标 | `stage_intel_candidate=true` 或 `stage_apple_silicon_candidate=true` 只产生对应架构的候选，不发布、不关闭。满足适用工作项证据后，`publish_intel_candidate=true` 是唯一由该工作流提供的单目标发布入口。不可组合这些开关。 |
 | 公开资产验收与恢复 | `post_release_acceptance` 绑定此前发布的交接记录，不重建、不重新发布；`close_only` 使用先前成功的回执。`independent_public_acceptance` 核对已公开的版本对，不发布、不关闭工作项。 |
@@ -65,7 +65,7 @@ Rule ID: `release.clean-source`
 干净源码路线需要有权限的发起者，以及与实际经过验证的源码精确绑定的托管平台证据；不能混用工作项、Contract、恢复、复用 run 或单目标输入。`from_tag` 使用上一个稳定公开版。只有已确认的首次全平台发行及其预演可省略。本工作流没有基于旧历史的发布入口；兼容旧证据不等于授权发布 tag。
 
 1. **先核对源码，不打标签。** 准备准确的源码提交、已合并的 PR、已通过的常规 CI 记录和拟用标签。只读预检报告版本、目标平台、标签冲突和执行计划，不构建、不打标签、不发布、不授予权限。
-2. **不打标签，先做预演。** 按上表的干净源码预演路线执行。检查工作流上传的五平台原生包。预演不是公开发布。
+2. **不打标签，先做预演。** 按上表的干净源码预演路线执行。检查五个平台的原生包与 `ai-cockpit-preview-native-install-*` 回执。回执绑定源码、归档、SBOM 和可执行文件，并确认从归档安装后能在新 Git 仓库执行 `attach` 和 `status`。这不验证公开下载或 Homebrew tap；正式 Release 独立全量执行，不复用预演结果。
 3. **预演通过后，才由有权的人打标签并正式发布。** 维护者或管理员创建不可变的附注标签，再从默认分支运行正式的干净源码发布。解析器会复核标签、发起者权限、CI 和源码。严格质量门禁、五平台原生验证、SBOM、哈希、安装和公开验收都不能省略。
 
 #### Work Item 受管派发

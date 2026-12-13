@@ -525,6 +525,22 @@ jobs:
         run: tools/${{ matrix.helper_binary }} bind-build-sbom --target "$TARGET"
       - name: Seal the platform archive and SBOM source
         run: tools/${{ matrix.helper_binary }} verify-build-source --target "${{ matrix.target }}"
+      - name: Verify native installation from the no-tag preview archive
+        id: preview_native_install
+        if: needs.release_input_preflight.outputs.plan_mode == 'source_only_preview'
+        timeout-minutes: 5
+        env:
+          PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          CARGO_NET_OFFLINE: "true"
+        run: tools/${{ matrix.helper_binary }} verify-preview-native-install --target "${{ matrix.target }}"
+      - name: Upload the native preview installation receipt
+        if: needs.release_input_preflight.outputs.plan_mode == 'source_only_preview' && steps.preview_native_install.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-cockpit-preview-native-install-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/preview-native-install.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         continue-on-error: ${{ github.run_attempt > 1 }}
         with:
@@ -625,6 +641,10 @@ jobs:
           retention-days: 7
       - name: Persist source quality failure evidence
         if: always() && (failure() || steps.source_quality_gates.outcome == 'cancelled') && steps.release_source_stager.outputs.commit == github.workflow_sha
+        env:
+          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}
+          EXPECTED_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          SOURCE_QUALITY_OUTCOME: ${{ steps.source_quality_gates.outcome }}
         working-directory: ${{ runner.temp }}
         run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- record-source-quality-failure
       - name: Upload source gate receipts

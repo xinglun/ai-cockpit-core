@@ -355,6 +355,14 @@ fn prepare_until(
         require_hosted_runtime(&binary)?;
     }
     let mut route_binding = super::base_route_binding(&route);
+    #[cfg(unix)]
+    if let Some(binding) = release_plan
+        .as_deref()
+        .and_then(|path| release_report_diagnostics::bind(path, &route))
+    {
+        route_binding["releaseDiagnosticBinding"] = binding;
+    }
+
     if let Some(path) = options.contract_gate_report.as_deref() {
         let (state, digest) = validate_contract_report(&binary, repository, &route_path, path)?;
         ensure!(
@@ -1371,3 +1379,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(unix)]
+mod release_report_diagnostics;
