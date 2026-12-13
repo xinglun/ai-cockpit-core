@@ -208,6 +208,19 @@ fn manifest_and_runner_registration_match_both_directions_without_duplicates() {
     let current = current_manifest();
     let roots = registered_fixture_roots();
     check_registered_evidence(&current, &roots).unwrap();
+    let mut missing_adapter_input = current.clone();
+    let intake = missing_adapter_input["gates"].as_array_mut().unwrap().iter_mut()
+        .find(|gate| gate["id"] == "ci_hci_work_item_intake_admission").unwrap();
+    let shared_adapter = "crates/cockpit-interface/src/mcp_input.rs";
+    intake["impactInputs"].as_array_mut().unwrap().retain(|path| path != shared_adapter);
+    let error = check_registered_evidence(&missing_adapter_input, &roots).unwrap_err().to_string();
+    assert!(error.contains("ci_hci_work_item_intake_admission") && error.contains(shared_adapter), "{error}");
+    let mut wrong_selector = current.clone();
+    let intake = wrong_selector["gates"].as_array_mut().unwrap().iter_mut()
+        .find(|gate| gate["id"] == "ci_hci_work_item_intake_admission").unwrap();
+    *intake["command"].as_array_mut().unwrap().last_mut().unwrap() = json!("unrelated_success");
+    let error = check_registered_evidence(&wrong_selector, &roots).unwrap_err().to_string();
+    assert!(error.contains("ci_hci_work_item_intake_admission"), "{error}");
     let mut unsorted = current.clone();
     unsorted["gates"].as_array_mut().unwrap().swap(0, 1);
     assert!(

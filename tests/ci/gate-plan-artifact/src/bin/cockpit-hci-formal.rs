@@ -463,7 +463,7 @@ fn selected_proofs(
             selected.extend(RULE_REVIEW_PROOF_FAMILIES.iter().copied());
             continue;
         }
-        let umbrella_source_has_unmapped_proof_impact = matches!(
+        let umbrella_source_has_unmapped_proof_impact = selection::is_shared_mcp_adapter_input(path) || matches!(
             path.as_str(),
             "crates/cockpit-repository/src/lib.rs"
                 | "crates/cockpit-core/src/lib.rs"
@@ -477,10 +477,6 @@ fn selected_proofs(
                 | "crates/cockpit-cli/src/main.rs"
                 | "crates/cockpit-cli/src/dispatch/command_schema.rs"
                 | "crates/cockpit-cli/tests/lifecycle.rs"
-                | "crates/cockpit-mcp/src/lib.rs"
-                | "crates/cockpit-mcp/src/tool_schema.rs"
-                | "crates/cockpit-mcp/src/wire.rs"
-                | "crates/cockpit-interface/src/mcp_input.rs"
                 | "crates/cockpit-interface/src/mcp_input/work_item_start.rs"
                 | "crates/cockpit-verification/src/gate_plan.rs"
                 | "crates/cockpit-verification/src/gate_scope_matching.rs"
@@ -761,6 +757,24 @@ fn validate_registration_inventory(
         ),
         "gate IDs must be sorted and unique"
     );
+
+    if let Some((_, proof, inputs)) = proofs.iter().find(|(key, _, _)| *key == "workItemIntakeAdmission") {
+        let id = "ci_hci_work_item_intake_admission";
+        let native = exact_named_gate(manifest, id)?;
+        let command = serde_json::from_value::<Vec<String>>(native["command"].clone())?;
+        let tests = named_native_gate_tests(id).context("missing work-item intake native selector")?;
+        validate_native_gate_command(id, &command, tests)?;
+        let native_inputs = native["impactInputs"].as_array().context("missing work-item intake impact inputs")?;
+        for source in std::iter::once(proof.path)
+            .chain(inputs.iter().copied())
+            .chain([selection::MCP_INPUT_ROOT])
+        {
+            ensure!(
+                native_inputs.iter().any(|input| input.as_str() == Some(source)),
+                "{id} omits bound source {source}"
+            );
+        }
+    }
 
     let mut proof_keys = BTreeSet::new();
     let mut registered_roots = BTreeSet::new();

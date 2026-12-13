@@ -75,6 +75,32 @@ fn known_development_path(path: &str) -> bool {
         || path == "LICENSE"
 }
 
+pub const MCP_INPUT_ROOT: &str = "crates/cockpit-interface/src/mcp_input.rs";
+
+pub fn is_shared_mcp_adapter_input(path: &str) -> bool {
+    matches!(
+        path,
+        "crates/cockpit-mcp/src/lib.rs"
+            | "crates/cockpit-mcp/src/tool_schema.rs"
+            | "crates/cockpit-mcp/src/wire.rs"
+            | MCP_INPUT_ROOT
+    )
+}
+
+fn mcp_adapter_input(path: &str) -> bool {
+    path.starts_with("crates/cockpit-mcp/src/")
+        || path == MCP_INPUT_ROOT
+        || path.starts_with("crates/cockpit-interface/src/mcp_input/")
+}
+
+fn mcp_native_gate(gate: &GateInputs) -> bool {
+    gate.id.starts_with("ci_hci_")
+        && gate
+            .input_patterns
+            .iter()
+            .any(|input| mcp_adapter_input(input))
+}
+
 pub fn select_development_gates(
     gates: &[GateInputs],
     changes: &[ChangedPath],
@@ -164,12 +190,22 @@ fn select(
         if !known_development_path(&change.path) {
             return full(gates, format!("unclassified changed path: {}", change.path));
         }
+        let conservative_mcp_adapter = is_shared_mcp_adapter_input(&change.path)
+            || (mcp_adapter_input(&change.path)
+                && !gates.iter().any(|gate| {
+                    mcp_native_gate(gate)
+                        && gate
+                            .input_patterns
+                            .iter()
+                            .any(|input| input == &change.path)
+                }));
         let mut matched = false;
         for gate in gates {
-            if gate
-                .input_patterns
-                .iter()
-                .any(|pattern| wildcard_match(pattern, &change.path))
+            if (conservative_mcp_adapter && mcp_native_gate(gate))
+                || gate
+                    .input_patterns
+                    .iter()
+                    .any(|pattern| wildcard_match(pattern, &change.path))
             {
                 matched = true;
                 selected.insert(&gate.id);
