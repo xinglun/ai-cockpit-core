@@ -3596,12 +3596,21 @@ fn assert_deferred_command_refusal(
     error: cockpit_repository::CollaborationExecutionError,
     original_attempt: &str,
 ) {
-    assert!(
-        matches!(error, cockpit_repository::CollaborationExecutionError::Coordination(
-        cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
-    ) if reason.contains(original_attempt) && reason.contains("command effects are outside the safe retry allowlist")),
-        "{error}"
-    );
+    use cockpit_repository::{CollaborationExecutionError::Coordination, CoordinationError};
+    use cockpit_verification::composition::DeferredRetryRefusal;
+    let exact_refusal = match &error {
+        Coordination(CoordinationError::RecoveryRequired(reason)) => {
+            reason.contains(original_attempt)
+                && reason.contains("command effects are outside the safe retry allowlist")
+        }
+        Coordination(CoordinationError::CompositionScopeConflict {
+            owning_attempt_id,
+            deferred_retry_refusal: Some(DeferredRetryRefusal::CommandEffectsOutsideAllowlist),
+            ..
+        }) => owning_attempt_id == original_attempt,
+        _ => false,
+    };
+    assert!(exact_refusal, "{error}");
 }
 
 #[test]

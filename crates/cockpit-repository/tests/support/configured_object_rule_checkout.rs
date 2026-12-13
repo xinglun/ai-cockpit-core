@@ -38,19 +38,32 @@ pub fn prepare_configured_object_rule_checkout(root: &Path) -> PathBuf {
         &["commit", "--allow-empty", "-qm", "synthetic policy fixture"],
     );
     let branch = git(root, &["branch", "--show-current"]);
+    const RECEIVER_OPERAND: &str = ".git/configured-object-rule-fixture.git";
+    git(
+        root,
+        &["clone", "--bare", "--no-local", "-q", ".", RECEIVER_OPERAND],
+    );
     let remote = root
         .canonicalize()
         .unwrap()
         .join(".git")
         .join("configured-object-rule-fixture.git");
+    assert_eq!(remote.canonicalize().unwrap(), remote);
     let destination = remote.to_str().unwrap();
     git(
         root,
-        &["clone", "--bare", "--no-local", "-q", ".", destination],
-    );
-    git(
-        root,
         &["remote", "add", "cockpit-policy-fixture", destination],
+    );
+    assert_eq!(
+        git(root, &["remote", "get-url", "cockpit-policy-fixture"]),
+        destination
+    );
+    assert_eq!(
+        git(
+            root,
+            &["remote", "get-url", "--push", "cockpit-policy-fixture"]
+        ),
+        destination
     );
     git(root, &["fetch", "-q", "cockpit-policy-fixture", &branch]);
     cockpit_repository::attach_with_development_base(

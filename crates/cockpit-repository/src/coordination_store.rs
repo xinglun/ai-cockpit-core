@@ -89,6 +89,7 @@ pub enum CoordinationError {
         owning_work_item_id: String,
         owning_attempt_id: String,
         owning_worktree: String,
+        deferred_retry_refusal: Option<cockpit_verification::composition::DeferredRetryRefusal>,
         human_action_required: bool,
     },
     #[error("coordination record requires recovery: {0}")]

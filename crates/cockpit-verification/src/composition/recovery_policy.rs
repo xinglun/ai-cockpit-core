@@ -704,7 +704,8 @@ pub(super) fn validate_deferred_cleanup_retry(
         current_receipt.generation,
         current_receipt.registered_scope.as_ref(),
         &current_receipt.environment_digest,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     match observe_worktree_process(&worktree) {
         Ok(None) => {}
         Ok(Some(process_id)) => {
@@ -717,18 +718,52 @@ pub(super) fn validate_deferred_cleanup_retry(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
+pub enum DeferredRetryRefusal {
+    #[error("command effects are outside the safe retry allowlist")]
+    CommandEffectsOutsideAllowlist,
+}
+
+impl DeferredRetryRefusal {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::CommandEffectsOutsideAllowlist => "command_effects_outside_retry_allowlist",
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum DeferredPredecessorProofError {
+    #[error(transparent)]
+    Refused(#[from] DeferredRetryRefusal),
+    #[error("{0}")]
+    Unverified(String),
+}
+
+impl From<String> for DeferredPredecessorProofError {
+    fn from(error: String) -> Self {
+        Self::Unverified(error)
+    }
+}
+
+impl From<&str> for DeferredPredecessorProofError {
+    fn from(error: &str) -> Self {
+        Self::Unverified(error.to_owned())
+    }
+}
+
 pub(super) fn validate_stopped_deferred_predecessor<'a>(
     previous: &'a CompositionAttempt,
     input: &CompositionInput,
     generation: u64,
     registered_scope: Option<&CompositionRegisteredScope>,
     environment: &Digest,
-) -> Result<(&'a CompositionSupervisorReceipt, PathBuf), String> {
+) -> Result<(&'a CompositionSupervisorReceipt, PathBuf), DeferredPredecessorProofError> {
     if !cfg!(target_os = "linux") {
         return Err("reliable deferred-tree retry proof is Linux-only".into());
     }
     if !has_concrete_safe_deferred_retry_effects(input) {
-        return Err("command effects are outside the safe retry allowlist".into());
+        return Err(DeferredRetryRefusal::CommandEffectsOutsideAllowlist.into());
     }
     if previous.schema_version != COMPOSITION_SCHEMA_VERSION
         || previous.binding != input.binding

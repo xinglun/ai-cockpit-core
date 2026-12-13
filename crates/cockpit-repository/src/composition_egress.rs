@@ -146,6 +146,7 @@ pub fn composition_scope_conflict_response(
             owning_attempt_id,
             owning_worktree,
             human_action_required,
+            deferred_retry_refusal,
         },
     ) = error
     else {
@@ -164,7 +165,7 @@ pub fn composition_scope_conflict_response(
             "本次请求未启动，现在不用接手。等占用方结束后，查看它的 Outcome。不要自动重试。",
         )
     };
-    Some(serde_json::json!({
+    let mut response = serde_json::json!({
         "invocationStatus": {
             "state": "blocked_before_execution",
             "signal": "red",
@@ -185,7 +186,11 @@ pub fn composition_scope_conflict_response(
             "outcomeMcpArguments": {"workItemId": owning_work_item_id},
             "guidance": {"en": en, "ja": ja, "zh": zh}
         }
-    }))
+    });
+    if let Some(refusal) = deferred_retry_refusal {
+        response["invocationStatus"]["deferredRetryReason"] = serde_json::json!(refusal.code());
+    }
+    Some(response)
 }
 
 pub fn composition_invocation_refused(response: &Value) -> bool {

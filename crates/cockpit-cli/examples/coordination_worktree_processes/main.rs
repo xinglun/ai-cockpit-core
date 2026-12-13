@@ -105,7 +105,7 @@ fn start_work_items(binary: &Path, fixture: &Path) -> io::Result<()> {
     for (worktree, id) in [("wi-a", "WI-A"), ("wi-b", "WI-B"), ("wi-c", "WI-C")] {
         checked(
             Command::new(binary)
-                .args(["start", "--repo"])
+                .args(["start", "--deliverable", "repository_work", "--repo"])
                 .arg(fixture.join(worktree))
                 .args([
                     "--id",

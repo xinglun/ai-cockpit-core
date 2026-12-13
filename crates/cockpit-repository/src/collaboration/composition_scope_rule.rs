@@ -37,3 +37,11 @@ macro_rules! may_retire_deferred_scope_predecessor {
 }
 
 pub(crate) use may_retire_deferred_scope_predecessor;
+
+macro_rules! can_project_deferred_scope_conflict {
+    ($exact_current_claim:expr, $armed:expr, $stable_claim:expr) => {
+        $exact_current_claim && $armed && $stable_claim
+    };
+}
+
+pub(crate) use can_project_deferred_scope_conflict;

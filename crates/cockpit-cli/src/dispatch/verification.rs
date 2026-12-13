@@ -1,5 +1,29 @@
 use super::*;
 
+fn verification_failure_label(
+    result: &cockpit_verification::VerificationResult,
+    execution_records: &[cockpit_verification::VerificationExecutionRecord],
+) -> String {
+    let mut candidates = execution_records
+        .iter()
+        .filter(|record| record.node_id == result.node_id);
+    let observation = match (result.reused, candidates.next(), candidates.next()) {
+        (false, Some(record), None) if !record.passed && record.timed_out => "timed out".into(),
+        (false, Some(record), None) if !record.passed && !record.spawned => {
+            "process did not start".into()
+        }
+        (false, Some(record), None) if !record.passed => {
+            match (record.termination_signal, record.exit_code) {
+                (Some(signal), None) => format!("terminated by signal {signal}"),
+                (None, Some(code)) if code != 0 => format!("exited with code {code}"),
+                _ => "process failure cause unconfirmed".into(),
+            }
+        }
+        _ => "process failure cause unconfirmed".into(),
+    };
+    format!("{} ({observation})", result.node_id)
+}
+
 pub(super) fn run_verification_command(
     command: CommandKind,
     runtime_context: RuntimeContext,
@@ -979,7 +1003,7 @@ pub(super) fn run_verification_command(
             .results
             .iter()
             .filter(|result| !result.passed)
-            .map(|result| format!("{} ({})", result.node_id, result.reason))
+            .map(|result| verification_failure_label(result, &run.receipt.execution_records))
             .collect::<Vec<_>>();
         if work_item.is_some() {
             let failure_coverage_description = serde_json::to_string(&json!({

@@ -542,11 +542,11 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
         copy_cargo_structure(&source_repo.join(dir), &destination);
     }
     let workflow = fixture.path().join(".github/workflows/ci.yml");
-    let text = fs::read_to_string(&workflow).unwrap();
+    let text = fs::read_to_string(&workflow).unwrap().replace("\r\n", "\n");
     let scalar = "    if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
     let folded = "    if: >-\n      always() && github.event_name != 'workflow_dispatch' &&\n      (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
     let equivalent = text.replacen(scalar, folded, 1);
-    assert_ne!(equivalent, text);
+    assert!(equivalent != text, "missing Windows aggregate condition");
     fs::write(&workflow, &equivalent).unwrap();
     let accepted = run(fixture.path());
     assert!(accepted.status.success(), "{accepted:?}");
@@ -570,13 +570,17 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
             "workflow value differs at run",
         ),
         (
-            "      - name: Verify complete same-run Windows suite receipts\n        working-directory:",
-            "      - name: Verify complete same-run Windows suite receipts\n        if: false\n        working-directory:",
+            "        id: windows_suite_receipts\n",
+            "        id: windows_suite_receipts\n        if: false\n",
             "required acceptance command can be skipped",
         ),
     ] {
+        assert_eq!(
+            text.matches(source).count(),
+            1,
+            "workflow mutation anchor must identify one field for: {reason}"
+        );
         let changed = text.replacen(source, replacement, 1);
-        assert_ne!(changed, text);
         fs::write(&workflow, &changed).unwrap();
         let rejected = run(fixture.path());
         assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
@@ -590,7 +594,7 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" __development-impact"#,
         r#"exec "$GITHUB_WORKSPACE/$IMPACT_RUNTIME" --help"#,
     );
-    assert_ne!(changed, text);
+    assert!(changed != text, "missing development-impact invocation");
     fs::write(&workflow, changed).unwrap();
     let rejected = run(fixture.path());
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
@@ -599,7 +603,7 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
     let (before, quality) = text.split_once("  quality:\n").unwrap();
     let (quality, after) = quality.split_once("\n  windows-runtime-suites:\n").unwrap();
     let changed = quality.replace("fetch-depth: 0", "fetch-depth: 1");
-    assert_ne!(changed, quality);
+    assert!(changed != quality, "missing quality checkout history");
     fs::write(
         &workflow,
         format!("{before}  quality:\n{changed}\n  windows-runtime-suites:\n{after}"),

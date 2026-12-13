@@ -152,17 +152,28 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
         checkout(checkouts[0].1, false)?;
         checkout(checkouts[1].1, true)?;
         let toolchain = toolchains[0].1;
+        let toolchain_inputs = toolchain
+            .get("with")
+            .ok_or("missing Mac Cargo toolchain")?
+            .map()?;
         if scalar(toolchain, "uses")?
             != Some("dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772")
-            || scalar(
-                toolchain
-                    .get("with")
-                    .ok_or("missing Mac Cargo toolchain")?
-                    .map()?,
-                "toolchain",
-            )? != Some("1.100.1")
+            || scalar(toolchain_inputs, "toolchain")? != Some("1.100.1")
         {
             return Err("Mac Cargo toolchain must remain pinned".into());
+        }
+        if name == WORKERS {
+            let mut components = scalar(toolchain_inputs, "components")?
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim);
+            if !matches!(
+                (components.next(), components.next(), components.next()),
+                (Some("rustfmt"), Some("clippy"), None) | (Some("clippy"), Some("rustfmt"), None)
+            ) || toolchain.contains_key("if")
+            {
+                return Err("Mac test workers must install both pinned Rust components rustfmt and clippy before running fixtures".into());
+            }
         }
         let (compile_tool, native_tool) = exact_step(
             stages,

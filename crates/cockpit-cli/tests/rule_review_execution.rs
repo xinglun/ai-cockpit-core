@@ -62,14 +62,54 @@ fn git<P: AsRef<std::ffi::OsStr>>(repo: &Path, args: impl IntoIterator<Item = P>
     output
 }
 
-fn run(repo: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+fn run_command(repo: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+    command
         .args(args)
         .args(["--repo"])
         .arg(repo)
-        .current_dir(repo)
-        .output()
-        .unwrap()
+        .current_dir(repo);
+    command
+}
+
+fn run(repo: &Path, args: &[&str]) -> Output {
+    run_command(repo, args).output().unwrap()
+}
+
+fn run_without_fixture_git_config() -> bool {
+    let expected_global = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    if std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() != Ok("1")
+        || std::env::var("GIT_CONFIG_GLOBAL").as_deref() != Ok(expected_global)
+    {
+        return false;
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let thread = std::thread::current();
+    let test = thread.name().expect("named rule publication fixture");
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", test, "--nocapture"])
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env_remove("GIT_CONFIG_GLOBAL");
+    let output = cockpit_git::with_observation_deadline(
+        std::time::Instant::now() + std::time::Duration::from_secs(300),
+        || cockpit_git::observation_output(child),
+    )
+    .expect("bounded rule publication fixture child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.success
+            && stdout.lines().any(|line| {
+                line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
+            }),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
 }
 
 fn success(repo: &Path, args: &[&str]) -> Output {
@@ -713,6 +753,9 @@ fn exercise_configured_rule_submission_fixture(
     ssh: Option<&Path>,
     fixture_case: FixturePublication,
 ) {
+    if ssh.is_none() && run_without_fixture_git_config() {
+        return;
+    }
     use cockpit_protocol::{
         AssuranceLevel, DevelopmentBaseSelection, PUBLISH_CONFIGURED_PROJECT_RULES_ACTION,
         RuntimeContext, TaskAuthorizationCaller, TaskAuthorizationPolicy,
@@ -1267,6 +1310,19 @@ grant = "{digest}"
         assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
         assert_eq!(git(&alternate, ["rev-parse", "HEAD"]).stdout, prior);
         git(&linked, ["config", "--unset-all", "remote.origin.pushurl"]);
+        let global = base.join("unexpected-global-config");
+        fs::write(&global, "").unwrap();
+        let overridden = run_command(&linked, &["submit-project-rule", "--work-item", WI])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", global)
+            .output()
+            .unwrap();
+        assert!(!overridden.status.success());
+        let report: Value = serde_json::from_slice(&overridden.stdout).unwrap();
+        assert_eq!(report["reason"], "local_commit_unavailable");
+        for root in [&linked, &bare, &alternate] {
+            assert_eq!(git(root, ["rev-parse", "HEAD"]).stdout, prior);
+        }
         let output = success(&linked, &["submit-project-rule", "--work-item", WI]);
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["state"], "published");

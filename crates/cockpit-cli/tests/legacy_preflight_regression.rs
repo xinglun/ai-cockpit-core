@@ -473,6 +473,8 @@ fn gate_plan_runner_binds_generated_contract_reports_and_rejects_missing_evidenc
         checked(&mut command("attach"));
         let mut start = command("start");
         start.args([
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-CI-FIX",
             "--intent",

@@ -1,5 +1,7 @@
 use super::*;
-use crate::composition_scope_store::{CompositionScopeClaim, CompositionScopeLease};
+use crate::composition_scope_store::{
+    CompositionScopeClaim, CompositionScopeLease, observe_deferred_scope_conflict,
+};
 
 pub(super) fn with_admitted_composition_operation<T, V, F>(
     store: &CoordinationStore,
@@ -462,7 +464,31 @@ fn launch_composition_supervisor(
                 &registered_scope,
                 &process_environment_digest(extra_environment),
             )
-            .map_err(|error| recovery_error(recovery_guidance(view, Some(&error))))
+            .map_err(|error| {
+                if let cockpit_verification::composition::DeferredPredecessorProofError::Refused(
+                    refusal,
+                ) = &error
+                    && view.parent_context_valid
+                    && view.binding == input.binding
+                    && let Some(receipt) = view
+                        .child_attempt
+                        .as_ref()
+                        .and_then(|attempt| attempt.supervisor_receipt.as_ref())
+                    && receipt.attempt_id == view.attempt_id
+                    && receipt.registered_scope.as_ref() == Some(&registered_scope)
+                    && let Ok(Some(conflict)) = observe_deferred_scope_conflict(
+                        store,
+                        work_item_id,
+                        generation,
+                        &input.binding,
+                        *refusal,
+                        receipt,
+                    )
+                {
+                    return CollaborationExecutionError::Coordination(conflict);
+                }
+                recovery_error(recovery_guidance(view, Some(&error.to_string())))
+            })
         })
         .transpose()?;
     let lease = CompositionScopeLease::begin_with_deferred_predecessor(

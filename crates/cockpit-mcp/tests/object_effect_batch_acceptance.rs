@@ -93,6 +93,11 @@ fn stock(repo: &Path, id: usize, name: &str, arguments: Value) -> Value {
     response(&raw, id)
 }
 
+fn sibling_worktree_operand(checkout: &Path, sibling: &Path) -> String {
+    assert_eq!(checkout.parent(), sibling.parent());
+    format!("../{}", sibling.file_name().unwrap().to_str().unwrap())
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     repo: PathBuf,
@@ -132,7 +137,7 @@ impl Fixture {
                     "-q",
                     "-b",
                     branch,
-                    path.to_str().unwrap(),
+                    &sibling_worktree_operand(&primary, path),
                     "HEAD",
                 ],
             );
@@ -388,7 +393,7 @@ fn non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host
             "worktree",
             "add",
             "--detach",
-            other_checkout.to_str().unwrap(),
+            &sibling_worktree_operand(&fixture.repo, &other_checkout),
             "HEAD",
         ],
     );

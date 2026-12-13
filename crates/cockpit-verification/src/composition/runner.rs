@@ -192,7 +192,7 @@ pub fn stopped_deferred_composition_receipt<'a>(
     generation: u64,
     registered_scope: &CompositionRegisteredScope,
     environment: &Digest,
-) -> Result<&'a CompositionSupervisorReceipt, String> {
+) -> Result<&'a CompositionSupervisorReceipt, DeferredPredecessorProofError> {
     validate_supervisor_registrations(&input.state_dir, None, Some(catalog))
         .map_err(|error| error.to_string())?;
     if !view.parent_context_valid || view.binding != input.binding {

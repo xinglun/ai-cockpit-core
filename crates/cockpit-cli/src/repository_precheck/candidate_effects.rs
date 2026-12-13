@@ -6,8 +6,13 @@ use cockpit_verification::gate_plan::{
 };
 
 const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
+const WORKFLOW_ACCEPTANCE_WIRING: &str = "ci_workflow_acceptance_wiring_fixtures";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
-const CHECKS: [&str; 2] = [WORKSPACE_CLIPPY_ID, CLI_REGISTRY];
+const CHECKS: [&str; 3] = [
+    WORKSPACE_CLIPPY_ID,
+    CLI_REGISTRY,
+    WORKFLOW_ACCEPTANCE_WIRING,
+];
 
 #[derive(PartialEq, Eq)]
 struct Source {
@@ -213,7 +218,7 @@ pub(super) fn verify(
             .as_ref()
             .context("required candidate gate has no bound Cargo executable")?;
         cargo.require_current()?;
-        let (code, _) = if gate.id == CLI_REGISTRY {
+        let (code, _) = if matches!(gate.id.as_str(), CLI_REGISTRY | WORKFLOW_ACCEPTANCE_WIRING) {
             crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable(
                 &gate.id,
                 &root,
@@ -300,7 +305,7 @@ mod tests {
                 .iter()
                 .map(|gate| gate.id.as_str())
                 .collect::<Vec<_>>(),
-            CHECKS
+            [WORKSPACE_CLIPPY_ID, CLI_REGISTRY]
         );
         let manifest_diff = selected(&expected, &expected, &[MANIFEST.into()]).unwrap();
         assert_eq!(
@@ -350,5 +355,54 @@ mod tests {
             panic!("unaffected documentation must not start a gate")
         })
         .unwrap();
+    }
+
+    #[test]
+    fn candidate_workflow_acceptance_checks_use_the_same_exact_gate_and_impact() {
+        let canonical = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let definition = registered(&canonical, WORKFLOW_ACCEPTANCE_WIRING).unwrap();
+        for path in definition.impact_inputs.as_ref().unwrap() {
+            let affected = selected(&canonical, &canonical, std::slice::from_ref(path)).unwrap();
+            let matched = affected
+                .iter()
+                .filter(|gate| gate.id == WORKFLOW_ACCEPTANCE_WIRING)
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(matched, [definition], "{path}");
+        }
+        let paths = [".github/workflows/ci.yml".into()];
+        assert_eq!(
+            selected(&canonical, &canonical, &paths).unwrap(),
+            [definition]
+        );
+        assert!(
+            selected(&canonical, &canonical, &["docs/README.md".into()])
+                .unwrap()
+                .is_empty()
+        );
+        let mut omitted = canonical.clone();
+        omitted
+            .gates
+            .retain(|gate| gate.id != WORKFLOW_ACCEPTANCE_WIRING);
+        assert!(
+            selected(&canonical, &omitted, &paths)
+                .unwrap_err()
+                .to_string()
+                .contains(WORKFLOW_ACCEPTANCE_WIRING)
+        );
+        let mut altered = canonical.clone();
+        altered
+            .gates
+            .iter_mut()
+            .find(|gate| gate.id == WORKFLOW_ACCEPTANCE_WIRING)
+            .unwrap()
+            .command
+            .pop();
+        assert!(
+            selected(&canonical, &altered, &paths)
+                .unwrap_err()
+                .to_string()
+                .contains(WORKFLOW_ACCEPTANCE_WIRING)
+        );
     }
 }

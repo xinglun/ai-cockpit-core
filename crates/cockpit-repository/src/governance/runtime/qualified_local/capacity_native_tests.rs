@@ -113,12 +113,42 @@ fn git(root: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
+fn sibling_git_operand(primary: &Path, sibling: &Path) -> String {
+    assert_eq!(primary.parent(), sibling.parent());
+    format!("../{}", sibling.file_name().unwrap().to_str().unwrap())
+}
+
 fn add_tree(primary: &Path, root: &Path, name: &str, base: &str) {
+    let sibling = sibling_git_operand(primary, root);
+    git(primary, &["worktree", "add", "-qb", name, &sibling, base]);
+    assert_eq!(root.canonicalize().unwrap(), root);
+    let top_level = git(root, &["rev-parse", "--show-toplevel"]);
+    assert_eq!(Path::new(&top_level).canonicalize().unwrap(), root);
+    attach(root).unwrap();
+}
+
+fn clone_bare_receiver(primary: &Path, source: &str, receiver: &Path) {
+    let sibling = sibling_git_operand(primary, receiver);
     git(
         primary,
-        &["worktree", "add", "-qb", name, root.to_str().unwrap(), base],
+        &["clone", "-q", "--bare", "--no-local", source, &sibling],
     );
-    attach(root).unwrap();
+    assert_eq!(receiver.canonicalize().unwrap(), receiver);
+    assert_eq!(
+        git(receiver, &["rev-parse", "--is-bare-repository"]),
+        "true"
+    );
+}
+
+fn add_canonical_receiver_remote(primary: &Path, remote: &str, receiver: &Path) {
+    assert_eq!(receiver.canonicalize().unwrap(), receiver);
+    let bound = receiver.to_str().unwrap();
+    git(primary, &["remote", "add", remote, bound]);
+    assert_eq!(git(primary, &["remote", "get-url", remote]), bound);
+    assert_eq!(
+        git(primary, &["remote", "get-url", "--push", remote]),
+        bound
+    );
 }
 
 fn owner(
@@ -231,21 +261,8 @@ fn initialize_receiver(primary: &Path, receiver: &Path) {
     fs::write(primary.join(RULE), EMPTY).unwrap();
     git(primary, &["add", "--", RULE]);
     git(primary, &["commit", "-qm", "baseline"]);
-    git(
-        primary,
-        &[
-            "clone",
-            "-q",
-            "--bare",
-            "--no-local",
-            ".",
-            receiver.to_str().unwrap(),
-        ],
-    );
-    git(
-        primary,
-        &["remote", "add", "origin", receiver.to_str().unwrap()],
-    );
+    clone_bare_receiver(primary, ".", receiver);
+    add_canonical_receiver_remote(primary, "origin", receiver);
     git(primary, &["fetch", "-q", "origin", "main"]);
     attach_with_development_base(
         primary,
@@ -564,30 +581,13 @@ expect = "unavailable"
     assert_eq!(previous_roster.len(), 1);
     assert_eq!(previous_debit.len(), 1);
     let alternate = root.join("alternate.git");
-    git(
-        &primary,
-        &[
-            "clone",
-            "-q",
-            "--bare",
-            "--no-local",
-            receiver.to_str().unwrap(),
-            alternate.to_str().unwrap(),
-        ],
-    );
+    let source_receiver = sibling_git_operand(&primary, &receiver);
+    clone_bare_receiver(&primary, &source_receiver, &alternate);
     git(
         &alternate,
         &["update-ref", "refs/heads/adjusted", &revision],
     );
-    git(
-        &primary,
-        &[
-            "remote",
-            "add",
-            "adjusted-alias",
-            alternate.to_str().unwrap(),
-        ],
-    );
+    add_canonical_receiver_remote(&primary, "adjusted-alias", &alternate);
     git(&primary, &["fetch", "-q", "adjusted-alias", "adjusted"]);
     attach_with_development_base(
         &primary,

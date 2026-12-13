@@ -36,8 +36,9 @@ cargo run --locked --quiet -p cockpit-cli --bin ai-cockpit -- __source-repositor
 
 Set BASE_SHA to the agreed PR base and PR_BRANCH to the authorized review
 branch before running the chain. The trusted host Cargo must match
-rust-toolchain.toml. The check runs registered Clippy and CLI registry smoke
-when their inputs change; failure, absence or uncertainty blocks the push in
+rust-toolchain.toml. The check runs registered Clippy, CLI registry smoke and
+Windows acceptance workflow fixtures only when their inputs change. A required
+check that fails, is absent or cannot be verified blocks the push in
 this chain. The push names the exact tested commit instead of a movable HEAD.
 Other affected gates still need evidence from the existing `local-gates`
 route and hosted CI. This is the controlled maintainer procedure, not a hook

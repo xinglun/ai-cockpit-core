@@ -815,21 +815,47 @@ fn native_local_subsecond_timeout_blocks_dependents_and_cleans_up() {
     );
     let tools = local_gate_tool_path(&root, &[]);
     let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let route = root.path().join("target/subsecond-route.json");
+    let impact = root.path().join("target/subsecond-impact.json");
+    let planned = Command::new(binary)
+        .args(["gate-plan", "--repo"])
+        .arg(root.path())
+        .arg("--manifest")
+        .arg(&manifest)
+        .args(["--base", "HEAD~1", "--stage", "pre_ci", "--receipt"])
+        .arg(&route)
+        .output()
+        .unwrap();
+    assert!(planned.status.success(), "{planned:?}");
+    let selected = Command::new(binary)
+        .args(["impact-plan", "--repo"])
+        .arg(root.path())
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("--route-receipt")
+        .arg(&route)
+        .arg("--receipt")
+        .arg(&impact)
+        .output()
+        .unwrap();
+    assert!(selected.status.success(), "{selected:?}");
     for (label, seconds, expected) in [
         ("short", "0.25", 1),
         ("long", "2", 0),
         ("out-of-range", "901", 2),
     ] {
         let report_path = format!("target/{label}/gates.json");
-        let binary = env!("CARGO_BIN_EXE_ai-cockpit");
         let output = Command::new(binary)
-            .args(["__development-impact", "--repo"])
+            .args(["local-gates", "--repo"])
             .arg(root.path())
-            .args(["--manifest"])
+            .arg("--manifest")
             .arg(&manifest)
-            .args(["--base", "HEAD~1", "--binary", binary])
-            .args(["--gate-timeout-seconds", seconds])
-            .args(["--output-dir", &format!("target/{label}")])
+            .arg("--route-receipt")
+            .arg(&route)
+            .arg("--impact-receipt")
+            .arg(&impact)
+            .args(["--timeout-seconds", seconds, "--report", &report_path])
             .args(["--result", &format!("target/{label}-result.json")])
             .env("PATH", &tools)
             .env_remove("GITHUB_ACTIONS")
@@ -842,8 +868,9 @@ fn native_local_subsecond_timeout_blocks_dependents_and_cleans_up() {
             assert!(!root.path().join(&report_path).exists());
             continue;
         }
-        let report: Value =
-            serde_json::from_slice(&fs::read(root.path().join(report_path)).unwrap()).unwrap();
+        let report = fs::read(root.path().join(&report_path))
+            .unwrap_or_else(|error| panic!("missing {label} gate report: {error}; {output:?}"));
+        let report: Value = serde_json::from_slice(&report).unwrap();
         assert_eq!(report["executionOrder"], json!(["gate_a", "gate_b"]));
         if expected == 1 {
             assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
@@ -3258,6 +3285,8 @@ fn source_merge_refuses_a_checkout_with_runtime_archived_work() {
     run(
         "start",
         &[
+            "--deliverable",
+            "repository_work",
             "--id",
             item,
             "--intent",

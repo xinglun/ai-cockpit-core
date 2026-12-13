@@ -1929,10 +1929,17 @@ fn verify_returns_nonzero_and_structured_receipt_when_command_fails() {
         .current_dir(&directory)
         .status()
         .expect("git init");
+    let program_dir = tempfile::tempdir().expect("failure fixture directory");
+    let failure_command = native_fixture::compile(
+        program_dir.path(),
+        "verification-failure",
+        "fn main() { std::process::exit(1); }",
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .args(["verify", "--repo"])
         .arg(&directory)
-        .args(["--command", "false"])
+        .args(["--command"])
+        .arg(&failure_command)
         .output()
         .expect("verify");
     assert!(!output.status.success());
@@ -1951,6 +1958,14 @@ fn verify_returns_nonzero_and_structured_receipt_when_command_fails() {
         !String::from_utf8_lossy(&output.stderr)
             .contains("failed verification cannot be recorded as completion evidence")
     );
+    assert_eq!(receipt["results"][0]["reason"], "reuse_not_configured");
+    assert_eq!(receipt["executionRecords"][0]["exitCode"], 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("verification command failed for project-command-0 (exited with code 1)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("reuse_not_configured"), "{stderr}");
     fs::remove_dir_all(directory).expect("cleanup");
 }
 

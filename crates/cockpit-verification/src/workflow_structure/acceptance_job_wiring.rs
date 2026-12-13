@@ -364,30 +364,50 @@ mod tests {
     }
 
     fn check_misplaced_markers(current: &str) {
+        for (step, field) in [
+            (REQUIRE_SUITES, "continue-on-error: true"),
+            (VERIFY_RECEIPTS, "if: false"),
+        ] {
+            let anchor = format!("      - name: {step}\n");
+            assert_eq!(
+                current.matches(pattern(current, &anchor).as_ref()).count(),
+                1,
+                "fixture must identify exactly one workflow step: {step}"
+            );
+            let input = replace(current, &anchor, &format!("{anchor}        {field}\n"));
+            assert_eq!(
+                validate_acceptance_job_wiring(&input).unwrap_err(),
+                "required acceptance command can be skipped or failures ignored",
+                "{step}: {field}"
+            );
+        }
+        let windows_guard = format!("    if: always() && {NON_DRAFT_DEVELOPMENT}\n");
+        assert_eq!(
+            current
+                .matches(pattern(current, &windows_guard).as_ref())
+                .count(),
+            1,
+            "fixture must identify exactly one Windows aggregate condition"
+        );
+        for rejected in [
+            format!("    if: false && {NON_DRAFT_DEVELOPMENT}\n"),
+            format!("    if: always() || {NON_DRAFT_DEVELOPMENT}\n"),
+        ] {
+            assert_eq!(
+                validate_acceptance_job_wiring(&replace(current, &windows_guard, &rejected))
+                    .unwrap_err(),
+                "workflow expression differs at if",
+                "{rejected}"
+            );
+        }
         for (old, changed) in [
             (
                 "    needs: [route, platform-impact, windows-runtime-suites]",
                 "    needs: [route, windows-runtime-suites]",
             ),
             (
-                "  windows-runtime:\n    needs: [route, platform-impact, windows-runtime-suites]\n    if: always() &&",
-                "  windows-runtime:\n    needs: [route, platform-impact, windows-runtime-suites]\n    if: false &&",
-            ),
-            (
-                "    if: always() && github.event_name != 'workflow_dispatch'",
-                "    if: always() || github.event_name != 'workflow_dispatch'",
-            ),
-            (
                 "      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]' }}",
                 "      WINDOWS_SELECTED_SUITES: '[]'",
-            ),
-            (
-                "      - name: Require all Windows suite jobs to succeed\n        env:",
-                "      - name: Require all Windows suite jobs to succeed\n        continue-on-error: true\n        env:",
-            ),
-            (
-                "      - name: Verify complete same-run Windows suite receipts\n        working-directory:",
-                "      - name: Verify complete same-run Windows suite receipts\n        if: false\n        working-directory:",
             ),
             ("windows-check-result'\n", "windows-check-result || true'\n"),
             ("windows-aggregate'\n", "windows-aggregate || true'\n"),

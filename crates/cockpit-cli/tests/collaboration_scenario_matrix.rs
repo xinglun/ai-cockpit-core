@@ -765,6 +765,20 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
                     })
                     .collect::<std::collections::BTreeMap<_, _>>()
             };
+            let scope_custody = || {
+                fs::read_dir(store.root().join("composition-scopes").join("active"))
+                    .unwrap()
+                    .map(|entry| {
+                        let path = entry.unwrap().path();
+                        (path.clone(), fs::read(path).unwrap())
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before_custody = scope_custody();
+            assert!(
+                !before_custody.is_empty(),
+                "must observe the exact existing lease"
+            );
             let before_supervisors = supervisors();
             let report = if action == InterruptedCompositionAction::TrackDeferredCleanupMcp {
                 let response = mcp_composition(
@@ -778,7 +792,14 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             } else {
                 let refusal = command().output().unwrap();
                 assert!(!refusal.status.success(), "{refusal:?}");
-                serde_json::from_slice(&refusal.stdout).unwrap()
+                serde_json::from_slice(&refusal.stdout).unwrap_or_else(|error| {
+                    panic!(
+                        "expected structured composition scope hold: {error}; status={} stdout={} stderr={}",
+                        refusal.status,
+                        String::from_utf8_lossy(&refusal.stdout),
+                        String::from_utf8_lossy(&refusal.stderr)
+                    )
+                })
             };
             assert_eq!(
                 report["invocationStatus"]["state"],
@@ -787,6 +808,10 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             assert_eq!(
                 report["invocationStatus"]["reason"],
                 "composition_scope_conflict"
+            );
+            assert_eq!(
+                report["invocationStatus"]["deferredRetryReason"],
+                "command_effects_outside_retry_allowlist"
             );
             assert_eq!(report["invocationStatus"]["workItemId"], id);
             assert_eq!(report["invocationStatus"]["owningWorkItemId"], id);
@@ -804,6 +829,11 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
                 supervisors(),
                 before_supervisors,
                 "must not register or launch another supervisor"
+            );
+            assert_eq!(
+                scope_custody(),
+                before_custody,
+                "read-only handoff must retain the existing claim and armed marker bytes"
             );
             assert_eq!(
                 fs::read_dir(&state)

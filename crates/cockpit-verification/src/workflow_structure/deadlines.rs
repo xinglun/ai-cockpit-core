@@ -859,6 +859,45 @@ mod tests {
     }
 
     #[test]
+    fn mac_test_workers_require_both_pinned_fixture_components() {
+        let workers_heading = pattern(CI, "  macos-workspace-shards:\n");
+        let cleanup_heading = pattern(CI, "  macos-workspace-cleanup:\n");
+        let (prefix, suffix) = CI.split_once(workers_heading.as_ref()).unwrap();
+        let (workers, suffix) = suffix.split_once(cleanup_heading.as_ref()).unwrap();
+        let variant = |from, to| {
+            let changed = changed(workers, from, to);
+            format!("{prefix}{workers_heading}{changed}{cleanup_heading}{suffix}")
+        };
+        let components = "          components: rustfmt, clippy\n";
+        for replacement in [
+            "",
+            "          components: rustfmt\n",
+            "          components: clippy\n",
+            "          components: rustfmt, rustfmt\n",
+        ] {
+            assert!(
+                check_mac_suite_configuration(&variant(components, replacement))
+                    .unwrap_err()
+                    .contains("must install both pinned Rust components")
+            );
+        }
+        let unconditional = "      - uses: dtolnay/rust-toolchain@";
+        let conditional = "      - if: false\n        uses: dtolnay/rust-toolchain@";
+        assert!(
+            check_mac_suite_configuration(&variant(unconditional, conditional))
+                .unwrap_err()
+                .contains("must install both pinned Rust components")
+        );
+        assert!(
+            check_mac_suite_configuration(&variant(
+                components,
+                "          components: 'clippy, rustfmt'\n",
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn quoted_deadlines_are_not_integer_budgets() {
         let ci_job = changed(CI, "    timeout-minutes: 75", "    timeout-minutes: '75'");
         let mac_step = changed(

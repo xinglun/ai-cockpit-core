@@ -72,6 +72,9 @@ pub(crate) const COMPOSITION_SCOPE_HANDOFF_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/resource_claim_rule.rs",
     "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
     "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
+    "crates/cockpit-verification/src/composition.rs",
+    "crates/cockpit-verification/src/composition/recovery_policy.rs",
+    "crates/cockpit-verification/src/composition/runner.rs",
 ];
 
 pub(super) const COMPOSITION_TARGET_OBSERVATION: ProofRegistration = ProofRegistration {

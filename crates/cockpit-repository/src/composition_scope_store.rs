@@ -1,9 +1,9 @@
 use crate::{
     CoordinationError, CoordinationStore,
     collaboration::composition_scope_rule::{
-        may_prepare_deferred_scope_successor, may_reconcile_composition_scope,
-        may_retire_deferred_scope_predecessor, scope_custody_needs_review,
-        scopes_require_isolation,
+        can_project_deferred_scope_conflict, may_prepare_deferred_scope_successor,
+        may_reconcile_composition_scope, may_retire_deferred_scope_predecessor,
+        scope_custody_needs_review, scopes_require_isolation,
     },
     composition_egress::CompositionCustodyHandoff,
     evidence_store::{
@@ -294,12 +294,18 @@ impl ScopeStorage {
     }
 }
 
-pub(crate) fn observe_custody_handoff(
+struct OwnedScopeObservation {
+    storage: ScopeStorage,
+    name: String,
+    original: Vec<u8>,
+    claim: CompositionScopeClaim,
+}
+
+fn observe_owned_scope_claim(
     store: &CoordinationStore,
     owner: &str,
     attempt: &str,
-    exact_stop_proof: impl FnOnce(&CompositionScopeClaim) -> bool,
-) -> Result<Option<CompositionCustodyHandoff>, CoordinationError> {
+) -> Result<Option<OwnedScopeObservation>, CoordinationError> {
     let name = claim_name(attempt);
     let Some(storage) = ScopeStorage::open_existing(store, &name)? else {
         return Ok(None);
@@ -315,6 +321,73 @@ pub(crate) fn observe_custody_handoff(
     if claim.owner_work_item_id != owner {
         return Ok(None);
     }
+    Ok(Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }))
+}
+
+pub(crate) fn observe_deferred_scope_conflict(
+    store: &CoordinationStore,
+    owner: &str,
+    generation: u64,
+    binding: &CompositionBinding,
+    refusal: cockpit_verification::composition::DeferredRetryRefusal,
+    receipt: &CompositionSupervisorReceipt,
+) -> Result<Option<CoordinationError>, CoordinationError> {
+    let Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }) = observe_owned_scope_claim(store, owner, &receipt.attempt_id)?
+    else {
+        return Ok(None);
+    };
+    let current = CompositionScopeClaim::footprint(
+        store,
+        owner,
+        generation,
+        receipt.attempt_id.clone(),
+        receipt.run_nonce.clone(),
+        binding.clone(),
+    )?;
+    let exact = claim == current && claim.matches_receipt(receipt);
+    if !exact {
+        return Ok(None);
+    }
+    let parent_absent = storage.existing_owner_lock_is_available(&claim.attempt_id)?;
+    let armed = storage.may_have_released(&claim)?;
+    if !can_project_deferred_scope_conflict!(exact, armed, storage.read(&name)? == original) {
+        return Ok(None);
+    }
+    Ok(Some(CoordinationError::CompositionScopeConflict {
+        subject: format!("participant {owner}"),
+        owning_work_item_id: claim.owner_work_item_id,
+        owning_attempt_id: claim.attempt_id,
+        owning_worktree: claim.owner_worktree,
+        deferred_retry_refusal: Some(refusal),
+        human_action_required: scope_custody_needs_review!(parent_absent, armed, false),
+    }))
+}
+
+pub(crate) fn observe_custody_handoff(
+    store: &CoordinationStore,
+    owner: &str,
+    attempt: &str,
+    exact_stop_proof: impl FnOnce(&CompositionScopeClaim) -> bool,
+) -> Result<Option<CompositionCustodyHandoff>, CoordinationError> {
+    let Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }) = observe_owned_scope_claim(store, owner, attempt)?
+    else {
+        return Ok(None);
+    };
     let parent_absent = storage.existing_owner_lock_is_available(attempt)?;
     let armed = storage.may_have_released(&claim)?;
     if storage.read(&name)? != original {
@@ -410,6 +483,7 @@ impl<'a> CompositionScopeLease<'a> {
                         owning_work_item_id: occupied.owner_work_item_id,
                         owning_attempt_id: occupied.attempt_id,
                         owning_worktree: occupied.owner_worktree,
+                        deferred_retry_refusal: None,
                         human_action_required: scope_custody_needs_review!(
                             parent_absent,
                             armed,

@@ -114,18 +114,22 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
 
 #[test]
 fn composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff() {
+    let unknown = CoordinationError::RecoveryRequired("unknown deferred proof".into());
+    assert!(crate::composition_scope_conflict_response(&unknown.into(), "WI-B").is_none());
     for human_action_required in [false, true] {
         let error = CoordinationError::CompositionScopeConflict {
             subject: "participant WI-A".into(),
             owning_work_item_id: "WI-A".into(),
             owning_attempt_id: "A-running-attempt".into(),
             owning_worktree: "owner/worktree with spaces".into(),
+            deferred_retry_refusal: None,
             human_action_required,
         };
         let response = crate::composition_scope_conflict_response(&error.into(), "WI-B").unwrap();
         assert!(crate::composition_invocation_refused(&response));
         assert!(response.get("result").is_none());
         let status = &response["invocationStatus"];
+        assert!(status.get("deferredRetryReason").is_none());
         assert_eq!(status["reason"], "composition_scope_conflict");
         assert_eq!(status["signal"], "red");
         assert_eq!(status["workItemId"], "WI-B");
