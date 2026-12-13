@@ -1237,9 +1237,15 @@ fn native_outcome_distinguishes_pending_failed_passed_and_unreadable_verificatio
     );
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     let receipt: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
-    assert_eq!(receipt["executionRecords"][0]["spawned"], true);
-    assert_eq!(receipt["executionRecords"][0]["commandResult"], "failed");
-    assert_eq!(receipt["executionRecords"][0]["timedOut"], false);
+    let terminal = &receipt["executionRecords"][0];
+    assert_eq!(terminal["spawned"], true);
+    assert_eq!(terminal["passed"], false);
+    assert_eq!(terminal["exitCode"], 1);
+    assert_eq!(terminal["timedOut"], false);
+    assert!(terminal.get("cleanupUncertainty").is_none());
+    if let Some(result) = terminal.get("commandResult") {
+        assert_eq!(result, "failed");
+    }
     assert!(!formal.exists());
 
     let attempt = outcome();
