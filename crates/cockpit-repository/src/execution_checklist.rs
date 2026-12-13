@@ -1100,7 +1100,7 @@ mod tests {
         active.base_revision = git(&["rev-parse", "HEAD"]);
         let contract_path = root.join(".ai/work-items/active/WI-990-checklist.contract.json");
         fs::create_dir_all(contract_path.parent().unwrap()).unwrap();
-        fs::write(contract_path, serde_json::to_vec(&active).unwrap()).unwrap();
+        fs::write(&contract_path, serde_json::to_vec(&active).unwrap()).unwrap();
         let verify_submission = || {
             let snapshot = pre_push_snapshot(root, &active).unwrap();
             crate::project_governance::require_linked_submission(
