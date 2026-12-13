@@ -486,6 +486,11 @@ pub fn open_windows_output_directory(path: &Path) -> io::Result<fs::File> {
 fn open_leaf_nofollow(parent: &Dir, leaf: &str) -> io::Result<fs::File> {
     let mut options = CapOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_fs_ext::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
     parent
         .open_with(leaf, &options)
         .map(cap_std::fs::File::into_std)
@@ -736,7 +741,34 @@ pub(crate) fn read_registered_worktree_file_bounded(
     reference: &str,
     maximum_bytes: usize,
 ) -> Result<Vec<u8>, String> {
+    read_bounded_worktree_file(root, reference, maximum_bytes, false)
+}
+
+pub(super) fn read_current_evidence_record(
+    root: &Path,
+    reference: &str,
+    maximum_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    read_bounded_worktree_file(root, reference, maximum_bytes, true)
+}
+
+fn read_bounded_worktree_file(
+    root: &Path,
+    reference: &str,
+    maximum_bytes: usize,
+    require_stable_single_link: bool,
+) -> Result<Vec<u8>, String> {
     let mut opened = open_registered_worktree_file_with_context(root, reference)?;
+    let unchanged_single_link = |file: &fs::File| -> Result<DirectoryChangeToken, String> {
+        if single_link(file).ok() != Some(true) {
+            return Err("evidence does not have a single link".into());
+        }
+        directory_change_token(file)
+            .map_err(|error| format!("cannot measure evidence revision: {error}"))
+    };
+    let initial = require_stable_single_link
+        .then(|| unchanged_single_link(&opened.file))
+        .transpose()?;
     let mut bytes = Vec::new();
     Read::by_ref(&mut opened.file)
         .take(maximum_bytes as u64 + 1)
@@ -753,7 +785,40 @@ pub(crate) fn read_registered_worktree_file_bounded(
     opened
         .mutation_observer
         .verify_unchanged(&opened.reference)?;
+    if let Some(initial) = initial
+        && initial != unchanged_single_link(&opened.file)?
+    {
+        return Err("evidence changed during observation".into());
+    }
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn single_link(file: &fs::File) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink() == 1)
+}
+
+#[cfg(windows)]
+fn single_link(file: &fs::File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    let succeeded = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) };
+    if succeeded == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(information.nNumberOfLinks == 1)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn single_link(_file: &fs::File) -> io::Result<bool> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "file link identity is not supported on this platform",
+    ))
 }
 
 pub(crate) fn read_registered_worktree_file_with_opener<F>(
