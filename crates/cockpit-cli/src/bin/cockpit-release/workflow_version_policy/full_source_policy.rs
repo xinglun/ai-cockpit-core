@@ -238,6 +238,14 @@ pub(crate) fn run(workflow: &Path) -> io::Result<ExitCode> {
             }
         }
     }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_macos_release_strip_tooling(
+            &policy.source,
+        )
+    {
+        eprintln!("policy failure: {message}");
+        return Ok(ExitCode::FAILURE);
+    }
     let stdout = io::stdout();
     let mut stdout = stdout.lock();
     stdout.write_all(b"workflow policy passed: ")?;

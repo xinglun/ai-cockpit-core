@@ -859,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn mac_test_workers_require_both_pinned_fixture_components() {
+    fn mac_test_workers_require_exact_pinned_components() {
         let workers_heading = pattern(CI, "  macos-workspace-shards:\n");
         let cleanup_heading = pattern(CI, "  macos-workspace-cleanup:\n");
         let (prefix, suffix) = CI.split_once(workers_heading.as_ref()).unwrap();
@@ -868,17 +868,20 @@ mod tests {
             let changed = changed(workers, from, to);
             format!("{prefix}{workers_heading}{changed}{cleanup_heading}{suffix}")
         };
-        let components = "          components: rustfmt, clippy\n";
+        let components = "          components: rustfmt, clippy, llvm-tools-preview\n";
         for replacement in [
             "",
             "          components: rustfmt\n",
             "          components: clippy\n",
-            "          components: rustfmt, rustfmt\n",
+            "          components: rustfmt, clippy\n",
+            "          components: rustfmt, llvm-tools-preview\n",
+            "          components: clippy, llvm-tools-preview\n",
+            "          components: rustfmt, rustfmt, llvm-tools-preview\n",
         ] {
             assert!(
                 check_mac_suite_configuration(&variant(components, replacement))
                     .unwrap_err()
-                    .contains("must install both pinned Rust components")
+                    .contains("must install its exact pinned Rust components")
             );
         }
         let unconditional = "      - uses: dtolnay/rust-toolchain@";
@@ -886,15 +889,39 @@ mod tests {
         assert!(
             check_mac_suite_configuration(&variant(unconditional, conditional))
                 .unwrap_err()
-                .contains("must install both pinned Rust components")
+                .contains("must install its exact pinned Rust components")
         );
         assert!(
             check_mac_suite_configuration(&variant(
                 components,
-                "          components: 'clippy, rustfmt'\n",
+                "          components: 'llvm-tools-preview, clippy, rustfmt'\n",
             ))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn mac_nonworker_jobs_cannot_skip_llvm_provisioning() {
+        for (start, next) in [
+            ("  macos-workspace:\n", "  macos-workspace-authority:\n"),
+            (
+                "  macos-workspace-authority:\n",
+                "  macos-workspace-shards:\n",
+            ),
+            ("  macos-workspace-cleanup:\n", "  v1-behavioral-oracle:\n"),
+        ] {
+            let start = pattern(CI, start);
+            let next = pattern(CI, next);
+            let (prefix, suffix) = CI.split_once(start.as_ref()).unwrap();
+            let (job, suffix) = suffix.split_once(next.as_ref()).unwrap();
+            let missing = changed(job, "          components: llvm-tools-preview\n", "");
+            let invalid = format!("{prefix}{start}{missing}{next}{suffix}");
+            assert!(
+                check_mac_suite_configuration(&invalid)
+                    .unwrap_err()
+                    .contains("must install its exact pinned Rust components")
+            );
+        }
     }
 
     #[test]

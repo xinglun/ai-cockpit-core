@@ -46,14 +46,24 @@ fn registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapsho
             "--bare",
             "--no-local",
             ".",
-            receiver.to_str().unwrap(),
+            "../receiver.git",
         ],
     );
+    assert_eq!(receiver.canonicalize().unwrap(), receiver);
     git(
         &primary,
         &["remote", "add", "origin", receiver.to_str().unwrap()],
     );
-    git(&primary, &["fetch", "-q", "origin", "main"]);
+    git(
+        &primary,
+        &[
+            "fetch",
+            "-q",
+            "--",
+            "../receiver.git",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
     attach_with_development_base(
         &primary,
         &DevelopmentBaseSelection {
@@ -144,17 +154,12 @@ fn set_up_child(
     wi: &str,
     binding: &RuntimeCapabilityBinding,
 ) -> WorktreeRegistration {
+    let sibling = format!("../{branch}");
     git(
         primary,
-        &[
-            "worktree",
-            "add",
-            "-qb",
-            branch,
-            child.to_str().unwrap(),
-            "HEAD",
-        ],
+        &["worktree", "add", "-qb", branch, &sibling, "HEAD"],
     );
+    assert_eq!(child.canonicalize().unwrap(), child);
     attach(child).unwrap();
     start_work_item_with_options(
         child,
@@ -184,6 +189,7 @@ fn set_up_child(
     record_owner_for(child, wi);
     let contract: Value = serde_json::from_slice(&fs::read(contract_path).unwrap()).unwrap();
     let topology = GitRepository::discover(child).unwrap().topology().unwrap();
+    assert_eq!(topology.worktree_path, child);
     WorktreeRegistration {
         schema_version: 1,
         repository_id: repository_id(child),

@@ -701,6 +701,11 @@ pub(crate) fn run(repo: &Path) -> io::Result<ExitCode> {
             return Ok(rejected(&message));
         }
     }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_macos_release_strip_tooling(&source)
+    {
+        return Ok(rejected(&message));
+    }
     println!("release gate policy passed");
     Ok(ExitCode::SUCCESS)
 }

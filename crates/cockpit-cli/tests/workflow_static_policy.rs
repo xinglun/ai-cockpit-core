@@ -1057,6 +1057,12 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
         );
         fs::write(&workflow_path, &workflow).unwrap();
     }
+    policy_rejects_source_mutation(
+        ".github/workflows/ci.yml",
+        "components: rustfmt, clippy, llvm-tools-preview",
+        "components: rustfmt, clippy",
+        "must install its exact pinned Rust components",
+    );
     for (from, to, diagnostic) in [
         (
             "--message-format=json-render-diagnostics",

@@ -77,6 +77,61 @@ fn active_toolchain(pin: &str, rustc: &Path) -> Result<String> {
     Ok(active.to_owned())
 }
 
+fn native_host(version: &str) -> Result<&str> {
+    let mut hosts = version
+        .lines()
+        .filter_map(|line| line.strip_prefix("host: "));
+    let host = hosts.next().ok_or("pinned Mac Rust host unavailable")?;
+    if hosts.next().is_some() || !matches!(host, "aarch64-apple-darwin" | "x86_64-apple-darwin") {
+        return Err("pinned Mac Rust must report one native Darwin host".into());
+    }
+    Ok(host)
+}
+
+fn pinned_rustlib(rustc: &Path) -> Result<PathBuf> {
+    let toolchain = rustc
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("pinned Mac Rust sysroot cannot be identified")?;
+    let output = Command::new(rustc).args(["--print", "sysroot"]).output()?;
+    if !output.status.success()
+        || Path::new(std::str::from_utf8(&output.stdout)?.trim_end()).canonicalize()? != toolchain
+    {
+        return Err("pinned Mac Rust sysroot does not match the installed compiler".into());
+    }
+    let version = Command::new(rustc).arg("-vV").output()?;
+    if !version.status.success() {
+        return Err("cannot inspect the pinned Mac Rust host".into());
+    }
+    let host = native_host(std::str::from_utf8(&version.stdout)?)?;
+    Ok(toolchain.join("lib").join("rustlib").join(host))
+}
+
+fn check_objcopy(rustlib: &Path, pin: &str) -> Result<()> {
+    let objcopy = rustlib.join("bin").join("rust-objcopy");
+    let loader_lib = rustlib.join("lib").join("libLLVM.dylib");
+    let problem = || {
+        format!(
+            "pinned Mac Rust {pin} rust-objcopy unavailable; install llvm-tools-preview for that toolchain before building"
+        )
+    };
+    if !objcopy.is_file() || !loader_lib.is_file() {
+        return Err(problem().into());
+    }
+    let output = Command::new(objcopy)
+        .arg("--version")
+        .output()
+        .map_err(|_| problem())?;
+    let version = std::str::from_utf8(&output.stdout).map_err(|_| problem())?;
+    if !output.status.success()
+        || !version.starts_with("llvm-objcopy,")
+        || !version.contains(&format!("-rust-{pin}-"))
+    {
+        return Err(problem().into());
+    }
+    Ok(())
+}
+
 impl Tools {
     pub(super) fn resolve() -> Result<Self> {
         let pin = channel(TOOLCHAIN_LOCK)?;
@@ -91,6 +146,7 @@ impl Tools {
         check_version(&cargo, "cargo", pin)?;
         check_version(&rustc, "rustc", pin)?;
         let rustup_toolchain = active_toolchain(pin, &rustc)?;
+        check_objcopy(&pinned_rustlib(&rustc)?, pin)?;
         Ok(Self {
             cargo,
             rustc,
@@ -151,6 +207,23 @@ mod tests {
             "channel = \"1.100.1\"\nchannel = \"1.100.2\"",
         ] {
             assert!(channel(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn native_host_rejects_foreign_missing_and_ambiguous_compiler_identity() {
+        for host in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            assert_eq!(
+                native_host(&format!("rustc 1.100.1\nhost: {host}\n")).unwrap(),
+                host
+            );
+        }
+        for wrong in [
+            "rustc 1.100.1",
+            "host: x86_64-unknown-linux-gnu",
+            "host: aarch64-apple-darwin\nhost: x86_64-apple-darwin",
+        ] {
+            assert!(native_host(wrong).is_err(), "{wrong}");
         }
     }
 

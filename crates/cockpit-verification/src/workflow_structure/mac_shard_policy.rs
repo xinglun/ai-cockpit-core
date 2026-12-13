@@ -162,18 +162,25 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
         {
             return Err("Mac Cargo toolchain must remain pinned".into());
         }
-        if name == WORKERS {
-            let mut components = scalar(toolchain_inputs, "components")?
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim);
-            if !matches!(
-                (components.next(), components.next(), components.next()),
-                (Some("rustfmt"), Some("clippy"), None) | (Some("clippy"), Some("rustfmt"), None)
-            ) || toolchain.contains_key("if")
-            {
-                return Err("Mac test workers must install both pinned Rust components rustfmt and clippy before running fixtures".into());
-            }
+        let components = scalar(toolchain_inputs, "components")?
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let required: &[&str] = if name == WORKERS {
+            &["rustfmt", "clippy", "llvm-tools-preview"]
+        } else {
+            &["llvm-tools-preview"]
+        };
+        if components.len() != required.len()
+            || required
+                .iter()
+                .any(|component| !components.contains(component))
+            || toolchain.contains_key("if")
+        {
+            return Err(format!(
+                "Mac job must install its exact pinned Rust components before building: {name}"
+            ));
         }
         let (compile_tool, native_tool) = exact_step(
             stages,

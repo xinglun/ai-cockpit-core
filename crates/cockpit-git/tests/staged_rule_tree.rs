@@ -21,7 +21,9 @@ fn git(root: &Path, args: &[&str]) -> Vec<u8> {
 #[test]
 fn isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs() {
     let repo = tempfile::tempdir().unwrap();
-    let root = repo.path();
+    let checkout = repo.path().join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    let root = checkout.as_path();
     git(root, &["init", "-q"]);
     git(root, &["config", "user.name", "Synthetic fixture"]);
     git(root, &["config", "user.email", "fixture@example.invalid"]);
@@ -196,15 +198,23 @@ fn isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs()
             .is_err()
     );
 
-    let bare = tempfile::tempdir().unwrap();
-    let remote = bare.path().canonicalize().unwrap().join("rule-source.git");
+    let base = repo.path().canonicalize().unwrap();
+    let remote = base.join("rule-source.git");
     let remote_text = remote.to_str().unwrap();
     let full_ref = git(root, &["symbolic-ref", "HEAD"]);
     let full_ref = std::str::from_utf8(&full_ref).unwrap().trim();
     git(
         root,
-        &["clone", "--bare", "--no-local", "-q", ".", remote_text],
+        &[
+            "clone",
+            "--bare",
+            "--no-local",
+            "-q",
+            ".",
+            "../rule-source.git",
+        ],
     );
+    assert_eq!(remote.canonicalize().unwrap(), remote);
     git(root, &["remote", "add", "reviewed", remote_text]);
     git(root, &["commit", "-qm", "Reviewed final rule"]);
     let final_oid = git(root, &["rev-parse", "HEAD"]);
@@ -221,11 +231,11 @@ fn isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs()
     revision.verify_current_checkout().unwrap();
 
     use cockpit_git::LocalOrdinaryGitSend;
-    let alternate = bare.path().join("other.git");
+    let alternate = base.join("other.git");
     let alternate_text = alternate.to_str().unwrap();
     git(
         &remote,
-        &["clone", "--bare", "--no-local", "-q", ".", alternate_text],
+        &["clone", "--bare", "--no-local", "-q", ".", "../other.git"],
     );
     git(
         root,

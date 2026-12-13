@@ -43,6 +43,10 @@ pub use acceptance_job_wiring::validate_acceptance_job_wiring;
 mod action_references;
 pub use action_references::validate_release_action_references;
 
+#[path = "workflow_structure/mac_release_strip.rs"]
+mod mac_release_strip;
+pub use mac_release_strip::validate_macos_release_strip_tooling;
+
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
 const MAX_DEPTH: usize = 64;

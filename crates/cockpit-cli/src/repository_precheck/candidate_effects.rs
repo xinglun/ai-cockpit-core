@@ -5,10 +5,12 @@ use cockpit_verification::gate_plan::{
     load_manifest,
 };
 
+const DEPENDENCY_DIRECTION: &str = "ci_dependency_direction";
 const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
 const WORKFLOW_ACCEPTANCE_WIRING: &str = "ci_workflow_acceptance_wiring_fixtures";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
-const CHECKS: [&str; 3] = [
+const CHECKS: [&str; 4] = [
+    DEPENDENCY_DIRECTION,
     WORKSPACE_CLIPPY_ID,
     CLI_REGISTRY,
     WORKFLOW_ACCEPTANCE_WIRING,
@@ -326,7 +328,7 @@ mod tests {
                 .iter()
                 .map(|gate| gate.id.as_str())
                 .collect::<Vec<_>>(),
-            [WORKSPACE_CLIPPY_ID]
+            [DEPENDENCY_DIRECTION, WORKSPACE_CLIPPY_ID]
         );
         for (failed, reached) in [(WORKSPACE_CLIPPY_ID, 1), (CLI_REGISTRY, 2)] {
             let mut launched = Vec::new();
@@ -355,6 +357,32 @@ mod tests {
             panic!("unaffected documentation must not start a gate")
         })
         .unwrap();
+    }
+
+    #[test]
+    fn candidate_dependency_direction_uses_the_registered_gate_and_stops_handoff() {
+        let canonical = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let definition = registered(&canonical, DEPENDENCY_DIRECTION).unwrap();
+        let path = "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs".into();
+        let affected = selected(&canonical, &canonical, &[path]).unwrap();
+        assert_eq!(affected.first(), Some(&definition));
+        let mut executed = Vec::new();
+        assert!(
+            execute(&affected, |gate| {
+                executed.push(gate.id.clone());
+                Ok(1)
+            })
+            .unwrap_err()
+            .to_string()
+            .contains(DEPENDENCY_DIRECTION)
+        );
+        assert_eq!(executed, [DEPENDENCY_DIRECTION]);
+        assert!(
+            selected(&canonical, &canonical, &["docs/README.md".into()])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(selected(&canonical, &canonical, &[]).unwrap().is_empty());
     }
 
     #[test]

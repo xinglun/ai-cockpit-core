@@ -151,6 +151,21 @@ fn add_canonical_receiver_remote(primary: &Path, remote: &str, receiver: &Path) 
     );
 }
 
+fn fetch_fixture_receiver(primary: &Path, remote: &str, receiver: &Path, branch: &str) {
+    let bound = receiver.to_str().unwrap();
+    assert_eq!(git(primary, &["remote", "get-url", remote]), bound);
+    let source = format!("refs/heads/{branch}");
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let refspec = format!("+{source}:{tracking}");
+    let operand = sibling_git_operand(primary, receiver);
+    git(primary, &["fetch", "-q", "--", &operand, &refspec]);
+    assert_eq!(
+        git(primary, &["rev-parse", &tracking]),
+        git(receiver, &["rev-parse", &source])
+    );
+    assert_eq!(git(primary, &["remote", "get-url", remote]), bound);
+}
+
 fn owner(
     root: &Path,
     wi: &str,
@@ -263,7 +278,7 @@ fn initialize_receiver(primary: &Path, receiver: &Path) {
     git(primary, &["commit", "-qm", "baseline"]);
     clone_bare_receiver(primary, ".", receiver);
     add_canonical_receiver_remote(primary, "origin", receiver);
-    git(primary, &["fetch", "-q", "origin", "main"]);
+    fetch_fixture_receiver(primary, "origin", receiver, "main");
     attach_with_development_base(
         primary,
         &DevelopmentBaseSelection {
@@ -391,7 +406,7 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
         panic!("bootstrap refused: {issued:?}")
     };
     assert_eq!(git(&receiver, &["rev-parse", "HEAD"]), armed_tip);
-    git(&primary, &["fetch", "-q", "origin", "main"]);
+    fetch_fixture_receiver(&primary, "origin", &receiver, "main");
     let binding = RuntimeCapabilityBinding {
         schema_version: 1,
         runtime_version: runtime.runtime_version.clone(),
@@ -588,7 +603,7 @@ expect = "unavailable"
         &["update-ref", "refs/heads/adjusted", &revision],
     );
     add_canonical_receiver_remote(&primary, "adjusted-alias", &alternate);
-    git(&primary, &["fetch", "-q", "adjusted-alias", "adjusted"]);
+    fetch_fixture_receiver(&primary, "adjusted-alias", &alternate, "adjusted");
     attach_with_development_base(
         &primary,
         &DevelopmentBaseSelection {

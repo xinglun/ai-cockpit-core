@@ -2,7 +2,7 @@ use super::{ImportedFinalCommit, private_git_command, selection_rule::local_ordi
 use crate::{
     CanonicalSshTarget, GitRepository, READ_ONLY_OBSERVATION, RemoteBranchObservation,
     bounded_process_output_with_timeout, configured_ssh_target::impose_configured_ssh_command,
-    with_observation_deadline,
+    local_transport::LocalGitTransport, with_observation_deadline,
 };
 use std::{
     fs,
@@ -99,14 +99,19 @@ impl ImportedFinalCommit<'_> {
         scope_is_current: impl FnOnce() -> bool,
     ) -> LocalOrdinaryGitSend {
         use LocalOrdinaryGitSend::{Confirmed, Refused, Unconfirmed};
-        let target = Path::new(configured_target);
-        let is_exact_local_path = target.is_absolute()
-            && target
-                .canonicalize()
-                .is_ok_and(|resolved| resolved == target);
-        if READ_ONLY_OBSERVATION.get() || (ssh.is_none() && !is_exact_local_path) {
+        if READ_ONLY_OBSERVATION.get() {
             return Refused;
         }
+        let local_transport;
+        let transport_operand = if ssh.is_some() {
+            configured_target
+        } else {
+            let Some(local) = LocalGitTransport::from_exact_target(configured_target) else {
+                return Refused;
+            };
+            local_transport = local;
+            local_transport.operand()
+        };
         let deadline = Instant::now() + SEND_BUDGET;
         let remaining = || deadline.saturating_duration_since(Instant::now());
         let configured_matches = || {
@@ -136,7 +141,7 @@ impl ImportedFinalCommit<'_> {
                     self.checkout().root(),
                     &[
                         "--git-dir",
-                        configured_target,
+                        transport_operand,
                         "rev-parse",
                         "--is-bare-repository",
                     ],
@@ -166,7 +171,7 @@ impl ImportedFinalCommit<'_> {
                 "--no-follow-tags",
                 "--recurse-submodules=no",
                 "--",
-                configured_target,
+                transport_operand,
                 &refspec,
             ],
         );

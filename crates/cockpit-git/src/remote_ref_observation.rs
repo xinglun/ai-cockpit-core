@@ -3,6 +3,7 @@ use super::{
     observation_command, valid_commit_oid, with_read_only_observation,
 };
 use crate::configured_ssh_target::impose_configured_ssh_command;
+use crate::local_transport::ObservationTransport;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -78,11 +79,17 @@ impl GitRepository {
         if !binding_matches() {
             return RemoteBranchObservation::Unknown(RemoteBindingChanged);
         }
+        let Some(transport) =
+            ObservationTransport::from_bound_target(bound_fetch_url, ssh.is_some())
+        else {
+            return RemoteBranchObservation::Unknown(Transport);
+        };
         let output = with_read_only_observation(|| {
             let mut command = remote_observation_command(self.root());
             if ssh.is_some() {
                 impose_configured_ssh_command(&mut command);
             }
+            transport.constrain_local(&mut command);
             command.arg(null_git_directory()).args([
                 "ls-remote",
                 "--exit-code",
@@ -90,7 +97,7 @@ impl GitRepository {
                 "--branches",
                 "--upload-pack=git-upload-pack",
                 "--",
-                bound_fetch_url,
+                transport.operand(),
                 full_ref,
             ]);
             bounded_process_output_with_timeout(

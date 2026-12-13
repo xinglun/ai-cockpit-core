@@ -47,6 +47,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "c65403d873fa30804539b4c308c2354fe8318ab09c862012969785db2321d43b",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs",
+        "collaboration::composition_scope_rule",
+        "can_project_deferred_scope_conflict",
+        "1b386bc33ab88cb411786b480da20aceadf9dde2ff515c9675458a19d643bda1",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/coordination_confirmed_pause_rule.rs",
         "collaboration::coordination_confirmed_pause_rule",
         "pause_after_exact_stop_receipt",

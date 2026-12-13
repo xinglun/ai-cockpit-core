@@ -1105,6 +1105,15 @@ mod hardened_tests {
         let formatted = actual.replace("$common_participant ||", "$common_participant   ||");
         assert!(check(&formatted, &scope, path).is_ok());
         for modified in [
+            actual.replace("$exact_current_claim && $armed && $stable_claim", "$armed"),
+            actual.replace(
+                "$exact_current_claim && $armed && $stable_claim",
+                "$exact_current_claim && $armed && $stable_claim && include!(external_path)",
+            ),
+            actual.replace(
+                "$exact_current_claim && $armed && $stable_claim",
+                "$exact_current_claim && $armed && $stable_claim && std::fs::exists(file!())",
+            ),
             actual.replace("(!$may_have_released || $exact_stop_proof)", "true"),
             actual.replace(
                 "$parent_absent && $armed && $exact_predecessor",

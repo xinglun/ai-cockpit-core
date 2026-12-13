@@ -166,7 +166,7 @@ fn authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt() 
             "add",
             "-qb",
             "fixture-rule-review",
-            linked.to_str().unwrap(),
+            "../worktree",
             "HEAD",
         ],
     );
@@ -840,14 +840,40 @@ grant = "{digest}"
     let prior = git(&primary, ["rev-parse", "HEAD"]).stdout;
     git(
         &primary,
-        ["clone", "-q", "--bare", "--no-local", ".", remote],
+        ["clone", "-q", "--bare", "--no-local", ".", "../exact.git"],
     );
     git(
         &primary,
-        ["clone", "-q", "--bare", "--no-local", ".", other],
+        [
+            "clone",
+            "-q",
+            "--bare",
+            "--no-local",
+            ".",
+            "../alternate.git",
+        ],
     );
+    assert_eq!(bare.canonicalize().unwrap(), bare);
+    assert_eq!(alternate.canonicalize().unwrap(), alternate);
     git(&primary, ["remote", "add", "origin", remote]);
-    git(&primary, ["fetch", "-q", "origin", "main"]);
+    git(
+        &primary,
+        [
+            "fetch",
+            "-q",
+            "--",
+            "../exact.git",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    assert_eq!(
+        git(&primary, ["rev-parse", "refs/remotes/origin/main"]).stdout,
+        git(&bare, ["rev-parse", "refs/heads/main"]).stdout
+    );
+    assert_eq!(
+        git(&primary, ["remote", "get-url", "origin"]).stdout,
+        format!("{remote}\n").as_bytes()
+    );
     attach_with_development_base(
         &primary,
         &DevelopmentBaseSelection {
@@ -863,7 +889,7 @@ grant = "{digest}"
             "add",
             "-qb",
             "fixture-approved-project-rule",
-            linked.to_str().unwrap(),
+            "../linked",
             "HEAD",
         ],
     );

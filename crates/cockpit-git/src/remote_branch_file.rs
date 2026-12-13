@@ -7,6 +7,7 @@ use super::{
     validate_literal_repo_path, with_read_only_observation,
 };
 use crate::configured_ssh_target::impose_configured_ssh_command;
+use crate::local_transport::ObservationTransport;
 use std::path::Path;
 use std::time::Instant;
 
@@ -124,6 +125,11 @@ impl GitRepository {
             Ok(None) => return MissingBranch,
             Err(reason) => return Unavailable(reason),
         };
+        let Some(transport) =
+            ObservationTransport::from_bound_target(bound_fetch_url, ssh.is_some())
+        else {
+            return Unavailable(Transfer);
+        };
         let read = || -> Result<(String, RemoteBranchFile), RemoteBranchFileUnavailable> {
             let scratch = tempfile::Builder::new()
                 .prefix("cockpit-remote-rule-")
@@ -139,7 +145,7 @@ impl GitRepository {
                 ["init", "--bare", "--template=", object_format],
                 deadline,
                 OBSERVATION_BYTES,
-                false,
+                None,
             )
             .map_err(|_| PrivateObjectStore)?;
             let scratch_git = scratch.path().to_str().ok_or(PrivateObjectStore)?;
@@ -156,12 +162,12 @@ impl GitRepository {
                     "--depth=1",
                     "--upload-pack=git-upload-pack",
                     "--",
-                    bound_fetch_url,
+                    transport.operand(),
                     full_ref,
                 ],
                 deadline,
                 OBSERVATION_BYTES,
-                ssh.is_some(),
+                Some((&transport, ssh.is_some())),
             )
             .map_err(|_| Transfer)?;
             let fetched = scratch_command(
@@ -174,7 +180,7 @@ impl GitRepository {
                 ],
                 deadline,
                 OBSERVATION_BYTES,
-                false,
+                None,
             )
             .map_err(|_| ObjectRead)?;
             let fetched = std::str::from_utf8(fetched.trim_ascii_end()).map_err(|_| ObjectRead)?;
@@ -194,7 +200,7 @@ impl GitRepository {
                 ],
                 deadline,
                 OBSERVATION_BYTES,
-                false,
+                None,
             )
             .map_err(|_| ObjectRead)?;
             let file = if entry.is_empty() {
@@ -207,7 +213,7 @@ impl GitRepository {
                         ["--no-replace-objects", "cat-file", "blob", blob],
                         deadline,
                         max_bytes,
-                        false,
+                        None,
                     ) {
                         Ok(bytes) => Present {
                             tip: tip.clone(),
@@ -244,7 +250,7 @@ fn scratch_command<const N: usize>(
     args: [&str; N],
     deadline: Instant,
     max_bytes: usize,
-    ssh: bool,
+    transport: Option<(&ObservationTransport<'_>, bool)>,
 ) -> Result<Vec<u8>, GitError> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -252,8 +258,11 @@ fn scratch_command<const N: usize>(
     }
     with_read_only_observation(|| {
         let mut command = remote_observation_command(directory);
-        if ssh {
-            impose_configured_ssh_command(&mut command);
+        if let Some((transport, ssh)) = transport {
+            if ssh {
+                impose_configured_ssh_command(&mut command);
+            }
+            transport.constrain_local(&mut command);
         }
         command.args(args);
         let output = bounded_process_output_with_timeout(command, max_bytes, remaining)?;

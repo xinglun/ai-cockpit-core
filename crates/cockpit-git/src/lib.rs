@@ -10,6 +10,7 @@ pub use exact_blob_batch::{
     read_exact_blobs_bounded,
 };
 mod local_candidate;
+mod local_transport;
 pub use local_candidate::*;
 mod staged_review;
 pub use staged_review::StagedRegularFileReview;
