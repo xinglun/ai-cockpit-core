@@ -1952,10 +1952,11 @@ fn requested_language(request: Option<&str>) -> &'static str {
 }
 
 fn evidence_get(repo: &Path, requested: &str) -> Result<Value, String> {
-    let (path, bytes) = cockpit_repository::governance::evidence_observation::read_repository_evidence_record(
-        repo, requested,
-    )
-    .map_err(str::to_owned)?;
+    let (path, bytes) =
+        cockpit_repository::governance::evidence_observation::read_repository_evidence_record(
+            repo, requested,
+        )
+        .map_err(str::to_owned)?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let digest = format!("sha256:{}", hex::encode(hasher.finalize()));
