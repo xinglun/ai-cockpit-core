@@ -43,6 +43,16 @@ fn registration(
     provider: bool,
     consumer: bool,
 ) -> WorktreeRegistration {
+    registration_with_checks(root, work_item_id, provider, consumer, Vec::new())
+}
+
+fn registration_with_checks(
+    root: &Path,
+    work_item_id: &str,
+    provider: bool,
+    consumer: bool,
+    verification_commands: Vec<String>,
+) -> WorktreeRegistration {
     crate::start_work_item_with_options(
         root,
         work_item_id,
@@ -59,9 +69,18 @@ fn registration(
     let contract_path = root
         .join(".ai/work-items/active")
         .join(format!("{work_item_id}.contract.json"));
-    let contract_value: serde_json::Value =
+    let mut contract_value: serde_json::Value =
         serde_json::from_slice(&fs::read(&contract_path).expect("Contract bytes"))
             .expect("Contract JSON");
+    if !verification_commands.is_empty() {
+        contract_value["verification"] = serde_json::Value::Array(
+            verification_commands
+                .into_iter()
+                .map(|check| serde_json::json!({"check": check, "required": true}))
+                .collect(),
+        );
+        fs::write(&contract_path, serde_json::to_vec(&contract_value).unwrap()).unwrap();
+    }
     let contract_digest = cockpit_protocol::digest_json(&contract_value).expect("Contract digest");
     let topology = GitRepository::discover(root)
         .expect("discover repository")
@@ -275,4 +294,173 @@ fn pause_committed_after_initial_admission_blocks_the_process_start_boundary() {
             .contains("coordination_safely_paused")
     );
     assert!(!spawn_called, "the child spawn closure must not run");
+}
+
+#[cfg(unix)]
+#[test]
+fn stalled_composition_target_git_is_bounded_and_releases_shared_phase() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join("git"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .expect("find real Git");
+    let wrapper = fixture.path().join("git");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ -f "$COCKPIT_TEST_HOME/arm" ]; then
+    for arg in "$@"; do
+        case "$arg" in
+            show-ref|--end-of-options)
+                printf 'no_lazy_fetch=%s\n' "$GIT_NO_LAZY_FETCH" > "$COCKPIT_TEST_HOME/entered"
+                /bin/sleep 9
+                printf 'unbounded\n' > "$COCKPIT_TEST_HOME/late"
+                ;;
+        esac
+    done
+fi
+exec "$COCKPIT_TEST_REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(fixture.path().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "collaboration::outcome_publication_tests::stalled_composition_target_git_fixture",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("PATH", path)
+        .env("COCKPIT_TEST_HOME", fixture.path())
+        .env("COCKPIT_TEST_REAL_GIT", git)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(50);
+    loop {
+        if let Some(exit) = child.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("composition fixture failed to report its terminal outcome");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(fixture.path().join("entered")).unwrap(),
+        "no_lazy_fetch=1\n"
+    );
+    assert!(!fixture.path().join("late").exists());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "subprocess fixture with private PATH"]
+fn stalled_composition_target_git_fixture() {
+    let Ok(home) = std::env::var("COCKPIT_TEST_HOME") else {
+        return;
+    };
+    let home = Path::new(&home);
+    let root = repository();
+    let git = GitRepository::discover(root.path()).unwrap();
+    let entry = registration_with_checks(root.path(), "WI-SOLO", false, false, vec!["true".into()]);
+    let unrelated = registration(root.path(), "WI-UNRELATED", false, false);
+    let store = CoordinationStore::open(&git, entry.runtime.clone()).unwrap();
+    store.register(entry.clone()).unwrap();
+    store.register(unrelated).unwrap();
+    let input = CompositionInput {
+        repository_root: root.path().into(),
+        state_dir: store.root().join("compositions"),
+        binding: cockpit_protocol::CompositionBinding {
+            schema_version: 1,
+            repository_id: entry.repository_id.clone(),
+            binding_id: "bounded-target-fixture".into(),
+            target_branch: "main".into(),
+            target_sha: entry.head.clone(),
+            participant_work_items: vec![entry.work_item_id.clone()],
+            participant_heads: vec![entry.head.clone()],
+            contract_digests: vec![entry.contract_digest.clone()],
+            verifier: entry.runtime.clone(),
+        },
+        identity: Default::default(),
+        commands: vec![cockpit_verification::composition::CompositionCommand {
+            node_id: "known-target".into(),
+            program: "true".into(),
+            args: Vec::new(),
+            depends_on: Vec::new(),
+            environment: Default::default(),
+            input_paths: Vec::new(),
+            covered_scenarios: Vec::new(),
+            covered_constraints: Vec::new(),
+        }],
+        reusable_node_ids: Vec::new(),
+        preconditions: Vec::new(),
+        timeout_seconds: 1,
+    };
+    let action = |id: &str| CollaborationAction {
+        kind: CollaborationActionKind::Composition,
+        consumer_work_item_id: id.into(),
+        outcomes: Vec::new(),
+    };
+    let verify = || {
+        let mut observed = input.clone();
+        let blockers = verify_composition_identity(&store, "WI-SOLO", 1, &mut observed, None)
+            .map_err(|e| e.to_string())?;
+        if blockers.is_empty() {
+            Ok(())
+        } else {
+            Err(blockers.join(", "))
+        }
+    };
+    let started = Instant::now();
+    let failure = with_admitted_composition_operation::<(), _, _>(
+        &store,
+        "WI-SOLO",
+        1,
+        action("WI-SOLO"),
+        || {
+            fs::write(home.join("arm"), b"enabled").unwrap();
+            verify()
+        },
+        || panic!("unknown target must not reach process start"),
+    )
+    .expect_err("stalled target must deny");
+    assert!(
+        failure.contains("composition_target_head_unknown"),
+        "{failure}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(7), "{started:?}");
+    fs::remove_file(home.join("arm")).unwrap();
+    assert!(
+        with_admitted_composition_operation(
+            &store,
+            "WI-UNRELATED",
+            1,
+            action("WI-UNRELATED"),
+            || Ok(()),
+            || Ok(true),
+        )
+        .unwrap()
+    );
+    assert!(
+        with_admitted_composition_operation(
+            &store,
+            "WI-SOLO",
+            1,
+            action("WI-SOLO"),
+            verify,
+            || Ok(true),
+        )
+        .unwrap()
+    );
 }

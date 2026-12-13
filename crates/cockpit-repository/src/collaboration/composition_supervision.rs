@@ -15,30 +15,39 @@ where
 {
     store
         .with_locked_coordination(|locked| {
-            let admission = refresh_and_admit_collaboration_action_under_lock(
-                locked,
-                work_item_id,
-                generation,
-                action,
-            )
-            .map_err(|error| {
-                CoordinationError::RecoveryRequired(format!(
-                    "composition process-start admission failed: {error}"
-                ))
+            let deadline = Instant::now() + COMPOSITION_GIT_BUDGET;
+            cockpit_git::with_observation_deadline(deadline, || {
+                let admission = refresh_and_admit_collaboration_action_under_lock(
+                    locked,
+                    work_item_id,
+                    generation,
+                    action,
+                )
+                .map_err(|error| {
+                    CoordinationError::RecoveryRequired(format!(
+                        "composition process-start admission failed: {error}"
+                    ))
+                })?;
+                if !admission.allowed {
+                    let details = admission
+                        .blockers
+                        .iter()
+                        .chain(admission.unknowns.iter())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    return Err(CoordinationError::RecoveryRequired(format!(
+                        "composition process start is not admitted: {}",
+                        details.join(", ")
+                    )));
+                }
+                validate_identity().map_err(CoordinationError::RecoveryRequired)?;
+                if Instant::now() >= deadline {
+                    return Err(CoordinationError::RecoveryRequired(
+                        "composition process-start observation budget exhausted; recheck Outcome before retrying".into(),
+                    ));
+                }
+                Ok(())
             })?;
-            if !admission.allowed {
-                let details = admission
-                    .blockers
-                    .iter()
-                    .chain(admission.unknowns.iter())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                return Err(CoordinationError::RecoveryRequired(format!(
-                    "composition process start is not admitted: {}",
-                    details.join(", ")
-                )));
-            }
-            validate_identity().map_err(CoordinationError::RecoveryRequired)?;
             perform().map_err(CoordinationError::RecoveryRequired)
         })
         .map_err(|error| error.to_string())
@@ -190,27 +199,29 @@ fn prepare_admitted_composition(
     generation: u64,
     mut input: CompositionInput,
 ) -> Result<CompositionInput, CollaborationExecutionError> {
-    let action = composition_action(store, work_item_id)?;
-    let admission =
-        refresh_and_admit_collaboration_action(store, work_item_id, generation, action)?;
-    if !admission.allowed {
-        return Err(CollaborationExecutionError::Blocked {
-            work_item_id: work_item_id.into(),
-            blockers: admission.blockers,
-            unknowns: admission.unknowns,
-        });
-    }
-    let identity_blockers =
-        verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
-    if !identity_blockers.is_empty() {
-        return Err(CollaborationExecutionError::Blocked {
-            work_item_id: work_item_id.into(),
-            blockers: identity_blockers,
-            unknowns: Vec::new(),
-        });
-    }
-    input.state_dir = store.root().join("compositions");
-    Ok(input)
+    with_composition_git_budget(|| {
+        let action = composition_action(store, work_item_id)?;
+        let admission =
+            refresh_and_admit_collaboration_action(store, work_item_id, generation, action)?;
+        if !admission.allowed {
+            return Err(CollaborationExecutionError::Blocked {
+                work_item_id: work_item_id.into(),
+                blockers: admission.blockers,
+                unknowns: admission.unknowns,
+            });
+        }
+        let identity_blockers =
+            verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
+        if !identity_blockers.is_empty() {
+            return Err(CollaborationExecutionError::Blocked {
+                work_item_id: work_item_id.into(),
+                blockers: identity_blockers,
+                unknowns: Vec::new(),
+            });
+        }
+        input.state_dir = store.root().join("compositions");
+        Ok(input)
+    })
 }
 
 fn composition_action(
@@ -269,7 +280,7 @@ fn run_admitted_composition_in_process(
     .map_err(recovery_error)?;
     let recheck_scope = registered_scope.clone();
     let start_scope = registered_scope.clone();
-    let action = composition_action(store, work_item_id)?;
+    let action = with_composition_git_budget(|| composition_action(store, work_item_id))?;
     let check_store = store.clone();
     let check_work_item_id = work_item_id.to_owned();
     let check_action = action.clone();
@@ -351,7 +362,7 @@ fn launch_composition_supervisor(
     let owner = current_composition_process_identity().map_err(recovery_error)?;
     let run_nonce = new_composition_run_nonce();
     let attempt_id = new_supervised_composition_attempt_id(&input, &run_nonce);
-    let inspection = store.inspect_collaboration()?;
+    let inspection = with_composition_git_budget(|| store.inspect_collaboration())?;
     if !inspection.unknowns.is_empty() {
         return Err(recovery_error("cannot bind registered composition generations while coordination observation is unknown".into()));
     }
@@ -383,7 +394,7 @@ fn launch_composition_supervisor(
     }
     let startup_deadline =
         composition_deadline(COMPOSITION_HANDSHAKE_BUDGET).map_err(recovery_error)?;
-    let action = composition_action(store, work_item_id)?;
+    let action = with_composition_git_budget(|| composition_action(store, work_item_id))?;
     let catalog = read_stable_composition_parent_catalog(store.root())
         .map_err(|error| recovery_error(error.to_string()))?;
     let previous = catalog.latest_for_binding(&input.binding);
@@ -393,7 +404,7 @@ fn launch_composition_supervisor(
         let registration = (current
             .as_ref()
             .is_some_and(|current| current.attempt_id == view.attempt_id))
-        .then(|| store.inspect().ok())
+        .then(|| with_composition_git_budget(|| store.inspect().ok()))
         .flatten()
         .and_then(|inspection| {
             inspection

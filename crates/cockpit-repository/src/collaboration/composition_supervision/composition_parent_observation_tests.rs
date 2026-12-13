@@ -507,7 +507,6 @@ fn outcome_catalog_continuous_writes_stay_unknown_with_recheck() {
 
 #[test]
 fn bound_execution_result_survives_deferred_cleanup_but_is_not_reusable() {
-    let root = tempfile::tempdir().expect("native store root");
     let (_, mut child) = fixture("cleanup-deferred", 1);
     child.passed = false;
     child.failure = Some("composition_cleanup_deferred".into());
@@ -517,7 +516,7 @@ fn bound_execution_result_survives_deferred_cleanup_but_is_not_reusable() {
         error: Some("fixture_injected_cleanup_failure".into()),
     });
     child.cleanup_disposition = CompositionCleanupDisposition::Deferred;
-    let facts = composition_facts(root.path(), &child);
+    let facts = composition_facts(&child, "unknown".into());
     assert_eq!(facts.execution_outcome, CompositionExecutionOutcome::Passed);
     assert!(facts.execution_evidence_complete);
     assert_eq!(facts.cleanup_state, "deferred");
@@ -526,12 +525,12 @@ fn bound_execution_result_survives_deferred_cleanup_but_is_not_reusable() {
     let mut tampered = child.clone();
     tampered.execution_records[0].stdout.push_str("tampered");
     assert_eq!(
-        composition_facts(root.path(), &tampered).composition_state,
+        composition_facts(&tampered, "unknown".into()).composition_state,
         "unknown"
     );
     child.owned_tree_termination_unknown = true;
     assert_eq!(
-        composition_facts(root.path(), &child).composition_state,
+        composition_facts(&child, "unknown".into()).composition_state,
         "unknown"
     );
 }

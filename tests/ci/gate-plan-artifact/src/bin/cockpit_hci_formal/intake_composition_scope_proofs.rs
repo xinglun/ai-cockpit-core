@@ -69,3 +69,20 @@ pub(crate) const COMPOSITION_SCOPE_HANDOFF_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
     "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
 ];
+
+pub(super) const COMPOSITION_TARGET_OBSERVATION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/composition_target_observation.rs",
+    positive: "composition_target_observation::only_known_matching_target_can_authorize",
+    negative: "composition_target_observation::unknown_target_cannot_authorize_even_with_a_prior_match",
+    assertion: "assert(target_allows_start!(false, true))",
+};
+
+pub(super) const COMPOSITION_TARGET_OBSERVATION_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-git/src/bounded_process.rs",
+    "crates/cockpit-repository/src/collaboration.rs",
+    "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+    "crates/cockpit-repository/src/collaboration/composition_target_observation.rs",
+    "crates/cockpit-repository/src/collaboration/composition_target_observation/rule.rs",
+    "crates/cockpit-repository/src/collaboration/outcome_publication_tests.rs",
+];

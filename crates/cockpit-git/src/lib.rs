@@ -576,7 +576,16 @@ impl GitRepository {
                 use std::os::unix::process::CommandExt;
                 command.process_group(0);
             }
-            let output = bounded_process_output(command, MAX_COMMON_DIR_OUTPUT)?;
+            let output = match OBSERVATION_DEADLINE.get() {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(GitError::CommandTimeout { timeout_ms: 0 });
+                    }
+                    bounded_process_output_with_timeout(command, MAX_COMMON_DIR_OUTPUT, remaining)?
+                }
+                None => bounded_process_output(command, MAX_COMMON_DIR_OUTPUT)?,
+            };
             if !output.success {
                 return Err(GitError::NotRepository(path.into()));
             }
