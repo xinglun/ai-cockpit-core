@@ -1,3 +1,7 @@
+#[path = "governance_controls/managed_summary_write_rule.rs"]
+mod managed_summary_write_rule;
+use managed_summary_write_rule::managed_summary_write_preserves_prior;
+
 #[path = "acceptance_control_rule.rs"]
 mod acceptance_control_rule;
 
@@ -1504,6 +1508,27 @@ pub fn record_work_item_governance_controls_with_caller(
         mixed_governance_publication::require_no_pending(&_lifecycle_lock, work_item_id)?;
         None
     };
+    if mixed.is_none() && controls.get("decisionEvidence").is_none() {
+        let destinations = OwnerReviewDestinations::open(&root)?;
+        let check_current = || {
+            crate::require_current_action_admission_with_caller(
+                &root,
+                work_item_id,
+                "record_governance_controls",
+                runtime,
+                caller,
+            )
+            .map(|_| ())
+        };
+        return record_work_item_governance_controls_with_destinations(
+            &root,
+            work_item_id,
+            controls,
+            Some(runtime),
+            Some((&destinations, &_lifecycle_lock, &check_current)),
+            None,
+        );
+    }
     record_work_item_governance_controls_unlocked(
         &root,
         work_item_id,
@@ -1695,15 +1720,27 @@ impl OwnerReviewDestinations {
             bytes,
             (&self.active, &temporary),
             |_| {
-                self.require_current(lock, work_item_id)?;
-                check_custody()?;
-                if self.read_summary(work_item_id)? != before {
-                    return Err(ObserverError::State {
-                        path: path.clone(),
-                        message: "local_owner_review_summary_changed".into(),
-                    });
+                let admission = self
+                    .require_current(lock, work_item_id)
+                    .and_then(|()| check_custody());
+                let current = admission
+                    .as_ref()
+                    .ok()
+                    .map(|()| self.read_summary(work_item_id));
+                if managed_summary_write_preserves_prior!(
+                    admission.is_ok(),
+                    matches!(current, Some(Ok(ref prior)) if prior == before)
+                ) {
+                    return Ok(());
                 }
-                Ok(())
+                admission?;
+                if let Some(result) = current {
+                    result?;
+                }
+                Err(ObserverError::State {
+                    path: path.clone(),
+                    message: "local_owner_review_summary_changed".into(),
+                })
             },
         )?;
         self.require_current(lock, work_item_id)

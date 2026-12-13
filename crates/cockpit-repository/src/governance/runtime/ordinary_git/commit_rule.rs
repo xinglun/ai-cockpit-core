@@ -23,3 +23,10 @@ macro_rules! confirmed_rule_push {
     };
 }
 pub(super) use confirmed_rule_push;
+
+macro_rules! final_rule_send_is_authorized {
+    ($target_current:expr, $prior_tip_current:expr, $scope_current:expr) => {
+        $target_current && $prior_tip_current && $scope_current
+    };
+}
+pub(super) use final_rule_send_is_authorized;

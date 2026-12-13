@@ -349,6 +349,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
     let name = "withdrawn_parent_cannot_reserve_or_replay_a_batch_member";
     let registered = "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots";
     let effect = "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap";
+    let no_send = "governance::runtime::qualified_local::capacity_native_tests::changed_ordinary_contract_at_transport_refuses_without_sending";
     let restart = "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim";
     let parallel = "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost";
     let key = "batchAuthorityInheritance";
@@ -369,7 +370,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
     assert!(
         GATES
             .iter()
-            .any(|(id, names)| *id == gate_id && *names == [name, registered, effect, restart, parallel])
+            .any(|(id, names)| *id == gate_id && *names == [name, registered, effect, no_send, restart, parallel])
     );
     let manifest: Value =
         serde_json::from_str(include_str!("../../../../repository_gate_manifest.json")).unwrap();
@@ -414,6 +415,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
             name,
             registered,
             effect,
+            no_send,
             restart,
             parallel
         ])

@@ -36,3 +36,11 @@ macro_rules! ordinary_cleanup_receipt_is_unpublished_draft {
 }
 
 pub(super) use ordinary_cleanup_receipt_is_unpublished_draft;
+
+macro_rules! ordinary_cleanup_effect_admitted {
+    ($preconditions:expr, $current_authority:expr) => {
+        $preconditions && $current_authority
+    };
+}
+
+pub(super) use ordinary_cleanup_effect_admitted;

@@ -823,18 +823,15 @@ Agent は次の順序で capability を発見します。repository-bound の st
   `digest_only` は command の raw output を保存せず、`no_persistence` は completion
   evidence を保存できない場合に fail closed します。`evidence purge-plan --repo <path>`
   は決定論的な plan だけを出力し、自動削除はしません。
-- `audit export --repo <path> [--output <file>]` は event ID、subject digest、repository/Work Item identity、
-  Runtime identity を含む安定した `AuditEvent` を出力します。manifest は
-  `externalRetentionRequired: true` を設定し、output file は idempotent です。これは SIEM、WORM、
-  S3 Object Lock など外部 retention owner への handoff に限られます。
+- `audit export --repo <path>`: 既存の監査マニフェストまたは絞り込んだページを標準出力に表示します。外部保管先への送信は行いません。
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` は読み取り専用の typed page を返します。
   時間範囲は Runtime `recordedAt` のみに適用し、別の時刻から補完しません。source が変わると cursor は `stale_cursor` を返します。
   `capability show --surface audit-query` で CLI/MCP parameter を確認できます。
 - `audit export` に query filter を指定すると同じ page 形式を使い、filter のない呼び出しは schema-v1 manifest を維持します。
-  明示的な `--output` は legacy の同一バイト、または filtered export の同じ source snapshot と page を受け入れます。既存ファイルは書き換えず、異なる結果は拒否します。
-  `capability show --surface audit-export` で CLI parameter を確認できます。
+  従来の `--output` は検証済みの出力先がないため、監査データを読み取る前に拒否します。ファイルを作成せず、標準出力にも切り替えません。
+  `capability show --surface audit-export`
 - `audit cognitive-benefit --repo <path> [--binary <path>] [--check]` は固定の 7 ケース評価を Rust で実行します。
   `--check` は評価 artifact を書き換えません。指定しない場合は選択した repository の `.ai/evidence/` に JSON、
   `.ai/evidence/external/` に Markdown を書きます。明示的な `--binary` は存在する実行可能ファイルを指す必要があり、

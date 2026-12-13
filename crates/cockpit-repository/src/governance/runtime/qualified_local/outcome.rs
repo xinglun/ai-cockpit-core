@@ -3,6 +3,7 @@ use super::{
     QualifiedLocalRuleRefusal as Reason, QualifiedLocalRuleSubmission as Outcome,
     submit_configured_ordinary_project_rule,
 };
+use cockpit_core::governance::project_rule_draft::candidate_certificate::acceptance_cases::RULE_MAINTENANCE_EFFECT;
 use cockpit_protocol::RuntimeContext;
 use std::path::Path;
 
@@ -41,6 +42,8 @@ pub fn submit_configured_ordinary_project_rule_report(
         Outcome::Published(revision) => {
             serde_json::json!({
                 "state":"published",
+                "effect":RULE_MAINTENANCE_EFFECT,
+                "ordinaryPublishAuthorityGranted":false,
                 "revision":revision,
                 "assurance":"managed_candidate_check_and_git_readback",
                 "hostAccessControl":false
@@ -67,6 +70,10 @@ pub fn submit_configured_ordinary_project_rule_report(
                 Reason::BudgetEffectUnavailable => (
                     "publication_budget_effect_unavailable",
                     "The plan was verified, but this runtime cannot execute a shared-budget publication.",
+                ),
+                Reason::ProjectCannotControlRuleMaintenance => (
+                    "rule_maintenance_reserved",
+                    "Remove the reserved rule-maintenance selector from the staged rule. Project rules can restrict ordinary publication, but only AI Cockpit can review and authorize rule maintenance.",
                 ),
                 Reason::CandidateGateUnavailable => (
                     "candidate_check_unavailable",
@@ -95,5 +102,5 @@ pub fn submit_configured_ordinary_project_rule_report(
 }
 
 fn report_refusal(code: &str, next: &str) -> serde_json::Value {
-    serde_json::json!({"state":"blocked","reason":code,"next":next})
+    serde_json::json!({"state":"blocked","effect":RULE_MAINTENANCE_EFFECT,"reason":code,"next":next})
 }

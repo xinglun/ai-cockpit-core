@@ -11,7 +11,24 @@ use std::collections::BTreeMap;
 
 #[path = "acceptance_case_rule.rs"]
 mod acceptance_case_rule;
-use acceptance_case_rule::{configured_publication_case, required_case_agrees};
+use acceptance_case_rule::{
+    configured_publication_case, required_case_agrees, targets_reserved_rule_maintenance,
+};
+
+pub const RULE_MAINTENANCE_EFFECT: &str = "rule_maintenance";
+
+pub fn is_reserved_rule_maintenance_selector(
+    effect: &str,
+    target: &str,
+    destination: Option<&str>,
+) -> bool {
+    let reserved = |value| matches!(value, "rule-maintenance" | RULE_MAINTENANCE_EFFECT);
+    targets_reserved_rule_maintenance!(
+        reserved(effect),
+        reserved(target),
+        destination.is_some_and(reserved)
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CaseScenario {
@@ -208,6 +225,27 @@ mod tests {
 
     #[test]
     fn configured_publication_read_only_review_checks_the_fixed_scope_and_actual_cases() {
+        assert!(is_reserved_rule_maintenance_selector(
+            "rule_maintenance",
+            "repository-revision",
+            Some("configured-branch")
+        ));
+        assert!(is_reserved_rule_maintenance_selector(
+            "publish",
+            "rule-maintenance",
+            Some("configured-branch")
+        ));
+        assert!(is_reserved_rule_maintenance_selector(
+            "publish",
+            "repository-revision",
+            Some("rule-maintenance")
+        ));
+        assert!(!is_reserved_rule_maintenance_selector(
+            "publish",
+            "repository-revision",
+            Some("configured-branch")
+        ));
+
         let id: ProjectRuleId = "publish-rule".parse().unwrap();
         let draft_with = |destination: &str| {
             ProjectRuleDraft::new(vec![ProjectRule::new(

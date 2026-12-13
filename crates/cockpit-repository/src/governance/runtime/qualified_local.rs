@@ -1,6 +1,8 @@
 use crate::governance::rule_publication::{
     AttemptClaim, AttemptRoute,
-    ordinary_git::{OrdinaryRulePush, OrdinaryRuleTarget},
+    ordinary_git::{
+        OrdinaryRulePush, OrdinaryRuleTarget, confirmed_receipt::PendingOrdinaryRuleSend,
+    },
     rule::attempt_route,
     runtime_port::RuleAttemptJournalPort,
 };
@@ -44,6 +46,7 @@ pub use outcome::submit_configured_ordinary_project_rule_report;
 pub enum QualifiedLocalRuleRefusal {
     MissingSubmissionScope,
     CandidateGateUnavailable,
+    ProjectCannotControlRuleMaintenance,
     BudgetOriginUnverified,
     BudgetEffectUnavailable,
     BudgetExhausted,
@@ -268,17 +271,19 @@ fn submit_local_project_rule(
             });
         }
     };
-    let Ok(Some(prepared)) =
-        prepare_managed_rule_review_subject(DeclaredVerificationPreflightInput {
-            purpose: input.purpose,
-            root: input.root,
-            work_item_id: input.work_item_id,
-            runtime: input.runtime,
-            snapshot: input.snapshot,
-            caller: input.caller,
-        })
-    else {
-        return Refused(CandidateGateUnavailable);
+    let prepared = match prepare_managed_rule_review_subject(DeclaredVerificationPreflightInput {
+        purpose: input.purpose,
+        root: input.root,
+        work_item_id: input.work_item_id,
+        runtime: input.runtime,
+        snapshot: input.snapshot,
+        caller: input.caller,
+    }) {
+        Ok(Some(prepared)) => prepared,
+        Err(crate::ObserverError::ReservedProjectRuleMaintenance { .. }) => {
+            return Refused(ProjectCannotControlRuleMaintenance);
+        }
+        _ => return Refused(CandidateGateUnavailable),
     };
     let inspected = match boundary {
         SubmissionBoundary::Ordinary => prepared.review_managed_capacity_bootstrap(&input),
@@ -399,16 +404,29 @@ fn submit_local_project_rule(
     ) {
         return AwaitingObservation;
     }
+    let scope_is_current = || {
+        boundary.scope(&input, Some(&fresh)).as_ref() == Some(&grant)
+            && lineage.as_ref().is_none_or(|expected| {
+                publication_budget_receipt::verifies_active_capacity_member(&input, &fresh, &grant)
+                    .as_ref()
+                    == Some(expected)
+            })
+    };
     let sent = match boundary {
         SubmissionBoundary::Ordinary => push.send_confirmed_ordinary_once(
             input.root,
             final_commit,
             &qualified,
-            &operation,
-            &journal,
-            input.work_item_id,
+            PendingOrdinaryRuleSend {
+                operation: &operation,
+                journal: &journal,
+                work_item: input.work_item_id,
+            },
+            scope_is_current,
         ),
-        SubmissionBoundary::Delegated => push.send_configured_local_once(input.root, final_commit),
+        SubmissionBoundary::Delegated => {
+            push.send_configured_once(input.root, final_commit, None, scope_is_current)
+        }
     };
     match sent {
         LocalOrdinaryGitSend::Confirmed => Published(receipt.revision),

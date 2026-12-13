@@ -75,7 +75,23 @@ impl Route {
         let (proof_index, proof) = unique_step(steps, "formal HCI action", |step| {
             Ok(scalar(step, "uses")? == Some(ACTION))
         })?;
-        exact_keys(proof, &["name", "timeout-minutes", "uses", "with"], &["if"])?;
+        match self {
+            Self::Quality => {
+                const PROOF_ID: &str = "quality_hci_proof";
+                exact_keys(
+                    proof,
+                    &["name", "id", "timeout-minutes", "uses", "with"],
+                    &["if"],
+                )?;
+                required_scalar(proof, "id", PROOF_ID)?;
+                unique_step(steps, "quality_hci_proof step ID", |step| {
+                    Ok(scalar(step, "id")? == Some(PROOF_ID))
+                })?;
+            }
+            Self::Release => {
+                exact_keys(proof, &["name", "timeout-minutes", "uses", "with"], &["if"])?
+            }
+        }
         exact_optional_scalar(proof, "if", step_if)?;
         required_scalar(proof, "timeout-minutes", "10")?;
         exact_inputs(
@@ -366,6 +382,41 @@ mod tests {
             let error = validate_required_hci_formal_wiring(&bad, RELEASE, COMPOSITE).unwrap_err();
             assert!(error.contains(why), "{why}: {error}");
         }
+    }
+
+    #[test]
+    fn quality_requires_its_summary_step_id_and_rejects_duplicate_binding() {
+        let id = "        id: quality_hci_proof\n";
+        for (changed, diagnostic) in [
+            (
+                change_step(CI, PROOF_STEP, |step| replace(step, id, "")),
+                "unregistered field",
+            ),
+            (
+                change_step(CI, PROOF_STEP, |step| {
+                    replace(step, id, "        id: another_proof\n")
+                }),
+                "HCI field id",
+            ),
+            (
+                change_step(CI, REPORT_STEP, |step| {
+                    replace(step, REPORT_STEP, &format!("{REPORT_STEP}{id}"))
+                }),
+                "multiple steps claim quality_hci_proof step ID",
+            ),
+        ] {
+            let error =
+                validate_required_hci_formal_wiring(&changed, RELEASE, COMPOSITE).unwrap_err();
+            assert!(error.contains(diagnostic), "{error}");
+        }
+        let release = change_step(RELEASE, PROOF_STEP, |step| {
+            replace(step, PROOF_STEP, &format!("{PROOF_STEP}{id}"))
+        });
+        let error = validate_required_hci_formal_wiring(CI, &release, COMPOSITE).unwrap_err();
+        assert!(
+            error.starts_with("release:") && error.contains("unregistered field"),
+            "{error}"
+        );
     }
 
     #[test]

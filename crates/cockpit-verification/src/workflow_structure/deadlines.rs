@@ -823,8 +823,8 @@ mod tests {
         assert!(result.unwrap_err().contains("must not reach checkout"));
         let missing = changed(
             CI,
-            "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
-            "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"",
         );
         let result = check_mac_suite_configuration(&missing);
         assert!(result.unwrap_err().contains("must stay step-local"));
@@ -863,8 +863,8 @@ mod tests {
         let ci_job = changed(CI, "    timeout-minutes: 75", "    timeout-minutes: '75'");
         let mac_step = changed(
             CI,
-            "name: Run exact Mac workspace suite\n        timeout-minutes: 45",
-            "name: Run exact Mac workspace suite\n        timeout-minutes: '45'",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: '45'",
         );
         let release_step = changed(RELEASE, "timeout-minutes: 65", "timeout-minutes: \"65\"");
         assert!(check_ci_timeouts(&ci_job).is_err());

@@ -758,7 +758,9 @@ pub(super) enum AuditCommand {
         #[arg(help = "Repository checkout to inspect or operate on")]
         #[arg(long)]
         repo: PathBuf,
-        #[arg(help = "Destination output file; stdout is used when this option is omitted")]
+        #[arg(
+            help = "File export is unavailable without a verified destination; omit for the existing console report"
+        )]
         #[arg(long)]
         output: Option<PathBuf>,
         #[command(flatten)]

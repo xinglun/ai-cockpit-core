@@ -1639,6 +1639,7 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     intake_ci_proofs::ORDINARY_PREFIX_DIAGNOSTIC_ENTRY,
+    intake_ci_proofs::MANAGED_SUMMARY_WRITE_ENTRY,
     intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
     work_item_intake_proof::ENTRY,
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),
@@ -1794,6 +1795,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("finishReportProtection", &FINISH_REPORT_PROTECTION, FINISH_REPORT_PROTECTION_INPUTS),
     intake_ci_proofs::PROBE_OUTCOME_PUBLICATION_ENTRY,
     intake_ci_proofs::RULE_TEMPLATE_OFFER_ENTRY,
+    intake_ci_proofs::AUDIT_FILE_EXPORT_ENTRY,
     intake_ci_proofs::REPEAT_PRIMARY_ATTACHMENT_ENTRY,
     ("hostedProofImpactObservation", &HOSTED_PROOF_IMPACT_OBSERVATION, HOSTED_PROOF_IMPACT_OBSERVATION_INPUTS),
     ("parallelPrConflictHandoff", &PARALLEL_PR_CONFLICT_HANDOFF, PARALLEL_PR_CONFLICT_HANDOFF_INPUTS),

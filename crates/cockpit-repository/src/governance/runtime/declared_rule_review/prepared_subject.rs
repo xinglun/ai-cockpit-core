@@ -19,7 +19,9 @@ use cockpit_core::{
         governance_rule_change::RuleChangeBinding,
         project_rule_draft::candidate_certificate::{
             CurrentProductRuleFacts,
-            acceptance_cases::{CheckedRuleAcceptance, RuleAcceptanceError},
+            acceptance_cases::{
+                CheckedRuleAcceptance, RULE_MAINTENANCE_EFFECT, RuleAcceptanceError,
+            },
         },
     },
 };
@@ -424,7 +426,8 @@ impl PreparedRuleReviewSubject {
             let runtime = &input.runtime.runtime_digest;
             let evidence = serde_json::to_vec(&(
                 CONFIGURED_RULE_CANDIDATE_GATE,
-                "v1",
+                "v2",
+                RULE_MAINTENANCE_EFFECT,
                 runtime,
                 current.repository_id(),
                 current.work_item(),
@@ -540,8 +543,15 @@ pub fn prepare_managed_rule_review_subject(
         &document.contract.scope,
         &document.contract.out_of_scope,
     )
-    .map_err(|_| {
-        state("managed_rule_source_changed: exact configured branch or staged rules unavailable")
+    .map_err(|error| match error {
+        super::DeclaredRuleReviewError::InvalidDraft(
+            ReviewCaseFormatError::ReservedRuleMaintenance,
+        ) => ObserverError::ReservedProjectRuleMaintenance {
+            path: input.root.join(PROJECT_RULE_DRAFT_PATH),
+        },
+        _ => state(
+            "managed_rule_source_changed: exact configured branch or staged rules unavailable",
+        ),
     })?;
     let Some(staged) = staged else {
         return Ok(None);

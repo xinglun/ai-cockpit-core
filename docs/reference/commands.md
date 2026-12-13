@@ -1076,11 +1076,7 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   output; `no_persistence` fails closed when completion evidence would otherwise
   be written. `evidence purge-plan --repo <path>` emits a stable plan and never
   deletes evidence by itself.
-- `audit export --repo <path> [--output <file>]` emits stable `AuditEvent` records
-  with event IDs, subject digests, repository/Work Item identity, and Runtime
-  identity. The manifest sets `externalRetentionRequired: true`; an output file
-  is idempotent and is only a handoff to SIEM, WORM, S3 Object Lock, or another
-  external retention owner.
+- `audit export --repo <path>`: Displays the existing audit manifest or filtered page on stdout. This is not a managed transfer.
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` emits a
@@ -1090,10 +1086,8 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   `capability show --surface audit-query` describes the CLI/MCP parameters.
 - Adding any query filter to `audit export` selects the same typed page and
   pagination behavior; no-filter export retains its schema-v1 manifest.
-  Explicit `--output` accepts identical legacy bytes or the same filtered
-  source snapshot and page without replacing the existing file; a different
-  result is rejected. `capability show --surface audit-export` describes its CLI
-  parameters.
+  Legacy `--output` requests are refused before reading audit data or writing a file because no verified destination is available. They never fall back to stdout.
+  `capability show --surface audit-export`
 - `audit cognitive-benefit --repo <path> [--binary <path>] [--check]` runs the
   fixed seven-case evaluation in Rust. `--check` is read-only with respect to
   evaluation artifacts; without it, the command writes the JSON report under

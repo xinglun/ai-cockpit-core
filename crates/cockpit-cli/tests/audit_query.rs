@@ -234,7 +234,7 @@ fn cli_and_mcp_share_combined_filters_and_bound_cursor_pages() {
 }
 
 #[test]
-fn filtered_export_preserves_legacy_wire_and_output_conflict() {
+fn audit_export_observation_preserves_filtered_and_legacy_wire() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let root = fixture();
     let repo = root.path().to_str().expect("repo");
@@ -271,81 +271,50 @@ fn filtered_export_preserves_legacy_wire_and_output_conflict() {
     assert_eq!(old["schemaVersion"], 1);
     assert!(old.get("exportDigest").is_some());
     assert!(old.get("sourceSnapshotDigest").is_none());
-    let output = root.path().join("filtered.json");
-    fs::write(&output, b"preserve me").expect("existing output");
-    let conflict = Command::new(binary)
-        .args([
-            "audit",
-            "export",
-            "--repo",
-            repo,
-            "--event-type",
-            "work_item_started",
-            "--output",
-            output.to_str().expect("output"),
-        ])
-        .output()
-        .expect("output conflict");
-    assert!(!conflict.status.success());
-    assert_eq!(fs::read(&output).expect("output"), b"preserve me");
-    let fresh = root.path().join("filtered-new.json");
-    for _ in 0..2 {
-        let saved = Command::new(binary)
-            .args([
-                "audit",
-                "export",
-                "--repo",
-                repo,
-                "--event-type",
-                "work_item_started",
-                "--limit",
-                "1",
-                "--output",
-                fresh.to_str().expect("output"),
-            ])
-            .output()
-            .expect("idempotent output");
-        assert!(
-            saved.status.success(),
-            "{}",
-            String::from_utf8_lossy(&saved.stderr)
-        );
-    }
-    let saved: serde_json::Value =
-        serde_json::from_slice(&fs::read(&fresh).expect("saved page")).expect("saved JSON");
-    assert_eq!(saved["returnedCount"], 1);
 }
 
 #[test]
-fn unfiltered_export_accepts_existing_schema_one_bytes() {
+fn audit_file_export_without_destination_authority_denies_before_reads_and_writes() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let root = fixture();
-    let repo = root.path().to_str().expect("repo");
-    let legacy_manifest = cockpit_repository::export_audit_events(root.path(), &runtime(binary))
-        .expect("existing schema-one manifest");
-    let legacy_bytes = serde_json::to_vec_pretty(&legacy_manifest)
-        .expect("pre-feature typed manifest serialization");
-    let output = root.path().join("existing-schema-one.json");
-    fs::write(&output, &legacy_bytes).expect("existing export bytes");
-
-    let result = Command::new(binary)
-        .args([
-            "audit",
-            "export",
-            "--repo",
-            repo,
-            "--output",
-            output.to_str().expect("output"),
-        ])
-        .output()
-        .expect("repeat unfiltered export");
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    let sink = tempfile::tempdir().expect("synthetic destination");
+    let existing = sink.path().join("existing.json");
+    let absent = sink.path().join("not-created/audit.json");
+    fs::write(&existing, b"inert-existing-export").unwrap();
+    let invalid_source = root
+        .path()
+        .join(".ai/evidence/WI-INVALID.verification.json");
+    fs::write(&invalid_source, b"inert-malformed-audit-evidence").unwrap();
+    for (output, with_caller) in [(&existing, true), (&absent, false)] {
+        let mut command = Command::new(binary);
+        if with_caller {
+            command
+                .arg("--task-caller")
+                .arg(root.path().join("unread-task-caller.json"));
+        }
+        let denied = command
+            .args(["audit", "export", "--repo"])
+            .arg(root.path())
+            .arg("--output")
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(!denied.status.success(), "{denied:?}");
+        assert!(
+            denied.stdout.is_empty(),
+            "a denied file request must not fall back to stdout"
+        );
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("enforcement_unavailable"),
+            "{denied:?}"
+        );
+    }
+    assert_eq!(fs::read(&existing).unwrap(), b"inert-existing-export");
+    assert!(!absent.parent().unwrap().exists());
+    assert_eq!(
+        fs::read(&invalid_source).unwrap(),
+        b"inert-malformed-audit-evidence"
     );
-    assert_eq!(fs::read(output).expect("preserved export"), legacy_bytes);
-    assert_eq!(result.stdout, [legacy_bytes, b"\n".to_vec()].concat());
 }
 
 #[test]

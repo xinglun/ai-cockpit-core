@@ -28,7 +28,31 @@ impl ImportedFinalCommit<'_> {
         configured_target: &str,
         full_ref: &str,
     ) -> LocalOrdinaryGitSend {
-        self.send_bound_branch_once(source, remote, configured_target, full_ref, None)
+        self.send_bound_local_branch_once_if_current(
+            source,
+            remote,
+            configured_target,
+            full_ref,
+            || true,
+        )
+    }
+
+    pub fn send_bound_local_branch_once_if_current(
+        self,
+        source: &GitRepository,
+        remote: &str,
+        configured_target: &str,
+        full_ref: &str,
+        scope_is_current: impl FnOnce() -> bool,
+    ) -> LocalOrdinaryGitSend {
+        self.send_bound_branch_once(
+            source,
+            remote,
+            configured_target,
+            full_ref,
+            None,
+            scope_is_current,
+        )
     }
 
     pub fn send_bound_configured_ssh_branch_once(
@@ -38,7 +62,31 @@ impl ImportedFinalCommit<'_> {
         target: &CanonicalSshTarget<'_>,
         full_ref: &str,
     ) -> LocalOrdinaryGitSend {
-        self.send_bound_branch_once(source, remote, target.literal(), full_ref, Some(target))
+        self.send_bound_configured_ssh_branch_once_if_current(
+            source,
+            remote,
+            target,
+            full_ref,
+            || true,
+        )
+    }
+
+    pub fn send_bound_configured_ssh_branch_once_if_current(
+        self,
+        source: &GitRepository,
+        remote: &str,
+        target: &CanonicalSshTarget<'_>,
+        full_ref: &str,
+        scope_is_current: impl FnOnce() -> bool,
+    ) -> LocalOrdinaryGitSend {
+        self.send_bound_branch_once(
+            source,
+            remote,
+            target.literal(),
+            full_ref,
+            Some(target),
+            scope_is_current,
+        )
     }
 
     fn send_bound_branch_once(
@@ -48,6 +96,7 @@ impl ImportedFinalCommit<'_> {
         configured_target: &str,
         full_ref: &str,
         ssh: Option<&CanonicalSshTarget<'_>>,
+        scope_is_current: impl FnOnce() -> bool,
     ) -> LocalOrdinaryGitSend {
         use LocalOrdinaryGitSend::{Confirmed, Refused, Unconfirmed};
         let target = Path::new(configured_target);
@@ -125,6 +174,9 @@ impl ImportedFinalCommit<'_> {
             impose_configured_ssh_command(&mut send);
         } else {
             send.env("GIT_ALLOW_PROTOCOL", "file");
+        }
+        if !with_observation_deadline(deadline, scope_is_current) || remaining().is_zero() {
+            return Refused;
         }
         let output = bounded_process_output_with_timeout(send, SEND_OUTPUT_LIMIT, remaining());
         if output.is_ok_and(|result| result.success) && observe(self.revision()) {

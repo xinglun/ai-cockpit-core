@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs"]
 mod rule;
-use rule::{configured_publication_case, required_case_agrees};
+use rule::{configured_publication_case, required_case_agrees, targets_reserved_rule_maintenance};
 
 verus! {
     enum CaseOutcome { Denied, ReviewRequired, Unavailable }
@@ -25,6 +25,14 @@ verus! {
         configured_publication_case!(publish, bound, known, CaseOutcome::Unavailable)
     }
 
+    fn an_object_rule_cannot_claim_any_reserved_maintenance_selector(
+        effect: bool, target: bool, destination: bool,
+    ) -> (reserved: bool)
+        ensures reserved <==> effect || target || destination,
+    {
+        targets_reserved_rule_maintenance!(effect, target, destination)
+    }
+
     #[cfg(cockpit_verus_negative)]
     fn a_weaker_draft_expectation_cannot_accept_a_missing_authority_case() {
         let accept = required_outcome_cannot_be_replaced_by_the_draft(
@@ -32,7 +40,8 @@ verus! {
             CaseOutcome::Denied,
             Some(CaseOutcome::Denied),
         );
-        proof { assert(accept); }
+        let allows_reserved = !an_object_rule_cannot_claim_any_reserved_maintenance_selector(true, false, false);
+        proof { assert(accept || allows_reserved); }
     }
 
     #[cfg(cockpit_verus_unexecuted_project_case)]

@@ -5,7 +5,8 @@ mod custody;
 
 use binding_rule::{
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
-    ordinary_cleanup_may_record_observed_absence, ordinary_cleanup_receipt_is_unpublished_draft,
+    ordinary_cleanup_effect_admitted, ordinary_cleanup_may_record_observed_absence,
+    ordinary_cleanup_receipt_is_unpublished_draft,
 };
 
 use super::{
@@ -1004,10 +1005,30 @@ fn ordinary_worktree_cleanup_ready(
     custody::ready_for_cleanup(root, binding, &recording_paths, preserve).ok()
 }
 
+fn apply_ordinary_cleanup_effect(
+    subject: &Path,
+    operation: &str,
+    preconditions: bool,
+    require_current_authority: &impl Fn() -> Result<(), ObserverError>,
+    effect: impl FnOnce() -> bool,
+) -> Result<(), ObserverError> {
+    let authorized = if preconditions {
+        require_current_authority()?;
+        true
+    } else {
+        false
+    };
+    if !ordinary_cleanup_effect_admitted!(preconditions, authorized) || !effect() {
+        return Err(cleanup_hold(subject, operation));
+    }
+    Ok(())
+}
+
 fn execute_bound_local_cleanup(
     root: &Path,
     binding: &OrdinaryCleanupBinding,
     cleanup_binding_digest: &Digest,
+    require_current_authority: &impl Fn() -> Result<(), ObserverError>,
 ) -> Result<OrdinaryCleanupExecution, ObserverError> {
     require_landed_local_closeout(root, binding)?;
     let (initial, selected) = observe_bound_ordinary_resources(root, binding, None)?;
@@ -1026,42 +1047,45 @@ fn execute_bound_local_cleanup(
         if matches!(&selected, OrdinaryCleanupHead::LandedCloseChild(_)) {
             require_durable_local_cleanup(root, binding, &selected)?;
         }
-        if next_local_cleanup(&observe_bound_ordinary_resources(root, binding, Some(&selected))?.0)
-            != LocalCleanupStep::RemoveWorktree
-            || ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest))
-                != Some(true)
-            || git_bytes(root, &["worktree", "remove", "--", &binding.worktree_path]).is_none()
-        {
-            return Err(cleanup_hold(
-                worktree,
-                "cleanup target changed or Git refused to remove the worktree without force",
-            ));
-        }
+        let ready = next_local_cleanup(
+            &observe_bound_ordinary_resources(root, binding, Some(&selected))?.0,
+        ) == LocalCleanupStep::RemoveWorktree
+            && ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest))
+                == Some(true);
+        apply_ordinary_cleanup_effect(
+            worktree,
+            "cleanup target changed or Git refused to remove the worktree without force",
+            ready,
+            require_current_authority,
+            || git_bytes(root, &["worktree", "remove", "--", &binding.worktree_path]).is_some(),
+        )?;
         step = next_local_cleanup(
             &observe_bound_ordinary_resources(root, binding, Some(&selected))?.0,
         );
     }
     if step == LocalCleanupStep::RemoveBranch {
         require_durable_local_cleanup(root, binding, &selected)?;
-        if git_worktree_records(root)?
+        let branch_not_checked_out = !git_worktree_records(root)?
             .iter()
-            .any(|entry| entry.branch_ref.as_deref() == Some(binding.branch_ref.as_str()))
-            || git_bytes(
-                root,
-                &[
-                    "update-ref",
-                    "-d",
-                    &binding.branch_ref,
-                    selected.revision(binding),
-                ],
-            )
-            .is_none()
-        {
-            return Err(cleanup_hold(
-                root,
-                "cleanup branch is checked out or its revision changed",
-            ));
-        }
+            .any(|entry| entry.branch_ref.as_deref() == Some(binding.branch_ref.as_str()));
+        apply_ordinary_cleanup_effect(
+            root,
+            "cleanup branch is checked out or its revision changed",
+            branch_not_checked_out,
+            require_current_authority,
+            || {
+                git_bytes(
+                    root,
+                    &[
+                        "update-ref",
+                        "-d",
+                        &binding.branch_ref,
+                        selected.revision(binding),
+                    ],
+                )
+                .is_some()
+            },
+        )?;
     } else if step != LocalCleanupStep::Complete {
         return Err(cleanup_hold(
             root,
@@ -1248,13 +1272,16 @@ fn ordinary_cleanup_with_caller(
     } else {
         acquire_lifecycle_lock(&root, work_item_id)?
     };
-    let authorization = crate::task_authorization::require_task_caller(
-        &root,
-        work_item_id,
-        "cleanup_auxiliary_resources",
-        runtime,
-        caller,
-    );
+    let require_current_authority = || {
+        crate::task_authorization::require_task_caller(
+            &root,
+            work_item_id,
+            "cleanup_auxiliary_resources",
+            runtime,
+            caller,
+        )
+    };
+    let authorization = require_current_authority();
     let authorized = if already_absent_only {
         authorization.is_ok()
     } else {
@@ -1349,7 +1376,12 @@ fn ordinary_cleanup_with_caller(
                 "cleanup approval does not match the current binding",
             ));
         }
-        match execute_bound_local_cleanup(&root, &binding, &binding_digest)? {
+        match execute_bound_local_cleanup(
+            &root,
+            &binding,
+            &binding_digest,
+            &require_current_authority,
+        )? {
             OrdinaryCleanupExecution::Verified(observation) => (observation, None),
             OrdinaryCleanupExecution::HeldUnpreservedFiles(observation) => {
                 (observation, Some("worktree_unpreserved_files"))
@@ -1548,5 +1580,45 @@ pub(crate) fn resource_cleanup_completion_state(
         }
         Ok(None) => "unsupported".into(),
         Err(_) => "unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod effect_boundary_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn ordinary_cleanup_effect_rechecks_authority_per_operation_without_replaying() {
+        let allowed = Cell::new(true);
+        let operations = Cell::new(0);
+        let authority = || {
+            if allowed.get() {
+                Ok(())
+            } else {
+                Err(cleanup_hold(Path::new("."), "authority withdrawn"))
+            }
+        };
+        let effect = || {
+            operations.set(operations.get() + 1);
+            true
+        };
+        apply_ordinary_cleanup_effect(Path::new("."), "held", true, &authority, effect)
+            .expect("authorized worktree operation");
+        allowed.set(false);
+        let rejected =
+            apply_ordinary_cleanup_effect(Path::new("."), "held", true, &authority, effect)
+                .expect_err("authority is required again for the branch operation");
+        assert!(rejected.to_string().contains("authority withdrawn"));
+        assert_eq!(operations.get(), 1);
+        allowed.set(true);
+        assert!(
+            apply_ordinary_cleanup_effect(Path::new("."), "held", false, &authority, effect)
+                .is_err()
+        );
+        assert_eq!(operations.get(), 1);
+        apply_ordinary_cleanup_effect(Path::new("."), "held", true, &authority, effect)
+            .expect("an independent authorized effect still works");
+        assert_eq!(operations.get(), 2);
     }
 }

@@ -71,6 +71,10 @@ pub enum ReviewCaseFormatError {
         "publication_budget must declare one configured_rule_publication unit, a canonical parent origin, and distinct exact member grants"
     )]
     InvalidPublicationBudget,
+    #[error(
+        "rule maintenance is controlled by AI Cockpit; project rules can restrict ordinary publication, not the rule-maintenance action"
+    )]
+    ReservedRuleMaintenance,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -112,6 +116,13 @@ impl ProjectRuleReviewCases {
         }
         if parsed.cases.len() > MAX_CASES {
             return Err(ReviewCaseFormatError::TooManyCases);
+        }
+        if parsed.rules.iter().any(|rule| {
+            cockpit_core::governance::project_rule_draft::candidate_certificate::acceptance_cases::is_reserved_rule_maintenance_selector(
+                &rule.effect, &rule.target, rule.destination.as_deref()
+            )
+        }) {
+            return Err(ReviewCaseFormatError::ReservedRuleMaintenance);
         }
         let rules = decode_rules(parsed.rules)?;
         let publication_budget = parsed

@@ -1038,6 +1038,18 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
             suggested_binding
         ])
     );
+    let branch_before = git(&primary, &["rev-parse", "refs/heads/ordinary"]);
+    let stale = cockpit_core::Digest::sha256_bytes(b"not the current cleanup binding").to_string();
+    assert_ne!(stale, suggested_binding);
+    let denied = mcp(suggested_tool, &stale);
+    assert_eq!(denied["result"]["isError"], true, "{denied}");
+    assert_eq!(
+        git(&primary, &["rev-parse", "refs/heads/ordinary"]),
+        branch_before
+    );
+    assert_eq!(fs::read(&result_path).unwrap(), retained_bytes);
+    assert!(linked.exists());
+
     let verified = mcp(suggested_tool, suggested_binding);
     assert_eq!(verified["result"]["isError"], false, "{verified}");
     assert_eq!(

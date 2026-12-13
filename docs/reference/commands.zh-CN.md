@@ -780,17 +780,15 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
   禁止 `full_capture` 和 `redacted_capture`；`digest_only` 不保存命令原始输出；
   `no_persistence` 在无法保存 completion evidence 时 fail closed。`evidence
   purge-plan --repo <path>` 只输出稳定的处置计划，不会自行删除 evidence。
-- `audit export --repo <path> [--output <file>]` 输出稳定的 `AuditEvent`，包含 event ID、主题 digest、
-  repository/Work Item identity 和 Runtime identity。manifest 会设置 `externalRetentionRequired: true`；
-  输出文件幂等，只是交给 SIEM、WORM、S3 Object Lock 或其他外部保留方的 handoff。
+- `audit export --repo <path>`: 仍把现有审计清单或筛选后的分页显示在标准输出，不代表已向外部留存系统传输。
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` 输出只读类型化分页。
   时间边界只过滤 Runtime `recordedAt`，不从其他时间推断；来源变化使 cursor 返回 `stale_cursor`。
   `capability show --surface audit-query` 描述 CLI/MCP 参数。
 - 给 `audit export` 增加任一查询过滤参数时，它使用同一分页结构；无过滤调用仍输出 v1 manifest。
-  显式 `--output` 对旧版接受相同字节，对筛选导出接受相同来源快照和分页；已有文件保持原字节，不同结果被拒绝。
-  `capability show --surface audit-export` 描述 CLI 参数。
+  没有经过验证的目标时，旧参数 `--output` 会在读取审计数据或写文件前被拒绝，不会改用标准输出。
+  `capability show --surface audit-export`
 - `audit cognitive-benefit --repo <path> [--binary <path>] [--check]` 用 Rust 执行固定的七案例评估。
   `--check` 不改写评估产物；不指定时，在所选仓库的 `.ai/evidence/` 写入 JSON，
   在 `.ai/evidence/external/` 写入 Markdown。显式 `--binary` 必须指向存在且可执行的文件；

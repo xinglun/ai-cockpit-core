@@ -353,6 +353,18 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "a13086f7b632ea3470b6a4c771b71803cae5e0a52231e64e8f42c83c825db8bd",
     ),
     (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_case_rule",
+        "targets_reserved_rule_maintenance",
+        "cd1d871f741cd16a1d0cb01a6d619ce209af7d171995b809631b2cb8069a53ac",
+    ),
+    (
+        "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate/acceptance_case_rule.rs",
+        "governance::project_rule_draft::candidate_certificate::acceptance_cases::acceptance_case_rule",
+        "targets_reserved_rule_maintenance",
+        "cd1d871f741cd16a1d0cb01a6d619ce209af7d171995b809631b2cb8069a53ac",
+    ),
+    (
         "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs",
         "governance::project_rule_draft::candidate_certificate_rule",
         "checked_effect_decision",
@@ -447,6 +459,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "governance::runtime::ordinary_git::commit_rule",
         "exact_reviewed_git_commit",
         "493f9ea4cb296325497e6f9defedcaa8c3a95a9e45ce3941d92ca6bc413677e4",
+    ),
+    (
+        "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",
+        "governance::runtime::ordinary_git::commit_rule",
+        "final_rule_send_is_authorized",
+        "00c8092cb5875bf33e98f8b6096c87230c814c4c1e2d49646f151c5f433067d7",
     ),
     (
         "crates/cockpit-repository/src/governance/runtime/ordinary_git/commit_rule.rs",

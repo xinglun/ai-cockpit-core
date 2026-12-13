@@ -4,7 +4,8 @@ use vstd::prelude::*;
 mod rule;
 use rule::{
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
-    ordinary_cleanup_custody_matches, ordinary_cleanup_may_record_observed_absence,
+    ordinary_cleanup_custody_matches, ordinary_cleanup_effect_admitted,
+    ordinary_cleanup_may_record_observed_absence,
     ordinary_cleanup_receipt_is_unpublished_draft,
 };
 
@@ -69,14 +70,26 @@ verus! {
         }
     }
 
+    fn each_destructive_effect_requires_its_own_current_authority(
+        first_ready: bool, first_current: bool, second_ready: bool, second_current: bool,
+    ) -> (applies: (bool, bool))
+        ensures
+            applies.0 == (first_ready && first_current),
+            applies.1 == (second_ready && second_current),
+    {
+        (ordinary_cleanup_effect_admitted!(first_ready, first_current),
+         ordinary_cleanup_effect_admitted!(second_ready, second_current))
+    }
+
     #[cfg(cockpit_verus_negative)]
     fn stale_approval_does_not_bind_current_cleanup() {
         let bound = cleanup_bindings_are_current(true, true, Some(1), 2);
         let missing = only_unchanged_persisted_custody_allows_cleanup(false, true, true);
         let changed_source = only_unchanged_persisted_custody_allows_cleanup(true, false, true);
         let changed_revision = only_unchanged_persisted_custody_allows_cleanup(true, true, false);
+        let withdrawn = each_destructive_effect_requires_its_own_current_authority(true, true, true, false);
         proof {
-            assert(bound || missing || changed_source || changed_revision);
+            assert(bound || missing || changed_source || changed_revision || withdrawn.1);
         }
     }
 }

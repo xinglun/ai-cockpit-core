@@ -158,26 +158,18 @@ fn submit(
     }
 }
 
-#[test]
-fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let primary = root.join("primary");
-    let receiver = root.join("receiver.git");
-    let issuer = root.join("issuer");
-    let child_a = root.join("child-a");
-    let child_b = root.join("child-b");
-    fs::create_dir(&primary).unwrap();
-    git(&primary, &["init", "-qb", "main"]);
-    git(&primary, &["config", "user.name", "Synthetic Owner"]);
-    git(&primary, &["config", "user.email", "owner@example.invalid"]);
-    git(&primary, &["config", "commit.gpgsign", "false"]);
+fn initialize_receiver(primary: &Path, receiver: &Path) {
+    fs::create_dir(primary).unwrap();
+    git(primary, &["init", "-qb", "main"]);
+    git(primary, &["config", "user.name", "Synthetic Owner"]);
+    git(primary, &["config", "user.email", "owner@example.invalid"]);
+    git(primary, &["config", "commit.gpgsign", "false"]);
     fs::create_dir_all(primary.join(".ai/governance")).unwrap();
     fs::write(primary.join(RULE), EMPTY).unwrap();
-    git(&primary, &["add", "--", RULE]);
-    git(&primary, &["commit", "-qm", "baseline"]);
+    git(primary, &["add", "--", RULE]);
+    git(primary, &["commit", "-qm", "baseline"]);
     git(
-        &primary,
+        primary,
         &[
             "clone",
             "-q",
@@ -188,18 +180,92 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
         ],
     );
     git(
-        &primary,
+        primary,
         &["remote", "add", "origin", receiver.to_str().unwrap()],
     );
-    git(&primary, &["fetch", "-q", "origin", "main"]);
+    git(primary, &["fetch", "-q", "origin", "main"]);
     attach_with_development_base(
-        &primary,
+        primary,
         &DevelopmentBaseSelection {
             remote: "origin".into(),
             branch: "main".into(),
         },
     )
     .unwrap();
+}
+
+#[test]
+fn changed_ordinary_contract_at_transport_refuses_without_sending() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let primary = root.join("primary");
+    let remote = root.join("receiver.git");
+    let work = root.join("work");
+    initialize_receiver(&primary, &remote);
+    let prior = git(&remote, &["rev-parse", "HEAD"]);
+    let runtime = RuntimeContext {
+        runtime_version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: Digest::sha256_bytes(b"synthetic final transport ordinary authority"),
+    };
+    const WI: &str = "WI-FINAL-TRANSPORT";
+    add_tree(&primary, &work, "candidate", "HEAD");
+    owner(&work, WI, &runtime, None);
+    stage(&work, WI, &runtime, None, &format!("{EMPTY}\n"));
+    let path = work.join(format!(".ai/work-items/active/{WI}.contract.json"));
+    let original = fs::read(&path).unwrap();
+    let remote_at_transport = remote.clone();
+    let work_at_transport = work.clone();
+    crate::governance::runtime::ordinary_git::PRE_RULE_TRANSPORT_TEST_HOOK.with(|hook| {
+        let prior = prior.clone();
+        *hook.borrow_mut() = Some(Box::new(move || {
+            assert_eq!(git(&remote_at_transport, &["rev-parse", "HEAD"]), prior);
+            assert_ne!(git(&work_at_transport, &["rev-parse", "HEAD"]), prior);
+            let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            stored["authority"] = json!("missing");
+            fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        }));
+    });
+    assert_eq!(
+        submit(&work, WI, &runtime, None),
+        QualifiedLocalRuleSubmission::AwaitingObservation
+    );
+    assert_eq!(git(&remote, &["rev-parse", "HEAD"]), prior);
+    assert_eq!(
+        git(&remote, &["show", &format!("HEAD:{RULE}")]),
+        EMPTY.trim_end()
+    );
+    let journal = GitRepository::discover(&work)
+        .unwrap()
+        .topology()
+        .unwrap()
+        .common_dir
+        .join("cockpit-rule-submissions-v2");
+    let names = fs::read_dir(journal)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names.len(),
+        1,
+        "keep only the original attempt fence: {names:?}"
+    );
+    assert_ne!(
+        fs::read(work.join(format!(".ai/work-items/active/{WI}.contract.json"))).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let primary = root.join("primary");
+    let receiver = root.join("receiver.git");
+    let issuer = root.join("issuer");
+    let child_a = root.join("child-a");
+    let child_b = root.join("child-b");
+    initialize_receiver(&primary, &receiver);
     let runtime = RuntimeContext {
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         protocol_version: cockpit_protocol::PROTOCOL_VERSION,

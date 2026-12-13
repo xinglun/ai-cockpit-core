@@ -1,6 +1,9 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-cli/tests/audit_query.rs",
+    "crates/cockpit-cli/tests/formal/audit_file_export_admission.rs",
+    "crates/cockpit-cli/src/audit_file_export_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/ordinary_diagnostics.rs",
     "crates/cockpit-cli/src/local_repository_gates/ordinary_prefix_failure_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
@@ -500,6 +503,9 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     COORDINATION_PAUSE_REQUEST.path,
     "crates/cockpit-repository/src/coordination_pause_request_rule.rs",
     "crates/cockpit-mcp/tests/coordination_pause_request.rs",
+    "crates/cockpit-repository/tests/formal/managed_summary_write.rs",
+    "crates/cockpit-repository/src/governance_controls/managed_summary_write_rule.rs",
+    "crates/cockpit-cli/tests/managed_controls_write.rs",
     SCENARIO_COVERAGE_RECORD.path,
     "crates/cockpit-repository/tests/governance_controls.rs",
     "crates/cockpit-repository/tests/contract_preflight.rs",
@@ -714,6 +720,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/authorization_rules.rs",
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-repository/src/governance_controls.rs",
+    "crates/cockpit-repository/src/action_admission.rs",
     "crates/cockpit-repository/tests/task_authorization.rs",
     PREPARED_START.path,
     ACTIVATION_PUBLICATION_PREFIX.path,

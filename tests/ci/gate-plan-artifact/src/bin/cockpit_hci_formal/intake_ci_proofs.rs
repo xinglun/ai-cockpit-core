@@ -416,6 +416,8 @@ pub(super) const GIT_UNCONFIRMED_SEND: ProofRegistration = ProofRegistration {
 };
 
 pub(super) const GIT_SUBMIT_SRC: &[&str] = &[
+    "crates/cockpit-repository/src/governance/runtime/ordinary_git/confirmed_receipt.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
     "crates/cockpit-repository/src/material_candidate_freeze.rs",
     "crates/cockpit-repository/src/material_candidate_freeze/qualified_rule.rs",
     "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
@@ -582,7 +584,7 @@ pub(super) const RULE_CASES: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
     positive: "project_rule_acceptance_cases::required_outcome_cannot_be_replaced_by_the_draft",
     negative: "project_rule_acceptance_cases::a_weaker_draft_expectation_cannot_accept_a_missing_authority_case",
-    assertion: "assert(accept)",
+    assertion: "assert(accept || allows_reserved)",
 };
 pub(super) const RULE_CASES_SRC: &[&str] = &[
     "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
@@ -875,4 +877,47 @@ pub(super) const ORDINARY_PREFIX_DIAGNOSTIC_ENTRY: (&str, &ProofRegistration, &[
         "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
         "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
     ],
+);
+
+pub(super) const MANAGED_SUMMARY_WRITE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/managed_summary_write.rs",
+    positive: "managed_summary_write::managed_summary_write_requires_current_custody_and_exact_predecessor",
+    negative: "managed_summary_write::denied_or_divergent_summary_can_be_replaced",
+    assertion: "assert(unauthorized || divergent)",
+};
+pub(super) const MANAGED_SUMMARY_WRITE_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/governance_controls.rs",
+    "crates/cockpit-repository/src/governance_controls/managed_summary_write_rule.rs",
+    "crates/cockpit-repository/src/action_admission.rs",
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-mcp/src/lib.rs",
+    "crates/cockpit-cli/tests/managed_controls_write.rs",
+];
+pub(super) const MANAGED_SUMMARY_WRITE_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "managedSummaryWrite",
+    &MANAGED_SUMMARY_WRITE,
+    MANAGED_SUMMARY_WRITE_INPUTS,
+);
+
+const AUDIT_FILE_EXPORT_ADMISSION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/audit_file_export_admission.rs",
+    positive: "audit_file_export_admission::only_explicit_console_inspection_may_emit_the_report",
+    negative: "audit_file_export_admission::refused_file_export_cannot_fall_back_to_stdout",
+    assertion: "assert(emitted)",
+};
+
+const AUDIT_FILE_EXPORT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/audit_file_export_rule.rs",
+    "crates/cockpit-cli/tests/formal/audit_file_export_admission.rs",
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/tests/audit_query.rs",
+    "crates/cockpit-interface/src/interface_description.rs",
+];
+
+pub(super) const AUDIT_FILE_EXPORT_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "auditFileExportAdmission",
+    &AUDIT_FILE_EXPORT_ADMISSION,
+    AUDIT_FILE_EXPORT_INPUTS,
 );

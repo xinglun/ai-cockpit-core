@@ -31,16 +31,26 @@ impl ConfirmedRuleReceipt<'_> {
     }
 }
 
+pub(crate) struct PendingOrdinaryRuleSend<'a, 'dir> {
+    pub operation: &'a Digest,
+    pub journal: &'a RuntimeRuleAttemptJournal<'dir>,
+    pub work_item: &'a str,
+}
+
 impl OrdinaryRulePush<'_> {
     pub(crate) fn send_confirmed_ordinary_once(
         self,
         source: &Path,
         final_commit: ImportedFinalCommit<'_>,
         qualified: &QualifiedConfiguredRuleCandidate<'_>,
-        operation: &Digest,
-        journal: &RuntimeRuleAttemptJournal<'_>,
-        work_item: &str,
+        original: PendingOrdinaryRuleSend<'_, '_>,
+        scope_is_current: impl FnOnce() -> bool,
     ) -> LocalOrdinaryGitSend {
+        let PendingOrdinaryRuleSend {
+            operation,
+            journal,
+            work_item,
+        } = original;
         let target: &OrdinaryRuleTarget = self.target;
         let previous = self.observed_prior_tip;
         let current = self.revision;
@@ -55,7 +65,8 @@ impl OrdinaryRulePush<'_> {
         {
             return LocalOrdinaryGitSend::Refused;
         }
-        let sent = self.send_configured_once(source, final_commit, Some(exact_rule));
+        let sent =
+            self.send_configured_once(source, final_commit, Some(exact_rule), scope_is_current);
         let receipt = ConfirmedRuleReceipt {
             kind: "configured-project-rule-confirmed-v1",
             operation,

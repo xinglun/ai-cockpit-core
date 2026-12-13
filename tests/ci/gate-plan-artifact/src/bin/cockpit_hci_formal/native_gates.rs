@@ -24,9 +24,11 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_audit_file_export_admission",
     "ci_hci_scenario_coverage_completion",
     "ci_hci_hosted_quality_summary",
     "ci_hci_committed_workflow_toolchain_authority",
+    "ci_hci_managed_summary_write",
     "ci_hci_work_item_intake_admission",
     "ci_hci_repository_migration_completion",
     "ci_hci_repository_migration_entry",
@@ -100,11 +102,12 @@ pub(super) const MANAGED_RULE_REVIEW_GATES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_audit_file_export_admission", &["audit_export_observation_preserves_filtered_and_legacy_wire", "audit_file_export_without_destination_authority_denies_before_reads_and_writes", "cli_and_mcp_audit_query_share_filtered_page_and_discovery"]),
     ("ci_hci_work_item_intake_admission", &["typed_intake_rejects_unsupported_before_scaffold_and_allows_matching_docs_in_cli_and_mcp"]),
     ("ci_hci_configured_ssh_target", &["only_literal_unambiguous_ssh_targets_parse", "ssh_scope_requires_matching_raw_and_resolved_fetch_and_push", "ssh_branch_read_refuses_mismatched_config_before_transport"]),
     ("ci_hci_project_rule_candidate_certificate", &["governance::project_rule_draft::candidate_certificate::tests::certificate_covers_each_rule_and_never_weakens_the_current_product_floor", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::every_rule_requires_real_positive_and_negative_cases_and_trusted_facts", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::configured_publication_read_only_review_checks_the_fixed_scope_and_actual_cases"]),
     ("ci_hci_isolated_staged_rule_tree", &["isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs"]),
-    ("ci_hci_declared_rule_review_execution", &["authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt", "configured_rule_submission_uses_exact_wi_grant_and_local_git_readback", "submit_project_rule_cli_checks_ordinary_wi_and_reads_back_local_git", "submit_project_rule_mcp_requires_explicit_apply_and_reads_back_local_git", "configured_budget_with_no_original_receipt_cannot_mint_or_send", "confirmed_rule_receipt_write_failure_never_resends", "capacity_bootstrap_is_published_but_unbound_effect_stays_closed"]),
+    ("ci_hci_declared_rule_review_execution", &["authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt", "configured_rule_submission_uses_exact_wi_grant_and_local_git_readback", "submit_project_rule_cli_checks_ordinary_wi_and_reads_back_local_git", "submit_project_rule_mcp_requires_explicit_apply_and_reads_back_local_git", "first_rule_requires_verified_remote_absence_in_both_cli_and_mcp", "configured_budget_with_no_original_receipt_cannot_mint_or_send", "confirmed_rule_receipt_write_failure_never_resends", "capacity_bootstrap_is_published_but_unbound_effect_stays_closed"]),
     (RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE),
     ("ci_hci_retired_tier_cli_contract", &["current_gate_commands_reject_removed_tier_options"]),
     ("ci_hci_shared_parallel_slot_store", &["linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks", "linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate", "linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption"]),
@@ -439,6 +442,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_coordination_pause_request", &["mcp_pause_request_requires_current_target_and_never_claims_a_safe_stop"]),
     ("ci_hci_mcp_coordination_resume_binding", &["mcp_coordination_resume_updates_only_exact_safely_paused_requests"]),
     ("ci_hci_mcp_selected_lineage_record", &["selected_lineage_mcp_records_and_replays_only_the_exact_archive_binding"]),
+    ("ci_hci_managed_summary_write", &["cli_and_mcp_controls_write_only_current_scoped_summary"]),
     ("ci_hci_scenario_coverage_completion", &["high_risk_scenario_coverage_fails_closed_until_verified", "scenario_shape_is_checked_without_making_low_risk_coverage_mandatory", "high_risk_scenario_coverage_stops_at_preflight_for_human_review"]),
     ("ci_hci_mcp_scenario_coverage_record", &["mcp_scenario_coverage_records_a_plan_without_marking_it_verified"]),
     ("ci_hci_mcp_hosted_handoff_publication", &["hosted_handoff_mcp_first_publication_requires_exact_open_review_and_current_binding"]),
@@ -594,7 +598,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ),
     (
         "ci_hci_batch_authority_inheritance",
-        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap", "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim", "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost"],
+        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap", "governance::runtime::qualified_local::capacity_native_tests::changed_ordinary_contract_at_transport_refuses_without_sending", "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim", "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost"],
     ),
     (ARCHIVED_DERIVATIVE_GATE, &[ARCHIVED_DERIVATIVE_NATIVE_TEST]),
     (SCOPE_OLD_GREEN_GATE, &[SCOPE_OLD_GREEN_NATIVE]),

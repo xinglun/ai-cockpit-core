@@ -76,10 +76,7 @@ identity, timestamp, digest, and evidence references. Local Git and `.ai/`
 records are not claimed to be an independent immutable enterprise audit log.
 Organizations requiring immutable retention should export these events to a
 SIEM, WORM store, S3 Object Lock, enterprise audit system, or external ledger.
-`ai-cockpit audit export --repo <repo> --output <file>` produces that stable
-handoff bundle. Repeating the export is byte-idempotent for the same repository
-facts and Runtime identity; the external destination remains the authority for
-long-term immutability.
+Use `ai-cockpit audit query --repo <repo>` to inspect audit events. Without a verified destination, `audit export --output` refuses before reading the report or writing a file. AI Cockpit does not govern shell redirection or external retention. Use the organization’s approved transfer and retention controls.
 
 ## Sensitive evidence and retention
 

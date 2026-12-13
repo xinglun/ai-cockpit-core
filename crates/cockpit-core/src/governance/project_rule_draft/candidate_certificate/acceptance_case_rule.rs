@@ -34,3 +34,10 @@ macro_rules! configured_publication_case {
     };
 }
 pub(crate) use configured_publication_case;
+
+macro_rules! targets_reserved_rule_maintenance {
+    ($effect:expr, $target:expr, $destination:expr) => {
+        $effect || $target || $destination
+    };
+}
+pub(super) use targets_reserved_rule_maintenance;

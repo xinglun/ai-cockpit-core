@@ -589,12 +589,29 @@ fn configured_rule_submission_uses_exact_wi_grant_and_local_git_readback() {
 
 #[test]
 fn submit_project_rule_cli_checks_ordinary_wi_and_reads_back_local_git() {
-    exercise_exact_configured_rule_submission(true, false, None);
+    exercise_configured_rule_submission_fixture(
+        true,
+        false,
+        None,
+        FixturePublication::UnderBusinessDeny,
+    );
 }
 
 #[test]
 fn submit_project_rule_mcp_requires_explicit_apply_and_reads_back_local_git() {
-    exercise_exact_configured_rule_submission(true, true, None);
+    exercise_configured_rule_submission_fixture(
+        true,
+        true,
+        None,
+        FixturePublication::UnderBusinessDeny,
+    );
+}
+
+#[test]
+fn first_rule_requires_verified_remote_absence_in_both_cli_and_mcp() {
+    for mcp in [false, true] {
+        exercise_configured_rule_submission_fixture(true, mcp, None, FixturePublication::FirstRule);
+    }
 }
 
 #[test]
@@ -686,6 +703,8 @@ enum FixturePublication {
     MissingOrigin,
     ReceiptUnavailable,
     CapacityBootstrap,
+    UnderBusinessDeny,
+    FirstRule,
 }
 
 fn exercise_configured_rule_submission_fixture(
@@ -717,10 +736,11 @@ fn exercise_configured_rule_submission_fixture(
         "{SCHEMA_TWO}\n[publication_budget]\nfamily = \"configured_rule_publication\"\ncapacity = 1\nparent_origin = \"{}\"\n",
         cockpit_core::Digest::sha256_bytes(b"approved capacity fixture"),
     );
-    let candidate = if fixture_case == FixturePublication::CapacityBootstrap {
-        armed_rules.as_str()
-    } else {
-        SCHEMA_TWO
+    let updated_business_deny = SCHEMA_TWO.replace("\"review\"", "\"retained-business-deny\"");
+    let candidate = match fixture_case {
+        FixturePublication::CapacityBootstrap => armed_rules.as_str(),
+        FixturePublication::UnderBusinessDeny => updated_business_deny.as_str(),
+        _ => SCHEMA_TWO,
     };
     let tmp = tempfile::tempdir().unwrap();
     let base = ssh.unwrap_or_else(|| tmp.path());
@@ -757,11 +777,22 @@ grant = "{digest}"
 "#,
             digest = cockpit_core::Digest::sha256_bytes(b"fixture absent original"),
         )
+    } else if fixture_case == FixturePublication::UnderBusinessDeny {
+        SCHEMA_TWO.to_owned()
     } else {
         "schema_version = 2\nrules = []\ncases = []\n".to_owned()
     };
-    fs::write(primary.join(RULE), baseline).unwrap();
-    git(&primary, ["add", "--", RULE]);
+    if fixture_case == FixturePublication::FirstRule {
+        fs::write(
+            primary.join("README.md"),
+            "Synthetic repository before its first rule.\n",
+        )
+        .unwrap();
+        git(&primary, ["add", "--", "README.md"]);
+    } else {
+        fs::write(primary.join(RULE), &baseline).unwrap();
+        git(&primary, ["add", "--", RULE]);
+    }
     git(&primary, ["commit", "-qm", "baseline"]);
     let prior = git(&primary, ["rev-parse", "HEAD"]).stdout;
     git(
@@ -868,6 +899,7 @@ grant = "{digest}"
     )
     .unwrap();
     checkpoint_work_item_with_caller(&linked, WI, &runtime, (!cli).then_some(&caller)).unwrap();
+    fs::create_dir_all(linked.join(".ai/governance")).unwrap();
     fs::write(linked.join(RULE), candidate).unwrap();
     git(&linked, ["add", "--", RULE]);
     cockpit_repository::record_work_item_governance_controls_with_caller(
@@ -961,6 +993,134 @@ grant = "{digest}"
         .unwrap()
         .common_dir
         .join("cockpit-rule-submissions-v2");
+    let first_rule_gate = if fixture_case == FixturePublication::FirstRule {
+        let exact_prior = std::str::from_utf8(&prior).unwrap().trim();
+        assert_eq!(
+            read_configured_rule_review_base(&linked).unwrap(),
+            ConfiguredRuleReviewBase::NoProjectRules {
+                oid: exact_prior.to_owned()
+            }
+        );
+        assert!(
+            git(&bare, ["ls-tree", "HEAD", "--", RULE])
+                .stdout
+                .is_empty()
+        );
+        let refusal_for_current_staging = || {
+            if mcp {
+                let result = call_submission_mcp(&linked, json!({"workItemId":WI,"apply":true}));
+                assert_eq!(result["isError"], true, "{result}");
+                result["structuredContent"].clone()
+            } else {
+                let result = run(&linked, &["submit-project-rule", "--work-item", WI]);
+                assert!(!result.status.success(), "{result:?}");
+                serde_json::from_slice(&result.stdout).unwrap()
+            }
+        };
+        let contradictory_case =
+            candidate.replace("expect = \"denied\"", "expect = \"review_required\"");
+        assert_ne!(contradictory_case, candidate);
+        fs::write(linked.join(RULE), contradictory_case).unwrap();
+        git(&linked, ["add", "--", RULE]);
+        let invalid = refusal_for_current_staging();
+        assert_eq!(
+            invalid["reason"], "candidate_check_unavailable",
+            "{invalid}"
+        );
+        assert_eq!(git(&linked, ["rev-parse", "HEAD"]).stdout, prior);
+        assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
+        assert!(
+            !tree_journal.exists(),
+            "failed exact rule case reached attempt custody"
+        );
+        fs::write(linked.join(RULE), candidate).unwrap();
+        git(&linked, ["add", "--", RULE]);
+        let offline = bare.with_extension("offline");
+        fs::rename(&bare, &offline).unwrap();
+        fs::write(
+            linked.join(RULE),
+            "schema_version = 2\nrules = []\ncases = []\n",
+        )
+        .unwrap();
+        assert_eq!(
+            git(&linked, ["rev-parse", "refs/remotes/origin/main"]).stdout,
+            prior
+        );
+        assert!(read_configured_rule_review_base(&linked).is_err());
+        let refusal = refusal_for_current_staging();
+        assert_eq!(
+            refusal["reason"], "configured_target_unavailable",
+            "{refusal}"
+        );
+        assert_eq!(git(&linked, ["rev-parse", "HEAD"]).stdout, prior);
+        assert_eq!(git(&offline, ["rev-parse", "HEAD"]).stdout, prior);
+        assert_eq!(git(&alternate, ["rev-parse", "HEAD"]).stdout, prior);
+        assert!(
+            git(&offline, ["ls-tree", "HEAD", "--", RULE])
+                .stdout
+                .is_empty()
+        );
+        assert!(
+            !tree_journal.exists(),
+            "unobserved target reached attempt custody"
+        );
+        fs::rename(&offline, &bare).unwrap();
+        fs::write(linked.join(RULE), candidate).unwrap();
+        assert_eq!(
+            git(&linked, ["show", &format!(":{RULE}")]).stdout,
+            candidate.as_bytes()
+        );
+        let snapshot = source.snapshot().unwrap();
+        let review_input = || DeclaredVerificationPreflightInput {
+            purpose: DeclaredVerificationPurpose::Execute,
+            root: &linked,
+            work_item_id: WI,
+            runtime: &runtime,
+            snapshot: &snapshot,
+            caller: None,
+        };
+        let prepared = cockpit_repository::governance::declared_rule_review::prepare_managed_rule_review_subject(review_input())
+            .unwrap().unwrap();
+        let reviewed = prepared
+            .review_configured_publication_candidates(&review_input())
+            .unwrap();
+        assert_eq!(reviewed.verified_cases(), 3);
+        assert_eq!(reviewed.prior_tip(), exact_prior);
+        Some(reviewed.gate_digest().to_owned())
+    } else {
+        None
+    };
+    if fixture_case == FixturePublication::UnderBusinessDeny {
+        let reserved = candidate.replace("effect = \"publish\"", "effect = \"rule_maintenance\"");
+        fs::write(linked.join(RULE), reserved).unwrap();
+        git(&linked, ["add", "--", RULE]);
+        let rejected = if mcp {
+            let result = call_submission_mcp(&linked, json!({"workItemId":WI,"apply":true}));
+            assert_eq!(result["isError"], true, "{result}");
+            result["structuredContent"].clone()
+        } else {
+            let result = run(&linked, &["submit-project-rule", "--work-item", WI]);
+            assert!(!result.status.success(), "{result:?}");
+            serde_json::from_slice(&result.stdout).unwrap()
+        };
+        assert_eq!(
+            rejected["reason"], "rule_maintenance_reserved",
+            "{rejected}"
+        );
+        assert_eq!(rejected["effect"], "rule_maintenance", "{rejected}");
+        assert_eq!(git(&linked, ["rev-parse", "HEAD"]).stdout, prior);
+        assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
+        assert_eq!(
+            git(&bare, ["show", &format!("HEAD:{RULE}")]).stdout,
+            baseline.as_bytes()
+        );
+        assert!(
+            !tree_journal.exists(),
+            "reserved admin rule reached attempt custody"
+        );
+        fs::write(linked.join(RULE), candidate).unwrap();
+        git(&linked, ["add", "--", RULE]);
+    }
     let local_endpoint = configured_local_rule_owner_target(&linked);
     if fixture_case == FixturePublication::ReceiptUnavailable {
         let endpoint = local_endpoint.as_ref().unwrap();
@@ -1083,6 +1243,10 @@ grant = "{digest}"
         let report = &result["structuredContent"];
         assert_eq!(report["state"], "published");
         assert_eq!(report["hostAccessControl"], false);
+        if fixture_case == FixturePublication::UnderBusinessDeny {
+            assert_eq!(report["effect"], "rule_maintenance");
+            assert_eq!(report["ordinaryPublishAuthorityGranted"], false);
+        }
         report["revision"].as_str().unwrap().to_owned()
     } else if cli {
         let bad = run(
@@ -1107,6 +1271,10 @@ grant = "{digest}"
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["state"], "published");
         assert_eq!(report["hostAccessControl"], false);
+        if fixture_case == FixturePublication::UnderBusinessDeny {
+            assert_eq!(report["effect"], "rule_maintenance");
+            assert_eq!(report["ordinaryPublishAuthorityGranted"], false);
+        }
         report["revision"].as_str().unwrap().to_owned()
     } else {
         let omitted = run(&linked, &["submit-project-rule", "--work-item", WI]);
@@ -1146,6 +1314,26 @@ grant = "{digest}"
         candidate.as_bytes()
     );
     assert_eq!(git(&alternate, ["rev-parse", "HEAD"]).stdout, prior);
+    if fixture_case == FixturePublication::FirstRule {
+        let exact_prior = std::str::from_utf8(&prior).unwrap().trim();
+        assert_eq!(
+            git(
+                &bare,
+                ["rev-list", "--count", &format!("{exact_prior}..HEAD")]
+            )
+            .stdout,
+            b"1\n"
+        );
+        assert_eq!(
+            git(&bare, ["diff", "--name-status", exact_prior, "HEAD"]).stdout,
+            format!("A\t{RULE}\n").as_bytes()
+        );
+        assert!(matches!(
+            read_configured_rule_review_base(&linked),
+            Ok(ConfiguredRuleReviewBase::Current { oid, rules_digest, .. })
+                if oid == revision && rules_digest == cockpit_core::Digest::sha256_bytes(candidate.as_bytes())
+        ));
+    }
     if let Some(fixture) = ssh {
         assert_eq!(
             fs::read_to_string(fixture.join("sends"))
@@ -1204,6 +1392,9 @@ grant = "{digest}"
             cockpit_core::Digest::sha256_bytes(candidate.as_bytes()).as_str()
         );
         assert_eq!(verified["runtime"], runtime.runtime_digest.as_str());
+        if let Some(expected) = &first_rule_gate {
+            assert_eq!(verified["gate"], expected.as_str());
+        }
         assert_eq!(
             verified["reference"],
             cockpit_core::Digest::sha256_bytes(b"refs/heads/main").as_str()

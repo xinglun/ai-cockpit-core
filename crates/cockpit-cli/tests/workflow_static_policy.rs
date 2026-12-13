@@ -1031,8 +1031,8 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "GIT_CONFIG_GLOBAL: /tmp/unexpected",
         ),
         (
-            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
-            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 46\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 46\n",
         ),
         ("mac-run-role'\n", "mac-precompile'\n"),
         (

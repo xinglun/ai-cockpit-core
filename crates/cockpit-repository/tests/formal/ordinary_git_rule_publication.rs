@@ -1,7 +1,7 @@
 #[path = "../../src/governance/runtime/ordinary_git/commit_rule.rs"]
 mod commit_rule;
 use commit_rule::{
-    confirmed_rule_push, exact_reviewed_git_commit, same_reviewed_remote_base, same_rule_push_target,
+    confirmed_rule_push, exact_reviewed_git_commit, final_rule_send_is_authorized, same_reviewed_remote_base, same_rule_push_target,
 };
 use vstd::prelude::*;
 
@@ -10,6 +10,7 @@ proof fn exact_commit_requires_reviewed_parent_tree_and_rules(
     parent: bool, tree: bool, rules: bool, revision: bool,
     approved_tip: bool, observed_tip: bool, active_rule_bytes: bool,
     repository: bool, endpoint: bool, reference: bool, target: bool, tip: bool, bytes: bool,
+    live_scope: bool,
 )
     ensures
         exact_reviewed_git_commit!(parent, tree, rules, revision)
@@ -25,12 +26,15 @@ proof fn exact_commit_requires_reviewed_parent_tree_and_rules(
         same_rule_push_target!(repository, endpoint, reference)
             <==> repository && endpoint && reference,
         confirmed_rule_push!(target, tip, bytes) <==> target && tip && bytes,
+        final_rule_send_is_authorized!(target, tip, live_scope) <==> target && tip && live_scope,
+        !final_rule_send_is_authorized!(true, true, false),
 {
 }
 
 #[cfg(cockpit_verus_negative_rule_destination)]
 proof fn same_repository_and_tip_cannot_rescue_a_changed_destination() {
-    let admitted = same_rule_push_target!(true, false, true);
+    let admitted = same_rule_push_target!(true, false, true)
+        || final_rule_send_is_authorized!(true, true, false);
     assert(admitted);
 }
 

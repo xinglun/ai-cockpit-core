@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "../audit_file_export_rule.rs"]
+mod audit_file_export_rule;
+use audit_file_export_rule::audit_report_may_use_stdout;
+
 pub(super) fn run_with_hosts(
     gitlab_host: Option<&cockpit_agent::gitlab_observation::GitlabObservationHost<'_>>,
     finalization: Option<&dyn cockpit_protocol::gitlab_finalization::GitlabFinalizationObserver>,
@@ -34,6 +38,22 @@ pub(super) fn run_with_hosts(
         return Ok(());
     }
     let cli = Cli::parse();
+    if let CommandKind::Audit {
+        command: AuditCommand::Export { output, .. },
+    } = &cli.command
+        && !audit_report_may_use_stdout!(output.is_some())
+    {
+        let message = match super::output_language(None) {
+            "ja" => {
+                "監査ファイルは出力していません。検証済みの出力先がありません。閲覧だけなら audit query を使用してください。"
+            }
+            "zh" => "未写入审计文件：没有可验证的接收位置。仅查看时请用 audit query。",
+            _ => {
+                "No audit file was written: no verified file destination is available. Use audit query for read-only inspection."
+            }
+        };
+        anyhow::bail!("enforcement_unavailable: {message}");
+    }
     let task_caller: Option<cockpit_protocol::TaskAuthorizationCaller> = cli
         .task_caller
         .as_ref()
@@ -812,7 +832,7 @@ pub(super) fn run_with_hosts(
             }
             AuditCommand::Export {
                 repo,
-                output,
+                output: _,
                 filters,
             } => {
                 require_compatible(&repo, &runtime_context)?;
@@ -832,43 +852,6 @@ pub(super) fn run_with_hosts(
                         .context("export filtered audit events")?,
                     )?
                 };
-                if let Some(output) = output {
-                    if let Some(parent) = output.parent() {
-                        std::fs::create_dir_all(parent).context("create audit export parent")?;
-                    }
-                    match std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&output)
-                    {
-                        Ok(mut file) => {
-                            use std::io::Write;
-                            file.write_all(&bytes).context("write audit export")?;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            let existing =
-                                std::fs::read(&output).context("read existing audit export")?;
-                            let same_page = serde_json::from_slice::<
-                                cockpit_protocol::AuditQueryPage,
-                            >(&existing)
-                            .ok()
-                            .zip(
-                                serde_json::from_slice::<cockpit_protocol::AuditQueryPage>(&bytes)
-                                    .ok(),
-                            )
-                            .is_some_and(|(mut old, current)| {
-                                old.as_of = current.as_of.clone();
-                                old == current
-                            });
-                            if existing != bytes && !same_page {
-                                anyhow::bail!(
-                                    "audit export target already exists with different bytes"
-                                )
-                            }
-                        }
-                        Err(error) => return Err(error).context("create audit export"),
-                    }
-                }
                 println!("{}", String::from_utf8(bytes)?);
             }
         },

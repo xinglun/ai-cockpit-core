@@ -19,8 +19,8 @@ mod readback_rule;
 use readback_rule::managed_rule_confirmed_readback;
 mod commit_rule;
 use commit_rule::{
-    confirmed_rule_push, exact_reviewed_git_commit, same_reviewed_remote_base,
-    same_rule_push_target,
+    confirmed_rule_push, exact_reviewed_git_commit, final_rule_send_is_authorized,
+    same_reviewed_remote_base, same_rule_push_target,
 };
 
 use cockpit_core::{
@@ -52,6 +52,12 @@ impl OrdinaryRuleTarget {
             self.reference == observed.reference
         )
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PRE_RULE_TRANSPORT_TEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub struct OrdinaryRulePush<'a> {
@@ -95,14 +101,15 @@ impl<'a> OrdinaryRulePush<'a> {
         source: &Path,
         final_commit: ImportedFinalCommit<'_>,
     ) -> LocalOrdinaryGitSend {
-        self.send_configured_once(source, final_commit, None)
+        self.send_configured_once(source, final_commit, None, || true)
     }
 
-    fn send_configured_once(
+    pub(super) fn send_configured_once(
         self,
         source: &Path,
         final_commit: ImportedFinalCommit<'_>,
         exact_rule: Option<&Digest>,
+        scope_is_current: impl FnOnce() -> bool,
     ) -> LocalOrdinaryGitSend {
         use LocalOrdinaryGitSend::{Confirmed, Refused, Unconfirmed};
         if final_commit.revision() != self.revision {
@@ -120,30 +127,42 @@ impl<'a> OrdinaryRulePush<'a> {
         };
         let (ConfiguredRuleReviewBase::Current { oid, .. }
         | ConfiguredRuleReviewBase::NoProjectRules { oid }) = base;
-        if !same_rule_push_target!(
-            locator.repository_id == self.target.repository.as_str(),
-            locator.endpoint == self.target.endpoint,
-            Digest::sha256_bytes(locator.full_ref.as_bytes()) == self.target.reference
-        ) || oid != self.observed_prior_tip
-        {
-            return Refused;
-        }
         let Ok(git) = GitRepository::discover(source) else {
             return Refused;
         };
+        let route_current = same_rule_push_target!(
+            locator.repository_id == self.target.repository.as_str(),
+            locator.endpoint == self.target.endpoint,
+            Digest::sha256_bytes(locator.full_ref.as_bytes()) == self.target.reference
+        );
+        let tip_current = oid == self.observed_prior_tip;
+        if !route_current || !tip_current {
+            return Refused;
+        }
+        let scope_at_transport = || {
+            #[cfg(test)]
+            PRE_RULE_TRANSPORT_TEST_HOOK.with(|cell| {
+                if let Some(hook) = cell.borrow_mut().take() {
+                    hook();
+                }
+            });
+            final_rule_send_is_authorized!(route_current, tip_current, scope_is_current())
+        };
         let sent = if let Some(ssh) = cockpit_git::CanonicalSshTarget::parse(&locator.url) {
-            final_commit.send_bound_configured_ssh_branch_once(
+            final_commit.send_bound_configured_ssh_branch_once_if_current(
                 &git,
                 &locator.remote,
                 &ssh,
                 &locator.full_ref,
+                scope_at_transport,
             )
         } else {
-            final_commit.send_bound_local_branch_once(
+            final_commit.send_bound_local_branch_once_if_current(
                 &git,
                 &locator.remote,
                 &locator.url,
                 &locator.full_ref,
+                scope_at_transport,
             )
         };
         if sent != Confirmed {

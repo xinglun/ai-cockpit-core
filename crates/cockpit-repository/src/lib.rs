@@ -1303,6 +1303,8 @@ pub enum VerificationCheckpointFailureScope {
 
 #[derive(Debug, Error)]
 pub enum ObserverError {
+    #[error("rule maintenance at {path} is controlled by AI Cockpit, not object-project rules")]
+    ReservedProjectRuleMaintenance { path: PathBuf },
     #[error("failed to read repository entry {path}: {source}")]
     Read {
         path: PathBuf,
