@@ -33,6 +33,8 @@ mod adopter_upgrade_report_finish;
 mod adopter_windows_cleanup;
 mod build_artifacts;
 mod ci_aggregate;
+#[path = "../../ci_failure_record.rs"]
+mod ci_failure_record;
 mod formula_smoke_server;
 mod homebrew_smoke;
 mod isolation_fallback;
@@ -904,10 +906,34 @@ fn run(
         }
         Command::VerifyMacosRuntime { target } => build_artifacts::verify_macos_runtime(&target)?,
         Command::SealPlatformHelper { lane } => build_artifacts::seal_platform_helper(&lane)?,
-        Command::RunHomebrewSmoke { dist, target } => homebrew_smoke::run(&dist, &target)?,
+        Command::RunHomebrewSmoke { dist, target } => {
+            let result = homebrew_smoke::run(&dist, &target);
+            if result.is_err() {
+                ci_failure_record::record(
+                    "homebrew_smoke",
+                    Some(&target),
+                    "smoke_failed",
+                    None,
+                    &[],
+                    false,
+                );
+            }
+            result?;
+        }
         Command::VerifyPreviewNativeInstall { target } => preview_install::run(&target)?,
         Command::RunSmokeArchive { dist, target } => {
-            return build_artifacts::run_smoke_archive(&dist, &target);
+            let result = build_artifacts::run_smoke_archive(&dist, &target);
+            if result.is_err() {
+                ci_failure_record::record(
+                    "archive_smoke",
+                    Some(&target),
+                    "smoke_failed_before_exit",
+                    None,
+                    &[],
+                    false,
+                );
+            }
+            return result;
         }
         Command::FormulaArchiveReference { manifest, target } => {
             let manifest = ReleaseManifest::parse_str(&fs::read_to_string(manifest)?)?;

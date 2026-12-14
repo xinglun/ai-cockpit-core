@@ -720,7 +720,9 @@ pub(super) fn write_workspace_failure_diagnostic(
             "testedRevision": tested_revision,
             "complete": false,
             "state": if detail.0.is_some() { "reported" } else { "evidence_unavailable" },
-            "failure": detail.0
+            "failure": detail.0,
+            "failedGroups": detail.1.as_ref().map(|batch| &batch.groups),
+            "failedGroupsTruncated": detail.1.as_ref().map(|batch| batch.truncated)
         }),
     )
 }

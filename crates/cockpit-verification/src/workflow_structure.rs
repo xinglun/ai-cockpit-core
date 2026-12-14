@@ -51,6 +51,10 @@ pub use action_references::validate_release_action_references;
 mod mac_release_strip;
 pub use mac_release_strip::validate_macos_release_strip_tooling;
 
+#[path = "workflow_structure/workflow_observer.rs"]
+mod workflow_observer;
+pub use workflow_observer::validate_workflow_observer;
+
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
 const MAX_DEPTH: usize = 64;

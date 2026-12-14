@@ -241,6 +241,13 @@ fn external_default_feature_consumer_cannot_compile_test_support_seam() {
         ),
     )
     .expect("write external Cargo manifest");
+    let workspace_lock = dependency_path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("verification crate belongs to the workspace")
+        .join("Cargo.lock");
+    fs::copy(workspace_lock, project.path().join("Cargo.lock"))
+        .expect("seed the external probe with the prefetched workspace dependency versions");
     fs::write(
         source_dir.join("main.rs"),
         "use cockpit_verification::{TestCompletedWorktreeObservation, run_composition_with_test_completed_worktree_observation};\nfn main() {}\n",

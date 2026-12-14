@@ -1,5 +1,10 @@
 #[cfg(target_os = "macos")]
+#[path = "../../../../crates/cockpit-cli/src/ci_failure_record.rs"]
+mod ci_failure_record;
+#[cfg(target_os = "macos")]
 mod macos_child_receiver;
+#[cfg(target_os = "macos")]
+mod macos_comparison;
 #[cfg(target_os = "macos")]
 mod macos_lane_receipt;
 

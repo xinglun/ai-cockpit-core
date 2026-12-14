@@ -23,6 +23,7 @@ const TRUSTED_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/no_warnings.rs",
+    "crates/cockpit-cli/src/ci_failure_record.rs",
 ];
 const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
 

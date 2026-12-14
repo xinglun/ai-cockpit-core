@@ -2059,6 +2059,13 @@ fn check_warning_policy_source(root: &Path, include_artifact_policy: bool) -> Re
     if include_artifact_policy {
         check_artifact_download_policy(&ci)?;
     }
+    let observer = read_normalized_text(&root.join(".github/workflows/workflow-observation.yml"))?;
+    let release = read_normalized_text(&root.join(".github/workflows/release.yml"))?;
+    cockpit_verification::workflow_structure::validate_workflow_observer(
+        &observer,
+        &[&ci, &release],
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(())
 }
 
@@ -2164,6 +2171,26 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         r#"run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'"#,
         "macOS warning scanner must come from immutable workflow tools",
     )?;
+    for (job, entry) in [
+        ("windows-runtime-suites", " check-command -- cargo "),
+        ("macos-workspace-shards", " mac-run-role"),
+    ] {
+        let body = job_block(ci, job)?.lines().collect::<Vec<_>>();
+        cockpit_release::workflow_targets::check_native_failure_diagnostics(&body, |step| {
+            step.iter()
+                .filter(|line| line.trim_start().starts_with("run: "))
+                .any(|line| line.contains(entry))
+        })
+        .map_err(anyhow::Error::msg)?;
+    }
+    let mac_shards = job_block(ci, "macos-workspace-shards")?
+        .lines()
+        .collect::<Vec<_>>();
+    cockpit_release::workflow_targets::check_native_comparison_observation(&mac_shards, |step| {
+        step.iter()
+            .any(|line| line.trim_start().starts_with("run: ") && line.contains(" mac-run-role"))
+    })
+    .map_err(anyhow::Error::msg)?;
     let windows = job_block(ci, "windows-runtime-suites")?;
     let windows_runner = r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo "#;
     require_contains(

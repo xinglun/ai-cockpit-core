@@ -376,6 +376,18 @@ pub(crate) fn run_smoke_archive(dist: &Path, target: &str) -> Result<ExitCode, B
         }
         let status = command.status()?;
         if !status.success() {
+            crate::ci_failure_record::record(
+                if argument == "--version" {
+                    "archive_version"
+                } else {
+                    "archive_help"
+                },
+                Some(target.rust_target),
+                "command_failed",
+                status.code(),
+                &[],
+                false,
+            );
             eprintln!("staged Runtime {argument} failed: {status}");
             return Ok(ExitCode::from(
                 status

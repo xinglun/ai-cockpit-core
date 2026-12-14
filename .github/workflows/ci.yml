@@ -937,6 +937,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 85
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: windows-${{ matrix.suite }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -986,6 +989,12 @@ jobs:
       - name: verify Windows repository boundaries
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service'
+      - name: verify Windows recovery retry with isolated Git author
+        if: matrix.suite == 'boundaries'
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: NUL
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test recovery_decision -- --exact source_and_runtime_change_require_retry_before_verification_execution --test-threads=1'
       - name: verify Windows bounded task authorization
         if: matrix.suite == 'boundaries'
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
@@ -1039,6 +1048,14 @@ jobs:
             target/ci-revision-binding.json
             target/windows-suite-result.json
           if-no-files-found: warn
+          retention-days: 7
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-windows-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
           retention-days: 7
 
   windows-runtime:
@@ -1253,6 +1270,10 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: macos-${{ matrix.role }}
+      CI_COMPARISON_DIAGNOSTIC_DIR: target/ci-comparison-observations
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1331,6 +1352,24 @@ jobs:
           MAC_SUMMARY_PLAN: ${{ steps.mac_summary_plan.outcome }}
           MAC_SUMMARY_RUN: ${{ steps.mac_summary_run.outcome }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-quality-summary'
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-macos-${{ matrix.role }}-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload native Mac comparison observations
+        continue-on-error: true
+        if: success() && hashFiles('target/ci-comparison-observations/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-comparison-macos-${{ matrix.role }}-${{ github.run_attempt }}
+          path: target/ci-comparison-observations/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   macos-workspace-cleanup:
     needs: [macos-workspace-authority, macos-workspace-shards]

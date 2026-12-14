@@ -52,3 +52,7 @@ path = "src/release_close.rs"
 [[bin]]
 name = "cockpit-ci-stage-release-source"
 path = "src/stage_release_source.rs"
+
+[[bin]]
+name = "cockpit-ci-workflow-observation"
+path = "src/workflow_observation.rs"

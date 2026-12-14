@@ -2731,10 +2731,23 @@ fn missing_native_execution_checkpoint_pair_rejects_fact_parent_and_old_profile_
             |_, _, _| Ok(()),
         )
         .unwrap();
-        assert!(fresh.receipt.passed);
+        let receipt = fresh.receipt;
+        assert!(!receipt.passed, "missing {missing} must hold execution");
         assert_eq!(
-            fresh.receipt.processes_spawned, 1,
+            receipt.nodes_reused, 0,
             "the other profile cache must not bypass mandatory proof refusal"
+        );
+        assert_eq!(
+            receipt.processes_spawned, 0,
+            "the original execution has no complete terminal proof"
+        );
+        let record = &receipt.execution_records[0];
+        assert!(!record.spawned);
+        let diagnostic = hex::decode(&record.stderr_hex).unwrap();
+        let diagnostic = std::str::from_utf8(&diagnostic).unwrap();
+        assert!(
+            diagnostic.contains("verification_restart_held"),
+            "{diagnostic}"
         );
     }
 }

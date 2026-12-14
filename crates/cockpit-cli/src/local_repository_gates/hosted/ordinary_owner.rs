@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
 use super::*;
-use crate::workspace_package_runner::owned_failure::OwnedWorkspaceFailure;
+use crate::workspace_package_runner::owned_failure::{
+    OwnedWorkspaceFailure, OwnedWorkspaceFailures,
+};
 use rustix::{
     fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create},
     process::{Pid, Signal, kill_process},
@@ -31,7 +33,10 @@ const OWNER_SEALS: SealFlags = SealFlags::WRITE
 
 #[derive(Debug, thiserror::Error)]
 #[error("bounded Workspace failure: {0:?}")]
-pub(super) struct WorkspaceFailureDiagnostic(pub(super) Option<OwnedWorkspaceFailure>);
+pub(super) struct WorkspaceFailureDiagnostic(
+    pub(super) Option<OwnedWorkspaceFailure>,
+    pub(super) Option<OwnedWorkspaceFailures>,
+);
 
 #[derive(Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -116,6 +121,11 @@ pub(crate) fn dispatch_delegated_owner() -> Option<i32> {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("ordinary owner refused or did not complete: {error:#}");
+            if let Some(failures) = error.downcast_ref::<OwnedWorkspaceFailures>()
+                && let Ok(line) = failures.line()
+            {
+                eprintln!("{line}");
+            }
             if let Some(failure) = error.downcast_ref::<OwnedWorkspaceFailure>()
                 && let Ok(line) = failure.line()
             {
@@ -299,24 +309,27 @@ impl OwnerProcess {
         Ok(())
     }
 
-    fn failure_details(&self) -> Option<(&'static str, Option<OwnedWorkspaceFailure>)> {
-        const DETAIL_LIMIT: u64 = 4096;
+    fn failure_details(&self) -> Option<(&'static str, WorkspaceFailureDiagnostic)> {
+        let limit = OwnedWorkspaceFailures::MAX_FRAME_BYTES as u64 + 4096;
         let bytes = self.stderr.metadata().ok()?.len();
-        let start = bytes.saturating_sub(DETAIL_LIMIT);
+        let start = bytes.saturating_sub(limit);
         let mut tail = vec![0; usize::try_from(bytes.saturating_sub(start)).ok()?];
         self.stderr.read_exact_at(&mut tail, start).ok()?;
-        let content = std::str::from_utf8(&tail).ok()?.strip_suffix('\n')?;
-        let (preceding, stage) = content.rsplit_once('\n')?;
-        let stage = OwnerFailureStage::from_marker(stage)?;
-        let detail = if self.lane == OwnedOrdinaryLane::Workspace && stage == "workspace_execution"
-        {
-            preceding
-                .rsplit_once('\n')
-                .and_then(|(_, line)| OwnedWorkspaceFailure::parse(line))
-        } else {
-            None
-        };
-        Some((stage, detail))
+        let mut lines = tail.strip_suffix(b"\n")?.rsplit(|byte| *byte == b'\n');
+        let stage = OwnerFailureStage::from_marker(std::str::from_utf8(lines.next()?).ok()?)?;
+        let (first, batch) =
+            if self.lane == OwnedOrdinaryLane::Workspace && stage == "workspace_execution" {
+                let first = OwnedWorkspaceFailure::parse(std::str::from_utf8(lines.next()?).ok()?);
+                let batch = lines
+                    .next()
+                    .and_then(|line| std::str::from_utf8(line).ok())
+                    .and_then(OwnedWorkspaceFailures::parse)
+                    .filter(|batch| batch.groups.first() == first.as_ref());
+                (first, batch)
+            } else {
+                (None, None)
+            };
+        Some((stage, WorkspaceFailureDiagnostic(first, batch)))
     }
 
     fn request_stop(&mut self) {
@@ -471,7 +484,9 @@ fn observe_pair_with_progress(
             for owner in &mut owners {
                 owner.observe()?;
                 if let Some(status) = owner.terminal.filter(|status| !status.success()) {
-                    let (stage, detail) = owner.failure_details().unwrap_or(("unclassified", None));
+                    let (stage, detail) = owner
+                        .failure_details()
+                        .unwrap_or(("unclassified", WorkspaceFailureDiagnostic(None, None)));
                     let error = anyhow::anyhow!(
                         "ordinary {} worker failed (exit={:?}, signal={:?}, stage={})",
                         owner.lane.name(),
@@ -480,7 +495,7 @@ fn observe_pair_with_progress(
                         stage
                     );
                     return Err(if owner.lane == OwnedOrdinaryLane::Workspace {
-                        error.context(WorkspaceFailureDiagnostic(detail))
+                        error.context(detail)
                     } else {
                         error
                     });
@@ -569,6 +584,19 @@ mod tests {
             ),
         };
         writeln!(std::io::stderr(), "raw untrusted stderr must not escape").unwrap();
+        let another = OwnedWorkspaceFailure::Group {
+            id: "cockpit-cli/test/second_fixture".into(),
+            timed_out: false,
+            reason: crate::workspace_package_runner::GroupFailureReason::CommandFailed,
+            exit_code: Some(102),
+            signal: None,
+            test_observation: None,
+        };
+        let batch = OwnedWorkspaceFailures {
+            groups: vec![red.clone(), another],
+            truncated: false,
+        };
+        writeln!(std::io::stderr(), "{}", batch.line().unwrap()).unwrap();
         writeln!(std::io::stderr(), "{}", red.line().unwrap()).unwrap();
         writeln!(
             std::io::stderr(),
@@ -621,7 +649,7 @@ mod tests {
                     .join("target/repository-gate-diagnostics/ordinary-workspace-failure.log"),
             )
             .unwrap();
-            assert!(bytes.len() < 1024);
+            assert!(bytes.len() < 2048);
             assert!(!String::from_utf8_lossy(&bytes).contains("raw untrusted stderr"));
             assert!(
                 !repository
@@ -637,11 +665,18 @@ mod tests {
         assert_eq!(exported["failure"]["timed_out"], false);
         assert_eq!(exported["failure"]["reason"], "command_failed");
         assert_eq!(exported["failure"]["exit_code"], 101);
+        assert_eq!(exported["failedGroups"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            exported["failedGroups"][1]["id"],
+            "cockpit-cli/test/second_fixture"
+        );
+        assert_eq!(exported["failedGroups"][1]["exit_code"], 102);
+        assert_eq!(exported["failedGroupsTruncated"], false);
         assert_eq!(
             exported["failure"]["test_observation"]["reportedFailedCase"],
             "fixture::expected_red"
         );
-        let missing = read(&WorkspaceFailureDiagnostic(None));
+        let missing = read(&WorkspaceFailureDiagnostic(None, None));
         assert_eq!(missing["state"], "evidence_unavailable");
         assert!(missing["failure"].is_null());
     }

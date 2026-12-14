@@ -28,6 +28,7 @@ fn fixture() -> (TempDir, PathBuf) {
         "tests/ci/development-check/src/main.rs",
         "tests/ci/workflow-tools.rs",
         ".github/workflows/release.yml",
+        ".github/workflows/workflow-observation.yml",
         ".github/actions/hci-formal/action.yml",
         "crates/cockpit-cli/src/work_item_selection.rs",
         "crates/cockpit-cli/src/work_item_selection/release.rs",

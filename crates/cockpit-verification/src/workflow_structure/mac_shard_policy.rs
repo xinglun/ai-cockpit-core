@@ -125,6 +125,26 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
                     toolchains.push((index, fields));
                 }
                 if fields.contains_key("continue-on-error") {
+                    let env = job.get("env").map(Node::map).transpose()?;
+                    let report_directory = env
+                        .map(|env| scalar(env, "CI_COMPARISON_DIAGNOSTIC_DIR"))
+                        .transpose()?
+                        .flatten();
+                    let with = fields.get("with").map(Node::map).transpose()?;
+                    let path = with.map(|with| scalar(with, "path")).transpose()?.flatten();
+                    let comparison_only = name == WORKERS
+                        && uses.starts_with("actions/upload-artifact@")
+                        && scalar(fields, "continue-on-error")? == Some("true")
+                        && report_directory.is_some_and(|directory| {
+                            path == Some(format!("{directory}/*.json").as_str())
+                        })
+                        && path.is_some_and(|glob| {
+                            scalar(fields, "if").ok().flatten()
+                                == Some(format!("success() && hashFiles('{glob}') != ''").as_str())
+                        });
+                    if comparison_only {
+                        continue;
+                    }
                     return Err("Mac workflow action cannot fail open".into());
                 }
             }

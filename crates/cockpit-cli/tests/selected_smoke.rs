@@ -114,6 +114,39 @@ fn selected_linux_release_smoke_runs_the_verified_archive_executable() {
         String::from_utf8_lossy(&smoke.stdout).trim(),
         format!("cockpit-release {VERSION}")
     );
+    let failure_path = scratch.path().join("failure-diagnostics");
+    let missing_archive = Command::new(helper)
+        .arg("run-smoke-archive")
+        .arg("--dist")
+        .arg(&dist)
+        .args(["--target", OTHER_TARGET])
+        .env("CI_FAILURE_DIAGNOSTIC_DIR", &failure_path)
+        .env("CI_FAILURE_DIAGNOSTIC_SCOPE", "fixture-native-smoke")
+        .env("GITHUB_SHA", "a".repeat(40))
+        .env("GITHUB_ACTION", "fixture_step")
+        .env("GITHUB_RUN_ID", "42")
+        .env("GITHUB_RUN_ATTEMPT", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        missing_archive.status.code(),
+        Some(1),
+        "{missing_archive:?}"
+    );
+    let entries = fs::read_dir(&failure_path)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(entries[0].path()).unwrap()).unwrap();
+    assert_eq!(record["stage"], "archive_smoke");
+    assert_eq!(record["target"], OTHER_TARGET);
+    assert_eq!(record["reason"], "smoke_failed_before_exit");
+    assert_eq!(record["complete"], false);
+    assert_eq!(record["coverageClaimed"], false);
+    assert_eq!(record["runId"], 42);
+    assert!(record.get("stderr").is_none());
     let wrong_target = verify_archive(OTHER_TARGET);
     assert_eq!(wrong_target.status.code(), Some(1), "{wrong_target:?}");
     assert!(wrong_target.stdout.is_empty(), "{wrong_target:?}");

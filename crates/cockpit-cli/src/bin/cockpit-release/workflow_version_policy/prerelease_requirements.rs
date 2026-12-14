@@ -218,6 +218,12 @@ pub(super) const SOURCE_QUALITY_ROUTE: &[Requirement] = &[
 
 pub(super) const RELEASE_SOURCE_IDENTITY: &[Requirement] = &[
     Requirement(
+        Substring(
+            "--manifest-path target/release-provider-driver-source/tests/ci/repository-prechecks/Cargo.toml -- release-fresh-run",
+        ),
+        "publication must reject job-only reruns even if the initial input preflight is reused",
+    ),
+    Requirement(
         Substring("--bin cockpit-ci-verify-release-helper -- provider-identity-policy"),
         "release identity must bind Cargo.lock",
     ),

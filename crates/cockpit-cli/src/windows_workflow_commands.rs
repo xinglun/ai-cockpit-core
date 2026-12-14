@@ -20,7 +20,7 @@ pub(crate) fn windows_workflow_suite(cargo: &str) -> &'static str {
     }
 }
 
-pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 15] = [
+pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 16] = [
     "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
     "cargo test --locked -p cockpit-release --test archive",
     "cargo test --locked -p cockpit-agent --all-targets",
@@ -28,6 +28,7 @@ pub(crate) const WINDOWS_WORKFLOW_COMMANDS: [&str; 15] = [
     "cargo test --locked -p cockpit-cli --test verify -- --exact wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item --test-threads=1",
     "cargo test --locked -p cockpit-cli --test usage -- --exact process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged --test-threads=1",
     "cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service",
+    "cargo test --locked -p cockpit-repository --test recovery_decision -- --exact source_and_runtime_change_require_retry_before_verification_execution --test-threads=1",
     "cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1",
     "cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1",
     "cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1",

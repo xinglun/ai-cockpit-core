@@ -216,7 +216,10 @@ pub(super) fn run(prepared: &Prepared, mode: Mode, deadline: Instant) -> Result<
                 if let Err(diagnostic) = write_workspace_failure_diagnostic(
                     &prepared.repository,
                     &binding.tested_revision,
-                    &super::ordinary_owner::WorkspaceFailureDiagnostic(detail),
+                    &super::ordinary_owner::WorkspaceFailureDiagnostic(
+                        detail,
+                        error.downcast_ref::<crate::workspace_package_runner::owned_failure::OwnedWorkspaceFailures>().cloned(),
+                    ),
                 ) {
                     eprintln!("Linux workspace failure diagnostic unavailable: {diagnostic:#}");
                 }

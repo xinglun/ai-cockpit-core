@@ -5,6 +5,45 @@ use serde_json::Value;
 
 const MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILURE:";
 const MAX_DETAIL_BYTES: usize = 768;
+const MAX_GROUPS: usize = 16;
+const BATCH_MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILED_GROUPS:";
+
+#[derive(Clone, Debug, Serialize, Deserialize, thiserror::Error)]
+#[serde(deny_unknown_fields)]
+#[error("retained bounded owned Workspace group failures")]
+pub(crate) struct OwnedWorkspaceFailures {
+    pub(crate) groups: Vec<OwnedWorkspaceFailure>,
+    pub(crate) truncated: bool,
+}
+
+impl OwnedWorkspaceFailures {
+    pub(crate) const MAX_FRAME_BYTES: usize = (MAX_DETAIL_BYTES + 1) * MAX_GROUPS + 256;
+
+    pub(crate) fn line(&self) -> anyhow::Result<String> {
+        Ok(format!("{BATCH_MARKER}{}", serde_json::to_string(self)?))
+    }
+
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let bytes = line.strip_prefix(BATCH_MARKER)?;
+        if bytes.len() > Self::MAX_FRAME_BYTES {
+            return None;
+        }
+        let batch = serde_json::from_str::<Self>(bytes).ok()?;
+        let distinct = batch
+            .groups
+            .iter()
+            .filter_map(|group| match group {
+                OwnedWorkspaceFailure::Group { id, .. } if group.valid() => Some(id),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        (!batch.groups.is_empty()
+            && batch.groups.len() <= MAX_GROUPS
+            && distinct.len() == batch.groups.len()
+            && (!batch.truncated || batch.groups.len() == MAX_GROUPS))
+            .then_some(batch)
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case", tag = "phase", deny_unknown_fields)]
@@ -45,23 +84,28 @@ impl OwnedWorkspaceFailure {
             return None;
         }
         let value = serde_json::from_str::<Self>(bytes).ok()?;
-        match &value {
+        value.valid().then_some(value)
+    }
+
+    fn valid(&self) -> bool {
+        match self {
             Self::Group {
                 id,
+                signal,
                 test_observation,
                 ..
-            } if !valid_id(id)
-                || test_observation
-                    .as_ref()
-                    .and_then(|obs| obs.reported_failed_case.as_deref())
-                    .is_some_and(|name| !valid_failed_case(name))
-                || test_observation
-                    .as_ref()
-                    .is_some_and(|obs| !valid_fork_join_observation(obs)) =>
-            {
-                None
+            } => {
+                valid_id(id)
+                    && signal.is_none_or(|code| (1..=127).contains(&code))
+                    && test_observation
+                        .as_ref()
+                        .and_then(|obs| obs.reported_failed_case.as_deref())
+                        .is_none_or(valid_failed_case)
+                    && test_observation
+                        .as_ref()
+                        .is_none_or(valid_fork_join_observation)
             }
-            _ => Some(value),
+            _ => true,
         }
     }
 }
@@ -86,12 +130,20 @@ pub(super) fn valid_id(id: &str) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(super) fn first_failed_group(
     report: &Value,
     expected: &[TestGroup],
 ) -> Option<OwnedWorkspaceFailure> {
+    failed_groups(report, expected)?.groups.into_iter().next()
+}
+
+pub(super) fn failed_groups(
+    report: &Value,
+    expected: &[TestGroup],
+) -> Option<OwnedWorkspaceFailures> {
     let groups = report["groups"].as_array()?;
-    groups.iter().zip(expected).find_map(|(group, known)| {
+    let mut failed = groups.iter().zip(expected).filter_map(|(group, known)| {
         if group["id"] != known.id || !valid_id(&known.id) || group["state"] != "failed" {
             return None;
         }
@@ -106,9 +158,22 @@ pub(super) fn first_failed_group(
                 .as_i64()
                 .filter(|signal| (1..=127).contains(signal))
                 .and_then(|signal| i32::try_from(signal).ok()),
-            test_observation: serde_json::from_value(group["failedObservation"].clone()).ok(),
+            test_observation: serde_json::from_value::<FailedTestObservation>(
+                group["failedObservation"].clone(),
+            )
+            .ok()
+            .filter(valid_fork_join_observation)
+            .filter(|observation| {
+                observation
+                    .reported_failed_case
+                    .as_deref()
+                    .is_none_or(valid_failed_case)
+            }),
         })
-    })
+    });
+    let groups = failed.by_ref().take(MAX_GROUPS).collect::<Vec<_>>();
+    let truncated = failed.next().is_some();
+    (!groups.is_empty()).then_some(OwnedWorkspaceFailures { groups, truncated })
 }
 
 #[cfg(test)]

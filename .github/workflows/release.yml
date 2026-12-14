@@ -873,6 +873,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 45
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -911,6 +914,14 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           tools/cockpit-release run-homebrew-smoke --dist dist --target "$TARGET"
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-macos-${{ matrix.target }}-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   smoke_linux:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
@@ -929,6 +940,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 35
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-linux-${{ matrix.target }}
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -956,6 +970,14 @@ jobs:
         run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
       - name: Verify and run Linux archive
         run: tools/cockpit-release run-smoke-archive --dist dist --target ${{ matrix.target }}
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-linux-${{ matrix.target }}-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   smoke_windows:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
@@ -964,6 +986,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 45
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-windows-x86_64-pc-windows-msvc
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -991,6 +1016,14 @@ jobs:
         run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/gate-plan-artifact/platform-verifier/Cargo.toml" --target-dir "$RUNNER_TEMP/release-helper-verifier"
       - name: Verify and run Windows archive
         run: ./tools/cockpit-release.exe run-smoke-archive --dist dist --target x86_64-pc-windows-msvc
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-windows-x86_64-pc-windows-msvc-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   staged_adopter_acceptance:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
@@ -1639,6 +1672,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
+      - name: Require fresh publication evidence before writing a Release
+        shell: bash
+        run: cargo run --locked --offline --quiet --manifest-path target/release-provider-driver-source/tests/ci/repository-prechecks/Cargo.toml -- release-fresh-run
       - name: Recheck immutable tag and provider Release identity
         shell: bash
         id: release_identity

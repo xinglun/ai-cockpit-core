@@ -1745,7 +1745,7 @@ mod pending_retry_material_preflight_cycle {
         WorkItemStartOptions, apply_work_item_contract_amendment, attach,
         checkpoint_work_item_with_caller, confirm_profile_update, finish_work_item_with_caller,
         plan_work_item_material_review, preflight_work_item_with_runtime_report,
-        preflight_work_item_with_task_authorization, record_recovery_decision,
+        preflight_work_item_with_task_authorization, record_recovery_decision_with_caller,
         record_verification_with_caller, record_work_item_governance_controls_with_caller,
         record_work_item_governance_controls_with_runtime,
         record_work_item_material_review_with_caller, repository_id, resolve_verification_route,
@@ -2098,7 +2098,14 @@ mod pending_retry_material_preflight_cycle {
                 }
             }
         }
-        record_recovery_decision(&case.root, WI, &retry, &case.runtime).unwrap();
+        record_recovery_decision_with_caller(
+            &case.root,
+            WI,
+            &retry,
+            &case.runtime,
+            Some(&case.caller),
+        )
+        .unwrap();
         let retry_summary = read(&case.summary);
         let receipt_path = case
             .root

@@ -57,6 +57,7 @@ fn static_policy_fixture() -> (TempDir, PathBuf) {
         "tests/ci/development-check/src/main.rs",
         "tests/ci/workflow-tools.rs",
         ".github/workflows/release.yml",
+        ".github/workflows/workflow-observation.yml",
         ".github/actions/hci-formal/action.yml",
         "crates/cockpit-cli/src/work_item_selection.rs",
         "crates/cockpit-cli/src/work_item_selection/release.rs",
@@ -1743,7 +1744,19 @@ fn workflow_windows_repository_library_isolates_fixture_git_config() {
         "          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: NUL",
         "          GIT_CONFIG_GLOBAL: NUL",
     ] {
-        let changed = original.replacen(key, "          UNRELATED_ENV: ignored", 1);
+        let start = original
+            .find("        id: repository_library_first\n")
+            .unwrap();
+        let rest = &original[start..];
+        let end = rest.find("\n      - ").unwrap();
+        let shard = &rest[..end];
+        assert!(shard.contains(key));
+        let changed = format!(
+            "{}{}{}",
+            &original[..start],
+            shard.replacen(key, "          UNRELATED_ENV: ignored", 1),
+            &rest[end..]
+        );
         assert_ne!(original, changed);
         fs::write(&path, changed).unwrap();
         let result = policy(&root);
@@ -2585,22 +2598,9 @@ fn workflow_ordinary_no_history_phase_uses_the_real_resolver_in_an_isolated_git_
 
 #[test]
 fn workflow_warning_and_artifact_policy_keeps_the_original_failure_order() {
-    let fixture = tempfile::tempdir().expect("artifact declaration fixture");
-    let source = source_root();
-    let root = fixture.path();
+    let (_fixture, root) = static_policy_fixture();
+    let root = root.as_path();
     let workflow = ".github/workflows/ci.yml";
-    for relative in [
-        workflow,
-        ".github/workflows/release.yml",
-        "crates/cockpit-cli/src/local_repository_gates.rs",
-        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
-        "crates/cockpit-cli/src/repository_gate_report.rs",
-        "crates/cockpit-cli/src/workspace_package_runner.rs",
-        "crates/cockpit-cli/src/main.rs",
-        "crates/cockpit-cli/src/dispatch/gate_routing.rs",
-    ] {
-        copy_fixture_path(&source, root, relative);
-    }
     let path = root.join(workflow);
     let original = fs::read_to_string(&path).unwrap();
     let run = |phase| {

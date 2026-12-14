@@ -269,6 +269,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
             format!("{launcher} native"),
         );
     }
+    let started = Instant::now();
     let mut child = launch.spawn()?;
     plan["parent"] = child.id().into();
     let mut handshake = child
@@ -292,20 +293,45 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
     let exit = super::no_warnings::finish_spawned_command(child, false, None);
     done.store(true, Ordering::Release);
-    let observed = receiver
-        .join()
-        .map_err(|_| anyhow::anyhow!("Mac observer receiver panicked"))??;
-    let checked = check(&plan, mode, &expected, observed);
-    if exit != 0 {
-        if let Err(error) = checked {
-            eprintln!("Mac child completion not accepted: {error:#}");
+    let observed = match receiver.join() {
+        Ok(Ok(observed)) => observed,
+        result => {
+            super::ci_failure_record::record(
+                "macos_child_observation",
+                None,
+                "observer_unavailable",
+                Some(exit),
+                &[],
+                false,
+            );
+            return result
+                .map_err(|_| anyhow::anyhow!("Mac observer receiver panicked"))?
+                .map(|_| exit);
         }
+    };
+    let checked = check(&plan, mode, &expected, observed);
+    if let Err(error) = checked {
+        super::ci_failure_record::record(
+            "macos_child_observation",
+            None,
+            "observed_completion_rejected",
+            Some(exit),
+            &[],
+            false,
+        );
+        if exit != 0 {
+            eprintln!("Mac child completion not accepted: {error:#}");
+            return Ok(exit);
+        }
+        return Err(error);
+    }
+    if exit != 0 {
         return Ok(exit);
     }
-    checked?;
     if let Some(pending) = pending {
         pending.success()?;
     }
+    super::macos_comparison::retain(&plan, mode, started.elapsed(), expected.len());
     eprintln!("Mac observed {} exact child completions", expected.len());
     Ok(0)
 }

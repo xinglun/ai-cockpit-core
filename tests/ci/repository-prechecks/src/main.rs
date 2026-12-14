@@ -222,6 +222,21 @@ fn main() {
     };
     let mut arguments = env::args_os().skip(1).peekable();
     if arguments
+        .next_if(|argument| argument == "release-fresh-run")
+        .is_some()
+    {
+        let result = if arguments.next().is_some() {
+            Err("release-fresh-run does not accept additional arguments".into())
+        } else {
+            release_input::validate_fresh_attempt()
+        };
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if arguments
         .peek()
         .is_some_and(|argument| argument == "release-input")
     {
