@@ -44,6 +44,13 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
                 .all(|job| !job.contains_key("continue-on-error")),
         "Linux quality jobs must remain mandatory for their admitted routes",
     )?;
+    for job in [main, workspace, completion] {
+        let permissions = field(job, "permissions")?.map()?;
+        require(
+            permissions.len() == 1 && text(permissions, "contents")? == "read",
+            "Linux quality lanes must use read-only contents permissions",
+        )?;
+    }
     let guard = named_step(completion, CONFIRM)?;
     require(
         same_expression(text(guard, "if")?, FAILURE_GUARD)

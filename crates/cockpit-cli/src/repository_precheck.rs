@@ -943,12 +943,11 @@ fn check_hosted_verification_artifact_contract(
         "ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}",
         "workspace package coverage must verify the bound gate plan",
     )?;
-    if coverage_step
-        .lines()
-        .any(|line| line.trim_start().starts_with("if:"))
-    {
-        bail!("workspace package coverage must check actual selection after successful execution");
-    }
+    require_exact_line(
+        coverage_step,
+        "if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'",
+        "workspace package coverage must check actual selection after successful execution",
+    )?;
     require_exact_line(
         coverage_step,
         "run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt",
@@ -1203,7 +1202,7 @@ fn check_hosted_verification_artifact_contract(
         ),
         (
             gate_receipt_upload,
-            "if: always()",
+            "if: always() && steps.quality_repository_gates.outputs.linux_quality_split != 'true'",
             "deterministic gate receipt artifact contract changed",
         ),
         (
@@ -1776,7 +1775,7 @@ fn check_ordinary_no_history_route(_source: &Path) -> Result<()> {
 
 fn check_quality_source_declarations(root: &Path, ci: &str) -> Result<()> {
     check_hosted_native_receipt_gate(root)?;
-    let quality_permissions = section(ci, "  quality:", "  windows-runtime-suites:")?;
+    let quality_permissions = job_block(ci, "quality")?;
     if !quality_source_read_permission(quality_permissions) {
         bail!("quality source must declare read-only contents permission");
     }

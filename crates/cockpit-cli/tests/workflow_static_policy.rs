@@ -669,8 +669,8 @@ fn workflow_static_policy_preserves_workspace_coverage_check() {
             "workspace package coverage must use the Rust receipt file check",
         ),
         (
-            "name: verify workspace package coverage receipt\n        id: workspace_coverage".to_owned(),
-            "name: verify workspace package coverage receipt\n        if: false".to_owned(),
+            "if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
+            "if: false\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
             "workspace package coverage must check actual selection after successful execution",
         ),
     ] {
