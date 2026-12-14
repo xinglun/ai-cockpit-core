@@ -17,6 +17,10 @@ capabilityClaims:
 
 ## 维护者流程
 
+### 工作分支和发布分支
+
+工作分支的普通 CI 通过后合并到 `main`，再清理已合并的分支。从更新后的基线切出独立发布分支，全量新跑 Release 验证；发布特有的问题在该分支修复并重验。确认公开版本与下载后，把修复合回 `main`，清理发布分支。保留 PR、标签和发布记录。
+
 ### Outcome 展示
 
 如何阅读结果摘要或查看完整审计记录，见[Outcome 报告](../reference/outcome-report.zh-CN.md)。
@@ -143,8 +147,8 @@ adopter acceptance。
 
 发布前，`staged_adopter_acceptance` 把下载的 candidate archive、manifest 与 checksums
 绑定到 source `HEAD`，执行规范 adopter lifecycle、isolation checks 与 cleanup proof。
-独立的 `staged_adopter_upgrade_acceptance` 使用上一公开 Release 升级到该 staged target。
-publish 依赖这两个 job。其 receipt 记录 `stagedCandidate: true` 和
+同一台 Linux runner 上，另一个分片验证从上一公开 Release 升级到该 staged target。
+两路均须完成才能发布。其 receipt 记录 `stagedCandidate: true` 和
 `releasePublished: false`，不会改写 provider Release truth。
 
 持久化 adopter acceptance 基线：`aarch64-apple-darwin`。每个公开版本均须以持久化在仓库中的公开二进制验收回执建立该基线。
@@ -212,9 +216,10 @@ Release truth。迁移验收 artifact 与 adopter 安装路径分开维护。
 
 所选 Runtime 必须支持迁移 harness 所需的回执字段。
 
-发布前 staged N-1 job 使用公开 N-1 archive 与 staged candidate archive，不使用源码构建
-或任意 verification command。发布后，release workflow 会在 publication handoff 之后用独立的
-`adopter_upgrade_acceptance` job 执行。正式全量发布的 `from_tag` 必须与 provider API 查得的紧邻稳定公开版
+发布前 staged N-1 分片 使用公开 N-1 archive 与 staged candidate archive，不使用源码构建
+或任意 verification command。发布交接后，`adopter_acceptance` 在同一台 Linux runner 上
+独立运行公开版安装与升级，并各自保留证据。独立公开版验收只执行升级。
+正式全量发布的 `from_tag` 必须与 provider API 查得的紧邻稳定公开版
 一致，排除草稿和预发布。只有确认是首次发布时才可省略，并记为 `adopterAcceptance: not_applicable`。
 独立测试更早的版本对只使用已公开的制品，不计作正式 N−1，也不发布或关闭 WI。验收失败也会上传 `acceptance.json`、各步骤 JSON/stderr、两个 Runtime
 identity 记录和 `SHA256SUMS`。

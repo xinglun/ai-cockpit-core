@@ -17,6 +17,10 @@ capabilityClaims:
 
 ## メンテナー向けの手順
 
+### 作業ブランチとリリースブランチ
+
+作業ブランチは CI が通過してから `main` にマージし、マージ済みブランチを整理します。更新した `main` からリリースブランチを切り、独立した全量検証とリリース固有の修正をそこで行います。公開版とダウンロードを確認した後、リリース修正を `main` に戻してブランチを整理します。PR、タグ、リリースの記録は残します。
+
 ### Outcome の表示
 
 要約と完全な監査表示の切替は、[Outcome の読み方](../reference/outcome-report.ja.md)を参照してください。
@@ -147,8 +151,9 @@ duplicate/missing、digest mismatch は fail closed です。既存の staged/pu
 
 publication 前に `staged_adopter_acceptance` は download 済み candidate archive、manifest、
 checksums を source `HEAD` に bind し、canonical adopter lifecycle、isolation checks、cleanup
-proof を実行します。別の `staged_adopter_upgrade_acceptance` は直前の public Release から
-staged target への upgrade を行います。publish は両 job に依存します。receipt は
+proof を実行します。同じ Linux ランナー内で、アップグレードの分片が直前の public
+Release から staged target への移行を検証します。公開には両方の検証完了が必要です。
+receipt は
 `stagedCandidate: true` と `releasePublished: false` を記録し、provider Release truth を
 書き換えません。
 
@@ -180,10 +185,11 @@ Migration acceptance artifact は adopter の installation path とは分離し�
 
 移行ハーネスに必要な記録フィールドをサポートする Runtime を使います。
 
-publication 前の staged N-1 job は public N-1 archive と staged candidate archive を使い、
-source build や任意 verification command に置換しません。publication 後、release workflow は
-publication handoff の後に独立した
-`adopter_upgrade_acceptance` で実行します。全体公開の `from_tag` は、provider API で確定した
+publication 前の staged N-1 検証 は public N-1 archive と staged candidate archive を使い、
+source build や任意 verification command に置換しません。publication handoff の後は、
+`adopter_acceptance` が一つの Linux runner 上でインストールとアップグレードを独立して
+実行し、それぞれの証跡を残します。独立した公開版の検証ではアップグレードのみを実行します。
+全体公開の `from_tag` は、provider API で確定した
 直前の安定公開版（draft・prerelease を除く）と一致させます。初回公開と確認できた場合に限り省略し、
 `adopterAcceptance: not_applicable` を記録します。旧版ペアの独立検証は公開済み artifact のみを使い、
 正式 N−1・公開・close には使いません。失敗時も

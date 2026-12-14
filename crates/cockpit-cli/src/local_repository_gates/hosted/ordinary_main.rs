@@ -77,7 +77,6 @@ pub(super) fn receive_owned(bytes: &[u8]) -> Result<Value> {
             report: "target/repository-gates.json".into(),
             contract_gate_report: None,
             release_plan: None,
-            ordinary_fanout: None,
             shadow: ShadowPolicy {
                 runtime_shadow_policy_bin: Some(source.join(shadow_path)),
                 runtime_shadow_policy_sha256: Some(shadow_digest.trim_end_matches('\n').into()),

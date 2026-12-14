@@ -172,17 +172,17 @@ fn release_workflow_first_source_rerun_orders_staged_install_and_refreshes_publi
     };
     assert!(job("publish").contains("staged_adopter_acceptance"));
     assert!(job("publish").contains("smoke_homebrew, smoke_linux, smoke_windows"));
-    let install = job("adopter_acceptance");
-    assert!(install.contains("needs.publish_handoff.result == 'success'"));
-    assert!(install.contains("actions: read"));
-    assert_eq!(install.matches("INPUT_FROM_TAG:").count(), 3);
-    assert_eq!(install.matches("RELEASE_PLAN_MODE:").count(), 3);
-    let upgrade = job("adopter_upgrade_acceptance");
-    assert!(
-        upgrade
-            .contains("plan_mode == 'source_only_release' && github.event.inputs.from_tag != ''")
-    );
-    assert!(upgrade.contains("Record N-1 not-applicable result"));
+    let public = job("adopter_acceptance");
+    assert!(public.contains("needs.publish_handoff.result == 'success'"));
+    assert!(public.contains("actions: read"));
+    assert!(public.contains("plan_mode == 'independent_public_acceptance'"));
+    assert!(public.contains("run-public-pair"));
+    assert!(public.contains("steps.public_pair.outputs.install"));
+    assert!(public.contains("steps.public_pair.outputs.upgrade"));
+    assert!(public.contains("upload_public_install"));
+    assert!(public.contains("upload_public_upgrade"));
+    assert!(public.contains("INPUT_FROM_TAG:"));
+    assert!(public.contains("RELEASE_PLAN_MODE:"));
     let version = job("post_release_version_consistency");
     assert!(
         version

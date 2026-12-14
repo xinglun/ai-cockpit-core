@@ -1094,153 +1094,10 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 65
-    env:
-      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
-      CI_FAILURE_DIAGNOSTIC_SCOPE: release-staged-install
-      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Checkout immutable release source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
-          path: release-source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: 1.100.1
-      - name: Download the exact same-run staged acceptance driver
-        if: >-
-          needs.release_preflight.outputs.staged_driver_run_id == github.run_id &&
-          needs.release_preflight.outputs.staged_driver_workflow_revision == github.workflow_sha &&
-          needs.release_preflight.outputs.staged_driver_attempt != '' &&
-          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) > 0 &&
-          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) <= fromJSON(github.run_attempt) &&
-          needs.release_preflight.outputs.staged_driver_artifact_id != ''
-        id: download_staged_driver
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}
-          path: ${{ runner.temp }}/staged-release-driver-download
-      - name: Reject missing staged driver provenance
-        id: missing_staged_driver
-        if: steps.download_staged_driver.outcome != 'success'
-        run: /usr/bin/false
-      - name: Confirm the staged driver is a regular file
-        id: staged_driver_source_mode
-        run: '/usr/bin/test -f "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper"'
-      - name: Verify the exact staged driver checksum
-        id: verify_staged_driver
-        shell: '/usr/bin/sha256sum --strict --check "{0}"'
-        run: |
-          ${{ needs.release_preflight.outputs.staged_driver_sha256 }}  ${{ runner.temp }}/staged-release-driver-download/cockpit-ci-verify-release-helper
-      - name: Install the verified staged acceptance driver
-        id: install_staged_driver
-        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        id: staged_candidate_download
-        with:
-          name: ai-cockpit-candidate
-          path: dist
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        id: staged_helper_download
-        with:
-          name: cockpit-release-tool-ubuntu-x86_64
-          path: tools
-      - name: Restore the exact staged adopter artifact on rerun
-        id: restore_attempt
-        if: github.run_attempt > 1
-        env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
-          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
-          CANDIDATE_DIR: ${{ github.workspace }}/dist
-        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install restore'
-      - name: Run staged candidate adopter acceptance
-        id: staged_install
-        timeout-minutes: 45
-        env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
-          GH_TOKEN: ${{ github.token }}
-          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
-          RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
-          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
-          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
-          CANDIDATE_DIR: ${{ github.workspace }}/dist
-        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install run'
-      - name: Seal staged adopter attempt binding
-        id: seal_staged_install
-        if: always() && steps.install_staged_driver.outcome == 'success'
-        env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
-          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
-          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
-          CANDIDATE_DIR: ${{ github.workspace }}/dist
-        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install seal'
-      - name: Upload staged adopter acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: staged-adopter-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/staged-adopter-acceptance/
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 30
-      - name: Checkout immutable source for release failure diagnostics
-        if: failure()
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: target/release-diagnostic-source
-          persist-credentials: false
-      - name: Compile immutable release diagnostic recorder
-        id: release_failure_recorder
-        if: failure()
-        shell: bash
-        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/release-diagnostic-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-release-diagnostics.exe"
-      - name: Record release failure stages
-        id: release_failure_diagnostics
-        if: failure() && steps.release_failure_recorder.outcome == 'success'
-        shell: bash
-        env:
-          COCKPIT_OUTCOME_staged_install: ${{ steps.staged_install.outcome }}
-          COCKPIT_OUTCOME_seal_staged_install: ${{ steps.seal_staged_install.outcome }}
-          COCKPIT_OUTCOME_download_staged_driver: ${{ steps.download_staged_driver.outcome }}
-          COCKPIT_OUTCOME_missing_staged_driver: ${{ steps.missing_staged_driver.outcome }}
-          COCKPIT_OUTCOME_staged_driver_source_mode: ${{ steps.staged_driver_source_mode.outcome }}
-          COCKPIT_OUTCOME_verify_staged_driver: ${{ steps.verify_staged_driver.outcome }}
-          COCKPIT_OUTCOME_install_staged_driver: ${{ steps.install_staged_driver.outcome }}
-          COCKPIT_OUTCOME_staged_candidate_download: ${{ steps.staged_candidate_download.outcome }}
-          COCKPIT_OUTCOME_staged_helper_download: ${{ steps.staged_helper_download.outcome }}
-          COCKPIT_OUTCOME_restore_attempt: ${{ steps.restore_attempt.outcome }}
-        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure staged_install seal_staged_install download_staged_driver missing_staged_driver staged_driver_source_mode verify_staged_driver install_staged_driver staged_candidate_download staged_helper_download restore_attempt'
-      - name: Upload bounded native failure diagnostics
-        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ci-failure-release-staged-install-${{ github.run_attempt }}
-          path: target/ci-failure-diagnostics/*.json
-          if-no-files-found: error
-          retention-days: 7
-
-  staged_adopter_upgrade_acceptance:
-    if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight, release_preflight]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
     timeout-minutes: 70
     env:
       CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
-      CI_FAILURE_DIAGNOSTIC_SCOPE: release-staged-upgrade
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-staged-pair
       VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1308,8 +1165,18 @@ jobs:
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade resolve-pair'
+      - name: Restore the exact staged adopter artifact on rerun
+        id: restore_staged_install
+        if: github.run_attempt > 1
+        env:
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
+          RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
+          CANDIDATE_DIR: ${{ github.workspace }}/dist
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install restore'
       - name: Restore the exact staged N-1 artifact on rerun
-        id: restore_attempt
+        id: restore_staged_upgrade
         if: github.run_attempt > 1
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
@@ -1320,31 +1187,39 @@ jobs:
           FROM_TAG: ${{ steps.staged_release_pair.outputs.from_tag }}
           TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade restore'
-      - name: Run public-to-staged N-1 acceptance
-        id: staged_upgrade
+      - name: Run staged installation and upgrade on the same runner
+        id: staged_pair
         timeout-minutes: 45
-        if: steps.staged_release_pair.outputs.from_tag != ''
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
-          RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
+          INSTALL_RESUME_ACCEPTANCE: ${{ steps.restore_staged_install.outputs.resume }}
+          UPGRADE_RESUME_ACCEPTANCE: ${{ steps.restore_staged_upgrade.outputs.resume }}
           FROM_TAG: ${{ steps.staged_release_pair.outputs.from_tag }}
           TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist
-        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade run'
-      - name: Record staged N-1 not-applicable result
-        id: staged_upgrade_not_applicable
-        if: steps.staged_release_pair.outputs.from_tag == ''
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" run-staged-pair'
+      - name: Seal staged adopter attempt binding
+        id: seal_staged_install
+        if: always() && steps.install_staged_driver.outcome == 'success'
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
-          TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist
-        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade record-not-applicable'
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install seal'
+      - name: Upload staged adopter acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: staged-adopter-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staged-adopter-acceptance/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
       - name: Seal staged N-1 attempt binding
         id: seal_staged_upgrade
         if: always() && steps.install_staged_driver.outcome == 'success'
@@ -1382,10 +1257,10 @@ jobs:
         if: failure() && steps.release_failure_recorder.outcome == 'success'
         shell: bash
         env:
-          COCKPIT_OUTCOME_staged_release_pair: ${{ steps.staged_release_pair.outcome }}
-          COCKPIT_OUTCOME_staged_upgrade: ${{ steps.staged_upgrade.outcome }}
-          COCKPIT_OUTCOME_staged_upgrade_not_applicable: ${{ steps.staged_upgrade_not_applicable.outcome }}
+          COCKPIT_OUTCOME_staged_pair: ${{ steps.staged_pair.outcome }}
           COCKPIT_OUTCOME_seal_staged_upgrade: ${{ steps.seal_staged_upgrade.outcome }}
+          COCKPIT_OUTCOME_staged_release_pair: ${{ steps.staged_release_pair.outcome }}
+          COCKPIT_OUTCOME_seal_staged_install: ${{ steps.seal_staged_install.outcome }}
           COCKPIT_OUTCOME_download_staged_driver: ${{ steps.download_staged_driver.outcome }}
           COCKPIT_OUTCOME_missing_staged_driver: ${{ steps.missing_staged_driver.outcome }}
           COCKPIT_OUTCOME_staged_driver_source_mode: ${{ steps.staged_driver_source_mode.outcome }}
@@ -1393,13 +1268,14 @@ jobs:
           COCKPIT_OUTCOME_install_staged_driver: ${{ steps.install_staged_driver.outcome }}
           COCKPIT_OUTCOME_staged_candidate_download: ${{ steps.staged_candidate_download.outcome }}
           COCKPIT_OUTCOME_staged_helper_download: ${{ steps.staged_helper_download.outcome }}
-          COCKPIT_OUTCOME_restore_attempt: ${{ steps.restore_attempt.outcome }}
-        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure staged_release_pair staged_upgrade staged_upgrade_not_applicable seal_staged_upgrade download_staged_driver missing_staged_driver staged_driver_source_mode verify_staged_driver install_staged_driver staged_candidate_download staged_helper_download restore_attempt'
+          COCKPIT_OUTCOME_restore_staged_install: ${{ steps.restore_staged_install.outcome }}
+          COCKPIT_OUTCOME_restore_staged_upgrade: ${{ steps.restore_staged_upgrade.outcome }}
+        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure staged_pair seal_staged_install seal_staged_upgrade staged_release_pair download_staged_driver missing_staged_driver staged_driver_source_mode verify_staged_driver install_staged_driver staged_candidate_download staged_helper_download restore_staged_install restore_staged_upgrade'
       - name: Upload bounded native failure diagnostics
         if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ci-failure-release-staged-upgrade-${{ github.run_attempt }}
+          name: ci-failure-release-staged-pair-${{ github.run_attempt }}
           path: target/ci-failure-diagnostics/*.json
           if-no-files-found: error
           retention-days: 7
@@ -1764,7 +1640,7 @@ jobs:
 
   attest:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, release_input_preflight]
+    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, release_input_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1793,7 +1669,7 @@ jobs:
       needs.release_input_preflight.outputs.allows_publish == 'true' &&
       ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') ||
        needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery')
-    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]
+    needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -2023,7 +1899,8 @@ jobs:
   adopter_acceptance:
     if: >-
       always() && needs.public_acceptance_driver.result == 'success' &&
-      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
+      ((needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance') ||
+       ((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.publish_handoff.result == 'success' && needs.post_release_helper.result == 'success'))
     needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]
@@ -2032,6 +1909,9 @@ jobs:
       contents: read
       actions: read
     timeout-minutes: 65
+    outputs:
+      install: ${{ steps.public_pair.outputs.install == 'success' && steps.upload_public_install.outcome == 'success' && 'success' || steps.public_pair.outputs.install == 'skipped' && 'skipped' || 'failure' }}
+      upgrade: ${{ steps.public_pair.outputs.upgrade == 'success' && steps.upload_public_upgrade.outcome == 'success' && 'success' || 'failure' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -2058,7 +1938,9 @@ jobs:
         with:
           name: post-release-helper
           path: tools
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - name: Download publication handoff for post-release-only recovery and fresh acceptance
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.release_input_preflight.outputs.plan_mode != 'independent_public_acceptance'
         continue-on-error: ${{ github.run_attempt > 1 }}
         with:
           name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
@@ -2103,7 +1985,7 @@ jobs:
         id: install_public_close_driver
         run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close"'
       - name: Restore publication handoff on rerun
-        if: github.run_attempt > 1
+        if: github.run_attempt > 1 && needs.release_input_preflight.outputs.plan_mode != 'independent_public_acceptance'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2112,7 +1994,9 @@ jobs:
           RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-handoff'
       - name: Restore public install receipt on rerun
-        if: github.run_attempt > 1
+        id: restore_public_install
+        continue-on-error: true
+        if: github.run_attempt > 1 && needs.release_input_preflight.outputs.plan_mode != 'independent_public_acceptance'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2120,127 +2004,9 @@ jobs:
           INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-install'
-      - name: Run public Release adopter acceptance
-        timeout-minutes: 45
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
-          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
-          COCKPIT_RELEASE_BIN: ${{ github.workspace }}/tools/cockpit-release
-          ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
-          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
-        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" public-install'
-      - name: Upload adopter acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-adopter-acceptance/
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 30
-
-  adopter_upgrade_acceptance:
-    if: >-
-      always() && needs.public_acceptance_driver.result == 'success' &&
-      (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') &&
-        needs.publish.result == 'success' &&
-        needs.publish_handoff.result == 'success') ||
-       (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' &&
-        needs.publish.result == 'success' &&
-        needs.publish_handoff.result == 'success') ||
-       (needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance') ||
-       (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' &&
-        needs.publish_handoff.result == 'success' &&
-        needs.post_release_helper.result == 'success'))
-    needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Checkout immutable release source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}
-          path: release-source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-        with:
-          name: cockpit-release-tool-ubuntu-x86_64
-          path: tools
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
-        with:
-          name: post-release-helper
-          path: tools
-      - name: Download publication handoff for tag recovery
-        if: >-
-          (needs.release_input_preflight.outputs.plan_mode == 'normal_release' ||
-           (needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag != '') ||
-           needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery')
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
-          path: handoff
-      - name: Download publication handoff for post-release-only recovery
-        if: needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
-          path: handoff
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: 1.100.1
-      - name: Download the exact same-run public acceptance driver
-        if: >-
-          needs.public_acceptance_driver.outputs.run_id == github.run_id &&
-          needs.public_acceptance_driver.outputs.workflow_revision == github.workflow_sha &&
-          needs.public_acceptance_driver.outputs.attempt != '' &&
-          fromJSON(needs.public_acceptance_driver.outputs.attempt) > 0 &&
-          fromJSON(needs.public_acceptance_driver.outputs.attempt) <= fromJSON(github.run_attempt) &&
-          needs.public_acceptance_driver.outputs.artifact_id != ''
-        id: download_public_driver
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          artifact-ids: ${{ needs.public_acceptance_driver.outputs.artifact_id }}
-          path: ${{ runner.temp }}/public-release-driver-download
-      - name: Reject missing public driver provenance
-        id: missing_public_driver
-        if: steps.download_public_driver.outcome != 'success'
-        run: /usr/bin/false
-      - name: Confirm the public verify driver is a regular file
-        id: public_verify_driver_source_mode
-        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper"'
-      - name: Verify the exact public verify driver checksum
-        id: verify_public_verify_driver
-        shell: '/usr/bin/sha256sum --strict --check "{0}"'
-        run: |
-          ${{ needs.public_acceptance_driver.outputs.sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-verify-release-helper
-      - name: Install the verified public verify driver
-        id: install_public_verify_driver
-        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper"'
-      - name: Confirm the public close driver is a regular file
-        id: public_close_driver_source_mode
-        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close"'
-      - name: Verify the exact public close driver checksum
-        id: verify_public_close_driver
-        shell: '/usr/bin/sha256sum --strict --check "{0}"'
-        run: |
-          ${{ needs.public_acceptance_driver.outputs.close_sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-release-close
-      - name: Install the verified public close driver
-        id: install_public_close_driver
-        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close"'
       - name: Download handoff from the requested publication run
+        id: restore_selected_public_handoff
+        continue-on-error: true
         if: needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance'
         shell: bash
         env:
@@ -2248,6 +2014,8 @@ jobs:
           HANDOFF_RUN_ID: ${{ github.event.inputs.handoff_run_id }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-selected-handoff'
       - name: Restore public upgrade receipt on rerun
+        id: restore_public_upgrade
+        continue-on-error: true
         if: >-
           github.run_attempt > 1 &&
           !(needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '')
@@ -2258,6 +2026,7 @@ jobs:
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" restore-public-upgrade'
       - name: Resolve immutable public Release pair
         id: release_pair
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2266,28 +2035,36 @@ jobs:
           INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
           INPUT_TO_TAG: ${{ github.event.inputs.to_tag }}
         run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close" select-public-pair'
-      - name: Run public-artifact N-1 upgrade acceptance
+      - name: Run public installation and upgrade on the same runner
+        id: public_pair
         timeout-minutes: 45
-        if: steps.release_pair.outputs.from_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
+          INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
+          PUBLIC_INSTALL_READY: ${{ github.run_attempt == 1 || steps.restore_public_install.outcome == 'success' }}
+          PUBLIC_UPGRADE_READY: ${{ steps.release_pair.outcome == 'success' && (github.run_attempt == 1 || (needs.release_input_preflight.outputs.plan_mode == 'source_only_release' && github.event.inputs.from_tag == '') || steps.restore_public_upgrade.outcome == 'success') && (needs.release_input_preflight.outputs.plan_mode != 'independent_public_acceptance' || steps.restore_selected_public_handoff.outcome == 'success') }}
           COCKPIT_RELEASE_BIN: ${{ github.workspace }}/tools/cockpit-release
           ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_TAG: ${{ github.event.inputs.to_tag || github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
           FROM_TAG: ${{ steps.release_pair.outputs.from_tag }}
           TO_TAG: ${{ steps.release_pair.outputs.to_tag }}
           TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}
-        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" public-upgrade'
-      - name: Record N-1 not-applicable result
-        if: steps.release_pair.outputs.from_tag == ''
-        working-directory: ${{ runner.temp }}
-        shell: bash
-        env:
-          TO_TAG: ${{ steps.release_pair.outputs.to_tag }}
-          TARGET: ${{ github.event.inputs.target || 'x86_64-unknown-linux-gnu' }}
-        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" record-public-no-predecessor'
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" run-public-pair'
+      - name: Upload adopter acceptance evidence
+        id: upload_public_install
+        if: always() && needs.release_input_preflight.outputs.plan_mode != 'independent_public_acceptance'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-adopter-acceptance/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
       - name: Upload N-1 upgrade acceptance evidence
+        id: upload_public_upgrade
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -2306,7 +2083,7 @@ jobs:
        needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' ||
        needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' ||
        needs.release_input_preflight.outputs.plan_mode == 'close_only')
-    needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, adopter_upgrade_acceptance, release_input_preflight]
+    needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, release_input_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -2421,13 +2198,13 @@ jobs:
           name: post-release-version-consistency-${{ github.run_id }}-${{ github.run_attempt }}
           path: close-inputs/version
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: always() && needs.adopter_acceptance.result == 'success'
+        if: always() && needs.adopter_acceptance.result != 'cancelled' && needs.adopter_acceptance.outputs.install == 'success'
         continue-on-error: true
         with:
           name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: close-inputs/install
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: always() && needs.adopter_upgrade_acceptance.result == 'success'
+        if: always() && needs.adopter_acceptance.result != 'cancelled' && needs.adopter_acceptance.outputs.upgrade == 'success'
         continue-on-error: true
         with:
           name: release-adopter-upgrade-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -2462,8 +2239,8 @@ jobs:
           COMMIT: ${{ github.sha }}
           HANDOFF: ${{ needs.publish_handoff.result }}
           VERSION_CONSISTENCY: ${{ needs.post_release_version_consistency.result }}
-          INSTALL: ${{ needs.adopter_acceptance.result }}
-          UPGRADE: ${{ needs.adopter_upgrade_acceptance.result }}
+          INSTALL: ${{ needs.adopter_acceptance.result == 'cancelled' && 'cancelled' || needs.adopter_acceptance.result == 'skipped' && 'skipped' || needs.adopter_acceptance.outputs.install || 'failure' }}
+          UPGRADE: ${{ needs.adopter_acceptance.result == 'cancelled' && 'cancelled' || needs.adopter_acceptance.result == 'skipped' && 'skipped' || needs.adopter_acceptance.outputs.upgrade || 'failure' }}
           INPUT_PREFLIGHT: ${{ needs.release_input_preflight.result }}
           PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
           PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}

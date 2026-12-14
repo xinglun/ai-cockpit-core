@@ -614,7 +614,7 @@ const CHECKS: &[Check] = &[
     ),
     Check::Require(
         LinePattern::Contains(
-            "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+            "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
         ),
         "publish must depend on every final gate, including typed preflight",
     ),
@@ -1046,10 +1046,10 @@ mod tests {
             (
                 "publish must depend on every final gate, including typed preflight",
                 &[
-                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
                 ],
                 &[
-                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest]",
+                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest]",
                 ],
             ),
             (

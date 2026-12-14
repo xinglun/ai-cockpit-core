@@ -10,11 +10,7 @@ fn workflow_cargo_test_requires_lock_before_test_arguments() {
         .find_map(|line| line.strip_prefix("channel = "))
         .expect("toolchain channel")
         .trim_matches('"');
-    let workflows = [
-        "cargo test --locked -p cockpit-agent --all-targets",
-        "cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service",
-        "cargo test --locked -p cockpit-core --test conformance -- --test-threads=1",
-    ];
+    let workflows = ["cargo test --locked -p cockpit-core --test conformance -- --test-threads=1"];
     assert_eq!(
         validate_workflow_structure(CI, WorkflowFile::Workflow, Some(channel)),
         Ok(())
@@ -36,5 +32,22 @@ fn workflow_cargo_test_requires_lock_before_test_arguments() {
                 "the actual Cargo launch must reject an unlocked dependency graph: {unlocked}"
             );
         }
+    }
+}
+
+#[test]
+fn windows_native_registry_requires_lock_before_test_arguments() {
+    use super::windows_native_checks::{CHECKS, has_locked_cargo_options};
+    assert_eq!(CHECKS.len(), 16);
+    for check in CHECKS {
+        assert!(has_locked_cargo_options(check.arguments), "{}", check.name);
+        let unlocked = check.arguments.replacen(" --locked", "", 1);
+        assert!(!has_locked_cargo_options(&unlocked));
+        let late = if unlocked.contains(" -- ") {
+            unlocked.replacen(" -- ", " -- --locked ", 1)
+        } else {
+            format!("{unlocked} -- --locked")
+        };
+        assert!(!has_locked_cargo_options(&late));
     }
 }

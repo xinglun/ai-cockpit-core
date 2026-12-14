@@ -30,16 +30,6 @@ fn mapping<'a, 's>(fields: &'a Fields<'s>, name: &str) -> Result<&'a Fields<'s>,
     field(fields, name)?.map()
 }
 
-fn mapping_path<'a, 's>(
-    mut fields: &'a Fields<'s>,
-    names: &[&str],
-) -> Result<&'a Fields<'s>, String> {
-    for &name in names {
-        fields = mapping(fields, name)?;
-    }
-    Ok(fields)
-}
-
 fn canonical_expression(value: &str) -> String {
     let value = value.trim();
     let value = value
@@ -250,10 +240,13 @@ pub fn validate_acceptance_job_wiring(source: &str) -> Result<(), String> {
     let suites = mapping(jobs, "windows-runtime-suites")?;
     needs(suites, &["route", "platform-impact"])?;
     expression(suites, "if", WINDOWS_CONDITION)?;
+    if suites.contains_key("strategy") {
+        return Err("Windows native tests must execute on one hosted runner".into());
+    }
     expression(
-        mapping_path(suites, &["strategy", "matrix"])?,
-        "suite",
-        &format!("fromJSON({WINDOWS_SELECTION})"),
+        mapping(suites, "env")?,
+        "WINDOWS_SELECTED_SUITES",
+        WINDOWS_SELECTION,
     )?;
 
     let windows = mapping(jobs, "windows-runtime")?;

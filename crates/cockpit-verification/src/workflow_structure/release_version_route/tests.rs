@@ -73,16 +73,16 @@ fn deceptive_version_wiring_is_rejected() {
         (
             mutate(
                 RELEASE,
-                "smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
-                "smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]\n    continue-on-error: true",
+                "smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
+                "smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]\n    continue-on-error: true",
             ),
             "publish",
         ),
         (
             mutate(
                 RELEASE,
-                "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
-                "needs: [build, aggregate, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+                "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
+                "needs: [build, aggregate, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
             ),
             "publish: wrong release dependencies",
         ),

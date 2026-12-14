@@ -17,82 +17,10 @@ const TESTED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SOURCE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-#[path = "../src/windows_workflow_commands.rs"]
-mod windows_workflow_commands;
-use windows_workflow_commands::{
-    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
-};
+use cockpit_verification::workflow_structure::windows_native_checks::{CHECKS, WindowsRole};
 
 fn check_windows_workflow(workflow: &str) -> Result<(), String> {
-    let workflow = workflow.replace("\r\n", "\n").replace('\r', "\n");
-    let (_, jobs) = workflow.split_once("jobs:\n").ok_or("CI jobs missing")?;
-    let (_, suites) = jobs
-        .split_once("  windows-runtime-suites:\n")
-        .ok_or("Windows suites job missing")?;
-    let suites = suites
-        .lines()
-        .take_while(|line| {
-            !line
-                .strip_prefix("  ")
-                .and_then(|line| line.trim_end().strip_suffix(':'))
-                .is_some_and(|job| {
-                    !job.is_empty()
-                        && job
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-                })
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    for required in [
-        "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]') }}",
-        "fail-fast: false",
-        "max-parallel: 3",
-    ] {
-        if !suites.contains(required) {
-            return Err(format!("Windows suites must declare {required}"));
-        }
-    }
-
-    let mut commands = Vec::new();
-    for step in suites.split("\n      - ") {
-        let mut matches = step.lines().filter_map(|line| {
-            let command = line.strip_prefix("        run: ")?;
-            (command.contains(" check-command ") && command.contains(" -- cargo "))
-                .then_some(command)
-        });
-        if let Some(command) = matches.next() {
-            let suite = windows_workflow_suite(
-                windows_workflow_cargo_command(command).ok_or("expected native warning runner")?,
-            );
-            if !step.contains(&format!("if: matrix.suite == '{suite}'")) {
-                return Err(format!(
-                    "Windows command is outside suite {suite}: {command}"
-                ));
-            }
-            for command in std::iter::once(command).chain(matches) {
-                let cargo = windows_workflow_cargo_command(command)
-                    .ok_or("expected native warning runner")?;
-                commands.push(cargo);
-            }
-        }
-    }
-    let mut expected = WINDOWS_WORKFLOW_COMMANDS;
-    expected.sort_unstable();
-    commands.sort_unstable();
-    if commands != expected {
-        return Err("Windows command coverage changed".into());
-    }
-    for required in [
-        "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
-        "name: Record successful Windows suite",
-        "target/windows-suite-result.json",
-    ] {
-        if !suites.contains(required) {
-            return Err(format!("Windows suites must declare {required}"));
-        }
-    }
-    Ok(())
+    cockpit_verification::workflow_structure::validate_acceptance_job_wiring(workflow)
 }
 
 const CI_WORKFLOW: &str = include_str!("../../../.github/workflows/ci.yml");
@@ -100,7 +28,8 @@ const CI_WORKFLOW: &str = include_str!("../../../.github/workflows/ci.yml");
 #[test]
 fn windows_cognitive_evaluator_selects_existing_exact_tests() {
     let source = include_str!("cognitive_benefit.rs");
-    let mut scheduled = WINDOWS_WORKFLOW_COMMANDS.into_iter().filter_map(|command| {
+    let mut scheduled = CHECKS.iter().filter_map(|check| {
+        let command = check.arguments;
         command
             .split_once(" --test cognitive_benefit -- --exact --test-threads=1 ")
             .map(|pair| pair.1)
@@ -128,71 +57,35 @@ fn windows_cognitive_evaluator_selects_existing_exact_tests() {
 }
 
 #[test]
-fn windows_workflow_keeps_the_bounded_sibling_matrix() {
+fn windows_workflow_keeps_exact_roles_on_one_native_runner() {
     assert_eq!(check_windows_workflow(CI_WORKFLOW), Ok(()));
+    assert_eq!(CHECKS.len(), 16);
+    assert_eq!(
+        CHECKS
+            .iter()
+            .filter(|check| check.role != WindowsRole::Boundaries)
+            .count(),
+        2
+    );
+    let names = CHECKS
+        .iter()
+        .map(|check| check.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), CHECKS.len());
 }
 
 #[test]
-fn windows_workflow_rejects_command_and_result_contract_drift() {
-    let line = CI_WORKFLOW
-        .split_inclusive('\n')
-        .find(|line| {
-            line.contains("check-command -- cargo test --locked -p cockpit-agent --all-targets")
-        })
-        .expect("Windows agent command");
-    let cases = [
-        (
-            CI_WORKFLOW.replacen(
-                " explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes",
-                "",
-                1,
-            ),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(line, "", 1),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(line, &line.repeat(2), 1),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "if: matrix.suite == 'repository-library-lifecycle'",
-                "if: matrix.suite == 'boundaries'",
-                1,
-            ),
-            "cockpit-repository --lib",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "name: Record successful Windows suite",
-                "name: Record result",
-                1,
-            ),
-            "Record successful Windows suite",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
-                "name: renamed-artifact",
-                1,
-            ),
-            "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
-        ),
-        (
-            CI_WORKFLOW.replace(
-                "target/windows-suite-result.json",
-                "target/renamed-result.json",
-            ),
-            "target/windows-suite-result.json",
-        ),
-    ];
-    for (workflow, expected) in cases {
-        let error = check_windows_workflow(&workflow).expect_err(expected);
-        assert!(error.contains(expected), "{error}");
-    }
+fn windows_workflow_rejects_a_hosted_matrix_or_changed_impact_fallback() {
+    let matrix = CI_WORKFLOW.replace(
+        "  windows-runtime-suites:\n",
+        "  windows-runtime-suites:\n    strategy:\n      matrix:\n        suite: [boundaries]\n",
+    );
+    assert!(check_windows_workflow(&matrix).is_err());
+    let weakened = CI_WORKFLOW.replace(
+        " || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]'",
+        " || '[\"boundaries\"]'",
+    );
+    assert!(check_windows_workflow(&weakened).is_err());
 }
 
 fn binding(event: &str) -> Value {

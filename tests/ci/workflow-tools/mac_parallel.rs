@@ -24,7 +24,13 @@ fn plan(authority: bool) -> Result<i32> {
     let source = path("GITHUB_WORKSPACE")?;
     let temp = path("RUNNER_TEMP")?;
     let cargo = path("CI_MAC_CARGO")?;
-    let authority_dir = temp.join("mac-authority");
+    let authority_dir = if authority {
+        temp.join("mac-authority")
+    } else {
+        env::var_os("CI_MAC_SHARED_AUTHORITY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| temp.join("mac-authority"))
+    };
     if authority {
         fs::create_dir(&authority_dir)?;
     }
@@ -146,7 +152,7 @@ pub(super) fn role() -> Result<i32> {
     for lane in roles {
         let original = local.join(format!("{lane}.json"));
         let result = receipt.join(format!("{lane}.receipt.json"));
-        require_success(
+        let code = status(
             Command::new(path("CI_MAC_WARNING_RUNNER")?)
                 .current_dir(&source)
                 .arg("observe-macos-cargo-plan")
@@ -156,9 +162,114 @@ pub(super) fn role() -> Result<i32> {
                 .arg(local.join("inventory.json"))
                 .arg(&result),
         )?;
+        if code != 0 {
+            return Ok(code);
+        }
         fs::copy(original, receipt.join(format!("{lane}.plan.json")))?;
     }
     Ok(0)
+}
+
+const LOCAL_ROLES: [&str; 3] = ["libraries-docs", "harness-a", "harness-b"];
+
+pub(super) fn local_roles() -> Result<i32> {
+    use std::{num::NonZeroUsize, thread, time::Instant};
+
+    let root = path("RUNNER_TEMP")?.canonicalize()?;
+    let workflow = env::current_exe()?;
+    let deadline = path("CI_MAC_ROLE_DEADLINE")?;
+    let requested = match env::var("COCKPIT_LOCAL_ROLE_SLOTS") {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let (slots, threads) = local_role_batch::capacity(
+        thread::available_parallelism()?,
+        NonZeroUsize::new(LOCAL_ROLES.len()).expect("nonempty Mac role inventory"),
+        requested.as_deref(),
+    )?;
+    let jobs = threads.to_string();
+    println!("Mac local acceptance slots={slots} threads_per_role={threads}");
+    let scratch = root.join("mac-role-work");
+    let short_root = Path::new("/tmp").join(format!(
+        "cockpit-roles-{:x}-{:x}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
+    ));
+    fs::create_dir(&short_root)?;
+    fs::create_dir(&scratch)?;
+    let shards = local_role_batch::partition(&LOCAL_ROLES, slots)
+        .into_iter()
+        .enumerate()
+        .collect::<Vec<_>>();
+    let run_role = |role: &str, target: &Path| -> Option<String> {
+        let run = || -> Result<()> {
+            let work = scratch.join(role);
+            fs::create_dir(&work)?;
+            let tmp = short_root.join(role);
+            fs::create_dir(&tmp)?;
+            let command = |phase: &str| {
+                let mut command = if phase == "mac-worker-plan" {
+                    let mut command = Command::new(&deadline);
+                    command.args(["900", "--"]).arg(&workflow);
+                    command
+                } else {
+                    Command::new(&workflow)
+                };
+                command
+                    .arg(phase)
+                    .env("RUNNER_TEMP", &work)
+                    .env("CI_MAC_SHARED_AUTHORITY", root.join("mac-authority"))
+                    .env("MAC_ROLE", role)
+                    .env("TMPDIR", &tmp)
+                    .env("CARGO_TARGET_DIR", target)
+                    .env("CARGO_BUILD_JOBS", &jobs)
+                    .env("RUST_TEST_THREADS", &jobs)
+                    .env("CI_FAILURE_DIAGNOSTIC_SCOPE", format!("macos-{role}"));
+                command
+            };
+            require_success(&mut command("mac-worker-plan"))
+                .map_err(|error| format!("plan: {error}"))?;
+            require_success(&mut command("mac-run-role"))
+                .map_err(|error| format!("execute: {error}"))?;
+            fs::rename(
+                work.join("mac-role-result"),
+                root.join(format!("mac-role-{role}")),
+            )?;
+            Ok(())
+        };
+        let started = Instant::now();
+        println!("Mac local role {role} started");
+        let result = run().map_err(|error| error.to_string());
+        println!(
+            "Mac local role {role} finished: elapsed_ms={} passed={}",
+            started.elapsed().as_millis(),
+            result.is_ok()
+        );
+        result.err().map(|error| format!("{role}: {error}"))
+    };
+    let failed = local_role_batch::run_roles(&shards, slots, |(shard, roles)| {
+        let target = scratch.join(format!("target-{shard}"));
+        let mut failures = roles
+            .iter()
+            .filter_map(|role| run_role(role, &target))
+            .collect::<Vec<_>>();
+        if target.is_dir()
+            && let Err(error) = fs::remove_dir_all(target)
+        {
+            failures.push(format!("shard {shard} target cleanup: {error}"));
+        }
+        failures
+    })
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    fs::remove_dir_all(&short_root)?;
+    if failed.is_empty() {
+        Ok(0)
+    } else {
+        Err(failed.join("; ").into())
+    }
 }
 
 pub(super) fn aggregate() -> Result<i32> {

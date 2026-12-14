@@ -68,14 +68,11 @@ pub(super) fn check(repo: &Path) -> Result<()> {
         "\n  v1-behavioral-oracle:\n",
     );
     crate::repository_precheck::check_windows_repository_library_registration(windows)?;
-    requires(
-        windows,
-        &[concat!(
-            "- name: verify Windows process and composition lifecycle boundaries\n",
-            "        if: matrix.suite == 'boundaries'\n",
-            r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-verification --lib --test execution --test composition"#
-        )],
-    )?;
+    ensure!(
+        cockpit_verification::workflow_structure::windows_native_checks::CHECKS.iter().any(|check|
+            check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"),
+        "Windows native process and composition coverage must be registered"
+    );
     let dispatcher = fs::read_to_string(repo.join("tests/ci/development-check/src/main.rs"))
         .context("read development dispatcher source")?;
     ensure!(

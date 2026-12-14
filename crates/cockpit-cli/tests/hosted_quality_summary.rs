@@ -65,7 +65,7 @@ fn actual_summary_paths_preserve_red_unknown_and_unstarted_phases() {
             vec![
                 "macOS quality phase evidence",
                 "Bound tested candidate",
-                "exact Mac workspace suite",
+                "exact Mac workspace shards",
             ],
             vec!["All tracked phases succeeded"],
         ),
@@ -146,7 +146,7 @@ fn ordinary_workflow_binds_the_report_to_observed_phase_outcomes_only() {
             ][..],
         ),
         (
-            "macos-workspace-shards",
+            "macos-workspace",
             "mac-quality-summary",
             &[
                 "MAC_SUMMARY_BINDING: ${{ steps.mac_revision_binding.outcome }}",
@@ -181,4 +181,34 @@ fn ordinary_workflow_binds_the_report_to_observed_phase_outcomes_only() {
     }
     let release = fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
     assert!(!release.contains("quality-summary"));
+}
+
+#[test]
+fn mac_local_shard_plan_runs_every_role_and_retains_the_first_red() {
+    let temp = tempfile::tempdir().unwrap();
+    let executable = temp
+        .path()
+        .join(format!("local-role-tests{}", std::env::consts::EXE_SUFFIX));
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let build = Command::new(compiler)
+        .current_dir(root())
+        .args([
+            "--edition=2024",
+            "-D",
+            "warnings",
+            "--test",
+            "tests/ci/workflow-tools.rs",
+            "-o",
+        ])
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let output = Command::new(executable)
+        .arg("local_role_batch::tests::")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result = String::from_utf8(output.stdout).unwrap();
+    assert!(result.contains("4 passed"), "{result}");
 }

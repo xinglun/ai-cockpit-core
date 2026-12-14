@@ -678,40 +678,25 @@ pub fn check_official_targets(workflow: &str) -> Result<(), String> {
             "id: preview_native_install",
         ],
     )?;
-    let staged_bootstrap = [
-        "id: download_staged_driver",
-        "id: missing_staged_driver",
-        "id: staged_driver_source_mode",
-        "id: verify_staged_driver",
-        "id: install_staged_driver",
-        "id: staged_candidate_download",
-        "id: staged_helper_download",
-        "id: restore_attempt",
-    ];
-    for (job, processes) in [
-        (
-            "staged_adopter_acceptance",
-            &[
-                "dispatch-staged install run",
-                "dispatch-staged install seal",
-            ][..],
-        ),
-        (
-            "staged_adopter_upgrade_acceptance",
-            &[
-                "dispatch-staged upgrade resolve-pair",
-                "dispatch-staged upgrade run",
-                "dispatch-staged upgrade record-not-applicable",
-                "dispatch-staged upgrade seal",
-            ][..],
-        ),
-    ] {
-        let required = staged_bootstrap
-            .into_iter()
-            .chain(processes.iter().copied())
-            .collect::<Vec<_>>();
-        check_release_stage_observation(workflow, job, &required)?;
-    }
+    check_release_stage_observation(
+        workflow,
+        "staged_adopter_acceptance",
+        &[
+            "id: download_staged_driver",
+            "id: missing_staged_driver",
+            "id: staged_driver_source_mode",
+            "id: verify_staged_driver",
+            "id: install_staged_driver",
+            "id: staged_candidate_download",
+            "id: staged_helper_download",
+            "id: restore_staged_install",
+            "id: restore_staged_upgrade",
+            "dispatch-staged upgrade resolve-pair",
+            "run-staged-pair",
+            "dispatch-staged install seal",
+            "dispatch-staged upgrade seal",
+        ],
+    )?;
     Ok(())
 }
 
@@ -786,8 +771,8 @@ mod linux_smoke_tests {
 
         for (before, after) in [
             (
-                "COCKPIT_OUTCOME_staged_upgrade: ${{ steps.staged_upgrade.outcome }}",
-                "COCKPIT_OUTCOME_staged_upgrade: ${{ steps.seal_staged_upgrade.outcome }}",
+                "COCKPIT_OUTCOME_staged_pair: ${{ steps.staged_pair.outcome }}",
+                "COCKPIT_OUTCOME_staged_pair: ${{ steps.seal_staged_upgrade.outcome }}",
             ),
             (
                 "ref: ${{ github.workflow_sha }}

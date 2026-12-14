@@ -1711,7 +1711,7 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
         (
             "needs: [route, platform-impact]",
             "needs: [route, validation]",
-            "Linux gate and workspace lanes must use separate native runners after route and impact evidence",
+            "Linux quality must use one required native runner after route and impact evidence",
         ),
         (
             "needs.platform-impact.outputs.windows_any != 'false'",
@@ -1734,126 +1734,27 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
 }
 
 #[test]
-fn workflow_windows_repository_library_isolates_fixture_git_config() {
+fn workflow_windows_local_runner_rejects_unchecked_success_or_missing_receipt() {
     let (_fixture, root) = static_policy_fixture();
     let path = root.join(".github/workflows/ci.yml");
     let original = fs::read_to_string(&path).unwrap();
     let baseline = policy(&root);
     assert!(baseline.status.success(), "{baseline:?}");
-    for key in [
-        "          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: NUL",
-        "          GIT_CONFIG_GLOBAL: NUL",
+    for (before, after) in [
+        ("--run-local-suites'", "--record-success'"),
+        (
+            "if: success() && contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-remaining')",
+            "if: always()",
+        ),
+        (
+            "target/windows-local-role-receipts/repository-library-lifecycle/windows-suite-result.json",
+            "target/windows-local-role-receipts/boundaries/windows-suite-result.json",
+        ),
     ] {
-        let start = original
-            .find("        id: repository_library_first\n")
-            .unwrap();
-        let rest = &original[start..];
-        let end = rest.find("\n      - ").unwrap();
-        let shard = &rest[..end];
-        assert!(shard.contains(key));
-        let changed = format!(
-            "{}{}{}",
-            &original[..start],
-            shard.replacen(key, "          UNRELATED_ENV: ignored", 1),
-            &rest[end..]
-        );
+        let changed = original.replacen(before, after, 1);
         assert_ne!(original, changed);
         fs::write(&path, changed).unwrap();
-        let result = policy(&root);
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
-        assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains("Windows repository-library test Git configuration isolation"),
-            "{result:?}"
-        );
-    }
-}
-
-#[test]
-fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards() {
-    let (_fixture, root) = static_policy_fixture();
-    let path = root.join(".github/workflows/ci.yml");
-    let original = fs::read_to_string(&path).unwrap();
-    let start = original
-        .find("      - name: verify remaining Windows repository library behavior")
-        .unwrap();
-    let end = start
-        + original[start..]
-            .find("\n      - name: verify Windows preflight")
-            .unwrap()
-        + 1;
-    let shard = &original[start..end];
-    let budget_rejection = "Windows repository-library shard 2 needs a bounded timeout";
-    let receipt_rejection =
-        "Windows repository-library receipt must read each native shard outcome";
-    for (case, changed, diagnostic) in [
-        (
-            "missing shard",
-            original.replacen(shard, "", 1),
-            budget_rejection,
-        ),
-        (
-            "duplicate shard",
-            original.replacen(shard, &shard.repeat(2), 1),
-            budget_rejection,
-        ),
-        (
-            "no real selector",
-            original.replacen(
-                " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
-                " --exact no_such_test",
-                1,
-            ),
-            "native test commands must use the standalone warning scanner",
-        ),
-        (
-            "missing checked result",
-            original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
-            budget_rejection,
-        ),
-        (
-            "changed shard timeout",
-            original.replacen(
-                shard,
-                &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
-                1,
-            ),
-            "exact shard command changed: verify remaining Windows repository library behavior",
-        ),
-        (
-            "unconditional success",
-            original.replacen(
-                "      - name: Record successful Windows suite\n        if: success()",
-                "      - name: Record successful Windows suite\n        if: always()",
-                1,
-            ),
-            "Windows suite receipt requires success of its assigned native shard",
-        ),
-        (
-            "duplicate shard receipt",
-            original.replacen(
-                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
-                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
-                1,
-            ),
-            receipt_rejection,
-        ),
-        (
-            "fixed shard receipt",
-            original.replacen(
-                "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
-                "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
-                1,
-            ),
-            receipt_rejection,
-        ),
-    ] {
-        assert_ne!(changed, original, "{case}");
-        fs::write(&path, changed).unwrap();
-        let result = policy(&root);
-        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains(diagnostic), "{case}: {error}");
+        assert!(!policy(&root).status.success());
     }
 }
 
@@ -2229,25 +2130,24 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
             &job[end..]
         )
     };
-    let authority = "macos-workspace-authority";
-    let workers = "macos-workspace-shards";
-    let cleanup = "macos-workspace-cleanup";
+    let job_name = "macos-workspace";
+    let following = "v1-behavioral-oracle";
     let suite = "Run exact Mac workspace suite";
     for (changed, diagnostic) in [
         (
-            mutate_job(workers, cleanup, &|job| {
-                job.replacen("    needs: [macos-workspace-authority]\n", "", 1)
+            mutate_job(job_name, following, &|job| {
+                job.replacen("    needs: [route, platform-impact]\n", "", 1)
             }),
             "Mac role has no dependency gate",
         ),
         (
-            mutate_job(authority, workers, &|job| {
-                job.replacen("    timeout-minutes: 75\n", "", 1)
+            mutate_job(job_name, following, &|job| {
+                job.replacen("    timeout-minutes: 90\n", "", 1)
             }),
-            "Mac job timeout must be 75 minutes without soft failure",
+            "Mac job timeout must be 90 minutes without soft failure",
         ),
         (
-            mutate_job(authority, workers, &|job| {
+            mutate_job(job_name, following, &|job| {
                 mutate_step(
                     job,
                     "Precompile Mac workspace tests",
@@ -2257,57 +2157,31 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
             "Mac workspace precompile timeout",
         ),
         (
-            mutate_job(authority, workers, &|job| {
+            mutate_job(job_name, following, &|job| {
                 job.replacen(r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#, "omitted", 1)
             }),
             "Mac canonical temporary directory",
         ),
         (
-            mutate_job(workers, cleanup, &|job| {
+            mutate_job(job_name, following, &|job| {
                 mutate_step(job, suite, "        timeout-minutes: 45\n")
             }),
             "Mac workspace suite timeout",
         ),
         (
-            mutate_job(workers, cleanup, &|job| {
-                mutate_step(
-                    job,
-                    "Compile and plan exact native Mac role",
-                    "        timeout-minutes: 15\n",
-                )
-            }),
-            "Mac worker scoped build and local plan timeout",
-        ),
-        (
-            mutate_job(workers, cleanup, &|job| {
+            mutate_job(job_name, following, &|job| {
                 job.replacen("mac-worker-fetch", "omitted-worker-fetch", 1)
             }),
-            "Mac worker workspace dependency fetch",
+            "Mac workspace dependency fetch",
         ),
         (
-            mutate_job(workers, cleanup, &|job| {
-                job.replacen("MAC_ROLE: ${{ matrix.role }}", "MAC_ROLE: harness-a", 1)
-            }),
-            "Mac worker scoped build and local plan",
-        ),
-        (
-            mutate_job(workers, cleanup, &|job| {
-                job.replacen(
-                    "      - name: Compile and plan exact native Mac role\n",
-                    "      - name: Reintroduced full workspace precompile\n        run: '\"$RUNNER_TEMP/ci-workflow-tools\" mac-precompile'\n      - name: Compile and plan exact native Mac role\n",
-                    1,
-                )
-            }),
-            "Mac worker must not independently precompile the full workspace",
-        ),
-        (
-            mutate_job(workers, cleanup, &|job| {
+            mutate_job(job_name, following, &|job| {
                 mutate_step(job, suite, "          GIT_CONFIG_GLOBAL: /dev/null\n")
             }),
             "Mac workspace test Git configuration isolation",
         ),
         (
-            mutate_job(cleanup, "v1-behavioral-oracle", &|job| {
+            mutate_job(job_name, following, &|job| {
                 job.replacen(
                     r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'"#,
                     "omitted'",

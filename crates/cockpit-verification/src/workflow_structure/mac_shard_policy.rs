@@ -1,8 +1,5 @@
 use super::*;
 
-const AUTH: &str = "macos-workspace-authority";
-const WORKERS: &str = "macos-workspace-shards";
-const CLEANUP: &str = "macos-workspace-cleanup";
 const CONTROLS: [&str; 2] = ["route", "platform-impact"];
 const PATH_GATE: &str = "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')";
 
@@ -23,29 +20,17 @@ fn sequence(node: &Node<'_>, values: &[&str]) -> Result<bool, String> {
 }
 
 fn check_dependencies(all: &Fields<'_>) -> Result<(), String> {
-    for (name, needs, gated) in [
-        (
-            MAC,
-            &["route", "platform-impact", AUTH, WORKERS, CLEANUP][..],
-            true,
-        ),
-        (AUTH, &CONTROLS[..], true),
-        (WORKERS, &[AUTH][..], false),
-        (CLEANUP, &[AUTH, WORKERS][..], false),
-    ] {
-        let job = all
-            .get(name)
-            .ok_or_else(|| format!("workflow job is missing: {name}"))?
-            .map()?;
-        if !sequence(
-            job.get("needs").ok_or("Mac role has no dependency gate")?,
-            needs,
-        )? || scalar(job, "if")? != gated.then_some(PATH_GATE)
-        {
-            return Err(format!(
-                "Mac role dependency/path-impact gate differs: {name}"
-            ));
-        }
+    let job = all.get(MAC).ok_or("Mac workspace job missing")?.map()?;
+    if !sequence(
+        job.get("needs").ok_or("Mac role has no dependency gate")?,
+        &CONTROLS,
+    )? || scalar(job, "if")? != Some(PATH_GATE)
+        || job.contains_key("strategy")
+        || all.keys().any(|name| name.starts_with("macos-workspace-"))
+    {
+        return Err(
+            "Mac role dependency/path-impact gate differs or requires multiple runners".into(),
+        );
     }
     Ok(())
 }
@@ -70,13 +55,14 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             "Mac workspace test Git configuration isolation must not reach checkout".into(),
         );
     }
-    for name in [MAC, AUTH, WORKERS, CLEANUP] {
+    {
+        let name = MAC;
         let job = all
             .get(name)
             .ok_or_else(|| format!("workflow job is missing: {name}"))?
             .map()?;
-        if timeout(job) != Some(75) || job.contains_key("continue-on-error") {
-            return Err("Mac job timeout must be 75 minutes without soft failure".into());
+        if timeout(job) != Some(90) || job.contains_key("continue-on-error") {
+            return Err("Mac job timeout must be 90 minutes without soft failure".into());
         }
         if scalar(job, "runs-on")? != Some("macos-15") || override_at(job)? {
             return Err("Mac workspace test Git configuration isolation must not reach checkout, and runner must be GitHub-hosted macos-15".into());
@@ -88,29 +74,6 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
         if permissions.len() != 1 || scalar(permissions, "contents")? != Some("read") {
             return Err("Mac role must use read-only permissions".into());
         }
-        if name == WORKERS {
-            let strategy = job
-                .get("strategy")
-                .ok_or("Mac worker matrix missing")?
-                .map()?;
-            let matrix = strategy
-                .get("matrix")
-                .ok_or("Mac worker matrix missing")?
-                .map()?;
-            if strategy.len() != 2
-                || matrix.len() != 1
-                || scalar(strategy, "fail-fast")? != Some("false")
-                || !sequence(
-                    matrix.get("role").ok_or("Mac worker roles missing")?,
-                    &["libraries-docs", "harness-a", "harness-b"],
-                )?
-            {
-                return Err("Mac role matrix does not cover the exact three roles".into());
-            }
-        } else if job.contains_key("strategy") {
-            return Err("only Mac test workers may use a matrix".into());
-        }
-
         let stages = steps(job)?;
         let mut checkouts = Vec::new();
         let mut toolchains = Vec::new();
@@ -132,8 +95,7 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
                         .flatten();
                     let with = fields.get("with").map(Node::map).transpose()?;
                     let path = with.map(|with| scalar(with, "path")).transpose()?.flatten();
-                    let comparison_only = name == WORKERS
-                        && uses.starts_with("actions/upload-artifact@")
+                    let comparison_only = uses.starts_with("actions/upload-artifact@")
                         && scalar(fields, "continue-on-error")? == Some("true")
                         && report_directory.is_some_and(|directory| {
                             path == Some(format!("{directory}/*.json").as_str())
@@ -187,11 +149,7 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             .split(',')
             .map(str::trim)
             .collect::<Vec<_>>();
-        let required: &[&str] = if name == WORKERS {
-            &["rustfmt", "clippy", "llvm-tools-preview"]
-        } else {
-            &["llvm-tools-preview"]
-        };
+        let required = ["rustfmt", "clippy", "llvm-tools-preview"];
         if components.len() != required.len()
             || required
                 .iter()
@@ -220,7 +178,8 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             .get("env")
             .ok_or("Mac revision binding environment missing")?
             .map()?;
-        if scalar(build_step, "working-directory")? != Some("${{ runner.temp }}")
+        if timeout(build_step) != Some(5)
+            || scalar(build_step, "working-directory")? != Some("${{ runner.temp }}")
             || scalar(binding_step, "working-directory")? != Some("${{ runner.temp }}")
             || scalar(binding_step, "id")? != Some("mac_revision_binding")
             || scalar(binding_env, "EVENT_NAME")? != Some("${{ github.event_name }}")
@@ -317,10 +276,6 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             }
             hit.ok_or_else(|| format!("Mac artifact missing: {artifact}"))
         };
-        let authority = "mac-observation-authority-${{ github.run_attempt }}";
-        let authority_path = "${{ runner.temp }}/mac-authority";
-        let download = MAC_DOWNLOAD;
-        let upload = MAC_UPLOAD;
         let temp = required(
             MAC_TEMP,
             "Mac canonical temporary directory",
@@ -328,144 +283,91 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             false,
             &[],
         )?;
-        let mut isolated = Vec::new();
-        if temp <= binding {
-            return Err("Mac preparation order differs".into());
+        let fetch = required(
+            r#""$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch"#,
+            "Mac workspace dependency fetch",
+            Some(5),
+            false,
+            &[],
+        )?;
+        let pre = required(
+            MAC_PRECOMPILE,
+            "Mac workspace precompile",
+            Some(15),
+            true,
+            &[],
+        )?;
+        let plan = required(MAC_AUTHORITY, "Mac sealed authority", Some(5), true, &[])?;
+        let scanner = required(MAC_SCANNER, "Mac Unix socket scanner", Some(3), false, &[])?;
+        let suite = required(
+            MAC_SUITE,
+            "Mac workspace suite",
+            Some(MAC_SUITE_MINUTES),
+            true,
+            &[],
+        )?;
+        let cleanup = required(
+            MAC_CLEANUP,
+            "Mac owner cleanup executable binding",
+            Some(4),
+            true,
+            &[],
+        )?;
+        let aggregate = required(
+            MAC_AGGREGATE,
+            "Mac exact workspace aggregation",
+            Some(2),
+            false,
+            &[
+                ("MAC_MATRIX_RESULT", "${{ steps.mac_summary_run.outcome }}"),
+                (
+                    "MAC_CLEANUP_STEP_OUTCOME",
+                    "${{ steps.mac_cleanup.outcome }}",
+                ),
+            ],
+        )?;
+        let named_budget: u16 = [
+            build_tool, fetch, pre, plan, scanner, suite, cleanup, aggregate,
+        ]
+        .into_iter()
+        .map(|index| {
+            stages[index]
+                .map()
+                .ok()
+                .and_then(timeout)
+                .ok_or("missing Mac phase budget")
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .sum();
+        if timeout(job).is_none_or(|job_budget| named_budget + 6 > job_budget) {
+            return Err("Mac phases must reserve time for setup and evidence upload".into());
         }
-        match name {
-            MAC => {
-                let aggregate = required(
-                    MAC_AGGREGATE,
-                    "Mac exact workspace aggregation",
-                    Some(5),
-                    false,
-                    &[
-                        (
-                            "MAC_MATRIX_RESULT",
-                            "${{ needs.macos-workspace-shards.result }}",
-                        ),
-                        (
-                            "MAC_CLEANUP_STEP_OUTCOME",
-                            "${{ needs.macos-workspace-cleanup.result }}",
-                        ),
-                    ],
-                )?;
-                let download_auth = transport(download, authority, authority_path, None)?;
-                if !(temp < download_auth && download_auth < aggregate) {
-                    return Err("Mac authoritative inventory arrival order differs".into());
-                }
-                for role in ["libraries-docs", "harness-a", "harness-b"] {
-                    let index = transport(
-                        download,
-                        &format!("mac-observation-role-{role}-${{{{ github.run_attempt }}}}"),
-                        &format!("${{{{ runner.temp }}}}/mac-role-{role}"),
-                        None,
-                    )?;
-                    if !(temp < index && index < aggregate) {
-                        return Err("Mac role receipt arrival order differs".into());
-                    }
-                }
-                let legacy = transport(
-                    upload,
-                    "ci-revision-binding-macos-workspace",
-                    "ci-revision-binding-macos.json",
-                    Some("always() && steps.mac_revision_binding.outcome == 'success'"),
-                )?;
-                if legacy <= aggregate {
-                    return Err("Mac revision binding publication order differs".into());
-                }
-            }
-            "macos-workspace-authority" => {
-                let pre = required(
-                    MAC_PRECOMPILE,
-                    "Mac workspace precompile",
-                    Some(15),
-                    true,
-                    &[],
-                )?;
-                let plan = required(
-                    MAC_AUTHORITY,
-                    "Mac independent sealed authority",
-                    Some(5),
-                    true,
-                    &[],
-                )?;
-                let scanner =
-                    required(MAC_SCANNER, "Mac Unix socket scanner", Some(5), false, &[])?;
-                let artifact = transport(upload, authority, authority_path, None)?;
-                isolated.extend([pre, plan]);
-                if !(temp < pre && pre < plan && plan < scanner && scanner < artifact) {
-                    return Err("Mac authority preparation order differs".into());
-                }
-            }
-            "macos-workspace-shards" => {
-                let baseline = transport(download, authority, authority_path, None)?;
-                for stage in stages {
-                    if scalar(stage.map()?, "run")? == Some(MAC_PRECOMPILE) {
-                        return Err(
-                            "Mac worker must not independently precompile the full workspace"
-                                .into(),
-                        );
-                    }
-                }
-                let fetch = required(
-                    r#""$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch"#,
-                    "Mac worker workspace dependency fetch",
-                    Some(8),
-                    false,
-                    &[],
-                )?;
-                let plan = required(
-                    MAC_WORKER_PLAN,
-                    "Mac worker scoped build and local plan",
-                    Some(15),
-                    true,
-                    &[("MAC_ROLE", "${{ matrix.role }}")],
-                )?;
-                let suite = required(
-                    MAC_SUITE,
-                    "Mac workspace suite",
-                    Some(MAC_SUITE_MINUTES),
-                    true,
-                    &[("MAC_ROLE", "${{ matrix.role }}")],
-                )?;
-                let artifact = transport(
-                    upload,
-                    "mac-observation-role-${{ matrix.role }}-${{ github.run_attempt }}",
-                    "${{ runner.temp }}/mac-role-result",
-                    None,
-                )?;
-                isolated.extend([plan, suite]);
-                if !(temp < baseline
-                    && baseline < fetch
-                    && fetch < plan
-                    && plan < suite
-                    && suite < artifact)
-                {
-                    return Err("Mac worker preparation order differs".into());
-                }
-            }
-            _ => {
-                let prepare = required(
-                    r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup-prepare"#,
-                    "Mac cleanup precompile",
-                    Some(15),
-                    true,
-                    &[],
-                )?;
-                let cleanup = required(
-                    MAC_CLEANUP,
-                    "Mac owner cleanup executable binding",
-                    Some(5),
-                    true,
-                    &[],
-                )?;
-                isolated.extend([prepare, cleanup]);
-                if !(temp < prepare && prepare < cleanup) {
-                    return Err("Mac cleanup preparation order differs".into());
-                }
-            }
+        let legacy = transport(
+            MAC_UPLOAD,
+            "ci-revision-binding-macos-workspace",
+            "ci-revision-binding-macos.json",
+            Some("always() && steps.mac_revision_binding.outcome == 'success'"),
+        )?;
+        if scalar(stages[suite].map()?, "id")? != Some("mac_summary_run")
+            || scalar(stages[cleanup].map()?, "id")? != Some("mac_cleanup")
+            || ![
+                binding, temp, fetch, pre, plan, scanner, suite, cleanup, aggregate, legacy,
+            ]
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+            || stages.iter().any(|step| {
+                step.map().ok().is_some_and(|step| {
+                    scalar(step, "uses")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+                })
+            })
+        {
+            return Err("Mac single runner preparation, receipt or cleanup order differs".into());
         }
+        let isolated = [pre, plan, suite, cleanup];
         for (position, step) in stages.iter().enumerate() {
             if !isolated.contains(&position) && override_at(step.map()?)? {
                 return Err("Mac workspace test Git configuration isolation must not reach checkout or unrelated steps".into());

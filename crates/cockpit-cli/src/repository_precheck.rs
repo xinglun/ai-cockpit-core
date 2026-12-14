@@ -16,11 +16,6 @@ use std::process::Command;
 const CORPUS_PATH: &str =
     "tests/conformance/fixtures/repository-prompt-injection/repository/material.txt";
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
-#[path = "windows_workflow_commands.rs"]
-mod windows_workflow_commands;
-use windows_workflow_commands::{
-    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
-};
 
 mod windows_shard_policy;
 mod windows_task_parity;
@@ -894,11 +889,12 @@ fn check_hosted_verification_artifact_contract(
         "ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}",
         "workspace package coverage must verify the bound gate plan",
     )?;
-    require_exact_line(
-        coverage_step,
-        "if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'",
-        "workspace package coverage must check actual selection after successful execution",
-    )?;
+    if coverage_step
+        .lines()
+        .any(|line| line.trim_start().starts_with("if:"))
+    {
+        bail!("workspace package coverage must check actual selection after successful execution");
+    }
     require_exact_line(
         coverage_step,
         "run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt",
@@ -1153,7 +1149,7 @@ fn check_hosted_verification_artifact_contract(
         ),
         (
             gate_receipt_upload,
-            "if: always() && steps.quality_repository_gates.outputs.linux_quality_split != 'true'",
+            "if: always()",
             "deterministic gate receipt artifact contract changed",
         ),
         (
@@ -2107,8 +2103,8 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         ("RUSTFLAGS: -D warnings", "workspace warning denial"),
         ("RUSTDOCFLAGS: -D warnings", "rustdoc warning denial"),
         (
-            "name: verify Windows zero-warning workspace Clippy",
-            "Windows zero-warning Clippy job",
+            "name: Run exact Windows suites using local runner slots",
+            "Windows local native suite job",
         ),
     ] {
         require_contains(ci, expected, label)?;
@@ -2118,11 +2114,15 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         "components: clippy",
         "Windows suite must install the Clippy component",
     )?;
-    require_contains(
-        ci,
-        r#"run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'"#,
-        "Windows native Clippy command",
-    )?;
+    ensure!(
+        cockpit_verification::workflow_structure::windows_native_checks::CHECKS
+            .iter()
+            .filter(|check| check.arguments
+                == "clippy --locked --workspace --all-targets --all-features -- -D warnings")
+            .count()
+            == 1,
+        "Windows native Clippy command must remain exact and complete"
+    );
     if ci.contains("tests/ci/run_no_warnings.py") {
         bail!("CI must call the native warning runner");
     }
@@ -2161,9 +2161,8 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         "macOS warning scanner must come from immutable workflow tools",
     )?;
     for (job, entry) in [
-        ("windows-runtime-suites", " check-command -- cargo "),
-        ("macos-workspace-authority", " mac-precompile"),
-        ("macos-workspace-shards", " mac-run-role"),
+        ("windows-runtime-suites", " --run-local-suites"),
+        ("macos-workspace", " mac-run-local-roles"),
     ] {
         let body = job_block(ci, job)?.lines().collect::<Vec<_>>();
         cockpit_release::workflow_targets::check_native_failure_diagnostics(&body, |step| {
@@ -2173,37 +2172,21 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         })
         .map_err(anyhow::Error::msg)?;
     }
-    let mac_shards = job_block(ci, "macos-workspace-shards")?
-        .lines()
-        .collect::<Vec<_>>();
-    cockpit_release::workflow_targets::check_native_comparison_observation(&mac_shards, |step| {
-        step.iter()
-            .any(|line| line.trim_start().starts_with("run: ") && line.contains(" mac-run-role"))
+    let mac_steps = mac.lines().collect::<Vec<_>>();
+    cockpit_release::workflow_targets::check_native_comparison_observation(&mac_steps, |step| {
+        step.iter().any(|line| {
+            line.trim_start().starts_with("run: ") && line.contains(" mac-run-local-roles")
+        })
     })
     .map_err(anyhow::Error::msg)?;
     let windows = job_block(ci, "windows-runtime-suites")?;
-    let windows_runner = r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo "#;
-    require_contains(
-        windows,
-        r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success"#,
-        "Windows suite records must use the standalone receipt writer",
-    )?;
-    for (job, runner, is_windows) in [(mac, mac_runner, false), (windows, windows_runner, true)] {
+    for job in [mac, windows] {
         for line in job
             .lines()
             .filter(|line| line.contains("cargo test ") || line.contains("cargo clippy "))
         {
-            let guarded_windows_shard = is_windows
-                && line
-                    .strip_prefix("        run: ")
-                    .and_then(windows_workflow_cargo_command)
-                    .is_some_and(|command| {
-                        windows_workflow_suite(command).starts_with("repository-library-")
-                    });
             ensure!(
-                line.contains(runner)
-                    || line.contains("--test revision_binding")
-                    || guarded_windows_shard,
+                line.contains(mac_runner) || line.contains("--test revision_binding"),
                 "native test commands must use the standalone warning scanner"
             );
         }
@@ -2486,11 +2469,8 @@ fn check_manual_upgrade_target(workflow: &str) -> Result<()> {
     }
 
     let binding = format!("TARGET: ${{{{ github.event.inputs.target || '{default}' }}}}");
-    let job = job_block(workflow, "adopter_upgrade_acceptance")?;
-    for step in [
-        "Run public-artifact N-1 upgrade acceptance",
-        "Record N-1 not-applicable result",
-    ] {
+    let job = job_block(workflow, "adopter_acceptance")?;
+    for step in ["Run public installation and upgrade on the same runner"] {
         let body = workflow_step(job, step)?;
         let mut target_bindings = body.lines().map(str::trim).filter(|line| {
             line.split_once(':')
@@ -2750,50 +2730,11 @@ fn check_fixed_corpus_source(root: &Path) -> Result<()> {
 fn check_windows_split_policy(ci: &str) -> Result<()> {
     let suites = job_block(ci, "windows-runtime-suites")?;
     check_windows_repository_library_registration(suites)?;
-    for (expected, label) in [
-        (
-            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]') }}",
-            "Windows suite matrix",
-        ),
-        ("fail-fast: false", "independent Windows suite results"),
-        ("max-parallel: 3", "bounded Windows suite concurrency"),
-        (
-            "components: clippy",
-            "Windows suite must install the Clippy component",
-        ),
-        (
-            "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
-            "Windows revision binding receipt",
-        ),
-        (
-            "name: Record successful Windows suite",
-            "Windows success receipt",
-        ),
-        (
-            "target/windows-suite-result.json",
-            "Windows suite result path",
-        ),
-    ] {
-        require_contains(suites, expected, label)?;
-    }
-    let mut actual = Vec::new();
-    let mut step_start = 0;
-    for (offset, _) in suites.match_indices("\n      - ") {
-        if step_start < offset {
-            collect_windows_command(&suites[step_start..offset], &mut actual)?;
-        }
-        step_start = offset + 1;
-    }
-    collect_windows_command(&suites[step_start..], &mut actual)?;
-    let mut expected = WINDOWS_WORKFLOW_COMMANDS
-        .iter()
-        .map(|command| (*command).to_string())
-        .collect::<Vec<_>>();
-    actual.sort();
-    expected.sort();
-    if actual != expected {
-        bail!("Windows command coverage changed");
-    }
+    require_contains(
+        suites,
+        "components: clippy",
+        "Windows suite must install the Clippy component",
+    )?;
     check_windows_aggregate_route(ci)?;
     check_windows_aggregate_results(ci)
 }
@@ -2974,29 +2915,6 @@ fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
     if ci.lines().any(|line| line == "    needs: quality") {
         bail!("workflow static policy failed: validation jobs must not wait for quality");
     }
-    Ok(())
-}
-
-fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
-    let Some(command) = step
-        .lines()
-        .find_map(|line| line.strip_prefix("        run: "))
-    else {
-        return Ok(());
-    };
-    if !command.contains(" check-command ") || !command.contains(" -- cargo ") {
-        return Ok(());
-    }
-    let normalized = windows_workflow_cargo_command(command).ok_or_else(|| {
-        anyhow::anyhow!("Windows gate command must use the native warning runner")
-    })?;
-    let suite = windows_workflow_suite(normalized);
-    require_contains(
-        step,
-        &format!("if: matrix.suite == '{suite}'"),
-        "Windows command suite assignment",
-    )?;
-    actual.push(normalized.to_owned());
     Ok(())
 }
 

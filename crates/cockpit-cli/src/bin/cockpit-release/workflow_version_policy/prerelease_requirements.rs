@@ -28,7 +28,7 @@ pub(super) const BUILD_OUTPUT: &[Requirement] = &[
         "public acceptance must consume the post-publication handoff artifact",
     ),
     Requirement(
-        Substring(r#"cockpit-ci-verify-release-helper" public-install"#),
+        Substring(r#"cockpit-ci-verify-release-helper" run-public-pair"#),
         "public acceptance must bind the publication handoff",
     ),
     Requirement(
@@ -156,8 +156,8 @@ pub(super) const PRERELEASE_JOBS: &[Requirement] = &[
         "post-release adopter acceptance job must be present",
     ),
     Requirement(
-        LinePrefix("  adopter_upgrade_acceptance:"),
-        "post-release N-1 upgrade acceptance job must be present",
+        LinePrefix("        id: upload_public_upgrade"),
+        "post-release N-1 upgrade evidence upload must be present",
     ),
     Requirement(
         LinePrefix("  release_close:"),
@@ -183,8 +183,8 @@ pub(super) const STAGED_SOURCE_PLAN_JOBS: &[Requirement] = &[
         "pre-publication staged adopter acceptance job must be present",
     ),
     Requirement(
-        LinePrefix("  staged_adopter_upgrade_acceptance:"),
-        "pre-publication staged N-1 acceptance job must be present",
+        Substring("dispatch-staged upgrade seal"),
+        "pre-publication staged N-1 acceptance evidence must be sealed",
     ),
 ];
 

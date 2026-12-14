@@ -1,5 +1,9 @@
 #![allow(dead_code)]
 
+#[path = "linux_fanout_rule.rs"]
+#[macro_use]
+mod linux_fanout_rule;
+
 use super::super::workspace_isolated_materialization_core as isolation;
 use super::super::{
     AdmittedPhaseEvaluation, execute_admitted, execute_gate,
@@ -268,12 +272,12 @@ fn reconcile_terminals(
     );
     let workspace: WorkspaceTerminal = serde_json::from_slice(workspace)?;
     ensure!(
-        main.schema_version == 1
-            && workspace.schema_version == 1
-            && main.nonce == input.expected[0].0
-            && workspace.nonce == input.expected[1].0
-            && main.challenge_digest == digest(input.expected[0].1)
-            && workspace.challenge_digest == digest(input.expected[1].1),
+        linux_fanout_lane_matches!(
+            main.schema_version == 1 && workspace.schema_version == 1,
+            main.nonce == input.expected[0].0 && workspace.nonce == input.expected[1].0,
+            main.challenge_digest == digest(input.expected[0].1)
+                && workspace.challenge_digest == digest(input.expected[1].1)
+        ),
         "owned lane terminal is stale or not from its exact challenge"
     );
     let coverage = workspace.coverage_json.into_bytes();

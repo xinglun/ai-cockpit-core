@@ -392,10 +392,10 @@ mod tests {
         let (before, public) = super::release_workflow_fixture()
             .split_once(header)
             .unwrap();
-        let native = r#"cockpit-ci-verify-release-helper" public-install"#;
+        let native = r#"cockpit-ci-verify-release-helper" run-public-pair"#;
         assert!(
             public
-                .split_once("  adopter_upgrade_acceptance:")
+                .split_once("  release_close:")
                 .unwrap()
                 .0
                 .contains(native)

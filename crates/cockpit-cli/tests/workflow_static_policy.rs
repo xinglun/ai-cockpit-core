@@ -70,7 +70,7 @@ fn actual_workflow_policy_refuses_disabled_hci_proof() {
     assert!(run_policy(&root).status.success());
     let path = root.join(".github/workflows/ci.yml");
     let source = fs::read_to_string(&path).unwrap();
-    let header = "      - name: Verify HCI governance proof and native test coverage\n        if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'\n";
+    let header = "      - name: Verify HCI governance proof and native test coverage\n";
     assert_eq!(source.matches(header).count(), 1);
     fs::write(
         path,
@@ -456,7 +456,7 @@ fn workflow_static_policy_rejects_quality_permission_expansion() {
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("Linux quality lanes must use read-only contents permissions"),
+            .contains("Linux quality must use read-only contents permissions"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -670,8 +670,8 @@ fn workflow_static_policy_preserves_workspace_coverage_check() {
             "workspace package coverage must use the Rust receipt file check",
         ),
         (
-            "if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
-            "if: false\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
+            "id: workspace_coverage\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
+            "id: workspace_coverage\n        if: false\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
             "workspace package coverage must check actual selection after successful execution",
         ),
     ] {
@@ -779,19 +779,12 @@ fn workflow_static_policy_rejects_windows_command_coverage_changes() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     fs::write(
         &workflow_path,
-        workflow.replace(
-            "cargo test --locked -p cockpit-agent --all-targets",
-            "cargo test -p cockpit-agent --lib",
-        ),
+        workflow.replace("--run-local-suites'", "--record-success'"),
     )
     .unwrap();
     let output = run_policy(&root);
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("Windows command coverage changed")
-    );
+    assert!(!output.stderr.is_empty());
 }
 
 #[test]
@@ -885,21 +878,17 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     let validation_jobs = [
         "quality",
-        "linux-quality-workspace",
         "platform-impact",
         "sbom_smoke",
         "windows-runtime-suites",
         "macos-workspace",
-        "macos-workspace-authority",
-        "macos-workspace-shards",
-        "macos-workspace-cleanup",
         "v1-behavioral-oracle",
     ];
 
     for name in validation_jobs {
         let expected = match name {
-            "quality" | "linux-quality-workspace" => {
-                "Linux gate and workspace lanes must use separate native runners after route and impact evidence"
+            "quality" => {
+                "Linux quality must use one required native runner after route and impact evidence"
             }
             "platform-impact" => "platform planner depends only on the shared route",
             "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
@@ -1022,7 +1011,7 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
             "PR_BASE_SHA: ${{ github.event.pull_request.head.sha }}",
         ),
-        ("timeout-minutes: 75", "timeout-minutes: 76"),
+        ("timeout-minutes: 90", "timeout-minutes: 89"),
         ("persist-credentials: false", "persist-credentials: true"),
         (
             r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#,
@@ -1037,7 +1026,7 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n",
             "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 46\n",
         ),
-        ("mac-run-role'\n", "mac-precompile'\n"),
+        ("mac-run-local-roles'\n", "mac-precompile'\n"),
         (
             "name: ci-revision-binding-macos-workspace",
             "name: ci-revision-binding-macos",

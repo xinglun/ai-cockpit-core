@@ -32,7 +32,7 @@ pub(super) fn first_missing(workflow: &[u8], requirements: &[Requirement]) -> Op
 
 pub(super) fn recovery_failure(workflow: &[u8]) -> Option<String> {
     if !first_job_body(workflow, b"  adopter_acceptance:")
-        .any(|line| contains(line, r#"cockpit-ci-verify-release-helper" public-install"#))
+        .any(|line| contains(line, r#"cockpit-ci-verify-release-helper" run-public-pair"#))
     {
         return Some("post-release job must invoke the adopter acceptance harness".to_owned());
     }
@@ -52,12 +52,6 @@ const ACCEPTANCE_RECOVERY: &[Requirement] = &[
             "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
         ),
         "adopter acceptance must run after publication handoff, mode-specific tooling, and typed preflight",
-    ),
-    Requirement(
-        Substring(
-            "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
-        ),
-        "N-1 acceptance must run after publication, mode-specific handoff, and typed preflight",
     ),
     Requirement(
         Substring("Check the persisted release close evidence with Rust"),
@@ -122,12 +116,6 @@ const ACCEPTANCE_RECOVERY: &[Requirement] = &[
         "public install must select the helper for its execution mode",
     ),
     Requirement(
-        Substring(
-            "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
-        ),
-        "public upgrade must select the helper for its execution mode",
-    ),
-    Requirement(
         Substring("needs.post_release_helper.result"),
         "post-release acceptance must gate on helper restoration",
     ),
@@ -143,7 +131,7 @@ const MANUAL_ACCEPTANCE: &[Requirement] = &[
         "adopter acceptance evidence must upload after success or failure",
     ),
     Requirement(
-        Substring(r#"cockpit-ci-verify-release-helper" public-upgrade"#),
+        Substring(r#"cockpit-ci-verify-release-helper" run-public-pair"#),
         "N-1 post-release job must invoke the public-artifact upgrade harness",
     ),
     Requirement(
@@ -192,7 +180,7 @@ const MANUAL_ACCEPTANCE: &[Requirement] = &[
     ),
     Requirement(
         Substring(
-            "needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, adopter_upgrade_acceptance, release_input_preflight]",
+            "needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, release_input_preflight]",
         ),
         "release close must wait for public acceptance, consistency receipts, and typed preflight",
     ),

@@ -40,10 +40,7 @@ pub(crate) fn validate_staged_driver_native_launch(
     shell: Option<&str>,
     source: &str,
 ) -> Option<Result<(), String>> {
-    if !matches!(
-        job,
-        "aggregate" | "verify" | "staged_adopter_acceptance" | "staged_adopter_upgrade_acceptance"
-    ) {
+    if !matches!(job, "aggregate" | "verify" | "staged_adopter_acceptance") {
         return None;
     }
     let (_, required_shell, command) = CHECKS.iter().find(|(step, _, _)| *step == id)?;
@@ -65,26 +62,11 @@ pub(super) fn validate(
         .map_err(|error| format!("release_preflight: {error}"))?;
     verify_aggregate(jobs).map_err(|error| format!("aggregate: {error}"))?;
     verify_candidate(jobs).map_err(|error| format!("verify: {error}"))?;
-    for (name, lane, expected) in [
-        (
-            "staged_adopter_acceptance",
-            "install",
-            &["restore", "run", "seal"][..],
-        ),
-        (
-            "staged_adopter_upgrade_acceptance",
-            "upgrade",
-            &[
-                "resolve-pair",
-                "restore",
-                "run",
-                "record-not-applicable",
-                "seal",
-            ][..],
-        ),
-    ] {
-        verify_consumer(jobs, name, lane, expected).map_err(|error| format!("{name}: {error}"))?;
+    if jobs.contains_key("staged_adopter_upgrade_acceptance") {
+        return Err("staged install and upgrade require one runner".into());
     }
+    verify_consumer(jobs, "staged_adopter_acceptance")
+        .map_err(|error| format!("staged_adopter_acceptance: {error}"))?;
     Ok(())
 }
 
@@ -143,12 +125,7 @@ fn verify_producer(producer: &Fields<'_>, steps: &[Node<'_>], binder: usize) -> 
     ordered(&[trusted.0, binder, seal.0, upload.0])
 }
 
-fn verify_consumer(
-    jobs: &Fields<'_>,
-    name: &str,
-    lane: &str,
-    expected: &[&str],
-) -> Result<(), String> {
+fn verify_consumer(jobs: &Fields<'_>, name: &str) -> Result<(), String> {
     let (consumer, steps) = job(
         jobs,
         name,
@@ -167,25 +144,101 @@ fn verify_consumer(
         &[("contents", "read"), ("actions", "read")],
     )?;
     let mut positions = verify_bootstrap(steps)?;
-    for operation in expected {
-        let command = format!(
-            r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged {lane} {operation}"#
-        );
+    let driver = r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper""#;
+    for (operation, id, condition) in [
+        (
+            "dispatch-staged upgrade resolve-pair",
+            "staged_release_pair",
+            None,
+        ),
+        (
+            "dispatch-staged install restore",
+            "restore_staged_install",
+            Some("github.run_attempt > 1"),
+        ),
+        (
+            "dispatch-staged upgrade restore",
+            "restore_staged_upgrade",
+            Some("github.run_attempt > 1"),
+        ),
+        ("run-staged-pair", "staged_pair", None),
+        (
+            "dispatch-staged install seal",
+            "seal_staged_install",
+            Some("always() && steps.install_staged_driver.outcome == 'success'"),
+        ),
+        (
+            "dispatch-staged upgrade seal",
+            "seal_staged_upgrade",
+            Some("always() && steps.install_staged_driver.outcome == 'success'"),
+        ),
+    ] {
+        let command = format!("{driver} {operation}");
         let dispatch = run(steps, &command)?;
         disallow(dispatch.1, &["continue-on-error", "working-directory"])?;
-        expect(
-            map(dispatch.1, "env")?,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT",
-            WORKFLOW_REVISION,
-        )?;
-        if *operation == "seal" {
-            expect(
-                dispatch.1,
-                "if",
-                "always() && steps.install_staged_driver.outcome == 'success'",
-            )?;
+        expect(dispatch.1, "id", id)?;
+        if let Some(condition) = condition {
+            expect(dispatch.1, "if", condition)?;
+        } else {
+            disallow(dispatch.1, &["if"])?;
+        }
+        let env = map(dispatch.1, "env")?;
+        for (key, value) in [
+            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT", WORKFLOW_REVISION),
+            (
+                "RELEASE_PLAN_DIGEST",
+                "${{ needs.release_input_preflight.outputs.plan_digest }}",
+            ),
+            (
+                "RELEASE_SOURCE_REVISION",
+                "${{ needs.release_input_preflight.outputs.release_source_revision }}",
+            ),
+            ("CANDIDATE_DIR", "${{ github.workspace }}/dist"),
+        ] {
+            expect(env, key, value)?;
+        }
+        if id == "staged_pair" {
+            for (key, value) in [
+                (
+                    "INSTALL_RESUME_ACCEPTANCE",
+                    "${{ steps.restore_staged_install.outputs.resume }}",
+                ),
+                (
+                    "UPGRADE_RESUME_ACCEPTANCE",
+                    "${{ steps.restore_staged_upgrade.outputs.resume }}",
+                ),
+                (
+                    "FROM_TAG",
+                    "${{ steps.staged_release_pair.outputs.from_tag }}",
+                ),
+                ("TO_TAG", "${{ steps.staged_release_pair.outputs.to_tag }}"),
+                ("ACCEPTANCE_ATTEMPT", "${{ github.run_attempt }}"),
+            ] {
+                expect(env, key, value)?;
+            }
         }
         positions.push(dispatch.0);
+    }
+    let install_seal = positions[positions.len() - 2];
+    let upgrade_seal = positions[positions.len() - 1];
+    for (output, seal) in [
+        ("staged-adopter-acceptance", install_seal),
+        ("staged-adopter-upgrade", upgrade_seal),
+    ] {
+        let name = format!("{output}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}");
+        let upload = artifact(steps, &name, "actions/upload-artifact")?;
+        expect(upload.1, "if", "always()")?;
+        if !with_value(
+            upload.1,
+            "path",
+            &format!("${{{{ runner.temp }}}}/{output}/"),
+        )? || !with_value(upload.1, "if-no-files-found", "error")?
+            || upload.0 <= seal
+        {
+            return Err(format!(
+                "{output} evidence requires its own prior seal and exact path"
+            ));
+        }
     }
     let diagnostic = step(steps, "bounded staged failure diagnostics", |fields| {
         super::value(fields, "id", "release_failure_diagnostics")

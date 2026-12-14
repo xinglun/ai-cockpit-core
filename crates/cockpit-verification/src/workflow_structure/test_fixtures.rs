@@ -71,8 +71,8 @@ fn crlf_workflow_fixtures_keep_validators_and_multiline_mutations_effective() {
 
     let skipped_proof = replace(
         &ci_renamed,
-        "if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'",
-        "if: false",
+        "name: Verify HCI governance proof and native test coverage\n",
+        "name: Verify HCI governance proof and native test coverage\n        if: false\n",
     );
     assert!(
         validate_required_hci_formal_wiring(&skipped_proof, &release_renamed, &composite)

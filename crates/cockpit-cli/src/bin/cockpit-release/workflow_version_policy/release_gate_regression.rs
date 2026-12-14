@@ -1009,7 +1009,7 @@ const RULES: &[Rule] = &[
         "release must gate publication on staged adopter acceptance",
     ),
     Rule::Require(
-        "staged_adopter_upgrade_acceptance:",
+        "dispatch-staged upgrade seal",
         "release must gate publication on staged N-1 acceptance",
     ),
     Rule::StagedCandidateBinding,
@@ -1062,11 +1062,11 @@ const RULES: &[Rule] = &[
         "close must download the version receipt only after a successful consistency job",
     ),
     Rule::Require(
-        "if: always() && needs.adopter_acceptance.result == 'success'",
+        "if: always() && needs.adopter_acceptance.outputs.install == 'success'",
         "close must download the install receipt only after a successful acceptance job",
     ),
     Rule::Require(
-        "if: always() && needs.adopter_upgrade_acceptance.result == 'success'",
+        "if: always() && needs.adopter_acceptance.outputs.upgrade == 'success'",
         "close must download the upgrade receipt only after a successful acceptance job",
     ),
     Rule::Require(
@@ -1254,7 +1254,7 @@ const RULES: &[Rule] = &[
         "install must use the mode-specific helper dependency",
     ),
     Rule::Require(
-        "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
+        "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
         "upgrade must use the mode-specific helper dependency",
     ),
     Rule::Require(

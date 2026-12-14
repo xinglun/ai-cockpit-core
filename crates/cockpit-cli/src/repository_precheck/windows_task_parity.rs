@@ -1,5 +1,5 @@
-use super::windows_workflow_cargo_command;
 use anyhow::{Context, Result, bail, ensure};
+use cockpit_verification::workflow_structure::windows_native_checks::{CHECKS, WindowsRole};
 use std::{fs, path::Path};
 
 pub(super) fn validate_windows_task_parity_registration(root: &Path, workflow: &str) -> Result<()> {
@@ -71,13 +71,12 @@ pub(super) fn validate_windows_task_parity_registration(root: &Path, workflow: &
     let expected = format!(
         "cargo test --locked -p {package} --test {target} -- --exact {selector} --test-threads=1"
     );
-    let suites = super::job_block(workflow, "windows-runtime-suites")?;
+    super::job_block(workflow, "windows-runtime-suites")?;
     ensure!(
-        suites
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("run: "))
-            .filter_map(windows_workflow_cargo_command)
-            .filter(|command| *command == expected)
+        CHECKS
+            .iter()
+            .filter(|check| check.role == WindowsRole::Boundaries
+                && expected.strip_prefix("cargo ") == Some(check.arguments))
             .count()
             == 1,
         "Windows task caller parity exact selector must match its registered repository gate"

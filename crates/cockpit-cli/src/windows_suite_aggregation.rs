@@ -26,7 +26,7 @@ const SUCCESS: &str =
     "all selected Windows suites passed for this exact run, source and tested revision";
 
 #[derive(Debug)]
-struct AggregationFailure(String);
+pub(super) struct AggregationFailure(String);
 
 impl std::fmt::Display for AggregationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -250,7 +250,7 @@ impl RevisionContext {
     }
 }
 
-fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
+pub(super) fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
     let Some(raw) = env::var_os("WINDOWS_SELECTED_SUITES") else {
         return Ok(SUITES.into_iter().map(str::to_owned).collect());
     };
@@ -343,11 +343,8 @@ fn aggregate() -> Result<usize, AggregationFailure> {
     Ok(selected.len())
 }
 
-fn record_success() -> Result<(), AggregationFailure> {
+pub(super) fn current_local_binding(target: &Path) -> Result<Value, AggregationFailure> {
     let fail = |error: &dyn std::fmt::Display| AggregationFailure(error.to_string());
-    let suite = required_environment("SUITE")?;
-    require(SUITES.contains(&suite.as_str()), "unknown Windows suite")?;
-    let target = Path::new("target");
     let input = target.join(MEMBERS[0]);
     require(
         fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir())
@@ -367,6 +364,14 @@ fn record_success() -> Result<(), AggregationFailure> {
     let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .map_err(|error| fail(&error))?;
     RevisionContext::read()?.validate(&binding)?;
+    Ok(binding)
+}
+
+fn record_success() -> Result<(), AggregationFailure> {
+    let suite = required_environment("SUITE")?;
+    require(SUITES.contains(&suite.as_str()), "unknown Windows suite")?;
+    let target = Path::new("target");
+    let binding = current_local_binding(target)?;
     let first = env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST");
     let second = env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND");
     let outcomes = (first.as_deref(), second.as_deref());
@@ -379,6 +384,18 @@ fn record_success() -> Result<(), AggregationFailure> {
         },
         "Windows suite did not execute exactly its assigned native repository-library shard",
     )?;
+    let receipt = bound_suite_receipt(&suite, &binding)?;
+    let fail = |error: &dyn std::fmt::Display| AggregationFailure(error.to_string());
+    let mut output = File::create_new(target.join(MEMBERS[1])).map_err(|error| fail(&error))?;
+    serde_json::to_writer_pretty(&mut output, &receipt).map_err(|error| fail(&error))?;
+    writeln!(output).map_err(|error| fail(&error))?;
+    Ok(())
+}
+
+pub(super) fn bound_suite_receipt(
+    suite: &str,
+    binding: &Value,
+) -> Result<Value, AggregationFailure> {
     let receipt = json!({
         "schemaVersion": 1,
         "state": "passed",
@@ -388,10 +405,7 @@ fn record_success() -> Result<(), AggregationFailure> {
         "runAttempt": required_environment("GITHUB_RUN_ATTEMPT")?,
         "binding": binding,
     });
-    let mut output = File::create_new(target.join(MEMBERS[1])).map_err(|error| fail(&error))?;
-    serde_json::to_writer_pretty(&mut output, &receipt).map_err(|error| fail(&error))?;
-    writeln!(output).map_err(|error| fail(&error))?;
-    Ok(())
+    Ok(receipt)
 }
 
 pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {

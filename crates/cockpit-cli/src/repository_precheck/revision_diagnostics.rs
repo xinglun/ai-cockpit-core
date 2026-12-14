@@ -65,18 +65,18 @@ pub(super) fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
             "Windows controls lock regression",
         ),
     ] {
-        require_contains(suites, required, label)?;
+        ensure!(
+            cockpit_verification::workflow_structure::windows_native_checks::CHECKS
+                .iter()
+                .any(|check| check.arguments.contains(required)),
+            "missing registered native command: {label}"
+        );
     }
-    let composition = section(
-        suites,
-        "      - name: verify Windows process and composition lifecycle boundaries",
-        "      - name:",
-    )?;
-    require_contains(
-        composition,
-        "cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
-        "Windows composition lifecycle command",
-    )?;
+    ensure!(
+        cockpit_verification::workflow_structure::windows_native_checks::CHECKS.iter().any(|check|
+            check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"),
+        "Windows composition lifecycle command must remain exact"
+    );
     let upload = section(
         suites,
         "      - name: upload Windows revision binding",

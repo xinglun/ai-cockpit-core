@@ -121,7 +121,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_retired_tier_cli_contract", &["current_gate_commands_reject_removed_tier_options"]),
     ("ci_hci_shared_parallel_slot_store", &["linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks", "linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate", "linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption"]),
     ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
-    ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards"]),
+    ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_local_runner_rejects_unchecked_success_or_missing_receipt"]),
     ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once", "native_and_hosted_select_the_same_registered_mcp_intake_gate_once"]),
     ("ci_hci_committed_close_outcome_handoff", &["committed_close_survives_outcome_read_failure"]),
     ("ci_hci_exact_close_replay", &["close_rejects_missing_projection_before_writing_a_close_decision"]),

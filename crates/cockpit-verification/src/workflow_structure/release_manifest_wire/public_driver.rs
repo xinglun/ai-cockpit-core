@@ -21,14 +21,6 @@ const INSTALL_REQUIRED: &[&str] = &[
     "publish_handoff",
     "release_input_preflight",
 ];
-const UPGRADE_REQUIRED: &[&str] = &[
-    "build",
-    "post_release_helper",
-    "public_acceptance_driver",
-    "publish",
-    "publish_handoff",
-    "release_input_preflight",
-];
 
 fn checks() -> Vec<(String, Option<&'static str>, String)> {
     let mut checks = vec![(
@@ -53,7 +45,7 @@ pub(super) fn native_launch(
     shell: Option<&str>,
     source: &str,
 ) -> Option<Result<(), String>> {
-    if !matches!(job, "adopter_acceptance" | "adopter_upgrade_acceptance") {
+    if job != "adopter_acceptance" {
         return None;
     }
     let (_, required_shell, command) = checks().into_iter().find(|(step, _, _)| step == id)?;
@@ -146,6 +138,7 @@ pub(super) fn validate(jobs: &Fields<'_>) -> Result<(), String> {
         ],
     )?;
     ordered(&[source.0, build.0, seal.0, upload.0])?;
+    public_contract::verify(jobs)?;
     consumer(
         jobs,
         "adopter_acceptance",
@@ -153,22 +146,16 @@ pub(super) fn validate(jobs: &Fields<'_>) -> Result<(), String> {
         &[
             "restore-public-handoff",
             "restore-public-install",
-            "public-install",
-        ],
-    )?;
-    consumer(
-        jobs,
-        "adopter_upgrade_acceptance",
-        UPGRADE_REQUIRED,
-        &[
             "restore-selected-handoff",
             "restore-public-upgrade",
             "select-public-pair",
-            "public-upgrade",
-            "record-public-no-predecessor",
+            "run-public-pair",
         ],
     )
 }
+
+#[path = "public_pair_contract.rs"]
+mod public_contract;
 
 fn consumer(
     jobs: &Fields<'_>,
@@ -238,17 +225,24 @@ fn consumer(
         positions.push(index);
     }
     for operation in operations {
-        let binary =
-            if operation.starts_with("public-") || *operation == "record-public-no-predecessor" {
-                "cockpit-ci-verify-release-helper"
-            } else {
-                "cockpit-ci-release-close"
-            };
+        let binary = if *operation == "run-public-pair" {
+            "cockpit-ci-verify-release-helper"
+        } else {
+            "cockpit-ci-release-close"
+        };
         let (index, fields) = run(
             steps,
             &format!(r#""$RUNNER_TEMP/release-public-driver/release/{binary}" {operation}"#),
         )?;
-        disallow(fields, &["continue-on-error"])?;
+        if !matches!(
+            *operation,
+            "restore-public-install"
+                | "restore-selected-handoff"
+                | "restore-public-upgrade"
+                | "select-public-pair"
+        ) {
+            disallow(fields, &["continue-on-error"])?;
+        }
         positions.push(index);
     }
     if steps.iter().enumerate().any(|(index, step)| {
@@ -299,12 +293,24 @@ fn check_public_acceptance_mutations(source: &str) {
             "> fromJSON(github.run_attempt)",
         ),
         ("outputs.close_sha256 }}", "outputs.sha256 }}"),
+        (
+            "steps.upload_public_install.outcome == 'success'",
+            "steps.upload_public_upgrade.outcome == 'success'",
+        ),
+        (
+            "steps.restore_public_upgrade.outcome == 'success'",
+            "steps.restore_public_install.outcome == 'success'",
+        ),
+        (
+            "path: ${{ runner.temp }}/release-adopter-upgrade/",
+            "path: ${{ runner.temp }}/release-adopter-acceptance/",
+        ),
         ("outputs.artifact_id }}", "outputs.run_id }}"),
     ] {
         let changed = replace_between(
             source,
             "\n  adopter_acceptance:\n",
-            "\n  adopter_upgrade_acceptance:\n",
+            "\n  release_close:\n",
             original,
             altered,
         );

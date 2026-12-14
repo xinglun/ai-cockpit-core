@@ -58,12 +58,27 @@ fn staged_acceptance_shares_one_pinned_driver_without_allowing_transport_or_exec
         (
             "      - name: Restore the exact staged N-1 artifact on rerun\n",
             "      - run: cargo build --bin cockpit-ci-verify-release-helper\n      - name: Restore the exact staged N-1 artifact on rerun\n",
-            "staged_adopter_upgrade_acceptance",
+            "staged_adopter_acceptance",
+        ),
+        (
+            "UPGRADE_RESUME_ACCEPTANCE: ${{ steps.restore_staged_upgrade.outputs.resume }}",
+            "UPGRADE_RESUME_ACCEPTANCE: ${{ steps.restore_staged_install.outputs.resume }}",
+            "staged_adopter_acceptance",
+        ),
+        (
+            "name: staged-adopter-upgrade-${{ github.run_id }}-${{ github.run_attempt }}",
+            "name: staged-adopter-acceptance-${{ github.run_id }}-${{ github.run_attempt }}",
+            "staged_adopter_acceptance",
+        ),
+        (
+            "run-staged-pair'",
+            "dispatch-staged install run'",
+            "staged_adopter_acceptance",
         ),
         (
             "        id: seal_staged_upgrade\n        if: always() && steps.install_staged_driver.outcome == 'success'",
             "        id: seal_staged_upgrade\n        if: always()",
-            "staged_adopter_upgrade_acceptance",
+            "staged_adopter_acceptance",
         ),
     ] {
         let workflow = replace(RELEASE, before, after);

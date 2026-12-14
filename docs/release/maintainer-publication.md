@@ -17,6 +17,15 @@ capabilityClaims:
 
 ## Maintainer procedures
 
+### Work and release branches
+
+Merge a work branch into `main` after its CI passes, then clean up that
+branch. Cut a separate Release branch from the updated baseline. Run fresh
+full Release verification there and fix any release-specific failures on that
+branch. After verifying the public version and downloads, merge Release fixes
+back into `main` and clean up the Release branch. Keep the PR, tag, and release
+records.
+
 ### Outcome presentation
 
 For the short summary and full audit view, see [Read a Work Item Outcome](../reference/outcome-report.md).
@@ -156,9 +165,9 @@ This check is after publication. External catalog acceptance is not a dependency
 
 Before publication, `staged_adopter_acceptance` binds the downloaded candidate
 archive, manifest, and checksums to source `HEAD`, runs the canonical adopter
-lifecycle and isolation checks, and proves cleanup. A separate
-`staged_adopter_upgrade_acceptance` runs the previous public Release against
-that staged target. Publication depends on both. Their receipts say
+lifecycle and isolation checks, and proves cleanup. On the same native Linux
+runner, a separate execution shard upgrades from the previous public Release
+to that staged target. Both roles must complete before publication. Their receipts say
 `stagedCandidate: true` and `releasePublished: false`; they do not rewrite
 provider Release truth.
 
@@ -256,10 +265,11 @@ separately from the adopter installation path.
 
 Use a Runtime that supports the receipt fields required by the migration harness.
 
-Before publication, the staged N-1 job uses a public N-1 archive and staged
+Before publication, the staged N-1 role uses a public N-1 archive and staged
 candidate archive without a source build or arbitrary verification command.
-After publication, the release workflow runs the public harness in a separate
-`adopter_upgrade_acceptance` job after publication and the publication handoff.
+After the publication handoff, `adopter_acceptance` runs public installation
+and upgrade on one Linux runner. The two roles run independently and retain
+separate evidence. Independent public acceptance runs only the upgrade role.
 For full publication, `from_tag` must match the immediately preceding stable
 public Release found through the provider API (excluding drafts and prereleases).
 Only a verified first public Release may omit it and record

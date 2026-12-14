@@ -7,11 +7,6 @@ const ACTION: &str = "./.github/actions/hci-formal";
 const UPLOAD: &str = "actions/upload-artifact@";
 const REPORT: &str = "hci-governance-proof";
 const QUALITY_IF: &str = "always() && !cancelled() && needs.route.result == 'success'";
-const SERIAL_PROOF_IF: &str =
-    "steps.quality_repository_gates.outputs.linux_quality_split != 'true'";
-const JOINED_PROOF_IF: &str = "needs.quality.outputs.split == 'true'";
-const QUALITY_JOIN: &str = "linux-quality-complete";
-const JOIN_COMMAND: &str = "target/release/ai-cockpit __ci-quality-route run-hosted-gates";
 const RELEASE_IF: &str =
     "needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'";
 const HISTORICAL_IF: &str =
@@ -20,25 +15,20 @@ const HISTORICAL_IF: &str =
 #[derive(Clone, Copy)]
 enum Route {
     Quality,
-    QualitySplit,
     Release,
 }
 
 impl Route {
     fn check(self, source: &str) -> Result<(), String> {
         let (dispatch, job_if, source_path, revision, route, report, step_if) = match self {
-            Self::Quality | Self::QualitySplit => (
+            Self::Quality => (
                 RepositoryGateDispatch::Ci,
                 QUALITY_IF,
                 "${{ github.workspace }}",
                 "${{ steps.quality_route.outputs.tested_revision }}",
                 "quality",
                 "target/hci-governance-proof.json",
-                Some(if matches!(self, Self::QualitySplit) {
-                    JOINED_PROOF_IF
-                } else {
-                    SERIAL_PROOF_IF
-                }),
+                None,
             ),
             Self::Release => (
                 RepositoryGateDispatch::Release,
@@ -50,11 +40,7 @@ impl Route {
                 Some(HISTORICAL_IF),
             ),
         };
-        let job_name = if matches!(self, Self::QualitySplit) {
-            QUALITY_JOIN
-        } else {
-            dispatch.job()
-        };
+        let job_name = dispatch.job();
         let parsed = parse(source)?;
         let root = parsed.map()?;
         validate_defaults(root)?;
@@ -68,14 +54,6 @@ impl Route {
                     .map(Node::scalar)
                     .eq([Ok("route"), Ok("platform-impact")])
             }),
-            Self::QualitySplit => {
-                needs
-                    .seq()?
-                    .iter()
-                    .map(Node::scalar)
-                    .collect::<Result<Vec<_>, _>>()?
-                    == ["route", "quality", "linux-quality-workspace"]
-            }
             Self::Release => {
                 let deps = needs
                     .seq()?
@@ -96,33 +74,15 @@ impl Route {
             ));
         }
         let steps = child(job, "steps")?.seq()?;
-        let (gate_index, gate) = if matches!(self, Self::QualitySplit) {
-            let join = unique_step(steps, "canonical Linux gate receipt producer", |step| {
-                Ok(scalar(step, "run")? == Some(JOIN_COMMAND))
-            })?;
-            required_scalar(
-                child_map(join.1, "env")?,
-                "AI_COCKPIT_LINUX_QUALITY_LANE",
-                "join",
-            )?;
-            exact_optional_scalar(join.1, "if", Some(JOINED_PROOF_IF))?;
-            join
-        } else {
-            let gate = dispatch.find_in_steps(steps)?;
-            exact_optional_scalar(gate.1, "if", None)?;
-            gate
-        };
+        let (gate_index, gate) = dispatch.find_in_steps(steps)?;
+        exact_optional_scalar(gate, "if", None)?;
         absent(gate, "continue-on-error")?;
         let (proof_index, proof) = unique_step(steps, "formal HCI action", |step| {
             Ok(scalar(step, "uses")? == Some(ACTION))
         })?;
         match self {
-            Self::Quality | Self::QualitySplit => {
-                let proof_id = if matches!(self, Self::QualitySplit) {
-                    "joined_quality_hci_proof"
-                } else {
-                    "quality_hci_proof"
-                };
+            Self::Quality => {
+                let proof_id = "quality_hci_proof";
                 exact_keys(
                     proof,
                     &["name", "id", "timeout-minutes", "uses", "with"],
@@ -313,9 +273,6 @@ pub fn validate_required_hci_formal_wiring(
     Route::Quality
         .check(ci)
         .map_err(|error| format!("CI: {error}"))?;
-    Route::QualitySplit
-        .check(ci)
-        .map_err(|error| format!("CI joined Linux: {error}"))?;
     Route::Release
         .check(release)
         .map_err(|error| format!("release: {error}"))?;
@@ -365,8 +322,8 @@ mod tests {
             (
                 replace(
                     CI,
-                    "name: Linux repository gates\n    needs: [route, platform-impact]",
-                    "name: Linux repository gates\n    needs: route",
+                    "name: quality\n    needs: [route, platform-impact]",
+                    "name: quality\n    needs: route",
                 ),
                 "HCI requires the existing eligible Linux x64 job",
             ),
@@ -376,7 +333,11 @@ mod tests {
             ),
             (
                 change_step(CI, PROOF_STEP, |step| {
-                    replace(step, SERIAL_PROOF_IF, "false")
+                    replace(
+                        step,
+                        PROOF_STEP,
+                        &format!("{PROOF_STEP}        if: false\n"),
+                    )
                 }),
                 "field if",
             ),
@@ -433,34 +394,6 @@ mod tests {
         ] {
             let error = validate_required_hci_formal_wiring(&bad, RELEASE, COMPOSITE).unwrap_err();
             assert!(error.contains(why), "{why}: {error}");
-        }
-    }
-
-    #[test]
-    fn joined_quality_requires_complete_receipt_before_proof() {
-        const JOIN: &str =
-            "      - name: Join only complete exact-candidate Linux quality partitions\n";
-        const PROOF: &str =
-            "      - name: Verify joined Linux HCI governance proof and native test coverage\n";
-        let imprecise = change_step(CI, PROOF, |step| replace(step, JOINED_PROOF_IF, "false"));
-        let receipt_missing = change_step(CI, JOIN, |_| String::new());
-        let mut proof = String::new();
-        let without_proof = change_step(CI, PROOF, |step| {
-            proof = step.to_owned();
-            String::new()
-        });
-        let before_join = replace(&without_proof, JOIN, &format!("{proof}{JOIN}"));
-        for (mutant, why) in [
-            (imprecise, "field if"),
-            (receipt_missing, "canonical Linux gate receipt producer"),
-            (before_join, "proof must follow native gates"),
-        ] {
-            let error =
-                validate_required_hci_formal_wiring(&mutant, RELEASE, COMPOSITE).unwrap_err();
-            assert!(
-                error.contains("CI joined Linux") && error.contains(why),
-                "{why}: {error}"
-            );
         }
     }
 

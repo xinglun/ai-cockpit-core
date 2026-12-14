@@ -12,12 +12,10 @@ const MAC: &str = "macos-workspace";
 const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
 const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
 const MAC_SCANNER: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-serial-scanner"#;
-const MAC_SUITE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-run-role"#;
+const MAC_SUITE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-run-local-roles"#;
 const MAC_AUTHORITY: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-authority-plan"#;
-const MAC_WORKER_PLAN: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-worker-plan"#;
 const MAC_AGGREGATE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-aggregate"#;
 const MAC_UPLOAD: &str = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
-const MAC_DOWNLOAD: &str = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c";
 const MAC_CLEANUP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#;
 const MAC_SUITE_MINUTES: u16 = 45;
 
@@ -144,7 +142,7 @@ const CI_DEADLINES: &[Deadline] = &[
         limit: 45,
     },
     Deadline {
-        job: "macos-workspace-shards",
+        job: MAC,
         command: StepCommand::Exact(MAC_SUITE),
         condition: None,
         label: "Mac workspace suite",
@@ -152,23 +150,12 @@ const CI_DEADLINES: &[Deadline] = &[
     },
     Deadline {
         job: WINDOWS_REPOSITORY_JOB,
-        command: StepCommand::Exact(concat!(
-            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
-            windows_repository_command_1!(),
-        )),
-        condition: Some("matrix.suite == 'repository-library-lifecycle'"),
-        label: "Windows repository-library shard 1",
-        limit: 35,
-    },
-    Deadline {
-        job: WINDOWS_REPOSITORY_JOB,
-        command: StepCommand::Exact(concat!(
-            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
-            windows_repository_command_2!(),
-        )),
-        condition: Some("matrix.suite == 'repository-library-remaining'"),
-        label: "Windows repository-library shard 2",
-        limit: 35,
+        command: StepCommand::Exact(
+            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --run-local-suites"#,
+        ),
+        condition: None,
+        label: "Windows same-runner native suite",
+        limit: 75,
     },
 ];
 
@@ -618,17 +605,9 @@ mod tests {
         "target/release/ai-cockpit __release-source-quality-preflight dispatch-quality";
 
     #[test]
-    fn windows_repository_shards_individually_reserve_preparation_and_receipt_time() {
+    fn windows_local_runner_reserves_preparation_and_receipt_time() {
         assert_eq!(check_ci_timeouts(CI), Ok(()));
-        assert_eq!(
-            check_ci_timeouts(&changed(
-                CI,
-                "    timeout-minutes: 85",
-                "    timeout-minutes: 45"
-            )),
-            Ok(())
-        );
-        let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 44");
+        let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 84");
         assert!(check_ci_timeouts(&partial_reserve).is_err());
     }
 
@@ -654,7 +633,7 @@ mod tests {
         );
         let ci = changed(
             &ci,
-            "name: verify remaining Windows repository library behavior",
+            "name: Run exact Windows suites using local runner slots",
             "name: Repository directory checks",
         );
         let release = changed(RELEASE, "\njobs:\n", "\n\"jobs\":\n");
@@ -784,7 +763,7 @@ mod tests {
                 "{invalid}"
             );
         }
-        let ci_bypass = changed(CI, windows_repository_command_1!(), "replacement");
+        let ci_bypass = changed(CI, "--run-local-suites", "replacement");
         assert!(check_ci_timeouts(&ci_bypass).is_err());
         let release_bypass = changed(
             RELEASE,
@@ -823,10 +802,11 @@ mod tests {
         let mac_end = pattern(CI, "\n  v1-behavioral-oracle:\n");
         let (before, rest) = CI.split_once(mac_start.as_ref()).unwrap();
         let (mac, after) = rest.split_once(mac_end.as_ref()).unwrap();
-        let temp_step =
-            format!("      - name: Use canonical Mac test temp\n        run: '{MAC_TEMP}'\n");
+        let temp_step = format!(
+            "      - name: Use canonical Mac test temp\n        run: '{MAC_TEMP}'\n      - name: Fetch workspace dependencies for native Mac role\n        id: mac_summary_fetch\n        timeout-minutes: 5\n        run: '\"$RUNNER_TEMP/ci-workflow-tools\" mac-worker-fetch'\n"
+        );
         let compile_step = format!(
-            "      - name: Precompile Mac workspace tests\n        timeout-minutes: 15\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null\n        run: '{MAC_PRECOMPILE}'\n"
+            "      - name: Precompile Mac workspace tests\n        id: mac_summary_precompile\n        timeout-minutes: 15\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null\n        run: '{MAC_PRECOMPILE}'\n"
         );
         for (invalid, reason) in [
             (
@@ -834,7 +814,7 @@ mod tests {
                 "precompile timeout",
             ),
             (
-                changed(mac, "timeout-minutes: 75", "timeout-minutes: 76"),
+                changed(mac, "timeout-minutes: 90", "timeout-minutes: 89"),
                 "Mac job timeout",
             ),
             (
@@ -883,7 +863,7 @@ mod tests {
                     &format!("{temp_step}{compile_step}"),
                     &format!("{compile_step}{temp_step}"),
                 ),
-                "preparation order",
+                "Mac single runner preparation, receipt or cleanup order differs",
             ),
         ] {
             let invalid = format!("{before}{mac_start}{invalid}{mac_end}{after}");
@@ -899,8 +879,8 @@ mod tests {
     fn mac_git_isolation_cannot_escape_to_checkout() {
         let overrides = changed(
             CI,
-            "runs-on: macos-15\n    timeout-minutes: 75",
-            "runs-on: macos-15\n    env:\n      GIT_CONFIG_GLOBAL: /dev/null\n    timeout-minutes: 75",
+            "      CI_FAILURE_DIAGNOSTIC_SCOPE: macos-workspace",
+            "      GIT_CONFIG_GLOBAL: /dev/null\n      CI_FAILURE_DIAGNOSTIC_SCOPE: macos-workspace",
         );
         let result = check_mac_suite_configuration(&overrides);
         assert!(result.unwrap_err().contains("must not reach checkout"));
@@ -917,22 +897,16 @@ mod tests {
     fn mac_shards_cannot_omit_roles_or_substitute_artifacts_or_cleanup() {
         assert!(check_mac_suite_configuration(CI).is_ok());
         for (from, to) in [
+            ("id: mac_summary_run", "id: mac_wrong_run"),
             (
-                "role: [libraries-docs, harness-a, harness-b]",
-                "role: [libraries-docs, harness-a]",
-            ),
-            (
-                "MAC_CLEANUP_STEP_OUTCOME: ${{ needs.macos-workspace-cleanup.result }}",
+                "MAC_CLEANUP_STEP_OUTCOME: ${{ steps.mac_cleanup.outcome }}",
                 "MAC_CLEANUP_STEP_OUTCOME: success",
             ),
             (
-                "mac-observation-role-harness-a-${{ github.run_attempt }}",
-                "mac-observation-role-harness-b-${{ github.run_attempt }}",
+                "name: Run exact Mac workspace suite",
+                "if: false\n        name: Run exact Mac workspace suite",
             ),
-            (
-                "needs: [macos-workspace-authority, macos-workspace-shards]",
-                "needs: [macos-workspace-authority]",
-            ),
+            ("id: mac_cleanup", "id: omitted_cleanup"),
         ] {
             assert!(
                 check_mac_suite_configuration(&changed(CI, from, to)).is_err(),
@@ -943,8 +917,8 @@ mod tests {
 
     #[test]
     fn mac_test_workers_require_exact_pinned_components() {
-        let workers_heading = pattern(CI, "  macos-workspace-shards:\n");
-        let cleanup_heading = pattern(CI, "  macos-workspace-cleanup:\n");
+        let workers_heading = pattern(CI, "  macos-workspace:\n");
+        let cleanup_heading = pattern(CI, "  v1-behavioral-oracle:\n");
         let (prefix, suffix) = CI.split_once(workers_heading.as_ref()).unwrap();
         let (workers, suffix) = suffix.split_once(cleanup_heading.as_ref()).unwrap();
         let variant = |from, to| {
@@ -984,32 +958,8 @@ mod tests {
     }
 
     #[test]
-    fn mac_nonworker_jobs_cannot_skip_llvm_provisioning() {
-        for (start, next) in [
-            ("  macos-workspace:\n", "  macos-workspace-authority:\n"),
-            (
-                "  macos-workspace-authority:\n",
-                "  macos-workspace-shards:\n",
-            ),
-            ("  macos-workspace-cleanup:\n", "  v1-behavioral-oracle:\n"),
-        ] {
-            let start = pattern(CI, start);
-            let next = pattern(CI, next);
-            let (prefix, suffix) = CI.split_once(start.as_ref()).unwrap();
-            let (job, suffix) = suffix.split_once(next.as_ref()).unwrap();
-            let missing = changed(job, "          components: llvm-tools-preview\n", "");
-            let invalid = format!("{prefix}{start}{missing}{next}{suffix}");
-            assert!(
-                check_mac_suite_configuration(&invalid)
-                    .unwrap_err()
-                    .contains("must install its exact pinned Rust components")
-            );
-        }
-    }
-
-    #[test]
     fn quoted_deadlines_are_not_integer_budgets() {
-        let ci_job = changed(CI, "    timeout-minutes: 75", "    timeout-minutes: '75'");
+        let ci_job = changed(CI, "    timeout-minutes: 90", "    timeout-minutes: '90'");
         let mac_step = changed(
             CI,
             "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45",

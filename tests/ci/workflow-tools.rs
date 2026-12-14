@@ -1,3 +1,5 @@
+#[path = "workflow-tools/local_role_batch.rs"]
+mod local_role_batch;
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
 #[path = "workflow-tools/mac_rust_tools.rs"]
@@ -22,6 +24,7 @@ const TRUSTED_INPUTS: &[&str] = &[
     "tests/ci/workflow-tools.rs",
     "tests/ci/workflow-tools",
     "tests/ci/gate-plan-artifact",
+    "tests/ci/release-close-deadline",
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/no_warnings.rs",
@@ -236,9 +239,29 @@ fn execute_tools(tools: Tools) -> Result<i32> {
             status(Command::new(bin.join("cockpit-windows-suite-aggregate")).current_dir(&runner))
         }
         Tools::Mac => {
-            mac_rust
-                .ok_or("missing installed Mac Rust toolchain")?
-                .export()?;
+            let rust = mac_rust.ok_or("missing installed Mac Rust toolchain")?;
+            rust.export()?;
+            let source = workspace
+                .join(tools.checkout())
+                .join("tests/ci/release-close-deadline/Cargo.toml");
+            let target = runner.join("ci-mac-role-deadline");
+            let code = status(
+                rust.cargo_command()
+                    .current_dir(&runner)
+                    .args(["build", "--locked", "--release", "--manifest-path"])
+                    .arg(source)
+                    .args(["--bin", "cockpit-ci-release-close-deadline", "--target-dir"])
+                    .arg(&target),
+            )?;
+            if code != 0 {
+                return Ok(code);
+            }
+            append_path(
+                "GITHUB_ENV",
+                "CI_MAC_ROLE_DEADLINE",
+                &target.join("release/cockpit-ci-release-close-deadline"),
+                "",
+            )?;
             append_path(
                 "GITHUB_ENV",
                 "CI_MAC_WARNING_RUNNER",
@@ -310,7 +333,7 @@ fn mac_temp() -> Result<()> {
 
 fn mac_precompile() -> Result<i32> {
     let output = fs::File::create(path("RUNNER_TEMP")?.join("mac-workspace-build.jsonl"))?;
-    status(
+    let code = status(
         Command::new(path("CI_MAC_WARNING_RUNNER")?)
             .args([
                 "check-command",
@@ -323,7 +346,11 @@ fn mac_precompile() -> Result<i32> {
                 "--message-format=json-render-diagnostics",
             ])
             .stdout(output),
-    )
+    )?;
+    if code != 0 {
+        return Ok(code);
+    }
+    mac_parallel::prepare_cleanup()
 }
 
 fn mac_cleanup() -> Result<i32> {
@@ -421,8 +448,8 @@ fn run() -> Result<i32> {
         Some("mac-worker-fetch") => mac_parallel::fetch(),
         Some("mac-serial-scanner") => mac_parallel::scanner(),
         Some("mac-run-role") => mac_parallel::role(),
+        Some("mac-run-local-roles") => mac_parallel::local_roles(),
         Some("mac-aggregate") => mac_parallel::aggregate(),
-        Some("mac-cleanup-prepare") => mac_parallel::prepare_cleanup(),
         Some("mac-cleanup") => mac_cleanup(),
         Some("hosted-verification") => hosted_verification(),
         _ => Err(io::Error::new(

@@ -17,7 +17,6 @@ const FINAL_GATES: &[&str] = &[
     "smoke_windows",
     "source_quality",
     "staged_adopter_acceptance",
-    "staged_adopter_upgrade_acceptance",
     "verify",
 ];
 

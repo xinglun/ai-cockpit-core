@@ -56,7 +56,7 @@ const PHASES: [Phase; 5] = [
     ),
 ];
 
-const MAC_PHASES: [Phase; 5] = [
+const MAC_PHASES: [Phase; 8] = [
     (
         "MAC_SUMMARY_BINDING",
         "tested-revision binding",
@@ -64,28 +64,46 @@ const MAC_PHASES: [Phase; 5] = [
         "Verify the reported workflow candidate and Mac revision-binding receipt.",
     ),
     (
-        "MAC_SUMMARY_POPULATION",
-        "authoritative population download",
-        "input prerequisite",
-        "Inspect the Mac authority job and retry only after its same-attempt inventory exists.",
-    ),
-    (
         "MAC_SUMMARY_FETCH",
         "locked workspace dependency fetch",
         "input prerequisite",
-        "Inspect the pinned native Cargo fetch before retrying scoped compilation.",
+        "Inspect pinned native Cargo fetch.",
+    ),
+    (
+        "MAC_SUMMARY_PRECOMPILE",
+        "workspace and live-owner cleanup precompile",
+        "compilation prerequisite",
+        "Inspect the first reported Cargo error or timeout.",
     ),
     (
         "MAC_SUMMARY_PLAN",
-        "scoped native compilation and exact Mac role plan",
-        "build or plan verification; exact cause not bound at job level",
-        "Inspect the worker's first compiler, toolchain or authoritative scope diagnostic.",
+        "sealed role inventory",
+        "plan verification",
+        "Compare the candidate, pinned compiler and native target namespace.",
+    ),
+    (
+        "MAC_SUMMARY_SCANNER",
+        "native scanner fixture",
+        "native test",
+        "Inspect the native scanner plan and its observation.",
     ),
     (
         "MAC_SUMMARY_RUN",
-        "exact Mac workspace suite",
-        "native suite; exact cause not bound at job level",
-        "Open this Mac role's native suite evidence and find the first confirmed failed group or test.",
+        "exact Mac workspace shards",
+        "native suite",
+        "Inspect the per-role command phase, exit code and receipt.",
+    ),
+    (
+        "MAC_SUMMARY_CLEANUP",
+        "independent live owner cleanup",
+        "native cleanup test",
+        "Inspect the exact cleanup regression output.",
+    ),
+    (
+        "MAC_SUMMARY_AGGREGATE",
+        "exact role receipt reconciliation",
+        "candidate evidence validation",
+        "Check candidate, run, attempt and every required role receipt.",
     ),
 ];
 

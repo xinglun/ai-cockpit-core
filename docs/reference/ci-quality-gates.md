@@ -164,7 +164,7 @@ gate depends transitively on that barrier. Failure means blocked dependent
 commands, never passed coverage. Source, manifest, route and command bindings
 remain required; a stale or foreign passed report is not an implicit reuse.
 
-`windows-runtime-suites` selects the affected Windows checks. Repository-library checks run in two independent jobs, `repository-library-lifecycle` and `repository-library-remaining`, alongside `boundaries` when selected. If platform impact cannot be confirmed, all three run. Each job runs its registered checks once. `windows-runtime` requires a successful receipt from every selected job and never accepts just one repository-library shard. Each receipt binds the job, repository, run, attempt, and tested revision. Missing, failed, cancelled, or foreign results do not count as evidence.
+`windows-runtime-suites` acquires one Windows runner. It runs the affected `boundaries`, `repository-library-lifecycle`, and `repository-library-remaining` roles in isolated local shards; a second slot is admitted only with measured CPU and memory headroom. With one slot, it still runs every selected role. If platform impact is unavailable, all three roles run. `windows-runtime` requires a current receipt for every selected role and rejects missing, failed, cancelled, or foreign evidence.
 
 Measure benefit only after equivalent real CI runs: compare the same route,
 full command set, runner/toolchain and source/native lane, recording route,
