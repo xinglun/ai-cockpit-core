@@ -1628,7 +1628,7 @@ pub(crate) use ordinary_cleanup::{
 #[cfg(test)]
 use hosted_head::resolve_resource_finalization_head_from_observed;
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 use git_history::historical_clone_location;
 
 #[cfg(test)]

@@ -275,13 +275,23 @@ fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
     assert_eq!(c_passed["result"]["processesSpawned"], 1);
     let result = &c_passed["result"];
     let node = &result["executionRecords"][0];
+    let cleanup_error = result["cleanup"]["error"].as_str().unwrap_or_default();
+    let cleanup_class = match cleanup_error.split_once(':').map(|(kind, _)| kind) {
+        Some("verifier_process_state_unknown") => "process_observation_unknown",
+        Some("git_worktree_remove_failed") => "git_worktree_remove_failed",
+        Some("parent_remove_failed") => "parent_remove_failed",
+        _ if cleanup_error.is_empty() => "none",
+        _ => "unclassified",
+    };
     assert_eq!(
         result["passed"],
         true,
-        "independent synthetic C failed: failure={}, execution={}, cleanup={}, node exit={}, signal={}, timed out={}",
+        "independent synthetic C failed: failure={}, execution={}, cleanup={}, cleanup class={cleanup_class}, cleanup attempted={}, cleanup removed={}, node exit={}, signal={}, timed out={}",
         result["failure"],
         result["executionOutcome"],
         result["cleanupDisposition"],
+        result["cleanup"]["attempted"],
+        result["cleanup"]["removed"],
         node["exitCode"],
         node["terminationSignal"],
         node["timedOut"]

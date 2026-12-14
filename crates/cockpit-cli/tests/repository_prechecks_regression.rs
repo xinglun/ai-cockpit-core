@@ -433,12 +433,36 @@ fn production_prechecks_preserve_order_first_failure_and_source_root() {
             .output()
             .expect("run production prechecks")
     };
+    let assert_failure_trace =
+        |output: &std::process::Output, code: i32, reason: &str, phases: &[(&str, i32)]| {
+            assert_eq!(output.status.code(), Some(code));
+            let stderr = std::str::from_utf8(&output.stderr).expect("UTF-8 precheck trace");
+            let mut trace = stderr.lines();
+            for (index, &(phase, exit)) in phases.iter().enumerate() {
+                assert_eq!(
+                    trace.next(),
+                    Some(format!("repository-precheck start phase={phase}").as_str())
+                );
+                if index + 1 == phases.len() {
+                    assert_eq!(trace.next(), Some(reason));
+                }
+                let prefix =
+                    format!("repository-precheck end phase={phase} exit={exit} elapsed_ms=");
+                let elapsed = trace
+                    .next()
+                    .and_then(|line| line.strip_prefix(&prefix))
+                    .expect("matching terminal phase diagnostic");
+                assert!(elapsed.parse::<u128>().is_ok(), "{elapsed:?}");
+            }
+            assert_eq!(trace.next(), None, "{stderr}");
+        };
     let repo_args = [Path::new("--repo"), repo.as_path()];
     let missing_cargo = run(&repo_args, "", &source);
-    assert_eq!(missing_cargo.status.code(), Some(127));
-    assert_eq!(
-        missing_cargo.stderr,
-        b"documentation budget requires Cargo from the workspace Rust toolchain\n"
+    assert_failure_trace(
+        &missing_cargo,
+        127,
+        "documentation budget requires Cargo from the workspace Rust toolchain",
+        &[("source-validation", 0), ("documentation-budget", 127)],
     );
     assert!(!log.exists());
 
@@ -460,10 +484,11 @@ fn production_prechecks_preserve_order_first_failure_and_source_root() {
     let nested = repo.join("tests");
     fs::create_dir_all(nested.join("ci")).expect("fixture nested source directory");
     let bad_root = run(&[Path::new("--repo"), &nested], "", &source);
-    assert_eq!(bad_root.status.code(), Some(2));
-    assert_eq!(
-        bad_root.stderr,
-        b"prechecks require the source Git worktree root\n"
+    assert_failure_trace(
+        &bad_root,
+        2,
+        "prechecks require the source Git worktree root",
+        &[("source-validation", 2)],
     );
     assert!(!log.exists());
     let default = run(&[], "", &repo);
@@ -475,10 +500,11 @@ fn production_prechecks_preserve_order_first_failure_and_source_root() {
 
     fs::remove_file(consumers).expect("remove consumer fixture");
     let missing = run(&repo_args, "", &source);
-    assert_eq!(missing.status.code(), Some(2));
-    assert_eq!(
-        missing.stderr,
-        b"missing or unsafe canonical precheck: .github/workflows/ci.yml\n"
+    assert_failure_trace(
+        &missing,
+        2,
+        "missing or unsafe canonical precheck: .github/workflows/ci.yml",
+        &[("source-validation", 2)],
     );
     assert!(!log.exists());
 }
