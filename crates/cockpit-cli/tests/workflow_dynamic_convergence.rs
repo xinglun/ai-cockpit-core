@@ -1707,7 +1707,11 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
             "cancel-in-progress: true",
             "cancel-in-progress must be pull-request-only",
         ),
-        ("needs: route", "needs: validation", "route dependency"),
+        (
+            "needs: route",
+            "needs: validation",
+            "Linux gate and workspace lanes must have separate native runners directly after route",
+        ),
         (
             "needs.platform-impact.outputs.windows_any != 'false'",
             "needs.platform-impact.outputs.windows_any != 'true'",
