@@ -361,6 +361,33 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct FailedTestObservation {
+    pub(crate) cargo_finished_ms: Option<u64>,
+    pub(crate) libtest_finished_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reported_failed_case: Option<String>,
+}
+
+pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
+    let phases = parse_cargo_phases(stdout, stderr);
+    let reported_failed_case = phases
+        .libtest_finished_ms
+        .and_then(|_| libtest::completed_failed_case(stdout))
+        .map(str::to_owned);
+    FailedTestObservation {
+        cargo_finished_ms: phases.cargo_finished_ms,
+        libtest_finished_ms: phases.libtest_finished_ms,
+        reported_failed_case,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn valid_failed_case(name: &str) -> bool {
+    libtest::valid_case_name(name)
+}
+
 fn reported_millis(text: &str) -> Option<u64> {
     let seconds = text.strip_suffix('s')?;
     let (minutes, seconds) = seconds.split_once("m ").unwrap_or(("0", seconds));
@@ -406,6 +433,40 @@ mod tests {
         assert_eq!(ambiguous.cargo_finished_ms, None);
         assert_eq!(ambiguous.libtest_finished_ms, None);
         assert_eq!(reported_millis("18446744073709551615m 1s"), None);
+    }
+
+    #[test]
+    #[ignore = "real failed diagnostic child A"]
+    fn diagnostic_child_a() {
+        panic!("raw assertion fixture A must not be exported");
+    }
+
+    #[test]
+    #[ignore = "real failed diagnostic child B"]
+    fn diagnostic_child_b() {
+        panic!("raw assertion fixture B must not be exported");
+    }
+
+    #[test]
+    fn generic_failure_observation_names_two_real_libtest_failures_without_panic_text() {
+        let executable = std::env::current_exe().unwrap();
+        for case in ["diagnostic_child_a", "diagnostic_child_b"] {
+            let exact = format!("workspace_package_runner::progress::tests::{case}");
+            let output = std::process::Command::new(&executable)
+                .args(["--exact", &exact, "--ignored"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(101));
+            let stdout = std::str::from_utf8(&output.stdout).unwrap();
+            let stderr = "Finished `test` profile [unoptimized] target(s) in 1.20s\nRunning tests/fixture.rs (target/fixture)";
+            let observation = failure_observation(stdout, stderr);
+            assert_eq!(
+                observation.reported_failed_case.as_deref(),
+                Some(exact.as_str())
+            );
+            let serialized = serde_json::to_string(&observation).unwrap();
+            assert!(!serialized.contains("raw assertion fixture"));
+        }
     }
 
     #[test]

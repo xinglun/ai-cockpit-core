@@ -6,7 +6,7 @@ mod hosted_target_mapping;
 mod package_selection;
 #[cfg(test)]
 mod probe_tests;
-mod progress;
+pub(crate) mod progress;
 #[cfg(target_os = "linux")]
 pub(crate) use progress::publish_owned_snapshot;
 mod target_plan;
@@ -856,6 +856,17 @@ fn execute_inner_until(
         } else if result.is_some_and(|result| !result.passed) {
             state = "blocked";
         }
+        let failed_observation = if ownership.is_some() && state == "failed" {
+            record.and_then(|record| {
+                let (stdout, stderr) =
+                    read_task_output_capture(record, &task_output_directory.path).ok()?;
+                let stdout = std::str::from_utf8(&stdout).ok()?;
+                let stderr = std::str::from_utf8(&stderr).ok()?;
+                Some(progress::failure_observation(stdout, stderr))
+            })
+        } else {
+            None
+        };
         group_reports.push(json!({
             "id": group.id,
             "package": group.package,
@@ -866,6 +877,7 @@ fn execute_inner_until(
             "exitCode": exit_code,
             "timedOut": timed_out,
             "failureReason": failure_reason,
+            "failedObservation": failed_observation,
             "processExitCode": record.and_then(|record| record.exit_code),
             "terminationSignal": record.and_then(|record| record.termination_signal),
             "diagnostic": diagnostic,

@@ -1,9 +1,10 @@
+use super::progress::{FailedTestObservation, valid_failed_case};
 use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILURE:";
-const MAX_DETAIL_BYTES: usize = 512;
+const MAX_DETAIL_BYTES: usize = 768;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case", tag = "phase", deny_unknown_fields)]
@@ -27,6 +28,8 @@ pub(crate) enum OwnedWorkspaceFailure {
         reason: GroupFailureReason,
         exit_code: Option<i32>,
         signal: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test_observation: Option<FailedTestObservation>,
     },
 }
 
@@ -43,7 +46,18 @@ impl OwnedWorkspaceFailure {
         }
         let value = serde_json::from_str::<Self>(bytes).ok()?;
         match &value {
-            Self::Group { id, .. } if !valid_id(id) => None,
+            Self::Group {
+                id,
+                test_observation,
+                ..
+            } if !valid_id(id)
+                || test_observation
+                    .as_ref()
+                    .and_then(|obs| obs.reported_failed_case.as_deref())
+                    .is_some_and(|name| !valid_failed_case(name)) =>
+            {
+                None
+            }
             _ => Some(value),
         }
     }
@@ -89,6 +103,7 @@ pub(super) fn first_failed_group(
                 .as_i64()
                 .filter(|signal| (1..=127).contains(signal))
                 .and_then(|signal| i32::try_from(signal).ok()),
+            test_observation: serde_json::from_value(group["failedObservation"].clone()).ok(),
         })
     })
 }
@@ -124,6 +139,7 @@ mod tests {
                     reason: GroupFailureReason::CommandFailed,
                     exit_code: Some(101),
                     signal: None,
+                    test_observation: None,
                 }
             );
             let line = format!("{MARKER}{}", serde_json::to_string(&result).unwrap());

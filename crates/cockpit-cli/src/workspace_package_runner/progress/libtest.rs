@@ -22,6 +22,37 @@ pub(super) fn pending_case(stdout: &str) -> Option<&str> {
     None
 }
 
+pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
+    let (_, body) = stdout.split_once("running ")?;
+    let (header, body) = body.split_once('\n')?;
+    let (count, label) = header.split_once(' ')?;
+    let declared = count.parse::<usize>().ok()?;
+    if declared == 0 || label != if declared == 1 { "test" } else { "tests" } {
+        return None;
+    }
+    let (results, summaries) = body.split_once("\nfailures:\n")?;
+    let (_, rollup) = summaries.split_once("\nfailures:\n")?;
+    let (failed_names, result) = rollup.split_once("\ntest result: FAILED.")?;
+    if result.lines().any(|line| line.starts_with("test result: ")) {
+        return None;
+    }
+    let mut first = None;
+    for line in failed_names.lines().filter(|line| !line.is_empty()) {
+        let name = line.strip_prefix("    ")?;
+        if !valid_case_name(name)
+            || !results.lines().any(|line| {
+                line.strip_prefix("test ")
+                    .and_then(|line| line.strip_suffix(" ... FAILED"))
+                    == Some(name)
+            })
+        {
+            return None;
+        }
+        first.get_or_insert(name);
+    }
+    first
+}
+
 pub(super) fn valid_case_name(name: &str) -> bool {
     name.len() <= 192
         && name.split("::").all(|part| {
@@ -34,7 +65,25 @@ pub(super) fn valid_case_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::pending_case;
+    use super::{completed_failed_case, pending_case};
+
+    #[test]
+    fn completed_failure_requires_a_matching_case_row_and_summary() {
+        for name in ["manifest::fixture", "recovery::branch"] {
+            let report = format!(
+                "\nrunning 1 test\ntest {name} ... FAILED\n\nfailures:\n\n---- {name} stdout ----\nprivate text\n\nfailures:\n    {name}\n\ntest result: FAILED. 0 passed; 1 failed; finished in 0.01s\n"
+            );
+            assert_eq!(completed_failed_case(&report), Some(name));
+            assert_eq!(
+                completed_failed_case(&report.replace(" ... FAILED", " ... ok")),
+                None
+            );
+            assert_eq!(
+                completed_failed_case(&report.replace("    ", "    /private/")),
+                None
+            );
+        }
+    }
 
     #[test]
     fn reports_the_serial_case_with_a_start_but_no_result() {

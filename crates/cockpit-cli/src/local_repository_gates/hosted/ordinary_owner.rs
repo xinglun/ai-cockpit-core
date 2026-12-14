@@ -558,6 +558,13 @@ mod tests {
             reason: crate::workspace_package_runner::GroupFailureReason::CommandFailed,
             exit_code: Some(101),
             signal: None,
+            test_observation: Some(
+                crate::workspace_package_runner::progress::FailedTestObservation {
+                    cargo_finished_ms: Some(18),
+                    libtest_finished_ms: Some(23),
+                    reported_failed_case: Some("fixture::expected_red".into()),
+                },
+            ),
         };
         writeln!(std::io::stderr(), "raw untrusted stderr must not escape").unwrap();
         writeln!(std::io::stderr(), "{}", red.line().unwrap()).unwrap();
@@ -628,6 +635,10 @@ mod tests {
         assert_eq!(exported["failure"]["timed_out"], false);
         assert_eq!(exported["failure"]["reason"], "command_failed");
         assert_eq!(exported["failure"]["exit_code"], 101);
+        assert_eq!(
+            exported["failure"]["test_observation"]["reportedFailedCase"],
+            "fixture::expected_red"
+        );
         let missing = read(&WorkspaceFailureDiagnostic(None));
         assert_eq!(missing["state"], "evidence_unavailable");
         assert!(missing["failure"].is_null());
