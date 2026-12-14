@@ -1,9 +1,11 @@
-#[path = "workflow-tools/quality_summary.rs"]
-mod quality_summary;
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
 #[path = "workflow-tools/mac_rust_tools.rs"]
 mod mac_rust_tools;
+#[path = "workflow-tools/quality_summary.rs"]
+mod quality_summary;
+#[path = "workflow-tools/release_failure.rs"]
+mod release_failure;
 
 use std::{
     env, fs,
@@ -383,6 +385,16 @@ fn hosted_verification() -> Result<i32> {
 
 fn run() -> Result<i32> {
     let mode = env::args().skip(1).collect::<Vec<_>>();
+    if mode
+        .first()
+        .is_some_and(|argument| argument == "release-failure")
+    {
+        if release_failure::retain_outcomes(&mode[1..]).is_err() {
+            eprintln!("Release failure diagnostics unavailable; inspect the job timeline.");
+        }
+        return Ok(0);
+    }
+
     match mode
         .as_slice()
         .first()

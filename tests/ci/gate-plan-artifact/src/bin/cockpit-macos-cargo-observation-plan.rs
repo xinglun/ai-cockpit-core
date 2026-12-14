@@ -106,18 +106,14 @@ mod macos {
                         "contract_amendment_processes",
                         "native_local_gate_dispatch",
                         "cli_mcp_outcome_parity",
+                        "interface_reference_generator",
+                        "repository_prechecks_regression",
                     ]
                     .contains(&group.0.as_str())
                 {
                     0
                 } else if group.1 == "test"
-                    && [
-                        "collaboration_scenario_matrix",
-                        "interface_reference_generator",
-                        "lifecycle",
-                        "repository_prechecks_regression",
-                    ]
-                    .contains(&group.0.as_str())
+                    && ["collaboration_scenario_matrix", "lifecycle"].contains(&group.0.as_str())
                 {
                     1
                 } else {
@@ -128,6 +124,36 @@ mod macos {
                 (group, lane)
             })
             .collect()
+    }
+
+    #[test]
+    fn measured_heavy_targets_move_without_losing_groups_or_splitting_shared_selectors() {
+        let targets = [
+            ("cli", "test", "interface_reference_generator"),
+            ("cli", "test", "repository_prechecks_regression"),
+            ("other", "test", "repository_prechecks_regression"),
+            ("cli", "test", "collaboration_scenario_matrix"),
+            ("cli", "test", "lifecycle"),
+            ("cli", "test", "a_new_target"),
+            ("cli", "lib", "cockpit_cli"),
+        ];
+        let groups = lane_groups(targets.into_iter().map(|(package, kind, target)| {
+            (
+                package.into(),
+                kind.into(),
+                target.into(),
+                PathBuf::from("fixture.rs"),
+            )
+        }));
+        assert_eq!(groups.len(), 5);
+        for (name, expected) in [
+            ("interface_reference_generator", 0),
+            ("repository_prechecks_regression", 0),
+            ("collaboration_scenario_matrix", 1),
+            ("lifecycle", 1),
+        ] {
+            assert_eq!(groups.get(&(name.into(), "test".into())), Some(&expected));
+        }
     }
 
     fn write(out: &Path, name: &str, value: &Value) -> Result<()> {

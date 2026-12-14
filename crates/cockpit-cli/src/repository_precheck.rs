@@ -684,30 +684,19 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
     )?;
     check_precheck_order(&ci, &release)?;
     let release_verify = job_block(&release, "verify")?;
-    let verify_source = workflow_step(
-        release_verify,
-        "Checkout workflow source for candidate verification",
-    )?;
     let verify_candidate = workflow_step(
         release_verify,
         "Verify manifest, checksums, and archive members",
     )?;
     for (step, line) in [
-        (verify_source, "id: release_verify_workflow"),
-        (
-            verify_source,
-            "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        ),
-        (verify_source, "ref: ${{ github.workflow_sha }}"),
-        (verify_source, "persist-credentials: false"),
         (verify_candidate, "working-directory: ${{ runner.temp }}"),
         (
             verify_candidate,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}",
+            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
         ),
         (
             verify_candidate,
-            r#"run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-verify" --bin cockpit-ci-verify-release-helper -- validate-release-candidate"#,
+            r#"run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" validate-release-candidate'"#,
         ),
     ] {
         require_exact_line(
@@ -2173,6 +2162,7 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
     )?;
     for (job, entry) in [
         ("windows-runtime-suites", " check-command -- cargo "),
+        ("macos-workspace-authority", " mac-precompile"),
         ("macos-workspace-shards", " mac-run-role"),
     ] {
         let body = job_block(ci, job)?.lines().collect::<Vec<_>>();

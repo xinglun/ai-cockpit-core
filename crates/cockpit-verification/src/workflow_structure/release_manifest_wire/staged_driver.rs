@@ -42,7 +42,7 @@ pub(crate) fn validate_staged_driver_native_launch(
 ) -> Option<Result<(), String>> {
     if !matches!(
         job,
-        "aggregate" | "staged_adopter_acceptance" | "staged_adopter_upgrade_acceptance"
+        "aggregate" | "verify" | "staged_adopter_acceptance" | "staged_adopter_upgrade_acceptance"
     ) {
         return None;
     }
@@ -64,6 +64,7 @@ pub(super) fn validate(
     verify_producer(producer, steps, binder)
         .map_err(|error| format!("release_preflight: {error}"))?;
     verify_aggregate(jobs).map_err(|error| format!("aggregate: {error}"))?;
+    verify_candidate(jobs).map_err(|error| format!("verify: {error}"))?;
     for (name, lane, expected) in [
         (
             "staged_adopter_acceptance",
@@ -186,6 +187,32 @@ fn verify_consumer(
         }
         positions.push(dispatch.0);
     }
+    let diagnostic = step(steps, "bounded staged failure diagnostics", |fields| {
+        super::value(fields, "id", "release_failure_diagnostics")
+    })?;
+    let compiler = step(steps, "bounded staged failure compiler", |fields| {
+        super::value(fields, "id", "release_failure_recorder")
+    })?;
+    expect(compiler.1, "if", "failure()")?;
+    expect(
+        compiler.1,
+        "run",
+        r#"rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/release-diagnostic-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-release-diagnostics.exe""#,
+    )?;
+    expect(
+        diagnostic.1,
+        "if",
+        "failure() && steps.release_failure_recorder.outcome == 'success'",
+    )?;
+    expect(diagnostic.1, "shell", "bash")?;
+    disallow(diagnostic.1, &["continue-on-error", "working-directory"])?;
+    let diagnostic_source = node(diagnostic.1, "run")?.scalar()?;
+    if !diagnostic_source
+        .starts_with(r#""$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure "#)
+    {
+        return Err("staged release diagnostics must use immutable workflow tools".into());
+    }
+    positions.extend([compiler.0, diagnostic.0]);
     for (index, item) in steps.iter().enumerate() {
         if item.map()?.contains_key("run") && !positions.contains(&index) {
             return Err(
@@ -252,6 +279,44 @@ fn verify_aggregate(jobs: &Fields<'_>) -> Result<(), String> {
         }
     }
     positions.push(upload.0);
+    ordered(&positions)
+}
+
+fn verify_candidate(jobs: &Fields<'_>) -> Result<(), String> {
+    let (consumer, steps) = job(
+        jobs,
+        "verify",
+        &[
+            "aggregate",
+            "release_input_preflight",
+            "release_preflight",
+            "source_quality",
+        ],
+    )?;
+    expect(consumer, "runs-on", "ubuntu-24.04")?;
+    exact(
+        map(consumer, "permissions")?,
+        &[("contents", "read"), ("actions", "read")],
+    )?;
+    let mut positions = verify_bootstrap(steps)?;
+    let dispatch = run(
+        steps,
+        r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" validate-release-candidate"#,
+    )?;
+    disallow(dispatch.1, &["continue-on-error", "if"])?;
+    expect(dispatch.1, "working-directory", "${{ runner.temp }}")?;
+    exact(
+        map(dispatch.1, "env")?,
+        &[("RELEASE_VERIFY_WORKFLOW_CHECKOUT", WORKFLOW_REVISION)],
+    )?;
+    positions.push(dispatch.0);
+    for (index, item) in steps.iter().enumerate() {
+        if item.map()?.contains_key("run") && !positions.contains(&index) {
+            return Err(
+                "release candidate verification must not rebuild or invoke another driver".into(),
+            );
+        }
+    }
     ordered(&positions)
 }
 

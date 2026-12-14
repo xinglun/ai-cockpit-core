@@ -168,6 +168,9 @@ pub(crate) fn validate_direct_launch(input: &str) -> Result<(), String> {
             }
             false
         }
+        "$RUNNER_TEMP/ci-release-diagnostics.exe" => {
+            matches!(args.as_slice(), ["release-failure", keys @ ..] if !keys.is_empty() && keys.len() <= 16 && keys.iter().all(|key| key.len() <= 96 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')))
+        }
         "target/release/ai-cockpit" if args.first() == Some(&"__no-warnings") => {
             if let ["__no-warnings", "--", "cargo", command @ ..] = args.as_slice() {
                 return cargo(command);

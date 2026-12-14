@@ -61,13 +61,41 @@ fn staged_acceptance_shares_one_pinned_driver_without_allowing_transport_or_exec
             "staged_adopter_upgrade_acceptance",
         ),
         (
-            "      - name: Seal staged N-1 attempt binding\n        if: always() && steps.install_staged_driver.outcome == 'success'",
-            "      - name: Seal staged N-1 attempt binding\n        if: always()",
+            "        id: seal_staged_upgrade\n        if: always() && steps.install_staged_driver.outcome == 'success'",
+            "        id: seal_staged_upgrade\n        if: always()",
             "staged_adopter_upgrade_acceptance",
         ),
     ] {
         let workflow = replace(RELEASE, before, after);
         let error = validate_release_manifest_wiring(&workflow).unwrap_err();
         assert!(error.contains(job), "{error}");
+    }
+}
+
+#[test]
+fn independent_candidate_verify_rejects_unbound_reused_or_skipped_tool_execution() {
+    assert_eq!(validate_release_manifest_wiring(RELEASE), Ok(()));
+    let (before, rest) = RELEASE.split_once("\n  verify:\n").unwrap();
+    let (verify, after) = rest.split_once("\n  smoke_homebrew:\n").unwrap();
+    for (good, bad) in [
+        (
+            "artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}",
+            "artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}\n          run-id: 42",
+        ),
+        (
+            "${{ needs.release_preflight.outputs.staged_driver_sha256 }}  ",
+            "${{ github.workflow_sha }}  ",
+        ),
+        (
+            "      - name: Verify manifest, checksums, and archive members\n",
+            "      - name: Verify manifest, checksums, and archive members\n        if: false\n",
+        ),
+    ] {
+        let workflow = format!(
+            "{before}\n  verify:\n{}\n  smoke_homebrew:\n{after}",
+            replace(verify, good, bad)
+        );
+        let error = validate_release_manifest_wiring(&workflow).unwrap_err();
+        assert!(error.contains("verify"), "{error}");
     }
 }

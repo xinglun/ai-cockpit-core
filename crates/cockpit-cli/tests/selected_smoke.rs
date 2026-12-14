@@ -123,6 +123,7 @@ fn selected_linux_release_smoke_runs_the_verified_archive_executable() {
         .env("CI_FAILURE_DIAGNOSTIC_DIR", &failure_path)
         .env("CI_FAILURE_DIAGNOSTIC_SCOPE", "fixture-native-smoke")
         .env("GITHUB_SHA", "a".repeat(40))
+        .env("GITHUB_WORKFLOW_SHA", "b".repeat(40))
         .env("GITHUB_ACTION", "fixture_step")
         .env("GITHUB_RUN_ID", "42")
         .env("GITHUB_RUN_ATTEMPT", "1")
@@ -146,6 +147,8 @@ fn selected_linux_release_smoke_runs_the_verified_archive_executable() {
     assert_eq!(record["complete"], false);
     assert_eq!(record["coverageClaimed"], false);
     assert_eq!(record["runId"], 42);
+    assert_eq!(record["workflowSha"], "b".repeat(40));
+    assert_eq!(record["candidateRevision"], "a".repeat(40));
     assert!(record.get("stderr").is_none());
     let wrong_target = verify_archive(OTHER_TARGET);
     assert_eq!(wrong_target.status.code(), Some(1), "{wrong_target:?}");

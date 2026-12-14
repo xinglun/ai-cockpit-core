@@ -1632,10 +1632,23 @@ fn workflow_static_policy_rejects_route_controller_source_drift() {
 
 #[test]
 fn release_verify_stage_keeps_the_workflow_bound_rust_driver_and_propagates_failure() {
-    policy_rejects_source_mutation(
-        ".github/workflows/release.yml",
-        "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}",
+    let (_temporary, root) = fixture();
+    let relative = ".github/workflows/release.yml";
+    let path = root.join(relative);
+    let mut source = fs::read_to_string(&path).unwrap();
+    let (start, end) =
+        workflow_step_bounds(&source, "Verify manifest, checksums, and archive members");
+    let original = &source[start..end];
+    let replacement = original.replace(
+        "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
         "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ github.workflow_sha }}",
+    );
+    assert_ne!(original, replacement);
+    source.replace_range(start..end, &replacement);
+    fs::write(path, source).unwrap();
+    assert_static_policy_rejection(
+        &root,
+        relative,
         "release candidate verification must use the workflow-bound Rust driver",
     );
     StaticFixtureStep::ReleaseCandidateVerification.assert_rejects_ignored_failure();

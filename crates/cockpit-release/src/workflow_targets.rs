@@ -523,6 +523,91 @@ pub fn check_homebrew_smoke(workflow: &str) -> Result<(), String> {
     check_macos(workflow, "smoke_homebrew")
 }
 
+fn check_release_stage_observation(
+    workflow: &str,
+    job: &str,
+    required_operations: &[&str],
+) -> Result<(), String> {
+    let body = job_body(workflow, job);
+    let fail =
+        || format!("release {job} must record actual failed phases using immutable workflow tools");
+    let env = property_block(&body, "    env:").ok_or_else(fail)?;
+    if !literal_property(
+        &env,
+        "      VERIFIED_RELEASE_SOURCE_REVISION: ",
+        "${{ needs.release_preflight.outputs.source_revision }}",
+    ) {
+        return Err(fail());
+    }
+
+    let (diagnosis, diagnostic) = step_blocks(&body)
+        .find(|(_, step)| literal_property(step, "        id: ", "release_failure_diagnostics"))
+        .ok_or_else(fail)?;
+    let (compile, compiler) = step_blocks(&body)
+        .find(|(_, step)| literal_property(step, "        id: ", "release_failure_recorder"))
+        .ok_or_else(fail)?;
+    if compile >= diagnosis
+        || !literal_property(compiler, "        if: ", "failure()")
+        || !literal_property(
+            diagnostic,
+            "        if: ",
+            "failure() && steps.release_failure_recorder.outcome == 'success'",
+        )
+    {
+        return Err(fail());
+    }
+    let (source_step, source) = compiler
+        .iter()
+        .find_map(|line| line.split_once("$GITHUB_WORKSPACE/"))
+        .and_then(|(prefix, rest)| {
+            rest.split_once("/tests/ci/workflow-tools.rs")
+                .map(|(path, _)| (prefix, path))
+        })
+        .ok_or_else(fail)?;
+    if source_step != r#"        run: rustc --edition=2024 -D warnings ""# {
+        return Err(fail());
+    }
+    if !step_blocks(&body).any(|(index, step)| {
+        index < compile
+            && step
+                .iter()
+                .any(|line| line.contains("uses: actions/checkout@"))
+            && literal_property(step, "          ref: ", "${{ github.workflow_sha }}")
+            && literal_property(step, "          path: ", source)
+            && literal_property(step, "          persist-credentials: ", "false")
+    }) {
+        return Err(fail());
+    }
+    for operation in required_operations {
+        let (phase, step) = step_blocks(&body)
+            .find(|(_, step)| {
+                step.iter()
+                    .any(|line| !line.contains("name: ") && line.contains(operation))
+            })
+            .ok_or_else(fail)?;
+        let id = step
+            .iter()
+            .find_map(|line| line.strip_prefix("        id: "))
+            .ok_or_else(fail)?;
+        let expected = format!("          COCKPIT_OUTCOME_{id}: ${{{{ steps.{id}.outcome }}}}");
+        let called = diagnostic.iter().any(|line| {
+            line.strip_prefix(
+                r#"        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure "#,
+            )
+            .and_then(|arguments| arguments.strip_suffix('\''))
+            .is_some_and(|arguments| {
+                arguments
+                    .split_ascii_whitespace()
+                    .any(|argument| argument == id)
+            })
+        });
+        if !diagnostic.contains(&expected.as_str()) || !called || phase >= compile {
+            return Err(fail());
+        }
+    }
+    check_native_failure_diagnostics(&body, |step| step == diagnostic).map_err(|_| fail())
+}
+
 pub fn check_official_targets(workflow: &str) -> Result<(), String> {
     let build_job = job_body(workflow, "build");
     let build = rows(&build_job, "build")?;
@@ -556,7 +641,78 @@ pub fn check_official_targets(workflow: &str) -> Result<(), String> {
     check_macos(workflow, "build")?;
     check_macos(workflow, "smoke_homebrew")?;
     check_linux_smoke(workflow)?;
-    check_windows_smoke(workflow)
+    check_windows_smoke(workflow)?;
+    for job in ["smoke_homebrew", "smoke_linux", "smoke_windows"] {
+        let body = job_body(workflow, job);
+        if !body
+            .iter()
+            .filter_map(|line| line.strip_prefix("    needs: ["))
+            .filter_map(|value| value.strip_suffix(']'))
+            .any(|value| {
+                let dependencies = value
+                    .split(',')
+                    .map(str::trim)
+                    .collect::<std::collections::BTreeSet<_>>();
+                dependencies.contains("release_policy") && dependencies.contains("verify")
+            })
+        {
+            return Err(format!(
+                "official release {job} must wait for candidate verification and release policy"
+            ));
+        }
+    }
+    check_release_stage_observation(
+        workflow,
+        "build",
+        &[
+            "cargo build --locked --profile release-helper",
+            "seal-platform-helper --lane",
+            "id: verify_release_checkout",
+            "platform-verifier/Cargo.toml",
+            "cargo build --locked --release --package cockpit-cli",
+            "verify-macos-runtime --target",
+            "package-build-artifacts --target",
+            "uses: anchore/sbom-action@",
+            "bind-build-sbom --target",
+            "verify-build-source --target",
+            "id: preview_native_install",
+        ],
+    )?;
+    let staged_bootstrap = [
+        "id: download_staged_driver",
+        "id: missing_staged_driver",
+        "id: staged_driver_source_mode",
+        "id: verify_staged_driver",
+        "id: install_staged_driver",
+        "id: staged_candidate_download",
+        "id: staged_helper_download",
+        "id: restore_attempt",
+    ];
+    for (job, processes) in [
+        (
+            "staged_adopter_acceptance",
+            &[
+                "dispatch-staged install run",
+                "dispatch-staged install seal",
+            ][..],
+        ),
+        (
+            "staged_adopter_upgrade_acceptance",
+            &[
+                "dispatch-staged upgrade resolve-pair",
+                "dispatch-staged upgrade run",
+                "dispatch-staged upgrade record-not-applicable",
+                "dispatch-staged upgrade seal",
+            ][..],
+        ),
+    ] {
+        let required = staged_bootstrap
+            .into_iter()
+            .chain(processes.iter().copied())
+            .collect::<Vec<_>>();
+        check_release_stage_observation(workflow, job, &required)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -596,6 +752,42 @@ mod linux_smoke_tests {
                 check_official_targets(&WORKFLOW.replacen(original, mutated, 1)).is_err(),
                 "{original}"
             );
+        }
+    }
+
+    #[test]
+    fn release_failure_gate_rejects_mismatched_phase_and_mutable_collector_source() {
+        assert!(check_official_targets(WORKFLOW).is_ok());
+        let (before, staging) = WORKFLOW
+            .split_once("\n  staged_adopter_acceptance:\n")
+            .unwrap();
+        let missing = staging.replacen(
+            "      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}\n",
+            "",
+            1,
+        );
+        assert_ne!(missing, staging);
+        assert!(
+            check_official_targets(&format!(
+                "{before}\n  staged_adopter_acceptance:\n{missing}"
+            ))
+            .is_err()
+        );
+
+        for (before, after) in [
+            (
+                "COCKPIT_OUTCOME_staged_upgrade: ${{ steps.staged_upgrade.outcome }}",
+                "COCKPIT_OUTCOME_staged_upgrade: ${{ steps.seal_staged_upgrade.outcome }}",
+            ),
+            (
+                "ref: ${{ github.workflow_sha }}
+          path: target/release-diagnostic-source",
+                "ref: main
+          path: target/release-diagnostic-source",
+            ),
+        ] {
+            assert!(WORKFLOW.contains(before));
+            assert!(check_official_targets(&WORKFLOW.replace(before, after)).is_err());
         }
     }
 

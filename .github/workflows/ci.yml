@@ -1203,6 +1203,9 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: macos-authority
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1257,6 +1260,14 @@ jobs:
         with:
           name: mac-observation-authority-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mac-authority
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-macos-authority-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
           if-no-files-found: error
           retention-days: 7
 

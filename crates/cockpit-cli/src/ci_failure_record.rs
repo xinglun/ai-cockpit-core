@@ -41,7 +41,10 @@ pub(super) fn record(
     let Some(directory) = env::var_os("CI_FAILURE_DIAGNOSTIC_DIR") else {
         return;
     };
-    let Some(workflow) = env::var("GITHUB_SHA").ok().filter(|value| revision(value)) else {
+    let Some(workflow) = env::var("GITHUB_WORKFLOW_SHA")
+        .ok()
+        .filter(|value| revision(value))
+    else {
         eprintln!("CI failure diagnostic unavailable: missing workflow revision");
         return;
     };
@@ -69,9 +72,10 @@ pub(super) fn record(
     ]
     .iter()
     .find_map(|path| read_binding(Path::new(path)));
+    let candidate = env::var("GITHUB_SHA").ok().filter(|value| revision(value));
     let red = serde_json::json!({
         "schemaVersion": 1, "kind": "ci_failure_diagnostic", "complete": false,
-        "coverageClaimed": false, "workflowSha": workflow, "testedRevision": tested,
+        "coverageClaimed": false, "workflowSha": workflow, "candidateRevision": candidate, "testedRevision": tested,
         "runId": number("GITHUB_RUN_ID"), "attempt": number("GITHUB_RUN_ATTEMPT"),
         "platform": platform, "scope": scope, "stepId": action, "stage": stage, "target": target,
         "reason": reason, "exitCode": exit,

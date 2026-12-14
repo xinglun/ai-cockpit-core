@@ -6,6 +6,7 @@ use serde_json::Value;
 const MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILURE:";
 const MAX_DETAIL_BYTES: usize = 768;
 const MAX_GROUPS: usize = 16;
+#[cfg(target_os = "linux")]
 const BATCH_MARKER: &str = "COCKPIT_ORDINARY_WORKSPACE_FAILED_GROUPS:";
 
 #[derive(Clone, Debug, Serialize, Deserialize, thiserror::Error)]
@@ -16,6 +17,7 @@ pub(crate) struct OwnedWorkspaceFailures {
     pub(crate) truncated: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl OwnedWorkspaceFailures {
     pub(crate) const MAX_FRAME_BYTES: usize = (MAX_DETAIL_BYTES + 1) * MAX_GROUPS + 256;
 

@@ -426,6 +426,8 @@ jobs:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.publish_target == ''
     needs: [release_input_preflight, release_preflight]
     env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-build-${{ matrix.target }}
       VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
       VERIFIED_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}
     strategy:
@@ -491,13 +493,16 @@ jobs:
         timeout-minutes: 5
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-strip'
       - name: Build the platform release helper once
+        id: build_release_helper
         timeout-minutes: 30
         working-directory: target/release-helper-verifier-source
         shell: bash
         run: cargo build --locked --profile release-helper --package cockpit-cli --bin cockpit-release --target-dir ../release-helper-build
       - name: Seal the exact platform release helper with Rust
+        id: seal_release_helper
         run: target/release-helper-build/release-helper/${{ matrix.helper_binary }} seal-platform-helper --lane ${{ matrix.helper_artifact }}
       - name: Verify the prebuilt platform helper
+        id: verify_release_helper
         timeout-minutes: 15
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -516,24 +521,29 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Verify the platform checkout matches preflight
+        id: verify_release_checkout
         run: tools/${{ matrix.helper_binary }} verify-build-source
       - name: Build the target binary
+        id: build_release_runtime
         timeout-minutes: 65
         env:
           CARGO_INCREMENTAL: 0
         run: cargo build --locked --release --package cockpit-cli --bin ai-cockpit --target ${{ matrix.target }}
       - name: Verify the native macOS binary architecture
+        id: verify_release_architecture
         if: runner.os == 'macOS'
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: tools/${{ matrix.helper_binary }} verify-macos-runtime --target "$TARGET"
       - name: Package the exact archive layout
+        id: package_release_archive
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: tools/${{ matrix.helper_binary }} package-build-artifacts --target "$TARGET"
       - name: Generate SPDX SBOM
+        id: generate_release_sbom
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
         env:
           SYFT_SOURCE_NAME: ${{ github.repository }}
@@ -545,11 +555,13 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Bind SBOM to the release version
+        id: bind_release_sbom
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: tools/${{ matrix.helper_binary }} bind-build-sbom --target "$TARGET"
       - name: Seal the platform archive and SBOM source
+        id: seal_release_archive
         run: tools/${{ matrix.helper_binary }} verify-build-source --target "${{ matrix.target }}"
       - name: Verify native installation from the no-tag preview archive
         id: preview_native_install
@@ -572,6 +584,36 @@ jobs:
         with:
           name: ai-cockpit-${{ matrix.target }}
           path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compile immutable release diagnostic recorder
+        id: release_failure_recorder
+        if: failure()
+        shell: bash
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/release-helper-verifier-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-release-diagnostics.exe"
+      - name: Record release failure stages
+        id: release_failure_diagnostics
+        if: failure() && steps.release_failure_recorder.outcome == 'success'
+        shell: bash
+        env:
+          COCKPIT_OUTCOME_build_release_helper: ${{ steps.build_release_helper.outcome }}
+          COCKPIT_OUTCOME_verify_release_helper: ${{ steps.verify_release_helper.outcome }}
+          COCKPIT_OUTCOME_build_release_runtime: ${{ steps.build_release_runtime.outcome }}
+          COCKPIT_OUTCOME_verify_release_architecture: ${{ steps.verify_release_architecture.outcome }}
+          COCKPIT_OUTCOME_package_release_archive: ${{ steps.package_release_archive.outcome }}
+          COCKPIT_OUTCOME_generate_release_sbom: ${{ steps.generate_release_sbom.outcome }}
+          COCKPIT_OUTCOME_seal_release_archive: ${{ steps.seal_release_archive.outcome }}
+          COCKPIT_OUTCOME_seal_release_helper: ${{ steps.seal_release_helper.outcome }}
+          COCKPIT_OUTCOME_verify_release_checkout: ${{ steps.verify_release_checkout.outcome }}
+          COCKPIT_OUTCOME_bind_release_sbom: ${{ steps.bind_release_sbom.outcome }}
+          COCKPIT_OUTCOME_preview_native_install: ${{ steps.preview_native_install.outcome }}
+        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure build_release_helper verify_release_helper build_release_runtime verify_release_architecture package_release_archive generate_release_sbom seal_release_archive seal_release_helper verify_release_checkout bind_release_sbom preview_native_install'
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-build-${{ matrix.target }}-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
           if-no-files-found: error
           retention-days: 7
 
@@ -827,21 +869,13 @@ jobs:
 
   verify:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, source_quality, release_policy, release_input_preflight]
+    needs: [aggregate, source_quality, release_input_preflight, release_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     timeout-minutes: 30
     steps:
-      - name: Checkout workflow source for candidate verification
-        id: release_verify_workflow
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: 1.100.1
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ai-cockpit-candidate
@@ -850,15 +884,43 @@ jobs:
         with:
           name: cockpit-release-tool-ubuntu-x86_64
           path: tools
+      - name: Download the exact same-run staged acceptance driver
+        if: >-
+          needs.release_preflight.outputs.staged_driver_run_id == github.run_id &&
+          needs.release_preflight.outputs.staged_driver_workflow_revision == github.workflow_sha &&
+          needs.release_preflight.outputs.staged_driver_attempt != '' &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) > 0 &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) <= fromJSON(github.run_attempt) &&
+          needs.release_preflight.outputs.staged_driver_artifact_id != ''
+        id: download_staged_driver
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}
+          path: ${{ runner.temp }}/staged-release-driver-download
+      - name: Reject missing staged driver provenance
+        id: missing_staged_driver
+        if: steps.download_staged_driver.outcome != 'success'
+        run: /usr/bin/false
+      - name: Confirm the staged driver is a regular file
+        id: staged_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper"'
+      - name: Verify the exact staged driver checksum
+        id: verify_staged_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.release_preflight.outputs.staged_driver_sha256 }}  ${{ runner.temp }}/staged-release-driver-download/cockpit-ci-verify-release-helper
+      - name: Install the verified staged acceptance driver
+        id: install_staged_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
       - name: Verify manifest, checksums, and archive members
         working-directory: ${{ runner.temp }}
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}
-        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-verify" --bin cockpit-ci-verify-release-helper -- validate-release-candidate
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
+        run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" validate-release-candidate'
 
   smoke_homebrew:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, verify, release_input_preflight]
+    needs: [aggregate, verify, release_input_preflight, release_policy]
     strategy:
       fail-fast: false
       matrix:
@@ -925,7 +987,7 @@ jobs:
 
   smoke_linux:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, verify, release_input_preflight]
+    needs: [aggregate, verify, release_input_preflight, release_policy]
     strategy:
       fail-fast: false
       matrix:
@@ -981,7 +1043,7 @@ jobs:
 
   smoke_windows:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, verify, release_input_preflight]
+    needs: [aggregate, verify, release_input_preflight, release_policy]
     runs-on: windows-2025
     permissions:
       contents: read
@@ -1033,6 +1095,10 @@ jobs:
       contents: read
       actions: read
     timeout-minutes: 65
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-staged-install
+      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1078,10 +1144,12 @@ jobs:
         id: install_staged_driver
         run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        id: staged_candidate_download
         with:
           name: ai-cockpit-candidate
           path: dist
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        id: staged_helper_download
         with:
           name: cockpit-release-tool-ubuntu-x86_64
           path: tools
@@ -1096,6 +1164,7 @@ jobs:
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install restore'
       - name: Run staged candidate adopter acceptance
+        id: staged_install
         timeout-minutes: 45
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
@@ -1107,6 +1176,7 @@ jobs:
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install run'
       - name: Seal staged adopter attempt binding
+        id: seal_staged_install
         if: always() && steps.install_staged_driver.outcome == 'success'
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
@@ -1123,6 +1193,42 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 30
+      - name: Checkout immutable source for release failure diagnostics
+        if: failure()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-diagnostic-source
+          persist-credentials: false
+      - name: Compile immutable release diagnostic recorder
+        id: release_failure_recorder
+        if: failure()
+        shell: bash
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/release-diagnostic-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-release-diagnostics.exe"
+      - name: Record release failure stages
+        id: release_failure_diagnostics
+        if: failure() && steps.release_failure_recorder.outcome == 'success'
+        shell: bash
+        env:
+          COCKPIT_OUTCOME_staged_install: ${{ steps.staged_install.outcome }}
+          COCKPIT_OUTCOME_seal_staged_install: ${{ steps.seal_staged_install.outcome }}
+          COCKPIT_OUTCOME_download_staged_driver: ${{ steps.download_staged_driver.outcome }}
+          COCKPIT_OUTCOME_missing_staged_driver: ${{ steps.missing_staged_driver.outcome }}
+          COCKPIT_OUTCOME_staged_driver_source_mode: ${{ steps.staged_driver_source_mode.outcome }}
+          COCKPIT_OUTCOME_verify_staged_driver: ${{ steps.verify_staged_driver.outcome }}
+          COCKPIT_OUTCOME_install_staged_driver: ${{ steps.install_staged_driver.outcome }}
+          COCKPIT_OUTCOME_staged_candidate_download: ${{ steps.staged_candidate_download.outcome }}
+          COCKPIT_OUTCOME_staged_helper_download: ${{ steps.staged_helper_download.outcome }}
+          COCKPIT_OUTCOME_restore_attempt: ${{ steps.restore_attempt.outcome }}
+        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure staged_install seal_staged_install download_staged_driver missing_staged_driver staged_driver_source_mode verify_staged_driver install_staged_driver staged_candidate_download staged_helper_download restore_attempt'
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-staged-install-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   staged_adopter_upgrade_acceptance:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
@@ -1132,6 +1238,10 @@ jobs:
       contents: read
       actions: read
     timeout-minutes: 70
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: release-staged-upgrade
+      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1177,10 +1287,12 @@ jobs:
         id: install_staged_driver
         run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        id: staged_candidate_download
         with:
           name: ai-cockpit-candidate
           path: dist
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        id: staged_helper_download
         with:
           name: cockpit-release-tool-ubuntu-x86_64
           path: tools
@@ -1209,6 +1321,7 @@ jobs:
           TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade restore'
       - name: Run public-to-staged N-1 acceptance
+        id: staged_upgrade
         timeout-minutes: 45
         if: steps.staged_release_pair.outputs.from_tag != ''
         env:
@@ -1223,6 +1336,7 @@ jobs:
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade run'
       - name: Record staged N-1 not-applicable result
+        id: staged_upgrade_not_applicable
         if: steps.staged_release_pair.outputs.from_tag == ''
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
@@ -1232,6 +1346,7 @@ jobs:
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade record-not-applicable'
       - name: Seal staged N-1 attempt binding
+        id: seal_staged_upgrade
         if: always() && steps.install_staged_driver.outcome == 'success'
         env:
           RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
@@ -1250,6 +1365,44 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 30
+      - name: Checkout immutable source for release failure diagnostics
+        if: failure()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-diagnostic-source
+          persist-credentials: false
+      - name: Compile immutable release diagnostic recorder
+        id: release_failure_recorder
+        if: failure()
+        shell: bash
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/release-diagnostic-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-release-diagnostics.exe"
+      - name: Record release failure stages
+        id: release_failure_diagnostics
+        if: failure() && steps.release_failure_recorder.outcome == 'success'
+        shell: bash
+        env:
+          COCKPIT_OUTCOME_staged_release_pair: ${{ steps.staged_release_pair.outcome }}
+          COCKPIT_OUTCOME_staged_upgrade: ${{ steps.staged_upgrade.outcome }}
+          COCKPIT_OUTCOME_staged_upgrade_not_applicable: ${{ steps.staged_upgrade_not_applicable.outcome }}
+          COCKPIT_OUTCOME_seal_staged_upgrade: ${{ steps.seal_staged_upgrade.outcome }}
+          COCKPIT_OUTCOME_download_staged_driver: ${{ steps.download_staged_driver.outcome }}
+          COCKPIT_OUTCOME_missing_staged_driver: ${{ steps.missing_staged_driver.outcome }}
+          COCKPIT_OUTCOME_staged_driver_source_mode: ${{ steps.staged_driver_source_mode.outcome }}
+          COCKPIT_OUTCOME_verify_staged_driver: ${{ steps.verify_staged_driver.outcome }}
+          COCKPIT_OUTCOME_install_staged_driver: ${{ steps.install_staged_driver.outcome }}
+          COCKPIT_OUTCOME_staged_candidate_download: ${{ steps.staged_candidate_download.outcome }}
+          COCKPIT_OUTCOME_staged_helper_download: ${{ steps.staged_helper_download.outcome }}
+          COCKPIT_OUTCOME_restore_attempt: ${{ steps.restore_attempt.outcome }}
+        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure staged_release_pair staged_upgrade staged_upgrade_not_applicable seal_staged_upgrade download_staged_driver missing_staged_driver staged_driver_source_mode verify_staged_driver install_staged_driver staged_candidate_download staged_helper_download restore_attempt'
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-release-staged-upgrade-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
 
   staged_intel_candidate:
     if: >-

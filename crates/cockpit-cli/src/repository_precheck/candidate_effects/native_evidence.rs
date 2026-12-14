@@ -142,6 +142,43 @@ mod tests {
     };
 
     #[test]
+    fn shared_rust_build_requires_missing_native_compile_evidence_without_new_gate_ids() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let changed = ChangedPath {
+            path: "crates/cockpit-cli/src/workspace_package_runner/owned_failure.rs".into(),
+            kind: ChangeKind::Modified,
+        };
+        let report = discover(&manifest, &[changed], false);
+        let evidence = serde_json::to_value(report.bind_local(
+            "base",
+            "exact-candidate",
+            &["workspace_clippy"],
+        ))
+        .unwrap();
+        let platforms = evidence["requiredNativeEvidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["gateId"] == "workspace_clippy")
+            .map(|row| {
+                assert_eq!(row["state"], "not_attested_by_local_preflight");
+                row["platform"].as_str().unwrap()
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            platforms,
+            ["linux", "macos", "windows"].into_iter().collect()
+        );
+        assert_eq!(evidence["headRevision"], "exact-candidate");
+        assert!(
+            evidence["pendingGateIds"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("workspace_clippy"))
+        );
+    }
+
+    #[test]
     fn affected_plan_cannot_hide_checks_without_native_metadata() {
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let changed = ChangedPath {

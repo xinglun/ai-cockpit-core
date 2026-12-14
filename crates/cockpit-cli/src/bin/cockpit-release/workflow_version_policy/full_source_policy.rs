@@ -514,6 +514,11 @@ const CHECKS: &[Check] = &[
         "version-specific temporary release exception must be absent",
     ),
     Check::Fact(VersionCheck::StagedSourcePlan),
+    Check::Forbid(
+        LinePattern::EscapedDispatchReinference,
+        "downstream release jobs must not re-infer mode from raw dispatch flags",
+    ),
+    Check::DispatchRouting,
     Check::Fact(VersionCheck::OfficialTargets),
     Check::Fact(VersionCheck::PreflightOwner),
     Check::Forbid(
@@ -565,11 +570,6 @@ const CHECKS: &[Check] = &[
         r#"manifest["commit"] == peeled"#,
         "release identity must verify the immutable tag commit",
     ),
-    Check::Forbid(
-        LinePattern::EscapedDispatchReinference,
-        "downstream release jobs must not re-infer mode from raw dispatch flags",
-    ),
-    Check::DispatchRouting,
     Check::CloseMode,
     Check::RequireLiteral(
         RepositoryInput::HandoffDriver,
