@@ -8,6 +8,8 @@ use std::{
     time::Instant,
 };
 
+mod libtest;
+
 const PATH: &str = "target/repository-gate-diagnostics/workspace-package-progress.log";
 const MAX_GROUPS: usize = 512;
 const MAX_ID_BYTES: usize = 192;
@@ -96,6 +98,12 @@ pub(crate) fn publish_owned_snapshot(
                         (GroupPhase::Stopped, Some(start), Some(end), Some(duration)) => {
                             end <= snapshot.sampled_at_ms
                                 && end.checked_sub(start) == Some(duration)
+                                && row.reported_cargo_phases.as_ref().is_none_or(|phases| {
+                                    phases
+                                        .reported_unfinished_test
+                                        .as_deref()
+                                        .is_none_or(libtest::valid_case_name)
+                                })
                         }
                         _ => false,
                     }
@@ -272,6 +280,8 @@ struct ReportedCargoPhases {
     cargo_finished_ms: Option<u64>,
     libtest_finished_ms: Option<u64>,
     build_lock_message_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reported_unfinished_test: Option<String>,
 }
 
 fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
@@ -342,6 +352,11 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
             None
         },
         build_lock_message_count,
+        reported_unfinished_test: if running_count == 1 && libtest.is_empty() {
+            libtest::pending_case(stdout).map(str::to_owned)
+        } else {
+            None
+        },
     }
 }
 
@@ -379,6 +394,12 @@ mod tests {
         assert_eq!(parsed.cargo_finished_ms, Some(62_340));
         assert_eq!(parsed.libtest_finished_ms, Some(23_450));
         assert_eq!(parsed.build_lock_message_count, 1);
+        let waiting = parse_cargo_phases("\nrunning 1 test\ntest one::case ... ", cargo);
+        assert_eq!(
+            waiting.reported_unfinished_test.as_deref(),
+            Some("one::case")
+        );
+        assert_eq!(waiting.libtest_finished_ms, None);
         let ambiguous =
             parse_cargo_phases(&format!("{tests}\n{tests}"), &format!("{cargo}\n{cargo}"));
         assert_eq!(ambiguous.cargo_finished_ms, None);

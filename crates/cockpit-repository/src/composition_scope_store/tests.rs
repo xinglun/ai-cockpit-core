@@ -55,8 +55,24 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
             Digest::sha256_bytes(&body).as_str().as_bytes(),
         )
         .unwrap();
+    #[cfg(unix)]
+    let inherited_descriptor = {
+        let name = format!("{}.lock", key(&running.attempt_id));
+        let display = storage.display.with_file_name("locks").join(&name);
+        let independent = open_cap_existing_nofollow(&storage.locks, &name, &display).unwrap();
+        assert!(matches!(
+            independent.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        owner.0.try_clone().unwrap()
+    };
     drop(owner);
-    let recovered = storage.attempt_lock(&running.attempt_id).unwrap().unwrap();
+    let recovered = storage
+        .attempt_lock(&running.attempt_id)
+        .unwrap()
+        .expect("the previous scope owner relinquished the lock");
+    #[cfg(unix)]
+    drop(inherited_descriptor);
     let persisted = storage.claims().unwrap().pop().unwrap();
     assert_eq!(persisted, running);
     let may_have_released = storage.may_have_released(&persisted).unwrap();

@@ -205,12 +205,12 @@ impl ScopeStorage {
         }
     }
 
-    fn attempt_lock(&self, attempt: &str) -> Result<Option<File>, CoordinationError> {
+    fn attempt_lock(&self, attempt: &str) -> Result<Option<ScopeAttemptLock>, CoordinationError> {
         let name = format!("{}.lock", key(attempt));
         let file = open_or_create_cap_nofollow(&self.locks, &name, &self.display.join(&name))
             .map_err(observation_error)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(ScopeAttemptLock(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(source)) => {
                 Err(io_error(&self.display.join(&name), source))
@@ -406,13 +406,21 @@ pub(crate) fn observe_custody_handoff(
     )))
 }
 
+struct ScopeAttemptLock(File);
+
+impl Drop for ScopeAttemptLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub(crate) struct CompositionScopeLease<'a> {
     store: &'a CoordinationStore,
     storage: ScopeStorage,
     claim: CompositionScopeClaim,
-    _attempt_lock: File,
+    _attempt_lock: ScopeAttemptLock,
     _compatibility_lock: File,
-    deferred_predecessor: Option<(CompositionScopeClaim, File)>,
+    deferred_predecessor: Option<(CompositionScopeClaim, ScopeAttemptLock)>,
 }
 
 impl<'a> CompositionScopeLease<'a> {
