@@ -975,19 +975,23 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
         );
         return Ok(());
     }
-    let standalone_target = match id {
-        HOSTED_PROOF_PHASE_GATE => Some(("--bin", "cockpit-hci-formal")),
-        HOSTED_ACTIVE_NOTICE_GATE => Some(("--bin", "cockpit-ci-select-route")),
-        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => Some(("--test", "public_rerun")),
+    let standalone_targets: Option<&[&str]> = match id {
+        HOSTED_PROOF_PHASE_GATE => Some(&["--bin", "cockpit-hci-formal"]),
+        HOSTED_ACTIVE_NOTICE_GATE => Some(&["--bin", "cockpit-ci-select-route"]),
+        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => Some(&[
+            "--test", "public_rerun", "--test", "public_acceptance_pair",
+        ]),
         _ => None,
     };
-    if let Some((target_kind, target_name)) = standalone_target {
+    if let Some(standalone_targets) = standalone_targets {
         let canonical = named_native_gate_tests(id).context("no named standalone native tests")?;
         let expected = [
             "cargo", "test", "--locked", "--offline", "--manifest-path",
-            STANDALONE_PHASE_MANIFEST, target_kind, target_name, "--", "--exact",
+            STANDALONE_PHASE_MANIFEST,
         ]
         .into_iter()
+        .chain(standalone_targets.iter().copied())
+        .chain(["--", "--exact"])
         .chain(canonical.iter().copied())
         .collect::<Vec<_>>();
         ensure!(
@@ -1573,6 +1577,12 @@ mod tests {
         assert!(validate_native_gate_command(id, &bad, expected).is_err());
         let mut bad = command.clone();
         bad[6] = "--bin".into();
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad.drain(8..10);
+        assert!(validate_native_gate_command(id, &bad, expected).is_err());
+        let mut bad = command.clone();
+        bad[9] = "stage_release_source".into();
         assert!(validate_native_gate_command(id, &bad, expected).is_err());
 
         let receipt = json!({
