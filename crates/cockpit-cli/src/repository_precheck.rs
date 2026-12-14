@@ -2109,11 +2109,10 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
     ] {
         require_contains(ci, expected, label)?;
     }
-    require_contains(
-        job_block(ci, "windows-runtime-suites")?,
-        "components: clippy",
-        "Windows suite must install the Clippy component",
-    )?;
+    windows_shard_policy::check_windows_toolchain_components(job_block(
+        ci,
+        "windows-runtime-suites",
+    )?)?;
     ensure!(
         cockpit_verification::workflow_structure::windows_native_checks::CHECKS
             .iter()
@@ -2731,11 +2730,6 @@ fn check_fixed_corpus_source(root: &Path) -> Result<()> {
 fn check_windows_split_policy(ci: &str) -> Result<()> {
     let suites = job_block(ci, "windows-runtime-suites")?;
     check_windows_repository_library_registration(suites)?;
-    require_contains(
-        suites,
-        "components: clippy",
-        "Windows suite must install the Clippy component",
-    )?;
     check_windows_aggregate_route(ci)?;
     check_windows_aggregate_results(ci)
 }
@@ -3345,7 +3339,7 @@ fn check_native_workflow_driver_source(root: &Path) -> Result<()> {
     )
 }
 
-fn job_block<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
+pub(crate) fn job_block<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
     let jobs_start = workflow
         .find("jobs:\n")
         .ok_or_else(|| anyhow::anyhow!("workflow has no jobs section"))?;

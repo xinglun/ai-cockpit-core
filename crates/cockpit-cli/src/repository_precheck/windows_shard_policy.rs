@@ -5,6 +5,16 @@ use cockpit_verification::workflow_structure::{
     windows_native_checks::{CHECKS, WindowsRole},
 };
 
+pub(super) fn check_windows_toolchain_components(suites: &str) -> Result<()> {
+    ensure!(
+        suites
+            .lines()
+            .any(|line| line.trim() == "components: clippy, rustfmt"),
+        "Windows suite must install the Clippy and Rustfmt components before local parallelism"
+    );
+    Ok(())
+}
+
 pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Result<()> {
     const RUN: &str = "Run exact Windows suites using local runner slots";
     let run = workflow_step(suites, RUN)?;
@@ -17,6 +27,7 @@ pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Res
             && !suites.contains("    continue-on-error:"),
         "Windows native suites must use a single unskippable local runner"
     );
+    check_windows_toolchain_components(suites)?;
     let expected_roles = [
         WindowsRole::RepositoryLifecycle,
         WindowsRole::RepositoryRemaining,

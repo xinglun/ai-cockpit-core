@@ -1,16 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 
-fn following<'a>(text: &'a str, marker: &str) -> Result<&'a str> {
-    text.split_once(marker)
-        .map(|(_, after)| after)
-        .with_context(|| format!("missing source marker: {marker}"))
-}
-
-fn before<'a>(text: &'a str, marker: &str) -> &'a str {
-    text.split_once(marker).map_or(text, |(before, _)| before)
-}
-
 fn requires(text: &str, markers: &[&str]) -> Result<()> {
     for marker in markers {
         ensure!(text.contains(marker), "missing source marker: {marker}");
@@ -49,10 +39,7 @@ pub(super) fn check(repo: &Path) -> Result<()> {
         !workflow.contains("run_development_impact.py"),
         "the development impact workflow must use the Rust dispatcher"
     );
-    let quality = before(
-        following(&workflow, "  quality:\n")?,
-        "\n  windows-runtime-suites:\n",
-    );
+    let quality = crate::repository_precheck::job_block(&workflow, "quality")?;
     ensure!(
         quality.contains("fetch-depth: 0"),
         "the quality job must retain complete current-repository route history"
@@ -63,10 +50,7 @@ pub(super) fn check(repo: &Path) -> Result<()> {
                 .contains("Build pinned predecessor Runtime for evidence-stage compatibility"),
         "the quality job must not build historical runtimes"
     );
-    let windows = before(
-        following(&workflow, "  windows-runtime-suites:\n")?,
-        "\n  v1-behavioral-oracle:\n",
-    );
+    let windows = crate::repository_precheck::job_block(&workflow, "windows-runtime-suites")?;
     crate::repository_precheck::check_windows_repository_library_registration(windows)?;
     ensure!(
         cockpit_verification::workflow_structure::windows_native_checks::CHECKS.iter().any(|check|

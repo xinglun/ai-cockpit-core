@@ -16,6 +16,14 @@ impl WindowsRole {
         }
     }
 
+    fn scratch_component(self) -> &'static str {
+        match self {
+            Self::Boundaries => "b",
+            Self::RepositoryLifecycle => "l",
+            Self::RepositoryRemaining => "r",
+        }
+    }
+
     fn parse(s: &str) -> Result<Self> {
         match s {
             "boundaries" => Ok(Self::Boundaries),
@@ -81,7 +89,7 @@ pub(super) fn run() -> Result<()> {
     let initial = super::windows_suite_aggregation::current_local_binding(&target)
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let scratch = tempfile::Builder::new()
-        .prefix("windows-native-slots-")
+        .prefix("w")
         .tempdir_in(env::var_os("RUNNER_TEMP").context("missing scratch directory")?)?;
     let result_root = target.join("windows-local-role-receipts");
     ensure!(
@@ -99,7 +107,7 @@ pub(super) fn run() -> Result<()> {
     let diagnostics = target.join("ci-failure-diagnostics");
     let observations = execute(&roles, slots, |shard, role| -> Result<()> {
         let shard_root = scratch.path().join(format!("shard-{shard}"));
-        let role_temp = shard_root.join(role.name());
+        let role_temp = scratch.path().join(role.scratch_component());
         fs::create_dir_all(&role_temp)?;
         for check in CHECKS.iter().filter(|check| check.role == role) {
             ensure!(
@@ -185,6 +193,24 @@ pub(super) fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_scratch_components_remain_short_and_disjoint() {
+        let roles = [
+            WindowsRole::Boundaries,
+            WindowsRole::RepositoryLifecycle,
+            WindowsRole::RepositoryRemaining,
+        ];
+        let components = roles.map(WindowsRole::scratch_component);
+        assert!(components.iter().all(|name| name.len() == 1));
+        assert_eq!(
+            components
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            roles.len()
+        );
+    }
 
     #[test]
     fn slots_require_measured_memory_and_cpu_headroom() {

@@ -1219,21 +1219,23 @@ fn workflow_static_policy_rejects_missing_windows_clippy_component() {
     let (_temporary, root) = fixture();
     let workflow_path = root.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).unwrap();
-    let changed = workflow.replacen(
-        "          components: clippy\n",
+    for replacement in [
         "          components: rustfmt\n",
-        1,
-    );
-    assert_ne!(changed, workflow);
-    fs::write(&workflow_path, changed).unwrap();
-    let output = run_policy(&root);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("Windows suite must install the Clippy component"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        "          components: clippy\n",
+    ] {
+        let changed = workflow.replacen("          components: clippy, rustfmt\n", replacement, 1);
+        assert_ne!(changed, workflow);
+        fs::write(&workflow_path, changed).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "Windows suite must install the Clippy and Rustfmt components before local parallelism"
+            ),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> String {
