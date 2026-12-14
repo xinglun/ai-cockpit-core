@@ -178,6 +178,12 @@ pub(super) fn retain_uncertain_cleanup(attempt: &mut CompositionAttempt, reason:
     });
     attempt.cleanup_disposition = CompositionCleanupDisposition::Retained;
     attempt.owned_tree_termination_unknown = true;
+    attempt.execution_outcome = crate::composition_outcome_rule::composition_outcome_after_owned_custody_loss!(
+        attempt.execution_outcome
+    );
+    if attempt.execution_outcome == CompositionExecutionOutcome::Unknown {
+        attempt.execution_evidence_complete = false;
+    }
 }
 
 pub(super) fn set_execution_outcome(attempt: &mut CompositionAttempt) {

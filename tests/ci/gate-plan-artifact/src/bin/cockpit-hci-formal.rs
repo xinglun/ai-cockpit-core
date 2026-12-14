@@ -262,6 +262,7 @@ const VERIFICATION_RESTART_PRODUCERS: &[&str] = &[
 const COMPOSITION_PRODUCERS: &[&str] = &[
     "crates/cockpit-verification/src/composition.rs",
     "crates/cockpit-verification/src/composition_outcome_rule.rs",
+    "crates/cockpit-verification/src/composition/recovery_policy.rs",
     "crates/cockpit-verification/src/lib.rs",
     "crates/cockpit-verification/tests/execution.rs",
     "crates/cockpit-verification/tests/composition.rs",

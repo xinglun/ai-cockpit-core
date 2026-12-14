@@ -346,6 +346,17 @@ fn unresolved_success_never_completes_execution_evidence() {
         CompositionExecutionOutcome::Passed
     );
     assert!(passed.execution_evidence_complete);
+    retain_uncertain_cleanup(&mut passed, "owned descendants not proven stopped".into());
+    assert_eq!(
+        passed.execution_outcome,
+        CompositionExecutionOutcome::Unknown
+    );
+    assert!(!passed.execution_evidence_complete);
+    assert!(passed.owned_tree_termination_unknown);
+    assert_eq!(
+        passed.cleanup_disposition,
+        CompositionCleanupDisposition::Retained
+    );
 
     let mut failed = attempt();
     failed.passed = false;
