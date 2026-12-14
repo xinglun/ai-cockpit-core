@@ -1586,6 +1586,7 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     intake_ci_proofs::ORDINARY_PREFIX_DIAGNOSTIC_ENTRY,
+    intake_ci_proofs::LINUX_QUALITY_FANOUT_ENTRY,
     intake_ci_proofs::MANAGED_SUMMARY_WRITE_ENTRY,
     intake_ci_proofs::OBJECT_EXECUTION_DECISION_ENTRY,
     intake_ci_proofs::MANAGED_OBJECT_EFFECT_LIFECYCLE_ENTRY,

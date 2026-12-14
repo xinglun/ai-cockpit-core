@@ -25,6 +25,10 @@ pub use release_manifest_wire::validate_release_manifest_wiring;
 mod release_dispatch_routing;
 pub use release_dispatch_routing::validate_release_dispatch_routing;
 
+#[path = "workflow_structure/linux_quality_fanout.rs"]
+mod linux_quality_fanout;
+pub use linux_quality_fanout::validate_linux_quality_fanout;
+
 #[path = "workflow_structure/deadlines.rs"]
 mod deadlines;
 pub use deadlines::{

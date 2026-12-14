@@ -878,6 +878,27 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
 ];
 
 
+const LINUX_QUALITY_FANOUT: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/linux_quality_fanout.rs",
+    positive: "linux_quality_fanout::match_each_lane",
+    negative: "linux_quality_fanout::mismatched_workspace_leaves_quality_unverified",
+    assertion: "assert(matched)",
+};
+
+pub(super) const LINUX_QUALITY_FANOUT_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "linuxQualityFanout",
+    &LINUX_QUALITY_FANOUT,
+    &[
+        ".github/workflows/ci.yml",
+        "crates/cockpit-cli/src/ci_quality_route.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_fanout.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/linux_fanout_rule.rs",
+        "crates/cockpit-cli/tests/formal/linux_quality_fanout.rs",
+    ],
+);
+
 const ORDINARY_PREFIX_DIAGNOSTIC: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
     positive: "ordinary_prefix_failure_diagnostic::prefix_failure_requires_confirmed_and_unambiguous_evidence",

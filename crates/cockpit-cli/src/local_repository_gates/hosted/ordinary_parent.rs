@@ -38,10 +38,10 @@ struct WorkspaceTerminal {
     coverage_json: String,
 }
 
-struct LivePrefix(BTreeMap<String, Value>);
+pub(super) struct LivePrefix(pub(super) BTreeMap<String, Value>, pub(super) Value);
 
 impl LivePrefix {
-    fn run(
+    pub(super) fn run(
         prepared: &Prepared,
         admission: &FullFallbackAdmission<'_>,
         original_deadline: Instant,
@@ -79,7 +79,7 @@ impl LivePrefix {
                     )
                 },
             )?;
-        Ok(Self(observed))
+        Ok(Self(observed, result))
     }
 }
 
@@ -173,7 +173,7 @@ fn consume_owned_capture(
     read_capture(&stdout, &capture_record.stdout, capture_record.max_bytes)
 }
 
-struct JoinedAggregate {
+pub(super) struct JoinedAggregate {
     request: Value,
     coverage: Vec<u8>,
 }
@@ -277,6 +277,41 @@ fn reconcile_terminals(
         "owned lane terminal is stale or not from its exact challenge"
     );
     let coverage = workspace.coverage_json.into_bytes();
+    join_lane_results(
+        LaneJoinInput {
+            plan: input.plan,
+            prepared: input.prepared,
+            prefix: &input.prefix.0,
+            phase: &main.phase,
+            deadline: input.deadline,
+        },
+        coverage,
+        &workspace.coverage_digest,
+        permissible_no_launch,
+    )
+}
+
+pub(super) struct LaneJoinInput<'a> {
+    pub(super) plan: &'a WorkspaceFallbackPartition<'a>,
+    pub(super) prepared: &'a Prepared,
+    pub(super) prefix: &'a BTreeMap<String, Value>,
+    pub(super) phase: &'a Value,
+    pub(super) deadline: Instant,
+}
+
+pub(super) fn join_lane_results(
+    input: LaneJoinInput<'_>,
+    coverage: Vec<u8>,
+    coverage_digest: &str,
+    permissible_no_launch: impl Fn(&GateDefinition, &Value) -> bool,
+) -> Result<JoinedAggregate> {
+    let LaneJoinInput {
+        plan,
+        prepared,
+        prefix,
+        phase,
+        deadline,
+    } = input;
     let report: Value = serde_json::from_slice(&coverage)?;
     let planned = report["planned"]
         .as_array()
@@ -294,7 +329,7 @@ fn reconcile_terminals(
         .context("missing Cargo target inventory")?;
     ensure!(
         coverage.len() <= MAX_OBSERVATION
-            && workspace.coverage_digest == digest(&coverage)
+            && coverage_digest == digest(&coverage)
             && report["schemaVersion"] == 1
             && report["state"] == "passed"
             && report["coverage"] == "workspace_complete"
@@ -315,12 +350,12 @@ fn reconcile_terminals(
         "live Workspace capture is not exact complete native coverage"
     );
     let (main, mut launched) = collect_phase(
-        &main.phase,
-        &input.plan.remaining_order,
-        input.prepared,
+        phase,
+        &plan.remaining_order,
+        prepared,
         permissible_no_launch,
     )?;
-    let mut gates = input.prefix.0.clone();
+    let mut gates = prefix.clone();
     launched.extend(gates.keys().cloned());
     for (id, gate) in main {
         ensure!(
@@ -328,8 +363,7 @@ fn reconcile_terminals(
             "duplicate main/prefix terminal"
         );
     }
-    let workspace_def = input
-        .prepared
+    let workspace_def = prepared
         .manifest
         .gates
         .iter()
@@ -338,27 +372,27 @@ fn reconcile_terminals(
     let mut workspace_result = gate_result(workspace_def);
     workspace_result["state"] = json!("passed");
     workspace_result["exitCode"] = json!(0);
-    workspace_result["workspaceCoverageDigest"] = json!(workspace.coverage_digest);
+    workspace_result["workspaceCoverageDigest"] = json!(coverage_digest);
     ensure!(
         gates.insert(WORKSPACE.into(), workspace_result).is_none(),
         "duplicate workspace terminal"
     );
     launched.insert(WORKSPACE.into());
-    let order = &input.prepared.execution_order;
+    let order = &prepared.execution_order;
     let results = order
         .iter()
         .map(|id| gates.remove(id))
         .collect::<Option<Vec<_>>>()
         .context("ordinary join is missing a canonical registered gate")?;
     ensure!(
-        gates.is_empty() && Instant::now() < input.deadline,
+        gates.is_empty() && Instant::now() < deadline,
         "extra terminal or expired final join"
     );
     Ok(JoinedAggregate {
         request: json!({
-            "operation":"final", "reportPath": input.prepared.report_path,
-            "route": input.prepared.route_binding,
-            "impactHandoff": impact_handoff(input.prepared, false),
+            "operation":"final", "reportPath": prepared.report_path,
+            "route": prepared.route_binding,
+            "impactHandoff": impact_handoff(prepared, false),
             "executionOrder": order,
             "gates": results,
             "launchedGateIds": order.iter().filter(|id| launched.contains(*id)).collect::<Vec<_>>(),
@@ -457,15 +491,12 @@ fn run_admitted_fixed_pair(
     Ok(joined)
 }
 
-pub(super) fn stage_and_run_admitted(
-    prepared: &Prepared,
+pub(super) fn select_full_fallback<'a>(
+    prepared: &'a Prepared,
+    verified: &'a VerifiedHostedImpact,
     original_deadline: Instant,
-) -> Result<Option<Value>> {
-    use super::super::{
-        full_fallback_admission::{VerifiedLineage, from_verified},
-        hosted_optional_impact::copy_verified_image,
-        ordinary_workspace_lane::verify_exact_source,
-    };
+) -> Result<Option<FullFallbackAdmission<'a>>> {
+    use super::super::full_fallback_admission::from_verified;
     use crate::workspace_package_runner::hosted_source_impact::{
         FullWorkspaceFallback::UnprovenOwnership, Selection, plan,
     };
@@ -478,13 +509,10 @@ pub(super) fn stage_and_run_admitted(
     {
         return Ok(None);
     }
-    let Ok(verified) = verified_hosted_impact_until(prepared, Some(original_deadline)) else {
-        return Ok(None);
-    };
     let Some(hci) = hosted_hci_impact(
         &serde_json::to_value(&prepared.manifest)?,
         &serde_json::to_value(&prepared.route)?,
-        &verified,
+        verified,
     ) else {
         return Ok(None);
     };
@@ -503,7 +531,26 @@ pub(super) fn stage_and_run_admitted(
         Selection::Full(reason @ UnprovenOwnership(_)) => reason,
         _ => return Ok(None),
     };
-    let Some(admission) = from_verified(prepared, &verified, &reason, original_deadline) else {
+    Ok(from_verified(
+        prepared,
+        verified,
+        &reason,
+        original_deadline,
+    ))
+}
+
+pub(super) fn stage_and_run_admitted(
+    prepared: &Prepared,
+    original_deadline: Instant,
+) -> Result<Option<Value>> {
+    use super::super::{
+        full_fallback_admission::VerifiedLineage, hosted_optional_impact::copy_verified_image,
+        ordinary_workspace_lane::verify_exact_source,
+    };
+    let Ok(verified) = verified_hosted_impact_until(prepared, Some(original_deadline)) else {
+        return Ok(None);
+    };
+    let Some(admission) = select_full_fallback(prepared, &verified, original_deadline)? else {
         return Ok(None);
     };
     let binding = &admission.workspace_binding;
@@ -678,7 +725,7 @@ pub(super) fn write_workspace_failure_diagnostic(
     )
 }
 
-fn collect_phase(
+pub(super) fn collect_phase(
     phase: &Value,
     order: &[&str],
     prepared: &Prepared,
@@ -737,7 +784,7 @@ fn collect_phase(
     Ok((results, launch_set))
 }
 
-fn publish_join(
+pub(super) fn publish_join(
     prepared: &Prepared,
     verified: JoinedAggregate,
     deadline: Instant,
@@ -849,6 +896,7 @@ mod tests {
                 (id.to_owned(), terminal)
             })
             .collect(),
+            Value::Null,
         );
         let tested = "3".repeat(40);
         let binding =
@@ -923,6 +971,7 @@ mod tests {
                 .iter()
                 .map(|id| ((*id).into(), terminal(id)))
                 .collect(),
+            Value::Null,
         );
         let main_phase = json!({
             "kind":"ordinary_gate_phase_observation","complete":true,

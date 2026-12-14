@@ -366,6 +366,18 @@ fn run_hosted_gates(repo: &Path) -> Result<()> {
         digest.trim_end_matches('\n'),
         has_contract,
     );
+    match env::var("AI_COCKPIT_LINUX_QUALITY_LANE").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("") => {}
+        Ok(role @ ("main" | "workspace" | "join")) => {
+            ensure!(
+                !has_contract && env::var("EVENT_NAME").as_deref() == Ok("pull_request"),
+                "Linux quality fanout is restricted to ordinary PRs"
+            );
+            command.arg("--ordinary-fanout").arg(role);
+        }
+        _ => anyhow::bail!("unknown Linux quality role"),
+    }
+    command.env_remove("AI_COCKPIT_LINUX_QUALITY_LANE");
     if !has_contract && env::var("EVENT_NAME").as_deref() == Ok("pull_request") {
         command.stdin(std::process::Stdio::from(started.seal(repo, &runtime)?));
     }

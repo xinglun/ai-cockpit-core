@@ -21,6 +21,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
+mod ordinary_fanout;
+#[cfg(target_os = "linux")]
 mod ordinary_main;
 #[cfg(target_os = "linux")]
 mod ordinary_offline_inputs;
@@ -68,6 +70,9 @@ struct Options {
     contract_gate_report: Option<PathBuf>,
     #[arg(long)]
     release_plan: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    #[arg(long, value_enum)]
+    ordinary_fanout: Option<ordinary_fanout::Mode>,
     #[command(flatten)]
     shadow: ShadowPolicy,
 }
@@ -167,6 +172,8 @@ fn run_route(options: Options) -> Result<i32> {
         } else {
             None
         };
+    #[cfg(target_os = "linux")]
+    let fanout = options.ordinary_fanout;
     let report = resolve_target_output(&repository, &options.report)?;
     #[cfg(windows)]
     let _output_directories = super::pin_windows_hosted_output(&repository, &report)?;
@@ -183,6 +190,12 @@ fn run_route(options: Options) -> Result<i32> {
     };
     if let Some(code) = check_source_policy(&prepared)? {
         return Ok(code);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(mode) = fanout {
+        let cutoff = original_ordinary_cutoff
+            .context("split Linux quality requires the sealed ordinary cutoff")?;
+        return ordinary_fanout::run(&prepared, mode, cutoff);
     }
     #[cfg(target_os = "linux")]
     if let Some(cutoff) = original_ordinary_cutoff

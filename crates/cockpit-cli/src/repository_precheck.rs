@@ -1997,6 +1997,8 @@ fn quality_source_zero(value: &str) -> bool {
 
 fn check_ci_scheduling(ci: &str) -> Result<()> {
     cockpit_verification::workflow_structure::check_ci_timeouts(ci).map_err(anyhow::Error::msg)?;
+    cockpit_verification::workflow_structure::validate_linux_quality_fanout(ci)
+        .map_err(anyhow::Error::msg)?;
     require_contains(
         ci,
         "group: ai-cockpit-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",

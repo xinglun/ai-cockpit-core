@@ -392,6 +392,7 @@ jobs:
           retention-days: 7
 
   quality:
+    name: Linux repository gates
     needs: route
     if: always() && !cancelled() && needs.route.result == 'success'
     runs-on: ubuntu-24.04
@@ -402,6 +403,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 75
+    outputs:
+      split: ${{ steps.quality_repository_gates.outputs.linux_quality_split }}
+      lane: ${{ steps.quality_route.outputs.lane }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -522,6 +526,7 @@ jobs:
           WORKSPACE_TEST_WORKERS: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && '3' || '2' }}
           WORKSPACE_TEST_SCHEDULE: ${{ !github.event.repository.private && steps.quality_route.outputs.lane == 'ordinary' && 'independent' || 'fixed_batches' }}
           ROUTE_LANE: ${{ steps.quality_route.outputs.lane }}
+          AI_COCKPIT_LINUX_QUALITY_LANE: ${{ github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'ordinary' && 'main' || '' }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -556,6 +561,7 @@ jobs:
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: verify workspace package coverage receipt
         id: workspace_coverage
+        if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'
         env:
           ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
         run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
@@ -574,9 +580,20 @@ jobs:
           retention-days: 7
       - name: verify three-language work-item counterparts
         run: target/release/ai-cockpit __ci-quality-route verify-work-item-counterparts
+      - name: Retain Linux repository gate partition
+        if: steps.quality_repository_gates.outputs.linux_quality_split == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-quality-main-${{ github.run_attempt }}
+          path: |
+            target/linux-quality-main.json
+            target/governance-integrity-report.json
+            target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
       - name: upload deterministic gate receipts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && steps.quality_repository_gates.outputs.linux_quality_split != 'true'
         with:
           name: repository-gate-receipts
           path: |
@@ -631,6 +648,255 @@ jobs:
           QUALITY_PROOF_OUTCOME: ${{ steps.quality_hci_proof.outcome }}
           QUALITY_COVERAGE_OUTCOME: ${{ steps.workspace_coverage.outcome }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" quality-summary'
+
+  linux-quality-workspace:
+    name: Linux workspace tests
+    needs: route
+    if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      WORKSPACE_TEST_WORKERS: ${{ !github.event.repository.private && '3' || '2' }}
+      WORKSPACE_TEST_SCHEDULE: ${{ !github.event.repository.private && 'independent' || 'fixed_batches' }}
+    outputs:
+      split: ${{ steps.workspace.outputs.linux_quality_split }}
+      lane: ${{ steps.quality_route.outputs.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Linux quality tools
+        id: quality_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/quality-workflow-source
+          persist-credentials: false
+      - name: Compile immutable Linux quality tools
+        if: steps.quality_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/quality-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Download the exact shared gate-plan tool
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-gate-plan-tool
+          path: ${{ runner.temp }}/ci-gate-plan-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Extract pinned Linux quality toolchain
+        id: quality_tools
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" quality-tools'
+      - name: Verify candidate source and shared Linux quality route
+        id: quality_route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+        run: exec "$CI_QUALITY_REVISION_BINDER" --quality
+      - name: Verify the route plan is stable across jobs
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
+        run: target/release/ai-cockpit __ci-quality-route verify-shared-route
+      - name: Download exact tested-source impact
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-tested-impact
+          path: target
+          digest-mismatch: error
+      - name: Prefetch the locked workspace graph
+        if: steps.quality_route.outputs.lane == 'ordinary'
+        timeout-minutes: 5
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Prefetch the workspace revision binder
+        if: steps.quality_route.outputs.lane == 'ordinary'
+        timeout-minutes: 2
+        continue-on-error: true
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
+      - name: Execute the Linux workspace partition
+        id: workspace
+        if: steps.quality_route.outputs.lane == 'ordinary'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: "true"
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          ROUTE_LANE: ${{ steps.quality_route.outputs.lane }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+          CI_TESTED_IMPACT_BINDER_SHA256: ${{ steps.quality_tools.outputs.tested_impact_binder_sha256 }}
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+          AI_COCKPIT_GOVERNANCE_TESTED_REVISION: ${{ steps.quality_route.outputs.tested_revision }}
+          AI_COCKPIT_RUNTIME_BIN: target/release/ai-cockpit
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/target/release/cockpit-process-observer-test-runner
+          AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
+          AI_COCKPIT_LINUX_QUALITY_LANE: workspace
+        run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
+      - name: Retain the Linux workspace partition
+        if: steps.workspace.outputs.linux_quality_split == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-quality-workspace-${{ github.run_attempt }}
+          path: |
+            target/linux-quality-workspace.json
+            target/linux-quality-workspace-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Linux workspace diagnostics
+        if: always() && hashFiles('target/repository-gate-diagnostics/*.log') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-quality-workspace-diagnostics
+          path: target/repository-gate-diagnostics/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-quality-complete:
+    name: quality
+    needs: [route, quality, linux-quality-workspace]
+    if: "always() && !cancelled() && needs.route.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Reject incomplete or inconsistent Linux quality lanes
+        if: needs.quality.result != 'success' || (github.event_name == 'pull_request' && (needs.linux-quality-workspace.result != 'success' || needs.quality.outputs.lane != needs.linux-quality-workspace.outputs.lane || needs.quality.outputs.split != needs.linux-quality-workspace.outputs.split || (needs.quality.outputs.lane == 'ordinary' && needs.quality.outputs.split != 'true' && needs.quality.outputs.split != 'false'))) || (github.event_name == 'push' && needs.linux-quality-workspace.result != 'skipped')
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.quality.outputs.split == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        if: needs.quality.outputs.split == 'true'
+        with:
+          toolchain: 1.100.1
+      - name: Checkout immutable Linux quality tools
+        if: needs.quality.outputs.split == 'true'
+        id: quality_workflow_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/quality-workflow-source
+          persist-credentials: false
+      - name: Compile immutable Linux quality tools
+        if: needs.quality.outputs.split == 'true' && steps.quality_workflow_source.outputs.commit == github.workflow_sha
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/quality-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Download the exact shared gate-plan tool
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-gate-plan-tool
+          path: ${{ runner.temp }}/ci-gate-plan-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Extract pinned Linux quality toolchain
+        if: needs.quality.outputs.split == 'true'
+        id: quality_tools
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" quality-tools'
+      - name: Verify candidate source and shared Linux quality route
+        if: needs.quality.outputs.split == 'true'
+        id: quality_route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+        run: exec "$CI_QUALITY_REVISION_BINDER" --quality
+      - name: Verify the route plan is stable across jobs
+        if: needs.quality.outputs.split == 'true'
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
+        run: target/release/ai-cockpit __ci-quality-route verify-shared-route
+      - name: Download exact tested-source impact
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-tested-impact
+          path: target
+          digest-mismatch: error
+      - name: Download exact Linux repository gate partition
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: linux-quality-main-${{ github.run_attempt }}
+          path: target
+          digest-mismatch: error
+      - name: Download exact Linux workspace partition
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: linux-quality-workspace-${{ github.run_attempt }}
+          path: target
+          digest-mismatch: error
+      - name: Join only complete exact-candidate Linux quality partitions
+        if: needs.quality.outputs.split == 'true'
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          ROUTE_LANE: ${{ steps.quality_route.outputs.lane }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+          CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
+          CI_TESTED_IMPACT_BINDER_SHA256: ${{ steps.quality_tools.outputs.tested_impact_binder_sha256 }}
+          ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
+          AI_COCKPIT_GOVERNANCE_TESTED_REVISION: ${{ steps.quality_route.outputs.tested_revision }}
+          AI_COCKPIT_RUNTIME_BIN: target/release/ai-cockpit
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/target/release/cockpit-process-observer-test-runner
+          AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
+          AI_COCKPIT_LINUX_QUALITY_LANE: join
+        run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
+      - name: Verify canonical Linux workspace coverage
+        if: needs.quality.outputs.split == 'true'
+        id: workspace_coverage
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
+        run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
+      - name: Retain canonical Linux gate receipts
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: repository-gate-receipts
+          path: |
+            target/governance-integrity-report.json
+            target/quality-route.json
+            target/repository-gates.json
+            target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain canonical Linux workspace coverage
+        if: needs.quality.outputs.split == 'true' && steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workspace-package-coverage
+          path: target/workspace-package-coverage.json
+          if-no-files-found: error
+          retention-days: 7
 
   windows-runtime-suites:
     needs: [route, platform-impact]

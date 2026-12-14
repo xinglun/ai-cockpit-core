@@ -8,6 +8,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates/ordinary_prefix_failure_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
     "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
+    "crates/cockpit-cli/tests/formal/linux_quality_fanout.rs",
     "tests/ci/workflow-tools/quality_summary.rs",
     "tests/ci/workflow-tools.rs",
     "crates/cockpit-cli/tests/hosted_quality_summary.rs",
