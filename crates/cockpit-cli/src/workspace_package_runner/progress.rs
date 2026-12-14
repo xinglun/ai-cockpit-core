@@ -368,6 +368,10 @@ pub(crate) struct FailedTestObservation {
     pub(crate) libtest_finished_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reported_failed_case: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fork_join_stage: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) git_identity_missing: bool,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -379,8 +383,23 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
     FailedTestObservation {
         cargo_finished_ms: phases.cargo_finished_ms,
         libtest_finished_ms: phases.libtest_finished_ms,
+        fork_join_stage: reported_failed_case.as_deref().and_then(|case| {
+            libtest::fork_join_stage(stdout, case).map(|(stage, ms)| (stage.to_owned(), ms))
+        }),
+        git_identity_missing: stdout
+            .lines()
+            .chain(stderr.lines())
+            .any(|line| line == "Author identity unknown"),
         reported_failed_case,
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn valid_fork_join_observation(observation: &FailedTestObservation) -> bool {
+    observation
+        .fork_join_stage
+        .as_ref()
+        .is_none_or(|(stage, ms)| *ms <= 90000 && libtest::valid_fork_join_stage(stage))
 }
 
 #[cfg(any(target_os = "linux", test))]

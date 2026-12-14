@@ -53,6 +53,52 @@ pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
     first
 }
 
+pub(super) fn fork_join_stage<'a>(stdout: &'a str, case: &str) -> Option<(&'a str, u64)> {
+    if case
+        != "workspace_isolated_materialization::fork_join::red_prerequisite_timeout_and_source_mutation_cannot_join"
+    {
+        return None;
+    }
+    let header = format!("---- {case} stdout ----");
+    let mut lines = stdout.lines();
+    lines.find(|line| *line == header)?;
+    lines
+        .take_while(|line| !line.starts_with("---- ") && *line != "failures:")
+        .filter_map(|line| {
+            let (stage, ms) = line.strip_prefix("COCKPIT_FORK_JOIN:")?.split_once(':')?;
+            if !valid_fork_join_stage(stage)
+                || ms.is_empty()
+                || !ms.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            let ms = ms.parse::<u64>().ok().filter(|ms| *ms <= 90000)?;
+            Some((stage, ms))
+        })
+        .last()
+}
+
+pub(super) fn valid_fork_join_stage(stage: &str) -> bool {
+    matches!(
+        stage,
+        "fixture_hash"
+            | "quality_checkout"
+            | "workspace_checkout"
+            | "quality_identity"
+            | "workspace_identity"
+            | "quality_copy"
+            | "workspace_copy"
+            | "quality_before_spawn"
+            | "workspace_before_spawn"
+            | "quality_probe"
+            | "timeout_workspace_probe"
+            | "quality_postjoin"
+            | "workspace_postjoin"
+            | "quality_cleanup"
+            | "workspace_cleanup"
+    )
+}
+
 pub(super) fn valid_case_name(name: &str) -> bool {
     name.len() <= 192
         && name.split("::").all(|part| {
@@ -83,6 +129,30 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn reports_only_a_typed_stage_from_the_failed_case_section() {
+        let case = "workspace_isolated_materialization::fork_join::red_prerequisite_timeout_and_source_mutation_cannot_join";
+        let sample = format!(
+            "\n---- {case} stdout ----\nCOCKPIT_FORK_JOIN:timeout_workspace_probe:123\nprivate/path\n\nfailures:\n"
+        );
+        assert_eq!(
+            super::fork_join_stage(&sample, case),
+            Some(("timeout_workspace_probe", 123))
+        );
+        assert_eq!(super::fork_join_stage(&sample, "different"), None);
+        assert_eq!(
+            super::fork_join_stage(
+                &sample.replace("timeout_workspace_probe", "/private/path"),
+                case
+            ),
+            None
+        );
+        assert_eq!(
+            super::fork_join_stage(&sample.replace("123", "90001"), case),
+            None
+        );
     }
 
     #[test]

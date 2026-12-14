@@ -27,6 +27,15 @@ struct FixedTool {
     digest: String,
 }
 
+fn stage_error(stage: &str, deadline: Instant) {
+    eprintln!(
+        "COCKPIT_FORK_JOIN:{stage}:{}",
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+    );
+}
+
 impl FixedTool {
     fn fixture() -> Result<Self> {
         let path = std::env::current_exe()?.canonicalize()?;
@@ -54,9 +63,25 @@ impl FixedTool {
                 b"workspace".as_slice(),
             ),
         };
-        ws.verify_identity(deadline)?;
+        let (identity, copy, before_spawn, probe) = match lane {
+            Lane::Quality => (
+                "quality_identity",
+                "quality_copy",
+                "quality_before_spawn",
+                "quality_probe",
+            ),
+            Lane::Workspace => (
+                "workspace_identity",
+                "workspace_copy",
+                "workspace_before_spawn",
+                "timeout_workspace_probe",
+            ),
+        };
+        ws.verify_identity(deadline)
+            .inspect_err(|_| stage_error(identity, deadline))?;
         let destination = ws.capture.join("runner");
-        copy_verified_tool(&self.path, &destination, &self.digest, deadline)?;
+        copy_verified_tool(&self.path, &destination, &self.digest, deadline)
+            .inspect_err(|_| stage_error(copy, deadline))?;
         let test_name = format!(
             "{}::fixed_branch_child",
             module_path!()
@@ -71,7 +96,9 @@ impl FixedTool {
             .env("COCKPIT_TEST_FORK_JOIN_CHILD", mode)
             .args(["--exact", &test_name, "--test-threads=1"]);
         let started = Instant::now();
-        let result = cockpit_agent::run_bounded_probe(command, remaining(deadline)?, 4096, 4096)
+        let budget = remaining(deadline).inspect_err(|_| stage_error(before_spawn, deadline))?;
+        let result = cockpit_agent::run_bounded_probe(command, budget, 4096, 4096)
+            .inspect_err(|_| stage_error(probe, deadline))
             .map_err(|error| anyhow::anyhow!("bounded branch {lane:?}: {error}"))?;
         let stopped = Instant::now();
         ensure!(
@@ -136,9 +163,11 @@ fn execute_pair(
     attempted: &std::sync::atomic::AtomicUsize,
 ) -> Result<(Terminal, Terminal)> {
     ensure!(prerequisite_passed, "prerequisite red");
-    let tool = FixedTool::fixture()?;
-    let quality = PrivateWorkspace::materialize(source, revision, deadline)?;
-    let workspace = PrivateWorkspace::materialize(source, revision, deadline)?;
+    let tool = FixedTool::fixture().inspect_err(|_| stage_error("fixture_hash", deadline))?;
+    let quality = PrivateWorkspace::materialize(source, revision, deadline)
+        .inspect_err(|_| stage_error("quality_checkout", deadline))?;
+    let workspace = PrivateWorkspace::materialize(source, revision, deadline)
+        .inspect_err(|_| stage_error("workspace_checkout", deadline))?;
     let (a, b) = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             attempted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -160,14 +189,18 @@ fn execute_pair(
                 && b.revision == revision,
             "terminal receipts are not bound to both exact branches"
         );
-        quality.verify_identity(deadline)?;
-        workspace.verify_identity(deadline)?;
+        quality
+            .verify_identity(deadline)
+            .inspect_err(|_| stage_error("quality_postjoin", deadline))?;
+        workspace
+            .verify_identity(deadline)
+            .inspect_err(|_| stage_error("workspace_postjoin", deadline))?;
         Ok((a, b))
     })();
     let cleanup_quality = quality.cleanup();
     let cleanup_workspace = workspace.cleanup();
-    cleanup_quality?;
-    cleanup_workspace?;
+    cleanup_quality.inspect_err(|_| stage_error("quality_cleanup", deadline))?;
+    cleanup_workspace.inspect_err(|_| stage_error("workspace_cleanup", deadline))?;
     joined
 }
 

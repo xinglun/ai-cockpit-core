@@ -440,6 +440,34 @@ pub(crate) fn run_owned_complete_workspace(
     .with_context(|| failure(Failure::Runner))?;
     anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
     if let Some(failure) = owned_failure::first_failed_group(&report, &expected.groups) {
+        if let Some(groups) = report["groups"].as_array() {
+            let mut failures = groups
+                .iter()
+                .zip(&expected.groups)
+                .filter(|(result, group)| {
+                    result["state"] == "failed"
+                        && result["id"] == group.id
+                        && owned_failure::valid_id(&group.id)
+                });
+            for (result, group) in failures.by_ref().take(16) {
+                let reason =
+                    serde_json::from_value::<GroupFailureReason>(result["failureReason"].clone())
+                        .ok();
+                let observation = serde_json::from_value::<progress::FailedTestObservation>(
+                    result["failedObservation"].clone(),
+                )
+                .ok()
+                .filter(progress::valid_fork_join_observation);
+                eprintln!(
+                    "Linux workspace red group: {}",
+                    json!({"id":group.id, "reason":reason, "exit":result["processExitCode"].as_i64(),
+                        "timedOut":result["timedOut"].as_bool(), "observation":observation})
+                );
+            }
+            if failures.next().is_some() {
+                eprintln!("Linux workspace red group list truncated");
+            }
+        }
         return Err(failure.into());
     }
     let groups = report["groups"]

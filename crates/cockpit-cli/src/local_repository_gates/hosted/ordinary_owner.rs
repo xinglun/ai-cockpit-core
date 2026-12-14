@@ -563,6 +563,8 @@ mod tests {
                     cargo_finished_ms: Some(18),
                     libtest_finished_ms: Some(23),
                     reported_failed_case: Some("fixture::expected_red".into()),
+                    fork_join_stage: None,
+                    git_identity_missing: false,
                 },
             ),
         };

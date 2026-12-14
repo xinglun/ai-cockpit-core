@@ -1,4 +1,4 @@
-use super::progress::{FailedTestObservation, valid_failed_case};
+use super::progress::{FailedTestObservation, valid_failed_case, valid_fork_join_observation};
 use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -54,7 +54,10 @@ impl OwnedWorkspaceFailure {
                 || test_observation
                     .as_ref()
                     .and_then(|obs| obs.reported_failed_case.as_deref())
-                    .is_some_and(|name| !valid_failed_case(name)) =>
+                    .is_some_and(|name| !valid_failed_case(name))
+                || test_observation
+                    .as_ref()
+                    .is_some_and(|obs| !valid_fork_join_observation(obs)) =>
             {
                 None
             }
