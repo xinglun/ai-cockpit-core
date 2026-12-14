@@ -555,6 +555,8 @@ mod tests {
         let red = OwnedWorkspaceFailure::Group {
             id: "cockpit-cli/test/fixture".into(),
             timed_out: false,
+            reason: crate::workspace_package_runner::GroupFailureReason::CommandFailed,
+            exit_code: Some(101),
         };
         writeln!(std::io::stderr(), "raw untrusted stderr must not escape").unwrap();
         writeln!(std::io::stderr(), "{}", red.line().unwrap()).unwrap();
@@ -623,6 +625,8 @@ mod tests {
         assert_eq!(exported["testedRevision"], revision);
         assert_eq!(exported["failure"]["id"], "cockpit-cli/test/fixture");
         assert_eq!(exported["failure"]["timed_out"], false);
+        assert_eq!(exported["failure"]["reason"], "command_failed");
+        assert_eq!(exported["failure"]["exit_code"], 101);
         let missing = read(&WorkspaceFailureDiagnostic(None));
         assert_eq!(missing["state"], "evidence_unavailable");
         assert!(missing["failure"].is_null());

@@ -954,7 +954,7 @@ mod tests {
                     "cockpit-release -- checksums",
                     "COCKPIT_RELEASE_BIN aggregate",
                     "COCKPIT_RELEASE_BIN\" --other aggregate",
-                    "cockpit-ci-verify-release-helper -- aggregate-release-candidate",
+                    "cockpit-ci-verify-release-helper\" aggregate-release-candidate",
                 ],
                 &[
                     "COCKPIT_RELEASE_BINaggregate",

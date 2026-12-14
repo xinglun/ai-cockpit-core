@@ -542,6 +542,7 @@ jobs:
           AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
         run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
       - name: Verify HCI governance proof and native test coverage
+        if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'
         id: quality_hci_proof
         timeout-minutes: 10
         uses: ./.github/actions/hci-formal
@@ -550,6 +551,7 @@ jobs:
           tested-revision: ${{ steps.quality_route.outputs.tested_revision }}
           route: quality
       - name: Upload required HCI governance proof
+        if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: hci-governance-proof
@@ -588,7 +590,6 @@ jobs:
           path: |
             target/linux-quality-main.json
             target/governance-integrity-report.json
-            target/hci-governance-proof.json
           if-no-files-found: error
           retention-days: 7
       - name: upload deterministic gate receipts
@@ -773,7 +774,7 @@ jobs:
     needs: [route, quality, linux-quality-workspace]
     if: "always() && !cancelled() && needs.route.result == 'success'"
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -878,6 +879,31 @@ jobs:
         env:
           ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
         run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
+      - name: Fetch exact joined Linux workspace proof inputs
+        if: needs.quality.outputs.split == 'true'
+        timeout-minutes: 5
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Fetch exact joined Linux standalone proof inputs
+        if: needs.quality.outputs.split == 'true'
+        timeout-minutes: 5
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
+      - name: Verify joined Linux HCI governance proof and native test coverage
+        if: needs.quality.outputs.split == 'true'
+        id: joined_quality_hci_proof
+        timeout-minutes: 10
+        uses: ./.github/actions/hci-formal
+        with:
+          source-directory: ${{ github.workspace }}
+          tested-revision: ${{ steps.quality_route.outputs.tested_revision }}
+          route: quality
+      - name: Upload required joined Linux HCI governance proof
+        if: needs.quality.outputs.split == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hci-governance-proof
+          path: target/hci-governance-proof.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain canonical Linux gate receipts
         if: needs.quality.outputs.split == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

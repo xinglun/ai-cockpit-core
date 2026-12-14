@@ -382,6 +382,17 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GroupFailureReason {
+    Launch,
+    CleanupUnconfirmed,
+    Timeout,
+    WarningOrIncompleteCapture,
+    CommandFailed,
+    EvidenceUnconfirmed,
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod owned_failure;
 
@@ -784,6 +795,8 @@ fn execute_inner_until(
         let mut exit_code = None;
         let mut timed_out = false;
         let mut diagnostic = None;
+        let mut failure_reason = None;
+        use GroupFailureReason as Reason;
         if let Some(record) = record {
             executed_groups.insert(group.id.clone());
             if record.spawned {
@@ -796,24 +809,33 @@ fn execute_inner_until(
             timed_out = record.timed_out;
             let warning_result = warning_diagnostics(record, &task_output_directory.path);
             if !record.spawned {
+                failure_reason = Some(Reason::Launch);
                 state = "failed";
                 diagnostic = Some("Cargo test process did not start".to_string());
             } else if record.cleanup_uncertainty.is_some() {
+                failure_reason = Some(Reason::CleanupUnconfirmed);
                 state = "failed";
                 diagnostic = Some("Cargo test process cleanup is uncertain".to_string());
             } else if record.timed_out {
+                failure_reason = Some(Reason::Timeout);
                 state = "failed";
                 diagnostic = Some(format!(
                     "Cargo test group exceeded its timeout: {}",
                     command_output_tail(record, &task_output_directory.path)
                 ));
             } else if let Err(reason) = warning_result {
+                failure_reason = Some(Reason::WarningOrIncompleteCapture);
                 state = "failed";
                 exit_code = Some(1);
                 diagnostic = Some(format!("{reason:#}"));
             } else if record.passed && result.is_some_and(|result| result.passed) {
                 state = "passed";
             } else {
+                failure_reason = Some(if record.exit_code.is_some_and(|code| code != 0) {
+                    Reason::CommandFailed
+                } else {
+                    Reason::EvidenceUnconfirmed
+                });
                 state = "failed";
                 diagnostic = Some(format!(
                     "Cargo test group failed: {}",
@@ -839,6 +861,7 @@ fn execute_inner_until(
             "state": state,
             "exitCode": exit_code,
             "timedOut": timed_out,
+            "failureReason": failure_reason,
             "diagnostic": diagnostic,
         }));
     }

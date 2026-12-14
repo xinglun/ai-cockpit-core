@@ -61,7 +61,7 @@ pub(super) fn staging_failure(workflow: &[u8]) -> Option<String> {
     if let Some(marker) = aggregate.first_missing(&[
         "HEAD_REVISION: ${{ needs.release_input_preflight.outputs.head_revision }}",
         "RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}",
-        "--bin cockpit-ci-verify-release-helper -- aggregate-release-candidate",
+        "cockpit-ci-verify-release-helper\" aggregate-release-candidate",
     ]) {
         return Some(format!(
             "aggregate must preserve the workflow head and bind the normal release manifest to the typed source revision; missing {marker}"

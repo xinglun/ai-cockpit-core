@@ -69,11 +69,11 @@ fn actual_workflow_policy_refuses_disabled_hci_proof() {
     assert!(run_policy(&root).status.success());
     let path = root.join(".github/workflows/ci.yml");
     let source = fs::read_to_string(&path).unwrap();
-    let header = "      - name: Verify HCI governance proof and native test coverage\n";
+    let header = "      - name: Verify HCI governance proof and native test coverage\n        if: steps.quality_repository_gates.outputs.linux_quality_split != 'true'\n";
     assert_eq!(source.matches(header).count(), 1);
     fs::write(
         path,
-        source.replacen(header, &format!("{header}        if: false\n"), 1),
+        source.replacen(header, "      - name: Verify HCI governance proof and native test coverage\n        if: false\n", 1),
     )
     .unwrap();
     let result = run_policy(&root);

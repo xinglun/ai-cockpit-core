@@ -542,7 +542,8 @@ fn selected_proofs(
 fn exact_source_file(source: &Path, relative: &str) -> Result<Vec<u8>> {
     let path = source.join(relative);
     ensure!(
-        path.canonicalize()? == path && fs::symlink_metadata(&path)?.is_file(),
+        path.canonicalize().with_context(|| format!("locate {relative}"))? == path
+            && fs::symlink_metadata(&path).with_context(|| format!("inspect {relative}"))?.is_file(),
         "{relative}: expected a regular source-local file"
     );
     ensure!(

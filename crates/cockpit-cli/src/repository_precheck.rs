@@ -722,46 +722,8 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
             .any(|line| line.trim_start().starts_with("continue-on-error:")),
         "release candidate verification failure must not be ignored"
     );
-    let aggregate = job_block(&release, "aggregate")?;
-    let aggregate_source = workflow_step(
-        aggregate,
-        "Checkout workflow source for candidate aggregation",
-    )?;
-    let aggregate_candidate = workflow_step(aggregate, "Aggregate and bind the candidate")?;
-    for (step, line) in [
-        (aggregate_source, "id: release_aggregate_workflow"),
-        (
-            aggregate_source,
-            "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        ),
-        (aggregate_source, "ref: ${{ github.workflow_sha }}"),
-        (
-            aggregate_source,
-            "path: target/release-aggregate-driver-source",
-        ),
-        (aggregate_source, "persist-credentials: false"),
-        (aggregate_candidate, "working-directory: ${{ runner.temp }}"),
-        (
-            aggregate_candidate,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_aggregate_workflow.outputs.commit }}",
-        ),
-        (
-            aggregate_candidate,
-            r#"run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-aggregate-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-aggregate" --bin cockpit-ci-verify-release-helper -- aggregate-release-candidate"#,
-        ),
-    ] {
-        require_exact_line(
-            step,
-            line,
-            "release candidate aggregation must use the workflow-bound Rust driver",
-        )?;
-    }
-    ensure!(
-        !aggregate_candidate
-            .lines()
-            .any(|line| line.trim_start().starts_with("continue-on-error:")),
-        "release candidate aggregation failure must not be ignored"
-    );
+    cockpit_verification::workflow_structure::validate_release_manifest_wiring(&release)
+        .map_err(anyhow::Error::msg)?;
     cockpit_verification::workflow_structure::check_release_dispatch_order(&release)
         .map_err(anyhow::Error::msg)?;
 

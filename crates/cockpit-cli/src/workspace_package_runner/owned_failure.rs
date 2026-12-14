@@ -1,4 +1,4 @@
-use super::{TestGroup, valid_package_name, valid_target_name};
+use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -18,8 +18,15 @@ pub(crate) enum OwnedWorkspaceFailure {
     Deadline,
     #[error("owned Workspace evidence unavailable or not complete")]
     EvidenceUnavailable,
-    #[error("owned Workspace group {id} failed (timed_out={timed_out})")]
-    Group { id: String, timed_out: bool },
+    #[error(
+        "owned Workspace group {id} failed (timed_out={timed_out}, reason={reason:?}, exit_code={exit_code:?})"
+    )]
+    Group {
+        id: String,
+        timed_out: bool,
+        reason: GroupFailureReason,
+        exit_code: Option<i32>,
+    },
 }
 
 impl OwnedWorkspaceFailure {
@@ -73,6 +80,10 @@ pub(super) fn first_failed_group(
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
             timed_out: group["timedOut"].as_bool()?,
+            reason: serde_json::from_value(group["failureReason"].clone()).ok()?,
+            exit_code: group["exitCode"]
+                .as_i64()
+                .and_then(|code| i32::try_from(code).ok()),
         })
     })
 }
@@ -94,7 +105,7 @@ mod tests {
         let registry = [group];
         let failed = |id, timed| {
             json!({"groups": [{"id": id, "state": "failed",
-            "timedOut": timed, "diagnostic": "never export arbitrary child content"}]})
+            "timedOut": timed, "exitCode": 101, "failureReason": "command_failed", "diagnostic": "never export arbitrary child content"}]})
         };
         for timed_out in [true, false] {
             let result =
@@ -104,7 +115,9 @@ mod tests {
                 result,
                 OwnedWorkspaceFailure::Group {
                     id: "cockpit-cli/test/fixture".into(),
-                    timed_out
+                    timed_out,
+                    reason: GroupFailureReason::CommandFailed,
+                    exit_code: Some(101),
                 }
             );
             let line = format!("{MARKER}{}", serde_json::to_string(&result).unwrap());

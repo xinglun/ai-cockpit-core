@@ -55,7 +55,7 @@ impl LinePattern {
             Self::Aggregate => {
                 [
                     "cockpit-release -- checksums",
-                    "cockpit-ci-verify-release-helper -- aggregate-release-candidate",
+                    "cockpit-ci-verify-release-helper\" aggregate-release-candidate",
                 ]
                 .iter()
                 .any(|text| line.contains(text))

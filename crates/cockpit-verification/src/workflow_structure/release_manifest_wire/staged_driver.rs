@@ -42,7 +42,7 @@ pub(crate) fn validate_staged_driver_native_launch(
 ) -> Option<Result<(), String>> {
     if !matches!(
         job,
-        "staged_adopter_acceptance" | "staged_adopter_upgrade_acceptance"
+        "aggregate" | "staged_adopter_acceptance" | "staged_adopter_upgrade_acceptance"
     ) {
         return None;
     }
@@ -63,6 +63,7 @@ pub(super) fn validate(
     expect(producer, "runs-on", "ubuntu-24.04")?;
     verify_producer(producer, steps, binder)
         .map_err(|error| format!("release_preflight: {error}"))?;
+    verify_aggregate(jobs).map_err(|error| format!("aggregate: {error}"))?;
     for (name, lane, expected) in [
         (
             "staged_adopter_acceptance",
@@ -164,6 +165,97 @@ fn verify_consumer(
         map(consumer, "permissions")?,
         &[("contents", "read"), ("actions", "read")],
     )?;
+    let mut positions = verify_bootstrap(steps)?;
+    for operation in expected {
+        let command = format!(
+            r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged {lane} {operation}"#
+        );
+        let dispatch = run(steps, &command)?;
+        disallow(dispatch.1, &["continue-on-error", "working-directory"])?;
+        expect(
+            map(dispatch.1, "env")?,
+            "RELEASE_VERIFY_WORKFLOW_CHECKOUT",
+            WORKFLOW_REVISION,
+        )?;
+        if *operation == "seal" {
+            expect(
+                dispatch.1,
+                "if",
+                "always() && steps.install_staged_driver.outcome == 'success'",
+            )?;
+        }
+        positions.push(dispatch.0);
+    }
+    for (index, item) in steps.iter().enumerate() {
+        if item.map()?.contains_key("run") && !positions.contains(&index) {
+            return Err(
+                "unexpected staged execution; one preflight driver must serve both lanes".into(),
+            );
+        }
+    }
+    ordered(&positions)
+}
+
+fn verify_aggregate(jobs: &Fields<'_>) -> Result<(), String> {
+    let aggregate = map(jobs, "aggregate")?;
+    let dependencies = node(aggregate, "needs")?
+        .seq()?
+        .iter()
+        .map(Node::scalar)
+        .collect::<Result<Vec<_>, _>>()?;
+    if dependencies
+        != [
+            "build",
+            "release_input_preflight",
+            "release_preflight",
+            "source_quality",
+        ]
+    {
+        return Err("release aggregation must wait for build and full source quality".into());
+    }
+    expect(aggregate, "runs-on", "ubuntu-24.04")?;
+    exact(
+        map(aggregate, "permissions")?,
+        &[("contents", "read"), ("actions", "read")],
+    )?;
+    let steps = node(aggregate, "steps")?.seq()?;
+    let mut positions = verify_bootstrap(steps)?;
+    let dispatch = run(
+        steps,
+        r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" aggregate-release-candidate"#,
+    )?;
+    ordinary(dispatch.1)?;
+    exact(
+        map(dispatch.1, "env")?,
+        &[
+            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT", WORKFLOW_REVISION),
+            (
+                "PLAN_MODE",
+                "${{ needs.release_input_preflight.outputs.plan_mode }}",
+            ),
+            (
+                "HEAD_REVISION",
+                "${{ needs.release_input_preflight.outputs.head_revision }}",
+            ),
+            (
+                "RELEASE_SOURCE_REVISION",
+                "${{ needs.release_input_preflight.outputs.release_source_revision }}",
+            ),
+            ("INPUT_TO_TAG", "${{ github.event.inputs.to_tag }}"),
+        ],
+    )?;
+    positions.push(dispatch.0);
+    let upload = artifact(steps, "ai-cockpit-candidate", "actions/upload-artifact")?;
+    for (index, item) in steps.iter().enumerate() {
+        if item.map()?.contains_key("run") && !positions.contains(&index) {
+            return Err("release aggregation must not rebuild or invoke another driver".into());
+        }
+    }
+    positions.push(upload.0);
+    ordered(&positions)
+}
+
+fn verify_bootstrap(steps: &[Node<'_>]) -> Result<Vec<usize>, String> {
     let download = step(steps, "same-run staged driver download", |fields| {
         with_value(fields, "artifact-ids", ARTIFACT_INPUT)
     })?;
@@ -203,34 +295,7 @@ fn verify_consumer(
         }
         positions.push(check.0);
     }
-    for operation in expected {
-        let command = format!(
-            r#""$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged {lane} {operation}"#
-        );
-        let dispatch = run(steps, &command)?;
-        disallow(dispatch.1, &["continue-on-error", "working-directory"])?;
-        expect(
-            map(dispatch.1, "env")?,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT",
-            WORKFLOW_REVISION,
-        )?;
-        if *operation == "seal" {
-            expect(
-                dispatch.1,
-                "if",
-                "always() && steps.install_staged_driver.outcome == 'success'",
-            )?;
-        }
-        positions.push(dispatch.0);
-    }
-    for (index, item) in steps.iter().enumerate() {
-        if item.map()?.contains_key("run") && !positions.contains(&index) {
-            return Err(
-                "unexpected staged execution; one preflight driver must serve both lanes".into(),
-            );
-        }
-    }
-    ordered(&positions)
+    Ok(positions)
 }
 
 #[cfg(test)]
