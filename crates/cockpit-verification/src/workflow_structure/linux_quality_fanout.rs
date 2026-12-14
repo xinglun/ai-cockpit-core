@@ -26,7 +26,7 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
     let completion = field(jobs, COMPLETION)?.map()?;
     for lane in [main, workspace] {
         require(
-            text(lane, "runs-on")? == "ubuntu-24.04" && text(lane, "needs")? == "route",
+            text(lane, "runs-on")? == "ubuntu-24.04" && text(lane, "needs") == Ok("route"),
             "Linux gate and workspace lanes must have separate native runners directly after route",
         )?;
     }

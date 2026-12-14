@@ -917,7 +917,7 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
             );
             assert!(
                 String::from_utf8_lossy(&output.stderr).contains(expected),
-                "{}",
+                "{name} with needs {dependency}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }
