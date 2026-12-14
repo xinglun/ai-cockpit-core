@@ -193,6 +193,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",
+        "workflow_structure::release_manifest_wire::staged_driver::tests::staged_acceptance_shares_one_pinned_driver_without_allowing_transport_or_execution_bypasses",
     ]),
     ("ci_hci_outcome_host_entry", &[
         "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp",
