@@ -159,6 +159,8 @@ fn execute<T>(
 struct CargoIdentity {
     path: PathBuf,
     digest: String,
+    compiler: PathBuf,
+    compiler_digest: String,
 }
 
 impl CargoIdentity {
@@ -177,19 +179,29 @@ impl CargoIdentity {
             .and_then(|toolchain| toolchain.get("channel"))
             .and_then(toml::Value::as_str)
             .context("candidate has no pinned Rust toolchain channel")?;
-        let mut command = Command::new(&path);
-        command.current_dir(repo).arg("--version");
-        let output = cockpit_git::with_observation_deadline(
-            std::time::Instant::now() + std::time::Duration::from_secs(15),
-            || cockpit_git::observation_output(command),
-        )?;
-        let version = std::str::from_utf8(&output.stdout)?;
-        let mut fields = version.split_ascii_whitespace();
-        ensure!(
-            output.success && fields.next() == Some("cargo") && fields.next() == Some(expected),
-            "candidate Cargo version does not match rust-toolchain.toml"
-        );
-        let identity = Self { path, digest };
+        let compiler =
+            crate::native_gate_execution::registered_test_environment::sibling_compiler(&path);
+        let compiler_digest = cockpit_release::manifest::sha256_file(&compiler)?;
+        for (name, executable) in [("cargo", &path), ("rustc", &compiler)] {
+            let mut command = Command::new(executable);
+            command.current_dir(repo).arg("--version");
+            let output = cockpit_git::with_observation_deadline(
+                std::time::Instant::now() + std::time::Duration::from_secs(15),
+                || cockpit_git::observation_output(command),
+            )?;
+            let version = std::str::from_utf8(&output.stdout)?;
+            let mut fields = version.split_ascii_whitespace();
+            ensure!(
+                output.success && fields.next() == Some(name) && fields.next() == Some(expected),
+                "candidate {name} version does not match rust-toolchain.toml"
+            );
+        }
+        let identity = Self {
+            path,
+            digest,
+            compiler,
+            compiler_digest,
+        };
         identity.require_current()?;
         Ok(identity)
     }
@@ -198,6 +210,10 @@ impl CargoIdentity {
         ensure!(
             cockpit_release::manifest::sha256_file(&self.path)? == self.digest,
             "candidate Cargo executable changed"
+        );
+        ensure!(
+            cockpit_release::manifest::sha256_file(&self.compiler)? == self.compiler_digest,
+            "candidate Rust compiler executable changed"
         );
         Ok(())
     }

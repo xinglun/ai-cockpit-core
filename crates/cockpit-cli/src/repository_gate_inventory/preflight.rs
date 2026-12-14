@@ -295,7 +295,12 @@ fn run_check_with_evidence(
     };
     let environment = contract.as_ref().map_or_else(
         || Ok(Vec::new()),
-        |argv| crate::native_gate_execution::registered_test_environment::for_cargo_tests(argv),
+        |argv| {
+            crate::native_gate_execution::registered_test_environment::for_cargo_tests_with_executable(
+                argv,
+                Path::new(executable),
+            )
+        },
     )?;
     let command =
         VerificationCommand::new(id, executable, args, VerificationReusePolicy::NeverReuse)

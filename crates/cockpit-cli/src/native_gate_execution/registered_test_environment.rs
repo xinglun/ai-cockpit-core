@@ -1,4 +1,9 @@
-use std::{ffi::OsString, io};
+use std::{
+    env,
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, OsString)>> {
     if !matches!(command, [cargo, test, ..] if cargo == "cargo" && test == "test") {
@@ -20,10 +25,43 @@ pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, O
     Ok(values)
 }
 
+pub(crate) fn sibling_compiler(cargo: &Path) -> PathBuf {
+    cargo.with_file_name(if cfg!(windows) { "rustc.exe" } else { "rustc" })
+}
+
+pub(crate) fn for_cargo_tests_with_executable(
+    command: &[String],
+    executable: &Path,
+) -> io::Result<Vec<(OsString, OsString)>> {
+    let mut values = for_cargo_tests(command)?;
+    if values.is_empty() || !executable.is_absolute() {
+        return Ok(values);
+    }
+    let rustc = sibling_compiler(executable);
+    if !rustc.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "pinned Cargo needs a sibling Rust compiler for registered tests",
+        ));
+    }
+    let inherited = env::var_os("PATH").unwrap_or_default();
+    let bins = executable
+        .parent()
+        .expect("absolute Cargo file has a parent");
+    let path = env::join_paths(
+        std::iter::once(bins.to_owned())
+            .chain(env::split_paths(&inherited).filter(|part| !part.as_os_str().is_empty())),
+    )
+    .map_err(io::Error::other)?;
+    values.push(("PATH".into(), path));
+    values.push(("RUSTC".into(), rustc.into_os_string()));
+    Ok(values)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{path::Path, process::Command};
+    use std::process::Command;
 
     #[test]
     fn registered_cargo_tests_ignore_ambient_git_config_but_commands_do_not() {
@@ -63,5 +101,36 @@ mod tests {
                 std::env::temp_dir().canonicalize().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn pinned_registered_cargo_tests_bind_the_sibling_compiler() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let cargo = root.join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
+        let rustc = root.join(if cfg!(windows) { "rustc.exe" } else { "rustc" });
+        let test = ["cargo".into(), "test".into()];
+        assert!(for_cargo_tests_with_executable(&test, &cargo).is_err());
+        std::fs::write(&rustc, []).unwrap();
+        let values = for_cargo_tests_with_executable(&test, &cargo).unwrap();
+        let path = &values.iter().find(|(key, _)| key == "PATH").unwrap().1;
+        assert_eq!(
+            env::split_paths(path).next().as_deref(),
+            Some(root.as_path())
+        );
+        assert!(
+            values
+                .iter()
+                .any(|(key, value)| key == "RUSTC" && value == rustc.as_os_str())
+        );
+        assert_eq!(
+            for_cargo_tests_with_executable(&test, Path::new("cargo")).unwrap(),
+            for_cargo_tests(&test).unwrap()
+        );
+        assert!(
+            for_cargo_tests_with_executable(&["cargo".into(), "run".into()], &cargo)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -139,8 +139,9 @@ pub(crate) fn run_until_with_cargo(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?;
-    let test_environment = super::registered_test_environment::for_cargo_tests(
+    let test_environment = super::registered_test_environment::for_cargo_tests_with_executable(
         &profile.command().map(str::to_owned).collect::<Vec<_>>(),
+        Path::new(cargo),
     )?;
     let compile_capture = run_supervised_command_until(
         compile.with_environment(test_environment.clone()),
