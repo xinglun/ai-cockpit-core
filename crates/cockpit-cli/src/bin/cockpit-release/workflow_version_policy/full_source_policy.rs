@@ -1279,9 +1279,30 @@ mod tests {
         assert!(contents_write_outside_publish(&non_publication));
     }
 
+    fn replace_close_step(workflow: &str, id: &str, old: &str, new: &str) -> String {
+        let anchor = format!("\n        id: {id}\n");
+        assert_eq!(
+            workflow.matches(&anchor).count(),
+            1,
+            "unique close step {id}"
+        );
+        let (before, after) = workflow.split_once(&anchor).unwrap();
+        let end = after
+            .find("\n      - ")
+            .map_or(after.len(), |index| index + 1);
+        let (step, remaining) = after.split_at(end);
+        assert_eq!(
+            step.matches(old).count(),
+            1,
+            "mutation did not match {id}: {old}"
+        );
+        format!("{before}{anchor}{}{remaining}", step.replacen(old, new, 1))
+    }
+
     #[test]
     fn release_close_rejects_alternate_writers_and_a_successful_pending_exit() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow =
+            include_str!("../../../../../../.github/workflows/release.yml").replace("\r\n", "\n");
         let fixture = tempfile::tempdir().unwrap();
         let root: &::std::path::Path = fixture.path();
         let path = root.join(".github/workflows/release.yml");
@@ -1290,7 +1311,7 @@ mod tests {
             fs::write(&path, source).unwrap();
             Policy::new(&path).unwrap().close_writer_boundary().unwrap()
         };
-        assert_eq!(check(workflow), None);
+        assert_eq!(check(&workflow), None);
         let pending = "      - name: Close is pending without a Rust writer; rerun the close job\n";
         let substituted = workflow.replacen(
             pending,
@@ -1299,10 +1320,11 @@ mod tests {
         );
         assert_ne!(substituted, workflow);
         assert!(check(&substituted).is_some());
-        let success = workflow.replacen(
+        let success = replace_close_step(
+            &workflow,
+            "close_writer_unavailable",
             "        run: /usr/bin/false\n",
             "        run: /usr/bin/true\n",
-            1,
         );
         assert_ne!(success, workflow);
         assert!(check(&success).is_some());
@@ -1326,23 +1348,28 @@ mod tests {
     }
     #[test]
     fn release_close_preserves_the_ordered_writer_and_validator_authority() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow =
+            include_str!("../../../../../../.github/workflows/release.yml").replace("\r\n", "\n");
         let validate = cockpit_verification::workflow_structure::validate_release_close_writer;
-        assert_eq!(validate(workflow), Ok(()));
+        assert_eq!(validate(&workflow), Ok(()));
         for (old, new) in [
             (
                 "name: Verify the installed close writer bytes against the producer",
                 "name: Verify staged native writer bytes",
             ),
             (
-                "          retention-days: 7",
-                "          retention-days: 14",
+                "          path: ${{ runner.temp }}/release-close/\n          if-no-files-found: error\n          retention-days: 30",
+                "          path: ${{ runner.temp }}/release-close/\n          if-no-files-found: error\n          retention-days: 14",
             ),
             ("id: close_writer_identity", "id: 'close_writer_identity'"),
             ("id: close_writer_probed", "'id': close_writer_probed"),
             ("run: /usr/bin/false", "run: '/usr/bin/false'"),
         ] {
-            let equivalent = workflow.replacen(old, new, 1);
+            let equivalent = if old == "run: /usr/bin/false" {
+                replace_close_step(&workflow, "close_writer_unavailable", old, new)
+            } else {
+                workflow.replacen(old, new, 1)
+            };
             assert_ne!(equivalent, workflow);
             assert_eq!(validate(&equivalent), Ok(()), "{old}");
         }
@@ -1464,7 +1491,13 @@ mod tests {
                 "        run: /usr/bin/false\n      - name: Unregistered close command\n        run: /usr/bin/true\n",
             ),
         ] {
-            let changed = workflow.replacen(old, new, 1);
+            let changed = if old.contains("sha256sum --strict --check") {
+                replace_close_step(&workflow, "close_writer_staged_checksum", old, new)
+            } else if old.contains("run: /usr/bin/false") {
+                replace_close_step(&workflow, "close_writer_unavailable", old, new)
+            } else {
+                workflow.replacen(old, new, 1)
+            };
             assert_ne!(changed, workflow, "mutation did not match: {old}");
             assert!(validate(&changed).is_err(), "accepted invalid close: {old}");
         }

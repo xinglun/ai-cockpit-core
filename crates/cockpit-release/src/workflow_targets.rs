@@ -494,9 +494,24 @@ mod per_target_pipeline_tests {
         let needs = build.iter().find(|line| line.starts_with("    needs: "));
         assert_eq!(
             needs.copied(),
-            Some("    needs: [release_input_preflight, release_preflight, source_quality]"),
-            "each native target must start without waiting for other targets' helpers"
+            Some("    needs: [release_input_preflight, release_preflight]"),
+            "native packaging must start after source preflight without waiting for full source quality"
         );
+        for job in ["aggregate", "attest", "publish"] {
+            let dependencies = job_body(workflow, job);
+            let dependencies = dependencies
+                .iter()
+                .find_map(|line| line.strip_prefix("    needs: ["))
+                .and_then(|items| items.strip_suffix(']'))
+                .unwrap_or_else(|| panic!("{job} lacks declared release dependencies"));
+            assert!(
+                dependencies
+                    .split(',')
+                    .map(str::trim)
+                    .any(|id| id == "source_quality"),
+                "{job} must still require independent source quality"
+            );
+        }
         for step in [
             "Build the platform release helper once",
             "Seal the exact platform release helper with Rust",
