@@ -1,4 +1,6 @@
-use crate::local_repository_gates::impact_handoff_rule::may_accept_local_behavior_handoff;
+use crate::local_repository_gates::impact_handoff_rule::{
+    local_behavior_observation, may_accept_local_behavior_handoff,
+};
 use cockpit_core::core_source_file_budget::BudgetClass;
 use cockpit_verification::gate_plan::{
     CandidatePreflightKind, GateDefinition, GateManifest, NativeEvidencePlatform,
@@ -184,12 +186,13 @@ impl<'a> Plan<'a> {
             .iter()
             .map(|item| {
                 let check_id = item.check.id();
-                let state = if !item.check.runnable(self.host) {
-                    Observation::PendingRequiredNativeHost
-                } else if verified.contains(check_id) {
-                    Observation::VerifiedLocalExecution
-                } else {
-                    Observation::PendingExecution
+                let state = match local_behavior_observation!(
+                    item.check.runnable(self.host),
+                    verified.contains(check_id)
+                ) {
+                    (true, _) => Observation::PendingRequiredNativeHost,
+                    (false, true) => Observation::VerifiedLocalExecution,
+                    (false, false) => Observation::PendingExecution,
                 };
                 let (registration, package, test_target, exact_tests) = match item.check {
                     Check::Gate(_) => ("candidate_gate", None, None, &[][..]),

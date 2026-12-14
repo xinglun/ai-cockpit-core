@@ -10,7 +10,9 @@ use super::{
 };
 
 mod rule;
-use rule::{object_execution_early_decision, object_execution_exact_decision};
+use rule::{
+    object_execution_early_decision, object_execution_exact_decision, project_rule_readback,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObjectExecutionOrigin {
@@ -140,20 +142,24 @@ fn project_restriction(
     evidence: ObjectExecutionProjectRules<'_>,
 ) -> Result<Option<ProjectRuleRestriction>, ObjectExecutionRefusal> {
     match evidence {
-        ObjectExecutionProjectRules::VerifiedAbsent if current.effective_project_rule.is_none() => {
-            Ok(None)
-        }
+        ObjectExecutionProjectRules::VerifiedAbsent => project_rule_readback!(
+            absent,
+            current.effective_project_rule.is_some(),
+            ObjectExecutionRefusal::PolicyUnverified
+        ),
         ObjectExecutionProjectRules::Current {
             digest,
             rules,
             selector,
-        } if host.can_enable_project_rules()
-            && current.effective_project_rule.as_ref() == Some(digest)
-            && ProjectRuleEffect::try_from(effect).ok() == Some(selector.effect()) =>
-        {
-            Ok(exact_project_restriction(rules, selector))
-        }
-        _ => Err(ObjectExecutionRefusal::PolicyUnverified),
+        } => project_rule_readback!(
+            current,
+            host.can_enable_project_rules(),
+            current.effective_project_rule.as_ref() == Some(digest),
+            ProjectRuleEffect::try_from(effect).ok() == Some(selector.effect()),
+            exact_project_restriction(rules, selector),
+            ObjectExecutionRefusal::PolicyUnverified
+        ),
+        ObjectExecutionProjectRules::Unavailable => Err(ObjectExecutionRefusal::PolicyUnverified),
     }
 }
 

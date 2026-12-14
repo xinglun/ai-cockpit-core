@@ -2,6 +2,11 @@ use super::*;
 
 pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     (
+        "cockpit_verus_negative_object_rule_readback",
+        "negativeUnverifiedEffectiveObjectRule",
+        &intake_ci_proofs::OBJECT_RULE_READBACK,
+    ),
+    (
         "cockpit_verus_negative_migration_approval",
         "negativePendingAsOriginalApproval",
         &REPOSITORY_MIGRATION_ORIGINAL_APPROVAL,
@@ -100,6 +105,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         "cockpit_verus_candidate_behavior_handoff_negative",
         "negativeUnmappedCandidateBehavior",
         &intake_ci_proofs::CANDIDATE_BEHAVIOR_HANDOFF,
+    ),
+    (
+        "cockpit_verus_candidate_behavior_native_negative",
+        "negativeWrongNativeCandidateBehavior",
+        &intake_ci_proofs::CANDIDATE_BEHAVIOR_NATIVE,
     ),
     (
         "cockpit_verus_prelaunch_negative",

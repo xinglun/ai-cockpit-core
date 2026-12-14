@@ -79,6 +79,13 @@ pub(super) const CANDIDATE_BEHAVIOR_HANDOFF: ProofRegistration = ProofRegistrati
     assertion: "assert(ready)",
 };
 
+pub(super) const CANDIDATE_BEHAVIOR_NATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::candidate_behavior_observation_requires_native_match_and_execution",
+    negative: "parallel_candidate_impact_report::an_execution_id_cannot_clear_the_wrong_native_host",
+    assertion: "assert(state.1)",
+};
+
 pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::selected_preflight_evidence_cannot_disappear",
@@ -89,6 +96,7 @@ pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistra
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
     "crates/cockpit-cli/src/native_gate_execution.rs",
@@ -863,6 +871,23 @@ pub(super) const COMMITTED_WORKFLOW_RUSTUP_SELECTOR_INPUTS: &[&str] = &[
     "rust-toolchain.toml",
 ];
 
+pub(super) const RELEASE_RECEIPT_CUSTODY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/release_receipt_custody.rs",
+    positive: "release_receipt_custody::release_route_identity_and_full_inventory",
+    negative: "release_receipt_custody::same_revision_full_ordinary_ci_route_cannot_satisfy_release",
+    assertion: "assert(failure is None)",
+};
+
+pub(super) const RELEASE_RECEIPT_CUSTODY_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/repository_gate_inventory.rs",
+    "crates/cockpit-cli/src/repository_gate_inventory/release_receipt_custody.rs",
+    "crates/cockpit-cli/src/release_plan_resolution.rs",
+    "crates/cockpit-cli/src/native_governance_integrity.rs",
+    "crates/cockpit-cli/tests/formal/release_receipt_custody.rs",
+    ".github/workflows/release.yml",
+    "tests/ci/repository_gate_manifest.json",
+];
+
 pub(super) const RELEASE_VERSION_ROUTE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-verification/tests/formal/release_version_route.rs",
     positive: "release_version_route::requires_ordered_version_steps",
@@ -986,6 +1011,12 @@ const OBJECT_EXECUTION_DECISION: ProofRegistration = ProofRegistration {
     positive: "object_execution::only_managed_current_protected_paths_reach_binding_check",
     negative: "object_execution::reference_or_stale_rule_cannot_authorize_a_protected_execution",
     assertion: "assert(admitted)",
+};
+pub(in super::super) const OBJECT_RULE_READBACK: ProofRegistration = ProofRegistration {
+    path: OBJECT_EXECUTION_DECISION.path,
+    positive: "object_execution::effective_rule_readback_requires_exact_current_evidence",
+    negative: "object_execution::stale_or_unverified_readback_cannot_clear_project_restriction",
+    assertion: "assert(admits)",
 };
 pub(super) const OBJECT_EXECUTION_DECISION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
     "objectExecutionDecision",

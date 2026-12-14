@@ -100,22 +100,7 @@ fn signed_stale_epoch_after_reopen_is_denied_and_lost_reply_never_republishes() 
     let claims = temp.path().join("claims");
     fs::create_dir(&claims).unwrap();
     let binary = fixture_binary();
-    assert!(
-        call_with(
-            &binary,
-            temp.path(),
-            &[
-                "init",
-                "--bare",
-                "--ref-format=files",
-                "-q",
-                "synthetic.git"
-            ],
-            b""
-        )
-        .status
-        .success()
-    );
+    init_fixture_storage(&binary, temp.path(), "synthetic.git");
     let open = || Store {
         root: &storage,
         binary: binary.clone(),

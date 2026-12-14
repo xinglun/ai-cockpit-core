@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_release_receipt_custody",
     "ci_hci_audit_file_export_admission",
     "ci_hci_object_execution_batch",
     "ci_hci_object_execution_decision",
@@ -191,6 +192,10 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         &["object_file_size_is_advisory_even_with_legacy_block_configuration"],
     ),
     ("ci_hci_committed_workflow_toolchain_authority", &["committed_workflow_rejects_rustup_toolchain_drift_at_every_env_scope"]),
+    ("ci_hci_release_receipt_custody", &[
+        "repository_gate_inventory::tests::release_executor_binds_route_schema_to_the_registered_manifest",
+        "repository_gate_inventory::tests::release_executor_rejects_non_release_foreign_and_incomplete_routes",
+    ]),
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",
@@ -391,7 +396,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "verification_promotes_initial_yellow_preflight_and_allows_recovery",
         "lifecycle::recovery_retry_consumption_tests::consumed_retry_receipt_remains_valid_after_verification",
     ]),
-    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "proof_impact_regressions::release_version_writer_sources_select_the_formal_route_and_remain_bound", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result", "tests::native_gate_commands_accept_only_the_registered_test_shapes"]),
+    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "proof_impact_regressions::release_version_writer_sources_select_the_formal_route_and_remain_bound", "proof_impact_regressions::candidate_behavior_observation_source_selects_its_registered_proof_and_witness", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result", "tests::native_gate_commands_accept_only_the_registered_test_shapes"]),
     ("ci_hci_coordination_committed_receipt_projection", &["committed_coordination_registration_survives_projection_io_failure_in_cli_and_mcp", "coordination_cli_and_mcp_queries_preserve_store_bytes_across_processes"]),
     ("ci_hci_preparatory_probe_retry", &["workspace_package_runner::probe_tests::workspace_metadata_rejects_output_beyond_the_read_only_probe_budget", "workspace_package_runner::probe_tests::preparatory_capture_reports_deadline_and_bound_diagnostics_without_replay", "dependency_audit::tests::registered_audit_handler_preserves_facts_and_only_retries_with_a_bound_host"]),
     ("ci_hci_exact_review_close", &["superseded_review::tests::observation_only_host_never_claims_or_sends_even_with_matching_head", "superseded_review::tests::a_capable_host_requires_independently_approved_head_before_claiming", "superseded_review::tests::an_atomic_adapter_rejects_a_head_change_after_the_last_observation", "hosted_review_api::tests::builtin_review_adapters_are_observation_only"]),

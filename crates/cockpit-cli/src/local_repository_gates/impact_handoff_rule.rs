@@ -56,3 +56,15 @@ macro_rules! may_accept_local_behavior_handoff {
 }
 
 pub(crate) use may_accept_local_behavior_handoff;
+
+macro_rules! local_behavior_observation {
+    ($runnable:expr, $verified:expr) => {
+        if !$runnable {
+            (true, false)
+        } else {
+            (false, $verified)
+        }
+    };
+}
+
+pub(crate) use local_behavior_observation;

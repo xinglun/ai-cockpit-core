@@ -41,6 +41,8 @@ pub(crate) use coordination_listing::{
 };
 pub(crate) mod preflight;
 mod production_registration;
+mod release_receipt_custody;
+use release_receipt_custody::{ReleaseReceiptMismatch, release_receipt_mismatch};
 mod workflow_registration;
 
 const FAILURE_CODE: &str = "gate_runner_preflight_failed";
@@ -80,20 +82,29 @@ fn validate_candidate_receipt(
         IMPACT_GATE_MANIFEST_SCHEMA_VERSION => IMPACT_GATE_PLAN_SCHEMA_VERSION,
         _ => bail!("candidate gate manifest has an unsupported schemaVersion"),
     };
-    if plan.schema_version != expected_schema || plan.kind != "repository_quality_route" {
-        bail!("candidate route receipt has an unsupported schemaVersion or kind");
-    }
-    if plan.manifest_digest != manifest_digest.as_str() {
-        bail!("candidate route manifestDigest does not match the candidate gate manifest");
-    }
-    if plan.head_revision != head {
-        bail!("candidate route headRevision does not match the candidate commit");
-    }
-    if plan.stage != "release" {
-        bail!("candidate route must be a release route");
-    }
-    if plan.required_gate_ids != required || plan.execution_order != order {
-        bail!("candidate route requiredGateIds or executionOrder differs from the gate inventory");
+    match release_receipt_mismatch!(
+        plan.schema_version == expected_schema && plan.kind == "repository_quality_route",
+        plan.manifest_digest == manifest_digest.as_str(),
+        plan.head_revision == head,
+        plan.stage == "release",
+        plan.required_gate_ids == required && plan.execution_order == order
+    ) {
+        Some(ReleaseReceiptMismatch::SchemaOrKind) => {
+            bail!("candidate route receipt has an unsupported schemaVersion or kind")
+        }
+        Some(ReleaseReceiptMismatch::Manifest) => {
+            bail!("candidate route manifestDigest does not match the candidate gate manifest")
+        }
+        Some(ReleaseReceiptMismatch::Revision) => {
+            bail!("candidate route headRevision does not match the candidate commit")
+        }
+        Some(ReleaseReceiptMismatch::Stage) => bail!("candidate route must be a release route"),
+        Some(ReleaseReceiptMismatch::Inventory) => {
+            bail!(
+                "candidate route requiredGateIds or executionOrder differs from the gate inventory"
+            )
+        }
+        None => {}
     }
     plan.validate_receipt_digest()
         .context("candidate route receiptDigest does not match its contents")?;
@@ -810,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn release_executor_rejects_an_omitted_registration() {
+    fn release_executor_rejects_non_release_foreign_and_incomplete_routes() {
         let directory = tempfile::tempdir().unwrap();
         let repository = directory.path().canonicalize().unwrap();
         let path = repository.join("tests/ci/repository_gate_manifest.json");
@@ -832,6 +843,20 @@ mod tests {
         .unwrap();
         validate_release_execution_receipt(&repository, &plan, &head).unwrap();
 
+        let mut ordinary_ci_plan = plan.clone();
+        ordinary_ci_plan.stage = "pre_ci".into();
+        assert!(
+            validate_release_execution_receipt(&repository, &ordinary_ci_plan, &head)
+                .unwrap_err()
+                .to_string()
+                .contains("must be a release route")
+        );
+        assert!(
+            validate_release_execution_receipt(&repository, &plan, &"3".repeat(40))
+                .unwrap_err()
+                .to_string()
+                .contains("headRevision")
+        );
         for omitted in &plan.required_gate_ids {
             let mut incomplete = plan.clone();
             incomplete.required_gate_ids.retain(|id| id != omitted);

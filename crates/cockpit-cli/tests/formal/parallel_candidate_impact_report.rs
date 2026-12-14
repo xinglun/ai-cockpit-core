@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff};
+use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -65,6 +65,24 @@ verus! {
             !mapped || !executed ==> !ready,
     {
         may_accept_local_behavior_handoff!(mapped, executed)
+    }
+
+    fn candidate_behavior_observation_requires_native_match_and_execution(
+        runnable: bool, verified_id: bool,
+    ) -> (state: (bool, bool))
+        ensures
+            state.0 <==> !runnable,
+            state.1 <==> runnable && verified_id,
+            !runnable ==> !state.1,
+            runnable && !verified_id ==> !state.0 && !state.1,
+    {
+        local_behavior_observation!(runnable, verified_id)
+    }
+
+    #[cfg(cockpit_verus_candidate_behavior_native_negative)]
+    fn an_execution_id_cannot_clear_the_wrong_native_host() {
+        let state = candidate_behavior_observation_requires_native_match_and_execution(false, true);
+        proof { assert(state.1); }
     }
 
     #[cfg(cockpit_verus_candidate_behavior_handoff_negative)]

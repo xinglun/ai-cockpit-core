@@ -89,12 +89,10 @@ fn locked_direct_type_is_checked_before_the_supervisor_commits_one_state_ref() {
     let binary = pinned_git();
     let (fixture, parent, next) = repo();
     let root = fixture.path();
-    let ref_format = git(root, &["rev-parse", "--show-ref-format"]);
-    assert_eq!(
-        ref_format, "files",
-        "this fixture exercises the files backend"
-    );
     git(root, &["update-ref", ALIAS, &parent]);
+    let on_disk_alias = std::fs::read_to_string(root.join(ALIAS))
+        .expect("the files backend stores the fixture's direct ref as a loose file");
+    assert_eq!(on_disk_alias.trim(), parent);
     for symbolic in [true, false] {
         if symbolic {
             git(root, &["symbolic-ref", STATE, ALIAS]);

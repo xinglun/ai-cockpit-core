@@ -495,6 +495,7 @@ fn selected_proofs(
                 | "crates/cockpit-repository/src/status_projection.rs"
                 | "crates/cockpit-repository/src/verification_use_case.rs"
                 | "crates/cockpit-repository/src/task_authorization.rs"
+                | MANIFEST
                 | PROTOCOL_TASK_AUTHORIZATION
                 | "crates/cockpit-repository/src/governance_controls.rs"
                 | "crates/cockpit-repository/tests/verification_attempts.rs"

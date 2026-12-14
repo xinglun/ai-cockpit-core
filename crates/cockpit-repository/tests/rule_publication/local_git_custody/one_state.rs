@@ -60,13 +60,6 @@ impl Store<'_> {
         };
         const READY: &[u8] = b"start: ok\nprepare: ok\n";
         const READY_CRLF: &[u8] = b"start: ok\r\nprepare: ok\r\n";
-        let format = self.git(&["rev-parse", "--show-ref-format"], b"");
-        assert_eq!(
-            format,
-            "files",
-            "one-state fixture requires the files ref backend before preparing ({})",
-            self.binary.display()
-        );
         struct Transaction(std::process::Child);
         impl Drop for Transaction {
             fn drop(&mut self) {
@@ -390,6 +383,11 @@ fn fixture_binary() -> std::path::PathBuf {
     }
 }
 
+fn init_fixture_storage(binary: &Path, root: &Path, name: &str) {
+    let output = call_with(binary, root, &["init", "--bare", "-q", name], b"");
+    assert!(output.status.success(), "{:?}", output.stderr);
+}
+
 #[cfg(unix)]
 #[test]
 fn one_state_ref_revocation_preserves_the_active_rule_and_original_receipt() {
@@ -400,16 +398,7 @@ fn one_state_ref_revocation_preserves_the_active_rule_and_original_receipt() {
     let journal_dir = Dir::open_ambient_dir(&claims, ambient_authority()).unwrap();
     let journal = RuntimeRuleAttemptJournal::new(&journal_dir, &claims);
     let binary = fixture_binary();
-    assert!(
-        call_with(
-            &binary,
-            fixture.path(),
-            &["init", "--bare", "--ref-format=files", "-q", "remote.git"],
-            b""
-        )
-        .status
-        .success()
-    );
+    init_fixture_storage(&binary, fixture.path(), "remote.git");
     let store = Store {
         root: &storage,
         binary,

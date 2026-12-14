@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/governance/object_execution/rule.rs"]
 mod rule;
-use rule::{object_execution_early_decision, object_execution_exact_decision};
+use rule::{object_execution_early_decision, object_execution_exact_decision, project_rule_readback};
 
 verus! {
     enum Refusal {
@@ -63,6 +63,36 @@ verus! {
             decision != ContinueIndependent,
     {
         object_execution_exact_decision!(exact_scope, current_rules, restriction)
+    }
+
+    fn effective_rule_readback_requires_exact_current_evidence(
+        observed_absence: bool, configured: bool, host: bool, digest: bool, effect: bool,
+        restriction: Option<ProjectRuleRestriction>,
+    ) -> (readback: Result<Option<ProjectRuleRestriction>, ()>)
+        ensures
+            observed_absence && !configured ==> readback == Ok(None),
+            observed_absence && configured ==> readback == Err(()),
+            !observed_absence && host && configured && digest && effect ==> readback == Ok(restriction),
+            !observed_absence && (!host || !configured || !digest || !effect) ==> readback == Err(()),
+    {
+        if observed_absence {
+            project_rule_readback!(absent, configured, ())
+        } else {
+            project_rule_readback!(current, host, configured && digest, effect, restriction, ())
+        }
+    }
+
+    #[cfg(cockpit_verus_negative_object_rule_readback)]
+    fn stale_or_unverified_readback_cannot_clear_project_restriction() {
+        let absent = effective_rule_readback_requires_exact_current_evidence(true, true, true, true, true, None);
+        let stale = effective_rule_readback_requires_exact_current_evidence(false, true, true, false, true, None);
+        let effect = effective_rule_readback_requires_exact_current_evidence(false, true, true, true, false, None);
+        let host = effective_rule_readback_requires_exact_current_evidence(false, true, false, true, true, None);
+        let admits = matches!(exact_current_effect_and_review_must_agree(true, true, absent), PermitExact)
+            || matches!(exact_current_effect_and_review_must_agree(true, true, stale), PermitExact)
+            || matches!(exact_current_effect_and_review_must_agree(true, true, effect), PermitExact)
+            || matches!(exact_current_effect_and_review_must_agree(true, true, host), PermitExact);
+        proof { assert(admits); }
     }
 
     #[cfg(cockpit_verus_negative)]

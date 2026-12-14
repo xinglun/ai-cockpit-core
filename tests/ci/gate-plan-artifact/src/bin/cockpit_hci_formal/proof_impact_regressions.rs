@@ -1167,3 +1167,21 @@ fn parent_effect_budget_proof_is_content_bound_and_selected_by_exact_inputs() {
 
 #[path = "proof_route_custody_tests.rs"]
 mod proof_route_custody_tests;
+
+#[test]
+fn candidate_behavior_observation_source_selects_its_registered_proof_and_witness() {
+    let source = "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs";
+    assert!(BOUND_FILES.contains(&source));
+    let bindings = [source.to_owned()];
+    let selected = selected_proofs(Route::Quality, Some(&bindings));
+    let (_, selected_model) = selected
+        .iter()
+        .find(|(name, _)| *name == "parallelCandidateImpactReport")
+        .expect("the behavior observation source must select its proof");
+    assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, name, proof)| {
+        *cfg == "cockpit_verus_candidate_behavior_native_negative"
+            && *name == "negativeWrongNativeCandidateBehavior"
+            && proof.path == selected_model.path
+            && proof.assertion == "assert(state.1)"
+    }));
+}
