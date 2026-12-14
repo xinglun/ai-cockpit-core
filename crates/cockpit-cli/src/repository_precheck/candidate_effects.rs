@@ -1,23 +1,17 @@
 use super::*;
 
 use cockpit_verification::gate_plan::{
-    GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST, WORKSPACE_CLIPPY_ID,
+    CandidatePreflightKind, GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST,
     load_manifest,
 };
 use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
 
+mod behavior_evidence;
 mod native_evidence;
 
-const DEPENDENCY_DIRECTION: &str = "ci_dependency_direction";
-const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
-const WORKFLOW_ACCEPTANCE_WIRING: &str = "ci_workflow_acceptance_wiring_fixtures";
+use std::collections::BTreeSet;
+
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
-const CHECKS: [&str; 4] = [
-    DEPENDENCY_DIRECTION,
-    WORKSPACE_CLIPPY_ID,
-    CLI_REGISTRY,
-    WORKFLOW_ACCEPTANCE_WIRING,
-];
 
 #[derive(PartialEq, Eq)]
 struct Source {
@@ -131,36 +125,33 @@ fn selected<'a>(
     paths: &[String],
 ) -> Result<Vec<&'a GateDefinition>> {
     let mut gates = Vec::new();
-    for id in CHECKS {
-        let gate = registered(canonical, id)?;
+    for gate in canonical
+        .gates
+        .iter()
+        .filter(|gate| gate.candidate_preflight.is_some())
+    {
         ensure!(
-            registered(candidate, id)? == gate,
-            "candidate gate {id} differs from its trusted registration"
+            registered(candidate, &gate.id)? == gate,
+            "candidate gate {} differs from its trusted registration",
+            gate.id
         );
-        if paths.iter().any(|path| {
-            gate.matches_impact_input(path)
-                || (id == CLI_REGISTRY
-                    && (path == MANIFEST
-                        || path.starts_with(
-                            "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/",
-                        )))
-        }) {
+        if paths
+            .iter()
+            .any(|path| path == MANIFEST || gate.matches_impact_input(path))
+        {
             gates.push(gate);
         }
     }
+    gates.sort_by_key(|gate| gate.candidate_preflight);
     Ok(gates)
 }
 
-fn execute(
-    gates: &[&GateDefinition],
-    mut run: impl FnMut(&GateDefinition) -> Result<i32>,
+fn execute<T>(
+    checks: impl IntoIterator<Item = T>,
+    mut run: impl FnMut(T) -> Result<()>,
 ) -> Result<()> {
-    for gate in gates {
-        ensure!(
-            run(gate)? == 0,
-            "required candidate gate {} did not pass",
-            gate.id
-        );
+    for check in checks {
+        run(check)?;
     }
     Ok(())
 }
@@ -212,6 +203,58 @@ impl CargoIdentity {
     }
 }
 
+fn candidate_report(
+    selection: native_evidence::BoundDiscovery<'_, '_>,
+    behavior: behavior_evidence::Report<'_>,
+) -> Result<String> {
+    #[derive(serde::Serialize)]
+    struct Report<'a, 'b> {
+        #[serde(flatten)]
+        selection: native_evidence::BoundDiscovery<'a, 'b>,
+        #[serde(flatten)]
+        behavior: behavior_evidence::Report<'a>,
+    }
+    Ok(serde_json::to_string(&Report {
+        selection,
+        behavior,
+    })?)
+}
+
+fn run_candidate_check(
+    root: &Path,
+    before: &Source,
+    cargo: Option<&CargoIdentity>,
+    id: &str,
+    args: Vec<OsString>,
+    behavior: bool,
+) -> Result<()> {
+    ensure!(
+        source(root, &before.base, &before.head)? == *before,
+        "candidate impact changed before execution of {id}"
+    );
+    let cargo = cargo.context("required candidate check has no bound Cargo executable")?;
+    cargo.require_current()?;
+    let runner = if behavior {
+        crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable
+    } else {
+        crate::repository_gate_inventory::preflight::run_check
+    };
+    let (code, diagnostic) = runner(
+        id,
+        root,
+        cargo.path.as_os_str(),
+        args,
+        cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS,
+    )?;
+    cargo.require_current()?;
+    ensure!(
+        code == 0,
+        "required candidate check {id} did not pass: {diagnostic}"
+    );
+    println!("candidate gate passed: {id}");
+    Ok(())
+}
+
 pub(super) fn verify(
     repository: &Path,
     base: &str,
@@ -234,60 +277,48 @@ pub(super) fn verify(
         "candidate evidence inventory differs from its trusted registration"
     );
     let gaps = native_evidence::discover(&expected, &before.changes, before.base == before.head);
-    println!(
-        "candidate pre-CI selected evidence: {}",
-        serde_json::to_string(&gaps.bind(base, head))?
-    );
+    let behavior = behavior_evidence::Plan::discover(&expected, &gates, &changed_paths, MANIFEST);
+    let mut verified_behavior = BTreeSet::new();
+    let initial = candidate_report(gaps.bind(base, head), behavior.report(&verified_behavior))?;
+    println!("candidate pre-CI selected evidence: {initial}");
     if !gaps.required.is_empty() {
-        println!(
-            "candidate pre-CI native evidence: {}",
-            serde_json::to_string(&gaps.bind(base, head))?
-        );
+        println!("candidate pre-CI native evidence: {initial}");
     }
-    let cargo = (!gates.is_empty())
+    ensure!(
+        behavior.unmapped().is_empty(),
+        "candidate behavior evidence pending: map the affected inputs to a trusted executable regression: {}",
+        behavior.unmapped().join(", ")
+    );
+    let cargo = (!gates.is_empty() || behavior.commands().next().is_some())
         .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
         .transpose()?;
-    execute(&gates, |gate| {
-        ensure!(
-            source(&root, base, head)? == before,
-            "candidate impact changed before gate execution"
-        );
-        let (program, args) = gate
-            .command
-            .split_first()
-            .context("candidate gate has no command")?;
-        ensure!(
-            program == "cargo",
-            "candidate gate must be a registered Cargo command"
-        );
-        let args = args.iter().map(OsString::from).collect();
-        let deadline = cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS;
-        let cargo = cargo
-            .as_ref()
-            .context("required candidate gate has no bound Cargo executable")?;
-        cargo.require_current()?;
-        let (code, _) = if matches!(gate.id.as_str(), CLI_REGISTRY | WORKFLOW_ACCEPTANCE_WIRING) {
-            crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable(
-                &gate.id,
+    execute(
+        gates
+            .iter()
+            .copied()
+            .filter(|gate| gate.candidate_preflight == Some(CandidatePreflightKind::Command)),
+        |gate| {
+            run_candidate_check(
                 &root,
-                cargo.path.as_os_str(),
-                args,
-                deadline,
-            )?
-        } else {
-            crate::repository_gate_inventory::preflight::run_check(
+                &before,
+                cargo.as_ref(),
                 &gate.id,
-                &root,
-                cargo.path.as_os_str(),
-                args,
-                deadline,
-            )?
-        };
-        cargo.require_current()?;
-        if code == 0 {
-            println!("candidate gate passed: {}", gate.id);
-        }
-        Ok(code)
+                gate.command[1..].iter().map(OsString::from).collect(),
+                false,
+            )
+        },
+    )?;
+    execute(behavior.commands(), |(id, args)| {
+        run_candidate_check(
+            &root,
+            &before,
+            cargo.as_ref(),
+            id,
+            args.into_iter().map(OsString::from).collect(),
+            true,
+        )?;
+        verified_behavior.insert(id.to_owned());
+        Ok(())
     })?;
     let code = run_prechecks();
     if code != 0 {
@@ -303,17 +334,34 @@ pub(super) fn verify(
         .collect::<Vec<_>>();
     println!(
         "candidate pre-CI verified evidence: {}",
-        serde_json::to_string(&gaps.bind_local(base, head, &locally_verified))?
+        candidate_report(
+            gaps.bind_local(base, head, &locally_verified),
+            behavior.report(&verified_behavior)
+        )?
     );
-    println!(
-        "candidate pre-CI focused checks passed: {base}..{head}; this does not attest other impact-selected gates, hosted CI, or Release"
+    ensure!(
+        behavior.ready(&verified_behavior),
+        "candidate behavior evidence is pending; do not hand off an incomplete local preflight"
     );
+    if behavior.awaiting_native_host() {
+        println!(
+            "candidate pre-CI local execution complete: {base}..{head}; required native behavior evidence is pending"
+        );
+    } else {
+        println!(
+            "candidate pre-CI local checks passed: {base}..{head}; other impact-selected, hosted native and Release checks remain separate"
+        );
+    }
     Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cockpit_verification::gate_plan::WORKSPACE_CLIPPY_ID;
+    const DEPENDENCY_DIRECTION: &str = "ci_dependency_direction";
+    const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
+    const WORKFLOW_ACCEPTANCE_WIRING: &str = "ci_workflow_acceptance_wiring_fixtures";
 
     #[test]
     fn affected_native_effects_declare_what_their_evidence_must_demonstrate() {
@@ -401,13 +449,13 @@ mod tests {
             [WORKSPACE_CLIPPY_ID, CLI_REGISTRY]
         );
         let manifest_diff = selected(&expected, &expected, &[MANIFEST.into()]).unwrap();
-        assert_eq!(
-            manifest_diff
-                .iter()
-                .map(|gate| gate.id.as_str())
-                .collect::<Vec<_>>(),
-            CHECKS
-        );
+        let (commands, behaviors): (Vec<_>, Vec<_>) = expected
+            .gates
+            .iter()
+            .filter(|gate| gate.candidate_preflight.is_some())
+            .partition(|gate| gate.candidate_preflight == Some(CandidatePreflightKind::Command));
+        let required = commands.into_iter().chain(behaviors).collect::<Vec<_>>();
+        assert_eq!(manifest_diff, required);
         let cargo_diff = selected(
             &expected,
             &expected,
@@ -426,7 +474,11 @@ mod tests {
             assert!(
                 execute(&gates, |gate| {
                     launched.push(gate.id.clone());
-                    Ok(i32::from(gate.id == failed))
+                    ensure!(
+                        gate.id != failed,
+                        "required candidate gate {failed} did not pass"
+                    );
+                    Ok(())
                 })
                 .unwrap_err()
                 .to_string()
@@ -461,7 +513,7 @@ mod tests {
         assert!(
             execute(&affected, |gate| {
                 executed.push(gate.id.clone());
-                Ok(1)
+                bail!("required candidate gate {} did not pass", gate.id)
             })
             .unwrap_err()
             .to_string()
@@ -490,10 +542,14 @@ mod tests {
             assert_eq!(matched, [definition], "{path}");
         }
         let paths = [".github/workflows/ci.yml".into()];
+        let affected = selected(&canonical, &canonical, &paths).unwrap();
+        assert!(affected.contains(&definition));
+        let shard = registered(&canonical, "ci_hci_windows_repository_shard_receipt").unwrap();
         assert_eq!(
-            selected(&canonical, &canonical, &paths).unwrap(),
-            [definition]
+            shard.candidate_preflight,
+            Some(CandidatePreflightKind::Behavior)
         );
+        assert!(affected.contains(&shard));
         assert!(
             selected(&canonical, &canonical, &["docs/README.md".into()])
                 .unwrap()

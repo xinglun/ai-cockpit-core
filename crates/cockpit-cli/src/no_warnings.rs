@@ -1,5 +1,5 @@
 #[path = "ci_failure_record.rs"]
-mod ci_failure_record;
+pub(crate) mod ci_failure_record;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;

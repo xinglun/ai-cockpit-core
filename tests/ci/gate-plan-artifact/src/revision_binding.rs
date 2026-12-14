@@ -32,6 +32,14 @@ enum ImpactAction {
     SelectPlatforms,
 }
 
+struct EventRevisions<'a> {
+    name: &'a str,
+    tested: &'a str,
+    payload_path: Option<&'a Path>,
+    pr_head: &'a str,
+    pr_base: &'a str,
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error:#}");
@@ -78,11 +86,13 @@ fn run() -> Result<()> {
     });
     bind(
         &repository,
-        &env::var("EVENT_NAME")?,
-        &env::var("GITHUB_SHA")?,
-        event_path.as_deref().map(Path::new),
-        &env::var("PR_HEAD_SHA").unwrap_or_default(),
-        &env::var("PR_BASE_SHA").unwrap_or_default(),
+        EventRevisions {
+            name: &env::var("EVENT_NAME")?,
+            tested: &env::var("GITHUB_SHA")?,
+            payload_path: event_path.as_deref().map(Path::new),
+            pr_head: &env::var("PR_HEAD_SHA").unwrap_or_default(),
+            pr_base: &env::var("PR_BASE_SHA").unwrap_or_default(),
+        },
         lane,
         impact_action,
     )
@@ -90,14 +100,17 @@ fn run() -> Result<()> {
 
 fn bind(
     repo: &Path,
-    event: &str,
-    github: &str,
-    event_path: Option<&Path>,
-    pr_head: &str,
-    pr_base: &str,
+    revisions: EventRevisions<'_>,
     lane: Lane,
     impact_action: Option<ImpactAction>,
 ) -> Result<()> {
+    let EventRevisions {
+        name: event,
+        tested: github,
+        payload_path: event_path,
+        pr_head,
+        pr_base,
+    } = revisions;
     ensure!(
         matches!(event, "pull_request" | "push"),
         "unsupported CI event: {event}"

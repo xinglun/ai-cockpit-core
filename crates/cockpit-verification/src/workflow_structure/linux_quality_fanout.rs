@@ -25,9 +25,55 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
     let workspace = field(jobs, WORKSPACE)?.map()?;
     let completion = field(jobs, COMPLETION)?.map()?;
     for lane in [main, workspace] {
+        let dependencies = field(lane, "needs").and_then(Node::seq).and_then(|values| {
+            values
+                .iter()
+                .map(Node::scalar)
+                .collect::<Result<Vec<_>, _>>()
+        });
         require(
-            text(lane, "runs-on")? == "ubuntu-24.04" && text(lane, "needs") == Ok("route"),
-            "Linux gate and workspace lanes must have separate native runners directly after route",
+            text(lane, "runs-on")? == "ubuntu-24.04"
+                && dependencies.is_ok_and(|items| items == ["route", "platform-impact"]),
+            "Linux gate and workspace lanes must use separate native runners after route and impact evidence",
+        )?;
+    }
+    for (job, step, condition, optional) in [
+        (
+            main,
+            "Download hosted tested-source impact",
+            "needs.platform-impact.result == 'success'",
+            true,
+        ),
+        (
+            workspace,
+            "Download exact tested-source impact",
+            "needs.platform-impact.result == 'success'",
+            true,
+        ),
+        (
+            completion,
+            "Download exact tested-source impact",
+            ADMITTED_SPLIT,
+            false,
+        ),
+    ] {
+        let download = named_step(job, step)?;
+        let data = field(download, "with")?.map()?;
+        let failure_matches = if optional {
+            text(download, "continue-on-error")? == "true"
+        } else {
+            !download.contains_key("continue-on-error")
+        };
+        require(
+            same_expression(text(download, "if")?, condition)
+                && failure_matches
+                && text(download, "uses")?
+                    == "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"
+                && data.len() == 3
+                && text(data, "name")? == "ci-tested-impact-${{ github.run_attempt }}"
+                && text(data, "path")? == "target"
+                && text(data, "digest-mismatch")? == "error",
+            "Linux lanes must use exact-attempt impact evidence or full fallback",
         )?;
     }
     let parents = field(completion, "needs")?
@@ -225,6 +271,18 @@ mod tests {
             (
                 "AI_COCKPIT_LINUX_QUALITY_LANE: workspace",
                 "AI_COCKPIT_LINUX_QUALITY_LANE: main",
+            ),
+            (
+                "if: needs.platform-impact.result == 'success'\n        continue-on-error: true",
+                "if: always()\n        continue-on-error: true",
+            ),
+            (
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          path: target\n",
+                "name: ci-tested-impact\n          path: target\n",
+            ),
+            (
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          path: target\n",
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          run-id: 12345\n          path: target\n",
             ),
             ("needs.linux-quality-workspace.result != 'success'", "false"),
         ] {

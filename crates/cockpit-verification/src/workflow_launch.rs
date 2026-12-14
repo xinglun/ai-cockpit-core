@@ -135,11 +135,10 @@ pub(crate) fn validate_direct_launch(input: &str) -> Result<(), String> {
         "$AUDIT_RUNTIME" => args == ["__provision-dependency-audit"],
         "$CI_MAC_REVISION_BINDER" => args == ["--mac-workspace"],
         "$CI_QUALITY_REVISION_BINDER" => args == ["--quality"],
-        "$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding" => {
-            args == ["--record-tested-impact"]
-        }
         "$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" => {
-            args == ["--select-platform-impact"] || args == ["--reject-missing-platform-impact"]
+            args == ["--record-tested-impact"]
+                || args == ["--select-platform-impact"]
+                || args == ["--reject-missing-platform-impact"]
         }
         "$CI_MAC_WARNING_RUNNER"
         | "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" => {
@@ -241,14 +240,15 @@ mod tests {
     use super::*;
     #[test]
     fn hosted_tested_impact_registers_only_the_reviewed_native_mode() {
-        let program = r#""$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding""#;
+        let program = r#""$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding""#;
         let valid = format!("{program} --record-tested-impact");
         assert_eq!(validate_direct_launch(&valid), Ok(()));
         for invalid in [
             program.to_owned(),
             format!("{program} --quality"),
             format!("{program} --record-tested-impact --quality"),
-            valid.replace("ci-route-tools", "other-tools"),
+            valid.replace("platform-tools", "other-tools"),
+            valid.replace("platform-tools", "ci-route-tools"),
             format!("{valid} ; cargo test"),
         ] {
             assert!(validate_direct_launch(&invalid).is_err(), "{invalid}");

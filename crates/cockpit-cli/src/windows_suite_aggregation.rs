@@ -15,10 +15,15 @@ mod windows_suite_receipt_rule;
 
 use windows_suite_receipt_rule::may_record_windows_suite;
 
-const SUITES: [&str; 2] = ["boundaries", "repository-library"];
+const SUITES: [&str; 3] = [
+    "boundaries",
+    "repository-library-lifecycle",
+    "repository-library-remaining",
+];
 const MEMBERS: [&str; 2] = ["ci-revision-binding.json", "windows-suite-result.json"];
 const MEMBER_LIMIT: u64 = 16_384;
-const SUCCESS: &str = "both Windows suites passed for this exact run, source and tested revision";
+const SUCCESS: &str =
+    "all selected Windows suites passed for this exact run, source and tested revision";
 
 #[derive(Debug)]
 struct AggregationFailure(String);
@@ -261,6 +266,11 @@ fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
         ordered.eq(suites.iter().map(String::as_str)),
         "invalid selected Windows suites",
     )?;
+    require(
+        suites.iter().any(|suite| suite == SUITES[1])
+            == suites.iter().any(|suite| suite == SUITES[2]),
+        "Windows repository-library selection must include both native shards",
+    )?;
     Ok(suites)
 }
 
@@ -282,7 +292,8 @@ fn aggregate() -> Result<usize, AggregationFailure> {
     let root = env::current_dir()
         .map_err(|_| AggregationFailure("cannot inspect Windows suite artifacts".to_owned()))?;
     let mut previous_binding: Option<Value> = None;
-    for suite in SUITES {
+    let mut observed = [false; SUITES.len()];
+    for (index, suite) in SUITES.into_iter().enumerate() {
         let directory = root.join("target/windows-results").join(suite);
         if !selected.iter().any(|selected| selected == suite) {
             require(
@@ -318,7 +329,17 @@ fn aggregate() -> Result<usize, AggregationFailure> {
             "Windows suites tested different revisions",
         )?;
         previous_binding = Some(binding);
+        observed[index] = true;
     }
+    require(
+        may_record_windows_suite!(
+            selected.len() == observed.iter().filter(|&&seen| seen).count(),
+            selected.iter().any(|suite| suite == SUITES[1]),
+            observed[1],
+            observed[2]
+        ),
+        "Windows repository-library shards did not both complete successfully",
+    )?;
     Ok(selected.len())
 }
 
@@ -345,18 +366,18 @@ fn record_success() -> Result<(), AggregationFailure> {
     )?;
     let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .map_err(|error| fail(&error))?;
-    let revision = RevisionContext::read()?.validate(&binding);
-    let repo_shards = suite == "repository-library";
-    let admitted = may_record_windows_suite!(
-        revision.is_ok(),
-        repo_shards,
-        env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST").as_deref() == Ok("success"),
-        env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND").as_deref() == Ok("success")
-    );
-    revision?;
+    RevisionContext::read()?.validate(&binding)?;
+    let first = env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST");
+    let second = env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND");
+    let outcomes = (first.as_deref(), second.as_deref());
     require(
-        admitted,
-        "Windows repository-library shards did not both complete successfully",
+        match suite.as_str() {
+            "boundaries" => matches!(outcomes, (Ok("skipped"), Ok("skipped"))),
+            "repository-library-lifecycle" => matches!(outcomes, (Ok("success"), Ok("skipped"))),
+            "repository-library-remaining" => matches!(outcomes, (Ok("skipped"), Ok("success"))),
+            _ => false,
+        },
+        "Windows suite did not execute exactly its assigned native repository-library shard",
     )?;
     let receipt = json!({
         "schemaVersion": 1,

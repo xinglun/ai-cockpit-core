@@ -1709,9 +1709,9 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
             "cancel-in-progress must be pull-request-only",
         ),
         (
-            "needs: route",
-            "needs: validation",
-            "Linux gate and workspace lanes must have separate native runners directly after route",
+            "needs: [route, platform-impact]",
+            "needs: [route, validation]",
+            "Linux gate and workspace lanes must use separate native runners after route and impact evidence",
         ),
         (
             "needs.platform-impact.outputs.windows_any != 'false'",
@@ -1827,7 +1827,7 @@ fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchec
                 "      - name: Record successful Windows suite\n        if: always()",
                 1,
             ),
-            "Windows suite receipt requires success of both repository-library shards",
+            "Windows suite receipt requires success of its assigned native shard",
         ),
         (
             "duplicate shard receipt",
@@ -1896,7 +1896,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
         ),
         (
             "windows-aggregate-results",
-            "name: ci-revision-binding-windows-repository-library",
+            "name: ci-revision-binding-windows-repository-library-lifecycle-${{ github.run_attempt }}",
             "name: omitted-suite",
             "per-suite Windows revision binding",
         ),
@@ -1904,7 +1904,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
             "windows-aggregate-results",
             "digest-mismatch: error",
             "digest-mismatch: warn",
-            "both Windows suite receipts require digest-checked downloads",
+            "all Windows suite receipts require digest-checked downloads",
         ),
     ] {
         let source = workflow.replacen(original, changed, 1);
@@ -2267,6 +2267,38 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
                 mutate_step(job, suite, "        timeout-minutes: 45\n")
             }),
             "Mac workspace suite timeout",
+        ),
+        (
+            mutate_job(workers, cleanup, &|job| {
+                mutate_step(
+                    job,
+                    "Compile and plan exact native Mac role",
+                    "        timeout-minutes: 15\n",
+                )
+            }),
+            "Mac worker scoped build and local plan timeout",
+        ),
+        (
+            mutate_job(workers, cleanup, &|job| {
+                job.replacen("mac-worker-fetch", "omitted-worker-fetch", 1)
+            }),
+            "Mac worker workspace dependency fetch",
+        ),
+        (
+            mutate_job(workers, cleanup, &|job| {
+                job.replacen("MAC_ROLE: ${{ matrix.role }}", "MAC_ROLE: harness-a", 1)
+            }),
+            "Mac worker scoped build and local plan",
+        ),
+        (
+            mutate_job(workers, cleanup, &|job| {
+                job.replacen(
+                    "      - name: Compile and plan exact native Mac role\n",
+                    "      - name: Reintroduced full workspace precompile\n        run: '\"$RUNNER_TEMP/ci-workflow-tools\" mac-precompile'\n      - name: Compile and plan exact native Mac role\n",
+                    1,
+                )
+            }),
+            "Mac worker must not independently precompile the full workspace",
         ),
         (
             mutate_job(workers, cleanup, &|job| {

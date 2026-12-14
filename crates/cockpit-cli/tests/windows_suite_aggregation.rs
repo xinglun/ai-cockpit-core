@@ -8,7 +8,11 @@ use std::{
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-const SUITES: [&str; 2] = ["boundaries", "repository-library"];
+const SUITES: [&str; 3] = [
+    "boundaries",
+    "repository-library-lifecycle",
+    "repository-library-remaining",
+];
 const TESTED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SOURCE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -41,9 +45,9 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
         .collect::<Vec<_>>()
         .join("\n");
     for required in [
-        "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
+        "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]') }}",
         "fail-fast: false",
-        "max-parallel: 2",
+        "max-parallel: 3",
     ] {
         if !suites.contains(required) {
             return Err(format!("Windows suites must declare {required}"));
@@ -80,7 +84,7 @@ fn check_windows_workflow(workflow: &str) -> Result<(), String> {
         return Err("Windows command coverage changed".into());
     }
     for required in [
-        "name: ci-revision-binding-windows-${{ matrix.suite }}",
+        "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
         "name: Record successful Windows suite",
         "target/windows-suite-result.json",
     ] {
@@ -155,7 +159,7 @@ fn windows_workflow_rejects_command_and_result_contract_drift() {
         ),
         (
             CI_WORKFLOW.replacen(
-                "if: matrix.suite == 'repository-library'",
+                "if: matrix.suite == 'repository-library-lifecycle'",
                 "if: matrix.suite == 'boundaries'",
                 1,
             ),
@@ -171,11 +175,11 @@ fn windows_workflow_rejects_command_and_result_contract_drift() {
         ),
         (
             CI_WORKFLOW.replacen(
-                "name: ci-revision-binding-windows-${{ matrix.suite }}",
+                "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
                 "name: renamed-artifact",
                 1,
             ),
-            "name: ci-revision-binding-windows-${{ matrix.suite }}",
+            "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
         ),
         (
             CI_WORKFLOW.replace(
@@ -395,7 +399,7 @@ fn complete_pr_and_push_receipts_are_accepted() {
         );
         assert_eq!(
             String::from_utf8(output.stdout).expect("success output"),
-            "both Windows suites passed for this exact run, source and tested revision\n"
+            "all selected Windows suites passed for this exact run, source and tested revision\n"
         );
         assert!(output.stderr.is_empty());
     }
@@ -575,6 +579,8 @@ fn suite_result_writer_binds_the_current_pr_and_workflow_attempt() {
             .args(["__windows-suite-aggregate", "--record-success"])
             .current_dir(root.path())
             .env("SUITE", "boundaries")
+            .env("WINDOWS_REPOSITORY_LIBRARY_FIRST", "skipped")
+            .env("WINDOWS_REPOSITORY_LIBRARY_SECOND", "skipped")
             .env("EVENT_NAME", "pull_request")
             .env("GITHUB_SHA", tested)
             .env("PR_HEAD_SHA", SOURCE)
@@ -612,12 +618,12 @@ fn repository_receipt_requires_both_actual_shard_outcomes_before_any_write() {
         serde_json::to_vec(&binding("pull_request")).unwrap(),
     )
     .unwrap();
-    let write = |first: Option<&str>, second: Option<&str>, tested: &str| {
+    let write = |suite: &str, first: Option<&str>, second: Option<&str>, tested: &str| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
         command
             .args(["__windows-suite-aggregate", "--record-success"])
             .current_dir(root.path())
-            .env("SUITE", "repository-library")
+            .env("SUITE", suite)
             .env("EVENT_NAME", "pull_request")
             .env("GITHUB_SHA", tested)
             .env("PR_HEAD_SHA", SOURCE)
@@ -638,39 +644,78 @@ fn repository_receipt_requires_both_actual_shard_outcomes_before_any_write() {
         command.output().unwrap()
     };
     let receipt = target.join("windows-suite-result.json");
-    for bad in [None, Some("failure"), Some("cancelled"), Some("skipped")] {
-        for outcomes in [(bad, Some("success")), (Some("success"), bad)] {
+    for (suite, valid) in [
+        (SUITES[1], (Some("success"), Some("skipped"))),
+        (SUITES[2], (Some("skipped"), Some("success"))),
+    ] {
+        for bad in [
+            (None, valid.1),
+            (valid.0, None),
+            (Some("failure"), valid.1),
+            (valid.0, Some("cancelled")),
+            (Some("success"), Some("success")),
+            (Some("skipped"), Some("skipped")),
+        ] {
             assert_single_failure(
-                write(outcomes.0, outcomes.1, TESTED),
-                "Windows repository-library shards did not both complete successfully",
+                write(suite, bad.0, bad.1, TESTED),
+                "Windows suite did not execute exactly its assigned native repository-library shard",
             );
             assert!(!receipt.exists());
         }
+        assert_single_failure(
+            write(suite, valid.0, valid.1, SOURCE),
+            "Windows source/tested/event binding differs",
+        );
+        let accepted = write(suite, valid.0, valid.1, TESTED);
+        assert!(accepted.status.success(), "{accepted:?}");
+        let record: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        assert_eq!(record["state"], "passed");
+        assert_eq!(record["suite"], suite);
+        fs::remove_file(&receipt).unwrap();
     }
-    assert_single_failure(
-        write(Some("success"), Some("success"), SOURCE),
-        "Windows source/tested/event binding differs",
+    for suite in &SUITES[1..] {
+        let state = fixture("pull_request");
+        let archive = state.path().join("target/windows-results").join(suite);
+        fs::remove_dir_all(&archive).unwrap();
+        assert_single_failure(
+            run(state.path(), "pull_request", "success"),
+            "missing Windows suite artifacts",
+        );
+    }
+    let state = fixture("pull_request");
+    let binding = binding("pull_request");
+    replace_member(
+        state.path(),
+        SUITES[2],
+        binding.clone(),
+        result(SUITES[1], "pull_request", &binding),
     );
-    assert!(!receipt.exists());
-    let accepted = write(Some("success"), Some("success"), TESTED);
-    assert!(accepted.status.success(), "{accepted:?}");
-    let record: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
-    assert_eq!(record["state"], "passed");
-    assert_eq!(record["suite"], "repository-library");
+    assert_single_failure(
+        run(state.path(), "pull_request", "success"),
+        "Windows suite completion or binding differs",
+    );
+    assert_single_failure(
+        run_selected(
+            state.path(),
+            "pull_request",
+            "success",
+            Some(r#"["repository-library-lifecycle"]"#),
+        ),
+        "Windows repository-library selection must include both native shards",
+    );
 }
 
 #[test]
 fn windows_selected_suites_require_exact_same_run_evidence_without_counting_omissions() {
     let root = fixture("pull_request");
-    let ignored = root
-        .path()
-        .join("target/windows-results/repository-library");
+    let ignored = root.path().join("target/windows-results").join(SUITES[1]);
     let selected = Some(r#"["boundaries"]"#);
     assert_single_failure(
         run_selected(root.path(), "pull_request", "success", selected),
         "unexpected receipt for an unselected Windows suite",
     );
     fs::remove_dir_all(ignored).unwrap();
+    fs::remove_dir_all(root.path().join("target/windows-results").join(SUITES[2])).unwrap();
     let one = run_selected(root.path(), "pull_request", "success", selected);
     assert!(one.status.success(), "{one:?}");
     assert!(String::from_utf8_lossy(&one.stdout).contains("the selected Windows suite passed"));

@@ -121,7 +121,7 @@ decision；这些可变记录仍只由 lifecycle 命令产生。
 
 CI `route` 在共享 Rust 编译前执行 `tests/ci/repository-prechecks/Cargo.toml` 的 Rust 启动器。release 输入计划先检查工作流源码，release preflight 在构建路由工具前检查精确不可变的 release-source；复用来源本身的现有检查，旧源码不要求包含新包装脚本。hosted 声明命令前使用同一前置门。规范 manifest 保留全部既有门禁并增加廉价前置门及其回归；每个所选门禁传递依赖此前置门。失败会阻止依赖命令，不能算覆盖通过；源码、manifest、route 和命令绑定不变，旧或外来的成功报表不是隐式复用授权。
 
-`windows-runtime-suites` 只运行受影响的 `boundaries` 和 `repository-library` 组，使用 `max-parallel: 2` 和 `fail-fast: false`。选测失败则回退到两组。每个入选组将已登记的检查执行一次；`windows-runtime` 核对本轮入选组的产物和成功标记。标记绑定分组、仓库、运行及尝试编号和被测提交。缺失、失败、取消或其他运行的结果不能充当所需证据。未受影响而跳过的组没有执行证据。
+`windows-runtime-suites` 按影响范围选择 Windows 检查。仓库库测试拆成 `repository-library-lifecycle` 和 `repository-library-remaining` 两个独立任务，和入选的 `boundaries` 并行。影响范围无法确认时，三个任务都执行。每个任务只执行一次自身登记的检查；`windows-runtime` 要求所有入选任务都有成功凭证，仓库库测试只过一半不能通过。凭证绑定任务、仓库、运行 ID、尝试编号和被测提交。缺失、失败、取消或其他运行的结果都不能充当证据。
 
 只用等价真实 CI 比较收益：相同路由、全部命令、runner／toolchain 和源码／原生材料通道，记录 route、quality、两分组和汇总耗时，以及端到端与 runner 累计时间。隔离分组可能重复编译。结构并行已实现，实际提速与成本在可比、已授权 hosted 证据出现前仍未测量；不能拿实现任务与纯文档收尾互相充当基线。
 

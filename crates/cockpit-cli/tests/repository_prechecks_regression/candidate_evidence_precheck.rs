@@ -82,6 +82,24 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     let report: Value = serde_json::from_str(raw).unwrap();
     assert_eq!(report["baseRevision"], base);
     assert_eq!(report["headRevision"], candidate);
+    let behavior = report["requiredBehaviorEvidence"]
+        .as_array()
+        .expect("candidate preflight must disclose affected executable regressions");
+    assert!(
+        behavior.iter().any(|row| {
+            row["checkId"] == "ci_native_task_parity"
+                && row["testTarget"] == "contract_amendment_processes"
+                && row["matchedInputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == WORKFLOW)
+                && row["state"] == "pending_execution"
+        }),
+        "{behavior:?}"
+    );
+    assert_eq!(report["behaviorEvidenceState"], "pending");
+
     let expected: Value = serde_json::from_slice(
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
     )
@@ -105,5 +123,70 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             .as_array()
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn unregistered_behavior_input_blocks_real_candidate_handoff_before_running_cargo() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    repository(&root);
+    for (path, bytes) in [
+        (
+            MANIFEST,
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        ),
+        (WORKFLOW, b"name: Fixture\n".as_slice()),
+        ("crates/cockpit-cli/Cargo.toml", b"".as_slice()),
+        ("crates/cockpit-verification/Cargo.toml", b"".as_slice()),
+    ] {
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, bytes).unwrap();
+    }
+    git(&root, &["add", "."]);
+    git(
+        &root,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "baseline"],
+    );
+    let base = head(&root);
+    fs::write(root.join("Makefile"), "check:\n\tprintf test\n").unwrap();
+    git(&root, &["add", "Makefile"]);
+    git(
+        &root,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "new entry"],
+    );
+    let candidate = head(&root);
+    let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .current_dir(&root)
+        .arg("__source-repository-prechecks")
+        .arg("--repo")
+        .arg(&root)
+        .args(["--candidate-base", &base, "--expected-head", &candidate])
+        .arg("--candidate-cargo")
+        .arg(root.join("must-not-run"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success(), "{stdout}");
+    assert!(
+        stderr.contains("candidate behavior evidence pending") && stderr.contains("Makefile"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("resolve selected host Cargo") && !stdout.contains("gate passed:"),
+        "{stdout} {stderr}"
+    );
+    let line = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("candidate pre-CI selected evidence: "))
+        .unwrap();
+    let report: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(report["headRevision"], candidate);
+    assert_eq!(report["behaviorEvidenceState"], "pending");
+    assert_eq!(
+        report["unmappedBehaviorInputs"],
+        serde_json::json!(["Makefile"])
     );
 }

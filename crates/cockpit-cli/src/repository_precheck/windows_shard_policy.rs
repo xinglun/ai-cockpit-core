@@ -14,22 +14,26 @@ pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Res
             "WINDOWS_REPOSITORY_LIBRARY_SECOND",
         ),
     ];
-    for ((name, command), (id, _)) in WINDOWS_REPOSITORY_LIBRARY_SHARDS
+    for (index, ((name, command), (id, _))) in WINDOWS_REPOSITORY_LIBRARY_SHARDS
         .into_iter()
         .zip(SHARD_STEPS)
+        .enumerate()
     {
         let expected = format!(
             concat!(
                 "      - name: {0}\n",
                 "        id: {2}\n",
-                "        if: matrix.suite == 'repository-library'\n",
+                "        if: matrix.suite == 'repository-library-{3}'\n",
                 "        env:\n",
                 "          GIT_CONFIG_NOSYSTEM: \"1\"\n",
                 "          GIT_CONFIG_GLOBAL: NUL\n",
                 r#"        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- {1}'"#,
                 "\n        timeout-minutes: 35",
             ),
-            name, command, id
+            name,
+            command,
+            id,
+            ["lifecycle", "remaining"][index]
         );
         let step = workflow_step(suites, name)?;
         ensure!(
@@ -60,7 +64,7 @@ pub(crate) fn check_windows_repository_library_registration(suites: &str) -> Res
             .filter(|line| line.trim_start().starts_with("if:"))
             .eq(["        if: success()"])
             && !success.contains("continue-on-error:"),
-        "Windows suite receipt requires success of both repository-library shards"
+        "Windows suite receipt requires success of its assigned native shard"
     );
     ensure!(
         !suites

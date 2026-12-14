@@ -70,16 +70,16 @@ const MAC_PHASES: [Phase; 5] = [
         "Inspect the Mac authority job and retry only after its same-attempt inventory exists.",
     ),
     (
-        "MAC_SUMMARY_PRECOMPILE",
-        "workspace test precompile",
-        "build preparation; exact cause not bound at job level",
-        "Inspect the Mac precompile step for the first compiler or toolchain diagnostic.",
+        "MAC_SUMMARY_FETCH",
+        "locked workspace dependency fetch",
+        "input prerequisite",
+        "Inspect the pinned native Cargo fetch before retrying scoped compilation.",
     ),
     (
         "MAC_SUMMARY_PLAN",
-        "exact Mac role plan",
-        "plan verification",
-        "Compare the Mac worker inventory and role plan against the authoritative inventory.",
+        "scoped native compilation and exact Mac role plan",
+        "build or plan verification; exact cause not bound at job level",
+        "Inspect the worker's first compiler, toolchain or authoritative scope diagnostic.",
     ),
     (
         "MAC_SUMMARY_RUN",

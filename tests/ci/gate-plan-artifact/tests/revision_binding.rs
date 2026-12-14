@@ -790,7 +790,7 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         );
         let written = fs::read_to_string(&outputs).unwrap();
         let suites = if expect_full {
-            r#"windows=["boundaries","repository-library"]"#
+            r#"windows=["boundaries","repository-library-lifecycle","repository-library-remaining"]"#
         } else {
             "windows=[]"
         };

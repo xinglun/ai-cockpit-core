@@ -133,7 +133,7 @@ request は明示的な `--repo` を持ち、repository Evidence は分離され
 
 CI `route` は共有 Rust ビルド前に `tests/ci/repository-prechecks/Cargo.toml` の Rust ランチャーを実行します。release入力計画はworkflowソースを最初のresolver build前に検査し、release preflightは正確な不変release-sourceをroute tool build前に検査します。元ソースの既存検査を再利用し、旧ソースに新wrapperを要求しません。hosted宣言コマンドも同じ前提を使用します。canonical manifestは全既存ゲートを維持し、軽量前提とその回帰を追加します。全選択ゲートが推移的に依存し、失敗は依存コマンドをblockし、coverage成功とはしません。source／manifest／route／commandの束縛は維持し、古い／別由来の成功reportを暗黙に再利用しません。
 
-`windows-runtime-suites` は影響のある `boundaries` と `repository-library` を `max-parallel: 2`／`fail-fast: false` で実行します。選択に失敗した場合は両方を実行します。各組は登録された検査を一度だけ実行し、`windows-runtime` はその回に選択された組の成果物と成功マーカーを照合します。マーカーは組、リポジトリ、run／attempt、検証したリビジョンに結び付きます。欠落・失敗・キャンセル・別実行の結果は必要な証拠の代わりになりません。影響なしで省略した組には実行証拠がありません。
+`windows-runtime-suites` は影響のある Windows 検査を実行します。リポジトリライブラリの検査は `repository-library-lifecycle` と `repository-library-remaining` に分け、対象になった `boundaries` と並行に実行します。影響範囲を確認できない場合は、3 ジョブすべてを実行します。各ジョブは登録済みの検査を一度だけ実行し、`windows-runtime` は選択された全ジョブの成功証跡を確認します。リポジトリライブラリの片方だけでは合格になりません。証跡はジョブ、リポジトリ、実行 ID、試行番号、検証リビジョンにひも付き、欠落、失敗、キャンセル、別実行の結果は認めません。
 
 効果は同等な実CIだけで比較します。同じroute、全command、runner／toolchain、source／native laneでroute、quality、二suite、aggregate、全体wall timeと合計runner timeを記録します。隔離suiteではcompileが重複し得ます。構造上の並列化は実装済みでも、比較可能な承認済みhosted evidenceまでは実測速度／cost効果は未測量です。実装runと文書だけのcloseout runを同じbaselineにしません。
 

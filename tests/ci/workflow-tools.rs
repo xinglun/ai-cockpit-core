@@ -418,6 +418,7 @@ fn run() -> Result<i32> {
         Some("mac-precompile") => mac_precompile(),
         Some("mac-authority-plan") => mac_parallel::authority(),
         Some("mac-worker-plan") => mac_parallel::worker(),
+        Some("mac-worker-fetch") => mac_parallel::fetch(),
         Some("mac-serial-scanner") => mac_parallel::scanner(),
         Some("mac-run-role") => mac_parallel::role(),
         Some("mac-aggregate") => mac_parallel::aggregate(),

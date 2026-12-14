@@ -48,12 +48,14 @@ use RequiredText::{LinePrefix, Substring, WholeLine};
 
 const ACCEPTANCE_RECOVERY: &[Requirement] = &[
     Requirement(
-        Substring("needs: [publish_handoff, build, post_release_helper, release_input_preflight]"),
+        Substring(
+            "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
+        ),
         "adopter acceptance must run after publication handoff, mode-specific tooling, and typed preflight",
     ),
     Requirement(
         Substring(
-            "needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]",
+            "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
         ),
         "N-1 acceptance must run after publication, mode-specific handoff, and typed preflight",
     ),
@@ -114,12 +116,14 @@ const ACCEPTANCE_RECOVERY: &[Requirement] = &[
         "public version consistency must support a post-release path without publication",
     ),
     Requirement(
-        Substring("needs: [publish_handoff, build, post_release_helper, release_input_preflight]"),
+        Substring(
+            "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
+        ),
         "public install must select the helper for its execution mode",
     ),
     Requirement(
         Substring(
-            "needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]",
+            "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
         ),
         "public upgrade must select the helper for its execution mode",
     ),

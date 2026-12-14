@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending};
+use rule::{may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff};
 
 verus! {
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
@@ -57,6 +57,20 @@ verus! {
             !selected || (verified_locally && !requires_native) ==> !pending,
     {
         selected_preflight_gate_is_pending!(selected, verified_locally, requires_native)
+    }
+
+    fn local_behavior_handoff_requires_mapping_and_actual_execution(mapped: bool, executed: bool) -> (ready: bool)
+        ensures
+            ready <==> mapped && executed,
+            !mapped || !executed ==> !ready,
+    {
+        may_accept_local_behavior_handoff!(mapped, executed)
+    }
+
+    #[cfg(cockpit_verus_candidate_behavior_handoff_negative)]
+    fn unregistered_input_cannot_be_certified_by_running_another_regression() {
+        let ready = local_behavior_handoff_requires_mapping_and_actual_execution(false, true);
+        proof { assert(ready); }
     }
 
     #[cfg(cockpit_verus_candidate_preflight_complete_negative)]

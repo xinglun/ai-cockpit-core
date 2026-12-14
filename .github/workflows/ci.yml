@@ -236,31 +236,6 @@ jobs:
           ROUTE_HEAD_REVISION: ${{ steps.plan.outputs.head_revision }}
           ROUTE_SELECTOR_CONTROL: ${{ steps.route_selector.outputs.controller }}
         run: '"$ROUTE_SELECTOR_CONTROL" execute-route'
-      - name: Compile the trusted tested-impact binder
-        id: tested_impact_tool
-        if: steps.route_controller_source.outputs.commit == github.workflow_sha
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}
-        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/route-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/ci-route-tools"
-      - name: Record the exact hosted tested-source impact
-        id: tested_impact
-        if: steps.tested_impact_tool.outcome == 'success'
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
-        run: '"$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding" --record-tested-impact'
-      - name: Upload hosted tested-source impact
-        if: steps.tested_impact.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ci-tested-impact
-          path: target/ci-tested-impact.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Record the runtime shadow policy checksum
         run: target/release/ai-cockpit __ci-quality-route record-build-digests
       - name: Upload the shared Rust gate-plan tool
@@ -315,21 +290,33 @@ jobs:
           name: ci-gate-plan-tool
           path: target
           digest-mismatch: error
-      - name: Download same-run tested impact evidence
-        id: platform_receipt
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: ci-tested-impact
-          path: target
-          digest-mismatch: error
       - name: Compile trusted platform selection binder
         id: platform_binder
-        if: steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success' && steps.platform_receipt.outcome == 'success'
+        if: steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success'
         working-directory: ${{ runner.temp }}
         run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/platform-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/platform-tools"
+      - name: Record the exact hosted tested-source impact
+        id: platform_impact_record
+        if: steps.platform_binder.outcome == 'success'
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+        run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --record-tested-impact'
+      - name: Upload hosted tested-source impact
+        id: platform_impact_upload
+        if: steps.platform_impact_record.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-tested-impact-${{ github.run_attempt }}
+          path: target/ci-tested-impact.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify tested impact and select platform suites
         id: select
-        if: steps.platform_binder.outcome == 'success'
+        if: steps.platform_impact_upload.outcome == 'success'
         working-directory: ${{ runner.temp }}
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -393,7 +380,7 @@ jobs:
 
   quality:
     name: Linux repository gates
-    needs: route
+    needs: [route, platform-impact]
     if: always() && !cancelled() && needs.route.result == 'success'
     runs-on: ubuntu-24.04
     env:
@@ -510,10 +497,11 @@ jobs:
       - name: Record quality disk before gates
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: Download hosted tested-source impact
+        if: needs.platform-impact.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-tested-impact
+          name: ci-tested-impact-${{ github.run_attempt }}
           path: target
           digest-mismatch: error
       - name: run repository gates exactly once
@@ -652,7 +640,7 @@ jobs:
 
   linux-quality-workspace:
     name: Linux workspace tests
-    needs: route
+    needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -712,10 +700,11 @@ jobs:
           ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
         run: target/release/ai-cockpit __ci-quality-route verify-shared-route
       - name: Download exact tested-source impact
+        if: needs.platform-impact.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-tested-impact
+          name: ci-tested-impact-${{ github.run_attempt }}
           path: target
           digest-mismatch: error
       - name: Prefetch the locked workspace graph
@@ -836,7 +825,7 @@ jobs:
         if: needs.quality.outputs.split == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-tested-impact
+          name: ci-tested-impact-${{ github.run_attempt }}
           path: target
           digest-mismatch: error
       - name: Download exact Linux repository gate partition
@@ -930,9 +919,9 @@ jobs:
     if: "!cancelled() && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.windows_any != 'false')"
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library"]') }}
+        suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library-lifecycle","repository-library-remaining"]') }}
     runs-on: windows-2025
     permissions:
       contents: read
@@ -1006,7 +995,7 @@ jobs:
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1'
       - name: verify Windows repository lifecycle, Contract and archived reopen
         id: repository_library_first
-        if: matrix.suite == 'repository-library'
+        if: matrix.suite == 'repository-library-lifecycle'
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: NUL
@@ -1014,7 +1003,7 @@ jobs:
         timeout-minutes: 35
       - name: verify remaining Windows repository library behavior
         id: repository_library_second
-        if: matrix.suite == 'repository-library'
+        if: matrix.suite == 'repository-library-remaining'
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: NUL
@@ -1043,7 +1032,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ci-revision-binding-windows-${{ matrix.suite }}
+          name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
             target/ci-revision-binding.json
             target/windows-suite-result.json
@@ -1063,7 +1052,7 @@ jobs:
     if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')
     runs-on: ubuntu-24.04
     env:
-      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library"]' }}
+      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library-lifecycle","repository-library-remaining"]' }}
     permissions:
       contents: read
     timeout-minutes: 20
@@ -1091,16 +1080,24 @@ jobs:
         if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'boundaries')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-revision-binding-windows-boundaries
+          name: ci-revision-binding-windows-boundaries-${{ github.run_attempt }}
           path: ${{ runner.temp }}/target/windows-results/boundaries
           skip-decompress: true
           digest-mismatch: error
-      - name: Download exact Windows repository-library receipts
-        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library')
+      - name: Download exact Windows repository-library-lifecycle receipts
+        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-lifecycle')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-revision-binding-windows-repository-library
-          path: ${{ runner.temp }}/target/windows-results/repository-library
+          name: ci-revision-binding-windows-repository-library-lifecycle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/target/windows-results/repository-library-lifecycle
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Download exact Windows repository-library-remaining receipts
+        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-remaining')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-revision-binding-windows-repository-library-remaining-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/target/windows-results/repository-library-remaining
           skip-decompress: true
           digest-mismatch: error
       - name: Verify complete same-run Windows suite receipts
@@ -1325,17 +1322,15 @@ jobs:
         with:
           name: mac-observation-authority-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mac-authority
-      - name: Precompile Mac workspace tests
-        id: mac_summary_precompile
+      - name: Fetch workspace dependencies for native Mac role
+        id: mac_summary_fetch
+        timeout-minutes: 8
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch'
+      - name: Compile and plan exact native Mac role
+        id: mac_summary_plan
         timeout-minutes: 15
         env:
-          GIT_CONFIG_NOSYSTEM: "1"
-          GIT_CONFIG_GLOBAL: /dev/null
-        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
-      - name: Build exact local Mac role plan
-        id: mac_summary_plan
-        timeout-minutes: 5
-        env:
+          MAC_ROLE: ${{ matrix.role }}
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-plan'
@@ -1359,7 +1354,7 @@ jobs:
         env:
           MAC_SUMMARY_BINDING: ${{ steps.mac_revision_binding.outcome }}
           MAC_SUMMARY_POPULATION: ${{ steps.mac_summary_population.outcome }}
-          MAC_SUMMARY_PRECOMPILE: ${{ steps.mac_summary_precompile.outcome }}
+          MAC_SUMMARY_FETCH: ${{ steps.mac_summary_fetch.outcome }}
           MAC_SUMMARY_PLAN: ${{ steps.mac_summary_plan.outcome }}
           MAC_SUMMARY_RUN: ${{ steps.mac_summary_run.outcome }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-quality-summary'

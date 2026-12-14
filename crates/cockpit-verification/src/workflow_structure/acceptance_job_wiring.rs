@@ -8,7 +8,7 @@ type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
 const NON_DRAFT_DEVELOPMENT: &str = "github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')";
 const ROUTE_SUCCESS: &str = "needs.route.result == 'success'";
-const WINDOWS_SELECTION: &str = r#"needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library"]'"#;
+const WINDOWS_SELECTION: &str = r#"needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library-lifecycle","repository-library-remaining"]'"#;
 const WINDOWS_CONDITION: &str = "!cancelled() && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.windows_any != 'false')";
 const TOOLS_SOURCE: &str = "Checkout immutable Windows aggregate workflow tools";
 const COMPILE_TOOLS: &str = "Compile native Windows aggregate workflow tools";
@@ -132,21 +132,119 @@ pub fn validate_acceptance_job_wiring(source: &str) -> Result<(), String> {
     expression(outputs, "windows", "steps.select.outputs.windows")?;
     expression(outputs, "windows_any", "steps.select.outputs.windows_any")?;
 
-    let (_, selector) = step_named(platform, "Verify tested impact and select platform suites")?;
+    let (source_pos, source_step) =
+        step_named(platform, "Checkout immutable platform impact controller")?;
+    let (download_pos, download) = step_named(platform, "Download exact platform route evidence")?;
+    let (compile_pos, compile) = step_named(platform, "Compile trusted platform selection binder")?;
+    let (record_pos, record) =
+        step_named(platform, "Record the exact hosted tested-source impact")?;
+    let (upload_pos, upload) = step_named(platform, "Upload hosted tested-source impact")?;
+    let (select_pos, selector) =
+        step_named(platform, "Verify tested impact and select platform suites")?;
+    if !(source_pos < compile_pos
+        && download_pos < compile_pos
+        && compile_pos < record_pos
+        && record_pos < upload_pos
+        && upload_pos < select_pos)
+        || [source_step, download, compile, record, upload, selector]
+            .iter()
+            .any(|step| step.contains_key("continue-on-error"))
+    {
+        return Err("exact tested impact needs immutable compilation, publication and verification in order".into());
+    }
+    exact(source_step, "id", "platform_controller")?;
+    exact(
+        source_step,
+        "uses",
+        "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    )?;
+    must_run(source_step)?;
+    let source = mapping(source_step, "with")?;
+    expression(source, "ref", "github.workflow_sha")?;
+    exact(source, "path", "target/platform-controller-source")?;
+    exact(source, "persist-credentials", "false")?;
+    exact(download, "id", "platform_route")?;
+    exact(
+        download,
+        "uses",
+        "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+    )?;
+    must_run(download)?;
+    let artifact = mapping(download, "with")?;
+    if artifact.len() != 3 {
+        return Err(
+            "platform route download must be restricted to this run's exact artifact".into(),
+        );
+    }
+    exact(artifact, "name", "ci-gate-plan-tool")?;
+    exact(artifact, "path", "target")?;
+    exact(artifact, "digest-mismatch", "error")?;
+    exact(compile, "id", "platform_binder")?;
+    expression(
+        compile,
+        "if",
+        "steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success'",
+    )?;
+    expression(compile, "working-directory", "runner.temp")?;
+    exact(
+        compile,
+        "run",
+        r#"cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/platform-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/platform-tools""#,
+    )?;
+    exact(record, "id", "platform_impact_record")?;
+    expression(record, "if", "steps.platform_binder.outcome == 'success'")?;
+    exact(
+        record,
+        "run",
+        r#""$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --record-tested-impact"#,
+    )?;
+    exact(upload, "id", "platform_impact_upload")?;
+    expression(
+        upload,
+        "if",
+        "steps.platform_impact_record.outcome == 'success'",
+    )?;
+    exact(
+        upload,
+        "uses",
+        "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+    )?;
+    let uploaded = mapping(upload, "with")?;
+    if uploaded.len() != 4 {
+        return Err(
+            "tested impact publication may not replace or expand the current-attempt artifact"
+                .into(),
+        );
+    }
+    exact(uploaded, "retention-days", "7")?;
+    exact(
+        uploaded,
+        "name",
+        "ci-tested-impact-${{ github.run_attempt }}",
+    )?;
+    exact(uploaded, "path", "target/ci-tested-impact.json")?;
+    exact(uploaded, "if-no-files-found", "error")?;
     exact(selector, "id", "select")?;
-    expression(selector, "if", "steps.platform_binder.outcome == 'success'")?;
+    expression(
+        selector,
+        "if",
+        "steps.platform_impact_upload.outcome == 'success'",
+    )?;
     exact(
         selector,
         "run",
         r#""$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --select-platform-impact"#,
     )?;
-    for (name, expected) in [
-        ("EVENT_NAME", "github.event_name"),
-        ("PR_HEAD_SHA", "github.event.pull_request.head.sha"),
-        ("PR_BASE_SHA", "github.event.pull_request.base.sha"),
-        ("CI_QUALITY_EVENT_PATH", "github.event_path"),
-    ] {
-        expression(mapping(selector, "env")?, name, expected)?;
+    for command in [record, selector] {
+        expression(command, "working-directory", "runner.temp")?;
+        for (name, expected) in [
+            ("EVENT_NAME", "github.event_name"),
+            ("PR_HEAD_SHA", "github.event.pull_request.head.sha"),
+            ("PR_BASE_SHA", "github.event.pull_request.base.sha"),
+            ("CI_QUALITY_EVENT_PATH", "github.event_path"),
+        ] {
+            expression(mapping(command, "env")?, name, expected)?;
+        }
     }
 
     let suites = mapping(jobs, "windows-runtime-suites")?;
@@ -240,8 +338,12 @@ pub fn validate_acceptance_job_wiring(source: &str) -> Result<(), String> {
     for (suite, step) in [
         ("boundaries", "Download exact Windows boundaries receipts"),
         (
-            "repository-library",
-            "Download exact Windows repository-library receipts",
+            "repository-library-lifecycle",
+            "Download exact Windows repository-library-lifecycle receipts",
+        ),
+        (
+            "repository-library-remaining",
+            "Download exact Windows repository-library-remaining receipts",
         ),
     ] {
         let (index, download) = step_named(windows, step)?;
@@ -267,9 +369,20 @@ pub fn validate_acceptance_job_wiring(source: &str) -> Result<(), String> {
         exact(
             with,
             "name",
-            &format!("ci-revision-binding-windows-{suite}"),
+            &format!("ci-revision-binding-windows-{suite}-${{{{ github.run_attempt }}}}"),
         )?;
+        exact(
+            with,
+            "path",
+            &format!("${{{{ runner.temp }}}}/target/windows-results/{suite}"),
+        )?;
+        exact(with, "skip-decompress", "true")?;
         exact(with, "digest-mismatch", "error")?;
+        if with.len() != 4 {
+            return Err(format!(
+                "Windows {suite} download accepts only exact same-run inputs"
+            ));
+        }
     }
     validate_development_step(jobs)?;
     Ok(())
@@ -406,11 +519,28 @@ mod tests {
                 "    needs: [route, windows-runtime-suites]",
             ),
             (
-                "      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]' }}",
+                "      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]' }}",
                 "      WINDOWS_SELECTED_SUITES: '[]'",
             ),
             ("windows-check-result'\n", "windows-check-result || true'\n"),
             ("windows-aggregate'\n", "windows-aggregate || true'\n"),
+            (
+                "ref: ${{ github.workflow_sha }}\n          path: target/platform-controller-source",
+                "ref: ${{ github.sha }}\n          path: target/platform-controller-source",
+            ),
+            (
+                "if: steps.platform_impact_upload.outcome == 'success'",
+                "if: steps.platform_binder.outcome == 'success'",
+            ),
+            ("--record-tested-impact'\n", "--verify-tested-impact'\n"),
+            (
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          path: target/ci-tested-impact.json",
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          path: target/foreign.json",
+            ),
+            (
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          path: target/ci-tested-impact.json",
+                "name: ci-tested-impact-${{ github.run_attempt }}\n          overwrite: true\n          path: target/ci-tested-impact.json",
+            ),
             (
                 "--select-platform-impact'\n",
                 "--unverified-platform-impact'\n",

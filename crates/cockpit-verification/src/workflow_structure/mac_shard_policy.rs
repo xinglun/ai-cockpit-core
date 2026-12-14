@@ -400,14 +400,28 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             }
             "macos-workspace-shards" => {
                 let baseline = transport(download, authority, authority_path, None)?;
-                let pre = required(
-                    MAC_PRECOMPILE,
-                    "Mac workspace precompile",
-                    Some(15),
-                    true,
+                for stage in stages {
+                    if scalar(stage.map()?, "run")? == Some(MAC_PRECOMPILE) {
+                        return Err(
+                            "Mac worker must not independently precompile the full workspace"
+                                .into(),
+                        );
+                    }
+                }
+                let fetch = required(
+                    r#""$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch"#,
+                    "Mac worker workspace dependency fetch",
+                    Some(8),
+                    false,
                     &[],
                 )?;
-                let plan = required(MAC_WORKER_PLAN, "Mac worker local plan", Some(5), true, &[])?;
+                let plan = required(
+                    MAC_WORKER_PLAN,
+                    "Mac worker scoped build and local plan",
+                    Some(15),
+                    true,
+                    &[("MAC_ROLE", "${{ matrix.role }}")],
+                )?;
                 let suite = required(
                     MAC_SUITE,
                     "Mac workspace suite",
@@ -421,10 +435,10 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
                     "${{ runner.temp }}/mac-role-result",
                     None,
                 )?;
-                isolated.extend([pre, plan, suite]);
+                isolated.extend([plan, suite]);
                 if !(temp < baseline
-                    && baseline < pre
-                    && pre < plan
+                    && baseline < fetch
+                    && fetch < plan
                     && plan < suite
                     && suite < artifact)
                 {

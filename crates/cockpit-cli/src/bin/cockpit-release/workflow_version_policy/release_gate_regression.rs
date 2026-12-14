@@ -1250,11 +1250,11 @@ const RULES: &[Rule] = &[
         "version consistency must run without publish in post-release-only mode",
     ),
     Rule::Require(
-        "needs: [publish_handoff, build, post_release_helper, release_input_preflight]",
+        "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
         "install must use the mode-specific helper dependency",
     ),
     Rule::Require(
-        "needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]",
+        "needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]",
         "upgrade must use the mode-specific helper dependency",
     ),
     Rule::Require(

@@ -21,19 +21,37 @@ fn bind(driver: &Path, workflow: &str, checkout: &str, run: &str, attempt: &str)
         driver.file_name().is_some_and(|name| name == DRIVER),
         "unexpected staged driver executable"
     );
+    let checksum = digest(driver, DRIVER)?;
+    Ok(format!(
+        "sha256={checksum}\nworkflow_revision={workflow}\nrun_id={run}\nattempt={attempt}\n"
+    ))
+}
+
+fn digest(driver: &Path, name: &str) -> Result<String> {
     let directory = Dir::open_ambient_dir(
         driver
             .parent()
             .context("staged driver executable directory missing")?,
         ambient_authority(),
     )?;
-    let mut file = regular(&directory, DRIVER)?;
+    let mut file = regular(&directory, name)?;
     let mut digest = Sha256::new();
     io::copy(&mut file, &mut digest)?;
-    Ok(format!(
-        "sha256={}\nworkflow_revision={workflow}\nrun_id={run}\nattempt={attempt}\n",
-        hex::encode(digest.finalize())
-    ))
+    Ok(hex::encode(digest.finalize()))
+}
+
+fn bind_public(
+    driver: &Path,
+    workflow: &str,
+    checkout: &str,
+    run: &str,
+    attempt: &str,
+) -> Result<String> {
+    let mut binding = bind(driver, workflow, checkout, run, attempt)?;
+    let close = "cockpit-ci-release-close";
+    let checksum = digest(&driver.with_file_name(close), close)?;
+    binding.push_str(&format!("close_sha256={checksum}\n"));
+    Ok(binding)
 }
 
 fn numeric_identity(value: &str, maximum_digits: usize) -> bool {
@@ -43,8 +61,9 @@ fn numeric_identity(value: &str, maximum_digits: usize) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-pub(super) fn seal() -> Result<()> {
-    let binding = bind(
+pub(super) fn seal(public: bool) -> Result<()> {
+    let bind_driver = if public { bind_public } else { bind };
+    let binding = bind_driver(
         &env::current_exe()?,
         &env::var("GITHUB_WORKFLOW_SHA")?,
         &env::var("WORKFLOW_CHECKOUT")?,
@@ -87,4 +106,27 @@ mod tests {
         fs::remove_file(&driver).unwrap();
         assert!(bind(&driver, &revision, &revision, "913", "2").is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn seals_the_pair_of_public_drivers_and_rejects_an_incomplete_pair() {
+    let scratch = tempfile::tempdir().unwrap();
+    let primary = scratch.path().join(DRIVER);
+    let companion = scratch.path().join("cockpit-ci-release-close");
+    fs::write(&primary, b"verify fixture").unwrap();
+    let revision = "a".repeat(40);
+    assert!(bind_public(&primary, &revision, &revision, "913", "2").is_err());
+    fs::write(&companion, b"close fixture").unwrap();
+    let binding = bind_public(&primary, &revision, &revision, "913", "2").unwrap();
+    assert!(binding.contains(&format!(
+        "sha256={}",
+        hex::encode(Sha256::digest(b"verify fixture"))
+    )));
+    assert!(binding.contains(&format!(
+        "close_sha256={}",
+        hex::encode(Sha256::digest(b"close fixture"))
+    )));
+    assert!(bind_public(&primary, &revision, &"b".repeat(40), "913", "2").is_err());
+    assert!(bind_public(&primary, &revision, &revision, "913", "0").is_err());
 }

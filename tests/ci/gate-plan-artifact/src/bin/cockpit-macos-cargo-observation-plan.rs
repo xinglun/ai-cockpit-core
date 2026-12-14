@@ -1,4 +1,8 @@
 #[cfg(target_os = "macos")]
+#[path = "macos_observation_plan/portable.rs"]
+mod portable;
+
+#[cfg(target_os = "macos")]
 mod macos {
     use anyhow::{Context, Result, ensure};
     use serde_json::{Value, json};
@@ -14,6 +18,9 @@ mod macos {
 
     const MAX_INPUT: u64 = 16 * 1024 * 1024;
     type Target = (String, String, String, PathBuf);
+
+    use super::portable;
+    use super::portable::{FeatureProjection, ScopedCompatibility, scoped_compatibility};
 
     struct Native {
         executable: PathBuf,
@@ -161,11 +168,64 @@ mod macos {
         Ok(())
     }
 
+    fn read_native_build(
+        build_bytes: &[u8],
+        target_dir: &str,
+        packages: &BTreeMap<&str, &str>,
+        root: &Path,
+        expected: &BTreeSet<Target>,
+    ) -> Result<BTreeMap<Target, Native>> {
+        let target_dir = fs::canonicalize(target_dir)?;
+        let mut artifact = BTreeMap::new();
+        let mut finished = false;
+        for line in BufReader::new(build_bytes).lines() {
+            let row: Value = serde_json::from_str(&line?)?;
+            ensure!(!finished, "unexpected Mac artifact after build finish");
+            if row["reason"] == "build-finished" {
+                ensure!(row["success"] == true, "Mac precompile did not pass");
+                finished = true;
+            }
+            if row["reason"] != "compiler-artifact"
+                || row["profile"]["test"] != true
+                || row["executable"].is_null()
+            {
+                continue;
+            }
+            let Some(name) = packages.get(text(&row, "package_id")?) else {
+                continue;
+            };
+            let id = target(name, &row["target"], root)?;
+            let executable = fs::canonicalize(text(&row, "executable")?)?;
+            ensure!(
+                executable.is_file() && executable.starts_with(&target_dir),
+                "Mac artifact outside Cargo target"
+            );
+            ensure!(
+                row["features"].is_array()
+                    && artifact
+                        .insert(
+                            id,
+                            Native {
+                                executable,
+                                features: row["features"].clone()
+                            }
+                        )
+                        .is_none(),
+                "duplicate or unbound Mac artifact"
+            );
+        }
+        ensure!(
+            finished && artifact.keys().eq(expected.iter()),
+            "actual Mac artifacts differ from complete metadata targets"
+        );
+        Ok(artifact)
+    }
+
     pub(super) fn run() -> Result<()> {
         let args = env::args().skip(1).collect::<Vec<_>>();
         ensure!(
-            args.len() == 10,
-            "usage: mac-plan ROOT METADATA BUILD_JSON DOC_COUNTS CARGO SOURCE_SHA WORKFLOW_SHA RUN ATTEMPT OUTPUT"
+            matches!(args.len(), 10 | 12),
+            "usage: mac-plan ROOT METADATA BUILD_JSON DOC_COUNTS CARGO SOURCE_SHA WORKFLOW_SHA RUN ATTEMPT OUTPUT [ROLE WARNING_RUNNER]"
         );
         let root = fs::canonicalize(&args[0])?;
         let cargo = fs::canonicalize(&args[4])?;
@@ -299,79 +359,183 @@ mod macos {
             "Rustdoc counts do not cover exact workspace"
         );
 
-        let build_bytes = bytes(Path::new(&args[2]))?;
-        let target_dir = fs::canonicalize(text(&metadata, "target_directory")?)?;
-        let mut artifact = BTreeMap::new();
-        let mut finished = false;
-        for line in BufReader::new(build_bytes.as_slice()).lines() {
-            let row: Value = serde_json::from_str(&line?)?;
-            ensure!(!finished, "unexpected Mac artifact after build finish");
-            if row["reason"] == "build-finished" {
-                ensure!(row["success"] == true, "Mac precompile did not pass");
-                finished = true;
-            }
-            if row["reason"] != "compiler-artifact"
-                || row["profile"]["test"] != true
-                || row["executable"].is_null()
-            {
-                continue;
-            }
-            let Some(name) = packages.get(text(&row, "package_id")?) else {
-                continue;
-            };
-            let id = target(name, &row["target"], &root)?;
-            let executable = fs::canonicalize(text(&row, "executable")?)?;
-            ensure!(
-                executable.is_file() && executable.starts_with(&target_dir),
-                "Mac artifact outside Cargo target"
-            );
-            ensure!(
-                row["features"].is_array()
-                    && artifact
-                        .insert(
-                            id,
-                            Native {
-                                executable,
-                                features: row["features"].clone()
-                            }
-                        )
-                        .is_none(),
-                "duplicate or unbound Mac artifact"
-            );
-        }
-        ensure!(
-            finished && artifact.keys().eq(expected.iter()),
-            "actual Mac artifacts differ from complete metadata targets"
-        );
-        let scanner = expected
+        let host_scope = json!({
+            "source":source_sha,"workflow":workflow_sha,"run":run,"attempt":attempt,"host":host,
+            "cargoLock":lock
+        });
+        let scanner_targets = expected
             .iter()
             .filter(|id| id.1 == "test" && id.2 == "scanner")
             .collect::<Vec<_>>();
         ensure!(
-            scanner.len() == 1 && scanner[0].0 == "cockpit-isolation",
+            scanner_targets.len() == 1 && scanner_targets[0].0 == "cockpit-isolation",
             "Mac scanner reservation is ambiguous"
         );
-        let scanner = scanner[0];
-        let groups = lane_groups(artifact.keys().cloned());
-        let scope = json!({
-            "source":source_sha,"workflow":workflow_sha,"run":run,"attempt":attempt,"host":host,
-            "cargoLock":sha(&root.join("Cargo.lock"))?
+        let scanner = scanner_targets[0];
+        let groups = lane_groups(expected.iter().cloned());
+        let selectors = |lane: usize| {
+            if lane == 0 {
+                return vec!["--lib".to_owned()];
+            }
+            groups
+                .iter()
+                .filter(|((name, kind), owner)| {
+                    **owner == lane - 1 && !(name == "scanner" && kind == "test")
+                })
+                .flat_map(|((name, kind), _)| [format!("--{kind}"), name.clone()])
+                .collect::<Vec<_>>()
+        };
+        let role = match args.get(10).map(String::as_str) {
+            None => None,
+            Some("libraries-docs") => Some(0),
+            Some("harness-a") => Some(1),
+            Some("harness-b") => Some(2),
+            Some(_) => anyhow::bail!("unknown Mac worker role"),
+        };
+        let owns = |id: &Target, lane: usize| {
+            id != scanner
+                && (if id.1 == "lib" {
+                    0
+                } else {
+                    groups[&(id.2.clone(), id.1.clone())] + 1
+                }) == lane
+        };
+        let tool_identity = [
+            cargo.as_path(),
+            &cargo.with_file_name("rustc"),
+            rustdoc.as_path(),
+        ]
+        .into_iter()
+        .map(sha)
+        .collect::<Result<Vec<_>>>()?;
+        let build_path = Path::new(&args[2]);
+        let target_dir_path = text(&metadata, "target_directory")?;
+        let parse = |bytes: &[u8], expected: &BTreeSet<Target>| {
+            read_native_build(bytes, target_dir_path, &packages, &root, expected)
+        };
+        let build = |arguments: &[String]| -> Result<Vec<u8>> {
+            let output = File::create_new(build_path)?;
+            let status = Command::new(&args[11])
+                .current_dir(&root)
+                .arg("check-command")
+                .arg("--")
+                .arg(&cargo)
+                .args([
+                    "test",
+                    "--locked",
+                    "--offline",
+                    "--workspace",
+                    "--no-run",
+                    "--message-format=json-render-diagnostics",
+                ])
+                .args(arguments)
+                .stdout(output)
+                .status()?;
+            ensure!(status.success(), "Mac native compilation failed: {status}");
+            let bytes = bytes(build_path)?;
+            fs::remove_file(build_path)?;
+            Ok(bytes)
+        };
+        let project = |artifacts: &BTreeMap<Target, Native>| -> Result<FeatureProjection> {
+            artifacts
+                .iter()
+                .map(|(target, artifact)| portable::entry(&root, target, &artifact.features))
+                .collect()
+        };
+        let project_key = |target: &Target| portable::target(&root, target);
+        let selected = role.map(|lane| {
+            expected
+                .iter()
+                .filter(|id| owns(id, lane))
+                .cloned()
+                .collect::<BTreeSet<_>>()
         });
-        let scopes = artifact.iter().map(|(id, artifact)| -> Result<Value> {
-            let mut features = artifact.features.as_array().context("missing scoped features")?.iter()
-                .map(|v| v.as_str().context("invalid scoped feature")).collect::<Result<Vec<_>>>()?;
-            features.sort_unstable();
-            Ok(json!({"package":id.0,"kind":id.1,"target":id.2,"source":id.3.strip_prefix(&root)?,"features":features}))
-        }).collect::<Result<Vec<_>>>()?;
-        let candidate = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!({
-                "scope":scope,"targetFeatures":scopes,"rustdocPopulation":listed
-            }))?)
-        );
+        let (build_bytes, artifact, scopes, candidate, authority_units) = if let (
+            Some(role),
+            Some(selected),
+        ) =
+            (role, selected.as_ref())
+        {
+            let authority_dir = Path::new(&args[3])
+                .parent()
+                .context("missing authority directory")?;
+            let capsule_bytes = bytes(&authority_dir.join("portable-capsule.json"))?;
+            let capsule: Value = serde_json::from_slice(&capsule_bytes)?;
+            let inventory: Value =
+                serde_json::from_slice(&bytes(&authority_dir.join("inventory.json"))?)?;
+            ensure!(
+                inventory["portableCapsuleSha256"]
+                    == format!("{:x}", Sha256::digest(&capsule_bytes))
+                    && capsule["scope"] == host_scope
+                    && inventory["binding"]["scope"] == host_scope
+                    && capsule["cargoVersion"] == info
+                    && capsule["toolDigests"] == serde_json::to_value(&tool_identity)?
+                    && capsule["rustdocPopulation"] == serde_json::to_value(&listed)?,
+                "Mac authority capsule hash, scope, toolchain or documentation differs"
+            );
+            let units =
+                serde_json::from_value::<BTreeSet<String>>(capsule["compilerUnits"].clone())?;
+            ensure!(
+                !units.is_empty()
+                    && units.iter().all(|unit| unit.len() == 64
+                        && unit
+                            .bytes()
+                            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))),
+                "invalid Mac authority compiler-unit fingerprint"
+            );
+            let scopes = capsule["targetFeatures"].clone();
+            let candidate = portable::candidate(&host_scope, &scopes, &listed)?;
+            ensure!(
+                capsule["candidate"] == candidate && inventory["candidate"] == candidate,
+                "Mac authority capsule candidate differs"
+            );
+            let authorities = portable::decode_features(&scopes)?;
+            let all_keys = expected
+                .iter()
+                .map(project_key)
+                .collect::<Result<BTreeSet<_>>>()?;
+            ensure!(
+                authorities.keys().eq(all_keys.iter()),
+                "Mac authority does not cover full local metadata namespace"
+            );
+            let selected_keys = selected
+                .iter()
+                .map(project_key)
+                .collect::<Result<BTreeSet<_>>>()?;
+            let expected_projection = authorities
+                .iter()
+                .filter(|(id, _)| selected_keys.contains(*id))
+                .map(|(id, features)| (id.clone(), features.clone()))
+                .collect::<FeatureProjection>();
+            let args = selectors(role);
+            let role_record = &capsule["roles"][["libraries-docs", "harness-a", "harness-b"][role]];
+            ensure!(
+                role_record["selectors"] == serde_json::to_value(&args)?
+                    && portable::role_targets(&expected_projection) == role_record["targets"],
+                "Mac authority role selectors or targets differ"
+            );
+            let build_bytes = build(&args)?;
+            let artifact = parse(&build_bytes, selected)?;
+            let scoped_units =
+                portable::compiled_units(&build_bytes, &root, Path::new(target_dir_path))?;
+            ensure!(
+                scoped_compatibility(&expected_projection, &project(&artifact)?)?
+                    == ScopedCompatibility::Equivalent
+                    && scoped_units.is_subset(&units),
+                "Mac role scoped Cargo features or linked compiler units differ from authority; refusing to run a different executable"
+            );
+            (build_bytes, artifact, scopes, candidate, units)
+        } else {
+            let build_bytes = bytes(build_path)?;
+            let artifact = parse(&build_bytes, &expected)?;
+            let scopes = portable::scope_targets(&project(&artifact)?);
+            let candidate = portable::candidate(&host_scope, &scopes, &listed)?;
+            let units = portable::compiled_units(&build_bytes, &root, Path::new(target_dir_path))?;
+            (build_bytes, artifact, scopes, candidate, units)
+        };
+        let scope = host_scope;
         let provenance = json!({
-            "scope":scope,
-            "metadata":format!("{:x}", Sha256::digest(&metadata_bytes)),
+            "scope":scope,"metadata":format!("{:x}", Sha256::digest(&metadata_bytes)),
             "build":format!("{:x}", Sha256::digest(&build_bytes)),
             "rustdocList":format!("{:x}", Sha256::digest(&doc_bytes))
         });
@@ -390,6 +554,11 @@ mod macos {
         let mut entries = [Vec::new(), Vec::new(), Vec::new()];
         let mut logical = Vec::new();
         let mut scan = None;
+        let mut portable = [
+            FeatureProjection::new(),
+            FeatureProjection::new(),
+            FeatureProjection::new(),
+        ];
         for (id, artifact) in &artifact {
             let fingerprint = sha(&artifact.executable)?;
             let bound = json!({"identity":identity(id),"program":artifact.executable,"sha256":fingerprint,"mode":{"kind":"native","arguments":[]}});
@@ -403,6 +572,11 @@ mod macos {
             } else {
                 groups[&(id.2.clone(), id.1.clone())] + 1
             };
+            let (portable_target, features) = portable::entry(&root, id, &artifact.features)?;
+            ensure!(
+                portable[lane].insert(portable_target, features).is_none(),
+                "duplicate portable Mac target"
+            );
             entries[lane].push(bound);
         }
         let rustdoc_sha = sha(&rustdoc)?;
@@ -440,38 +614,55 @@ mod macos {
             );
             write(out, &format!("{name}.json"), &value)
         };
-        stage(
+        let mut portable_roles = BTreeMap::new();
+        let mut add_role =
+            |index: usize, name: &str, args: Vec<String>, entries: Vec<Value>| -> Result<()> {
+                if role.is_none() || role == Some(index) {
+                    portable_roles.insert(["libraries-docs", "harness-a", "harness-b"][index],
+                    json!({"selectors":args,"targets":portable::role_targets(&portable[index])}));
+                    stage(name, plan(command(args), entries))?;
+                }
+                Ok(())
+            };
+        add_role(
+            0,
             "libraries",
-            plan(
-                command(vec!["--lib".into()]),
-                std::mem::take(&mut entries[0]),
-            ),
+            selectors(0),
+            std::mem::take(&mut entries[0]),
         )?;
-        for lane in 0..2 {
-            let selectors = groups
-                .iter()
-                .filter(|((name, kind), owner)| {
-                    **owner == lane && !(name == "scanner" && kind == "test")
-                })
-                .flat_map(|((name, kind), _)| [format!("--{kind}"), name.clone()])
-                .collect::<Vec<_>>();
-            stage(
-                ["harness-a", "harness-b"][lane],
-                plan(command(selectors), std::mem::take(&mut entries[lane + 1])),
+        for lane in 1..3 {
+            add_role(
+                lane,
+                ["harness-a", "harness-b"][lane - 1],
+                selectors(lane),
+                std::mem::take(&mut entries[lane]),
             )?;
         }
-        stage("rustdoc", plan(command(vec!["--doc".into()]), document))?;
-        stage(
-            "scanner",
-            plan(
-                Vec::new(),
-                vec![scan.context("missing reserved Mac scanner")?],
-            ),
-        )?;
+        if role.is_none() || role == Some(0) {
+            stage("rustdoc", plan(command(vec!["--doc".into()]), document))?;
+        }
+        let mut capsule_sha = None;
+        if role.is_none() {
+            stage(
+                "scanner",
+                plan(
+                    Vec::new(),
+                    vec![scan.context("missing reserved Mac scanner")?],
+                ),
+            )?;
+            write(
+                out,
+                "portable-capsule.json",
+                &json!({"scope":scope,"candidate":candidate,"targetFeatures":scopes,
+                    "rustdocPopulation":listed,"cargoVersion":info,"toolDigests":tool_identity,
+                    "roles":portable_roles,"compilerUnits":authority_units}),
+            )?;
+            capsule_sha = Some(sha(&out.join("portable-capsule.json"))?);
+        }
         write(
             out,
             "inventory.json",
-            &json!({"binding":provenance,"candidate":candidate,"native":logical,"rustdocPopulation":listed,"lanes":lanes}),
+            &json!({"binding":provenance,"candidate":candidate,"native":logical,"rustdocPopulation":listed,"lanes":lanes,"portableCapsuleSha256":capsule_sha}),
         )?;
         Ok(())
     }

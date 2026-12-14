@@ -10,13 +10,13 @@ pub(crate) fn windows_workflow_cargo_command(command: &str) -> Option<&str> {
 }
 
 pub(crate) fn windows_workflow_suite(cargo: &str) -> &'static str {
-    if WINDOWS_REPOSITORY_LIBRARY_SHARDS
+    match WINDOWS_REPOSITORY_LIBRARY_SHARDS
         .iter()
-        .any(|(_, command)| *command == cargo)
+        .position(|(_, command)| *command == cargo)
     {
-        "repository-library"
-    } else {
-        "boundaries"
+        Some(0) => "repository-library-lifecycle",
+        Some(1) => "repository-library-remaining",
+        _ => "boundaries",
     }
 }
 

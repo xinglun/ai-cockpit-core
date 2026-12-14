@@ -254,6 +254,22 @@ fn run_check_with_evidence(
             args.first().map(String::as_str) == Some("test"),
             "candidate regression {id} is not a Cargo test invocation"
         );
+        for path in args
+            .windows(2)
+            .filter_map(|pair| (pair[0] == "--manifest-path").then_some(pair[1].as_str()))
+            .chain(
+                args.iter()
+                    .filter_map(|argument| argument.strip_prefix("--manifest-path=")),
+            )
+        {
+            let checkout = repo.canonicalize()?;
+            let requested = checkout.join(path);
+            ensure!(
+                std::fs::symlink_metadata(&requested)?.is_file()
+                    && requested.canonicalize()?.starts_with(&checkout),
+                "candidate regression {id} manifest must be a regular file inside the checkout"
+            );
+        }
         Some(
             std::iter::once("cargo".to_owned())
                 .chain(args.iter().cloned())

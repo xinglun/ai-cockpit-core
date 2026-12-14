@@ -1970,13 +1970,63 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  public_acceptance_driver:
+    if: >-
+      needs.release_input_preflight.outputs.plan_mode == 'normal_release' ||
+      needs.release_input_preflight.outputs.plan_mode == 'source_only_release' ||
+      needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' ||
+      needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' ||
+      needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance'
+    needs: [release_input_preflight]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload_public_driver.outputs.artifact-id }}
+      workflow_revision: ${{ steps.seal_public_driver.outputs.workflow_revision }}
+      run_id: ${{ steps.seal_public_driver.outputs.run_id }}
+      attempt: ${{ steps.seal_public_driver.outputs.attempt }}
+      sha256: ${{ steps.seal_public_driver.outputs.sha256 }}
+      close_sha256: ${{ steps.seal_public_driver.outputs.close_sha256 }}
+    steps:
+      - name: Checkout immutable workflow source for the public acceptance driver
+        id: public_driver_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-public-driver-source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Build the independent Rust public acceptance driver
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-public-driver
+        run: cargo build --locked --release --manifest-path target/release-public-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close --bin cockpit-ci-verify-release-helper
+      - name: Seal both public driver executables with their source and producing attempt
+        id: seal_public_driver
+        env:
+          WORKFLOW_CHECKOUT: ${{ steps.public_driver_source.outputs.commit }}
+        run: '"$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper" seal-public-driver'
+      - name: Upload the sealed public acceptance driver
+        id: upload_public_driver
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-public-driver-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/release-public-driver/release/cockpit-ci-verify-release-helper
+            ${{ runner.temp }}/release-public-driver/release/cockpit-ci-release-close
+          if-no-files-found: error
+          retention-days: 30
+
   adopter_acceptance:
     if: >-
-      always() &&
+      always() && needs.public_acceptance_driver.result == 'success' &&
       (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' && needs.publish_handoff.result == 'success' && needs.build.result == 'success') ||
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' && needs.publish_handoff.result == 'success' && needs.post_release_helper.result == 'success'))
-    needs: [publish_handoff, build, post_release_helper, release_input_preflight]
+    needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -2013,16 +2063,45 @@ jobs:
         with:
           name: ai-cockpit-publish-handoff-${{ github.run_id }}-${{ github.run_attempt }}
           path: handoff
-      - name: Checkout immutable workflow source for the public acceptance driver
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Download the exact same-run public acceptance driver
+        if: >-
+          needs.public_acceptance_driver.outputs.run_id == github.run_id &&
+          needs.public_acceptance_driver.outputs.workflow_revision == github.workflow_sha &&
+          needs.public_acceptance_driver.outputs.attempt != '' &&
+          fromJSON(needs.public_acceptance_driver.outputs.attempt) > 0 &&
+          fromJSON(needs.public_acceptance_driver.outputs.attempt) <= fromJSON(github.run_attempt) &&
+          needs.public_acceptance_driver.outputs.artifact_id != ''
+        id: download_public_driver
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          ref: ${{ github.workflow_sha }}
-          path: target/release-public-driver-source
-          persist-credentials: false
-      - name: Build the independent Rust public acceptance driver
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/release-public-driver
-        run: cargo build --locked --release --manifest-path target/release-public-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close --bin cockpit-ci-verify-release-helper
+          artifact-ids: ${{ needs.public_acceptance_driver.outputs.artifact_id }}
+          path: ${{ runner.temp }}/public-release-driver-download
+      - name: Reject missing public driver provenance
+        id: missing_public_driver
+        if: steps.download_public_driver.outcome != 'success'
+        run: /usr/bin/false
+      - name: Confirm the public verify driver is a regular file
+        id: public_verify_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper"'
+      - name: Verify the exact public verify driver checksum
+        id: verify_public_verify_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.public_acceptance_driver.outputs.sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-verify-release-helper
+      - name: Install the verified public verify driver
+        id: install_public_verify_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper"'
+      - name: Confirm the public close driver is a regular file
+        id: public_close_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close"'
+      - name: Verify the exact public close driver checksum
+        id: verify_public_close_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.public_acceptance_driver.outputs.close_sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-release-close
+      - name: Install the verified public close driver
+        id: install_public_close_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close"'
       - name: Restore publication handoff on rerun
         if: github.run_attempt > 1
         shell: bash
@@ -2064,7 +2143,7 @@ jobs:
 
   adopter_upgrade_acceptance:
     if: >-
-      always() &&
+      always() && needs.public_acceptance_driver.result == 'success' &&
       (((needs.release_input_preflight.outputs.plan_mode == 'normal_release' || needs.release_input_preflight.outputs.plan_mode == 'source_only_release') &&
         needs.publish.result == 'success' &&
         needs.publish_handoff.result == 'success') ||
@@ -2075,7 +2154,7 @@ jobs:
        (needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' &&
         needs.publish_handoff.result == 'success' &&
         needs.post_release_helper.result == 'success'))
-    needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]
+    needs: [public_acceptance_driver, publish, publish_handoff, build, post_release_helper, release_input_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -2122,16 +2201,45 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Checkout immutable workflow source for the public acceptance driver
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Download the exact same-run public acceptance driver
+        if: >-
+          needs.public_acceptance_driver.outputs.run_id == github.run_id &&
+          needs.public_acceptance_driver.outputs.workflow_revision == github.workflow_sha &&
+          needs.public_acceptance_driver.outputs.attempt != '' &&
+          fromJSON(needs.public_acceptance_driver.outputs.attempt) > 0 &&
+          fromJSON(needs.public_acceptance_driver.outputs.attempt) <= fromJSON(github.run_attempt) &&
+          needs.public_acceptance_driver.outputs.artifact_id != ''
+        id: download_public_driver
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          ref: ${{ github.workflow_sha }}
-          path: target/release-public-driver-source
-          persist-credentials: false
-      - name: Build the independent Rust public acceptance driver
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/release-public-driver
-        run: cargo build --locked --release --manifest-path target/release-public-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-release-close --bin cockpit-ci-verify-release-helper
+          artifact-ids: ${{ needs.public_acceptance_driver.outputs.artifact_id }}
+          path: ${{ runner.temp }}/public-release-driver-download
+      - name: Reject missing public driver provenance
+        id: missing_public_driver
+        if: steps.download_public_driver.outcome != 'success'
+        run: /usr/bin/false
+      - name: Confirm the public verify driver is a regular file
+        id: public_verify_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper"'
+      - name: Verify the exact public verify driver checksum
+        id: verify_public_verify_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.public_acceptance_driver.outputs.sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-verify-release-helper
+      - name: Install the verified public verify driver
+        id: install_public_verify_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-verify-release-helper"'
+      - name: Confirm the public close driver is a regular file
+        id: public_close_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" -a ! -L "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close"'
+      - name: Verify the exact public close driver checksum
+        id: verify_public_close_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.public_acceptance_driver.outputs.close_sha256 }}  ${{ runner.temp }}/public-release-driver-download/cockpit-ci-release-close
+      - name: Install the verified public close driver
+        id: install_public_close_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/public-release-driver-download/cockpit-ci-release-close" "$RUNNER_TEMP/release-public-driver/release/cockpit-ci-release-close"'
       - name: Download handoff from the requested publication run
         if: needs.release_input_preflight.outputs.plan_mode == 'independent_public_acceptance'
         shell: bash

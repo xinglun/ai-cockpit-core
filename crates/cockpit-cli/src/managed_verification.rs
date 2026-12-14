@@ -525,10 +525,21 @@ fn run_pre_push_regressions(repository: &Path, work_item: &str) -> i32 {
 }
 
 fn check_pre_push_regressions(repository: &Path, work_item: &str) -> anyhow::Result<i32> {
-    use anyhow::ensure;
+    use anyhow::{Context, ensure};
     use cockpit_repository::pre_push_regression_plan;
     let plan = pre_push_regression_plan(repository, work_item)?;
     for check in &plan.checks {
+        if !check.can_execute_on(std::env::consts::OS) {
+            let platform = check
+                .native_platform
+                .context("platform-scoped regression has no native host")?
+                .as_os();
+            eprintln!(
+                "Affected regression {} pending native {platform} execution",
+                check.id
+            );
+            continue;
+        }
         eprintln!("Affected regression {}: {}", check.id, check.reason);
         let (code, diagnostic) = crate::repository_gate_inventory::preflight::run_cargo_test_check(
             &check.id,

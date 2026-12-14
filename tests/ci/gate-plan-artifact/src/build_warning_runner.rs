@@ -1,7 +1,4 @@
 #[cfg(target_os = "macos")]
-#[path = "../../../../crates/cockpit-cli/src/ci_failure_record.rs"]
-mod ci_failure_record;
-#[cfg(target_os = "macos")]
 mod macos_child_receiver;
 #[cfg(target_os = "macos")]
 mod macos_comparison;
@@ -10,6 +7,9 @@ mod macos_lane_receipt;
 
 #[path = "../../../../crates/cockpit-cli/src/no_warnings.rs"]
 mod no_warnings;
+
+#[cfg(target_os = "macos")]
+use no_warnings::ci_failure_record;
 
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -253,7 +253,7 @@ fn build(repo: &Path, logs: &Path, cargo: OsString, mode: BuildMode) -> Result<i
     let stdout_path = logs.join("ai-cockpit-warning-runner-build.stdout");
     let stderr_path = logs.join("ai-cockpit-warning-runner-build.stderr");
     let combined_path = logs.join("ai-cockpit-warning-runner-build.log");
-    let arguments = match mode {
+    let arguments: &[&str] = match mode {
         BuildMode::Cli => &[
             "build",
             "--locked",
@@ -271,6 +271,12 @@ fn build(repo: &Path, logs: &Path, cargo: OsString, mode: BuildMode) -> Result<i
             "--package",
             "cockpit-verification",
             "--release",
+            "--bin",
+            "ai-cockpit",
+            "--bin",
+            "cockpit-process-observer-test-runner",
+            "--bin",
+            "cockpit-runtime-shadow-policy",
         ],
     };
     let status = Command::new(cargo)
@@ -356,10 +362,18 @@ mod tests {
         fs::write(
             &source,
             r#"fn main() {
-    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(),
-        ["build", "--locked", "--release", "-p", "cockpit-cli", "--bin", "ai-cockpit"]);
+    let repo = std::env::current_dir().unwrap();
+    let (mode, outcome) = repo.file_name().unwrap().to_str().unwrap().split_once('-').unwrap();
+    let expected: &[&str] = match mode {
+        "cli" => &["build", "--locked", "--release", "-p", "cockpit-cli", "--bin", "ai-cockpit"],
+        "route" => &["build", "--locked", "--package", "cockpit-cli", "--package",
+            "cockpit-verification", "--release", "--bin", "ai-cockpit", "--bin",
+            "cockpit-process-observer-test-runner", "--bin", "cockpit-runtime-shadow-policy"],
+        _ => panic!("unexpected test build mode"),
+    };
+    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), expected);
     println!("first-party test build");
-    match std::env::current_dir().unwrap().file_name().unwrap().to_str().unwrap() {
+    match outcome {
         "warning" => eprintln!("warning: synthetic compiler diagnostic"),
         "failure" => std::process::exit(17),
         _ => {}
@@ -377,36 +391,32 @@ mod tests {
             .output()
             .unwrap();
         assert!(compiler.status.success(), "{compiler:?}");
-        for (mode, expected) in [("clean", 0), ("warning", 1), ("failure", 17)] {
-            let repo = scratch.path().join(mode);
-            let logs = tempfile::tempdir().unwrap();
-            fs::create_dir(&repo).unwrap();
-            assert_eq!(
-                build(
-                    &repo,
-                    logs.path(),
-                    cargo.clone().into_os_string(),
-                    BuildMode::Cli
-                )
-                .unwrap(),
-                expected
-            );
-            assert!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.stdout")
-                    .is_file()
-            );
-            assert!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.stderr")
-                    .is_file()
-            );
-            assert_eq!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.log")
-                    .is_file(),
-                mode != "failure"
-            );
+        for (label, mode) in [("cli", BuildMode::Cli), ("route", BuildMode::Route)] {
+            for (outcome, expected) in [("clean", 0), ("warning", 1), ("failure", 17)] {
+                let repo = scratch.path().join(format!("{label}-{outcome}"));
+                let logs = tempfile::tempdir().unwrap();
+                fs::create_dir(&repo).unwrap();
+                assert_eq!(
+                    build(&repo, logs.path(), cargo.clone().into_os_string(), mode).unwrap(),
+                    expected
+                );
+                assert!(
+                    logs.path()
+                        .join("ai-cockpit-warning-runner-build.stdout")
+                        .is_file()
+                );
+                assert!(
+                    logs.path()
+                        .join("ai-cockpit-warning-runner-build.stderr")
+                        .is_file()
+                );
+                assert_eq!(
+                    logs.path()
+                        .join("ai-cockpit-warning-runner-build.log")
+                        .is_file(),
+                    outcome != "failure"
+                );
+            }
         }
     }
 }

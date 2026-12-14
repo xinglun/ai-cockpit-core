@@ -131,6 +131,10 @@ pub struct GateManifest {
 pub struct PrePushRegression {
     pub id: String,
     pub package: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_platform: Option<NativeEvidencePlatform>,
     pub test_target: String,
     #[serde(default, skip_serializing_if = "PrePushTargetKind::is_integration")]
     pub target_kind: PrePushTargetKind,
@@ -162,6 +166,17 @@ impl PrePushTargetKind {
 }
 
 impl PrePushRegression {
+    pub fn can_execute_on(&self, host: &str) -> bool {
+        self.native_platform
+            .is_none_or(|platform| platform.as_os() == host)
+    }
+
+    pub fn matches_impact_input(&self, path: &str) -> bool {
+        self.impact_inputs
+            .iter()
+            .any(|input| wildcard_match(input, path))
+    }
+
     pub fn arguments(&self) -> Vec<String> {
         let mut arguments = [
             "test",
@@ -174,6 +189,9 @@ impl PrePushRegression {
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
+        if let Some(path) = &self.manifest_path {
+            arguments.extend(["--manifest-path".into(), path.clone()]);
+        }
         if !self.exact_tests.is_empty() {
             arguments.extend(["--".into(), "--exact".into()]);
             arguments.extend(self.exact_tests.iter().cloned());
@@ -214,6 +232,15 @@ pub struct GateDefinition {
     pub impact_always: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_evidence: Vec<NativeEvidenceRequirement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_preflight: Option<CandidatePreflightKind>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidatePreflightKind {
+    Command,
+    Behavior,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -224,6 +251,16 @@ pub enum NativeEvidencePlatform {
     Windows,
 }
 
+impl NativeEvidencePlatform {
+    pub const fn as_os(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeEvidenceRequirement {
@@ -231,7 +268,7 @@ pub struct NativeEvidenceRequirement {
     pub reason: String,
 }
 
-pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
+pub const REPOSITORY_PRECHECK_COMMAND: [&str; 9] = [
     "cargo",
     "run",
     "--locked",
@@ -239,6 +276,8 @@ pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
     "--quiet",
     "--manifest-path",
     "tests/ci/repository-prechecks/Cargo.toml",
+    "--",
+    "registered-repository-prechecks",
 ];
 
 pub const WORKSPACE_CLIPPY_ID: &str = "workspace_clippy";
@@ -864,6 +903,17 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             || !pre_push_ids.insert(&regression.id)
             || !identifier(&regression.package)
             || !identifier(&regression.test_target)
+            || regression.manifest_path.as_ref().is_some_and(|path| {
+                !path.ends_with("/Cargo.toml")
+                    || path.split('/').any(|part| {
+                        part.is_empty()
+                            || part == "."
+                            || part == ".."
+                            || !part.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                            })
+                    })
+            })
             || regression.reason.trim().is_empty()
             || regression.impact_inputs.is_empty()
             || regression
@@ -883,6 +933,35 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
     }
     let mut ids = BTreeSet::new();
     for gate in &manifest.gates {
+        if let Some(kind) = gate.candidate_preflight {
+            let command_kind = gate.command.get(1).map(String::as_str);
+            let admissible = match kind {
+                CandidatePreflightKind::Command => {
+                    matches!(command_kind, Some("check" | "clippy" | "run"))
+                }
+                CandidatePreflightKind::Behavior => {
+                    command_kind == Some("test")
+                        && !gate
+                            .command
+                            .iter()
+                            .any(|argument| matches!(argument.as_str(), "--no-run" | "--list"))
+                }
+            };
+            if !admissible
+                || !gate.command.iter().any(|argument| argument == "--locked")
+                || gate.impact_inputs.as_ref().is_none_or(Vec::is_empty)
+                || gate
+                    .command
+                    .first()
+                    .is_none_or(|program| program != "cargo")
+                || pre_push_ids.contains(&gate.id)
+            {
+                return Err(GatePlanError::Manifest(format!(
+                    "invalid candidate preflight registration for {}",
+                    gate.id
+                )));
+            }
+        }
         if !gate
             .native_evidence
             .windows(2)
@@ -1815,6 +1894,7 @@ mod tests {
                     impact_inputs: None,
                     impact_always: false,
                     native_evidence: Vec::new(),
+                    candidate_preflight: None,
                 },
                 GateDefinition {
                     category: "workspace".into(),
@@ -1826,6 +1906,7 @@ mod tests {
                     impact_inputs: None,
                     impact_always: false,
                     native_evidence: Vec::new(),
+                    candidate_preflight: None,
                 },
             ],
             pre_push_regressions: Vec::new(),

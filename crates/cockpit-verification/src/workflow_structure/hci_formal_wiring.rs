@@ -62,7 +62,12 @@ impl Route {
         validate_defaults(job)?;
         let needs = child(job, "needs")?;
         let deps_ok = match self {
-            Self::Quality => needs.scalar()? == "route",
+            Self::Quality => needs.seq().is_ok_and(|dependencies| {
+                dependencies
+                    .iter()
+                    .map(Node::scalar)
+                    .eq([Ok("route"), Ok("platform-impact")])
+            }),
             Self::QualitySplit => {
                 needs
                     .seq()?
@@ -357,6 +362,14 @@ mod tests {
     #[test]
     fn quality_rejects_missing_skipped_misbound_native_proof_or_report() {
         for (bad, why) in [
+            (
+                replace(
+                    CI,
+                    "name: Linux repository gates\n    needs: [route, platform-impact]",
+                    "name: Linux repository gates\n    needs: route",
+                ),
+                "HCI requires the existing eligible Linux x64 job",
+            ),
             (
                 change_step(CI, PROOF_STEP, |_| String::new()),
                 "missing formal HCI action",

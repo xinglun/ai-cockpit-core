@@ -1958,7 +1958,7 @@ fn check_ci_scheduling(ci: &str) -> Result<()> {
     if !concurrency.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' }}") {
         bail!("cancel-in-progress must be pull-request-only");
     }
-    require_contains(ci, "needs: route", "route dependency")?;
+    shared_route_platform_job(ci)?;
     require_contains(
         ci,
         "needs.platform-impact.outputs.windows_any != 'false'",
@@ -2197,7 +2197,9 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
                 && line
                     .strip_prefix("        run: ")
                     .and_then(windows_workflow_cargo_command)
-                    .is_some_and(|command| windows_workflow_suite(command) == "repository-library");
+                    .is_some_and(|command| {
+                        windows_workflow_suite(command).starts_with("repository-library-")
+                    });
             ensure!(
                 line.contains(runner)
                     || line.contains("--test revision_binding")
@@ -2750,17 +2752,17 @@ fn check_windows_split_policy(ci: &str) -> Result<()> {
     check_windows_repository_library_registration(suites)?;
     for (expected, label) in [
         (
-            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
+            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]') }}",
             "Windows suite matrix",
         ),
         ("fail-fast: false", "independent Windows suite results"),
-        ("max-parallel: 2", "bounded Windows suite concurrency"),
+        ("max-parallel: 3", "bounded Windows suite concurrency"),
         (
             "components: clippy",
             "Windows suite must install the Clippy component",
         ),
         (
-            "name: ci-revision-binding-windows-${{ matrix.suite }}",
+            "name: ci-revision-binding-windows-${{ matrix.suite }}-${{ github.run_attempt }}",
             "Windows revision binding receipt",
         ),
         (
@@ -2865,17 +2867,21 @@ fn check_windows_aggregate_results(ci: &str) -> Result<()> {
         "name: Download exact Windows boundaries receipts",
         "require successful Windows matrix before downloads",
     )?;
-    for suite in ["boundaries", "repository-library"] {
+    for suite in [
+        "boundaries",
+        "repository-library-lifecycle",
+        "repository-library-remaining",
+    ] {
         require_contains(
             aggregate,
-            &format!("name: ci-revision-binding-windows-{suite}"),
+            &format!("name: ci-revision-binding-windows-{suite}-${{{{ github.run_attempt }}}}"),
             "per-suite Windows revision binding",
         )?;
     }
-    if aggregate.matches("skip-decompress: true").count() != 2
-        || aggregate.matches("digest-mismatch: error").count() != 2
+    if aggregate.matches("skip-decompress: true").count() != 3
+        || aggregate.matches("digest-mismatch: error").count() != 3
     {
-        bail!("both Windows suite receipts require digest-checked downloads");
+        bail!("all Windows suite receipts require digest-checked downloads");
     }
     Ok(())
 }
@@ -2890,15 +2896,22 @@ fn check_convergence_validation_fanout(ci: &str) -> Result<()> {
     check_independent_validation_dependencies(ci)
 }
 
-fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
-    for name in ["quality", "platform-impact"] {
-        require_contains(
-            job_block(ci, name)?,
-            "\n    needs: route\n",
-            "platform planner and quality depend only on the shared route",
-        )?;
-    }
+fn shared_route_platform_job(ci: &str) -> Result<&str> {
     let planner = job_block(ci, "platform-impact")?;
+    require_contains(
+        planner,
+        "\n    needs: route\n",
+        "platform planner depends only on the shared route",
+    )?;
+    Ok(planner)
+}
+
+fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
+    let planner = shared_route_platform_job(ci)?;
+    let route = job_block(ci, "route")?;
+    if route.contains("cockpit-ci-revision-binding") || route.contains("name: ci-tested-impact") {
+        bail!("tested impact must be produced only by the independent platform planner");
+    }
     for expected in [
         "steps.platform_controller.outputs.commit == github.workflow_sha",
         "name: ci-tested-impact",

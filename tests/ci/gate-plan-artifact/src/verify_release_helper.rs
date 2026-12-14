@@ -95,7 +95,10 @@ fn main() {
                 release_preflight::resolve_plan(Path::new(&root))
             }
             Some(operation) if operation == "seal-staged-driver" => {
-                staged_driver_identity::seal().map(|()| 0)
+                staged_driver_identity::seal(false).map(|()| 0)
+            }
+            Some(operation) if operation == "seal-public-driver" => {
+                staged_driver_identity::seal(true).map(|()| 0)
             }
             Some(operation) if operation == "bind-release-source" => {
                 release_preflight::bind_source(Path::new(&root))

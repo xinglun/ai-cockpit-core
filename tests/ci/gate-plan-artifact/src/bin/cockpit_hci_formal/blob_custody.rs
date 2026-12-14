@@ -83,7 +83,7 @@ pub(super) fn bind_blob_command(
             let mut terminator = [0];
             output.read_exact(&mut terminator)?;
             ensure!(
-                terminator == [b'\n'] && bytes == committed,
+                terminator == *b"\n" && bytes == committed,
                 "{file}: worktree and tested commit differ"
             );
             values.insert(

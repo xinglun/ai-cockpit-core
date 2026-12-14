@@ -8,7 +8,6 @@ const TIMEOUT: &str = "timeout-minutes";
 const MAX_WORKFLOW_JOB_MINUTES: u16 = 90;
 const MIN_CLEANUP_MINUTES: u16 = 10;
 const WINDOWS_REPOSITORY_JOB: &str = "windows-runtime-suites";
-const WINDOWS_REPOSITORY_CONDITION: &str = "matrix.suite == 'repository-library'";
 const MAC: &str = "macos-workspace";
 const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
 const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
@@ -157,7 +156,7 @@ const CI_DEADLINES: &[Deadline] = &[
             r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
             windows_repository_command_1!(),
         )),
-        condition: Some(WINDOWS_REPOSITORY_CONDITION),
+        condition: Some("matrix.suite == 'repository-library-lifecycle'"),
         label: "Windows repository-library shard 1",
         limit: 35,
     },
@@ -167,7 +166,7 @@ const CI_DEADLINES: &[Deadline] = &[
             r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- "#,
             windows_repository_command_2!(),
         )),
-        condition: Some(WINDOWS_REPOSITORY_CONDITION),
+        condition: Some("matrix.suite == 'repository-library-remaining'"),
         label: "Windows repository-library shard 2",
         limit: 35,
     },
@@ -252,7 +251,6 @@ fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(),
             ));
         }
     }
-    let mut repository_library_budget = 0_u16;
     for deadline in deadlines {
         let invalid = || {
             format!(
@@ -272,20 +270,6 @@ fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(),
         {
             return Err(invalid());
         }
-        if deadline.job == WINDOWS_REPOSITORY_JOB
-            && deadline.condition == Some(WINDOWS_REPOSITORY_CONDITION)
-        {
-            repository_library_budget = repository_library_budget.saturating_add(minutes);
-        }
-    }
-    if repository_library_budget != 0
-        && timeout(jobs[WINDOWS_REPOSITORY_JOB].map()?).is_none_or(|job_limit| {
-            job_limit.saturating_sub(repository_library_budget) < MIN_CLEANUP_MINUTES
-        })
-    {
-        return Err(format!(
-            "Windows repository-library shards must jointly leave at least {MIN_CLEANUP_MINUTES} minutes of job budget for preparation and receipts"
-        ));
     }
     Ok(())
 }
@@ -634,14 +618,18 @@ mod tests {
         "target/release/ai-cockpit __release-source-quality-preflight dispatch-quality";
 
     #[test]
-    fn windows_repository_shards_jointly_reserve_preparation_and_receipt_time() {
+    fn windows_repository_shards_individually_reserve_preparation_and_receipt_time() {
         assert_eq!(check_ci_timeouts(CI), Ok(()));
-        let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 79");
-        let error = check_ci_timeouts(&partial_reserve).unwrap_err();
-        assert!(
-            error.contains("Windows repository-library shards must jointly leave"),
-            "{error}"
+        assert_eq!(
+            check_ci_timeouts(&changed(
+                CI,
+                "    timeout-minutes: 85",
+                "    timeout-minutes: 45"
+            )),
+            Ok(())
         );
+        let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 44");
+        assert!(check_ci_timeouts(&partial_reserve).is_err());
     }
 
     #[test]

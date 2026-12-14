@@ -336,33 +336,6 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     Ok(0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn one_current_success_for_each_exact_target() {
-        let identity = json!({"package":"p","target":"t","source":"/s"});
-        let plan = json!({"parent":3,"candidate":"c","run":7,"attempt":2});
-        let expected = BTreeMap::from([(key(&identity).unwrap(), "h".to_owned())]);
-        let good = json!({"identity":identity,"parent":3,"candidate":"c","run":7,"attempt":2,
-            "kind":"native","program_sha256":"h","code":0,"signal":null});
-        assert!(check(&plan, "native", &expected, vec![good.clone()]).is_ok());
-        assert!(check(&plan, "native", &expected, vec![good.clone(), good.clone()]).is_err());
-        assert!(check(&plan, "native", &expected, vec![]).is_err());
-        for (field, value) in [
-            ("attempt", 1.into()),
-            ("signal", 15.into()),
-            ("program_sha256", "bad".into()),
-        ] {
-            let mut wrong = good.clone();
-            wrong[field] = value;
-            assert!(check(&plan, "native", &expected, vec![wrong]).is_err());
-        }
-    }
-}
-
 pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let path = PathBuf::from(args.next().context("missing native Mac role plan")?);
     let launcher = args.next().context("missing native Mac launcher")?;
@@ -400,4 +373,31 @@ pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> 
     ];
     invoke.extend(command);
     observe(invoke.into_iter())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn one_current_success_for_each_exact_target() {
+        let identity = json!({"package":"p","target":"t","source":"/s"});
+        let plan = json!({"parent":3,"candidate":"c","run":7,"attempt":2});
+        let expected = BTreeMap::from([(key(&identity).unwrap(), "h".to_owned())]);
+        let good = json!({"identity":identity,"parent":3,"candidate":"c","run":7,"attempt":2,
+            "kind":"native","program_sha256":"h","code":0,"signal":null});
+        assert!(check(&plan, "native", &expected, vec![good.clone()]).is_ok());
+        assert!(check(&plan, "native", &expected, vec![good.clone(), good.clone()]).is_err());
+        assert!(check(&plan, "native", &expected, vec![]).is_err());
+        for (field, value) in [
+            ("attempt", 1.into()),
+            ("signal", 15.into()),
+            ("program_sha256", "bad".into()),
+        ] {
+            let mut wrong = good.clone();
+            wrong[field] = value;
+            assert!(check(&plan, "native", &expected, vec![wrong]).is_err());
+        }
+    }
 }

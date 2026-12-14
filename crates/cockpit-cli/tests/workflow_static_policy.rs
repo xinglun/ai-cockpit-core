@@ -899,9 +899,9 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
     for name in validation_jobs {
         let expected = match name {
             "quality" | "linux-quality-workspace" => {
-                "Linux gate and workspace lanes must have separate native runners directly after route"
+                "Linux gate and workspace lanes must use separate native runners after route and impact evidence"
             }
-            "platform-impact" => "platform planner and quality depend only on the shared route",
+            "platform-impact" => "platform planner depends only on the shared route",
             "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
             name if name.starts_with("macos-workspace") => {
                 "Mac role dependency/path-impact gate differs"
@@ -1281,8 +1281,8 @@ fn workflow_static_policy_rejects_green_platform_plan_without_evidence() {
             "--select-platform-impact",
         ),
         (
-            "          if-no-files-found: error",
-            "          if-no-files-found: warn",
+            "          path: target/ci-platform-selection.json\n          if-no-files-found: error",
+            "          path: target/ci-platform-selection.json\n          if-no-files-found: warn",
         ),
     ] {
         let mutated = replace_job_fragment(&workflow, "platform-impact", from, to);
@@ -1365,7 +1365,7 @@ fn hosted_ordinary_workflow_keeps_retired_modes_unavailable_and_quality_steps_un
             .iter()
             .filter_map(|line| line.strip_prefix("    needs: "))
             .collect::<Vec<_>>(),
-        ["route"]
+        ["[route, platform-impact]"]
     );
     assert!(
         header.contains(&"    if: always() && !cancelled() && needs.route.result == 'success'")

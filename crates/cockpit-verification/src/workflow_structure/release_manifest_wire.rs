@@ -1,9 +1,20 @@
 use super::{Node, RepositoryGateDispatch, parse, validate_defaults};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "release_manifest_wire/public_driver.rs"]
+mod public_driver;
 #[path = "release_manifest_wire/staged_driver.rs"]
 mod staged_driver;
-pub(super) use staged_driver::validate_staged_driver_native_launch;
+
+pub(super) fn validate_staged_driver_native_launch(
+    job: &str,
+    id: &str,
+    shell: Option<&str>,
+    source: &str,
+) -> Option<Result<(), String>> {
+    staged_driver::validate_staged_driver_native_launch(job, id, shell, source)
+        .or_else(|| public_driver::native_launch(job, id, shell, source))
+}
 
 type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
@@ -62,6 +73,7 @@ pub fn validate_release_manifest_wiring(source: &str) -> Result<(), String> {
     paths(upload.1, REQUIRED_RECEIPTS)?;
     ordered(&[bind.0, producer_checkout.0, plan.0, upload.0])?;
     staged_driver::validate(jobs, preflight, producer, bind.0)?;
+    public_driver::validate(jobs)?;
 
     let source_checkout = checkout(consumer, "release-source", SOURCE_ENV, true)?;
     let stager = checkout(
@@ -194,10 +206,19 @@ fn job<'tree, 'source>(
     name: &str,
     expected_needs: &[&str],
 ) -> Result<(&'tree Fields<'source>, &'tree [Node<'source>]), String> {
+    let (job, steps) = job_dependencies(jobs, name, expected_needs)?;
+    expect(job, "if", RELEASE_IF)?;
+    Ok((job, steps))
+}
+
+fn job_dependencies<'tree, 'source>(
+    jobs: &'tree Fields<'source>,
+    name: &str,
+    expected_needs: &[&str],
+) -> Result<(&'tree Fields<'source>, &'tree [Node<'source>]), String> {
     let job = map(jobs, name)?;
     manifest_defaults(job)?;
     disallow(job, &["strategy", "continue-on-error", "uses"])?;
-    expect(job, "if", RELEASE_IF)?;
     let needs = node(job, "needs")?;
     let mut actual = match needs.scalar() {
         Ok(need) => vec![need],

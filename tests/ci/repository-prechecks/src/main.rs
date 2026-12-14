@@ -10,6 +10,11 @@ mod release_input;
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 
+enum PrecheckScope {
+    Comprehensive,
+    RegisteredPrerequisite,
+}
+
 fn repository(mut args: impl Iterator<Item = OsString>, source: &Path) -> Result<PathBuf, String> {
     let mut target = None;
     while let Some(argument) = args.next() {
@@ -180,7 +185,7 @@ fn validate_source(target: &Path) -> Result<(), i32> {
     Ok(())
 }
 
-fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
+fn prechecks(source: &Path, target: &Path, scope: PrecheckScope) -> Result<(), i32> {
     validate_source(target)?;
     let cargo = |package: &str, binary: &str| {
         [
@@ -196,15 +201,17 @@ fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
     )?;
     crlf_regression(target)?;
     candidate_registration_regression(target)?;
-    run(
-        target,
-        cargo("cockpit-cli", "ai-cockpit").chain([
-            "__workflow-source-facts".into(),
-            "--repo".into(),
-            target.as_os_str().into(),
-            "full-shared-convergence".into(),
-        ]),
-    )?;
+    if matches!(scope, PrecheckScope::Comprehensive) {
+        run(
+            target,
+            cargo("cockpit-cli", "ai-cockpit").chain([
+                "__workflow-source-facts".into(),
+                "--repo".into(),
+                target.as_os_str().into(),
+                "full-shared-convergence".into(),
+            ]),
+        )?;
+    }
     run(
         source,
         cargo("cockpit-verification", "cockpit-action-runtime-policy")
@@ -252,6 +259,19 @@ fn main() {
         }
         return;
     }
+    if arguments
+        .next_if(|argument| argument == "registered-repository-prechecks")
+        .is_some()
+    {
+        if arguments.next().is_some() {
+            eprintln!("registered-repository-prechecks does not accept additional arguments");
+            std::process::exit(2);
+        }
+        if let Err(code) = prechecks(&source, &source, PrecheckScope::RegisteredPrerequisite) {
+            std::process::exit(code);
+        }
+        return;
+    }
     let source_only = arguments
         .next_if(|argument| argument == "source-only")
         .is_some();
@@ -265,7 +285,7 @@ fn main() {
     let result = if source_only {
         validate_source(&target)
     } else {
-        prechecks(&source, &target)
+        prechecks(&source, &target, PrecheckScope::Comprehensive)
     };
     if let Err(code) = result {
         std::process::exit(code);

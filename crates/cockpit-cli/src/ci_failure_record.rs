@@ -30,7 +30,7 @@ fn read_binding(path: &Path) -> Option<String> {
     revision(sha).then(|| sha.to_owned())
 }
 
-pub(super) fn record(
+pub(crate) fn record(
     stage: &str,
     target: Option<&str>,
     reason: &str,

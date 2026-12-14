@@ -2,7 +2,8 @@ mod cargo_test_roots;
 
 use anyhow::{Context, Result, ensure};
 use cockpit_verification::gate_plan::{
-    GateDefinition, REPOSITORY_PRECHECK_COMMAND, validate_manifest,
+    GateDefinition, REPOSITORY_PRECHECK_COMMAND, WORKFLOW_CONVERGENCE_COMMAND,
+    WORKFLOW_CONVERGENCE_ID, validate_manifest,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -209,6 +210,29 @@ fn check_dependencies(gates: &Gates<'_>) -> Result<()> {
     Ok(())
 }
 
+fn check_precheck_convergence_partition(gates: &Gates<'_>) -> Result<()> {
+    let precheck = gate(gates, PRECHECKS)?;
+    let convergence = gate(gates, WORKFLOW_CONVERGENCE_ID)?;
+    ensure!(
+        convergence.command == WORKFLOW_CONVERGENCE_COMMAND,
+        "registered convergence must run the complete shared source facts"
+    );
+    ensure!(
+        convergence.depends_on == [PRECHECKS],
+        "registered convergence must wait for the independent prechecks"
+    );
+    ensure!(
+        precheck
+            .impact_inputs
+            .as_deref()
+            .is_some_and(|inputs| inputs == ["**"])
+            && convergence.impact_inputs == precheck.impact_inputs
+            && convergence.minimum_profile == precheck.minimum_profile,
+        "registered prechecks and convergence must have identical full-source coverage"
+    );
+    Ok(())
+}
+
 pub(super) fn check(repo: &std::path::Path, source: &Value) -> Result<()> {
     let manifest = super::parse_manifest(&serde_json::to_vec(source)?)?;
     validate_manifest(&manifest)?;
@@ -244,5 +268,45 @@ pub(super) fn check(repo: &std::path::Path, source: &Value) -> Result<()> {
     );
     check_dependencies(&gates)?;
     check_commands(&gates)?;
+    check_precheck_convergence_partition(&gates)?;
     cargo_test_roots::check(repo, &manifest.gates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_prechecks_split_keeps_complete_convergence_coverage() {
+        let manifest = super::super::parse_manifest(include_bytes!(
+            "../../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .unwrap();
+        let check = |gates: &[GateDefinition]| {
+            check_precheck_convergence_partition(
+                &gates.iter().map(|gate| (gate.id.as_str(), gate)).collect(),
+            )
+        };
+        assert!(check(&manifest.gates).is_ok());
+        let index = manifest
+            .gates
+            .iter()
+            .position(|gate| gate.id == WORKFLOW_CONVERGENCE_ID)
+            .unwrap();
+        for mutation in [
+            |gate: &mut GateDefinition| {
+                gate.command.pop();
+            },
+            |gate: &mut GateDefinition| gate.depends_on.clear(),
+            |gate: &mut GateDefinition| gate.impact_inputs = Some(vec!["docs/**".into()]),
+            |gate: &mut GateDefinition| gate.minimum_profile = "strict".into(),
+        ] {
+            let mut changed = manifest.gates.clone();
+            mutation(&mut changed[index]);
+            assert!(check(&changed).is_err());
+        }
+        let mut omitted = manifest.gates;
+        omitted.remove(index);
+        assert!(check(&omitted).is_err());
+    }
 }

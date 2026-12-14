@@ -48,3 +48,11 @@ macro_rules! selected_preflight_gate_is_pending {
 }
 
 pub(crate) use selected_preflight_gate_is_pending;
+
+macro_rules! may_accept_local_behavior_handoff {
+    ($all_inputs_mapped:expr, $all_selected_executed:expr) => {
+        $all_inputs_mapped && $all_selected_executed
+    };
+}
+
+pub(crate) use may_accept_local_behavior_handoff;

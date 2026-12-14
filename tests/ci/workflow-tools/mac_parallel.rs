@@ -28,11 +28,7 @@ fn plan(authority: bool) -> Result<i32> {
     if authority {
         fs::create_dir(&authority_dir)?;
     }
-    let host = match env::consts::ARCH {
-        "aarch64" => "aarch64-apple-darwin",
-        "x86_64" => "x86_64-apple-darwin",
-        _ => return Err("unsupported Mac workspace architecture".into()),
-    };
+    let host = native_host()?;
     let metadata = temp.join("mac-metadata.json");
     let output = fs::File::create_new(&metadata)?;
     require_success(
@@ -72,11 +68,21 @@ fn plan(authority: bool) -> Result<i32> {
         .arg(&population)
         .arg(&cargo);
     bind_args(&mut command)?;
-    require_success(command.arg(&local))?;
+    command.arg(&local);
+    if !authority {
+        command
+            .arg(env::var("MAC_ROLE")?)
+            .arg(path("CI_MAC_WARNING_RUNNER")?);
+    }
+    require_success(&mut command)?;
     if authority {
         fs::copy(
             local.join("inventory.json"),
             authority_dir.join("inventory.json"),
+        )?;
+        fs::copy(
+            local.join("portable-capsule.json"),
+            authority_dir.join("portable-capsule.json"),
         )?;
         fs::copy(
             local.join("scanner.json"),
@@ -84,6 +90,22 @@ fn plan(authority: bool) -> Result<i32> {
         )?;
     }
     Ok(0)
+}
+
+fn native_host() -> Result<&'static str> {
+    match env::consts::ARCH {
+        "aarch64" => Ok("aarch64-apple-darwin"),
+        "x86_64" => Ok("x86_64-apple-darwin"),
+        _ => Err("unsupported Mac workspace architecture".into()),
+    }
+}
+
+pub(super) fn fetch() -> Result<i32> {
+    status(
+        Command::new(path("CI_MAC_CARGO")?)
+            .current_dir(path("GITHUB_WORKSPACE")?)
+            .args(["fetch", "--locked", "--target", native_host()?]),
+    )
 }
 
 pub(super) fn authority() -> Result<i32> {

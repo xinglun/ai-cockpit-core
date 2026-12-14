@@ -118,7 +118,14 @@ pub(super) fn emit(repo: &Path, route: &Value, current: &Value) -> Result<()> {
 
     let windows = [
         ("boundaries", decision.windows_boundaries),
-        ("repository-library", decision.windows_repository_library),
+        (
+            "repository-library-lifecycle",
+            decision.windows_repository_library,
+        ),
+        (
+            "repository-library-remaining",
+            decision.windows_repository_library,
+        ),
     ]
     .into_iter()
     .filter_map(|(suite, needed)| needed.then_some(suite))

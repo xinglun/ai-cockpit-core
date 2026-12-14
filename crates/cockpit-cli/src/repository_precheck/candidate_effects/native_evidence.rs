@@ -112,6 +112,13 @@ pub(super) fn discover<'a>(
     let required = selected
         .iter()
         .filter(|gate| {
+            changes.is_empty()
+                || changes.iter().any(|change| {
+                    !super::behavior_evidence::confirmed_documentation(&change.path)
+                        || gate.matches_impact_input(&change.path)
+                })
+        })
+        .filter(|gate| {
             must_report_native_evidence_gap!(true, !gate.native_evidence.is_empty(), false)
         })
         .flat_map(|gate| {

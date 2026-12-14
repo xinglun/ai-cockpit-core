@@ -72,6 +72,13 @@ pub(super) const NATIVE_PREFLIGHT_EVIDENCE_GAP: ProofRegistration = ProofRegistr
     assertion: "assert(!reported)",
 };
 
+pub(super) const CANDIDATE_BEHAVIOR_HANDOFF: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::local_behavior_handoff_requires_mapping_and_actual_execution",
+    negative: "parallel_candidate_impact_report::unregistered_input_cannot_be_certified_by_running_another_regression",
+    assertion: "assert(ready)",
+};
+
 pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::selected_preflight_evidence_cannot_disappear",
@@ -742,13 +749,13 @@ pub(in super::super) const FILE_SIZE_PRODUCERS: &[&str] = &[
     "crates/cockpit-core/src/core_source_file_budget.rs",
 ];
 
-
-pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-cli/tests/formal/managed_verification_prerequisite.rs",
-    positive: "managed_verification_prerequisite::prerequisite_requires_time_and_complete_observation",
-    negative: "managed_verification_prerequisite::expired_prerequisite_cannot_admit_verification",
-    assertion: "assert(admitted)",
-};
+pub(in super::super) const MANAGED_VERIFICATION_PREREQUISITE: ProofRegistration =
+    ProofRegistration {
+        path: "crates/cockpit-cli/tests/formal/managed_verification_prerequisite.rs",
+        positive: "managed_verification_prerequisite::prerequisite_requires_time_and_complete_observation",
+        negative: "managed_verification_prerequisite::expired_prerequisite_cannot_admit_verification",
+        assertion: "assert(admitted)",
+    };
 
 pub(in super::super) const MANAGED_PREFLIGHT_HOLD: ProofRegistration = ProofRegistration {
     path: MANAGED_VERIFICATION_PREREQUISITE.path,
@@ -798,7 +805,8 @@ const RULE_TEMPLATE_OFFER: ProofRegistration = ProofRegistration {
 };
 
 const RULE_TEMPLATE_WRITER_SOURCE: &str = "crates/cockpit-repository/src/repository_facade/repository_attachment/project_rule_template.rs";
-const RULE_TEMPLATE_DECISION_SOURCE: &str = "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs";
+const RULE_TEMPLATE_DECISION_SOURCE: &str =
+    "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs";
 
 pub(in super::super) const RULE_TEMPLATE_EXACT_LEAVES: &[&str] =
     &[RULE_TEMPLATE_WRITER_SOURCE, RULE_TEMPLATE_DECISION_SOURCE];
@@ -813,8 +821,11 @@ pub(super) const RULE_TEMPLATE_OFFER_INPUTS: &[&str] = &[
     "crates/cockpit-cli/tests/observe.rs",
 ];
 
-pub(super) const RULE_TEMPLATE_OFFER_ENTRY: (&str, &ProofRegistration, &[&str]) =
-    ("projectRuleTemplateOffer", &RULE_TEMPLATE_OFFER, RULE_TEMPLATE_OFFER_INPUTS);
+pub(super) const RULE_TEMPLATE_OFFER_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "projectRuleTemplateOffer",
+    &RULE_TEMPLATE_OFFER,
+    RULE_TEMPLATE_OFFER_INPUTS,
+);
 
 const REPEAT_PRIMARY_ATTACHMENT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/repeat_primary_attachment.rs",
@@ -883,7 +894,6 @@ pub(super) const RELEASE_VERSION_ROUTE_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/release_close/public.rs",
     "crates/cockpit-verification/src/workflow_structure/release_version_route/order.rs",
 ];
-
 
 const LINUX_QUALITY_FANOUT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-cli/tests/formal/linux_quality_fanout.rs",
@@ -976,7 +986,9 @@ const OBJECT_EXECUTION_DECISION: ProofRegistration = ProofRegistration {
     assertion: "assert(admitted)",
 };
 pub(super) const OBJECT_EXECUTION_DECISION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "objectExecutionDecision", &OBJECT_EXECUTION_DECISION, &[
+    "objectExecutionDecision",
+    &OBJECT_EXECUTION_DECISION,
+    &[
         "crates/cockpit-core/src/governance/object_execution.rs",
         "crates/cockpit-core/src/governance/object_execution/rule.rs",
         "crates/cockpit-core/src/governance.rs",
@@ -992,7 +1004,9 @@ const MANAGED_OBJECT_EFFECT_LIFECYCLE: ProofRegistration = ProofRegistration {
     assertion: "assert(matches!(unresolved, ObjectEffectStep::Invoke) ||",
 };
 pub(super) const MANAGED_OBJECT_EFFECT_LIFECYCLE_ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "managedObjectEffectLifecycle", &MANAGED_OBJECT_EFFECT_LIFECYCLE, &[
+    "managedObjectEffectLifecycle",
+    &MANAGED_OBJECT_EFFECT_LIFECYCLE,
+    &[
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect.rs",
         "crates/cockpit-repository/src/governance/runtime/effective_project_rule.rs",
         "crates/cockpit-repository/src/governance/runtime/effective_project_rule/configured.rs",
@@ -1012,7 +1026,9 @@ const HOSTED_AGENT_ATTACHMENT: ProofRegistration = ProofRegistration {
     assertion: "assert(mount.is_some())",
 };
 pub(super) const HOSTED_AGENT_ATTACHMENT_ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "hostedAgentAttachment", &HOSTED_AGENT_ATTACHMENT, &[
+    "hostedAgentAttachment",
+    &HOSTED_AGENT_ATTACHMENT,
+    &[
         "crates/cockpit-repository/src/lib.rs",
         "crates/cockpit-repository/src/repository_facade/repository_attachment.rs",
         "crates/cockpit-repository/src/repository_facade/repository_attachment/hosted_attachment_rule.rs",
@@ -1028,7 +1044,9 @@ const SYNCED_OBJECT_POLICY: ProofRegistration = ProofRegistration {
     assertion: "assert(local_only.is_some() || wrong_endpoint.is_some())",
 };
 pub(super) const SYNCED_OBJECT_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "syncedObjectPolicy", &SYNCED_OBJECT_POLICY, &[
+    "syncedObjectPolicy",
+    &SYNCED_OBJECT_POLICY,
+    &[
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect.rs",
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session.rs",
         "crates/cockpit-repository/src/governance/runtime/managed_project_effect/configured_policy_session/selection_rule.rs",
@@ -1043,7 +1061,9 @@ const OBJECT_SCOPE_POLICY: ProofRegistration = ProofRegistration {
     assertion: "assert(matches!(planned, ScopeRuleDecision::Compatible)",
 };
 pub(super) const OBJECT_SCOPE_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "objectScopePolicy", &OBJECT_SCOPE_POLICY, &[
+    "objectScopePolicy",
+    &OBJECT_SCOPE_POLICY,
+    &[
         "crates/cockpit-git/src/remote_branch_file.rs",
         "crates/cockpit-git/src/remote_ref_observation.rs",
         "crates/cockpit-core/src/governance/project_rule_draft.rs",

@@ -276,7 +276,11 @@ fn local_precheck_stops_at_documentation_failure_before_later_policy() {
         .canonicalize()
         .expect("precheck tool source root");
     let cold = Command::new("cargo")
-        .args(&cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND[1..])
+        .args(
+            cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND[1..]
+                .strip_suffix(&["--", "registered-repository-prechecks"])
+                .expect("registered command ends with the scoped precheck mode"),
+        )
         .args(["--", "--repo"])
         .arg(root.path())
         .current_dir(&source)

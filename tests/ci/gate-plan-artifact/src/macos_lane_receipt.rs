@@ -192,17 +192,17 @@ fn check_command(plan: &Value, lane: &str, expected: &Namespace) -> Result<()> {
         })
         .collect::<Result<BTreeSet<_>>>()?;
     let mut actual = BTreeSet::new();
-    let mut pairs = argv[5..].chunks_exact(2);
-    for pair in &mut pairs {
-        let flag = pair[0].as_str().context("invalid Mac role selector")?;
-        let target = pair[1].as_str().context("invalid Mac role target")?;
+    let (pairs, remainder) = argv[5..].as_chunks::<2>();
+    for [flag, target] in pairs {
+        let flag = flag.as_str().context("invalid Mac role selector")?;
+        let target = target.as_str().context("invalid Mac role target")?;
         ensure!(
             actual.insert((flag.to_owned(), target)),
             "duplicate Mac role selector"
         );
     }
     ensure!(
-        pairs.remainder().is_empty() && actual == exact,
+        remainder.is_empty() && actual == exact,
         "Mac role selectors differ from authoritative namespace"
     );
     Ok(())
@@ -484,6 +484,40 @@ pub(super) fn aggregate(mut args: impl Iterator<Item = std::ffi::OsString>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_command_requires_exact_unique_selector_pairs() {
+        let expected = Namespace::from([
+            (
+                ("cockpit-cli".into(), "alpha".into(), "test".into()),
+                ("test".into(), Vec::new()),
+            ),
+            (
+                ("cockpit-cli".into(), "beta".into(), "bin".into()),
+                ("bin".into(), Vec::new()),
+            ),
+        ]);
+        let check = |selectors: &[&str]| {
+            let mut argv = vec![
+                "/tools/cargo",
+                "test",
+                "--locked",
+                "--offline",
+                "--workspace",
+            ];
+            argv.extend_from_slice(selectors);
+            check_command(
+                &serde_json::json!({"command": argv}),
+                "harness-a",
+                &expected,
+            )
+        };
+
+        assert!(check(&["--bin", "beta", "--test", "alpha"]).is_ok());
+        assert!(check(&["--test", "alpha", "--bin", "beta", "--test"]).is_err());
+        assert!(check(&["--test", "alpha", "--test", "alpha"]).is_err());
+        assert!(check(&["--test", "alpha", "--bin", "other"]).is_err());
+    }
 
     #[test]
     fn portable_binding_ignores_authoritative_inventory_raw_path_hash() {
