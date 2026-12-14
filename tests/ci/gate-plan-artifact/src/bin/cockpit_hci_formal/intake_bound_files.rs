@@ -753,6 +753,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/tests/lifecycle.rs",
     "crates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs",
     BATCH_AUTHORITY_INHERITANCE.path,
+    PARENT_EFFECT_BUDGET.path,
     "crates/cockpit-repository/src/authorization_rules.rs",
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-repository/src/governance_controls.rs",

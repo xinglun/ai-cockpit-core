@@ -42,11 +42,6 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &RULE_CASES_UNEXECUTED,
     ),
     (
-        "cockpit_verus_negative_legacy_tier_replay",
-        "negativeLegacyTierReplay",
-        &LEGACY_TIER_REPLAY,
-    ),
-    (
         "cockpit_verus_negative_managed_timeout_binding",
         "negativeManagedTimeoutBinding",
         &MANAGED_TIMEOUT_RECONCILIATION,

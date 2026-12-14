@@ -1151,3 +1151,16 @@ fn scenario_completion_registration_requires_blocked_and_ordinary_controls() {
             .any(|(name, _)| *name == "scenarioCoverageRecord"));
     }
 }
+
+#[test]
+fn parent_effect_budget_proof_is_content_bound_and_selected_by_exact_inputs() {
+    let path = "crates/cockpit-core/tests/formal/parent_effect_budget.rs";
+    let model = "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs";
+    let runtime = "crates/cockpit-core/src/governance/parent_effect_budget.rs";
+    assert_eq!(keys(Route::Quality, Some(&[path])), ["parentEffectBudget"]);
+    for input in [path, model, runtime] {
+        assert!(BOUND_FILES.contains(&input), "unbound parent budget input: {input}");
+        assert!(keys(Route::Quality, Some(&[input])).contains(&"parentEffectBudget"));
+    }
+    assert!(keys(Route::Release, Some(&[])).contains(&"parentEffectBudget"));
+}

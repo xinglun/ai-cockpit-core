@@ -132,6 +132,17 @@ const BATCH_AUTHORITY_INHERITANCE: ProofRegistration = ProofRegistration {
     negative: "authorization_inheritance::withdrawn_parent_can_inherit",
     assertion: "assert(result is Active)",
 };
+const PARENT_EFFECT_BUDGET: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/parent_effect_budget.rs",
+    positive: "parent_effect_budget::one_atomic_no_replace_install_admits_at_most_one_sibling",
+    negative: "parent_effect_budget::an_unknown_or_retaken_attempt_cannot_reopen_the_parent_debit",
+    assertion: "assert(retry == ParentSpendDecision::InvokeOnce)",
+};
+const PARENT_EFFECT_BUDGET_PRODUCERS: &[&str] = &[
+    "crates/cockpit-core/src/governance/parent_effect_budget.rs",
+    "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs",
+    "crates/cockpit-repository/src/rule_runtime_attempt_journal/parent_spend.rs",
+];
 const ARCHIVED_VERIFICATION_DERIVATIVE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/archived_derivative.rs",
     positive: "archived_derivative::may_publish_exact_native_derivative",

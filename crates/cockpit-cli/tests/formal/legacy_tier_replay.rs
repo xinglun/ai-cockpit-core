@@ -13,7 +13,7 @@ verus! {
         allows_legacy_tier_replay!(legacy_manifest, legacy_receipt)
     }
 
-    #[cfg(cockpit_verus_negative_legacy_tier_replay)]
+    #[cfg(cockpit_verus_negative)]
     fn old_receipt_cannot_apply_a_tier_to_a_current_manifest() {
         let allowed = tier_inputs_require_both_historical_formats(false, true);
         proof { assert(allowed); }

@@ -1860,6 +1860,11 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         VERIFICATION_RESTART_PRODUCERS,
     ),
     (
+        "parentEffectBudget",
+        &PARENT_EFFECT_BUDGET,
+        PARENT_EFFECT_BUDGET_PRODUCERS,
+    ),
+    (
         "batchAuthorityInheritance",
         &BATCH_AUTHORITY_INHERITANCE,
         BATCH_AUTHORITY_PRODUCERS,
