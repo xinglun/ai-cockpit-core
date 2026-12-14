@@ -287,6 +287,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "930e97020644fb8c8660b8b5fe22d365da500e8668501239759fb0f0ffa6508a",
     ),
     (
+        "crates/cockpit-core/src/governance/object_execution/rule.rs",
+        "governance::object_execution::rule",
+        "project_rule_readback",
+        "50f9d7918e22074f18428e3b4c1e10b856ede06eae90fea0ea64f875a7d1f1c5",
+    ),
+    (
         "crates/cockpit-core/src/governance/object_execution/scope_rule.rs",
         "governance::object_execution::scope_rule",
         "propose_scope_rule",
@@ -801,6 +807,46 @@ pub(super) fn explicit_child(parent: &str, item: &ItemMod) -> Option<(&'static s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_rule_readback_macro_requires_exact_scope_and_tokens() {
+        let relative = "crates/cockpit-core/src/governance/object_execution/rule.rs";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scope = [
+            "governance".into(),
+            "object_execution".into(),
+            "rule".into(),
+        ];
+        let source = fs::read_to_string(repo.join(relative)).unwrap();
+        let parse = |text: &str| {
+            syn::parse_file(text)
+                .unwrap()
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    syn::Item::Macro(item)
+                        if item
+                            .ident
+                            .as_ref()
+                            .is_some_and(|name| name == "project_rule_readback") =>
+                    {
+                        Some(item)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let exact = parse(&source);
+        assert!(
+            reviewed_macro(relative, &scope, &exact),
+            "audited macro enrollment requires canonical digest {}",
+            canonical_macro_digest(&exact)
+        );
+        let substituted = source.replace("$host && $digest && $effect", "$host && $effect");
+        assert_ne!(source, substituted);
+        assert!(!reviewed_macro(relative, &scope, &parse(&substituted)));
+        assert!(!reviewed_macro(relative, &scope[..2], &exact));
+    }
 
     #[test]
     fn dependency_cycle_consumer_macro_requires_exact_scope_and_tokens() {
