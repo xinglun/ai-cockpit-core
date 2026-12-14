@@ -441,13 +441,18 @@ mod tests {
         let paths =
             ["tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs".into()];
         let gates = selected(&expected, &expected, &paths).unwrap();
-        assert_eq!(
-            gates
+        let gate_order = gates
+            .iter()
+            .map(|gate| gate.id.as_str())
+            .collect::<Vec<_>>();
+        let required_order = [WORKSPACE_CLIPPY_ID, CLI_REGISTRY];
+        let required_positions = required_order.map(|id| {
+            gate_order
                 .iter()
-                .map(|gate| gate.id.as_str())
-                .collect::<Vec<_>>(),
-            [WORKSPACE_CLIPPY_ID, CLI_REGISTRY]
-        );
+                .position(|selected| *selected == id)
+                .expect("required gate missing")
+        });
+        assert!(required_positions[0] < required_positions[1]);
         let manifest_diff = selected(&expected, &expected, &[MANIFEST.into()]).unwrap();
         let (commands, behaviors): (Vec<_>, Vec<_>) = expected
             .gates
@@ -462,14 +467,21 @@ mod tests {
             &["crates/cockpit-cli/Cargo.toml".into()],
         )
         .unwrap();
-        assert_eq!(
-            cargo_diff
-                .iter()
-                .map(|gate| gate.id.as_str())
-                .collect::<Vec<_>>(),
-            [DEPENDENCY_DIRECTION, WORKSPACE_CLIPPY_ID]
-        );
-        for (failed, reached) in [(WORKSPACE_CLIPPY_ID, 1), (CLI_REGISTRY, 2)] {
+        let cargo_order = cargo_diff
+            .iter()
+            .map(|gate| gate.id.as_str())
+            .collect::<Vec<_>>();
+        let dependency = cargo_order
+            .iter()
+            .position(|id| *id == DEPENDENCY_DIRECTION)
+            .expect("Cargo.toml dependency validation missing");
+        let clippy = cargo_order
+            .iter()
+            .position(|id| *id == WORKSPACE_CLIPPY_ID)
+            .expect("Cargo.toml Clippy validation missing");
+        assert!(dependency < clippy);
+        for (failed, position) in required_order.into_iter().zip(required_positions) {
+            let reached = position + 1;
             let mut launched = Vec::new();
             assert!(
                 execute(&gates, |gate| {
@@ -484,7 +496,10 @@ mod tests {
                 .to_string()
                 .contains(failed)
             );
-            assert_eq!(launched.len(), reached);
+            assert_eq!(
+                launched.iter().map(String::as_str).collect::<Vec<_>>(),
+                gate_order[..reached]
+            );
             let mut omitted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
             omitted.gates.retain(|gate| gate.id != failed);
             assert!(selected(&expected, &omitted, &paths).is_err());

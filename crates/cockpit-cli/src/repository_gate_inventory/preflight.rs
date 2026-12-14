@@ -305,27 +305,63 @@ fn run_check_with_evidence(
         .filter(|value| value.complete)
         .context("candidate check output capture is incomplete")?;
     let (stdout, stderr) = task_output_capture_paths(capture.path(), id);
-    if let Some(contract) = contract
-        && record.exit_code == Some(0)
-    {
+    let code = record.exit_code.unwrap_or(1);
+    let captured_tests = if let Some(contract) = contract {
         let content = crate::native_gate_execution::read_capture(
             &stdout,
             &capture_record.stdout,
             capture_record.max_bytes,
         )?;
-        if let Err(reason) = require_captured_cargo_tests(id, &contract, &content) {
+        if code == 0
+            && let Err(reason) = require_captured_cargo_tests(id, &contract, &content)
+        {
             return Ok((1, reason.to_string()));
         }
-    }
+        (code != 0).then_some(content)
+    } else {
+        None
+    };
+    let failed_stdout = captured_tests
+        .as_deref()
+        .and_then(|content| std::str::from_utf8(content).ok())
+        .map(crate::no_warnings::strip_ansi_csi);
+    let failed_tests = failed_stdout
+        .as_deref()
+        .map_or_else(Vec::new, failed_libtest_names);
     let bytes = crate::native_gate_execution::read_capture(
         &stderr,
         &capture_record.stderr,
         capture_record.max_bytes,
     )?;
-    Ok((
-        record.exit_code.unwrap_or(1),
-        String::from_utf8_lossy(&bytes).trim().to_owned(),
-    ))
+    Ok((code, failure_summary(&bytes, &failed_tests)))
+}
+
+fn failed_libtest_names(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... FAILED"))
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 256
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_:.-".contains(&byte))
+        })
+        .take(8)
+        .collect()
+}
+
+fn failure_summary(stderr: &[u8], tests: &[&str]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    if tests.is_empty() {
+        stderr.trim().to_owned()
+    } else {
+        format!(
+            "failed Cargo tests: {}\n{}",
+            tests.join(", "),
+            stderr.trim()
+        )
+    }
 }
 
 fn require_captured_cargo_tests(id: &str, command: &[String], stdout: &[u8]) -> Result<()> {
@@ -748,6 +784,19 @@ fn preflight(mut options: Options) -> Result<i32> {
 
 #[cfg(test)]
 mod candidate_pr_base_tests {
+    #[test]
+    fn candidate_failure_identifies_failed_cases_without_echoing_stdout_payload() {
+        let stdout = "running 2 tests\n\ntest scope::passed ... ok\ntest scope::denied ... FAILED\npanic payload not for diagnostics\ntest disguised secret payload ... FAILED\n";
+        let colored = stdout.replace("FAILED", "\u{1b}[31mFAILED\u{1b}[0m");
+        assert_eq!(
+            failed_libtest_names(&crate::no_warnings::strip_ansi_csi(&colored)),
+            ["scope::denied"]
+        );
+        assert_eq!(failed_libtest_names(stdout), ["scope::denied"]);
+        let summary = failure_summary(b"cargo exit 101", &failed_libtest_names(stdout));
+        assert_eq!(summary, "failed Cargo tests: scope::denied\ncargo exit 101");
+    }
+
     use super::*;
     use std::fs;
 
