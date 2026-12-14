@@ -1649,9 +1649,15 @@ fn workflow_warning_policy_requires_rustdoc_clippy_and_bounded_release_checks() 
         ),
         (
             ".github/workflows/ci.yml",
-            "components: clippy",
+            "components: clippy, rustfmt",
             "components: rustfmt",
-            "Windows suite must install the Clippy component",
+            "Windows suite must install the Clippy and Rustfmt components before local parallelism",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "components: clippy, rustfmt",
+            "components: clippy",
+            "Windows suite must install the Clippy and Rustfmt components before local parallelism",
         ),
         (
             ".github/workflows/ci.yml",
