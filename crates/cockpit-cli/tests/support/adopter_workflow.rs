@@ -29,27 +29,13 @@ fn ordered(mut text: &str, tokens: &[&str]) {
 }
 
 pub fn assert_release_source_routes(workflow: &str) {
-    for (name, step, operation) in [
+    for (name, role, operation) in [
         (
             "staged_adopter_acceptance",
-            "Run staged candidate adopter acceptance",
-            "dispatch-staged install run",
+            "staged_pair",
+            "run-staged-pair",
         ),
-        (
-            "staged_adopter_upgrade_acceptance",
-            "Run public-to-staged N-1 acceptance",
-            "dispatch-staged upgrade run",
-        ),
-        (
-            "adopter_acceptance",
-            "Run public Release adopter acceptance",
-            "cockpit-ci-verify-release-helper\" public-install",
-        ),
-        (
-            "adopter_upgrade_acceptance",
-            "Run public-artifact N-1 upgrade acceptance",
-            "cockpit-ci-verify-release-helper\" public-upgrade",
-        ),
+        ("adopter_acceptance", "public_pair", "run-public-pair"),
     ] {
         let block = job(workflow, name);
         ordered(
@@ -60,18 +46,18 @@ pub fn assert_release_source_routes(workflow: &str) {
                 "path: release-source",
             ],
         );
-        if name.starts_with("staged_") {
+        if role == "staged_pair" {
             ordered(
                 block,
                 &[
                     "id: download_staged_driver",
                     "id: verify_staged_driver",
                     "id: install_staged_driver",
-                    step,
+                    "id: staged_pair",
                 ],
             );
         }
-        let (_, block) = block.split_once(step).expect(step);
+        let (_, block) = block.split_once(&format!("id: {role}\n")).expect(role);
         let step = block
             .split_once("\n      - ")
             .map_or(block, |(step, _)| step);
@@ -79,24 +65,19 @@ pub fn assert_release_source_routes(workflow: &str) {
             step.contains("GH_TOKEN:"),
             "{name}: missing provider binding"
         );
-        if name.starts_with("staged_") {
-            ordered(
-                step,
-                &[
-                    "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
-                    operation,
-                ],
-            );
-        } else {
-            assert!(
-                step.contains(operation),
-                "{name}: missing Rust acceptance driver"
-            );
+        if role == "staged_pair" {
+            assert!(step.contains(
+                "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}"
+            ));
         }
+        assert!(
+            step.contains(operation),
+            "{name}: missing Rust acceptance driver"
+        );
     }
 
     let staged = PUBLIC_DRIVER
-        .split_once("fn dispatch_staged(")
+        .split_once("fn staged_command(")
         .unwrap()
         .1
         .split_once("\n}\n")
@@ -105,14 +86,29 @@ pub fn assert_release_source_routes(workflow: &str) {
     ordered(
         staged,
         &[
-            "verified_workflow_release_helper(root)?",
-            "Command::new(root.join(",
+            "staged_adopter_acceptance",
+            "staged_adopter_upgrade_acceptance",
+            r#"Command::new(root.join("tools/cockpit-release"))"#,
             r#"args(["run-staged-acceptance", "--stage", contract])"#,
             r#".arg("--source-repo")"#,
             r#".arg(root.join("release-source"))"#,
-            "command.exec()",
         ],
     );
+    let staged_pair = PUBLIC_DRIVER.split_once("fn run_staged_pair(").unwrap().1;
+    ordered(
+        staged_pair,
+        &[
+            "verified_workflow_release_helper(root)?",
+            r#"command("install", "run", "INSTALL_RESUME_ACCEPTANCE")?"#,
+            r#"command("upgrade", upgrade, "UPGRADE_RESUME_ACCEPTANCE")?"#,
+        ],
+    );
+    assert!(PUBLIC_DRIVER.contains("public_acceptance_pair::launch(Path::new(&root))"));
+    let public_pair =
+        include_str!("../../../../tests/ci/gate-plan-artifact/src/public_acceptance_pair.rs");
+    assert!(public_pair.contains(r#""public-install""#));
+    assert!(public_pair.contains(r#""public-upgrade""#));
+
     let dispatch = PUBLIC_DRIVER
         .split_once("fn dispatch_public(")
         .expect("missing public acceptance dispatch")

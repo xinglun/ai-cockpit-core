@@ -2479,7 +2479,7 @@ fn check_manual_upgrade_target(workflow: &str) -> Result<()> {
         });
         if target_bindings.next() != Some(binding.as_str()) || target_bindings.next().is_some() {
             bail!(
-                "release gate policy failure: {step} must use the manual upgrade target and its default"
+                "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default"
             );
         }
     }

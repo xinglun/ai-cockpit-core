@@ -1466,12 +1466,12 @@ fn release_matrix_checks_the_existing_supported_targets() {
         (
             wrong_binding,
             1,
-            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+            "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default",
         ),
         (
             duplicate_binding,
             1,
-            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+            "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default",
         ),
         (
             missing_smoke_target,
