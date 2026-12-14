@@ -836,6 +836,11 @@ fn execute_registered_gate(
         });
     }
     let capture_gate = |mut command: Command| {
+        command.envs(
+            crate::native_gate_execution::registered_test_environment::for_cargo_tests(
+                &gate.command,
+            )?,
+        );
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
             ensure!(
                 gate.command.iter().map(String::as_str).eq(

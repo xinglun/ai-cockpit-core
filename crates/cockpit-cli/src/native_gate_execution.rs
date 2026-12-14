@@ -23,6 +23,7 @@ use crate::workspace_package_runner::{
 
 #[path = "mixed_governance_paired_gate.rs"]
 pub(crate) mod mixed_governance_paired_gate;
+pub(crate) mod registered_test_environment;
 
 struct Request {
     repository: PathBuf,
@@ -619,7 +620,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .with_current_dir(&repository)
         .with_nonreusable_timeout(timeout)
         .map_err(anyhow::Error::msg)?;
-        let mut environment = Vec::new();
+        let mut environment = registered_test_environment::for_cargo_tests(&gate.command)?;
         if request.workspace_shard.is_some() {
             environment.push(("WORKSPACE_TEST_SCHEDULE".into(), "independent".into()));
         }

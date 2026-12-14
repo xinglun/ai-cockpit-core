@@ -285,10 +285,15 @@ fn run_check_with_evidence(
     } else {
         None
     };
+    let environment = contract.as_ref().map_or_else(
+        || Ok(Vec::new()),
+        |argv| crate::native_gate_execution::registered_test_environment::for_cargo_tests(argv),
+    )?;
     let command =
         VerificationCommand::new(id, executable, args, VerificationReusePolicy::NeverReuse)
             .with_current_dir(repo)
-            .with_timeout_seconds(timeout);
+            .with_timeout_seconds(timeout)
+            .with_environment(environment);
     let result = crate::native_gate_execution::run_supervised_command(command, capture.path())?;
     let [record] = result.execution_records.as_slice() else {
         bail!("candidate check {id} did not return one execution record");

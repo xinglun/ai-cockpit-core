@@ -139,7 +139,14 @@ pub(crate) fn run_until_with_cargo(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?;
-    let compile_capture = run_supervised_command_until(compile, pin.path(), deadline)?;
+    let test_environment = super::registered_test_environment::for_cargo_tests(
+        &profile.command().map(str::to_owned).collect::<Vec<_>>(),
+    )?;
+    let compile_capture = run_supervised_command_until(
+        compile.with_environment(test_environment.clone()),
+        pin.path(),
+        deadline,
+    )?;
     if let Some(stop) = stopped(&compile_capture, COMPILE_NODE) {
         if stop.cleanup_uncertain {
             let _retained_capture = pin.keep();
@@ -178,7 +185,7 @@ pub(crate) fn run_until_with_cargo(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?
-    .with_environment(environment);
+    .with_environment(test_environment.into_iter().chain(environment).collect());
     let receipt = run_supervised_command_until(run, capture, deadline)?;
     if let Some(stop) = stopped(&receipt, profile.id()) {
         if stop.cleanup_uncertain {
