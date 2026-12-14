@@ -527,13 +527,14 @@ fn run_pre_push_regressions(repository: &Path, work_item: &str) -> i32 {
 fn check_pre_push_regressions(repository: &Path, work_item: &str) -> anyhow::Result<i32> {
     use anyhow::{Context, ensure};
     use cockpit_repository::pre_push_regression_plan;
+    use cockpit_verification::gate_plan::NativeExecutionHost;
+    let host = NativeExecutionHost::current();
     let plan = pre_push_regression_plan(repository, work_item)?;
     for check in &plan.checks {
-        if !check.can_execute_on(std::env::consts::OS) {
+        if !check.can_execute_on(host) {
             let platform = check
-                .native_platform
-                .context("platform-scoped regression has no native host")?
-                .as_os();
+                .required_native_label()
+                .context("native-scoped regression has no native requirement")?;
             eprintln!(
                 "Affected regression {} pending native {platform} execution",
                 check.id

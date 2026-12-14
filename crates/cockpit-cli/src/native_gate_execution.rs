@@ -298,16 +298,9 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             .map(String::as_str)
             .eq(crate::repository_gate_inventory::COORDINATION_PROCESS_GATE_COMMAND)
     {
-        let runtime = std::env::current_exe()
-            .context("resolve development coordination Runtime")?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("development coordination Runtime path must be UTF-8"))?;
-        let mut command = declared;
-        *command
-            .last_mut()
-            .context("coordination Runtime argument is missing")? = runtime;
-        command
+        let runtime =
+            std::env::current_exe().context("resolve development coordination Runtime")?;
+        cockpit_cli::cross_wi_acceptance::bind_registered_runtime(&declared, &runtime)?
     } else if request.gate_id == cockpit_verification::gate_plan::WORKFLOW_CONVERGENCE_ID
         && gate
             .command

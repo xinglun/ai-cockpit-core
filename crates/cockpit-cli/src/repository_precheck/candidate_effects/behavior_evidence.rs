@@ -1,7 +1,8 @@
 use crate::local_repository_gates::impact_handoff_rule::may_accept_local_behavior_handoff;
 use cockpit_core::core_source_file_budget::BudgetClass;
 use cockpit_verification::gate_plan::{
-    CandidatePreflightKind, GateDefinition, GateManifest, NativeEvidencePlatform, PrePushRegression,
+    CandidatePreflightKind, GateDefinition, GateManifest, NativeEvidencePlatform,
+    NativeEvidenceTarget, NativeExecutionHost, PrePushRegression,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -19,7 +20,7 @@ struct Obligation<'a> {
 pub(super) struct Plan<'a> {
     obligations: Vec<Obligation<'a>>,
     unmapped: Vec<&'a str>,
-    host: &'static str,
+    host: NativeExecutionHost,
 }
 
 #[derive(Serialize)]
@@ -29,6 +30,7 @@ pub(super) struct Report<'a> {
     unmapped_behavior_inputs: Vec<&'a str>,
     behavior_evidence_state: State,
     behavior_execution_host: &'static str,
+    behavior_execution_target: Option<NativeEvidenceTarget>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +42,7 @@ struct Row<'a> {
     test_target: Option<&'a str>,
     exact_tests: &'a [String],
     required_native_host: Option<NativeEvidencePlatform>,
+    required_native_target: Option<NativeEvidenceTarget>,
     matched_inputs: &'a [&'a str],
     state: Observation,
 }
@@ -68,9 +71,18 @@ impl Check<'_> {
         }
     }
 
-    fn runnable(&self, host: &str) -> bool {
-        self.required_host()
-            .is_none_or(|platform| platform.as_os() == host)
+    fn required_target(&self) -> Option<NativeEvidenceTarget> {
+        match self {
+            Self::Gate(_) => None,
+            Self::Regression(regression) => regression.native_target,
+        }
+    }
+
+    fn runnable(&self, host: NativeExecutionHost) -> bool {
+        match self {
+            Self::Gate(_) => true,
+            Self::Regression(regression) => regression.can_execute_on(host),
+        }
     }
 
     fn id(&self) -> &str {
@@ -135,7 +147,7 @@ impl<'a> Plan<'a> {
         Self {
             obligations,
             unmapped,
-            host: std::env::consts::OS,
+            host: NativeExecutionHost::current(),
         }
     }
 
@@ -195,6 +207,7 @@ impl<'a> Plan<'a> {
                     test_target,
                     exact_tests,
                     required_native_host: item.check.required_host(),
+                    required_native_target: item.check.required_target(),
                     matched_inputs: &item.matched,
                     state,
                 }
@@ -202,7 +215,8 @@ impl<'a> Plan<'a> {
             .collect();
         Report {
             required_behavior_evidence,
-            behavior_execution_host: self.host,
+            behavior_execution_host: self.host.os(),
+            behavior_execution_target: self.host.target(),
             unmapped_behavior_inputs: self.unmapped.clone(),
             behavior_evidence_state: if pending {
                 State::Pending
@@ -295,7 +309,7 @@ mod tests {
         let changed =
             vec!["tests/ci/gate-plan-artifact/src/bin/macos_observation_plan/portable.rs".into()];
         let mut plan = Plan::discover(&manifest, &[], &changed, MANIFEST);
-        plan.host = "linux";
+        plan.host = NativeExecutionHost::from_target_facts("linux", "x86_64", true);
         assert!(plan.commands().next().is_none());
         let forged = ["mac_portable_role_units".to_owned()].into_iter().collect();
         let report = serde_json::to_value(plan.report(&forged)).unwrap();
@@ -305,8 +319,41 @@ mod tests {
             "pending_required_native_host"
         );
         assert!(plan.ready(&BTreeSet::new()));
-        plan.host = "macos";
+        plan.host = NativeExecutionHost::from_target_facts("macos", "x86_64", false);
         assert!(!plan.ready(&BTreeSet::new()));
         assert_eq!(plan.commands().next().unwrap().0, "mac_portable_role_units");
+    }
+    #[test]
+    fn release_smoke_requires_linux_x86_64_gnu_before_running_its_exact_test() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let changed = vec!["crates/cockpit-cli/tests/selected_smoke.rs".into()];
+        let mut plan = Plan::discover(&manifest, &[], &changed, MANIFEST);
+        let check = "cli_selected_linux_release_smoke_pre_push";
+        let verified = [check.to_owned()].into_iter().collect();
+        for host in [
+            NativeExecutionHost::from_target_facts("linux", "aarch64", true),
+            NativeExecutionHost::from_target_facts("linux", "x86_64", false),
+            NativeExecutionHost::from_target_facts("macos", "x86_64", false),
+        ] {
+            plan.host = host;
+            assert!(!plan.commands().any(|(id, _)| id == check));
+            let report = serde_json::to_value(plan.report(&verified)).unwrap();
+            assert_eq!(report["behaviorEvidenceState"], "pending");
+            let row = report["requiredBehaviorEvidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["checkId"] == check)
+                .unwrap();
+            assert_eq!(row["requiredNativeHost"], "linux");
+            assert_eq!(row["requiredNativeTarget"], "x86_64-unknown-linux-gnu");
+            assert_eq!(row["state"], "pending_required_native_host");
+        }
+        plan.host = NativeExecutionHost::from_target_facts("linux", "x86_64", true);
+        let (_, args) = plan.commands().find(|(id, _)| *id == check).unwrap();
+        assert!(args.ends_with(&[
+            "selected_linux_release_smoke_runs_the_verified_archive_executable".to_owned()
+        ]));
+        assert!(!plan.ready(&BTreeSet::new()));
     }
 }

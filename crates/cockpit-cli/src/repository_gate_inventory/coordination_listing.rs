@@ -5,20 +5,7 @@ use std::path::Path;
 
 use super::{Options, write_inventory};
 
-pub(crate) use cockpit_cli::cross_wi_acceptance::GATE_ID;
-pub(crate) const COMMAND: [&str; 11] = [
-    "cargo",
-    "run",
-    "--locked",
-    "--quiet",
-    "-p",
-    "cockpit-cli",
-    "--example",
-    "coordination_worktree_processes",
-    "--",
-    "--binary",
-    "target/release/ai-cockpit",
-];
+pub(crate) use cockpit_cli::cross_wi_acceptance::{COMMAND, GATE_ID};
 const MISSING: &str = "mandatory coordination gate missing from actual route";
 const COMMAND_DRIFT: &str = "coordination gate command or Runtime path drifted";
 

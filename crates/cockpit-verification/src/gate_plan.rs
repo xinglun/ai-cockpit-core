@@ -135,6 +135,8 @@ pub struct PrePushRegression {
     pub manifest_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_platform: Option<NativeEvidencePlatform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_target: Option<NativeEvidenceTarget>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub test_target: String,
     #[serde(default, skip_serializing_if = "PrePushTargetKind::is_integration")]
@@ -170,9 +172,18 @@ impl PrePushTargetKind {
 }
 
 impl PrePushRegression {
-    pub fn can_execute_on(&self, host: &str) -> bool {
+    pub fn can_execute_on(&self, host: NativeExecutionHost) -> bool {
         self.native_platform
-            .is_none_or(|platform| platform.as_os() == host)
+            .is_none_or(|platform| platform.as_os() == host.os())
+            && self
+                .native_target
+                .is_none_or(|target| host.target() == Some(target))
+    }
+
+    pub fn required_native_label(&self) -> Option<&'static str> {
+        self.native_target
+            .map(NativeEvidenceTarget::as_triple)
+            .or_else(|| self.native_platform.map(NativeEvidencePlatform::as_os))
     }
 
     pub fn matches_impact_input(&self, path: &str) -> bool {
@@ -285,6 +296,58 @@ impl NativeEvidencePlatform {
             Self::Macos => "macos",
             Self::Windows => "windows",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum NativeEvidenceTarget {
+    #[serde(rename = "x86_64-unknown-linux-gnu")]
+    LinuxX86_64Gnu,
+}
+
+impl NativeEvidenceTarget {
+    pub const fn as_triple(self) -> &'static str {
+        match self {
+            Self::LinuxX86_64Gnu => "x86_64-unknown-linux-gnu",
+        }
+    }
+
+    pub const fn platform(self) -> NativeEvidencePlatform {
+        match self {
+            Self::LinuxX86_64Gnu => NativeEvidencePlatform::Linux,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeExecutionHost {
+    os: &'static str,
+    target: Option<NativeEvidenceTarget>,
+}
+
+impl NativeExecutionHost {
+    pub fn current() -> Self {
+        Self::from_target_facts(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cfg!(target_env = "gnu"),
+        )
+    }
+
+    pub fn from_target_facts(os: &'static str, arch: &str, gnu: bool) -> Self {
+        Self {
+            os,
+            target: (os == "linux" && arch == "x86_64" && gnu)
+                .then_some(NativeEvidenceTarget::LinuxX86_64Gnu),
+        }
+    }
+
+    pub const fn os(self) -> &'static str {
+        self.os
+    }
+
+    pub const fn target(self) -> Option<NativeEvidenceTarget> {
+        self.target
     }
 }
 
@@ -949,6 +1012,11 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                                 .is_some_and(|program| program == "cargo")
                             && gate.command[1..] == regression.arguments()
                     })))
+            || regression.native_target.is_some_and(|target| {
+                regression
+                    .native_platform
+                    .is_some_and(|platform| platform != target.platform())
+            })
             || regression.manifest_path.as_ref().is_some_and(|path| {
                 !path.ends_with("/Cargo.toml")
                     || path.split('/').any(|part| {
@@ -2033,9 +2101,21 @@ mod tests {
                 "tests::owned_fixture",
             ],
         );
-        assert!(library.can_execute_on("linux"));
-        assert!(!library.can_execute_on("macos"));
-        assert!(!library.can_execute_on("windows"));
+        assert!(
+            library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "linux", "x86_64", true
+            ))
+        );
+        assert!(
+            !library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "macos", "x86_64", false
+            ))
+        );
+        assert!(
+            !library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "windows", "x86_64", false
+            ))
+        );
         assert!(
             serde_json::to_value(library)
                 .unwrap()
@@ -2074,8 +2154,16 @@ mod tests {
             .find(|gate| gate.id == "ci_governance_integrity_native_event_metadata_regression")
             .unwrap();
         let mut declaration = serde_json::from_value::<PrePushRegression>(fixture).unwrap();
-        assert!(declaration.can_execute_on("linux"));
-        assert!(!declaration.can_execute_on("macos"));
+        assert!(
+            declaration.can_execute_on(NativeExecutionHost::from_target_facts(
+                "linux", "x86_64", true
+            ))
+        );
+        assert!(
+            !declaration.can_execute_on(NativeExecutionHost::from_target_facts(
+                "macos", "x86_64", false
+            ))
+        );
         assert_eq!(declaration.arguments(), expected.command[1..]);
         let mut candidate = manifest.clone();
         candidate.pre_push_regressions.push(declaration.clone());
