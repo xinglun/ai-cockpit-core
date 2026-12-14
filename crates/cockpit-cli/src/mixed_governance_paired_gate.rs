@@ -82,6 +82,17 @@ pub(crate) fn run_until(
     timeout: Duration,
     deadline: Option<Instant>,
 ) -> Result<VerificationReceipt> {
+    run_until_with_cargo(profile, repository, capture, timeout, deadline, "cargo")
+}
+
+pub(crate) fn run_until_with_cargo(
+    profile: Profile,
+    repository: &Path,
+    capture: &Path,
+    timeout: Duration,
+    deadline: Option<Instant>,
+    cargo: &str,
+) -> Result<VerificationReceipt> {
     let started = Instant::now();
     let timeout = deadline.map_or(timeout, |deadline| {
         timeout.min(deadline.saturating_duration_since(started))
@@ -103,7 +114,7 @@ pub(crate) fn run_until(
         .tempdir_in(capture)?;
     let compile = VerificationCommand::new(
         COMPILE_NODE,
-        "cargo",
+        cargo,
         [
             "test",
             "--locked",

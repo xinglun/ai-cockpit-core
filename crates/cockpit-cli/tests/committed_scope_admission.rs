@@ -733,7 +733,14 @@ fn assert_checklist_scope_amendments(surface: &str) {
         &["owned.txt", CHECK, HELP_TREE],
         &["unrelated.txt"],
     );
-    assert_checklist(&["projection_lifecycle"], true, "not_applicable");
+    assert_checklist(
+        &[
+            "collaboration_scenario_matrix_pre_push",
+            "projection_lifecycle",
+        ],
+        true,
+        "not_applicable",
+    );
     amend(
         "exclude-checklist-help",
         &["owned.txt", CHECK, HELP_TREE],

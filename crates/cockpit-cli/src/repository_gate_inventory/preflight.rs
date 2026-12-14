@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+mod registered_runner;
+
 #[derive(Parser)]
 #[command(name = "ai-cockpit __candidate-preflight")]
 struct Options {
@@ -249,6 +251,11 @@ fn run_check_with_evidence(
                 .map_err(|_| anyhow::anyhow!("candidate check argument is not UTF-8"))
         })
         .collect::<Result<_>>()?;
+    if require_tests
+        && registered_runner::run_specialized(id, repo, executable, &args, timeout)?.is_some()
+    {
+        return Ok((0, String::new()));
+    }
     let contract = if require_tests {
         ensure!(
             args.first().map(String::as_str) == Some("test"),
