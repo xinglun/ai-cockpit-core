@@ -1378,6 +1378,8 @@ mod tests {
             [
                 "contract-gate-report",
                 "manifest",
+                #[cfg(target_os = "linux")]
+                "ordinary-fanout",
                 "release-plan",
                 "repo",
                 "report",
@@ -1387,6 +1389,22 @@ mod tests {
             ],
         );
         assert!(Options::command().get_positionals().next().is_none());
+        #[cfg(target_os = "linux")]
+        {
+            let command = Options::command();
+            let role = command
+                .get_arguments()
+                .find(|arg| arg.get_long() == Some("ordinary-fanout"))
+                .unwrap();
+            let roles = role.get_possible_values();
+            assert_eq!(
+                roles
+                    .iter()
+                    .map(clap::builder::PossibleValue::get_name)
+                    .collect::<Vec<_>>(),
+                ["main", "workspace", "join"]
+            );
+        }
         assert_hosted_release_plan_with_no_contract();
         crate::native_governance_integrity::release_cli_tests::assert_release_plan_with_no_contract(
         );

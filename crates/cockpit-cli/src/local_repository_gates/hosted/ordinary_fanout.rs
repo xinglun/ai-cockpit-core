@@ -195,11 +195,7 @@ pub(super) fn run(prepared: &Prepared, mode: Mode, deadline: Instant) -> Result<
                 }),
                 execute_gate,
             )?;
-            ensure!(
-                !interrupted && phase["complete"] == true,
-                "Linux repository gate lane failed: {}",
-                phase["failureRoots"]
-            );
+            require_complete_main_phase(&phase, interrupted)?;
             verify_exact_source(binding, &prepared.repository, deadline)?;
             write(
                 prepared,
@@ -295,6 +291,25 @@ pub(super) fn run(prepared: &Prepared, mode: Mode, deadline: Instant) -> Result<
     Ok(0)
 }
 
+fn require_complete_main_phase(phase: &Value, interrupted: bool) -> Result<()> {
+    if !interrupted && phase["complete"] == true {
+        return Ok(());
+    }
+    let incomplete = phase["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|gate| !matches!(gate["state"].as_str(), Some("passed" | "not_applicable")))
+        .take(8)
+        .map(|gate| json!({"gateId":gate["id"],"state":gate["state"],"failureCode":gate["failureCode"]}))
+        .collect::<Vec<_>>();
+    anyhow::bail!(
+        "Linux repository gate lane incomplete (interrupted={interrupted}): terminals {}; causes {}",
+        json!(incomplete),
+        phase["failureRoots"]
+    );
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MainResult {
@@ -331,6 +346,21 @@ mod tests {
         assert!(observed::<Value>(&prepared, WORKSPACE, "workspace", &expected).is_err());
         assert!(!repo.join("target/repository-gates.json").exists());
         assert!(!repo.join("target/workspace-package-coverage.json").exists());
+    }
+
+    #[test]
+    fn incomplete_main_keeps_the_failing_gate_even_without_phase_roots() {
+        let phase = json!({"complete":false,"failureRoots":[],"gates":[
+            {"id":"passing_prefix","state":"passed"},
+            {"id":"failed_native_fixture","state":"failed","failureCode":"native_gate_failure"},
+        ]});
+        let diagnostic = require_complete_main_phase(&phase, false)
+            .unwrap_err()
+            .to_string();
+        assert!(diagnostic.contains("failed_native_fixture"));
+        assert!(diagnostic.contains("native_gate_failure"));
+        assert!(!diagnostic.contains("passing_prefix"));
+        assert!(require_complete_main_phase(&json!({"complete":true}), false).is_ok());
     }
 
     #[test]
