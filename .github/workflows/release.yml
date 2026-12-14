@@ -398,7 +398,7 @@ jobs:
 
   build:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.publish_target == ''
-    needs: [release_input_preflight, release_preflight, source_quality]
+    needs: [release_input_preflight, release_preflight]
     env:
       VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
       VERIFIED_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}
@@ -682,7 +682,7 @@ jobs:
 
   aggregate:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance' && needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'
-    needs: [build, release_input_preflight, release_preflight]
+    needs: [build, release_input_preflight, release_preflight, source_quality]
     env:
       VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
       VERIFIED_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}

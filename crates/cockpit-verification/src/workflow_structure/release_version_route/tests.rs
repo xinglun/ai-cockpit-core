@@ -38,6 +38,54 @@ fn deceptive_version_wiring_is_rejected() {
         &format!("{dispatch}{SOURCE_VERSION}"),
     );
     let cases = [
+        (
+            mutate(
+                RELEASE,
+                "needs: [build, release_input_preflight, release_preflight, source_quality]",
+                "needs: [build, release_input_preflight, release_preflight]",
+            ),
+            "aggregate: wrong release dependencies",
+        ),
+        (
+            mutate(
+                RELEASE,
+                "needs: [release_input_preflight, release_preflight]\n    env:",
+                "needs: [release_input_preflight, release_preflight, source_quality]\n    env:",
+            ),
+            "build: wrong release dependencies",
+        ),
+        (
+            mutate(
+                RELEASE,
+                "needs: [release_input_preflight, release_preflight]\n    env:",
+                "needs: [release_input_preflight]\n    env:",
+            ),
+            "build: wrong release dependencies",
+        ),
+        (
+            mutate(
+                RELEASE,
+                "  publish:\n    if: >-\n",
+                "  publish:\n    if: >-\n      always() &&\n",
+            ),
+            "publish: release stage condition",
+        ),
+        (
+            mutate(
+                RELEASE,
+                "smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+                "smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]\n    continue-on-error: true",
+            ),
+            "publish",
+        ),
+        (
+            mutate(
+                RELEASE,
+                "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+                "needs: [build, aggregate, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+            ),
+            "publish: wrong release dependencies",
+        ),
         (mutate(RELEASE, SOURCE_VERSION, ""), "workspace-versions"),
         (
             mutate(RELEASE, &source_run, &format!("run: echo '{VERSIONS}'")),

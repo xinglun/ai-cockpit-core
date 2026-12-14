@@ -1,5 +1,5 @@
 use super::acceptance_requirements::{
-    RequiredText::{LinePrefix, Substring, WholeLine},
+    RequiredText::{LinePrefix, Substring},
     Requirement,
 };
 
@@ -11,10 +11,6 @@ pub(super) const BUILD_PREREQUISITES: &[Requirement] = &[
     Requirement(
         LinePrefix("  build:"),
         "shared release acceptance tooling must be built once",
-    ),
-    Requirement(
-        WholeLine("    needs: [release_input_preflight, release_preflight, source_quality]"),
-        "expensive release helper compilation must wait for typed preflight and source quality",
     ),
     Requirement(
         Substring("cockpit-release-tool-ubuntu-x86_64"),

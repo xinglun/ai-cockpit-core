@@ -378,8 +378,8 @@ mod tests {
                 "dispatch-quality",
             ),
             (
-                "needs: [release_input_preflight, release_preflight]",
-                "needs: [release_input_preflight]",
+                "needs: [release_input_preflight, release_preflight]\n    runs-on: ubuntu-24.04",
+                "needs: [release_input_preflight]\n    runs-on: ubuntu-24.04",
                 "producer dependencies",
             ),
             (
