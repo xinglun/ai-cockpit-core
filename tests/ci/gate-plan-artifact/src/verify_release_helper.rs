@@ -18,6 +18,7 @@ use std::{
 mod public_rerun_rule;
 mod release_handoff;
 mod release_preflight;
+mod staged_driver_identity;
 
 fn main() {
     let result = (|| -> Result<i32> {
@@ -92,6 +93,9 @@ fn main() {
             }
             Some(operation) if operation == "resolve-release-plan" => {
                 release_preflight::resolve_plan(Path::new(&root))
+            }
+            Some(operation) if operation == "seal-staged-driver" => {
+                staged_driver_identity::seal().map(|()| 0)
             }
             Some(operation) if operation == "bind-release-source" => {
                 release_preflight::bind_source(Path::new(&root))
@@ -270,7 +274,6 @@ fn dispatch_public(root: &Path, operation: PublicAcceptance) -> Result<i32> {
                 FreshInstallRoute::Blocked => {
                     bail!("public install recovery contains incomplete phase identity");
                 }
-
             }
         } else {
             command.arg("--resume");

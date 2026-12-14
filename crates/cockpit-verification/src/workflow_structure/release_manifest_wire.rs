@@ -1,6 +1,10 @@
 use super::{Node, RepositoryGateDispatch, parse, validate_defaults};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "release_manifest_wire/staged_driver.rs"]
+mod staged_driver;
+pub(super) use staged_driver::validate_staged_driver_native_launch;
+
 type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
 const PLAN_ENV: &str = "${{ needs.release_input_preflight.outputs.plan_digest }}";
@@ -10,7 +14,7 @@ const WORKFLOW_SHA: &str = "${{ github.workflow_sha }}";
 pub(super) const RELEASE_IF: &str =
     "needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'";
 const PLAN: &str = "target/release/ai-cockpit __release-source-quality-preflight plan-route";
-const BIND: &str = "cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir \"$RUNNER_TEMP/release-preflight-driver\" --bin cockpit-ci-verify-release-helper -- bind-release-source";
+const BIND: &str = "cargo run --locked --quiet --manifest-path target/release-preflight-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir \"$RUNNER_TEMP/release-preflight-driver\" --bin cockpit-ci-verify-release-helper -- bind-release-source";
 const PREPARE: &str = "cargo run --quiet --locked --manifest-path \"$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml\" --target-dir \"$RUNNER_TEMP/release-source-stager\" --bin cockpit-ci-stage-release-source -- prepare";
 const RECEIPTS: &str = "release-preflight-receipts";
 const REQUIRED_RECEIPTS: &[&str] = &[
@@ -57,6 +61,7 @@ pub fn validate_release_manifest_wiring(source: &str) -> Result<(), String> {
     )?;
     paths(upload.1, REQUIRED_RECEIPTS)?;
     ordered(&[bind.0, producer_checkout.0, plan.0, upload.0])?;
+    staged_driver::validate(jobs, preflight, producer, bind.0)?;
 
     let source_checkout = checkout(consumer, "release-source", SOURCE_ENV, true)?;
     let stager = checkout(

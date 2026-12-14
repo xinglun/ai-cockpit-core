@@ -310,9 +310,7 @@ fn retry_failure(retry: Job<'_>) -> Option<String> {
             ("RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}", "must derive --resume from verified artifact restoration, not from attempt number"),
             (run, "must use the native staged acceptance resume decision"),
             (seal, "must upload a checksummed identity binding for later exact-attempt recovery"),
-            ("if: steps.staged_driver_source.outputs.commit == github.workflow_sha", "must compile the staged acceptance driver from the immutable workflow source"),
-            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}", "must pass the checked-out workflow identity to the staged acceptance driver"),
-            ("--bin cockpit-ci-verify-release-helper", "must use the independently compiled staged acceptance driver"),
+            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}", "must pass the verified workflow identity to the staged acceptance driver"),
         ])
         .or_else(|| {
             retry

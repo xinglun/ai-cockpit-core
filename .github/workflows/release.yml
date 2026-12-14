@@ -330,6 +330,11 @@ jobs:
       source_tree: ${{ steps.bind_source_identity.outputs.source_tree }}
       source_base_revision: ${{ steps.bind_source_identity.outputs.source_base_revision }}
       source_contract_path: ${{ steps.bind_source_identity.outputs.source_contract_path }}
+      staged_driver_artifact_id: ${{ steps.upload_staged_driver.outputs.artifact-id }}
+      staged_driver_sha256: ${{ steps.seal_staged_driver.outputs.sha256 }}
+      staged_driver_workflow_revision: ${{ steps.seal_staged_driver.outputs.workflow_revision }}
+      staged_driver_run_id: ${{ steps.seal_staged_driver.outputs.run_id }}
+      staged_driver_attempt: ${{ steps.seal_staged_driver.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -342,12 +347,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
+      - name: Checkout immutable Release preflight driver source
+        id: preflight_driver_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/release-preflight-driver-source
+          persist-credentials: false
       - name: Bind immutable release source identity
         id: bind_source_identity
         shell: bash
         env:
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
-        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- bind-release-source
+        run: cargo run --locked --quiet --manifest-path target/release-preflight-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- bind-release-source
+      - name: Seal the compiled staged acceptance driver
+        id: seal_staged_driver
+        env:
+          WORKFLOW_CHECKOUT: ${{ steps.preflight_driver_source.outputs.commit }}
+        run: cargo run --locked --quiet --manifest-path target/release-preflight-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- seal-staged-driver
       - name: Checkout immutable release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -394,6 +411,15 @@ jobs:
             target/release/cockpit-process-observer-test-runner
             target/release/cockpit-process-observer-test-runner.sha256
           if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the same-run staged acceptance driver
+        id: upload_staged_driver
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: staged-release-driver-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-preflight-driver/debug/cockpit-ci-verify-release-helper
+          if-no-files-found: error
           retention-days: 7
 
   build:
@@ -950,7 +976,7 @@ jobs:
 
   staged_adopter_acceptance:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight]
+    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight, release_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -972,18 +998,34 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Checkout immutable staged acceptance driver
-        id: staged_driver_source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Download the exact same-run staged acceptance driver
+        if: >-
+          needs.release_preflight.outputs.staged_driver_run_id == github.run_id &&
+          needs.release_preflight.outputs.staged_driver_workflow_revision == github.workflow_sha &&
+          needs.release_preflight.outputs.staged_driver_attempt != '' &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) > 0 &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) <= fromJSON(github.run_attempt) &&
+          needs.release_preflight.outputs.staged_driver_artifact_id != ''
+        id: download_staged_driver
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          ref: ${{ github.workflow_sha }}
-          path: target/staged-release-driver-source
-          persist-credentials: false
-      - name: Build the staged acceptance Rust driver once
-        if: steps.staged_driver_source.outputs.commit == github.workflow_sha
-        timeout-minutes: 15
-        working-directory: ${{ runner.temp }}
-        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/staged-release-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/staged-release-driver" --bin cockpit-ci-verify-release-helper
+          artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}
+          path: ${{ runner.temp }}/staged-release-driver-download
+      - name: Reject missing staged driver provenance
+        id: missing_staged_driver
+        if: steps.download_staged_driver.outcome != 'success'
+        run: /usr/bin/false
+      - name: Confirm the staged driver is a regular file
+        id: staged_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper"'
+      - name: Verify the exact staged driver checksum
+        id: verify_staged_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.release_preflight.outputs.staged_driver_sha256 }}  ${{ runner.temp }}/staged-release-driver-download/cockpit-ci-verify-release-helper
+      - name: Install the verified staged acceptance driver
+        id: install_staged_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ai-cockpit-candidate
@@ -996,7 +1038,7 @@ jobs:
         id: restore_attempt
         if: github.run_attempt > 1
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
@@ -1005,7 +1047,7 @@ jobs:
       - name: Run staged candidate adopter acceptance
         timeout-minutes: 45
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
           RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
@@ -1014,9 +1056,9 @@ jobs:
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged install run'
       - name: Seal staged adopter attempt binding
-        if: always()
+        if: always() && steps.install_staged_driver.outcome == 'success'
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist
@@ -1033,7 +1075,7 @@ jobs:
 
   staged_adopter_upgrade_acceptance:
     if: needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'
-    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight]
+    needs: [aggregate, source_quality, release_policy, verify, release_input_preflight, release_preflight]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1055,18 +1097,34 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Checkout immutable staged acceptance driver
-        id: staged_driver_source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Download the exact same-run staged acceptance driver
+        if: >-
+          needs.release_preflight.outputs.staged_driver_run_id == github.run_id &&
+          needs.release_preflight.outputs.staged_driver_workflow_revision == github.workflow_sha &&
+          needs.release_preflight.outputs.staged_driver_attempt != '' &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) > 0 &&
+          fromJSON(needs.release_preflight.outputs.staged_driver_attempt) <= fromJSON(github.run_attempt) &&
+          needs.release_preflight.outputs.staged_driver_artifact_id != ''
+        id: download_staged_driver
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          ref: ${{ github.workflow_sha }}
-          path: target/staged-release-driver-source
-          persist-credentials: false
-      - name: Build the staged acceptance Rust driver once
-        if: steps.staged_driver_source.outputs.commit == github.workflow_sha
-        timeout-minutes: 15
-        working-directory: ${{ runner.temp }}
-        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/staged-release-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/staged-release-driver" --bin cockpit-ci-verify-release-helper
+          artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}
+          path: ${{ runner.temp }}/staged-release-driver-download
+      - name: Reject missing staged driver provenance
+        id: missing_staged_driver
+        if: steps.download_staged_driver.outcome != 'success'
+        run: /usr/bin/false
+      - name: Confirm the staged driver is a regular file
+        id: staged_driver_source_mode
+        run: '/usr/bin/test -f "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" -a ! -L "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper"'
+      - name: Verify the exact staged driver checksum
+        id: verify_staged_driver
+        shell: '/usr/bin/sha256sum --strict --check "{0}"'
+        run: |
+          ${{ needs.release_preflight.outputs.staged_driver_sha256 }}  ${{ runner.temp }}/staged-release-driver-download/cockpit-ci-verify-release-helper
+      - name: Install the verified staged acceptance driver
+        id: install_staged_driver
+        run: '/usr/bin/install -D -m 0500 -- "$RUNNER_TEMP/staged-release-driver-download/cockpit-ci-verify-release-helper" "$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper"'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ai-cockpit-candidate
@@ -1078,7 +1136,7 @@ jobs:
       - name: Resolve public N-1 and staged candidate pair
         id: staged_release_pair
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_FROM_TAG: ${{ github.event.inputs.from_tag }}
@@ -1091,7 +1149,7 @@ jobs:
         id: restore_attempt
         if: github.run_attempt > 1
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
@@ -1103,7 +1161,7 @@ jobs:
         timeout-minutes: 45
         if: steps.staged_release_pair.outputs.from_tag != ''
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           GH_TOKEN: ${{ github.token }}
           ACCEPTANCE_ATTEMPT: ${{ github.run_attempt }}
           RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}
@@ -1116,16 +1174,16 @@ jobs:
       - name: Record staged N-1 not-applicable result
         if: steps.staged_release_pair.outputs.from_tag == ''
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           TO_TAG: ${{ steps.staged_release_pair.outputs.to_tag }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist
         run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged upgrade record-not-applicable'
       - name: Seal staged N-1 attempt binding
-        if: always()
+        if: always() && steps.install_staged_driver.outcome == 'success'
         env:
-          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}
+          RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}
           RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}
           RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}
           CANDIDATE_DIR: ${{ github.workspace }}/dist

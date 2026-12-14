@@ -60,6 +60,17 @@ pub fn assert_release_source_routes(workflow: &str) {
                 "path: release-source",
             ],
         );
+        if name.starts_with("staged_") {
+            ordered(
+                block,
+                &[
+                    "id: download_staged_driver",
+                    "id: verify_staged_driver",
+                    "id: install_staged_driver",
+                    step,
+                ],
+            );
+        }
         let (_, block) = block.split_once(step).expect(step);
         let step = block
             .split_once("\n      - ")
@@ -72,7 +83,7 @@ pub fn assert_release_source_routes(workflow: &str) {
             ordered(
                 step,
                 &[
-                    "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}",
+                    "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
                     operation,
                 ],
             );

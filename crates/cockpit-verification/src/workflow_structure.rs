@@ -413,6 +413,11 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
             let id = step.get("id").map(Node::scalar).transpose()?.unwrap_or("");
             let shell = step.get("shell").map(Node::scalar).transpose()?;
             let launch = || -> Result<(), String> {
+                if let Some(result) =
+                    release_manifest_wire::validate_staged_driver_native_launch(job, id, shell, run)
+                {
+                    return result;
+                }
                 if shell == Some(r#"/usr/bin/sha256sum --strict --check "{0}""#) {
                     let target = match (job, id) {
                         ("release_close", "close_writer_source_checksum") => {
