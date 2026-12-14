@@ -1164,3 +1164,6 @@ fn parent_effect_budget_proof_is_content_bound_and_selected_by_exact_inputs() {
     }
     assert!(keys(Route::Release, Some(&[])).contains(&"parentEffectBudget"));
 }
+
+#[path = "proof_route_custody_tests.rs"]
+mod proof_route_custody_tests;

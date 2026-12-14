@@ -1282,6 +1282,8 @@ fn isolated_rust(command: &mut Command, root: &Path) {
         .env_remove("RUSTUP_DIST_ROOT");
 }
 
+const STANDARD_PROOF_PHASES: [Option<&str>; 2] = [None, Some("cockpit_verus_negative")];
+
 fn verify_proof(
     source: &Path,
     executable: &Path,
@@ -1300,9 +1302,10 @@ fn verify_proof(
         let phase = negative_cfg.unwrap_or("positive");
         capture(&mut command, phase, deadline)
     };
-    let positive = invoke(None)?;
+    let [positive_cfg, negative_cfg] = STANDARD_PROOF_PHASES;
+    let positive = invoke(positive_cfg)?;
     let positive_report = verifier_result(&positive, false, verifier, proof)?;
-    let negative = invoke(Some("cockpit_verus_negative"))?;
+    let negative = invoke(negative_cfg)?;
     let negative_report = verifier_result(&negative, true, verifier, proof)?;
     let mut result = json!({"positive": positive_report, "negative": negative_report});
     for (cfg, name, check) in ADDITIONAL_NEGATIVES {

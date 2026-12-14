@@ -2,6 +2,14 @@ use super::*;
 use phase_report::Progress;
 use std::time::Duration;
 
+pub(super) fn require_verifier_host(os: &str, arch: &str) -> Result<()> {
+    ensure!(
+        os == LINUX.os && arch == "x86_64",
+        "hosted proof requires its existing Ubuntu x86_64 job"
+    );
+    Ok(())
+}
+
 pub(super) fn run() -> Result<()> {
     let step_deadline = Deadline::after(Duration::from_secs(600));
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -151,10 +159,7 @@ pub(super) fn run() -> Result<()> {
     }
     if !selected.is_empty() {
         let (private, executable) = progress.phase("verifier_provision", "verus", |deadline| {
-            ensure!(
-                env::consts::OS == LINUX.os && env::consts::ARCH == "x86_64",
-                "hosted proof requires its existing Ubuntu x86_64 job"
-            );
+            require_verifier_host(env::consts::OS, env::consts::ARCH)?;
             let runner_temp =
                 PathBuf::from(env::var_os("RUNNER_TEMP").context("RUNNER_TEMP is required")?);
             let private = tempfile::tempdir_in(runner_temp).context("isolated Verus directory")?;
