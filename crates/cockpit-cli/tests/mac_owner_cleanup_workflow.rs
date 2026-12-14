@@ -115,3 +115,37 @@ mod retained_owner_cleanup_tests {
     );
     assert_eq!(fs::read(proof).unwrap(), b"exact ignored test ran");
 }
+
+#[cfg(unix)]
+#[test]
+fn mac_role_scratch_canonicalizes_tmp_before_native_tests() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let executable = fixture.path().join("workflow-tools-tests");
+    let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .current_dir(root)
+        .args([
+            "--edition=2024",
+            "-D",
+            "warnings",
+            "--test",
+            "tests/ci/workflow-tools.rs",
+        ])
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let result = Command::new(executable)
+        .args([
+            "--exact",
+            "mac_parallel::tests::local_mac_role_scratch_resolves_system_tmp_alias",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+}

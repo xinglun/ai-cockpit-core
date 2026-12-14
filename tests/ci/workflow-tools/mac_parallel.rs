@@ -172,6 +172,16 @@ pub(super) fn role() -> Result<i32> {
 
 const LOCAL_ROLES: [&str; 3] = ["libraries-docs", "harness-a", "harness-b"];
 
+fn create_short_root(base: &Path) -> Result<PathBuf> {
+    let root = base.canonicalize()?.join(format!(
+        "cockpit-roles-{:x}-{:x}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    fs::create_dir(&root)?;
+    Ok(root)
+}
+
 pub(super) fn local_roles() -> Result<i32> {
     use std::{num::NonZeroUsize, thread, time::Instant};
 
@@ -191,12 +201,7 @@ pub(super) fn local_roles() -> Result<i32> {
     let jobs = threads.to_string();
     println!("Mac local acceptance slots={slots} threads_per_role={threads}");
     let scratch = root.join("mac-role-work");
-    let short_root = Path::new("/tmp").join(format!(
-        "cockpit-roles-{:x}-{:x}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
-    ));
-    fs::create_dir(&short_root)?;
+    let short_root = create_short_root(Path::new("/tmp"))?;
     fs::create_dir(&scratch)?;
     let shards = local_role_batch::partition(&LOCAL_ROLES, slots)
         .into_iter()
@@ -328,4 +333,23 @@ pub(super) fn prepare_cleanup() -> Result<i32> {
         "--lib",
         "--no-run",
     ]))
+}
+
+#[cfg(all(unix, test))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn local_mac_role_scratch_resolves_system_tmp_alias() {
+        let fixture = create_short_root(&env::temp_dir()).unwrap();
+        let physical = fixture.join("physical");
+        let alias = fixture.join("alias");
+        fs::create_dir(&physical).unwrap();
+        symlink(&physical, &alias).unwrap();
+        let root = create_short_root(&alias).unwrap();
+        assert_eq!(root.parent(), Some(physical.as_path()));
+        assert_eq!(root, root.canonicalize().unwrap());
+        fs::remove_dir_all(fixture).unwrap();
+    }
 }
