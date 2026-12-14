@@ -199,6 +199,21 @@ fn registered_prerequisite_runs_all_other_checks_without_executing_convergence()
 
     let registered = fixture.run_from(&fixture.target, &[mode], None);
     assert!(registered.status.success(), "{registered:?}");
+    let trace = String::from_utf8_lossy(&registered.stderr);
+    let phases = trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("repository-precheck start phase="))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        phases,
+        [
+            "source-validation",
+            "documentation-budget",
+            "crlf-regression",
+            "candidate-registration",
+            "action-runtime-policy",
+        ]
+    );
     let registered_commands = fixture.commands();
     assert_eq!(registered_commands.lines().count(), 4);
     assert!(registered_commands.contains("|cockpit-documentation-reader|"));

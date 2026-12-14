@@ -185,8 +185,20 @@ fn validate_source(target: &Path) -> Result<(), i32> {
     Ok(())
 }
 
+fn phase(name: &str, check: impl FnOnce() -> Result<(), i32>) -> Result<(), i32> {
+    eprintln!("repository-precheck start phase={name}");
+    let started = std::time::Instant::now();
+    let result = check();
+    let code = result.as_ref().err().copied().unwrap_or(0);
+    eprintln!(
+        "repository-precheck end phase={name} exit={code} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+    result
+}
+
 fn prechecks(source: &Path, target: &Path, scope: PrecheckScope) -> Result<(), i32> {
-    validate_source(target)?;
+    phase("source-validation", || validate_source(target))?;
     let cargo = |package: &str, binary: &str| {
         [
             "run", "--locked", "--quiet", "-p", package, "--bin", binary, "--",
@@ -194,29 +206,37 @@ fn prechecks(source: &Path, target: &Path, scope: PrecheckScope) -> Result<(), i
         .map(OsString::from)
         .into_iter()
     };
-    run(
-        source,
-        cargo("cockpit-verification", "cockpit-documentation-reader")
-            .chain([target.as_os_str().into(), "--budget-only".into()]),
-    )?;
-    crlf_regression(target)?;
-    candidate_registration_regression(target)?;
-    if matches!(scope, PrecheckScope::Comprehensive) {
+    phase("documentation-budget", || {
         run(
-            target,
-            cargo("cockpit-cli", "ai-cockpit").chain([
-                "__workflow-source-facts".into(),
-                "--repo".into(),
-                target.as_os_str().into(),
-                "full-shared-convergence".into(),
-            ]),
-        )?;
+            source,
+            cargo("cockpit-verification", "cockpit-documentation-reader")
+                .chain([target.as_os_str().into(), "--budget-only".into()]),
+        )
+    })?;
+    phase("crlf-regression", || crlf_regression(target))?;
+    phase("candidate-registration", || {
+        candidate_registration_regression(target)
+    })?;
+    if matches!(scope, PrecheckScope::Comprehensive) {
+        phase("workflow-convergence", || {
+            run(
+                target,
+                cargo("cockpit-cli", "ai-cockpit").chain([
+                    "__workflow-source-facts".into(),
+                    "--repo".into(),
+                    target.as_os_str().into(),
+                    "full-shared-convergence".into(),
+                ]),
+            )
+        })?;
     }
-    run(
-        source,
-        cargo("cockpit-verification", "cockpit-action-runtime-policy")
-            .chain([target.as_os_str().into()]),
-    )
+    phase("action-runtime-policy", || {
+        run(
+            source,
+            cargo("cockpit-verification", "cockpit-action-runtime-policy")
+                .chain([target.as_os_str().into()]),
+        )
+    })
 }
 
 fn main() {

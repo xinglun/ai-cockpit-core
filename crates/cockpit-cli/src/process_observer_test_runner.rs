@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, bail};
-use cockpit_verification::gate_plan::QUALITY_ROUTE_REGRESSION_PHASE;
-use std::ffi::OsString;
+use cockpit_verification::gate_plan::{
+    DOCUMENTATION_ACCEPTANCE_COMMAND, QUALITY_ROUTE_REGRESSION_PHASE, REPOSITORY_PRECHECK_COMMAND,
+};
+use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,6 +110,24 @@ fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) ->
         .strip_prefix("repository_prechecks_regression-")
         .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
+        return true;
+    }
+    let registered = match name {
+        "cockpit-repository-prechecks" => Some(REPOSITORY_PRECHECK_COMMAND.as_slice()),
+        "ai-cockpit" => Some(DOCUMENTATION_ACCEPTANCE_COMMAND.as_slice()),
+        _ => None,
+    };
+    if registered.is_some_and(|command| {
+        command
+            .iter()
+            .position(|token| *token == "--")
+            .is_some_and(|boundary| {
+                command[boundary + 1..]
+                    .iter()
+                    .map(|token| OsStr::new(*token))
+                    .eq(arguments.iter().map(OsString::as_os_str))
+            })
+    }) {
         return true;
     }
     match (name, arguments) {
