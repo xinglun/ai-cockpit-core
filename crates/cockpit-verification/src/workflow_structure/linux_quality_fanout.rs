@@ -14,6 +14,10 @@ const WORKSPACE_READY: &str =
 const ORDINARY_ROLE: &str = "steps.quality_route.outputs.lane == 'ordinary'";
 const ADMITTED_SPLIT: &str = "needs.quality.outputs.split == 'true'";
 
+pub(super) fn is_linux_quality_rejection(job: &str, id: &str, run: &str) -> bool {
+    job == COMPLETION && id == "require_linux_quality_lanes" && run.trim() == "/usr/bin/false"
+}
+
 pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
     let root = parse(workflow)?;
     let jobs = field(root.map()?, "jobs")?.map()?;
@@ -54,7 +58,7 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
     let guard = named_step(completion, CONFIRM)?;
     require(
         same_expression(text(guard, "if")?, FAILURE_GUARD)
-            && text(guard, "run")? == "exit 1"
+            && is_linux_quality_rejection(COMPLETION, text(guard, "id")?, text(guard, "run")?)
             && !guard.contains_key("continue-on-error")
             && steps(completion)?
                 .first()
@@ -167,6 +171,26 @@ mod tests {
             validate_linux_quality_fanout(&workflow.replace(FAILURE_GUARD, &suppressed_guard))
                 .is_err()
         );
+        assert!(is_linux_quality_rejection(
+            COMPLETION,
+            "require_linux_quality_lanes",
+            "/usr/bin/false"
+        ));
+        assert!(!is_linux_quality_rejection(
+            COMPLETION,
+            "other",
+            "/usr/bin/false"
+        ));
+        assert!(!is_linux_quality_rejection(
+            "other",
+            "require_linux_quality_lanes",
+            "/usr/bin/false"
+        ));
+        assert!(!is_linux_quality_rejection(
+            COMPLETION,
+            "require_linux_quality_lanes",
+            "/usr/bin/false --extra"
+        ));
         for (before, after) in [
             (
                 "      - name: Reject incomplete or inconsistent Linux quality lanes

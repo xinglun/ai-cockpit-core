@@ -459,6 +459,9 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
                         return Ok(());
                     }
                 }
+                if linux_quality_fanout::is_linux_quality_rejection(job, id, run) {
+                    return Ok(());
+                }
                 crate::workflow_launch::validate_direct_launch(run)
             };
             launch().map_err(|error| {

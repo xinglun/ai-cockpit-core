@@ -779,7 +779,8 @@ jobs:
     steps:
       - name: Reject incomplete or inconsistent Linux quality lanes
         if: needs.quality.result != 'success' || (github.event_name == 'pull_request' && (needs.linux-quality-workspace.result != 'success' || needs.quality.outputs.lane != needs.linux-quality-workspace.outputs.lane || needs.quality.outputs.split != needs.linux-quality-workspace.outputs.split || (needs.quality.outputs.lane == 'ordinary' && needs.quality.outputs.split != 'true' && needs.quality.outputs.split != 'false'))) || (github.event_name == 'push' && needs.linux-quality-workspace.result != 'skipped')
-        run: exit 1
+        id: require_linux_quality_lanes
+        run: /usr/bin/false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: needs.quality.outputs.split == 'true'
         with:
