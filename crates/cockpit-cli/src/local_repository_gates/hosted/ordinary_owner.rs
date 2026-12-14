@@ -557,6 +557,7 @@ mod tests {
             timed_out: false,
             reason: crate::workspace_package_runner::GroupFailureReason::CommandFailed,
             exit_code: Some(101),
+            signal: None,
         };
         writeln!(std::io::stderr(), "raw untrusted stderr must not escape").unwrap();
         writeln!(std::io::stderr(), "{}", red.line().unwrap()).unwrap();

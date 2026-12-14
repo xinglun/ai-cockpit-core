@@ -19,13 +19,14 @@ pub(crate) enum OwnedWorkspaceFailure {
     #[error("owned Workspace evidence unavailable or not complete")]
     EvidenceUnavailable,
     #[error(
-        "owned Workspace group {id} failed (timed_out={timed_out}, reason={reason:?}, exit_code={exit_code:?})"
+        "owned Workspace group {id} failed (timed_out={timed_out}, reason={reason:?}, exit_code={exit_code:?}, signal={signal:?})"
     )]
     Group {
         id: String,
         timed_out: bool,
         reason: GroupFailureReason,
         exit_code: Option<i32>,
+        signal: Option<i32>,
     },
 }
 
@@ -81,9 +82,13 @@ pub(super) fn first_failed_group(
             id: known.id.clone(),
             timed_out: group["timedOut"].as_bool()?,
             reason: serde_json::from_value(group["failureReason"].clone()).ok()?,
-            exit_code: group["exitCode"]
+            exit_code: group["processExitCode"]
                 .as_i64()
                 .and_then(|code| i32::try_from(code).ok()),
+            signal: group["terminationSignal"]
+                .as_i64()
+                .filter(|signal| (1..=127).contains(signal))
+                .and_then(|signal| i32::try_from(signal).ok()),
         })
     })
 }
@@ -105,7 +110,7 @@ mod tests {
         let registry = [group];
         let failed = |id, timed| {
             json!({"groups": [{"id": id, "state": "failed",
-            "timedOut": timed, "exitCode": 101, "failureReason": "command_failed", "diagnostic": "never export arbitrary child content"}]})
+            "timedOut": timed, "exitCode": 1, "processExitCode": 101, "failureReason": "command_failed", "diagnostic": "never export arbitrary child content"}]})
         };
         for timed_out in [true, false] {
             let result =
@@ -118,6 +123,7 @@ mod tests {
                     timed_out,
                     reason: GroupFailureReason::CommandFailed,
                     exit_code: Some(101),
+                    signal: None,
                 }
             );
             let line = format!("{MARKER}{}", serde_json::to_string(&result).unwrap());

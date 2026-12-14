@@ -290,6 +290,7 @@ fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
         "cockpit-cli/test/collaboration_scenario_matrix"
             | "cockpit-cli/test/contract_amendment_processes"
             | "cockpit-cli/test/repository_prechecks_regression"
+            | "cockpit-cli/test/repository_manifest_source_facts"
     ) {
         return None;
     }
@@ -405,6 +406,24 @@ mod tests {
         assert_eq!(ambiguous.cargo_finished_ms, None);
         assert_eq!(ambiguous.libtest_finished_ms, None);
         assert_eq!(reported_millis("18446744073709551615m 1s"), None);
+    }
+
+    #[test]
+    fn manifest_failure_progress_reports_bounded_test_phases_without_raw_capture() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = "cockpit-cli/test/repository_manifest_source_facts";
+        let (stdout, stderr) = cockpit_verification::task_output_capture_paths(temp.path(), target);
+        std::fs::create_dir_all(stdout.parent().unwrap()).unwrap();
+        std::fs::write(stdout, "test result: FAILED. 1 passed; 1 failed; 0 ignored; finished in 3.10s\nprivate fixture text").unwrap();
+        std::fs::write(stderr, "Finished `test` profile [unoptimized] target(s) in 2.10s\nRunning tests/unit.rs (target/unit)").unwrap();
+        let diagnostic = diagnose_cargo_phases(target, temp.path()).unwrap();
+        assert_eq!(diagnostic.cargo_finished_ms, Some(2100));
+        assert_eq!(diagnostic.libtest_finished_ms, Some(3100));
+        assert!(
+            !serde_json::to_string(&diagnostic)
+                .unwrap()
+                .contains("private")
+        );
     }
 
     #[cfg(unix)]

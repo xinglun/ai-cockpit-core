@@ -423,7 +423,7 @@ fn line_number_warning(line: &str, kind: &str) -> bool {
     })
 }
 
-fn is_incomplete(line: &str) -> bool {
+pub(crate) fn is_incomplete(line: &str) -> bool {
     matches!(line, "[diagnostic truncated]" | "[output truncated]")
         || line.starts_with("Warning: truncated output")
 }

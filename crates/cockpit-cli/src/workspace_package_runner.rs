@@ -388,8 +388,10 @@ pub(crate) enum GroupFailureReason {
     Launch,
     CleanupUnconfirmed,
     Timeout,
-    WarningOrIncompleteCapture,
+    WarningDetected,
+    CaptureUnavailable,
     CommandFailed,
+    CommandSignaled,
     EvidenceUnconfirmed,
 }
 
@@ -823,15 +825,17 @@ fn execute_inner_until(
                     "Cargo test group exceeded its timeout: {}",
                     command_output_tail(record, &task_output_directory.path)
                 ));
-            } else if let Err(reason) = warning_result {
-                failure_reason = Some(Reason::WarningOrIncompleteCapture);
+            } else if let Err((kind, reason)) = warning_result {
+                failure_reason = Some(kind);
                 state = "failed";
                 exit_code = Some(1);
                 diagnostic = Some(format!("{reason:#}"));
             } else if record.passed && result.is_some_and(|result| result.passed) {
                 state = "passed";
             } else {
-                failure_reason = Some(if record.exit_code.is_some_and(|code| code != 0) {
+                failure_reason = Some(if record.termination_signal.is_some() {
+                    Reason::CommandSignaled
+                } else if record.exit_code.is_some_and(|code| code != 0) {
                     Reason::CommandFailed
                 } else {
                     Reason::EvidenceUnconfirmed
@@ -862,6 +866,8 @@ fn execute_inner_until(
             "exitCode": exit_code,
             "timedOut": timed_out,
             "failureReason": failure_reason,
+            "processExitCode": record.and_then(|record| record.exit_code),
+            "terminationSignal": record.and_then(|record| record.termination_signal),
             "diagnostic": diagnostic,
         }));
     }
@@ -1646,29 +1652,45 @@ impl Drop for TaskOutputDirectory {
 fn warning_diagnostics(
     record: &VerificationExecutionRecord,
     capture_directory: &Path,
-) -> Result<()> {
-    let (stdout, stderr) = if record.task_output_capture.is_some() {
-        let (stdout, stderr) = read_task_output_capture(record, capture_directory)?;
-        (stdout, stderr)
-    } else {
-        if record.stdout_truncated || record.stderr_truncated {
-            bail!("complete Cargo test log is required; captured output was truncated")
-        }
-        (
-            decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
-            decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
-        )
+) -> std::result::Result<(), (GroupFailureReason, anyhow::Error)> {
+    let read = || -> Result<(String, String)> {
+        let (stdout, stderr) = if record.task_output_capture.is_some() {
+            read_task_output_capture(record, capture_directory)?
+        } else {
+            if record.stdout_truncated || record.stderr_truncated {
+                bail!("complete Cargo test log is required; captured output was truncated")
+            }
+            (
+                decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
+                decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
+            )
+        };
+        Ok((
+            String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?,
+            String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?,
+        ))
     };
-    let stdout = String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?;
-    let stderr = String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?;
+    let (stdout, stderr) =
+        read().map_err(|error| (GroupFailureReason::CaptureUnavailable, error))?;
     let diagnostics = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
-    if !diagnostics.is_empty() {
-        bail!(
+    if diagnostics.is_empty() {
+        return Ok(());
+    }
+    let kind = if diagnostics
+        .iter()
+        .any(|line| crate::no_warnings::is_incomplete(line))
+    {
+        GroupFailureReason::CaptureUnavailable
+    } else {
+        GroupFailureReason::WarningDetected
+    };
+    Err((
+        kind,
+        anyhow::anyhow!(
             "Cargo test emitted a warning or incomplete diagnostic capture: {}",
             diagnostics.join("\n")
-        )
-    }
-    Ok(())
+        ),
+    ))
 }
 
 fn read_task_output_capture(
