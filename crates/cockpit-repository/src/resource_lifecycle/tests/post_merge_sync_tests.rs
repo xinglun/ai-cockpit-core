@@ -2998,6 +2998,7 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     let fixture = post_merge_history_fixture();
     let root = fixture.path();
     let revision = git(root, &["rev-parse", "HEAD"]);
+    let expected_tree = git(root, &["rev-parse", "HEAD^{tree}"]);
     let first = super::materialize_git_revision(root, &revision).unwrap();
     let checkout_parent = first.repository.parent().expect("checkout parent");
     let long_parent = checkout_parent
@@ -3021,30 +3022,9 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     let nested = super::materialize_git_revision(&canonical, &revision)
         .expect("materialize historical HEAD from the exact physical long path");
     assert_eq!(git(&nested.repository, &["rev-parse", "HEAD"]), revision);
-    #[cfg(windows)]
-    let source_identity = String::from_utf8(
-        super::windows_metadata_output(
-            &canonical,
-            &[
-                std::ffi::OsStr::new("rev-parse"),
-                std::ffi::OsStr::new("HEAD"),
-                std::ffi::OsStr::new("HEAD^{tree}"),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    #[cfg(not(windows))]
-    let source_identity = format!(
-        "{}\n{}",
-        git(&cwd, &["rev-parse", "HEAD"]),
-        git(&cwd, &["rev-parse", "HEAD^{tree}"])
-    );
-    let mut source_lines = source_identity.lines();
-    assert_eq!(source_lines.next(), Some(revision.as_str()));
     assert_eq!(
-        Some(git(&nested.repository, &["rev-parse", "HEAD^{tree}"])).as_deref(),
-        source_lines.next()
+        git(&nested.repository, &["rev-parse", "HEAD^{tree}"]),
+        expected_tree
     );
     assert_eq!(
         std::fs::read(nested.repository.join("source.txt")).unwrap(),

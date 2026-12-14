@@ -1574,9 +1574,6 @@ use git_history::{
     worktree_paths_identical,
 };
 
-#[cfg(all(test, windows))]
-use git_history::windows_metadata_output;
-
 mod finish_verification;
 use finish_verification::{
     FinishAttemptBindings, finish_attempt_bindings, finish_attempt_matches,

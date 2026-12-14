@@ -1495,7 +1495,26 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
                     .contains("composition_registered_scope_changed")
             );
         } else {
-            assert!(durable.passed);
+            let failure_class = durable.failure.as_deref().and_then(|reason| {
+                reason.split(':').next().filter(|class| {
+                    class
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+                })
+            });
+            let observer_unknown = durable
+                .cleanup
+                .as_ref()
+                .and_then(|cleanup| cleanup.error.as_deref())
+                .is_some_and(|error| error.starts_with("verifier_process_state_unknown:"));
+            assert!(
+                durable.passed,
+                "unchanged scope must complete: {}; failure_class={failure_class:?} second_spawned={} second_passed={} second_exit={:?} observer_unknown={observer_unknown}",
+                redacted_attempt_state(&durable),
+                second.spawned,
+                second.passed,
+                second.exit_code
+            );
             assert_eq!(durable.processes_spawned, 2);
             assert!(second.spawned && second.passed && !second.reused);
         }

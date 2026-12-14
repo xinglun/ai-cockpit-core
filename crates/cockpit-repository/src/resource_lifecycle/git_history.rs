@@ -241,10 +241,19 @@ pub(super) fn materialize_git_revision(
             source,
         })?;
     #[cfg(windows)]
-    let (clone_cwd, clone_source) = if use_bundle {
-        prepare_windows_source_bundle(&source, revision, directory.path())?
+    let source_bundle = if use_bundle {
+        Some(prepare_windows_source_bundle(
+            &source,
+            revision,
+            directory.path(),
+        )?)
     } else {
-        (clone_cwd, clone_source)
+        None
+    };
+    #[cfg(windows)]
+    let (clone_cwd, clone_source) = match &source_bundle {
+        Some((bundle, _)) => (directory.path().to_path_buf(), bundle.clone()),
+        None => (clone_cwd, clone_source),
     };
     let mut checkout = HistoricalGitCheckout {
         repository: directory.path().join("repository"),
@@ -307,14 +316,14 @@ pub(super) fn materialize_git_revision(
             source,
         })?;
     #[cfg(windows)]
-    if use_bundle {
-        verify_windows_bundle_checkout(&source, revision, &checkout.repository)?;
+    if let Some((_, expected_tree)) = source_bundle {
+        verify_windows_bundle_checkout(&source, revision, &expected_tree, &checkout.repository)?;
     }
     Ok(checkout)
 }
 
 #[cfg(windows)]
-fn windows_dos_metadata_locator(source: &Path) -> Result<PathBuf, ObserverError> {
+fn windows_dos_object_directory(source: &Path) -> Result<String, ObserverError> {
     use std::os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::MetadataExt,
@@ -341,7 +350,7 @@ fn windows_dos_metadata_locator(source: &Path) -> Result<PathBuf, ObserverError>
             "Windows long-source bundle requires an ordinary Git directory",
         ));
     }
-    let metadata = source.join(".git");
+    let metadata = source.join(".git/objects");
     let mut units: Vec<u16> = metadata.as_os_str().encode_wide().collect();
     if units.starts_with(&[92, 92, 63, 92]) && units.get(5) == Some(&58) {
         units.drain(..4);
@@ -359,37 +368,48 @@ fn windows_dos_metadata_locator(source: &Path) -> Result<PathBuf, ObserverError>
     if canonical != metadata {
         return Err(post_merge_sync_error(
             source,
-            "Windows bundle metadata source identity changed",
+            "Windows bundle object source identity changed",
         ));
     }
-    Ok(locator)
+    locator
+        .to_str()
+        .filter(|value| !value.contains(['\n', '\r']))
+        .map(str::to_owned)
+        .ok_or_else(|| post_merge_sync_error(source, "Windows object source cannot be encoded"))
 }
 
 #[cfg(windows)]
-pub(super) fn windows_metadata_output(
+fn historical_bundle_git(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(directory)
+        .args(["--no-replace-objects", "-c", "core.longpaths=true"])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+    command
+}
+
+#[cfg(windows)]
+fn windows_bundle_output(
     source: &Path,
-    args: &[&std::ffi::OsStr],
+    phase: &str,
+    mut command: Command,
 ) -> Result<Vec<u8>, ObserverError> {
-    let cwd = source
-        .ancestors()
-        .find(|path| path.as_os_str().len() <= 200)
-        .ok_or_else(|| post_merge_sync_error(source, "no short physical metadata cwd"))?;
-    let locator = windows_dos_metadata_locator(source)?;
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(["-c", "core.longpaths=true", "--git-dir"])
-        .arg(locator)
-        .args(args)
+    let output = command
         .output()
-        .map_err(|source| ObserverError::Read {
-            path: cwd.to_path_buf(),
-            source,
+        .map_err(|source_error| ObserverError::Read {
+            path: source.to_path_buf(),
+            source: source_error,
         })?;
     if !output.status.success() {
         return Err(post_merge_sync_error(
             source,
             format!(
-                "Windows metadata transport failed: {}",
+                "Windows historical bundle {phase} failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
         ));
@@ -402,42 +422,57 @@ fn prepare_windows_source_bundle(
     source: &Path,
     revision: &str,
     directory: &Path,
-) -> Result<(PathBuf, PathBuf), ObserverError> {
-    use std::ffi::OsStr;
+) -> Result<(PathBuf, String), ObserverError> {
+    if !valid_git_object_id(revision) {
+        return Err(post_merge_sync_error(
+            source,
+            "historical source revision must be an exact object ID",
+        ));
+    }
+    let objects = windows_dos_object_directory(source)?;
+    let format = if revision.len() == 64 {
+        "sha256"
+    } else {
+        "sha1"
+    };
+    const SOURCE_REF: &str = "refs/heads/cockpit-historical-source";
+    let transport = directory.join("source.git");
     let bundle = directory.join("source.bundle");
-    windows_metadata_output(
+    let mut init = historical_bundle_git(directory);
+    init.args(["init", "--bare", "--template=", "--object-format", format])
+        .arg(&transport);
+    windows_bundle_output(source, "init", init)?;
+    let alternates = transport.join("objects/info/alternates");
+    fs::write(&alternates, format!("{objects}\n")).map_err(|source| ObserverError::Read {
+        path: alternates,
         source,
-        &[
-            OsStr::new("bundle"),
-            OsStr::new("create"),
-            bundle.as_os_str(),
-            OsStr::new("--all"),
-            OsStr::new(revision),
-        ],
-    )?;
-    let cwd = source
-        .ancestors()
-        .find(|path| path.as_os_str().len() <= 200)
-        .ok_or_else(|| post_merge_sync_error(source, "no short physical bundle cwd"))?;
-    Ok((cwd.to_path_buf(), bundle))
+    })?;
+    let mut bind = historical_bundle_git(&transport);
+    bind.args(["update-ref", SOURCE_REF, revision]);
+    windows_bundle_output(source, "bind exact revision", bind)?;
+    let mut tree = historical_bundle_git(&transport);
+    tree.args(["rev-parse", "--verify", &format!("{SOURCE_REF}^{{tree}}")]);
+    let tree = windows_bundle_output(source, "read exact tree", tree)?;
+    let tree = String::from_utf8_lossy(&tree).trim().to_owned();
+    if !valid_git_object_id(&tree) || tree.len() != revision.len() {
+        return Err(post_merge_sync_error(
+            source,
+            "historical source tree identity is invalid",
+        ));
+    }
+    let mut pack = historical_bundle_git(&transport);
+    pack.args(["bundle", "create"]).arg(&bundle).arg(SOURCE_REF);
+    windows_bundle_output(source, "pack exact revision", pack)?;
+    Ok((bundle, tree))
 }
 
 #[cfg(windows)]
 fn verify_windows_bundle_checkout(
     source: &Path,
     revision: &str,
+    expected_tree: &str,
     checkout: &Path,
 ) -> Result<(), ObserverError> {
-    use std::ffi::OsStr;
-    let requested_tree = format!("{revision}^{{tree}}");
-    let expected_tree = windows_metadata_output(
-        source,
-        &[
-            OsStr::new("rev-parse"),
-            OsStr::new("--verify"),
-            OsStr::new(&requested_tree),
-        ],
-    )?;
     let output = Command::new("git")
         .arg("-C")
         .arg(checkout)
@@ -451,7 +486,7 @@ fn verify_windows_bundle_checkout(
     let mut lines = actual.lines();
     if !output.status.success()
         || lines.next() != Some(revision)
-        || lines.next() != Some(String::from_utf8_lossy(&expected_tree).trim())
+        || lines.next() != Some(expected_tree)
     {
         return Err(post_merge_sync_error(
             source,
