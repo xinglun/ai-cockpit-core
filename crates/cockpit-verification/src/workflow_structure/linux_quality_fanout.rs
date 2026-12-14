@@ -161,14 +161,22 @@ fn require(valid: bool, message: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow_structure::test_fixtures::replace;
 
     #[test]
     fn linux_quality_checks_live_graph_and_refuses_missing_or_same_role_lanes() {
-        let workflow = include_str!("../../../../.github/workflows/ci.yml");
+        let lf = include_str!("../../../../.github/workflows/ci.yml").replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        for workflow in [&lf, &crlf] {
+            check_quality_workflow_mutations(workflow);
+        }
+    }
+
+    fn check_quality_workflow_mutations(workflow: &str) {
         validate_linux_quality_fanout(workflow).unwrap();
         let suppressed_guard = format!("({FAILURE_GUARD}) && false");
         assert!(
-            validate_linux_quality_fanout(&workflow.replace(FAILURE_GUARD, &suppressed_guard))
+            validate_linux_quality_fanout(&replace(workflow, FAILURE_GUARD, &suppressed_guard))
                 .is_err()
         );
         assert!(is_linux_quality_rejection(
@@ -221,7 +229,7 @@ mod tests {
             ("needs.linux-quality-workspace.result != 'success'", "false"),
         ] {
             assert!(
-                validate_linux_quality_fanout(&workflow.replace(before, after)).is_err(),
+                validate_linux_quality_fanout(&replace(workflow, before, after)).is_err(),
                 "{before}"
             );
         }
