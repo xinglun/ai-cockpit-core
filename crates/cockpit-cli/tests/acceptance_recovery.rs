@@ -2731,6 +2731,7 @@ mod script_regressions {
                 None,
             )
         };
+        let provider_job = "staged_adopter_acceptance";
         let cached_archive = format!("{prefix}{archive_name}");
         for name in [archive_name, "release-manifest.json", "SHA256SUMS"] {
             fs::copy(candidate.join(name), cache.join(format!("{prefix}{name}"))).unwrap();
@@ -2797,7 +2798,7 @@ mod script_regressions {
         let job_pages = format!(
             "{}\n{}\n",
             json!({"total_count":2,"items":[{"id":1,"name":"unrelated"}]}),
-            json!({"total_count":2,"items":[{"id":2,"name":stage,"run_id":173,"head_sha":head,
+            json!({"total_count":2,"items":[{"id":2,"name":provider_job,"run_id":173,"head_sha":head,
                     "status":"completed","conclusion":"skipped","steps":[]}]})
         );
         fs::write(&jobs, &job_pages).unwrap();
@@ -2934,7 +2935,7 @@ mod script_regressions {
 
         fs::write(&workflow_output, b"").unwrap();
         fs::write(&artifacts, br#"{"total_count":0,"items":[]}"#).unwrap();
-        let skipped = json!({"id":2,"name":stage,"run_id":173,"head_sha":head,
+        let skipped = json!({"id":2,"name":provider_job,"run_id":173,"head_sha":head,
                      "status":"completed","conclusion":"skipped","steps":[]});
         let job_page =
             |rows: Vec<Value>| json!({"total_count":rows.len(),"items":rows}).to_string();
