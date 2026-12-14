@@ -7,6 +7,12 @@ const ENTRY: &str = "target/release/ai-cockpit __ci-quality-route run-hosted-gat
 const WORKSPACE: &str = "linux-quality-workspace";
 const COMPLETION: &str = "linux-quality-complete";
 const CONFIRM: &str = "Reject incomplete or inconsistent Linux quality lanes";
+const FAILURE_GUARD: &str = "needs.quality.result != 'success' || (github.event_name == 'pull_request' && (needs.linux-quality-workspace.result != 'success' || needs.quality.outputs.lane != needs.linux-quality-workspace.outputs.lane || needs.quality.outputs.split != needs.linux-quality-workspace.outputs.split || (needs.quality.outputs.lane == 'ordinary' && needs.quality.outputs.split != 'true' && needs.quality.outputs.split != 'false'))) || (github.event_name == 'push' && needs.linux-quality-workspace.result != 'skipped')";
+const SOURCE_READY: &str = "always() && !cancelled() && needs.route.result == 'success'";
+const WORKSPACE_READY: &str =
+    "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success'";
+const ORDINARY_ROLE: &str = "steps.quality_route.outputs.lane == 'ordinary'";
+const ADMITTED_SPLIT: &str = "needs.quality.outputs.split == 'true'";
 
 pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
     let root = parse(workflow)?;
@@ -29,19 +35,38 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
         text(completion, "name")? == "quality" && parents == ["route", "quality", WORKSPACE],
         "required Linux quality check must join both independently scheduled lanes",
     )?;
+    require(
+        same_expression(text(main, "if")?, SOURCE_READY)
+            && same_expression(text(workspace, "if")?, WORKSPACE_READY)
+            && same_expression(text(completion, "if")?, SOURCE_READY)
+            && [main, workspace, completion]
+                .iter()
+                .all(|job| !job.contains_key("continue-on-error")),
+        "Linux quality jobs must remain mandatory for their admitted routes",
+    )?;
     let guard = named_step(completion, CONFIRM)?;
     require(
-        [
-            "needs.quality.result != 'success'",
-            "needs.linux-quality-workspace.result != 'success'",
-            "needs.quality.outputs.lane != needs.linux-quality-workspace.outputs.lane",
-            "needs.quality.outputs.split != needs.linux-quality-workspace.outputs.split",
-        ]
-        .iter()
-        .all(|clause| text(guard, "if").is_ok_and(|expression| expression.contains(clause)))
-            && text(guard, "run")? == "exit 1",
+        same_expression(text(guard, "if")?, FAILURE_GUARD)
+            && text(guard, "run")? == "exit 1"
+            && !guard.contains_key("continue-on-error")
+            && steps(completion)?
+                .first()
+                .is_some_and(|step| text(step, "name") == Ok(CONFIRM)),
         "Linux quality cannot treat missing or disagreeing lanes as success",
     )?;
+    for name in [
+        "Download exact Linux repository gate partition",
+        "Download exact Linux workspace partition",
+        "Verify canonical Linux workspace coverage",
+        "Retain canonical Linux gate receipts",
+    ] {
+        let step = named_step(completion, name)?;
+        require(
+            same_expression(text(step, "if")?, ADMITTED_SPLIT)
+                && !step.contains_key("continue-on-error"),
+            "Linux quality must not bypass the split artifact or canonical coverage barrier",
+        )?;
+    }
     for (lane, role) in [
         (main, "main"),
         (workspace, "workspace"),
@@ -69,6 +94,16 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
             },
             "Linux quality dispatcher must preserve its fixed producer or join role",
         )?;
+        require(
+            !dispatch.contains_key("continue-on-error")
+                && match role {
+                    "main" => !dispatch.contains_key("if"),
+                    "workspace" => same_expression(text(dispatch, "if")?, ORDINARY_ROLE),
+                    "join" => same_expression(text(dispatch, "if")?, ADMITTED_SPLIT),
+                    _ => false,
+                },
+            "Linux quality native execution must not be optional or silently skipped",
+        )?;
         if role != "join" {
             require(
                 text(dispatch, "timeout-minutes")?
@@ -79,6 +114,12 @@ pub fn validate_linux_quality_fanout(workflow: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn same_expression(actual: &str, expected: &str) -> bool {
+    actual
+        .split_ascii_whitespace()
+        .eq(expected.split_ascii_whitespace())
 }
 
 fn field<'a, 's>(fields: &'a Fields<'s>, key: &str) -> Result<&'a Node<'s>, String> {
@@ -114,7 +155,30 @@ mod tests {
     fn linux_quality_checks_live_graph_and_refuses_missing_or_same_role_lanes() {
         let workflow = include_str!("../../../../.github/workflows/ci.yml");
         validate_linux_quality_fanout(workflow).unwrap();
+        let suppressed_guard = format!("({FAILURE_GUARD}) && false");
+        assert!(
+            validate_linux_quality_fanout(&workflow.replace(FAILURE_GUARD, &suppressed_guard))
+                .is_err()
+        );
         for (before, after) in [
+            (
+                "      - name: Reject incomplete or inconsistent Linux quality lanes
+        if: ",
+                "      - name: Reject incomplete or inconsistent Linux quality lanes
+        continue-on-error: true
+        if: ",
+            ),
+            (
+                "    name: Linux workspace tests",
+                "    name: Linux workspace tests
+    continue-on-error: true",
+            ),
+            (
+                "      - name: Join only complete exact-candidate Linux quality partitions
+        if: needs.quality.outputs.split == 'true'",
+                "      - name: Join only complete exact-candidate Linux quality partitions
+        if: false",
+            ),
             (
                 "needs: [route, quality, linux-quality-workspace]",
                 "needs: [route, quality]",
