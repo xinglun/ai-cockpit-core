@@ -184,7 +184,7 @@ impl<'a> Plan<'a> {
                     Check::Regression(regression) => (
                         "pre_push_regression",
                         Some(regression.package.as_str()),
-                        Some(regression.test_target.as_str()),
+                        regression.named_test_target(),
                         regression.exact_tests.as_slice(),
                     ),
                 };

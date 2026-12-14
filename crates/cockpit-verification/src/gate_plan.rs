@@ -135,6 +135,7 @@ pub struct PrePushRegression {
     pub manifest_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_platform: Option<NativeEvidencePlatform>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub test_target: String,
     #[serde(default, skip_serializing_if = "PrePushTargetKind::is_integration")]
     pub target_kind: PrePushTargetKind,
@@ -150,6 +151,8 @@ pub enum PrePushTargetKind {
     #[default]
     IntegrationTest,
     Binary,
+    NativeGovernanceEventMetadata,
+    Library,
 }
 
 impl PrePushTargetKind {
@@ -159,8 +162,9 @@ impl PrePushTargetKind {
 
     const fn flag(self) -> &'static str {
         match self {
-            Self::IntegrationTest => "--test",
+            Self::IntegrationTest | Self::NativeGovernanceEventMetadata => "--test",
             Self::Binary => "--bin",
+            Self::Library => "--lib",
         }
     }
 }
@@ -177,18 +181,41 @@ impl PrePushRegression {
             .any(|input| wildcard_match(input, path))
     }
 
+    pub fn named_test_target(&self) -> Option<&str> {
+        (self.target_kind != PrePushTargetKind::Library).then_some(self.test_target.as_str())
+    }
+
     pub fn arguments(&self) -> Vec<String> {
+        if self.target_kind == PrePushTargetKind::NativeGovernanceEventMetadata {
+            return [
+                "test",
+                "--locked",
+                "--offline",
+                "--quiet",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "governance_integrity_fixture_tool",
+                "--",
+                "--native-event-metadata-regression",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        }
         let mut arguments = [
             "test",
             "--locked",
             "-p",
             &self.package,
             self.target_kind.flag(),
-            &self.test_target,
         ]
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
+        if let Some(target) = self.named_test_target() {
+            arguments.push(target.into());
+        }
         if let Some(path) = &self.manifest_path {
             arguments.extend(["--manifest-path".into(), path.clone()]);
         }
@@ -902,7 +929,26 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
         if !identifier(&regression.id)
             || !pre_push_ids.insert(&regression.id)
             || !identifier(&regression.package)
-            || !identifier(&regression.test_target)
+            || match regression.target_kind {
+                PrePushTargetKind::Library => {
+                    !regression.test_target.is_empty() || regression.exact_tests.is_empty()
+                }
+                _ => !identifier(&regression.test_target),
+            }
+            || (regression.target_kind == PrePushTargetKind::NativeGovernanceEventMetadata
+                && !(regression.package == "cockpit-cli"
+                    && regression.test_target == "governance_integrity_fixture_tool"
+                    && regression.native_platform == Some(NativeEvidencePlatform::Linux)
+                    && regression.manifest_path.is_none()
+                    && regression.exact_tests.is_empty()
+                    && manifest.gates.iter().any(|gate| {
+                        gate.id == "ci_governance_integrity_native_event_metadata_regression"
+                            && gate
+                                .command
+                                .first()
+                                .is_some_and(|program| program == "cargo")
+                            && gate.command[1..] == regression.arguments()
+                    })))
             || regression.manifest_path.as_ref().is_some_and(|path| {
                 !path.ends_with("/Cargo.toml")
                     || path.split('/').any(|part| {
@@ -1955,6 +2001,92 @@ mod tests {
             (release.required_gate_ids, release.execution_order),
             inventory
         );
+    }
+
+    #[test]
+    fn native_library_pre_push_regression_rejects_aliases_and_broad_selectors() {
+        let mut trusted: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let registrations = trusted["prePushRegressions"].as_array_mut().unwrap();
+        registrations.push(serde_json::json!({
+            "id": "native_library_fixture",
+            "package": "cockpit-verification",
+            "nativePlatform": "linux",
+            "targetKind": "library",
+            "exactTests": ["tests::owned_fixture"],
+            "reason": "Check the exact Linux library test.",
+            "impactInputs": ["crates/cockpit-verification/src/execution/tests.rs"],
+        }));
+        let serialized = serde_json::to_vec(&trusted).unwrap();
+        let decoded = load_manifest(&serialized).unwrap();
+        let library = decoded.pre_push_regressions.last().unwrap();
+        assert_eq!(
+            library.arguments(),
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-verification",
+                "--lib",
+                "--",
+                "--exact",
+                "tests::owned_fixture",
+            ],
+        );
+        assert!(library.can_execute_on("linux"));
+        assert!(!library.can_execute_on("macos"));
+        assert!(!library.can_execute_on("windows"));
+        assert!(
+            serde_json::to_value(library)
+                .unwrap()
+                .get("testTarget")
+                .is_none()
+        );
+        for (key, replacement) in [
+            ("testTarget", serde_json::json!("other_lib")),
+            ("exactTests", serde_json::json!([])),
+        ] {
+            let mut invalid = trusted.clone();
+            invalid["prePushRegressions"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()[key] = replacement;
+            assert!(load_manifest(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn candidate_native_provider_fixture_keeps_exact_registered_mode_and_host() {
+        let fixture = serde_json::json!({
+            "id": "fixture_native_governance_provider",
+            "package": "cockpit-cli",
+            "testTarget": "governance_integrity_fixture_tool",
+            "targetKind": "native_governance_event_metadata",
+            "nativePlatform": "linux",
+            "reason": "Check the native provider event fixture.",
+            "impactInputs": ["crates/cockpit-cli/tests/governance_integrity_fixture_tool.rs"]
+        });
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let expected = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_governance_integrity_native_event_metadata_regression")
+            .unwrap();
+        let mut declaration = serde_json::from_value::<PrePushRegression>(fixture).unwrap();
+        assert!(declaration.can_execute_on("linux"));
+        assert!(!declaration.can_execute_on("macos"));
+        assert_eq!(declaration.arguments(), expected.command[1..]);
+        let mut candidate = manifest.clone();
+        candidate.pre_push_regressions.push(declaration.clone());
+        assert!(validate_manifest(&candidate).is_ok());
+        declaration.native_platform = None;
+        *candidate.pre_push_regressions.last_mut().unwrap() = declaration.clone();
+        assert!(validate_manifest(&candidate).is_err());
+        declaration.native_platform = Some(NativeEvidencePlatform::Linux);
+        declaration.exact_tests.push("unrelated".into());
+        *candidate.pre_push_regressions.last_mut().unwrap() = declaration;
+        assert!(validate_manifest(&candidate).is_err());
     }
 
     #[test]
