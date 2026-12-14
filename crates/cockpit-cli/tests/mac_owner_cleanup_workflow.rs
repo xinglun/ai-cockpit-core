@@ -73,6 +73,9 @@ mod retained_owner_cleanup_tests {
     #[ignore]
     fn independent_cli_requests_cleanup_from_real_owner() {
         let cli = std::path::PathBuf::from(std::env::var_os("AI_COCKPIT_TEST_CLI").unwrap());
+        let workspace = std::path::PathBuf::from(std::env::var_os("GITHUB_WORKSPACE").unwrap());
+        let observer = std::path::PathBuf::from(std::env::var_os("AI_COCKPIT_PROCESS_OBSERVER_LOCK").unwrap());
+        assert_eq!(observer, workspace.join("nested-process-observer.lock"));
         assert_eq!(cli.file_name().unwrap(), "ai-cockpit");
         assert!(cli.with_extension(std::env::consts::EXE_EXTENSION).is_file());
         std::fs::write(std::env::var_os("CLEANUP_CASE_PROOF").unwrap(), b"exact ignored test ran").unwrap();
@@ -97,6 +100,10 @@ mod retained_owner_cleanup_tests {
         .env("CI_MAC_WARNING_RUNNER", forward)
         .env("GITHUB_WORKSPACE", workspace)
         .env("CARGO_TARGET_DIR", workspace.join("target"))
+        .env(
+            "AI_COCKPIT_PROCESS_OBSERVER_LOCK",
+            workspace.join("nested-process-observer.lock"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .env("CLEANUP_CASE_PROOF", &proof)
         .output()
