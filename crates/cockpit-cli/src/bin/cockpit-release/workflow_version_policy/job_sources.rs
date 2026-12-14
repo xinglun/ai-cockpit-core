@@ -370,10 +370,7 @@ mod tests {
 
     #[test]
     fn verified_build_guard_checks_the_real_first_checkout_and_bound_artifacts() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert_eq!(verified_build_inputs_failure(workflow.as_bytes()), None);
 
         let moved = workflow.replacen(
@@ -420,10 +417,7 @@ mod tests {
 
     #[test]
     fn native_contract_and_staged_runs_reject_wrong_source_or_candidate_inputs() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert_eq!(super::source_and_retry_failure(workflow.as_bytes()), None);
         let mutate = |step: &str, from: &str, to: &str| {
             let (before, rest) = workflow.split_once(step).unwrap();

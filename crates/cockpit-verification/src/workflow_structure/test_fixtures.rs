@@ -16,6 +16,31 @@ pub(super) fn replace(source: &str, from: &str, to: &str) -> String {
     source.replacen(from.as_ref(), to.as_ref(), 1)
 }
 
+pub(super) fn for_each_line_ending(source: &str, mut check: impl FnMut(&str)) {
+    let lf = source.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    check(&lf);
+    check(&crlf);
+}
+
+pub(super) fn replace_between(
+    source: &str,
+    start: &str,
+    end: &str,
+    from: &str,
+    to: &str,
+) -> String {
+    let start = pattern(source, start);
+    let end = pattern(source, end);
+    let (before, body) = source
+        .split_once(start.as_ref())
+        .unwrap_or_else(|| panic!("missing fixture start: {start}"));
+    let (body, after) = body
+        .split_once(end.as_ref())
+        .unwrap_or_else(|| panic!("missing fixture end: {end}"));
+    format!("{before}{start}{}{end}{after}", replace(body, from, to))
+}
+
 #[test]
 fn crlf_workflow_fixtures_keep_validators_and_multiline_mutations_effective() {
     use super::{

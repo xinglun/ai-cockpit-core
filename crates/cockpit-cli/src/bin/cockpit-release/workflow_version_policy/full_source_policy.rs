@@ -1199,7 +1199,7 @@ mod tests {
 
     #[test]
     fn apple_silicon_uses_the_scoped_build_without_entering_publication() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         let staged = workflow
             .split_once("\n  staged_intel_candidate:\n")
             .unwrap()
@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn scoped_publication_permission_requires_the_existing_intel_guard() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert!(!contents_write_outside_publish(workflow));
         let unguarded = workflow.replace(
             "      needs.release_input_preflight.outputs.allows_publish == 'true'\n    needs: [release_input_preflight, staged_intel_candidate, attest_intel_candidate]",
@@ -1271,11 +1271,18 @@ mod tests {
         );
         assert_ne!(workflow, unguarded);
         assert!(contents_write_outside_publish(&unguarded));
-        let non_publication = workflow.replace(
-            "    needs: [aggregate, verify, release_input_preflight]\n    runs-on: windows-2025\n    permissions:\n      contents: read",
-            "    needs: [aggregate, verify, release_input_preflight]\n    runs-on: windows-2025\n    permissions:\n      contents: write",
+        let (before_smoke, after_smoke) = workflow
+            .split_once("\n  smoke_windows:\n")
+            .expect("committed Release Windows smoke job");
+        let (smoke, later) = after_smoke
+            .split_once("\n  staged_adopter_acceptance:\n")
+            .expect("next Release job");
+        let permission = "    permissions:\n      contents: read";
+        assert_eq!(smoke.matches(permission).count(), 1);
+        let smoke = smoke.replacen(permission, "    permissions:\n      contents: write", 1);
+        let non_publication = format!(
+            "{before_smoke}\n  smoke_windows:\n{smoke}\n  staged_adopter_acceptance:\n{later}"
         );
-        assert_ne!(workflow, non_publication);
         assert!(contents_write_outside_publish(&non_publication));
     }
 

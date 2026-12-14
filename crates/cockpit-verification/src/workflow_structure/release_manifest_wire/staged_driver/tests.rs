@@ -1,5 +1,5 @@
 use super::super::validate_release_manifest_wiring;
-use crate::workflow_structure::test_fixtures::replace;
+use crate::workflow_structure::test_fixtures::{for_each_line_ending, replace, replace_between};
 
 const RELEASE: &str = include_str!("../../../../../../.github/workflows/release.yml");
 
@@ -74,9 +74,11 @@ fn staged_acceptance_shares_one_pinned_driver_without_allowing_transport_or_exec
 
 #[test]
 fn independent_candidate_verify_rejects_unbound_reused_or_skipped_tool_execution() {
-    assert_eq!(validate_release_manifest_wiring(RELEASE), Ok(()));
-    let (before, rest) = RELEASE.split_once("\n  verify:\n").unwrap();
-    let (verify, after) = rest.split_once("\n  smoke_homebrew:\n").unwrap();
+    for_each_line_ending(RELEASE, check_independent_candidate_verify_mutations);
+}
+
+fn check_independent_candidate_verify_mutations(release: &str) {
+    assert_eq!(validate_release_manifest_wiring(release), Ok(()));
     for (good, bad) in [
         (
             "artifact-ids: ${{ needs.release_preflight.outputs.staged_driver_artifact_id }}",
@@ -91,10 +93,8 @@ fn independent_candidate_verify_rejects_unbound_reused_or_skipped_tool_execution
             "      - name: Verify manifest, checksums, and archive members\n        if: false\n",
         ),
     ] {
-        let workflow = format!(
-            "{before}\n  verify:\n{}\n  smoke_homebrew:\n{after}",
-            replace(verify, good, bad)
-        );
+        let workflow =
+            replace_between(release, "\n  verify:\n", "\n  smoke_homebrew:\n", good, bad);
         let error = validate_release_manifest_wiring(&workflow).unwrap_err();
         assert!(error.contains("verify"), "{error}");
     }

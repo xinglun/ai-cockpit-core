@@ -264,12 +264,24 @@ fn consumer(
 #[cfg(test)]
 #[test]
 fn public_acceptance_driver_rejects_alien_run_revision_attempt_or_digest() {
-    let source = include_str!("../../../../../.github/workflows/release.yml");
+    crate::workflow_structure::test_fixtures::for_each_line_ending(
+        include_str!("../../../../../.github/workflows/release.yml"),
+        check_public_acceptance_mutations,
+    );
+}
+
+#[cfg(test)]
+fn check_public_acceptance_mutations(source: &str) {
+    use crate::workflow_structure::test_fixtures::replace_between;
+
     super::validate_release_manifest_wiring(source).unwrap();
-    let (before, tail) = source.split_once("  public_acceptance_driver:\n").unwrap();
-    let shortened = format!(
-        "{before}  public_acceptance_driver:\n{}",
-        tail.replacen("retention-days: 30", "retention-days: 7", 1)
+
+    let shortened = replace_between(
+        source,
+        "\n  public_acceptance_driver:\n",
+        "\n  adopter_acceptance:\n",
+        "retention-days: 30",
+        "retention-days: 7",
     );
     assert!(super::validate_release_manifest_wiring(&shortened).is_err());
 
@@ -289,11 +301,12 @@ fn public_acceptance_driver_rejects_alien_run_revision_attempt_or_digest() {
         ("outputs.close_sha256 }}", "outputs.sha256 }}"),
         ("outputs.artifact_id }}", "outputs.run_id }}"),
     ] {
-        let (before, tail) = source.split_once("  adopter_acceptance:\n").unwrap();
-        assert!(tail.contains(original));
-        let changed = format!(
-            "{before}  adopter_acceptance:\n{}",
-            tail.replacen(original, altered, 1)
+        let changed = replace_between(
+            source,
+            "\n  adopter_acceptance:\n",
+            "\n  adopter_upgrade_acceptance:\n",
+            original,
+            altered,
         );
         assert!(
             super::validate_release_manifest_wiring(&changed).is_err(),

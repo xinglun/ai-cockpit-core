@@ -716,14 +716,23 @@ pub fn check_official_targets(workflow: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
+fn release_workflow_fixture() -> &'static str {
+    static SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        include_str!("../../../.github/workflows/release.yml").replace("\r\n", "\n")
+    });
+    SOURCE.as_str()
+}
+
+#[cfg(test)]
 mod linux_smoke_tests {
     use super::*;
 
-    const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
     const ARM_ROW: &str = "          - os: ubuntu-24.04-arm\n            target: aarch64-unknown-linux-gnu\n            helper_artifact: ubuntu-arm64\n";
 
     fn change_linux_job(from: &str, to: &str) -> String {
-        let (before, rest) = WORKFLOW.split_once("\n  smoke_linux:\n").unwrap();
+        let (before, rest) = release_workflow_fixture()
+            .split_once("\n  smoke_linux:\n")
+            .unwrap();
         let (body, after) = rest.split_once("\n  smoke_windows:\n").unwrap();
         assert!(body.contains(from));
         let body = body.replacen(from, to, 1);
@@ -732,7 +741,7 @@ mod linux_smoke_tests {
 
     #[test]
     fn official_release_preflight_rejects_skipped_native_smoke_and_missing_diagnostics() {
-        assert!(check_official_targets(WORKFLOW).is_ok());
+        assert!(check_official_targets(release_workflow_fixture()).is_ok());
         for (original, mutated) in [
             (
                 "      - name: Install and uninstall the staged Formula\n",
@@ -747,9 +756,10 @@ mod linux_smoke_tests {
                 "          path: target/wrong-diagnostics/*.json",
             ),
         ] {
-            assert!(WORKFLOW.contains(original));
+            assert!(release_workflow_fixture().contains(original));
             assert!(
-                check_official_targets(&WORKFLOW.replacen(original, mutated, 1)).is_err(),
+                check_official_targets(&release_workflow_fixture().replacen(original, mutated, 1))
+                    .is_err(),
                 "{original}"
             );
         }
@@ -757,8 +767,8 @@ mod linux_smoke_tests {
 
     #[test]
     fn release_failure_gate_rejects_mismatched_phase_and_mutable_collector_source() {
-        assert!(check_official_targets(WORKFLOW).is_ok());
-        let (before, staging) = WORKFLOW
+        assert!(check_official_targets(release_workflow_fixture()).is_ok());
+        let (before, staging) = release_workflow_fixture()
             .split_once("\n  staged_adopter_acceptance:\n")
             .unwrap();
         let missing = staging.replacen(
@@ -786,14 +796,16 @@ mod linux_smoke_tests {
           path: target/release-diagnostic-source",
             ),
         ] {
-            assert!(WORKFLOW.contains(before));
-            assert!(check_official_targets(&WORKFLOW.replace(before, after)).is_err());
+            assert!(release_workflow_fixture().contains(before));
+            assert!(
+                check_official_targets(&release_workflow_fixture().replace(before, after)).is_err()
+            );
         }
     }
 
     #[test]
     fn official_targets_require_both_native_linux_smoke_lanes() {
-        assert_eq!(check_official_targets(WORKFLOW), Ok(()));
+        assert_eq!(check_official_targets(release_workflow_fixture()), Ok(()));
         for (from, to) in [
             (ARM_ROW, ""),
             ("ubuntu-24.04-arm\n", "ubuntu-24.04\n"),
@@ -847,7 +859,7 @@ mod linux_smoke_tests {
 
     #[test]
     fn official_targets_still_reject_a_non_zip_windows_build() {
-        let (before, windows) = WORKFLOW
+        let (before, windows) = release_workflow_fixture()
             .split_once("target: x86_64-pc-windows-msvc\n            archive: zip")
             .unwrap();
         let bad =
@@ -910,11 +922,16 @@ mod per_target_pipeline_tests {
     }
 
     #[test]
+    fn official_target_guard_accepts_both_workflow_line_endings() {
+        let lf = release_workflow_fixture();
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(check_official_targets(lf), Ok(()));
+        assert_eq!(check_official_targets(&crlf), Ok(()));
+    }
+
+    #[test]
     fn native_matrix_rejects_reintroduced_helpers_and_wrong_platform_inputs() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = release_workflow_fixture();
         for (old, new) in [
             (
                 "working-directory: target/release-helper-verifier-source",

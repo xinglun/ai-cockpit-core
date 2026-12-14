@@ -1373,10 +1373,7 @@ mod tests {
 
     #[test]
     fn source_quality_failure_reporting_is_independent_and_cannot_hide_errors() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         let (_, rest) = workflow.split_once("  source_quality:\n").unwrap();
         let (quality, _) = rest.split_once("  aggregate:\n").unwrap();
         assert!(super::check_source_quality_failure_receipt(quality).is_ok());
@@ -1411,6 +1408,14 @@ mod tests {
     }
 
     #[test]
+    fn release_source_policy_keeps_lf_and_crlf_workflows_equivalent() {
+        let lf = crate::workflow_version_policy::release_workflow_fixture();
+        let crlf = lf.replace('\n', "\r\n");
+        assert!(check_predecessor_and_source(lf).is_ok());
+        assert!(check_predecessor_and_source(&crlf).is_ok());
+    }
+
+    #[test]
     fn predecessor_lists_every_missing_marker_in_policy_order() {
         let Err(Fault::Scoped(message)) =
             missing_items("third", &["second", "first", "third"], "missing: ")
@@ -1439,10 +1444,7 @@ mod preview_route_tests {
 
     #[test]
     fn committed_preview_route_rejects_source_skip_and_aggregate_leaks() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert!(check_source_preview_route(workflow).is_ok());
         let exclusion =
             " && needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'";
