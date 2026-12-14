@@ -896,6 +896,8 @@ pub(super) const LINUX_QUALITY_FANOUT_ENTRY: (&str, &ProofRegistration, &[&str])
         "crates/cockpit-cli/src/local_repository_gates/hosted/ordinary_parent.rs",
         "crates/cockpit-cli/src/local_repository_gates/hosted/linux_fanout_rule.rs",
         "crates/cockpit-cli/tests/formal/linux_quality_fanout.rs",
+        "crates/cockpit-verification/src/workflow_structure.rs",
+        "crates/cockpit-verification/src/workflow_structure/linux_quality_fanout.rs",
     ],
 );
 
