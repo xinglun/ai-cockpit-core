@@ -285,6 +285,14 @@ fn run_check_with_evidence(
     } else {
         None
     };
+    let args = if let Some(registered) = &contract
+        && let Some(command) =
+            crate::native_gate_execution::observer_gate::execution_command(repo, id, registered)?
+    {
+        command.into_iter().skip(1).collect()
+    } else {
+        args
+    };
     let environment = contract.as_ref().map_or_else(
         || Ok(Vec::new()),
         |argv| crate::native_gate_execution::registered_test_environment::for_cargo_tests(argv),
@@ -930,5 +938,40 @@ mod candidate_pr_base_tests {
         fixture_git(repo, &["update-ref", "-d", "refs/remotes/upstream/develop"]);
         assert!(candidate_pr_base(repo, &candidate, None, Some(&context)).is_err());
         assert!(candidate_pr_base(repo, &candidate, None, None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod observer_preflight_parity_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_observer_requires_its_registered_command_before_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = cockpit_verification::gate_plan::load_manifest(
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        )
+        .unwrap();
+        let gate = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_process_observer_test_runner")
+            .unwrap();
+        let mut changed: Vec<_> = gate.command.iter().skip(1).map(OsString::from).collect();
+        assert_eq!(changed.pop().unwrap(), "--test-threads=1");
+        let error = run_cargo_test_check_with_executable(
+            &gate.id,
+            root.path(),
+            OsStr::new("unregistered-cargo-must-not-launch"),
+            changed,
+            1,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("process observer gate requires its exact registered Cargo command"),
+            "{error:#}"
+        );
     }
 }

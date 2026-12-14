@@ -73,6 +73,25 @@ fn fixture() -> (tempfile::TempDir, Value) {
 }
 
 #[test]
+fn live_retirement_registry_is_examined_by_the_production_scanner() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let registry: Value = serde_json::from_slice(&fs::read(root.join(REGISTRY)).unwrap()).unwrap();
+    let declared_features = registry["features"].as_array().unwrap().len();
+    assert!(declared_features > 0);
+    let examined = scan(&root);
+    assert!(examined.status.success(), "{examined:?}");
+    let summary: Value = serde_json::from_slice(&examined.stdout).unwrap();
+    assert_eq!(summary["retiredFeatures"], declared_features);
+    assert_eq!(summary["findings"], json!([]));
+    assert!(summary["trackedFilesChecked"].as_u64().unwrap() > 0);
+}
+
+#[test]
 fn registered_retirements_block_multiple_live_surfaces_without_flagging_history() {
     let (directory, _) = fixture();
     let root = directory.path();

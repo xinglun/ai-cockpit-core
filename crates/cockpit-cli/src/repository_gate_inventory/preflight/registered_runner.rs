@@ -16,10 +16,11 @@ pub(super) fn run_specialized(
         return Ok(None);
     };
     let capture = tempfile::tempdir()?;
+    let capture_path = capture.path().canonicalize()?;
     let result = paired::run_until_with_cargo(
         profile,
         repository,
-        capture.path(),
+        &capture_path,
         Duration::from_secs(timeout),
         None,
         cargo,

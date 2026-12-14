@@ -23,6 +23,7 @@ use crate::workspace_package_runner::{
 
 #[path = "mixed_governance_paired_gate.rs"]
 pub(crate) mod mixed_governance_paired_gate;
+pub(crate) mod observer_gate;
 pub(crate) mod registered_test_environment;
 
 struct Request {
@@ -263,26 +264,9 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         )
         .chain(arguments)
         .collect()
-    } else if gate.id == "ci_process_observer_test_runner"
-        && gate.command
-            == [
-                "cargo",
-                "test",
-                "--locked",
-                "-p",
-                "cockpit-cli",
-                "--test",
-                "process_observer_arguments",
-                "--test",
-                "process_observer_compatibility",
-                "--",
-                "--test-threads=1",
-            ]
+    } else if let Some(command) =
+        observer_gate::execution_command(&repository, &gate.id, &gate.command)?
     {
-        let (host, config) =
-            crate::workspace_package_runner::native_observer_cargo_config(&repository)?;
-        let mut command = declared;
-        command.splice(2..2, ["--config".into(), config, "--target".into(), host]);
         command
     } else if route.stage == "merge" && !registered_package_gate && !registered_docs_acceptance {
         declared
