@@ -2470,7 +2470,8 @@ fn check_manual_upgrade_target(workflow: &str) -> Result<()> {
 
     let binding = format!("TARGET: ${{{{ github.event.inputs.target || '{default}' }}}}");
     let job = job_block(workflow, "adopter_acceptance")?;
-    for step in ["Run public installation and upgrade on the same runner"] {
+    {
+        let step = "Run public installation and upgrade on the same runner";
         let body = workflow_step(job, step)?;
         let mut target_bindings = body.lines().map(str::trim).filter(|line| {
             line.split_once(':')

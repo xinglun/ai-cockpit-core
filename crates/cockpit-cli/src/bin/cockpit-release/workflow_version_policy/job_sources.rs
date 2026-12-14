@@ -412,7 +412,8 @@ mod tests {
         );
         assert_ne!(wrong_checkout, workflow);
         assert!(super::source_contract_binding_failure(wrong_checkout.as_bytes()).is_some());
-        for step in ["      - name: Run staged installation and upgrade on the same runner\n"] {
+        {
+            let step = "      - name: Run staged installation and upgrade on the same runner\n";
             let wrong_candidate = mutate(
                 step,
                 "CANDIDATE_DIR: ${{ github.workspace }}/dist",
