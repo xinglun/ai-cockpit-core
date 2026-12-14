@@ -10,8 +10,6 @@ pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, O
             "GIT_CONFIG_GLOBAL".into(),
             if cfg!(windows) { "NUL" } else { "/dev/null" }.into(),
         ),
-        ("GIT_CONFIG_COUNT".into(), "0".into()),
-        ("GIT_CONFIG_PARAMETERS".into(), "".into()),
     ];
     if cfg!(target_os = "macos") {
         values.push((
@@ -45,6 +43,11 @@ mod tests {
                 .unwrap()
         };
         let values = for_cargo_tests(&["cargo".into(), "test".into()]).unwrap();
+        assert!(
+            !values
+                .iter()
+                .any(|(key, _)| { key == "GIT_CONFIG_COUNT" || key == "GIT_CONFIG_PARAMETERS" })
+        );
         let clean = observe(values.clone());
         assert_eq!(clean.status.code(), Some(1));
         assert!(clean.stdout.is_empty() && clean.stderr.is_empty());
