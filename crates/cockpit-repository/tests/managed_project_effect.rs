@@ -323,7 +323,7 @@ fn active_configured_rules_decide_exact_registered_selector_before_receiver() {
         object_execution::ObjectExecutionRefusal as Refusal,
         project_rule_draft::{ProjectRuleEffect, ProjectRuleSelector},
     };
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let remote = prepare_configured_object_rule_checkout(root.path());
     let active = b"schema_version = 1\n[[rules]]\nid = 'protect-one'\neffect = 'write'\ntarget = 'fixture-protected'\nrestriction = 'deny'\n";
     publish_synthetic_policy(root.path(), &remote, active);
