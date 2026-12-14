@@ -455,7 +455,7 @@ fn workflow_static_policy_rejects_quality_permission_expansion() {
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("quality workflow token must remain read-only"),
+            .contains("Linux quality lanes must use read-only contents permissions"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -884,6 +884,7 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     let validation_jobs = [
         "quality",
+        "linux-quality-workspace",
         "platform-impact",
         "sbom_smoke",
         "windows-runtime-suites",
@@ -896,9 +897,10 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
 
     for name in validation_jobs {
         let expected = match name {
-            "quality" | "platform-impact" => {
-                "platform planner and quality depend only on the shared route"
+            "quality" | "linux-quality-workspace" => {
+                "Linux gate and workspace lanes must have separate native runners directly after route"
             }
+            "platform-impact" => "platform planner and quality depend only on the shared route",
             "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
             name if name.starts_with("macos-workspace") => {
                 "Mac role dependency/path-impact gate differs"
