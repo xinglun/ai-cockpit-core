@@ -128,10 +128,7 @@ fn verified_build_inputs_failure(workflow: &[u8]) -> Option<String> {
 }
 const EXECUTION_SOURCE: &str = "ref: ${{ github.sha }}";
 const PUBLIC_SOURCE: &str = "ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}";
-const ACCEPTANCE_JOBS: [&str; 2] = [
-    "staged_adopter_acceptance",
-    "adopter_acceptance",
-];
+const ACCEPTANCE_JOBS: [&str; 2] = ["staged_adopter_acceptance", "adopter_acceptance"];
 
 fn unique_step(steps: &[Vec<&[u8]>], matches: impl Fn(&[&[u8]]) -> bool) -> Option<usize> {
     let mut positions = steps
