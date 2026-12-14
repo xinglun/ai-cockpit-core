@@ -83,6 +83,13 @@ Linux のゲートステップとジョブ全体には、[品質ワークフロ�
 で別々の期限を設定します。タイムアウトはゲート ID と診断を残して失敗とし、
 証跡のない依存検証を通過扱いにしません。
 
+通常の Pull Request で、検証対象の変更からパッケージの担当範囲を特定できず、
+全ワークスペースの検査が必要な場合は、Linux のリポジトリゲートとワークスペーステストが
+別のランナーで動きます。必須チェック名は引き続き `quality` です。両方が成功し、同じ
+ソース、経路、実行番号、試行番号にひも付く受領証がそろってから、完全な証拠を公開します。
+影響パッケージのみを検査する経路と Work Item の経路は従来どおりです。Release の独立した
+全量検証は変わりません。
+
 workspace package tests が失敗した場合、package receipt は失敗した package、終了コード、上限付きの診断末尾を記録し、gate receipt
 にもその事実を引き継ぎます。これにより最初の recovery で具体的な失敗を特定できます。`reference_inventory_mismatch` は canonical
 reference-inventory gate 専用であり、無関係な test output に同じ語が現れても root classification は変わりません。

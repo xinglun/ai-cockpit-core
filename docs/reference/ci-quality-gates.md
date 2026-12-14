@@ -99,6 +99,14 @@ Linux gate step and its enclosing job have separate deadlines in the
 [quality workflow](../../.github/workflows/ci.yml). A timed-out gate fails with
 its ID and diagnostic; dependent gates cannot pass on missing evidence.
 
+On an ordinary pull request, when the exact tested-source plan requires the
+whole workspace because package ownership cannot be proven, Linux repository
+gates and workspace tests run on separate runners. The required check is still
+named `quality`: it publishes complete evidence only after both jobs pass and
+their receipts match the same source, route, workflow run and attempt. Narrow
+package selections and Work Item routes keep their existing checks. Splitting
+the Linux runners does not change independent full Release verification.
+
 If workspace package tests fail, the package receipt records the failed package,
 exit code, and a bounded diagnostic tail, and the gate receipt carries those
 facts for the first recovery diagnosis. `reference_inventory_mismatch` is

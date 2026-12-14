@@ -77,6 +77,11 @@ post-finalize evidence。
 分别由[质量工作流](../../.github/workflows/ci.yml)定义。门禁超时会记录门禁 ID 和诊断
 并判失败，不会将缺少证据的依赖检查视为通过。
 
+普通 PR 中，如果无法从实际被测的改动确认包的归属，必须检查整个工作区，
+Linux 仓库门禁与工作区测试会在不同的运行器上执行。必需检查仍叫 `quality`，
+只有两路都通过，并且回执对应同一源码、计划、工作流运行和尝试编号，才会发布完整证据。
+只验受影响包的路径和 Work Item 路径保持原样；Release 仍独立运行全量检查。
+
 如果 workspace package tests 失败，package receipt 会记录失败包、退出码和有界诊断尾部，gate receipt
 也会携带这些事实，供第一次恢复尝试直接定位。`reference_inventory_mismatch` 只保留给 canonical
 reference-inventory gate；无关测试输出中偶然出现这些词，不会改变根因分类。
