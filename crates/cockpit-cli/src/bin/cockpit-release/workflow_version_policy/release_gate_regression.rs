@@ -710,6 +710,11 @@ pub(crate) fn run(repo: &Path) -> io::Result<ExitCode> {
     {
         return Ok(rejected(&message));
     }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_release_close_writer(&source)
+    {
+        return Ok(rejected(&message));
+    }
     println!("release gate policy passed");
     Ok(ExitCode::SUCCESS)
 }
@@ -1060,14 +1065,6 @@ const RULES: &[Rule] = &[
     Rule::Require(
         "if: always() && needs.post_release_version_consistency.result == 'success'",
         "close must download the version receipt only after a successful consistency job",
-    ),
-    Rule::Require(
-        "if: always() && needs.adopter_acceptance.outputs.install == 'success'",
-        "close must download the install receipt only after a successful acceptance job",
-    ),
-    Rule::Require(
-        "if: always() && needs.adopter_acceptance.outputs.upgrade == 'success'",
-        "close must download the upgrade receipt only after a successful acceptance job",
     ),
     Rule::Require(
         "Check the persisted release close evidence with Rust",

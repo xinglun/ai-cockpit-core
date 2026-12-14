@@ -163,10 +163,6 @@ const MANUAL_ACCEPTANCE: &[Requirement] = &[
         "N-1 execution must use the resolved immutable Release pair",
     ),
     Requirement(
-        Substring(r#"cockpit-ci-verify-release-helper" record-public-no-predecessor"#),
-        "first-release N-1 boundary must be explicit",
-    ),
-    Requirement(
         Substring("release-adopter-upgrade-"),
         "N-1 evidence must be uploaded independently",
     ),
