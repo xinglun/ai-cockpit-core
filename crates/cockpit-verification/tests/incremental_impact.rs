@@ -472,18 +472,15 @@ fn production_manifest_conservatively_omits_only_independent_gates() {
 
 #[test]
 fn declared_manifest_inputs_can_select_a_subset() {
-    let mut manifest: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/ci/repository_gate_manifest.json"
-    ))
-    .expect("manifest JSON");
-    manifest["gates"] = serde_json::json!([
-        {"category":"ci","command":["true"],"dependsOn":[],"id":"policy","minimumProfile":"light","impactAlways":true},
-        {"category":"ci","command":["true"],"dependsOn":["policy"],"id":"cli_tests","minimumProfile":"light","impactInputs":["crates/cockpit-cli/**"]},
-        {"category":"docs","command":["true"],"dependsOn":["policy"],"id":"docs_tests","minimumProfile":"light","impactInputs":["docs/**"]}
-    ]);
-    let manifest: cockpit_verification::gate_plan::GateManifest =
-        serde_json::from_value(manifest).expect("declared manifest");
-    let required = ["policy".into(), "cli_tests".into(), "docs_tests".into()];
+    let definition = serde_json::json!({"schemaVersion": 3, "gates": [
+        {"category":"ci","command":["true","policy"],"dependsOn":[],"id":"a_policy","impactAlways":true},
+        {"category":"ci","command":["true","cli"],"dependsOn":["a_policy"],"id":"b_cli_tests","impactInputs":["crates/cockpit-cli/**"]},
+        {"category":"docs","command":["true","docs"],"dependsOn":["a_policy"],"id":"c_docs_tests","impactInputs":["docs/**"]}
+    ]});
+    let manifest =
+        cockpit_verification::gate_plan::load_manifest(&serde_json::to_vec(&definition).unwrap())
+            .expect("declared manifest");
+    let required = ["a_policy".into(), "b_cli_tests".into(), "c_docs_tests".into()];
     let selected = select_manifest_development_gates(
         &manifest,
         &required,
@@ -491,7 +488,7 @@ fn declared_manifest_inputs_can_select_a_subset() {
         false,
     );
     assert_eq!(selected.mode, SelectionMode::Incremental);
-    assert_eq!(selected.gate_ids, vec!["policy", "cli_tests"]);
+    assert_eq!(selected.gate_ids, vec!["a_policy", "b_cli_tests"]);
 }
 
 #[test]

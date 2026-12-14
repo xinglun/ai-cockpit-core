@@ -139,11 +139,11 @@ fn check_registered_provider_finalization(
     check_provider_fixture_registry(&repo, case)?;
     let manifest = repo.join("tests/ci/repository_gate_manifest.json");
     fs::create_dir_all(manifest.parent().unwrap()).map_err(|error| error.to_string())?;
-    let mut registration = read_json_value(
+    let production = read_json_value(
         &source.join("tests/ci/repository_gate_manifest.json"),
         "read registered gate",
     )?;
-    let mut gate = registration["gates"]
+    let mut gate = production["gates"]
         .as_array()
         .ok_or("missing fixture gate registrations")?
         .iter()
@@ -151,7 +151,7 @@ fn check_registered_provider_finalization(
         .cloned()
         .ok_or("missing registered governance gate")?;
     gate["dependsOn"] = json!([]);
-    registration["gates"] = json!([gate]);
+    let registration = json!({"schemaVersion": production["schemaVersion"], "gates": [gate]});
     write_json_value(&manifest, &registration, "write registered fixture gate")?;
     commit_fixture_changes(&repo, "register the fixture repository gate")?;
     bind_current_local_provider_finalization(&repo, CORRECTIVE_ITEM)?;

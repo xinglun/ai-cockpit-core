@@ -82,7 +82,7 @@ fn fixture() -> TempDir {
     fs::write(root.join(".ai/agent-interface.json"), "{}\n").expect("metadata interface");
 
     let canonical_path = root.join("tests/ci/repository_gate_manifest.json");
-    let mut canonical: Value =
+    let canonical: Value =
         serde_json::from_slice(&fs::read(&canonical_path).expect("manifest"))
             .expect("manifest JSON");
     let precheck = canonical["gates"]
@@ -92,7 +92,7 @@ fn fixture() -> TempDir {
         .find(|gate| gate["id"] == "ci_repository_prechecks")
         .expect("canonical precheck gate")
         .clone();
-    canonical["gates"] = json!([
+    let local = json!({"schemaVersion": canonical["schemaVersion"], "gates": [
         precheck,
         {
             "category": "ci",
@@ -101,10 +101,10 @@ fn fixture() -> TempDir {
             "id": "synthetic_unselected_control",
             "impactInputs": ["other/**"]
         }
-    ]);
+    ]});
     fs::write(
         root.join("tests/ci/local_precheck_manifest.json"),
-        serde_json::to_vec_pretty(&canonical).expect("local manifest JSON"),
+        serde_json::to_vec_pretty(&local).expect("local manifest JSON"),
     )
     .expect("local manifest");
 

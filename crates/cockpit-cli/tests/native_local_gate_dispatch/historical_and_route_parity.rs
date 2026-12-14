@@ -22,12 +22,12 @@ fn historical_gate_applicability_reports_real_absence_and_rejects_incomplete_cor
     let root = fixture("", "", "Cargo.toml");
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
-    let mut definition: Value = serde_json::from_slice(
+    let production: Value = serde_json::from_slice(
         &fs::read(source.join("tests/ci/repository_gate_manifest.json")).unwrap(),
     )
     .unwrap();
     let id = "conformance_reference_file_inventory";
-    let mut gate = definition["gates"]
+    let mut gate = production["gates"]
         .as_array()
         .unwrap()
         .iter()
@@ -36,7 +36,7 @@ fn historical_gate_applicability_reports_real_absence_and_rejects_incomplete_cor
         .clone();
     gate["dependsOn"] = json!([]);
     gate["impactInputs"] = json!(["**"]);
-    definition["gates"] = json!([gate]);
+    let definition = json!({"schemaVersion": production["schemaVersion"], "gates": [gate]});
     fs::write(&manifest, serde_json::to_vec(&definition).unwrap()).unwrap();
     git(
         root.path(),
