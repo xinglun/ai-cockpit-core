@@ -1885,6 +1885,10 @@ impl CandidateIdentityFixture {
             serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
         assert_eq!(manifest["gates"][0]["id"], "workspace_format");
         manifest["gates"][0]["command"] = serde_json::json!(["git", "init", "-q", marker]);
+        manifest["gates"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("candidatePreflight");
         fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         self.commit("change the registered command in the isolated fixture");
         marker

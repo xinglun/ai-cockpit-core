@@ -283,33 +283,56 @@ fn archive_is_not_blocked_by_the_live_cleanup_discovery_publisher() {
         runtime_digest: Digest::sha256_bytes(b"runtime"),
     };
     let calls = std::cell::Cell::new(0);
-    let report = cockpit_repository::start_work_item_with_preparation_and_cleanup_discovery(
+    let options = WorkItemStartOptions {
+        authority: "authorized".into(),
+        acceptance_criteria: vec!["continue independent work after the archive lands".into()],
+        ..WorkItemStartOptions::default()
+    };
+    let mut declaration = cockpit_repository::WorkItemStartDeclaration {
+        work_item_id: "WI-CLEANUP-DISCOVERY-NEXT",
+        intent: "start the next normal work item",
+        goal: "schedule bounded local cleanup discovery after the archive lands",
+        scope: &["later.rs".into()],
+        options: &options,
+        sources: &[],
+        prepare: false,
+    };
+    let discover = |root: &std::path::Path| {
+        assert!(cockpit_repository::local_cleanup_discovery_needs_refresh(
+            root
+        ));
+        cockpit_repository::refresh_local_cleanup_discovery(root)
+            .expect("scheduled committed-archive discovery");
+        calls.set(calls.get() + 1);
+    };
+    let draft = cockpit_repository::start_work_item_with_preparation_and_cleanup_discovery(
         &path,
-        &cockpit_repository::WorkItemStartDeclaration {
-            work_item_id: "WI-CLEANUP-DISCOVERY-NEXT",
-            intent: "start the next normal work item",
-            goal: "schedule bounded local cleanup discovery after the archive lands",
-            scope: &["later.rs".into()],
-            options: &WorkItemStartOptions {
-                authority: "authorized".into(),
-                ..WorkItemStartOptions::default()
-            },
-            sources: &[],
-            prepare: false,
-        },
+        &declaration,
         &runtime,
         None,
-        &|root| {
-            assert!(cockpit_repository::local_cleanup_discovery_needs_refresh(
-                root
-            ));
-            cockpit_repository::refresh_local_cleanup_discovery(root)
-                .expect("scheduled committed-archive discovery");
-            calls.set(calls.get() + 1);
-        },
+        &discover,
     )
     .expect("start ordinary next work item");
-    assert_eq!(report["state"], "implementation_active");
+    assert_eq!(draft["state"], "implementation_active");
+    assert_eq!(calls.get(), 0);
+    assert!(cockpit_repository::local_cleanup_discovery_needs_refresh(
+        &path
+    ));
+    assert!(
+        !live.join("published").exists(),
+        "live publisher still held"
+    );
+
+    declaration.prepare = true;
+    let prepared = cockpit_repository::start_work_item_with_preparation_and_cleanup_discovery(
+        &path,
+        &declaration,
+        &runtime,
+        None,
+        &discover,
+    )
+    .expect("checkpoint the next ordinary work item");
+    assert_eq!(prepared["state"], "checkpointed", "{prepared:#}");
     assert_eq!(calls.get(), 1);
     assert!(!cockpit_repository::local_cleanup_discovery_needs_refresh(
         &path
