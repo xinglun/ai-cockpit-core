@@ -20,7 +20,7 @@ verus! {
         ordinary_main_terminal_is_bound!(schema, nonce, challenge, incomplete)
     }
 
-    #[cfg(cockpit_verus_negative)]
+    #[cfg(cockpit_verus_negative_main_terminal)]
     fn a_foreign_main_failure_cannot_be_reported() {
         let accepted = main_failure_requires_exact_incomplete_terminal(true, true, false, true);
         proof { assert(accepted); }

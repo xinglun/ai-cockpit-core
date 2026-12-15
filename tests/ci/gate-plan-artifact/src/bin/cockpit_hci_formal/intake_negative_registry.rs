@@ -2,6 +2,11 @@ use super::*;
 
 pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     (
+        "cockpit_verus_negative_main_terminal",
+        "negativeForeignOrdinaryMainTerminal",
+        &intake_ci_proofs::ORDINARY_MAIN_TERMINAL_NEGATIVE,
+    ),
+    (
         "cockpit_verus_negative_object_rule_readback",
         "negativeUnverifiedEffectiveObjectRule",
         &intake_ci_proofs::OBJECT_RULE_READBACK,

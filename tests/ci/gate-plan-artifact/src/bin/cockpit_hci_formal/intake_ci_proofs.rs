@@ -1015,6 +1015,13 @@ const ORDINARY_PREFIX_DIAGNOSTIC: ProofRegistration = ProofRegistration {
     assertion: "assert(kind == 1)",
 };
 
+pub(super) const ORDINARY_MAIN_TERMINAL_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/ordinary_prefix_failure_diagnostic.rs",
+    positive: "ordinary_prefix_failure_diagnostic::main_failure_requires_exact_incomplete_terminal",
+    negative: "ordinary_prefix_failure_diagnostic::a_foreign_main_failure_cannot_be_reported",
+    assertion: "assert(accepted)",
+};
+
 pub(super) const ORDINARY_PREFIX_DIAGNOSTIC_ENTRY: (&str, &ProofRegistration, &[&str]) = (
     "ordinaryPrefixFailureDiagnostic",
     &ORDINARY_PREFIX_DIAGNOSTIC,
