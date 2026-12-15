@@ -96,6 +96,25 @@ pub fn observe_offline_worldline_authority(
         {
             return Err(denied(&contract_path, "worldline_fixture_outside_scope"));
         }
+        let policy = contract
+            .task_authorization_policy()
+            .map_err(|_| denied(&contract_path, "worldline_owner_review_missing"))?
+            .ok_or_else(|| denied(&contract_path, "worldline_owner_review_missing"))?;
+        let reviewed = status.task_authorization.as_ref().is_some_and(|grant| {
+            grant.state == "active"
+                && grant.grant_id.is_some()
+                && grant.scope_digest.is_some()
+                && grant.agent_actor == policy.agent_actor
+                && grant.authority_source == policy.authority_source
+        });
+        if !reviewed
+            || !policy
+                .allowed_actions
+                .iter()
+                .any(|action| action == "modify_source")
+        {
+            return Err(denied(&contract_path, "worldline_owner_review_missing"));
+        }
         Ok(OfflineWorldlineAuthorityObservation {
             repository_id: contract.repository_id,
             work_item_id: work_item_id.into(),
