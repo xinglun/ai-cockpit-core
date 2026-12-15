@@ -64,6 +64,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/diagnostic.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_warning_policy.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/plan_only.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs",
     "crates/cockpit-cli/tests/parallel_wi_impact.rs",
     VERIFIED_NO_CHANGE_DEVELOPMENT.path,

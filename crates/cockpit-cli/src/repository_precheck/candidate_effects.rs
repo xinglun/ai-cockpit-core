@@ -1,4 +1,5 @@
 use super::*;
+use crate::local_repository_gates::impact_handoff_rule::may_report_verified_candidate_evidence;
 
 use cockpit_verification::gate_plan::{
     CandidatePreflightKind, GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST,
@@ -357,6 +358,14 @@ pub(super) fn verify(
     let behavior = behavior_evidence::Plan::discover(&expected, &gates, &changed_paths, MANIFEST);
     let mut verified_behavior = BTreeSet::new();
     let mut verified_gates = BTreeSet::new();
+    let command_checks_executed = |verified: &BTreeSet<&str>| {
+        gates
+            .iter()
+            .filter(|gate| gate.candidate_preflight == Some(CandidatePreflightKind::Command))
+            .all(|gate| verified.contains(gate.id.as_str()))
+    };
+    let native_complete = !behavior.awaiting_native_host() && gaps.required.is_empty();
+    let full_execution_route = probe_plan.is_none() && diagnose_from.is_none();
     let initial = candidate_report(gaps.bind(base, head), behavior.report(&verified_behavior))?;
     if probe_plan.is_none() && diagnose_from.is_some() {
         println!("candidate diagnostic selected checks (not evidence): {initial}");
@@ -406,12 +415,18 @@ pub(super) fn verify(
             "candidate plan selected no executable checks or declared native obligations"
         );
         let inventory = plan_only::inspect(&root, cargo_path, &checks, probe && !gaps.is_full())?;
+        let exact_source = source(&root, base, head)? == before;
         ensure!(
-            source(&root, base, head)? == before,
+            exact_source,
             "candidate impact changed during plan-only preflight"
         );
         let mut report: serde_json::Value = serde_json::from_str(&initial)?;
-        report["authorizesHandoff"] = serde_json::json!(false);
+        report["authorizesHandoff"] = serde_json::json!(may_report_verified_candidate_evidence!(
+            full_execution_route,
+            exact_source,
+            behavior.ready(&verified_behavior) && command_checks_executed(&verified_gates),
+            native_complete
+        ));
         report["selectorInventory"] = serde_json::to_value(inventory)?;
         println!("candidate pre-CI plan (not evidence): {report}");
         return Ok(0);
@@ -458,18 +473,19 @@ pub(super) fn verify(
     if code != 0 {
         return Ok(code);
     }
-    ensure!(
-        source(&root, base, head)? == before,
-        "candidate impact changed during pre-CI"
-    );
+    let exact_source = source(&root, base, head)? == before;
+    ensure!(exact_source, "candidate impact changed during pre-CI");
     let locally_verified = gates
         .iter()
         .map(|gate| gate.id.as_str())
         .filter(|id| verified_gates.contains(id) || verified_behavior.contains(*id))
         .collect::<Vec<_>>();
-    let required_pending = !behavior.ready(&verified_behavior)
-        || behavior.awaiting_native_host()
-        || !gaps.required.is_empty();
+    let required_pending = !may_report_verified_candidate_evidence!(
+        full_execution_route,
+        exact_source,
+        behavior.ready(&verified_behavior) && command_checks_executed(&verified_gates),
+        native_complete
+    );
     println!(
         "{} {}",
         completion_evidence_heading(required_pending),
@@ -508,6 +524,18 @@ mod tests {
     use cockpit_verification::gate_plan::WORKSPACE_CLIPPY_ID;
     #[test]
     fn candidate_completion_distinguishes_local_from_pending_native_evidence() {
+        for (full, exact, executed, native, ready) in [
+            (false, true, true, true, false),
+            (true, false, true, true, false),
+            (true, true, false, true, false),
+            (true, true, true, false, false),
+            (true, true, true, true, true),
+        ] {
+            assert_eq!(
+                may_report_verified_candidate_evidence!(full, exact, executed, native),
+                ready
+            );
+        }
         assert_eq!(
             completion_evidence_heading(true),
             "candidate pre-CI local evidence (required evidence pending):"

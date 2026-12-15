@@ -100,6 +100,13 @@ pub(super) const DIAGNOSTIC_CANDIDATE_COMPLETION: ProofRegistration = ProofRegis
     assertion: "assert(ready)",
 };
 
+pub(super) const SHORT_CANDIDATE_PREFLIGHT: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::candidate_preflight_requires_full_execution_and_exact_complete_evidence",
+    negative: "parallel_candidate_impact_report::a_descriptive_plan_cannot_authorize_even_with_no_pending_checks",
+    assertion: "assert(ready)",
+};
+
 pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
@@ -119,6 +126,7 @@ pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/mac_cleanup_cli.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/diagnostic.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/plan_only.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_warning_policy.rs",
     "crates/cockpit-cli/src/repository_precheck.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",

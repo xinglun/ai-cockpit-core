@@ -33,6 +33,7 @@ fn exact_formal_roots_preserve_quality_release_and_off_host_boundaries() {
     git(&root, &["commit", "-qm", "formal custody fixture"]);
     let revision = git(&root, &["rev-parse", "HEAD"]);
     let clean = bind_source(&root, &revision).unwrap();
+    assert_short_candidate_preflight_custody(&root, &revision);
     for (path, key, positive, negative) in cases {
         let changed = [path.to_owned()];
         let selected = selected_proofs(Route::Quality, Some(&changed));
@@ -103,4 +104,43 @@ fn exact_formal_roots_preserve_quality_release_and_off_host_boundaries() {
         assert_eq!(report["completedProofIds"], json!([]));
         assert_eq!(report["currentPhase"]["phase"], "verifier_provision");
     }
+}
+
+fn assert_short_candidate_preflight_custody(root: &Path, revision: &str) {
+    const FAMILY: &str = "parallelCandidateImpactReport";
+    const MODEL: &str = "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs";
+    const RULE: &str = "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs";
+    const PLAN: &str = "crates/cockpit-cli/src/repository_precheck/candidate_effects/plan_only.rs";
+    for input in [RULE, PLAN, MODEL] {
+        assert!(
+            BOUND_FILES.contains(&input),
+            "missing short-plan proof input: {input}"
+        );
+        assert!(
+            selected_proofs(Route::Quality, Some(&[input.to_owned()]))
+                .iter()
+                .any(|(id, proof)| *id == FAMILY && proof.path == MODEL),
+            "unregistered short-plan proof input: {input}"
+        );
+        let file = root.join(input);
+        let original = fs::read(&file).unwrap();
+        fs::write(&file, b"wrong uncommitted proof input").unwrap();
+        assert_eq!(
+            bind_source(root, revision).unwrap_err().to_string(),
+            format!("{input}: worktree and tested commit differ")
+        );
+        fs::write(&file, original).unwrap();
+    }
+    assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, name, proof)| {
+        *cfg == "cockpit_verus_short_candidate_preflight_negative"
+            && *name == "negativeDescriptiveCandidatePreflightHandoff"
+            && proof.path == MODEL
+            && proof.positive.ends_with(
+                "::candidate_preflight_requires_full_execution_and_exact_complete_evidence",
+            )
+            && proof
+                .negative
+                .ends_with("::a_descriptive_plan_cannot_authorize_even_with_no_pending_checks")
+            && proof.assertion == "assert(ready)"
+    }));
 }

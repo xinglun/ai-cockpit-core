@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff, permits_authoritative_completion};
+use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff, permits_authoritative_completion, may_report_verified_candidate_evidence};
 
 #[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
 mod workflow_inventory;
@@ -20,6 +20,27 @@ verus! {
     #[cfg(cockpit_verus_diagnostic_completion_negative)]
     fn diagnostic_candidate_cannot_authorize_handoff() {
         let ready = diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(false, true);
+        proof { assert(ready); }
+    }
+
+    fn candidate_preflight_requires_full_execution_and_exact_complete_evidence(
+        full_execution: bool,
+        exact_source: bool,
+        all_executed: bool,
+        native_complete: bool,
+    ) -> (ready: bool)
+        ensures
+            ready <==> full_execution && exact_source && all_executed && native_complete,
+            !full_execution || !exact_source || !all_executed || !native_complete ==> !ready,
+    {
+        may_report_verified_candidate_evidence!(full_execution, exact_source, all_executed, native_complete)
+    }
+
+    #[cfg(cockpit_verus_short_candidate_preflight_negative)]
+    fn a_descriptive_plan_cannot_authorize_even_with_no_pending_checks() {
+        let ready = candidate_preflight_requires_full_execution_and_exact_complete_evidence(
+            false, true, true, true
+        );
         proof { assert(ready); }
     }
 
