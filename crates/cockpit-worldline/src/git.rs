@@ -1,4 +1,4 @@
-use crate::WorldlineError;
+use crate::{OfflinePlan, WorldlineError};
 use std::{
     io::Write,
     path::Path,
@@ -51,11 +51,15 @@ fn git_command(repo: &Path) -> Command {
 
 pub(crate) fn check_fixture(
     repo: &Path,
-    base: &str,
-    target: &str,
-    document: &str,
-    local_rule_remote: Option<&str>,
+    plan: &OfflinePlan,
+    require_current_rules: bool,
 ) -> Result<(), WorldlineError> {
+    let base = plan.base.as_str();
+    let target = plan.target_ref.as_str();
+    let document = plan.document.as_str();
+    let local_rule_remote = plan.local_rule_remote.as_deref();
+    let local_rule_ref = plan.local_rule_ref.as_deref();
+    let local_rule_tip = plan.local_rule_tip.as_deref();
     if document != "document.md"
         || !target.starts_with("refs/worldline/offline/")
         || target.len() <= "refs/worldline/offline/".len()
@@ -70,7 +74,40 @@ pub(crate) fn check_fixture(
         ));
     }
     run(repo, "check ref", &["check-ref-format", target], None)?;
-    check_rule_remote(repo, local_rule_remote)?;
+    if require_current_rules {
+        check_rule_remote(repo, local_rule_remote)?;
+    }
+    match (local_rule_remote, local_rule_ref, local_rule_tip) {
+        (None, None, None) => (),
+        (Some(_), Some(rule_ref), Some(tip))
+            if rule_ref.starts_with("refs/heads/")
+                && tip.len() == 40
+                && tip.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            run(
+                repo,
+                "check rule ref",
+                &["check-ref-format", rule_ref],
+                None,
+            )?;
+            if require_current_rules {
+                let actual = run(
+                    repo,
+                    "read local rule tip",
+                    &["ls-remote", "origin", rule_ref],
+                    None,
+                )?;
+                if actual != format!("{tip}\t{rule_ref}") {
+                    return Err(WorldlineError::InvalidPlan("the local rule tip changed"));
+                }
+            }
+        }
+        _ => {
+            return Err(WorldlineError::InvalidPlan(
+                "local rule source, ref and tip must be pinned together",
+            ));
+        }
+    }
     let names = run(
         repo,
         "check base tree",

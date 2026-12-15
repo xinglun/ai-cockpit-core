@@ -27,6 +27,8 @@ pub struct OfflineWorldlineAuthorityObservation {
     pub target_ref: String,
     pub rule_identity: Digest,
     pub local_rule_remote: String,
+    pub local_rule_ref: String,
+    pub local_rule_tip: String,
 }
 
 pub fn observe_offline_worldline_authority(
@@ -177,6 +179,9 @@ pub fn observe_offline_worldline_authority(
         let identity = session
             .synchronized_identity()
             .ok_or_else(|| denied(&contract_path, "worldline_rule_unavailable"))?;
+        let tip = session
+            .synchronized_tip()
+            .ok_or_else(|| denied(&contract_path, "worldline_rule_unavailable"))?;
         if target.repository != transport.endpoint.as_str()
             || target.base_branch != transport.full_ref
         {
@@ -194,6 +199,8 @@ pub fn observe_offline_worldline_authority(
             target_ref: format!("refs/worldline/offline/{work_item_id}"),
             rule_identity: identity,
             local_rule_remote: transport.url,
+            local_rule_ref: transport.full_ref,
+            local_rule_tip: tip,
         })
     })
 }

@@ -62,13 +62,7 @@ impl OfflineWorldline {
                 "state must be outside the fixture repository",
             ));
         }
-        git::check_fixture(
-            &repository,
-            &plan.base,
-            &plan.target_ref,
-            &plan.document,
-            plan.local_rule_remote.as_deref(),
-        )?;
+        git::check_fixture(&repository, &plan, true)?;
         if git::ref_oid(&repository, &plan.target_ref)? != plan.base {
             return Err(WorldlineError::StaleBase);
         }
@@ -111,10 +105,8 @@ impl OfflineWorldline {
         let journal = world.load()?;
         git::check_fixture(
             &world.repository,
-            &journal.plan.base,
-            &journal.plan.target_ref,
-            &journal.plan.document,
-            journal.plan.local_rule_remote.as_deref(),
+            &journal.plan,
+            journal.phase == Phase::Prepared,
         )?;
         Ok(world)
     }
@@ -216,13 +208,7 @@ impl OfflineWorldline {
             }
             return Err(WorldlineError::OperationConflict);
         }
-        git::check_fixture(
-            &self.repository,
-            &journal.plan.base,
-            &journal.plan.target_ref,
-            &journal.plan.document,
-            journal.plan.local_rule_remote.as_deref(),
-        )?;
+        git::check_fixture(&self.repository, &journal.plan, true)?;
         let current = self.candidate_binding(&binding.branch)?;
         if !exact_worldline_binding!(
             current.work_item == binding.work_item,
@@ -482,6 +468,8 @@ mod tests {
             target_ref,
             document: "document.md".into(),
             local_rule_remote: None,
+            local_rule_ref: None,
+            local_rule_tip: None,
             max_bytes: 64,
             expires_at_unix: 1000,
         };
@@ -754,6 +742,8 @@ mod tests {
             target_ref: target_ref.into(),
             document: "document.md".into(),
             local_rule_remote: None,
+            local_rule_ref: None,
+            local_rule_tip: None,
             max_bytes: 64,
             expires_at_unix: 1000,
         };
@@ -817,6 +807,8 @@ mod tests {
         command(&world.repository, &["fetch", "-q", "origin", &branch]);
         let mut rule_plan = plan.clone();
         rule_plan.local_rule_remote = Some(rule_path.to_string_lossy().into());
+        rule_plan.local_rule_ref = Some(format!("refs/heads/{branch}"));
+        rule_plan.local_rule_tip = Some(plan.base.clone());
         let state = temp.path().join("rule-state");
         fs::create_dir(&state).expect("rule state");
         let ruled_world = OfflineWorldline::prepare(&world.repository, &state, rule_plan.clone())
@@ -857,6 +849,34 @@ mod tests {
         assert_eq!(
             git::ref_oid(&world.repository, &plan.target_ref).expect("effect ref"),
             plan.base
+        );
+        command(
+            &world.repository,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                rule_path.to_str().expect("UTF-8 path"),
+            ],
+        );
+        let applied = ruled_world
+            .apply(&binding, 10, false)
+            .expect("current local rule permits the prepared effect");
+        assert_eq!(applied.phase, Phase::Applied);
+        command(
+            &world.repository,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/rules.git",
+            ],
+        );
+        let recovered = OfflineWorldline::open(&world.repository, &state)
+            .expect("committed operation remains inspectable after rule source drift");
+        assert_eq!(
+            recovered.reconcile().expect("independent ref receipt"),
+            applied
         );
     }
 

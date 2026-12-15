@@ -207,6 +207,8 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
             target_ref: observed.target_ref.clone(),
             document: observed.document.clone(),
             local_rule_remote: Some(observed.local_rule_remote.clone()),
+            local_rule_ref: Some(observed.local_rule_ref.clone()),
+            local_rule_tip: Some(observed.local_rule_tip.clone()),
             max_bytes: 128,
             expires_at_unix: 4_102_444_800,
         },
@@ -262,6 +264,10 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         binding.rule_digest,
         new_observation.rule_identity.to_string()
     );
+    assert!(matches!(
+        world.apply(&binding, 10, false),
+        Err(cockpit_worldline::WorldlineError::InvalidPlan(_))
+    ));
     assert_eq!(git(root, &["rev-parse", target]), base);
     git(
         root,

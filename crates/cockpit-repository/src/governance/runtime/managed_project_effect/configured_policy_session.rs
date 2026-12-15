@@ -159,6 +159,14 @@ impl ConfiguredObjectPolicySession {
         Some(self.synced.try_read().ok()?.identity.clone())
     }
 
+    pub fn synchronized_tip(&self) -> Option<String> {
+        let current = self.synced.try_read().ok()?;
+        Some(match &current.base {
+            ConfiguredRuleReviewBase::Current { oid, .. }
+            | ConfiguredRuleReviewBase::NoProjectRules { oid } => oid.clone(),
+        })
+    }
+
     pub(super) fn observe_local(
         &self,
         checkout: &Path,

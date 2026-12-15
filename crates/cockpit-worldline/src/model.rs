@@ -15,6 +15,10 @@ pub struct OfflinePlan {
     pub document: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_rule_remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_rule_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_rule_tip: Option<String>,
     pub max_bytes: u64,
     pub expires_at_unix: u64,
 }
