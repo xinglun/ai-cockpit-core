@@ -2089,14 +2089,7 @@ pub fn serve_with_repo_and_gitlab<R: BufRead, W: Write>(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
 ) -> io::Result<()> {
-    serve_with_repo_gitlab_and_cleanup_discovery(
-        reader,
-        writer,
-        repo,
-        runtime,
-        gitlab_host,
-        |_, _, _| {},
-    )
+    serve_with_repo_gitlab_and_cleanup_discovery(reader, writer, repo, runtime, gitlab_host, |_| {})
 }
 
 pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
@@ -2105,7 +2098,7 @@ pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
-    schedule_discovery: impl Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
+    schedule_discovery: impl Fn(&Path),
 ) -> io::Result<()> {
     serve_with_repo_and_observers(
         reader,
@@ -2119,6 +2112,26 @@ pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
 }
 
 pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
+    reader: R,
+    writer: W,
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    gitlab_host: Option<&GitlabObservationHost<'_>>,
+    reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
+    schedule_discovery: impl Fn(&Path),
+) -> io::Result<()> {
+    serve_with_repo_and_cleanup_worker(
+        reader,
+        writer,
+        repo,
+        runtime,
+        gitlab_host,
+        reopen_observer,
+        |root, _, _| schedule_discovery(root),
+    )
+}
+
+pub fn serve_with_repo_and_cleanup_worker<R: BufRead, W: Write>(
     reader: R,
     writer: W,
     repo: &Path,
@@ -2325,11 +2338,12 @@ mod tests {
             let input = format!("{request}\n");
             let mut output = Vec::new();
             let calls = std::cell::Cell::new(0_u8);
-            super::serve_with_repo_gitlab_and_cleanup_discovery(
+            super::serve_with_repo_and_cleanup_worker(
                 std::io::Cursor::new(input),
                 &mut output,
                 root,
                 &runtime,
+                None,
                 None,
                 |scheduled_root, scheduled_work_item, _| {
                     assert_eq!(scheduled_work_item, "WI-DISCOVERY-HOST");

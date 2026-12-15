@@ -2216,7 +2216,7 @@ pub(super) fn run_with_hosts(
             require_compatible(&repo, &runtime_context)?;
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
-            cockpit_mcp::serve_with_repo_and_observers(
+            cockpit_mcp::serve_with_repo_and_cleanup_worker(
                 std::io::BufReader::new(stdin.lock()),
                 stdout.lock(),
                 &repo,
