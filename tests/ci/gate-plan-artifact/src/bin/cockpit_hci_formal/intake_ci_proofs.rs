@@ -93,6 +93,13 @@ pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistra
     assertion: "assert(!pending)",
 };
 
+pub(super) const DIAGNOSTIC_CANDIDATE_COMPLETION: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix",
+    negative: "parallel_candidate_impact_report::diagnostic_candidate_cannot_authorize_handoff",
+    assertion: "assert(ready)",
+};
+
 pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
@@ -102,6 +109,9 @@ pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistra
 
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/diagnostic.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_warning_policy.rs",
+    "crates/cockpit-cli/src/repository_precheck.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",

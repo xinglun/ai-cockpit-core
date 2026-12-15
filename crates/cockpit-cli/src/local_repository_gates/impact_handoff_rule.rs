@@ -68,3 +68,11 @@ macro_rules! local_behavior_observation {
 }
 
 pub(crate) use local_behavior_observation;
+
+macro_rules! permits_authoritative_completion {
+    ($fresh:expr, $no_pending_prefix:expr) => {
+        $fresh && $no_pending_prefix
+    };
+}
+
+pub(crate) use permits_authoritative_completion;

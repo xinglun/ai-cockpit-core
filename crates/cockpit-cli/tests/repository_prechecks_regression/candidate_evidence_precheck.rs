@@ -51,6 +51,24 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             cockpit_verification::workflow_structure::EXECUTION_INVENTORY_PATH,
             include_bytes!("../../../../tests/ci/workflow-execution-inventory.json").as_slice(),
         ),
+        (
+            "rust-toolchain.toml",
+            include_bytes!("../../../../rust-toolchain.toml").as_slice(),
+        ),
+        (".gitignore", b"/target/\n".as_slice()),
+        (
+            "Cargo.toml",
+            b"[package]\nname='diagnostic-fixture'\nversion='0.1.0'\nedition='2024'\n".as_slice(),
+        ),
+        (
+            "Cargo.lock",
+            b"version = 4\n\n[[package]]\nname = \"diagnostic-fixture\"\nversion = \"0.1.0\"\n"
+                .as_slice(),
+        ),
+        (
+            "src/lib.rs",
+            b"pub fn deliberately_unformatted( ) {}\n".as_slice(),
+        ),
         ("crates/cockpit-cli/Cargo.toml", b"".as_slice()),
         ("crates/cockpit-verification/Cargo.toml", b"".as_slice()),
     ] {
@@ -74,7 +92,13 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     let changed = prior.replacen("name: ai-cockpit quality", "name: Changed fixture", 1);
     assert_ne!(prior, changed);
     fs::write(root.join(WORKFLOW), changed).unwrap();
-    git(&root, &["add", WORKFLOW]);
+    let cargo_manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("{cargo_manifest}\n# selected through the real Cargo input\n"),
+    )
+    .unwrap();
+    git(&root, &["add", WORKFLOW, "Cargo.toml"]);
     git(
         &root,
         &[
@@ -126,10 +150,59 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     );
     assert_eq!(report["behaviorEvidenceState"], "pending");
 
+    let diagnose = |id: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .current_dir(&root)
+            .arg("__source-repository-prechecks")
+            .arg("--repo")
+            .arg(&root)
+            .args(["--candidate-base", &base, "--expected-head", &candidate])
+            .args(["--candidate-cargo", env!("CARGO"), "--diagnose-from", id])
+            .output()
+            .unwrap()
+    };
+    let unknown = diagnose("not-an-executable-check");
+    assert!(!unknown.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("diagnostic check is not executable")
+    );
+
+    let suffix = diagnose("workspace_clippy");
+    let suffix_stdout = String::from_utf8_lossy(&suffix.stdout);
+    let suffix_stderr = String::from_utf8_lossy(&suffix.stderr);
+    assert!(!suffix.status.success(), "{suffix_stdout}\n{suffix_stderr}");
+    assert!(
+        suffix_stdout
+            .contains("candidate diagnostic pending (not executed): ci_dependency_direction"),
+        "{suffix_stderr}"
+    );
+    assert!(
+        suffix_stderr.contains("required candidate check workspace_format did not pass"),
+        "{suffix_stderr}"
+    );
+    assert!(
+        suffix_stdout.contains("candidate diagnostic executed successfully: workspace_clippy"),
+        "{suffix_stdout}\n{suffix_stderr}"
+    );
+    assert!(!suffix_stdout.contains("candidate pre-CI verified evidence:"));
+    assert!(!suffix_stdout.contains("candidate gate passed:"));
+
     let expected: Value = serde_json::from_slice(
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
     )
     .unwrap();
+    let fallback = expected["prePushRegressions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "cli_workspace_fallback_native_isolation_pre_push")
+        .expect("native isolation pre-push registration");
+    assert!(
+        fallback["impactInputs"].as_array().unwrap().iter().any(|path| {
+            path == "crates/cockpit-cli/src/local_repository_gates/workspace_isolated_materialization/fork_join.rs"
+        }),
+        "a nested-only fixture change must select the diagnostic target: {fallback}"
+    );
     let expected = expected["gates"]
         .as_array()
         .unwrap()

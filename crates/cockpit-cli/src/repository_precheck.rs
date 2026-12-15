@@ -141,6 +141,8 @@ pub(crate) fn run_source_repository_prechecks_cli(
         expected_head: Option<String>,
         #[arg(long, requires = "candidate_base")]
         candidate_cargo: Option<PathBuf>,
+        #[arg(long, requires = "candidate_base")]
+        diagnose_from: Option<String>,
     }
     let options = match Options::try_parse_from(input) {
         Ok(options) => options,
@@ -166,7 +168,14 @@ pub(crate) fn run_source_repository_prechecks_cli(
         options.candidate_cargo,
     ) {
         (Some(base), Some(head), Some(cargo)) => {
-            match candidate_effects::verify(&options.repo, &base, &head, &cargo, run) {
+            match candidate_effects::verify(
+                &options.repo,
+                &base,
+                &head,
+                &cargo,
+                options.diagnose_from.as_deref(),
+                run,
+            ) {
                 Ok(code) => code,
                 Err(error) => {
                     eprintln!("candidate pre-CI blocked: {error:#}");

@@ -28,6 +28,7 @@ pub(super) fn reenter_if_needed(
     base: &str,
     head: &str,
     cargo: &Path,
+    diagnose_from: Option<&str>,
 ) -> Result<Option<i32>> {
     if matches_ordinary_ci() {
         return Ok(None);
@@ -42,6 +43,9 @@ pub(super) fn reenter_if_needed(
         .arg("--candidate-cargo")
         .arg(cargo)
         .current_dir(root);
+    if let Some(id) = diagnose_from {
+        command.args(["--diagnose-from", id]);
+    }
     apply(&mut command);
     let output = command
         .status()

@@ -2,12 +2,24 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
-use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff};
+use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff, permits_authoritative_completion};
 
 #[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
 mod workflow_inventory;
 
 verus! {
+    fn diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(fresh: bool, no_pending: bool) -> (ready: bool)
+        ensures ready <==> fresh && no_pending
+    {
+        permits_authoritative_completion!(fresh, no_pending)
+    }
+
+    #[cfg(cockpit_verus_diagnostic_completion_negative)]
+    fn diagnostic_candidate_cannot_authorize_handoff() {
+        let ready = diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(false, true);
+        proof { assert(ready); }
+    }
+
     fn workflow_inventory_requires_current_registration(registered: bool, matches: bool) -> (assigned: bool)
         ensures
             assigned <==> registered && matches,

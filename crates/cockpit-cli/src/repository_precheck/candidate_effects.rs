@@ -7,6 +7,7 @@ use cockpit_verification::gate_plan::{
 use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
 
 mod behavior_evidence;
+mod diagnostic;
 mod native_evidence;
 
 use std::collections::BTreeSet;
@@ -243,6 +244,7 @@ fn run_candidate_check(
     id: &str,
     args: Vec<OsString>,
     behavior: bool,
+    diagnostic_mode: bool,
 ) -> Result<()> {
     ensure!(
         source(root, &before.base, &before.head)? == *before,
@@ -286,7 +288,11 @@ fn run_candidate_check(
         code == 0,
         "required candidate check {id} did not pass: {diagnostic}"
     );
-    println!("candidate gate passed: {id}");
+    if diagnostic_mode {
+        println!("candidate diagnostic executed successfully: {id}");
+    } else {
+        println!("candidate gate passed: {id}");
+    }
     Ok(())
 }
 
@@ -295,13 +301,22 @@ pub(super) fn verify(
     base: &str,
     head: &str,
     cargo_path: &Path,
+    diagnose_from: Option<&str>,
     run_prechecks: impl FnOnce() -> i32,
 ) -> Result<i32> {
+    ensure!(
+        diagnose_from.is_none() || std::env::var_os("GITHUB_ACTIONS").is_none(),
+        "candidate diagnostic continuation is local only"
+    );
     let root = source_precheck_root(repository)?;
     let before = source(&root, base, head)?;
-    if let Some(code) =
-        super::candidate_warning_policy::reenter_if_needed(&root, base, head, cargo_path)?
-    {
+    if let Some(code) = super::candidate_warning_policy::reenter_if_needed(
+        &root,
+        base,
+        head,
+        cargo_path,
+        diagnose_from,
+    )? {
         return Ok(code);
     }
 
@@ -322,9 +337,13 @@ pub(super) fn verify(
     let mut verified_behavior = BTreeSet::new();
     let mut verified_gates = BTreeSet::new();
     let initial = candidate_report(gaps.bind(base, head), behavior.report(&verified_behavior))?;
-    println!("candidate pre-CI selected evidence: {initial}");
-    if !gaps.required.is_empty() {
-        println!("candidate pre-CI native evidence: {initial}");
+    if diagnose_from.is_some() {
+        println!("candidate diagnostic selected checks (not evidence): {initial}");
+    } else {
+        println!("candidate pre-CI selected evidence: {initial}");
+        if !gaps.required.is_empty() {
+            println!("candidate pre-CI native evidence: {initial}");
+        }
     }
     ensure!(
         behavior.unmapped().is_empty(),
@@ -335,42 +354,65 @@ pub(super) fn verify(
         &root, &expected,
     )
     .map_err(anyhow::Error::msg)?;
-    let requires_cargo = gates.iter().any(|gate| {
-        !crate::native_governance_integrity::is_registered_gate(&gate.id, &gate.command)
-    }) || behavior.commands().next().is_some();
+    let command_gates = gates
+        .iter()
+        .copied()
+        .filter(|gate| gate.candidate_preflight == Some(CandidatePreflightKind::Command));
+    let checks = command_gates
+        .map(|gate| {
+            (
+                gate.id.as_str(),
+                gate.command[1..]
+                    .iter()
+                    .map(OsString::from)
+                    .collect::<Vec<_>>(),
+                false,
+            )
+        })
+        .chain(
+            behavior
+                .commands()
+                .map(|(id, args)| (id, args.into_iter().map(OsString::from).collect(), true)),
+        )
+        .collect::<Vec<_>>();
+    let start = diagnostic::start_index(diagnose_from, checks.iter().map(|(id, _, _)| *id))?;
+    for (id, _, _) in &checks[..start] {
+        println!("candidate diagnostic pending (not executed): {id}");
+    }
+    let requires_cargo = checks[start..].iter().any(|(id, _, behavior)| {
+        *behavior || *id != cockpit_verification::gate_plan::SOURCE_GOVERNANCE_GATE_ID
+    });
     let cargo = requires_cargo
         .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
         .transpose()?;
-    execute(
-        gates
-            .iter()
-            .copied()
-            .filter(|gate| gate.candidate_preflight == Some(CandidatePreflightKind::Command)),
-        |gate| {
-            run_candidate_check(
-                &root,
-                &before,
-                cargo.as_ref(),
-                &gate.id,
-                gate.command[1..].iter().map(OsString::from).collect(),
-                false,
-            )?;
-            verified_gates.insert(gate.id.as_str());
-            Ok(())
-        },
-    )?;
-    execute(behavior.commands(), |(id, args)| {
+    execute(checks.into_iter().skip(start), |(id, args, behavior)| {
         run_candidate_check(
             &root,
             &before,
             cargo.as_ref(),
             id,
-            args.into_iter().map(OsString::from).collect(),
-            true,
+            args,
+            behavior,
+            diagnose_from.is_some(),
         )?;
-        verified_behavior.insert(id.to_owned());
+        if behavior {
+            verified_behavior.insert(id.to_owned());
+        } else {
+            verified_gates.insert(id);
+        }
         Ok(())
     })?;
+    if !crate::local_repository_gates::impact_handoff_rule::permits_authoritative_completion!(
+        diagnose_from.is_none(),
+        start == 0
+    ) {
+        ensure!(
+            source(&root, base, head)? == before,
+            "candidate impact changed during diagnostic pre-CI"
+        );
+        println!("candidate diagnostic suffix completed; full preflight pending; not push-ready");
+        return Ok(2);
+    }
     let code = run_prechecks();
     if code != 0 {
         return Ok(code);
