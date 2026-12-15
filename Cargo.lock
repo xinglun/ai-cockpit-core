@@ -488,6 +488,8 @@ dependencies = [
 name = "cockpit-worldline"
 version = "2.0.0"
 dependencies = [
+ "cap-fs-ext",
+ "cap-std",
  "serde",
  "serde_json",
  "sha2 0.10.9",

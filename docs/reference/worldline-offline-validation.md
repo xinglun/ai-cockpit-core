@@ -26,7 +26,7 @@ verificationGate: docs_acceptance
 
 局所 API の `approval`、`rule_digest`、`revoked` は呼出側が渡す値であり、発行主体と現行規則を独立に確認していない。候補ディレクトリと台帳は同じホストから到達可能で、二つのディレクトリは物理的な隔離を証明しない。Git の到達可能な他の入口や外部通信も遮断していない。したがって、この状態機械の単体テストだけで「Worldline 接続完了」や「強制保護済み」と表示してはならない。
 
-実差分については、Git の replace object が見かけの基点ツリーから別パスを隠せる負例を追加し、Worldline の Git object 読取・作成で置換を無効にした。これは元の object に対する一文書制約を検証する局所修正であり、効果入口全体の強制保証ではない。
+実差分については、Git の replace object が見かけの基点ツリーから別パスを隠せる負例を追加し、Worldline の Git object 読取・作成で置換を無効にした。継承した `GIT_DIR` による別リポジトリへの向け替えも子プロセス試験で再現し、Git 制御環境変数を実行時に取り除いた。候補ファイルの symlink と hard link がホスト文書を変更する負例を確認し、候補ディレクトリとファイルを symlink 非追従で開き、通常ファイルかつ単一リンクであることを確認してから読み書きする。これらは局所的な一文書制約の修正であり、効果入口全体の強制保証ではない。
 
 ## 実入口調査と接続条件
 
@@ -36,7 +36,7 @@ verificationGate: docs_acceptance
 
 既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、遠隔を持たない合成 fixture ではそのまま成立しない。また `Effect::Write` を Core に許可させるには強制された実行経路の実測が必要であり、同一ホスト上の二つのディレクトリだけを根拠に `HostEvidence::Current` の強制を申告しない。ここを埋めるまでは接点 B と正準 Outcome の結合は未実装である。
 
-既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続でき、ローカルに Rust 1.100.1 系イメージがあるが、Verus 付きの専用イメージは未確認である。
+既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続でき、ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）を使った一回の煙試験では、ネットワーク、追加 capability、Docker socket、ホスト repository を渡さず、候補ディレクトリ一つだけをマウントしたコンテナから文書を更新できた。これは将来の隔離入口の材料であり、現在のライブラリから起動・照合される経路ではない。Verus 付きの専用 Linux イメージは未確認である。
 
 ### 接続前に必要な回帰
 

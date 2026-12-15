@@ -2,10 +2,16 @@ use crate::{
     Decision, EffectBinding, OfflinePlan, Phase, WorldlineError, git,
     rule::{exact_worldline_binding, worldline_effect_admitted},
 };
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions as CapOpenOptions},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -115,7 +121,20 @@ impl OfflineWorldline {
         if bytes.len() as u64 > journal.plan.max_bytes {
             return Err(WorldlineError::AdmissionDenied);
         }
-        fs::write(self.branch_path(branch, &journal.plan)?, bytes)?;
+        let mut options = CapOpenOptions::new();
+        options.write(true).follow(FollowSymlinks::No);
+        let mut file = self
+            .branch_dir(branch)?
+            .open_with(&journal.plan.document, &options)?
+            .into_std();
+        if !regular_unlinked_candidate(&file)? {
+            return Err(WorldlineError::InvalidPlan(
+                "candidate must be an ordinary single-link file",
+            ));
+        }
+        file.set_len(0)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
         Ok(())
     }
 
@@ -124,7 +143,7 @@ impl OfflineWorldline {
         if journal.phase != Phase::Prepared {
             return Err(WorldlineError::OperationConflict);
         }
-        let bytes = fs::read(self.branch_path(branch, &journal.plan)?)?;
+        let bytes = self.candidate_bytes(branch, &journal.plan)?;
         let p = &journal.plan;
         Ok(EffectBinding {
             work_item: p.work_item.clone(),
@@ -195,7 +214,7 @@ impl OfflineWorldline {
         if old != journal.plan.base {
             return Err(WorldlineError::StaleBase);
         }
-        let bytes = fs::read(self.branch_path(&binding.branch, &journal.plan)?)?;
+        let bytes = self.candidate_bytes(&binding.branch, &journal.plan)?;
         if digest(&bytes) != binding.document_digest || bytes.len() as u64 != binding.byte_count {
             return Err(WorldlineError::BindingMismatch);
         }
@@ -260,13 +279,35 @@ impl OfflineWorldline {
         self.decision(&journal, phase, reason, human)
     }
 
-    fn branch_path(&self, branch: &str, plan: &OfflinePlan) -> Result<PathBuf, WorldlineError> {
+    fn branch_dir(&self, branch: &str) -> Result<Dir, WorldlineError> {
         if branch != "a" && branch != "b" {
             return Err(WorldlineError::InvalidPlan(
                 "only two named branches are supported",
             ));
         }
-        Ok(self.state_dir.join(branch).join(&plan.document))
+        let state = Dir::open_ambient_dir(&self.state_dir, ambient_authority())?;
+        Ok(state.open_dir_nofollow(branch)?)
+    }
+
+    fn candidate_bytes(&self, branch: &str, plan: &OfflinePlan) -> Result<Vec<u8>, WorldlineError> {
+        let mut options = CapOpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        let file = self
+            .branch_dir(branch)?
+            .open_with(&plan.document, &options)?
+            .into_std();
+        if !regular_unlinked_candidate(&file)? {
+            return Err(WorldlineError::InvalidPlan(
+                "candidate must be an ordinary single-link file",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(plan.max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > plan.max_bytes {
+            return Err(WorldlineError::AdmissionDenied);
+        }
+        Ok(bytes)
     }
 
     fn load(&self) -> Result<Journal, WorldlineError> {
@@ -316,6 +357,21 @@ impl OfflineWorldline {
 
 fn digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+fn regular_unlinked_candidate(file: &File) -> Result<bool, WorldlineError> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -627,6 +683,82 @@ mod tests {
             OfflineWorldline::prepare(&repo, &state, plan),
             Err(WorldlineError::InvalidPlan(_))
         ));
+    }
+
+    #[test]
+    fn inherited_git_dir_cannot_redirect_the_offline_effect() {
+        let (_temp, world, plan) = fixture();
+        let other = TempDir::new().expect("unrelated repository");
+        command(other.path(), &["init", "-q"]);
+        let output = Command::new(std::env::current_exe().expect("unit test executable"))
+            .args([
+                "--exact",
+                "state::tests::inherited_git_dir_child",
+                "--nocapture",
+            ])
+            .env("WORLDLINE_TEST_REPO", &world.repository)
+            .env("WORLDLINE_TEST_STATE", &world.state_dir)
+            .env("GIT_DIR", other.path().join(".git"))
+            .output()
+            .expect("isolated child test");
+        assert!(
+            output.status.success(),
+            "child stdout: {}\nchild stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_ne!(
+            git::ref_oid(&world.repository, &plan.target_ref).expect("target"),
+            plan.base
+        );
+        assert!(!other.path().join(".git/refs/worldline").exists());
+    }
+
+    #[test]
+    fn inherited_git_dir_child() {
+        let Ok(repo) = std::env::var("WORLDLINE_TEST_REPO") else {
+            return;
+        };
+        let state = std::env::var("WORLDLINE_TEST_STATE").expect("child state");
+        let world = OfflineWorldline::open(Path::new(&repo), Path::new(&state))
+            .expect("open only the intended repository");
+        world
+            .write_candidate("a", b"child result\n")
+            .expect("child candidate");
+        let binding = world.candidate_binding("a").expect("child binding");
+        assert_eq!(
+            world
+                .apply(&binding, 10, false)
+                .expect("child effect")
+                .phase,
+            Phase::Applied
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn candidate_symlink_cannot_write_the_host_repository_document() {
+        use std::os::unix::fs::symlink;
+
+        let (_temp, world, _plan) = fixture();
+        let candidate = world.state_dir.join("a/document.md");
+        fs::remove_file(&candidate).expect("remove original candidate");
+        symlink(world.repository.join("document.md"), &candidate)
+            .expect("replace candidate with symlink");
+        assert!(world.write_candidate("a", b"outside write\n").is_err());
+        assert!(world.candidate_binding("a").is_err());
+        fs::remove_file(&candidate).expect("remove symlink");
+        fs::hard_link(world.repository.join("document.md"), &candidate)
+            .expect("replace candidate with hard link");
+        assert!(
+            world
+                .write_candidate("a", b"outside hard-link write\n")
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(world.repository.join("document.md")).expect("host document"),
+            b"original\n"
+        );
     }
 
     #[test]

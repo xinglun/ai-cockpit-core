@@ -11,11 +11,8 @@ fn run(
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Result<String, WorldlineError> {
-    let mut command = Command::new("git");
+    let mut command = git_command(repo);
     command
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .arg("-C")
-        .arg(repo)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -36,6 +33,20 @@ fn run(
         });
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
+fn git_command(repo: &Path) -> Command {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .arg("-C")
+        .arg(repo);
+    command
 }
 
 pub(crate) fn check_fixture(
@@ -95,12 +106,7 @@ pub(crate) fn read_document(
     document: &str,
 ) -> Result<Vec<u8>, WorldlineError> {
     let spec = format!("{base}:{document}");
-    let output = Command::new("git")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .arg("-C")
-        .arg(repo)
-        .args(["show", &spec])
-        .output()?;
+    let output = git_command(repo).args(["show", &spec]).output()?;
     if !output.status.success() {
         return Err(WorldlineError::Git {
             operation: "read document",
@@ -152,10 +158,7 @@ pub(crate) fn prepare_commit(
     let tree_line = format!("100644 blob {blob}\t{document}\n");
     let tree = run(repo, "write tree", &["mktree"], Some(tree_line.as_bytes()))?;
     let message = format!("Worldline offline operation {operation}");
-    let output = Command::new("git")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .arg("-C")
-        .arg(repo)
+    let output = git_command(repo)
         .args(["commit-tree", &tree, "-p", base, "-m", &message])
         .env("GIT_AUTHOR_NAME", "Worldline Fixture")
         .env("GIT_AUTHOR_EMAIL", "worldline@example.invalid")
