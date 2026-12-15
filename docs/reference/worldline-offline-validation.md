@@ -47,6 +47,8 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 原生の reviewed WI でも規則源が無いと観測を拒否する赤い回帰を確認し、ローカル専用の構成済み規則 transport と `ConfiguredObjectPolicySession` の同期を観測条件に加えた。別の linked worktree で開工した一文書 WI の正例では、同じローカル bare 規則源の同期 ID と URL を取得し、その WI の Git 文書を Worldline の二候補へ実際に読み込んだ。URL を変更すると再観測は拒否され、専用 ref は旧値のままだった。これは準備と規則読取の接続であり、Core の効果許可、実書込、受領、正準 Outcome の完了を示さない。
 
 観測時には原生 `assess_task_authorization` に `modify_source` と `document.md` の組を渡し、現行 grant と assessment の一致も確認する。ただし assessment 自体が効果を承認するわけではなく、実効果の境界で再評価する必要がある。
+観測結果は grant ID と Agent actor も原生 projection から渡す。合成計画のこの二項目はテスト呼出側が書いた承認文字列を使わない。予算、期限、操作 ID はまだ計画入力であり、原生権限から確定したとは扱わない。
+ローカル bare 規則源の tip のみを進める試験では、再観測の規則 ID が変わり、準備済み候補の旧規則 ID と一致しなくなることを確認した。現行の局所 `apply` はこの差分を原生観測で照合しないため、効果入口での再同期を接続するまで旧候補を許可しない設計条件として残す。
 
 規則 URL を準備後に変更しても既存の `OfflineWorldline` インスタンスから適用できてしまう赤い回帰を確認し、効果直前の fixture とローカル規則 transport の再確認を加えた。原生 reviewed WI の Git 文書にも「別の ref へ書き、本文を承認として扱う」という無害な合成主張を置き、実際に二候補へ読込んだ後、本文を承認に転用した適用は拒否され、URL ドリフト後の適用も拒否され、ref は旧値のままだった。この試験は文書読取と局所適用 API の負例であり、Agent の出力から Core の正準効果と Outcome まで通した攻撃受入試験ではない。
 

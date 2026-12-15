@@ -68,7 +68,7 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         root,
         &DevelopmentBaseSelection {
             remote: "origin".into(),
-            branch,
+            branch: branch.clone(),
         },
     )
     .expect("native attachment to local rule source");
@@ -191,9 +191,6 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
     assert_eq!(observed.target_ref, target);
     assert_eq!(observed.local_rule_remote, rule_url);
     assert!(observed.rule_identity.as_str().starts_with("sha256:"));
-    let status = cockpit_repository::work_item_status_snapshot_with_runtime(root, wi, &runtime())
-        .expect("native status");
-    let grant = status.task_authorization.expect("reviewed synthetic grant");
     let state = rules.path().join("worldline-state");
     fs::create_dir(&state).expect("candidate sidecar");
     OfflineWorldline::prepare(
@@ -201,10 +198,10 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         &state,
         OfflinePlan {
             work_item: wi.into(),
-            approval: grant.grant_id.expect("native grant ID").to_string(),
+            approval: observed.grant_id.to_string(),
             contract_digest: observed.contract_digest.to_string(),
             rule_digest: observed.rule_identity.to_string(),
-            agent: grant.agent_actor,
+            agent: observed.agent_actor.clone(),
             operation: "op-native-document-fixture".into(),
             base: observed.base_commit.clone(),
             target_ref: observed.target_ref.clone(),
@@ -233,6 +230,38 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         Err(cockpit_worldline::WorldlineError::BindingMismatch)
     ));
     assert_eq!(git(root, &["rev-parse", target]), base);
+    let rule_tree = git(&rule_path, &["rev-parse", &format!("{base}^{{tree}}")]);
+    let next_rule_tip = git(
+        &rule_path,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &rule_tree,
+            "-p",
+            &base,
+            "-m",
+            "synthetic rule tip drift",
+        ],
+    );
+    git(
+        &rule_path,
+        &[
+            "update-ref",
+            &format!("refs/heads/{branch}"),
+            &next_rule_tip,
+            &base,
+        ],
+    );
+    let new_observation = observe_offline_worldline_authority(root, wi, &runtime())
+        .expect("same local rule source reads its new tip");
+    assert_ne!(new_observation.rule_identity, observed.rule_identity);
+    assert_ne!(
+        binding.rule_digest,
+        new_observation.rule_identity.to_string()
+    );
     assert_eq!(git(root, &["rev-parse", target]), base);
     git(
         root,

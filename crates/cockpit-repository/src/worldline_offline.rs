@@ -20,6 +20,8 @@ pub struct OfflineWorldlineAuthorityObservation {
     pub work_item_id: String,
     pub contract_digest: Digest,
     pub status_digest: Digest,
+    pub grant_id: Digest,
+    pub agent_actor: String,
     pub base_commit: String,
     pub document: String,
     pub target_ref: String,
@@ -150,6 +152,14 @@ pub fn observe_offline_worldline_authority(
         {
             return Err(denied(&contract_path, "worldline_owner_review_missing"));
         }
+        let grant = status
+            .task_authorization
+            .as_ref()
+            .ok_or_else(|| denied(&contract_path, "worldline_owner_review_missing"))?;
+        let grant_id = grant
+            .grant_id
+            .clone()
+            .ok_or_else(|| denied(&contract_path, "worldline_owner_review_missing"))?;
         let repository = status
             .repository_id
             .parse::<Digest>()
@@ -177,6 +187,8 @@ pub fn observe_offline_worldline_authority(
             work_item_id: work_item_id.into(),
             contract_digest: document.digest,
             status_digest: status.status_digest.clone(),
+            grant_id,
+            agent_actor: grant.agent_actor.clone(),
             base_commit: contract.base_revision,
             document: "document.md".into(),
             target_ref: format!("refs/worldline/offline/{work_item_id}"),
