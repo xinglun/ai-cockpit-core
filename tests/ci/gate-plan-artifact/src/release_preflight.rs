@@ -110,15 +110,50 @@ fn resolver(root: &Path, operation: &str) -> Result<Command> {
     Ok(command)
 }
 
+fn resolver_build_command(root: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(root)
+        .env("CARGO_INCREMENTAL", "0")
+        .args([
+            "build",
+            "--locked",
+            "--release",
+            "--package",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+        ]);
+    command
+}
+
+#[cfg(test)]
+#[test]
+fn release_resolver_build_targets_only_the_sealed_runtime() {
+    let root = Path::new("release-resolver-source");
+    let command = resolver_build_command(root);
+    assert_eq!(command.get_program(), "cargo");
+    assert_eq!(command.get_current_dir(), Some(root));
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [
+            "build",
+            "--locked",
+            "--release",
+            "--package",
+            "cockpit-cli",
+            "--bin",
+            Path::new(RESOLVER).file_name().unwrap().to_str().unwrap()
+        ]
+    );
+}
+
 pub(super) fn build_and_seal(root: &Path) -> Result<i32> {
     ensure!(
         git_revision(root, "HEAD")? == required("GITHUB_SHA")?,
         "release resolver checkout differs from the workflow revision"
     );
-    let status = Command::new("cargo")
-        .current_dir(root)
-        .env("CARGO_INCREMENTAL", "0")
-        .args(["build", "--locked", "--release", "--package", "cockpit-cli"])
+    let status = resolver_build_command(root)
         .status()
         .context("build the shared Rust ReleasePlan resolver")?;
     if !status.success() {
