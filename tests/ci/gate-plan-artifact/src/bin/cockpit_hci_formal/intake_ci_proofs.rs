@@ -190,6 +190,22 @@ pub(super) const HOSTED_PROOF_PHASE_COMPLETION_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
 ];
 
+pub(super) const FULL_BUDGET_ADMISSION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/full_budget_admission.rs",
+    positive: "full_budget_admission::full_budget_admission_stops_scanning_until_active_reservations_drain",
+    negative: "full_budget_admission::later_shared_admission_cannot_overtake_a_pending_full_budget_reservation",
+    assertion: "assert(!decision.1)",
+};
+
+pub(super) const FULL_BUDGET_ADMISSION_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/execution/full_budget_admission_rule.rs",
+    "crates/cockpit-verification/src/execution/scheduler.rs",
+    "crates/cockpit-verification/src/execution/scheduler_admission_tests.rs",
+    "crates/cockpit-cli/src/process_observer_test_runner.rs",
+    "crates/cockpit-cli/src/workspace_package_runner.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/observer_admission_tests.rs",
+];
+
 pub(super) const WINDOWS_REPOSITORY_SHARD_RECEIPT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs",
     positive: "windows_repository_shard_receipt::receipt_requires_current_binding_and_both_repository_shards",

@@ -752,6 +752,8 @@ fn execute_inner_until(
         task_output_directory.path.clone(),
         MAX_TASK_OUTPUT_CAPTURE_BYTES,
     );
+    #[cfg(target_os = "linux")]
+    let supervisor = supervisor.with_ordered_full_budget_reservations();
     #[cfg(unix)]
     let supervisor = if let Some(deadline) = owner_deadline {
         anyhow::ensure!(
@@ -1610,6 +1612,11 @@ fn execution_commands(
             )
             .with_current_dir(context.repository)
             .with_timeout_seconds(context.timeout_seconds);
+            #[cfg(target_os = "linux")]
+            if crate::process_observer_test_runner::requires_exclusive_process_observer(&group.name)
+            {
+                command = command.with_resource_weight(context.workers);
+            }
             if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
             }
@@ -2442,6 +2449,10 @@ fn run_development(mut arguments: Arguments) -> i32 {
         write_report(&report_path, &report, code)
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "workspace_package_runner/observer_admission_tests.rs"]
+mod observer_admission_tests;
 
 #[cfg(test)]
 mod hosted_package_coverage_tests {

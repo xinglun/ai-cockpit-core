@@ -24,14 +24,7 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             &test_executable,
         );
     }
-    let exclusive = [
-        "collaboration_admission-",
-        "collaboration_scenario_matrix-",
-        "cockpit_verification-",
-        "composition-",
-    ]
-    .iter()
-    .any(|prefix| executable_name.starts_with(prefix));
+    let exclusive = requires_exclusive_process_observer(&executable_name);
     let mut test_arguments = Vec::new();
     if exclusive {
         let mut arguments = arguments.into_iter();
@@ -100,6 +93,21 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         return 2;
     }
     run_observed_child(&mut command, &test_executable)
+}
+
+pub(crate) fn requires_exclusive_process_observer(target_or_executable: &str) -> bool {
+    [
+        "collaboration_admission",
+        "collaboration_scenario_matrix",
+        "cockpit_verification",
+        "composition",
+    ]
+    .iter()
+    .any(|target| {
+        target_or_executable
+            .strip_prefix(target)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+    })
 }
 
 fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) -> bool {

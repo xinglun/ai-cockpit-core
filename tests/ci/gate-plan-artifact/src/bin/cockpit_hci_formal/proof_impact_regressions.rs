@@ -1153,6 +1153,21 @@ fn scenario_completion_registration_requires_blocked_and_ordinary_controls() {
 }
 
 #[test]
+fn full_budget_observer_proof_is_bound_for_quality_and_release() {
+    let (_, proof, inputs) = PROOF_IMPACT
+        .iter()
+        .find(|(id, _, _)| *id == "fullBudgetAdmission")
+        .expect("registered observer admission proof");
+    assert!(BOUND_FILES.contains(&proof.path));
+    assert_eq!(keys(Route::Quality, Some(&[proof.path])), ["fullBudgetAdmission"]);
+    for input in *inputs {
+        assert!(BOUND_FILES.contains(input), "unbound full-budget input: {input}");
+        assert!(keys(Route::Quality, Some(&[input])).contains(&"fullBudgetAdmission"));
+    }
+    assert!(keys(Route::Release, Some(&[])).contains(&"fullBudgetAdmission"));
+}
+
+#[test]
 fn parent_effect_budget_proof_is_content_bound_and_selected_by_exact_inputs() {
     let path = "crates/cockpit-core/tests/formal/parent_effect_budget.rs";
     let model = "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs";
