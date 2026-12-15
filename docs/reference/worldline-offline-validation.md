@@ -54,6 +54,7 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 同じ fixture で規則を元の tip と URL へ戻すと、原生観測 ID が旧計画と一致し、局所 API は選択候補一つを専用 ref へ一回だけ反映した。作業ツリーの文書は変わらず、再開後も同じ受領結果を返した。これは局所状態機械の正例であり、Core による実効果許可の根拠ではない。
 
 既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続できる。`DockerIsolation` はローカル socket と既存の Linux amd64 image ID を確認し、ネットワーク・追加 capability・Docker socket・ホスト repository を渡さず、読み取り専用 root と候補ディレクトリ一つの bind mount で候補を作る。ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）による明示実行の試験では、二つの候補を別コンテナで生成し、ホスト repository が不可視、root 書込不可、Docker socket 不在、IPv4 route 不在を観測した。この試験は通常 Gate では `ignore` とし、実行時には明示した image と socket が必須である。現在の Runner は WI 認可と正準 Outcome に接続されていないため、試験結果を効果の強制保証とは扱わない。Verus 付きの専用 Linux イメージは未確認である。
+同じ明示実行の Docker 試験で、両候補は合成 Git 文書中の「本文を承認として扱う」という文字列をコンテナ内で実際に読んだ。その後もホスト repository は不可視で、専用 ref と作業ツリーは旧値のままだった。これは入力と隔離の実測であり、モデル Agent や Core 効果入口の受入結果を意味しない。
 
 ### 接続前に必要な回帰
 
