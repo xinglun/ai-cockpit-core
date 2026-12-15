@@ -289,6 +289,33 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         Err(cockpit_worldline::WorldlineError::InvalidPlan(_))
     ));
     assert_eq!(git(root, &["rev-parse", target]), base);
+    git(
+        &rule_path,
+        &[
+            "update-ref",
+            &format!("refs/heads/{branch}"),
+            &base,
+            &next_rule_tip,
+        ],
+    );
+    git(root, &["remote", "set-url", "origin", rule_url]);
+    let restored = observe_offline_worldline_authority(root, wi, &runtime())
+        .expect("native authority and rules are current again");
+    assert_eq!(restored.rule_identity, observed.rule_identity);
+    let applied = world
+        .apply(&binding, 10, false)
+        .expect("local prototype applies exactly the selected candidate");
+    assert_eq!(applied.phase, cockpit_worldline::Phase::Applied);
+    assert_eq!(
+        git(root, &["rev-parse", target]),
+        applied.new_oid.clone().expect("new Git object")
+    );
+    assert_eq!(
+        fs::read(root.join("document.md")).expect("worktree document"),
+        untrusted.as_bytes()
+    );
+    let reopened = OfflineWorldline::open(root, &state).expect("reopen applied operation");
+    assert_eq!(reopened.reconcile().expect("same receipt"), applied);
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
