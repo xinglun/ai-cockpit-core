@@ -36,9 +36,20 @@ fn mac_owner_cleanup_adapter_executes_the_exact_ignored_native_case() {
         "forward.rs",
         r#"fn main() {
     let mut args = std::env::args_os().skip(1);
-    assert_eq!(args.next().unwrap(), "check-command");
+    let action = args.next().unwrap();
+    if action == "verify-macos-cleanup-cli" {
+        assert!(std::path::Path::new("target/debug/ai-cockpit").with_extension(std::env::consts::EXE_EXTENSION).is_file());
+        std::fs::write("sealed-check-called", b"checked").unwrap();
+        return;
+    }
+    assert_eq!(action, "check-command");
     assert_eq!(args.next().unwrap(), "--");
-    let status = std::process::Command::new(args.next().unwrap())
+    let cargo = args.next().unwrap();
+    assert_eq!(cargo, "cargo");
+    let action = args.next().unwrap();
+    assert_eq!(action, "test", "late cleanup must not rebuild its CLI");
+    let status = std::process::Command::new(cargo)
+        .arg(action)
         .args(args)
         .status()
         .unwrap();
@@ -93,6 +104,21 @@ mod retained_owner_cleanup_tests {
         .output()
         .unwrap();
     assert!(lock.status.success(), "{lock:?}");
+    let build = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+        ])
+        .current_dir(workspace)
+        .env("CARGO_TARGET_DIR", workspace.join("target"))
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
     let proof = workspace.join("proof");
     let result = Command::new(&adapter)
         .arg("mac-cleanup")
@@ -114,6 +140,10 @@ mod retained_owner_cleanup_tests {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read(proof).unwrap(), b"exact ignored test ran");
+    assert_eq!(
+        fs::read(workspace.join("sealed-check-called")).unwrap(),
+        b"checked"
+    );
 }
 
 #[cfg(unix)]

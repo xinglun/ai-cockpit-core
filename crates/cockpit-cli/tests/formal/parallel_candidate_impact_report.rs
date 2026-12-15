@@ -7,6 +7,9 @@ use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_
 #[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
 mod workflow_inventory;
 
+#[path = "../../../../tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs"]
+mod mac_cleanup;
+
 verus! {
     fn diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(fresh: bool, no_pending: bool) -> (ready: bool)
         ensures ready <==> fresh && no_pending
@@ -18,6 +21,20 @@ verus! {
     fn diagnostic_candidate_cannot_authorize_handoff() {
         let ready = diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(false, true);
         proof { assert(ready); }
+    }
+
+    fn mac_cleanup_requires_current_exact_executable(regular: bool, scope: bool, bytes: bool) -> (reuse: bool)
+        ensures reuse <==> regular && scope && bytes
+    {
+        mac_cleanup::mac_cleanup_cli_may_reuse!(regular, scope, bytes)
+    }
+
+    #[cfg(cockpit_verus_mac_cleanup_negative)]
+    fn stale_changed_and_missing_mac_cleanup_cli_cannot_be_reused() {
+        let stale = mac_cleanup_requires_current_exact_executable(true, false, true);
+        let changed = mac_cleanup_requires_current_exact_executable(true, true, false);
+        let missing = mac_cleanup_requires_current_exact_executable(false, true, true);
+        proof { assert(stale || changed || missing); }
     }
 
     fn workflow_inventory_requires_current_registration(registered: bool, matches: bool) -> (assigned: bool)

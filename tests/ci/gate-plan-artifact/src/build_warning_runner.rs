@@ -22,6 +22,8 @@ use std::{
     process::Command,
 };
 
+mod mac_cleanup_cli;
+
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
     #[cfg(target_os = "macos")]
@@ -57,6 +59,12 @@ fn main() {
     let result = if args.peek().is_some_and(|arg| arg == "check-macos-scanner") {
         args.next();
         verify_precompiled_macos_scanner(args)
+    } else if args
+        .peek()
+        .is_some_and(|arg| arg == "seal-macos-cleanup-cli" || arg == "verify-macos-cleanup-cli")
+    {
+        let mode = args.next().expect("peeked Mac cleanup mode");
+        mac_cleanup_cli::run(mode == "seal-macos-cleanup-cli", args)
     } else {
         run()
     };

@@ -107,7 +107,16 @@ pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistra
     assertion: "assert(missing || changed)",
 };
 
+pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::mac_cleanup_requires_current_exact_executable",
+    negative: "parallel_candidate_impact_report::stale_changed_and_missing_mac_cleanup_cli_cannot_be_reused",
+    assertion: "assert(stale || changed || missing)",
+};
+
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs",
+    "tests/ci/gate-plan-artifact/src/mac_cleanup_cli.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/diagnostic.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_warning_policy.rs",

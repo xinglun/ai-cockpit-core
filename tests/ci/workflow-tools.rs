@@ -334,17 +334,7 @@ fn mac_precompile() -> Result<i32> {
 
 fn mac_cleanup() -> Result<i32> {
     let program = path("CI_MAC_WARNING_RUNNER")?;
-    let code = status(Command::new(&program).args([
-        "check-command",
-        "--",
-        "cargo",
-        "build",
-        "--locked",
-        "-p",
-        "cockpit-cli",
-        "--bin",
-        "ai-cockpit",
-    ]))?;
+    let code = status(Command::new(&program).arg("verify-macos-cleanup-cli"))?;
     if code != 0 {
         return Ok(code);
     }

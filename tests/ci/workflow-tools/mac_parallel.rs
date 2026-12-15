@@ -283,6 +283,7 @@ pub(super) fn prepare_cleanup() -> Result<i32> {
         "--bin",
         "ai-cockpit",
     ]))?;
+    require_success(Command::new(&runner).arg("seal-macos-cleanup-cli"))?;
     status(Command::new(runner).args([
         "check-command",
         "--",

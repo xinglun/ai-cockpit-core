@@ -102,6 +102,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &intake_ci_proofs::DIAGNOSTIC_CANDIDATE_COMPLETION,
     ),
     (
+        "cockpit_verus_mac_cleanup_negative",
+        "negativeStaleChangedMissingMacCleanup",
+        &intake_ci_proofs::MAC_CLEANUP_CLI_ADMISSION,
+    ),
+    (
         "cockpit_verus_workflow_inventory_negative",
         "negativeMissingOrChangedWorkflowRegistration",
         &intake_ci_proofs::WORKFLOW_INVENTORY_ADMISSION,
