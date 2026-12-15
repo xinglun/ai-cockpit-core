@@ -6,6 +6,9 @@ use std::{
 };
 use syn::{Expr, File, Item, Lit, Meta, UseTree};
 
+#[path = "formal_verus_inventory.rs"]
+mod formal_verus_inventory;
+
 pub(in super::super) struct FormalRegistrations(BTreeSet<String>);
 
 impl FormalRegistrations {
@@ -215,7 +218,19 @@ pub(in super::super) fn require_decision(
         "{}",
         spec(need.negative)
     );
-    Ok(())
+    formal_verus_inventory::require(
+        repo,
+        need.root,
+        field("positive")
+            .and_then(text)
+            .as_deref()
+            .context("formal positive function missing from registration")?,
+        field("negative")
+            .and_then(text)
+            .as_deref()
+            .context("formal negative function missing from registration")?,
+        need.cfg,
+    )
 }
 
 fn exact_path(expr: &Expr) -> Option<(String, Option<String>)> {

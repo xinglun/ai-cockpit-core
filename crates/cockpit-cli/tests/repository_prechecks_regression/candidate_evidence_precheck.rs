@@ -196,26 +196,60 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             .success()
     );
 
-    for (path, removed, diagnostic) in [
+    const PROOF: &str = "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs";
+    const POSITIVE_FN: &str =
+        "fn candidate_preflight_requires_full_execution_and_exact_complete_evidence(";
+    const NEGATIVE_FN: &str = "fn a_descriptive_plan_cannot_authorize_even_with_no_pending_checks(";
+    for (path, removed, replacement, diagnostic) in [
         (
             MANIFEST,
             "\"repository_precheck::candidate_effects::tests::candidate_completion_distinguishes_local_from_pending_native_evidence\",",
+            "",
             "missing formal preflight native selector",
         ),
         (
             "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
             "\"crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs\",",
+            "",
             "missing commit-bound formal preflight source or root",
         ),
         (
             "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
             "negativeDescriptiveCandidatePreflightHandoff",
+            "",
             "missing exact formal preflight registration: negativeDescriptiveCandidatePreflightHandoff",
+        ),
+        (PROOF, "", "", "missing regular formal preflight input"),
+        (
+            PROOF,
+            POSITIVE_FN,
+            "fn unrelated_positive(",
+            "missing or ineligible formal preflight positive function",
+        ),
+        (
+            PROOF,
+            POSITIVE_FN,
+            concat!(
+                "#[cfg(cockpit_verus_short_candidate_preflight_negative)]
+    ",
+                "fn candidate_preflight_requires_full_execution_and_exact_complete_evidence("
+            ),
+            "missing or ineligible formal preflight positive function",
+        ),
+        (
+            PROOF,
+            NEGATIVE_FN,
+            "fn unrelated_negative(",
+            "missing or ineligible formal preflight negative function",
         ),
     ] {
         let original = fs::read_to_string(root.join(path)).unwrap();
-        assert!(original.contains(removed));
-        fs::write(root.join(path), original.replacen(removed, "", 1)).unwrap();
+        if removed.is_empty() {
+            fs::remove_file(root.join(path)).unwrap();
+        } else {
+            assert!(original.contains(removed));
+            fs::write(root.join(path), original.replacen(removed, replacement, 1)).unwrap();
+        }
         git(&root, &["add", path]);
         git(
             &root,
