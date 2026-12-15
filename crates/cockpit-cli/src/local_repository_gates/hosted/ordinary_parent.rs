@@ -436,6 +436,7 @@ fn run_admitted_fixed_pair(
         ],
         super::ordinary_owner::ProgressBinding {
             main_nonce: &setup.main_nonce,
+            main_challenge_digest: &digest(&setup.main_challenge),
             workspace_nonce: &setup.workspace_nonce,
             main_gates: &admission.partition.remaining_order,
         },
@@ -679,6 +680,19 @@ pub(super) fn stage_and_run_admitted(
             {
                 eprintln!("bounded ordinary Workspace failure artifact is unavailable");
             }
+            if let Some(detail) =
+                error.downcast_ref::<super::ordinary_owner::MainFailureDiagnostic>()
+            {
+                let evidence = write_main_failure_diagnostic(
+                    &prepared.repository,
+                    &binding.tested_revision,
+                    &prepared.route.receipt_digest,
+                    detail,
+                );
+                if evidence.is_err() {
+                    eprintln!("bounded ordinary Main failure artifact is unavailable");
+                }
+            }
             let retained = workspace.lease.keep();
             return Err(error).context(format!(
                 "retain interrupted ordinary worker evidence at {retained:?}"
@@ -712,6 +726,31 @@ pub(super) fn write_cutoff_progress_diagnostic(
         }),
     )?;
     Ok(path)
+}
+
+fn write_main_failure_diagnostic(
+    repository: &Path,
+    tested_revision: &str,
+    route_digest: &str,
+    detail: &super::ordinary_owner::MainFailureDiagnostic,
+) -> Result<()> {
+    let path = resolve_target_output(
+        repository,
+        Path::new("target/repository-gate-diagnostics/ordinary-main-failure.log"),
+    )?;
+    crate::local_repository_gates::write_json_atomically(
+        &path,
+        &json!({
+            "schemaVersion": 1,
+            "kind": "ordinary_main_failure_diagnostic",
+            "testedRevision": tested_revision,
+            "routeDigest": route_digest,
+            "complete": false,
+            "coverageClaimed": false,
+            "state": if detail.0.is_some() { "reported" } else { "evidence_unavailable" },
+            "failure": detail.0
+        }),
+    )
 }
 
 pub(super) fn write_workspace_failure_diagnostic(

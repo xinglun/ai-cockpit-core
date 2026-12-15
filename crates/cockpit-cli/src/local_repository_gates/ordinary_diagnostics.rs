@@ -100,6 +100,44 @@ pub(super) fn prefix_failure_diagnostic(
     )
 }
 
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(super) fn main_gate_failure(
+    order: &[&str],
+    nonce: &str,
+    challenge_digest: &str,
+    terminal: &Value,
+) -> Option<Value> {
+    if !ordinary_main_terminal_is_bound!(
+        terminal["schemaVersion"] == 1,
+        terminal["nonce"] == nonce,
+        terminal["challengeDigest"] == challenge_digest,
+        terminal["phase"]["complete"] == false
+    ) {
+        return None;
+    }
+    let phase = &terminal["phase"];
+    let gates = phase["gates"].as_array()?;
+    let id = order.iter().copied().find(|id| {
+        safe_gate_id(id)
+            && gates
+                .iter()
+                .any(|gate| gate["id"] == *id && gate["state"] == "failed")
+    })?;
+    let gate = unique_gate_observation(id, phase)?;
+    let code = match gate["failureCode"].as_str().unwrap_or_default() {
+        code if code.strip_prefix("quality_gate_failed:") == Some(id) => "quality_gate_failed",
+        code if code.strip_prefix("gate_launch_failed:") == Some(id) => "gate_launch_failed",
+        "gate_timeout" => "gate_timeout",
+        "gate_test_execution_unconfirmed" => "gate_test_execution_unconfirmed",
+        "gate_interrupted" => "gate_interrupted",
+        "gate_cleanup_unconfirmed" => "gate_cleanup_unconfirmed",
+        "gate_runner_preflight_failed" => "gate_runner_preflight_failed",
+        "impact_snapshot_stale" => "impact_snapshot_stale",
+        _ => "execution_unconfirmed",
+    };
+    Some(serde_json::json!({"gateId": id, "failureCode": code}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +187,50 @@ mod tests {
         assert!(!failure.contains("private fixture trace"));
         assert!(!failure.contains("not-registered"));
         assert!(failure.contains("neither parallel worker started"));
+        let terminal = json!({
+            "schemaVersion": 1,
+            "nonce": "expected",
+            "challengeDigest": "challenge",
+            "phase": {
+                "complete": false,
+                "gates": [
+                    {"id":"ci_repository_prechecks","state":"failed","failureCode":"quality_gate_failed:ci_repository_prechecks","detail":"private fixture trace"},
+                    {"id":"workspace_clippy","state":"failed","failureCode":"gate_launch_failed:workspace_clippy"},
+                    {"id":"unregistered","state":"failed","failureCode":"gate_timeout"}
+                ]
+            }
+        });
+        let project =
+            |terminal: &Value| main_gate_failure(&order, "expected", "challenge", terminal);
+        assert_eq!(
+            project(&terminal),
+            Some(json!({"gateId":"ci_repository_prechecks","failureCode":"quality_gate_failed"}))
+        );
+        for (key, value) in [
+            ("nonce", json!("wrong")),
+            ("challengeDigest", json!("wrong")),
+            ("schemaVersion", json!(2)),
+        ] {
+            let mut foreign = terminal.clone();
+            foreign[key] = value;
+            assert_eq!(project(&foreign), None);
+        }
+        let mut ambiguous = terminal.clone();
+        ambiguous["phase"]["gates"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"ci_repository_prechecks","state":"passed"}));
+        assert_eq!(project(&ambiguous), None);
+        let mut complete = terminal.clone();
+        complete["phase"]["complete"] = json!(true);
+        assert_eq!(project(&complete), None);
+        let mut untrusted = terminal;
+        untrusted["phase"]["gates"][0]["failureCode"] = json!("private fixture trace");
+        assert_eq!(
+            project(&untrusted),
+            Some(json!({"gateId":"ci_repository_prechecks","failureCode":"execution_unconfirmed"}))
+        );
+
         let environment = describe(json!({
             "gates":[{"id":"ci_repository_prechecks","state":"failed","failureCode":"gate_launch_failed:ci_repository_prechecks"}],
             "launchedGateIds":[]

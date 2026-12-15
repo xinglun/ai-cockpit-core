@@ -11,3 +11,9 @@ macro_rules! ordinary_prefix_failure_class {
         }
     };
 }
+
+macro_rules! ordinary_main_terminal_is_bound {
+    ($schema:expr, $nonce:expr, $challenge:expr, $incomplete:expr) => {
+        $schema && $nonce && $challenge && $incomplete
+    };
+}

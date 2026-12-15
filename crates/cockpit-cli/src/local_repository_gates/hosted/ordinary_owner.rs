@@ -198,11 +198,16 @@ fn delegate(stdin: impl Read) -> Result<()> {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[error("ordinary Main terminal is incomplete and grants no coverage")]
+pub(super) struct MainFailureDiagnostic(pub(super) Option<Value>);
+
+#[derive(Debug, thiserror::Error)]
 #[error("ordinary cutoff progress is partial and grants no coverage")]
 pub(super) struct CutoffProgress(pub(super) Value);
 
 pub(super) struct ProgressBinding<'a> {
     pub(super) main_nonce: &'a str,
+    pub(super) main_challenge_digest: &'a str,
     pub(super) workspace_nonce: &'a str,
     pub(super) main_gates: &'a [&'a str],
 }
@@ -330,6 +335,31 @@ impl OwnerProcess {
                 (None, None)
             };
         Some((stage, WorkspaceFailureDiagnostic(first, batch)))
+    }
+
+    fn main_failure(&self, binding: &ProgressBinding<'_>) -> MainFailureDiagnostic {
+        let failure = || {
+            const PREFIX: &[u8] = b"COCKPIT_OWNED_MAIN_TERMINAL:";
+            let len = self.stdout.metadata().ok()?.len();
+            let tail_start = len.saturating_sub(2 * 1024 * 1024 + PREFIX.len() as u64 + 2);
+            let mut frame = vec![0; usize::try_from(len - tail_start).ok()?];
+            self.stdout.read_exact_at(&mut frame, tail_start).ok()?;
+            let terminal = frame
+                .strip_suffix(b"\n")?
+                .rsplit(|byte| *byte == b'\n')
+                .next()?;
+            if tail_start != 0 && terminal.len() + 1 == frame.len() {
+                return None;
+            }
+            let terminal = serde_json::from_slice(terminal.strip_prefix(PREFIX)?).ok()?;
+            crate::local_repository_gates::ordinary_diagnostics::main_gate_failure(
+                binding.main_gates,
+                binding.main_nonce,
+                binding.main_challenge_digest,
+                &terminal,
+            )
+        };
+        MainFailureDiagnostic(failure())
     }
 
     fn request_stop(&mut self) {
@@ -496,6 +526,10 @@ fn observe_pair_with_progress(
                     );
                     return Err(if owner.lane == OwnedOrdinaryLane::Workspace {
                         error.context(detail)
+                    } else if stage == "main_execution"
+                        && let Some(binding) = &progress
+                    {
+                        error.context(owner.main_failure(binding))
                     } else {
                         error
                     });
@@ -605,6 +639,47 @@ mod tests {
         )
         .unwrap();
         std::process::exit(1);
+    }
+
+    #[test]
+    fn failed_main_child_preserves_exact_failure_after_gate_stdout() {
+        let _owner = session::enter().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let stdout = tempfile::tempfile_in(fixture.path()).unwrap();
+        let stderr = tempfile::tempfile_in(fixture.path()).unwrap();
+        let child = Command::new("sh")
+            .args(["-c", r#"printf '%s\n' 'raw private fixture text' 'COCKPIT_OWNED_MAIN_TERMINAL:{"schemaVersion":1,"nonce":"exact","challengeDigest":"digest","phase":{"complete":false,"gates":[{"id":"gate_a","state":"failed","failureCode":"quality_gate_failed:gate_a","detail":"secret fixture text"}]}}'; printf '%s\n' 'raw stderr' 'COCKPIT_ORDINARY_OWNER_STAGE:main_execution' >&2; exit 1"#])
+            .stdout(Stdio::from(stdout.try_clone().unwrap()))
+            .stderr(Stdio::from(stderr.try_clone().unwrap()))
+            .spawn()
+            .unwrap();
+        let owner = OwnerProcess {
+            lane: OwnedOrdinaryLane::Main,
+            child,
+            stdout,
+            stderr,
+            terminal: None,
+        };
+        let binding = ProgressBinding {
+            main_nonce: "exact",
+            main_challenge_digest: "digest",
+            workspace_nonce: "unused",
+            main_gates: &["gate_a"],
+        };
+        let error = observe_pair_with_progress(
+            vec![owner],
+            Instant::now() + Duration::from_secs(3),
+            Some(binding),
+        )
+        .err()
+        .expect("Main child fails");
+        let detail = error
+            .downcast_ref::<MainFailureDiagnostic>()
+            .expect("typed Main diagnostic");
+        assert_eq!(
+            detail.0.as_ref().unwrap(),
+            &json!({"gateId":"gate_a","failureCode":"quality_gate_failed"})
+        );
     }
 
     #[test]
@@ -748,6 +823,7 @@ mod tests {
             deadline,
             Some(ProgressBinding {
                 main_nonce: "main-nonce",
+                main_challenge_digest: "main-challenge-digest",
                 workspace_nonce: "workspace-nonce",
                 main_gates: &["gate_a"],
             }),
