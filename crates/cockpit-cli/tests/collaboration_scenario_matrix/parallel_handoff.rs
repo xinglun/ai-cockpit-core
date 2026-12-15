@@ -104,6 +104,56 @@ fn real_blocker(bin: &str, root: &Path, owner_root: &Path, input: &Value, human:
     status.clone()
 }
 
+fn bounded_observer_failure(error: &str) -> String {
+    let Some(detail) = error.strip_prefix("verifier_process_state_unknown:") else {
+        return String::new();
+    };
+    let digits = |value: &str| {
+        !value.is_empty() && value.len() <= 10 && value.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let mut facts = Vec::new();
+    for (key, valid) in [
+        ("pid", digits as fn(&str) -> bool),
+        ("phase", |value| {
+            matches!(
+                value,
+                "procfs.process-metadata"
+                    | "procfs.cwd"
+                    | "procfs.fd-directory"
+                    | "procfs.fd-entry"
+            ) || value
+                .strip_prefix("procfs.fd-target:")
+                .is_some_and(|fd| fd.parse::<u32>().is_ok())
+        }),
+        ("errno", |value| value.parse::<u16>().is_ok()),
+        ("identity_state", |value| {
+            matches!(value, "observed" | "unknown")
+        }),
+    ] {
+        let prefix = format!("{key}=");
+        if let Some(word) = detail
+            .split_ascii_whitespace()
+            .take_while(|word| !word.starts_with("message="))
+            .find(|word| word.strip_prefix(&prefix).is_some_and(valid))
+        {
+            facts.push(word);
+        }
+    }
+    facts.join(" ")
+}
+
+#[test]
+fn cleanup_observation_diagnostic_keeps_only_bounded_host_facts() {
+    let input = "verifier_process_state_unknown:cannot inspect process pid=47 filter_uid=Some(1000) phase=procfs.fd-target:3 error_kind=PermissionDenied errno=13 identity_state=observed message=private-synthetic-data";
+    assert_eq!(
+        bounded_observer_failure(input),
+        "pid=47 phase=procfs.fd-target:3 errno=13 identity_state=observed"
+    );
+    let malformed = "verifier_process_state_unknown: pid=/private/path phase=private-synthetic-data errno=-x identity_state=arbitrary";
+    assert_eq!(bounded_observer_failure(malformed), "");
+    assert_eq!(bounded_observer_failure("other_error:pid=47 errno=13"), "");
+}
+
 #[test]
 fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
     let _observer_fixture = lock_process_observer_fixture();
@@ -283,10 +333,11 @@ fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
         _ if cleanup_error.is_empty() => "none",
         _ => "unclassified",
     };
+    let observer_failure = bounded_observer_failure(cleanup_error);
     assert_eq!(
         result["passed"],
         true,
-        "independent synthetic C failed: failure={}, execution={}, cleanup={}, cleanup class={cleanup_class}, cleanup attempted={}, cleanup removed={}, node exit={}, signal={}, timed out={}",
+        "independent synthetic C failed: observer={observer_failure}; failure={}, execution={}, cleanup={}, cleanup class={cleanup_class}, cleanup attempted={}, cleanup removed={}, node exit={}, signal={}, timed out={}",
         result["failure"],
         result["executionOutcome"],
         result["cleanupDisposition"],
