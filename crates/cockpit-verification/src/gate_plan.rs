@@ -383,6 +383,18 @@ const WORKSPACE_CLIPPY_COMMAND: [&str; 9] = [
     "warnings",
 ];
 
+pub const SOURCE_GOVERNANCE_GATE_ID: &str = "docs_governance_integrity";
+pub const SOURCE_GOVERNANCE_RUNTIME_COMMAND: &str = "__governance-integrity-source-only";
+pub const SOURCE_GOVERNANCE_REPORT: &str = "target/governance-integrity-report.json";
+pub const SOURCE_GOVERNANCE_GATE_COMMAND: [&str; 6] = [
+    "ai-cockpit",
+    SOURCE_GOVERNANCE_RUNTIME_COMMAND,
+    "--repo",
+    ".",
+    "--report",
+    SOURCE_GOVERNANCE_REPORT,
+];
+
 pub const WORKSPACE_FORMAT_COMMAND: [&str; 5] = ["cargo", "fmt", "--all", "--", "--check"];
 
 pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
@@ -1052,9 +1064,13 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
         if let Some(kind) = gate.candidate_preflight {
             let command_kind = gate.command.get(1).map(String::as_str);
             let format_check = gate.command == WORKSPACE_FORMAT_COMMAND;
+            let native_governance = gate.id == SOURCE_GOVERNANCE_GATE_ID
+                && gate.command == SOURCE_GOVERNANCE_GATE_COMMAND;
             let admissible = match kind {
                 CandidatePreflightKind::Command => {
-                    format_check || matches!(command_kind, Some("check" | "clippy" | "run"))
+                    native_governance
+                        || format_check
+                        || matches!(command_kind, Some("check" | "clippy" | "run"))
                 }
                 CandidatePreflightKind::Behavior => {
                     command_kind == Some("test")
@@ -1065,12 +1081,15 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                 }
             };
             if !admissible
-                || (!format_check && !gate.command.iter().any(|argument| argument == "--locked"))
+                || (!format_check
+                    && !native_governance
+                    && !gate.command.iter().any(|argument| argument == "--locked"))
                 || gate.impact_inputs.as_ref().is_none_or(Vec::is_empty)
-                || gate
-                    .command
-                    .first()
-                    .is_none_or(|program| program != "cargo")
+                || (!native_governance
+                    && gate
+                        .command
+                        .first()
+                        .is_none_or(|program| program != "cargo"))
                 || pre_push_ids.contains(&gate.id)
             {
                 return Err(GatePlanError::Manifest(format!(

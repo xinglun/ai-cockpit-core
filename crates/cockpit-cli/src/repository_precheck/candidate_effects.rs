@@ -248,8 +248,25 @@ fn run_candidate_check(
         source(root, &before.base, &before.head)? == *before,
         "candidate impact changed before execution of {id}"
     );
-    let cargo = cargo.context("required candidate check has no bound Cargo executable")?;
-    cargo.require_current()?;
+    let governance = !behavior && id == cockpit_verification::gate_plan::SOURCE_GOVERNANCE_GATE_ID;
+    let cargo = if governance {
+        None
+    } else {
+        let cargo = cargo.context("required candidate check has no bound Cargo executable")?;
+        cargo.require_current()?;
+        Some(cargo)
+    };
+    let (executable, args) = match cargo {
+        Some(cargo) => (cargo.path.as_os_str().to_owned(), args),
+        None => {
+            let scope = crate::native_governance_integrity::local_scope(root)?;
+            let args = crate::native_governance_integrity::registered_arguments(scope)
+                .into_iter()
+                .map(OsString::from)
+                .collect();
+            (std::env::current_exe()?.into_os_string(), args)
+        }
+    };
     let runner = if behavior {
         crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable
     } else {
@@ -258,11 +275,13 @@ fn run_candidate_check(
     let (code, diagnostic) = runner(
         id,
         root,
-        cargo.path.as_os_str(),
+        &executable,
         args,
         cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS,
     )?;
-    cargo.require_current()?;
+    if let Some(cargo) = cargo {
+        cargo.require_current()?;
+    }
     ensure!(
         code == 0,
         "required candidate check {id} did not pass: {diagnostic}"
@@ -305,7 +324,10 @@ pub(super) fn verify(
         "candidate behavior evidence pending: map the affected inputs to a trusted executable regression: {}",
         behavior.unmapped().join(", ")
     );
-    let cargo = (!gates.is_empty() || behavior.commands().next().is_some())
+    let requires_cargo = gates.iter().any(|gate| {
+        !crate::native_governance_integrity::is_registered_gate(&gate.id, &gate.command)
+    }) || behavior.commands().next().is_some();
+    let cargo = requires_cargo
         .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
         .transpose()?;
     execute(
@@ -546,11 +568,22 @@ mod tests {
             &["docs/reference/getting-started.md".into()],
         )
         .unwrap();
-        assert!(docs.is_empty());
-        execute(&docs, |_| {
-            panic!("unaffected documentation must not start a gate")
-        })
-        .unwrap();
+        let governance = registered(&expected, "docs_governance_integrity").unwrap();
+        assert_eq!(
+            governance.candidate_preflight,
+            Some(CandidatePreflightKind::Command)
+        );
+        assert_eq!(docs, vec![governance]);
+        let mut altered: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let row = altered["gates"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gate| gate["id"] == "docs_governance_integrity")
+            .unwrap();
+        row["command"][5] = serde_json::json!("../unexpected-report.json");
+        assert!(load_manifest(&serde_json::to_vec(&altered).unwrap()).is_err());
     }
 
     #[test]
@@ -574,7 +607,8 @@ mod tests {
         assert!(
             selected(&canonical, &canonical, &["docs/README.md".into()])
                 .unwrap()
-                .is_empty()
+                .into_iter()
+                .all(|gate| gate.id == "docs_governance_integrity")
         );
         assert!(selected(&canonical, &canonical, &[]).unwrap().is_empty());
     }
@@ -604,7 +638,8 @@ mod tests {
         assert!(
             selected(&canonical, &canonical, &["docs/README.md".into()])
                 .unwrap()
-                .is_empty()
+                .into_iter()
+                .all(|gate| gate.id == "docs_governance_integrity")
         );
         let mut omitted = canonical.clone();
         omitted

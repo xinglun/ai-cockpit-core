@@ -7,7 +7,10 @@ use cockpit_repository::{
     ordinary_local_active_governance_inventory, pending_parity::source_only_registry_findings,
     source_only_governance_ledger_findings,
 };
-use cockpit_verification::gate_plan::GatePlan;
+use cockpit_verification::gate_plan::{
+    GatePlan, SOURCE_GOVERNANCE_GATE_COMMAND, SOURCE_GOVERNANCE_GATE_ID,
+    SOURCE_GOVERNANCE_REPORT as REPORT, SOURCE_GOVERNANCE_RUNTIME_COMMAND as COMMAND,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -16,9 +19,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) mod adapter_integrity;
-
-const REPORT: &str = "target/governance-integrity-report.json";
-const COMMAND: &str = "__governance-integrity-source-only";
 
 #[derive(Parser)]
 #[command(name = "ai-cockpit __governance-integrity-source-only")]
@@ -57,15 +57,7 @@ struct GovernanceRecords {
 }
 
 pub(crate) fn is_registered_gate(id: &str, command: &[String]) -> bool {
-    id == "docs_governance_integrity"
-        && command.iter().map(String::as_str).eq([
-            "ai-cockpit",
-            COMMAND,
-            "--repo",
-            ".",
-            "--report",
-            REPORT,
-        ])
+    id == SOURCE_GOVERNANCE_GATE_ID && command == SOURCE_GOVERNANCE_GATE_COMMAND
 }
 
 pub(crate) fn registered_arguments(scope: Scope) -> [&'static str; 7] {
