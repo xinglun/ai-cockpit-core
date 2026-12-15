@@ -52,7 +52,15 @@ impl FixedTool {
         deadline: Instant,
     ) -> Result<Terminal> {
         let (mode, marker, expected) = match lane {
-            Lane::Quality => ("quality", "quality-result", b"quality".as_slice()),
+            Lane::Quality => (
+                if matches!(case, WorkspaceCase::Timeout) {
+                    "quality_immediate"
+                } else {
+                    "quality"
+                },
+                "quality-result",
+                b"quality".as_slice(),
+            ),
             Lane::Workspace => (
                 match case {
                     WorkspaceCase::Pass => "workspace",
@@ -131,6 +139,7 @@ fn fixed_branch_child() {
             std::thread::sleep(Duration::from_secs(1));
             ("quality-result", b"quality".as_slice())
         }
+        "quality_immediate" => ("quality-result", b"quality".as_slice()),
         "workspace" => {
             std::thread::sleep(Duration::from_secs(1));
             ("workspace-result", b"workspace".as_slice())
@@ -152,6 +161,31 @@ fn fixed_branch_child() {
         .unwrap()
         .write_all(bytes)
         .unwrap();
+}
+
+fn join_lane_terminals(
+    quality: Result<Terminal>,
+    workspace: Result<Terminal>,
+) -> Result<(Terminal, Terminal)> {
+    match (quality, workspace) {
+        (Ok(quality), Ok(workspace)) => Ok((quality, workspace)),
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error),
+        (Err(quality), Err(workspace)) => {
+            anyhow::bail!("quality and workspace branches failed: {quality:#}; {workspace:#}")
+        }
+    }
+}
+
+#[test]
+fn simultaneous_branch_errors_preserve_each_cause() {
+    let error = join_lane_terminals(
+        Err(anyhow::anyhow!("bounded branch Quality")),
+        Err(anyhow::anyhow!("bounded branch Workspace")),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("bounded branch Quality"), "{error}");
+    assert!(error.contains("bounded branch Workspace"), "{error}");
 }
 
 fn execute_pair(
@@ -180,8 +214,10 @@ fn execute_pair(
         (a.join(), b.join())
     });
     let joined = (|| -> Result<_> {
-        let a = a.map_err(|_| anyhow::anyhow!("quality branch panicked"))??;
-        let b = b.map_err(|_| anyhow::anyhow!("workspace branch panicked"))??;
+        let (a, b) = join_lane_terminals(
+            a.unwrap_or_else(|_| Err(anyhow::anyhow!("quality branch panicked"))),
+            b.unwrap_or_else(|_| Err(anyhow::anyhow!("workspace branch panicked"))),
+        )?;
         ensure!(
             a.lane == Lane::Quality
                 && b.lane == Lane::Workspace
