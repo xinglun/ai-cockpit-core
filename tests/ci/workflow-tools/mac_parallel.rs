@@ -20,20 +20,12 @@ fn bind_args(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn plan(authority: bool) -> Result<i32> {
+pub(super) fn authority() -> Result<i32> {
     let source = path("GITHUB_WORKSPACE")?;
     let temp = path("RUNNER_TEMP")?;
     let cargo = path("CI_MAC_CARGO")?;
-    let authority_dir = if authority {
-        temp.join("mac-authority")
-    } else {
-        env::var_os("CI_MAC_SHARED_AUTHORITY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| temp.join("mac-authority"))
-    };
-    if authority {
-        fs::create_dir(&authority_dir)?;
-    }
+    let authority_dir = temp.join("mac-authority");
+    fs::create_dir(&authority_dir)?;
     let host = native_host()?;
     let metadata = temp.join("mac-metadata.json");
     let output = fs::File::create_new(&metadata)?;
@@ -52,17 +44,15 @@ fn plan(authority: bool) -> Result<i32> {
             .stdout(output),
     )?;
     let population = authority_dir.join("population.json");
-    if authority {
-        let mut command = Command::new(path("CI_MAC_POPULATION")?);
-        command
-            .current_dir(&source)
-            .arg(&source)
-            .arg(&metadata)
-            .arg(&cargo)
-            .arg(path("CI_MAC_WARNING_RUNNER")?);
-        bind_args(&mut command)?;
-        require_success(command.arg(&population))?;
-    }
+    let mut command = Command::new(path("CI_MAC_POPULATION")?);
+    command
+        .current_dir(&source)
+        .arg(&source)
+        .arg(&metadata)
+        .arg(&cargo)
+        .arg(path("CI_MAC_WARNING_RUNNER")?);
+    bind_args(&mut command)?;
+    require_success(command.arg(&population))?;
     let local = temp.join("mac-local-plan");
     fs::create_dir(&local)?;
     let mut command = Command::new(path("CI_MAC_PLAN")?);
@@ -74,27 +64,19 @@ fn plan(authority: bool) -> Result<i32> {
         .arg(&population)
         .arg(&cargo);
     bind_args(&mut command)?;
-    command.arg(&local);
-    if !authority {
-        command
-            .arg(env::var("MAC_ROLE")?)
-            .arg(path("CI_MAC_WARNING_RUNNER")?);
-    }
-    require_success(&mut command)?;
-    if authority {
-        fs::copy(
-            local.join("inventory.json"),
-            authority_dir.join("inventory.json"),
-        )?;
-        fs::copy(
-            local.join("portable-capsule.json"),
-            authority_dir.join("portable-capsule.json"),
-        )?;
-        fs::copy(
-            local.join("scanner.json"),
-            authority_dir.join("scanner.plan.json"),
-        )?;
-    }
+    require_success(command.arg(&local))?;
+    fs::copy(
+        local.join("inventory.json"),
+        authority_dir.join("inventory.json"),
+    )?;
+    fs::copy(
+        local.join("portable-capsule.json"),
+        authority_dir.join("portable-capsule.json"),
+    )?;
+    fs::copy(
+        local.join("scanner.json"),
+        authority_dir.join("scanner.plan.json"),
+    )?;
     Ok(0)
 }
 
@@ -112,13 +94,6 @@ pub(super) fn fetch() -> Result<i32> {
             .current_dir(path("GITHUB_WORKSPACE")?)
             .args(["fetch", "--locked", "--target", native_host()?]),
     )
-}
-
-pub(super) fn authority() -> Result<i32> {
-    plan(true)
-}
-pub(super) fn worker() -> Result<i32> {
-    plan(false)
 }
 
 pub(super) fn scanner() -> Result<i32> {
@@ -146,7 +121,7 @@ pub(super) fn role() -> Result<i32> {
     };
     let source = path("GITHUB_WORKSPACE")?;
     let temp = path("RUNNER_TEMP")?;
-    let local = temp.join("mac-local-plan");
+    let local = path("CI_MAC_SEALED_PLAN")?;
     let receipt = temp.join("mac-role-result");
     fs::create_dir(&receipt)?;
     for lane in roles {
@@ -182,12 +157,33 @@ fn create_short_root(base: &Path) -> Result<PathBuf> {
     Ok(root)
 }
 
+fn role_command(
+    workflow: &Path,
+    work: &Path,
+    tmp: &Path,
+    sealed: &Path,
+    role: &str,
+    jobs: &str,
+) -> Command {
+    let mut command = Command::new(workflow);
+    command
+        .arg("mac-run-role")
+        .env("RUNNER_TEMP", work)
+        .env("CI_MAC_SEALED_PLAN", sealed)
+        .env("MAC_ROLE", role)
+        .env("TMPDIR", tmp)
+        .env("CARGO_BUILD_JOBS", jobs)
+        .env("RUST_TEST_THREADS", jobs)
+        .env("CI_FAILURE_DIAGNOSTIC_SCOPE", format!("macos-{role}"));
+    command
+}
+
 pub(super) fn local_roles() -> Result<i32> {
     use std::{num::NonZeroUsize, thread, time::Instant};
 
     let root = path("RUNNER_TEMP")?.canonicalize()?;
     let workflow = env::current_exe()?;
-    let deadline = path("CI_MAC_ROLE_DEADLINE")?;
+    let sealed = root.join("mac-local-plan");
     let requested = match env::var("COCKPIT_LOCAL_ROLE_SLOTS") {
         Ok(value) => Some(value),
         Err(env::VarError::NotPresent) => None,
@@ -199,44 +195,21 @@ pub(super) fn local_roles() -> Result<i32> {
         requested.as_deref(),
     )?;
     let jobs = threads.to_string();
-    println!("Mac local acceptance slots={slots} threads_per_role={threads}");
+    println!(
+        "Mac local acceptance slots={slots} threads_per_role={threads} plans=sealed_same_runner"
+    );
     let scratch = root.join("mac-role-work");
     let short_root = create_short_root(Path::new("/tmp"))?;
     fs::create_dir(&scratch)?;
-    let shards = local_role_batch::partition(&LOCAL_ROLES, slots)
-        .into_iter()
-        .enumerate()
-        .collect::<Vec<_>>();
-    let run_role = |role: &str, target: &Path| -> Option<String> {
+    let run_role = |role: &&str| -> Option<String> {
         let run = || -> Result<()> {
             let work = scratch.join(role);
             fs::create_dir(&work)?;
             let tmp = short_root.join(role);
             fs::create_dir(&tmp)?;
-            let command = |phase: &str| {
-                let mut command = if phase == "mac-worker-plan" {
-                    let mut command = Command::new(&deadline);
-                    command.args(["900", "--"]).arg(&workflow);
-                    command
-                } else {
-                    Command::new(&workflow)
-                };
-                command
-                    .arg(phase)
-                    .env("RUNNER_TEMP", &work)
-                    .env("CI_MAC_SHARED_AUTHORITY", root.join("mac-authority"))
-                    .env("MAC_ROLE", role)
-                    .env("TMPDIR", &tmp)
-                    .env("CARGO_TARGET_DIR", target)
-                    .env("CARGO_BUILD_JOBS", &jobs)
-                    .env("RUST_TEST_THREADS", &jobs)
-                    .env("CI_FAILURE_DIAGNOSTIC_SCOPE", format!("macos-{role}"));
-                command
-            };
-            require_success(&mut command("mac-worker-plan"))
-                .map_err(|error| format!("plan: {error}"))?;
-            require_success(&mut command("mac-run-role"))
-                .map_err(|error| format!("execute: {error}"))?;
+            require_success(&mut role_command(
+                &workflow, &work, &tmp, &sealed, role, &jobs,
+            ))?;
             fs::rename(
                 work.join("mac-role-result"),
                 root.join(format!("mac-role-{role}")),
@@ -253,22 +226,10 @@ pub(super) fn local_roles() -> Result<i32> {
         );
         result.err().map(|error| format!("{role}: {error}"))
     };
-    let failed = local_role_batch::run_roles(&shards, slots, |(shard, roles)| {
-        let target = scratch.join(format!("target-{shard}"));
-        let mut failures = roles
-            .iter()
-            .filter_map(|role| run_role(role, &target))
-            .collect::<Vec<_>>();
-        if target.is_dir()
-            && let Err(error) = fs::remove_dir_all(target)
-        {
-            failures.push(format!("shard {shard} target cleanup: {error}"));
-        }
-        failures
-    })
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
+    let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     fs::remove_dir_all(&short_root)?;
     if failed.is_empty() {
         Ok(0)
@@ -339,6 +300,48 @@ pub(super) fn prepare_cleanup() -> Result<i32> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn mac_roles_inherit_the_precompiled_cargo_target_and_isolate_scratch() {
+        let workflow = Path::new("/bin/runner");
+        let sealed = Path::new("/authority/sealed");
+        let a = role_command(
+            workflow,
+            Path::new("/work/a"),
+            Path::new("/tmp/a"),
+            sealed,
+            "harness-a",
+            "1",
+        );
+        let b = role_command(
+            workflow,
+            Path::new("/work/b"),
+            Path::new("/tmp/b"),
+            sealed,
+            "harness-b",
+            "1",
+        );
+        for (command, role, work, tmp) in [
+            (a, "harness-a", "/work/a", "/tmp/a"),
+            (b, "harness-b", "/work/b", "/tmp/b"),
+        ] {
+            assert_eq!(command.get_program(), workflow.as_os_str());
+            assert!(command.get_args().eq(["mac-run-role"]));
+            let vars: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+            for (name, value) in [
+                ("CI_MAC_SEALED_PLAN", "/authority/sealed"),
+                ("RUNNER_TEMP", work),
+                ("TMPDIR", tmp),
+                ("MAC_ROLE", role),
+            ] {
+                assert_eq!(
+                    vars[std::ffi::OsStr::new(name)],
+                    Some(std::ffi::OsStr::new(value))
+                );
+            }
+            assert!(!vars.contains_key(std::ffi::OsStr::new("CARGO_TARGET_DIR")));
+        }
+    }
 
     #[test]
     fn local_mac_role_scratch_resolves_system_tmp_alias() {

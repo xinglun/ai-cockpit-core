@@ -205,10 +205,14 @@ fn mac_local_shard_plan_runs_every_role_and_retains_the_first_red() {
         .unwrap();
     assert!(build.status.success(), "{build:?}");
     let output = Command::new(executable)
-        .arg("local_role_batch::tests::")
+        .args([
+            "local_role_batch::tests::",
+            "mac_parallel::tests::mac_roles_inherit_",
+        ])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let result = String::from_utf8(output.stdout).unwrap();
-    assert!(result.contains("4 passed"), "{result}");
+    let expected = if cfg!(unix) { "5 passed" } else { "4 passed" };
+    assert!(result.contains(expected), "{result}");
 }

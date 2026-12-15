@@ -241,27 +241,6 @@ fn execute_tools(tools: Tools) -> Result<i32> {
         Tools::Mac => {
             let rust = mac_rust.ok_or("missing installed Mac Rust toolchain")?;
             rust.export()?;
-            let source = workspace
-                .join(tools.checkout())
-                .join("tests/ci/release-close-deadline/Cargo.toml");
-            let target = runner.join("ci-mac-role-deadline");
-            let code = status(
-                rust.cargo_command()
-                    .current_dir(&runner)
-                    .args(["build", "--locked", "--release", "--manifest-path"])
-                    .arg(source)
-                    .args(["--bin", "cockpit-ci-release-close-deadline", "--target-dir"])
-                    .arg(&target),
-            )?;
-            if code != 0 {
-                return Ok(code);
-            }
-            append_path(
-                "GITHUB_ENV",
-                "CI_MAC_ROLE_DEADLINE",
-                &target.join("release/cockpit-ci-release-close-deadline"),
-                "",
-            )?;
             append_path(
                 "GITHUB_ENV",
                 "CI_MAC_WARNING_RUNNER",
@@ -444,7 +423,6 @@ fn run() -> Result<i32> {
         Some("mac-temp") => mac_temp().map(|()| 0),
         Some("mac-precompile") => mac_precompile(),
         Some("mac-authority-plan") => mac_parallel::authority(),
-        Some("mac-worker-plan") => mac_parallel::worker(),
         Some("mac-worker-fetch") => mac_parallel::fetch(),
         Some("mac-serial-scanner") => mac_parallel::scanner(),
         Some("mac-run-role") => mac_parallel::role(),

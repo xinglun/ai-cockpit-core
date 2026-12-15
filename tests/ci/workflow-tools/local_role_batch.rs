@@ -28,15 +28,6 @@ pub(super) fn capacity(
     Ok((slots, threads))
 }
 
-pub(super) fn partition<T>(roles: &[T], shards: NonZeroUsize) -> Vec<Vec<&T>> {
-    let count = shards.get().min(roles.len());
-    let mut groups = (0..count).map(|_| Vec::new()).collect::<Vec<_>>();
-    for (index, role) in roles.iter().enumerate() {
-        groups[index % count].push(role);
-    }
-    groups
-}
-
 pub(super) fn run_roles<T: Sync, R: Send + Sync>(
     roles: &[T],
     slots: NonZeroUsize,

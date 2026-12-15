@@ -65,18 +65,22 @@ fn three_core_profile_defaults_to_two_and_accepts_measured_three() {
 }
 
 #[test]
-fn two_slots_make_two_shards_with_full_harness_inventory() {
-    let mut shards = super::partition(
+fn next_mac_role_starts_when_one_of_two_slots_is_free() {
+    let (send, receive) = mpsc::channel();
+    let receive = Mutex::new(receive);
+    let results = super::run_roles(
         &["libraries-docs", "harness-a", "harness-b"],
         NonZeroUsize::new(2).unwrap(),
+        |role| match *role {
+            "libraries-docs" => receive
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|_| "a free slot did not start the pending harness"),
+            "harness-a" => Ok(()),
+            "harness-b" => send.send(()).map_err(|_| "libraries slot returned early"),
+            _ => unreachable!(),
+        },
     );
-    assert_eq!(shards.len(), 2);
-    assert!(shards.iter().all(|shard| !shard.is_empty()));
-    let mut all = shards
-        .iter_mut()
-        .flat_map(|shard| shard.drain(..))
-        .copied()
-        .collect::<Vec<_>>();
-    all.sort_unstable();
-    assert_eq!(all, ["harness-a", "harness-b", "libraries-docs"]);
+    assert_eq!(results, [Ok(()), Ok(()), Ok(())]);
 }
