@@ -64,7 +64,7 @@ impl<'a> ObservationTransport<'a> {
 }
 
 #[cfg(windows)]
-pub(crate) fn canonical_windows_git_operand(path: &Path) -> Option<Cow<'_, str>> {
+pub fn canonical_windows_git_operand(path: &Path) -> Option<Cow<'_, str>> {
     let operand = native_operand(path.to_str()?)?;
     let actual = Path::new(operand.as_ref()).canonicalize().ok()?;
     (actual.as_os_str() == path.as_os_str()).then_some(operand)

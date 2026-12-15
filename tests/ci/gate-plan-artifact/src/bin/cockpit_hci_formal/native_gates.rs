@@ -373,6 +373,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "resource_lifecycle::post_merge_sync_tests::schema_v3_same_green_finish_requires_valid_material",
         "resource_lifecycle::post_merge_sync_tests::archive_manifest_origin_tests::native_protected_archive_cannot_be_relabelled_as_origin_only",
         "resource_lifecycle::post_merge_sync_tests::post_merge_layout_nested_checkout_uses_local_paths_with_spaces",
+        "resource_lifecycle::git_history::windows_transport_spawn_tests::exact_object_export_spawns_outside_the_bound_source",
     ]),
     ("ci_hci_protected_archive_historical_authority", &[
         "resource_lifecycle::signed_layout::archived_authority::tests::malformed_historical_archive_digest_is_rejected_before_git_lookup",

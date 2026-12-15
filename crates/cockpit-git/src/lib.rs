@@ -12,6 +12,8 @@ pub use exact_blob_batch::{
 mod local_candidate;
 mod local_transport;
 pub use local_candidate::*;
+#[cfg(windows)]
+pub use local_transport::canonical_windows_git_operand;
 mod staged_review;
 pub use staged_review::StagedRegularFileReview;
 mod isolated_staged_tree;

@@ -371,6 +371,62 @@ fn historical_transport_git(directory: &Path) -> Command {
 }
 
 #[cfg(any(windows, test))]
+fn exact_object_export_command(source: &Path, scratch: &Path) -> Result<Command, ObserverError> {
+    let git_dir = source.join(".git");
+    let mut git_dir_argument = std::ffi::OsString::from("--git-dir=");
+    #[cfg(windows)]
+    git_dir_argument.push(
+        cockpit_git::canonical_windows_git_operand(&git_dir)
+            .ok_or_else(|| {
+                post_merge_sync_error(source, "cannot bind the exact Windows Git directory")
+            })?
+            .as_ref(),
+    );
+    #[cfg(not(windows))]
+    git_dir_argument.push(git_dir);
+    let mut export = historical_transport_git(scratch);
+    export
+        .arg(git_dir_argument)
+        .args(["pack-objects", "--revs", "--stdout"])
+        .env("GIT_NO_LAZY_FETCH", "1");
+    Ok(export)
+}
+
+#[cfg(test)]
+mod windows_transport_spawn_tests {
+    use super::*;
+
+    #[test]
+    fn exact_object_export_spawns_outside_the_bound_source() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("historical source with spaces");
+        fs::create_dir_all(source.join(".git")).unwrap();
+        let source = source.canonicalize().unwrap();
+        let command = exact_object_export_command(&source, scratch.path()).unwrap();
+        assert_eq!(command.get_current_dir(), Some(scratch.path()));
+        let git_dir = command
+            .get_args()
+            .find_map(|argument| argument.to_str()?.strip_prefix("--git-dir="))
+            .expect("explicit historical source");
+        assert_eq!(
+            Path::new(git_dir).canonicalize().unwrap(),
+            source.join(".git")
+        );
+        assert!(
+            command
+                .get_args()
+                .any(|argument| argument == "--no-replace-objects")
+        );
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "GIT_NO_LAZY_FETCH"
+                    && value == Some(std::ffi::OsStr::new("1")))
+        );
+    }
+}
+
+#[cfg(any(windows, test))]
 fn windows_transport_output(
     source: &Path,
     phase: &str,
@@ -427,10 +483,8 @@ fn prepare_windows_source_transport(
     writeln!(input, "{revision}").map_err(io)?;
     input.rewind().map_err(io)?;
     let mut object_pack = tempfile::tempfile_in(directory).map_err(io)?;
-    let mut export = historical_transport_git(source);
+    let mut export = exact_object_export_command(source, directory)?;
     export
-        .args(["--git-dir=.git", "pack-objects", "--revs", "--stdout"])
-        .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(input)
         .stdout(object_pack.try_clone().map_err(io)?);
     windows_transport_output(source, "export exact objects", export)?;
