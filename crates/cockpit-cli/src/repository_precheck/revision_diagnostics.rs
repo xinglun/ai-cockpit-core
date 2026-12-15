@@ -55,23 +55,7 @@ pub(super) fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
         "fetch-depth: 0",
         "Windows revision diagnostics need complete checkout history",
     )?;
-    for (required, label) in [
-        (
-            "runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission",
-            "Windows preflight lock regression",
-        ),
-        (
-            "runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
-            "Windows controls lock regression",
-        ),
-    ] {
-        ensure!(
-            cockpit_verification::workflow_structure::windows_native_checks::CHECKS
-                .iter()
-                .any(|check| check.arguments.contains(required)),
-            "missing registered native command: {label}"
-        );
-    }
+    check_windows_rpc_batch()?;
     ensure!(
         cockpit_verification::workflow_structure::windows_native_checks::CHECKS.iter().any(|check|
             check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"),
@@ -120,4 +104,37 @@ pub(super) fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
         r#"exec "$CI_QUALITY_REVISION_BINDER" --quality"#,
         "quality revision binding must use the native verifier",
     )
+}
+
+fn check_windows_rpc_batch() -> Result<()> {
+    use cockpit_verification::workflow_structure::windows_native_checks::{CHECKS, WindowsRole};
+
+    const RPC_TARGET: &str = "test --locked -p cockpit-mcp --test rpc -- ";
+    let candidates = CHECKS
+        .iter()
+        .filter(|check| check.arguments.starts_with(RPC_TARGET))
+        .collect::<Vec<_>>();
+    let [check] = candidates.as_slice() else {
+        anyhow::bail!(
+            "Windows staged-start and lock-admission RPC tests must share one Cargo target"
+        );
+    };
+    let harness = check.arguments[RPC_TARGET.len()..]
+        .split_ascii_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    ensure!(
+        check.role == WindowsRole::Boundaries
+            && !check.isolate_git
+            && harness.iter().filter(|word| word.starts_with("--test-threads=")).count() == 1
+            && harness.iter().any(|word| word == "--test-threads=1")
+            && crate::no_warnings::exact_harness_selectors(&harness).map_err(anyhow::Error::msg)?
+                == Some(std::collections::BTreeSet::from([
+                    "mcp_staged_start_preserves_the_complete_plan_without_checkpointing".to_owned(),
+                    "runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission".to_owned(),
+                    "runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write".to_owned(),
+                ])),
+        "Windows RPC batch must preserve native serial execution and all three exact tests"
+    );
+    Ok(())
 }

@@ -59,7 +59,7 @@ fn windows_cognitive_evaluator_selects_existing_exact_tests() {
 #[test]
 fn windows_workflow_keeps_exact_roles_on_one_native_runner() {
     assert_eq!(check_windows_workflow(CI_WORKFLOW), Ok(()));
-    assert_eq!(CHECKS.len(), 16);
+    assert_eq!(CHECKS.len(), 14);
     assert_eq!(
         CHECKS
             .iter()

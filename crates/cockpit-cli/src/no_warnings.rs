@@ -293,6 +293,7 @@ fn relay<R: Read, W: Write>(
     let mut diagnostics = Vec::new();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
     let mut final_test_result = false;
+    let mut unexpected_test_record = false;
     let mut failed_cases = Vec::new();
     let mut truncated = false;
     let mut bytes = Vec::new();
@@ -322,8 +323,9 @@ fn relay<R: Read, W: Write>(
                 && let Some(name) = normalized
                     .strip_prefix("test ")
                     .and_then(|result| result.strip_suffix(" ... ok"))
+                && !selectors.remove(name)
             {
-                selectors.remove(name);
+                unexpected_test_record = true;
             }
             final_test_result = bytes.ends_with(b"\n")
                 && complete_nonempty_test_result(normalized)
@@ -337,7 +339,15 @@ fn relay<R: Read, W: Write>(
         );
         final_test_result = false;
     }
-    Ok((diagnostics, final_test_result, failed_cases, truncated))
+    if unexpected_test_record {
+        eprintln!("exact Cargo test execution contains unexpected or repeated passing records");
+    }
+    Ok((
+        diagnostics,
+        final_test_result && !unexpected_test_record,
+        failed_cases,
+        truncated,
+    ))
 }
 
 fn complete_nonempty_test_result(line: &str) -> Option<usize> {
@@ -482,6 +492,30 @@ pub(crate) fn is_incomplete(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::warning_diagnostics;
+
+    #[test]
+    fn exact_receipt_rejects_missing_wrong_or_repeated_success_records() {
+        let selectors = std::collections::BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+        for (lines, expected) in [
+            ("test a ... ok\ntest b ... ok\n", true),
+            ("test a ... ok\n", false),
+            ("test a ... ok\ntest wrong ... ok\n", false),
+            ("test a ... ok\ntest b ... ok\ntest wrong ... ok\n", false),
+            ("test a ... ok\ntest b ... ok\ntest a ... ok\n", false),
+        ] {
+            let output = format!(
+                "{lines}test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+            );
+            let (_, complete, _, _) = super::relay(
+                std::io::BufReader::new(output.as_bytes()),
+                std::io::sink(),
+                true,
+                Some(selectors.clone()),
+            )
+            .unwrap();
+            assert_eq!(complete, expected, "{lines}");
+        }
+    }
 
     #[test]
     fn recognizes_existing_warning_prefixes_without_plain_word_matches() {

@@ -38,7 +38,7 @@ fn workflow_cargo_test_requires_lock_before_test_arguments() {
 #[test]
 fn windows_native_registry_requires_lock_before_test_arguments() {
     use super::windows_native_checks::{CHECKS, has_locked_cargo_options};
-    assert_eq!(CHECKS.len(), 16);
+    assert_eq!(CHECKS.len(), 14);
     for check in CHECKS {
         assert!(has_locked_cargo_options(check.arguments), "{}", check.name);
         let unlocked = check.arguments.replacen(" --locked", "", 1);

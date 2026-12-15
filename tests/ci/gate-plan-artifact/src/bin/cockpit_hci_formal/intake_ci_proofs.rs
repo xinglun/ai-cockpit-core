@@ -210,6 +210,7 @@ pub(super) const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/tests/windows_suite_aggregation.rs",
+    "crates/cockpit-mcp/tests/rpc.rs",
     "crates/cockpit-cli/tests/workflow_dynamic_convergence.rs",
     "crates/cockpit-verification/src/workflow_launch.rs",
     "crates/cockpit-verification/src/workflow_structure.rs",

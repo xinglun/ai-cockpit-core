@@ -85,9 +85,9 @@ pub const CHECKS: &[WindowsCheck] = &[
         require_test_result: false,
     },
     WindowsCheck {
-        name: "verify Windows complete staged MCP start",
+        name: "verify Windows staged MCP start and lifecycle-lock admission",
         role: WindowsRole::Boundaries,
-        arguments: "test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1",
+        arguments: "test --locked -p cockpit-mcp --test rpc -- --exact --test-threads=1 mcp_staged_start_preserves_the_complete_plan_without_checkpointing runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
         isolate_git: false,
         require_test_result: false,
     },
@@ -104,20 +104,6 @@ pub const CHECKS: &[WindowsCheck] = &[
         arguments: "test --locked -p cockpit-repository --lib -- --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
         isolate_git: true,
         require_test_result: true,
-    },
-    WindowsCheck {
-        name: "verify Windows preflight lifecycle-lock admission",
-        role: WindowsRole::Boundaries,
-        arguments: "test --locked -p cockpit-mcp --test rpc -- --exact runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission",
-        isolate_git: false,
-        require_test_result: false,
-    },
-    WindowsCheck {
-        name: "verify Windows governance-controls lifecycle-lock admission",
-        role: WindowsRole::Boundaries,
-        arguments: "test --locked -p cockpit-mcp --test rpc -- --exact runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
-        isolate_git: false,
-        require_test_result: false,
     },
     WindowsCheck {
         name: "verify Windows cognitive evaluator failure, writing and read-only behavior",

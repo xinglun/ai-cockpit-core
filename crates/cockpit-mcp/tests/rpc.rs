@@ -3,6 +3,7 @@ use std::{
     collections::BTreeSet,
     fs,
     fs::OpenOptions,
+    io::{Read, Seek},
     path::Path,
     process::{Child, Command},
     sync::atomic::{AtomicU64, Ordering},
@@ -206,7 +207,29 @@ fn lifecycle_lock_file(root: &std::path::Path, work_item_id: &str) -> std::fs::F
         .expect("open lifecycle lock")
 }
 
-fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
+fn lifecycle_child_diagnostics(log: &mut fs::File) -> String {
+    const LIMIT: u64 = 16 * 1024;
+    let mut bytes = Vec::new();
+    if let Err(error) = log
+        .rewind()
+        .and_then(|()| log.take(LIMIT + 1).read_to_end(&mut bytes))
+    {
+        return format!("[lifecycle subprocess log unavailable: {error}]");
+    }
+    let truncated = bytes.len() > LIMIT as usize;
+    bytes.truncate(LIMIT as usize);
+    format!(
+        "[lifecycle subprocess log]\n{}{}",
+        String::from_utf8_lossy(&bytes),
+        if truncated {
+            "\n[diagnostic truncated]"
+        } else {
+            ""
+        }
+    )
+}
+
+fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path, log: &mut fs::File) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         match fs::read_to_string(path) {
@@ -215,8 +238,12 @@ fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
             Err(error) => panic!("read lifecycle operation result: {error}"),
         }
         if let Some(status) = child.try_wait().expect("inspect lifecycle subprocess") {
-            return fs::read_to_string(path)
-                .unwrap_or_else(|error| panic!("lifecycle subprocess exited {status}: {error}"));
+            return fs::read_to_string(path).unwrap_or_else(|error| {
+                panic!(
+                    "lifecycle subprocess exited {status}: {error}\n{}",
+                    lifecycle_child_diagnostics(log)
+                )
+            });
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -226,7 +253,10 @@ fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
     child
         .wait()
         .expect("reap over-deadline synthetic subprocess");
-    panic!("lifecycle subprocess supplied no result before the test deadline");
+    panic!(
+        "lifecycle subprocess supplied no result before the test deadline\n{}",
+        lifecycle_child_diagnostics(log)
+    );
 }
 
 fn publish_lifecycle_fixture_result(path: &Path, result: String) {
@@ -344,7 +374,18 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
     let original_contract = fs::read(&contract).expect("original Contract bytes");
     let lock = lifecycle_lock_file(root, work_item_id);
     lock.lock().expect("hold lifecycle lock in parent process");
+    let mut child_log = tempfile::tempfile().expect("isolated lifecycle subprocess log");
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
+        .stdout(
+            child_log
+                .try_clone()
+                .expect("clone lifecycle log for stdout"),
+        )
+        .stderr(
+            child_log
+                .try_clone()
+                .expect("clone lifecycle log for stderr"),
+        )
         .args([
             "--exact",
             "lifecycle_lock_waiter_child_process",
@@ -354,7 +395,11 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
         .env("COCKPIT_LIFECYCLE_LOCK_ROOT", root)
         .spawn()
         .expect("spawn separate lifecycle process");
-    let first = wait_for_lifecycle_lock_result(&mut child, &root.join(".lifecycle-child-first"));
+    let first = wait_for_lifecycle_lock_result(
+        &mut child,
+        &root.join(".lifecycle-child-first"),
+        &mut child_log,
+    );
     let lock_path = Path::new(".ai/locks").join(format!("{work_item_id}.lifecycle.lock"));
     let busy = first.contains("lifecycle_writer_busy")
         && first.contains(lock_path.display().to_string().as_str());
@@ -368,8 +413,16 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
         b"retry exact operation",
     )
     .unwrap();
-    let next = wait_for_lifecycle_lock_result(&mut child, &root.join(".lifecycle-child-second"));
-    assert!(child.wait().expect("reap lifecycle subprocess").success());
+    let next = wait_for_lifecycle_lock_result(
+        &mut child,
+        &root.join(".lifecycle-child-second"),
+        &mut child_log,
+    );
+    assert!(
+        child.wait().expect("reap lifecycle subprocess").success(),
+        "{}",
+        lifecycle_child_diagnostics(&mut child_log)
+    );
     assert!(
         busy,
         "the real held lifecycle lock must return exact busy: {first}"
