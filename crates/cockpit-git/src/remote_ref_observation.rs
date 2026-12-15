@@ -2,6 +2,9 @@ use super::{
     BoundedGitOutput, CanonicalSshTarget, GitRepository, bounded_process_output_with_timeout,
     observation_command, valid_commit_oid, with_read_only_observation,
 };
+mod rule;
+use rule::{exact_branch_reply, unavailable_branch_reply};
+
 use crate::configured_ssh_target::impose_configured_ssh_command;
 use crate::local_transport::ObservationTransport;
 use std::path::Path;
@@ -94,7 +97,7 @@ impl GitRepository {
                 "ls-remote",
                 "--exit-code",
                 "--refs",
-                "--branches",
+                "--heads",
                 "--upload-pack=git-upload-pack",
                 "--",
                 transport.operand(),
@@ -159,8 +162,14 @@ pub(super) fn remote_observation_command(directory: &Path) -> Command {
 fn interpret_remote_branch(full_ref: &str, output: &BoundedGitOutput) -> RemoteBranchObservation {
     use RemoteBranchObservation::*;
     use RemoteBranchUnknown::*;
+    if unavailable_branch_reply!(
+        output.exit_code == Some(2),
+        output.stdout.is_empty(),
+        output.stderr.is_empty()
+    ) {
+        return NotAdvertised;
+    }
     match output.exit_code {
-        Some(2) if output.stdout.is_empty() && output.stderr.is_empty() => NotAdvertised,
         Some(0) => {
             let Some((oid, reference)) = std::str::from_utf8(&output.stdout)
                 .ok()
@@ -169,7 +178,7 @@ fn interpret_remote_branch(full_ref: &str, output: &BoundedGitOutput) -> RemoteB
             else {
                 return Unknown(InvalidResponse);
             };
-            if reference != full_ref || !valid_commit_oid(oid) {
+            if !exact_branch_reply!(reference == full_ref, valid_commit_oid(oid)) {
                 return Unknown(InvalidResponse);
             }
             Present { oid: oid.into() }

@@ -486,9 +486,11 @@ pub(super) const RR: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-git/tests/formal/remote_rule_tip_binding.rs",
     positive: "remote_rule_tip_binding::effective_bytes_require_the_same_live_and_fetched_tip",
     negative: "remote_rule_tip_binding::changed_ref_or_mismatched_fetched_tip_can_be_effective",
-    assertion: "assert(changed || wrong_fetch)",
+    assertion: "assert(changed || wrong_fetch || wrong_ref || unsupported_git)",
 };
 pub(super) const RR_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/remote_ref_observation/rule.rs",
+    "crates/cockpit-git/tests/remote_ref_observation.rs",
     "crates/cockpit-git/src/remote_branch_file.rs",
     "crates/cockpit-git/src/remote_branch_file/rule.rs",
     "crates/cockpit-git/src/remote_ref_observation.rs",
