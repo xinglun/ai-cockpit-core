@@ -235,6 +235,10 @@ fn gate_plan_cli_prioritizes_gate_id_order_over_command_collisions() {
         "../../../tests/ci/repository_gate_manifest.json"
     ))
     .expect("source manifest");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("prePushRegressions");
     let manifest_path = root.join("manifest.json");
     let receipt_path = root.join("must-not-exist.json");
 
@@ -1263,6 +1267,10 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
         "../../../tests/ci/repository_gate_manifest.json"
     ))
     .expect("source manifest");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("prePushRegressions");
     let gates = manifest["gates"].as_array_mut().expect("source gates");
     gates.retain(|gate| {
         if shadow {

@@ -1339,6 +1339,10 @@ fn parity_gate_route_fixture() -> (tempfile::TempDir, Value) {
     assert_eq!(parity_gate["command"], declared);
     assert_eq!(parity_gate["dependsOn"], json!(["ci_repository_prechecks"]));
     parity_gate.as_object_mut().unwrap().remove("dependsOn");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("prePushRegressions");
     manifest["gates"] = json!([parity_gate]);
     fs::write(
         &manifest_path,
