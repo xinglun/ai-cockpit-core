@@ -794,6 +794,14 @@ mod tests {
             OfflineWorldline::prepare(&world.repository, &drifted, rule_plan),
             Err(WorldlineError::InvalidPlan(_))
         ));
+        assert!(matches!(
+            OfflineWorldline::open(&world.repository, &state),
+            Err(WorldlineError::InvalidPlan(_))
+        ));
+        assert_eq!(
+            git::ref_oid(&world.repository, &plan.target_ref).expect("effect ref"),
+            plan.base
+        );
     }
 
     #[test]
