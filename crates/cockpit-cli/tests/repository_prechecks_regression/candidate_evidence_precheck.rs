@@ -219,6 +219,18 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             "",
             "missing exact formal preflight registration: negativeDescriptiveCandidatePreflightHandoff",
         ),
+        (
+            "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
+            "negativeUnboundHostedCandidatePlan",
+            "",
+            "missing exact formal preflight registration: negativeUnboundHostedCandidatePlan",
+        ),
+        (
+            PROOF,
+            "fn hosted_candidate_plan_requires_a_bound_route(",
+            "fn unrelated_hosted_plan_proof(",
+            "missing or ineligible formal preflight positive function",
+        ),
         (PROOF, "", "", "missing regular formal preflight input"),
         (
             PROOF,

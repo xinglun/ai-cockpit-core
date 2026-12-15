@@ -213,13 +213,24 @@ fn run_route(options: Options) -> Result<i32> {
 
 #[cfg(target_os = "linux")]
 fn plan_ordinary_preflight(prepared: &mut Prepared, deadline: Option<Instant>) -> Result<()> {
-    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
-        || !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
-            &prepared.route.stage,
-        )
-        || prepared.route.contract_path.is_some()
+    if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+        &prepared.route.stage,
+    ) || prepared.route.contract_path.is_some()
         || prepared.route.contract_digest.is_some()
     {
+        return Ok(());
+    }
+    let provider_checkout = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var_os("GITHUB_WORKSPACE").is_some_and(|workspace| {
+            super::hosted_optional_impact::workspace_matches(
+                &prepared.repository,
+                Path::new(&workspace),
+            )
+        });
+    if !super::impact_handoff_rule::requires_bound_hosted_candidate_plan!(
+        deadline.is_some(),
+        provider_checkout
+    ) {
         return Ok(());
     }
     let observed = verified_hosted_impact_until(prepared, deadline);

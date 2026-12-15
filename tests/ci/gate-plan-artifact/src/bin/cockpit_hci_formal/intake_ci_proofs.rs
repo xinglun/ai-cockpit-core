@@ -100,6 +100,13 @@ pub(super) const DIAGNOSTIC_CANDIDATE_COMPLETION: ProofRegistration = ProofRegis
     assertion: "assert(ready)",
 };
 
+pub(super) const HOSTED_CANDIDATE_PLAN_SCOPE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::hosted_candidate_plan_requires_a_bound_route",
+    negative: "parallel_candidate_impact_report::unrelated_nested_checkout_cannot_require_provider_candidate_plan",
+    assertion: "assert(required)",
+};
+
 pub(super) const SHORT_CANDIDATE_PREFLIGHT: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::candidate_preflight_requires_full_execution_and_exact_complete_evidence",
@@ -132,6 +139,7 @@ pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs",
     "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
     "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
     "crates/cockpit-cli/src/native_gate_execution.rs",
     "crates/cockpit-cli/src/repository_gate_report.rs",

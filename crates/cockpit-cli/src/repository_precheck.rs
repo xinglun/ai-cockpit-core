@@ -28,7 +28,7 @@ use hosted_runner_policy::{
 
 mod candidate_effects;
 pub(crate) use candidate_effects::hosted_candidate_static_plan;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 pub(crate) use candidate_effects::validate_static_plan_root;
 mod candidate_warning_policy;
 pub(crate) mod cargo_regression;

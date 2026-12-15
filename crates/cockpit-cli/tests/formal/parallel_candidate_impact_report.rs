@@ -2,6 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/local_repository_gates/impact_handoff_rule.rs"]
 mod rule;
+use rule::requires_bound_hosted_candidate_plan;
 use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff, permits_authoritative_completion, may_report_verified_candidate_evidence};
 
 #[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
@@ -11,6 +12,23 @@ mod workflow_inventory;
 mod mac_cleanup;
 
 verus! {
+    fn hosted_candidate_plan_requires_a_bound_route(
+        bound_step: bool,
+        provider_checkout: bool,
+    ) -> (required: bool)
+        ensures
+            required <==> bound_step || provider_checkout,
+            !bound_step && !provider_checkout ==> !required,
+    {
+        requires_bound_hosted_candidate_plan!(bound_step, provider_checkout)
+    }
+
+    #[cfg(cockpit_verus_hosted_candidate_plan_scope_negative)]
+    fn unrelated_nested_checkout_cannot_require_provider_candidate_plan() {
+        let required = hosted_candidate_plan_requires_a_bound_route(false, false);
+        proof { assert(required); }
+    }
+
     fn diagnostic_candidate_completion_requires_fresh_and_no_pending_prefix(fresh: bool, no_pending: bool) -> (ready: bool)
         ensures ready <==> fresh && no_pending
     {

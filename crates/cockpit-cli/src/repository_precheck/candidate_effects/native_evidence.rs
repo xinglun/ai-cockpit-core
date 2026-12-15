@@ -280,7 +280,23 @@ mod tests {
             path: "docs/reference/getting-started.md".into(),
             kind: ChangeKind::Modified,
         };
-        assert!(discover(&manifest, &[docs], false).required.is_empty());
+        let plan = discover(&manifest, &[docs], false);
+        let ids = plan
+            .required
+            .iter()
+            .map(|gap| gap.gate_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids, ["workspace_package_tests"].into_iter().collect());
+
+        let unregistered_doc = ChangedPath {
+            path: "unregistered-notes/example.md".into(),
+            kind: ChangeKind::Modified,
+        };
+        assert!(
+            discover(&manifest, &[unregistered_doc], false)
+                .required
+                .is_empty()
+        );
         assert!(discover(&manifest, &[], true).required.is_empty());
     }
 }

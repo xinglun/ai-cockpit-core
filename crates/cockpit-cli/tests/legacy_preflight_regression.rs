@@ -1321,7 +1321,11 @@ fn registered_hosted_runner_validates_manifest_and_preserves_diagnostics() {
     let route = fixture.route(&manifest, "inventory-route.json", None);
     let planned = read_json(&route);
     let report_path = fixture.repository.join("target/inventory-report.json");
-    let output = run(&mut fixture.hosted_runner(&manifest, &route, &report_path));
+    let provider_checkout = tempfile::tempdir().unwrap();
+    let output = run(fixture
+        .hosted_runner(&manifest, &route, &report_path)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_WORKSPACE", provider_checkout.path()));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.find(first_marker).unwrap() < stdout.find(second_marker).unwrap());
@@ -1346,6 +1350,22 @@ fn registered_hosted_runner_validates_manifest_and_preserves_diagnostics() {
         assert_eq!(gate["state"], "passed");
         assert_eq!(gate["exitCode"], 0);
     }
+
+    let bound_report = fixture.repository.join("target/bound-provider-report.json");
+    let bound = run(fixture
+        .hosted_runner(&manifest, &route, &bound_report)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_WORKSPACE", &fixture.repository));
+    assert_eq!(bound.status.code(), Some(1), "{bound:?}");
+    let bound_report = read_json(&bound_report);
+    assert_eq!(bound_report["failurePhase"], "preflight");
+    assert_eq!(bound_report["launchedGateIds"], json!([]));
+    assert!(
+        bound_report["failureMessage"]
+            .as_str()
+            .unwrap()
+            .contains("missing formal preflight native selector")
+    );
 
     let mut invalid = read_json(&manifest);
     invalid["schemaVersion"] = json!(3);

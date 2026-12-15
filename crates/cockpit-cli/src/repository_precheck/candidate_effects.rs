@@ -321,7 +321,22 @@ const PLAN_FORMAL_DECISION: crate::repository_gate_inventory::FormalDecisionCove
         negative_fn: "parallel_candidate_impact_report::a_descriptive_plan_cannot_authorize_even_with_no_pending_checks",
     };
 
-#[cfg(any(target_os = "linux", windows))]
+const HOSTED_PLAN_SCOPE_FORMAL_DECISION: crate::repository_gate_inventory::FormalDecisionCoverage =
+    crate::repository_gate_inventory::FormalDecisionCoverage {
+        gates: &[(
+            "cli_legacy_preflight_native_linux_pre_push",
+            "registered_hosted_runner_validates_manifest_and_preserves_diagnostics",
+        )],
+        negative: "negativeUnboundHostedCandidatePlan",
+        cfg: "cockpit_verus_hosted_candidate_plan_scope_negative",
+        negative_spec: ("intake_ci_proofs", "HOSTED_CANDIDATE_PLAN_SCOPE"),
+        assertion: "assert(required)",
+        positive_fn: "parallel_candidate_impact_report::hosted_candidate_plan_requires_a_bound_route",
+        negative_fn: "parallel_candidate_impact_report::unrelated_nested_checkout_cannot_require_provider_candidate_plan",
+        ..PLAN_FORMAL_DECISION
+    };
+
+#[cfg(target_os = "linux")]
 pub(crate) fn validate_static_plan_root(root: &Path) -> Result<()> {
     let trusted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
@@ -337,6 +352,11 @@ fn validate_plan_requirements(
         root,
         candidate,
         &PLAN_FORMAL_DECISION,
+    )?;
+    crate::repository_gate_inventory::validate_formal_decision_coverage(
+        root,
+        candidate,
+        &HOSTED_PLAN_SCOPE_FORMAL_DECISION,
     )?;
     ensure!(
         candidate == trusted,

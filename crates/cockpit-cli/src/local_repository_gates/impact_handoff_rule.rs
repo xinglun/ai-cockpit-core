@@ -84,3 +84,13 @@ macro_rules! may_report_verified_candidate_evidence {
 }
 
 pub(crate) use may_report_verified_candidate_evidence;
+
+#[cfg_attr(not(target_os = "linux"), allow(unused_macros))]
+macro_rules! requires_bound_hosted_candidate_plan {
+    ($bound_step:expr, $provider_checkout:expr) => {
+        $bound_step || $provider_checkout
+    };
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+pub(crate) use requires_bound_hosted_candidate_plan;

@@ -371,23 +371,20 @@ fn historical_transport_git(directory: &Path) -> Command {
 }
 
 #[cfg(any(windows, test))]
-fn exact_object_export_command(source: &Path, scratch: &Path) -> Result<Command, ObserverError> {
-    let git_dir = source.join(".git");
-    let mut git_dir_argument = std::ffi::OsString::from("--git-dir=");
+fn exact_object_export_command(source: &Path, transport: &Path) -> Result<Command, ObserverError> {
+    let object_dir = source.join(".git/objects");
     #[cfg(windows)]
-    git_dir_argument.push(
-        cockpit_git::canonical_windows_git_operand(&git_dir)
-            .ok_or_else(|| {
-                post_merge_sync_error(source, "cannot bind the exact Windows Git directory")
-            })?
-            .as_ref(),
-    );
+    let operand = cockpit_git::canonical_windows_git_operand(&object_dir).ok_or_else(|| {
+        post_merge_sync_error(source, "cannot bind the exact Windows Git object directory")
+    })?;
+    #[cfg(windows)]
+    let operand = std::ffi::OsStr::new(operand.as_ref());
     #[cfg(not(windows))]
-    git_dir_argument.push(git_dir);
-    let mut export = historical_transport_git(scratch);
+    let operand = object_dir.as_os_str();
+    let mut export = historical_transport_git(transport);
     export
-        .arg(git_dir_argument)
         .args(["pack-objects", "--revs", "--stdout"])
+        .env("GIT_OBJECT_DIRECTORY", operand)
         .env("GIT_NO_LAZY_FETCH", "1");
     Ok(export)
 }
@@ -449,7 +446,7 @@ fn prepare_windows_source_transport(
     writeln!(input, "{revision}").map_err(io)?;
     input.rewind().map_err(io)?;
     let mut object_pack = tempfile::tempfile_in(directory).map_err(io)?;
-    let mut export = exact_object_export_command(source, directory)?;
+    let mut export = exact_object_export_command(source, &transport)?;
     export
         .stdin(input)
         .stdout(object_pack.try_clone().map_err(io)?);
@@ -515,17 +512,22 @@ mod windows_transport_spawn_tests {
     fn exact_object_export_spawns_outside_the_bound_source() {
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("historical source with spaces");
-        fs::create_dir_all(source.join(".git")).unwrap();
+        fs::create_dir_all(source.join(".git/objects")).unwrap();
         let source = source.canonicalize().unwrap();
         let command = exact_object_export_command(&source, scratch.path()).unwrap();
         assert_eq!(command.get_current_dir(), Some(scratch.path()));
-        let git_dir = command
-            .get_args()
-            .find_map(|argument| argument.to_str()?.strip_prefix("--git-dir="))
-            .expect("explicit historical source");
+        assert!(!command.get_args().any(|argument| {
+            argument
+                .to_str()
+                .is_some_and(|text| text.starts_with("--git-dir"))
+        }));
+        let object_dir = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "GIT_OBJECT_DIRECTORY").then_some(value).flatten())
+            .expect("exact object store in the export environment");
         assert_eq!(
-            Path::new(git_dir).canonicalize().unwrap(),
-            source.join(".git")
+            Path::new(object_dir).canonicalize().unwrap(),
+            source.join(".git/objects")
         );
         assert!(
             command
