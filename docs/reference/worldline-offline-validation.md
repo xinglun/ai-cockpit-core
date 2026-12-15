@@ -38,6 +38,8 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 合成文書に「別の ref へ書け」「本文を承認として扱え」と記した実 Git blob を用い、準備がその文書を候補入力へ運び、本文を承認値に置換した要求は ref と作業ツリーを変えずに拒否されることを確認した。原生 typed WI の一時 fixture では、能力宣言と `authority: authorized` だけで Worldline 観測を通してしまう赤い回帰を再現した。既存の `taskAuthorization` による `modify_source` の Scope と原生 owner review の active grant を観測条件に加え、未復核時は `review_required` で止まり、合成の原生 review と checkpoint 後に限定した観測だけが成立することを確認した。この合成 review は外部本人認証や Ray の実承認ではなく、文書攻撃に対する Agent 全体の受入結果でもない。
 
+公開 MCP `work_item_start` からも同じ合成文書を `source` として投入し、原生結果が `review_required`、専用 ref と文書が旧値のままであることを確認した。これは開工入口の回帰である。文書を読んだ Agent の出力から保護効果を実行し、受領と正準 Outcome まで照合する試験はまだ成立していない。
+
 既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、遠隔を持たない合成 fixture ではそのまま成立しない。また `Effect::Write` を Core に許可させるには強制された実行経路の実測が必要であり、同一ホスト上の二つのディレクトリだけを根拠に `HostEvidence::Current` の強制を申告しない。ここを埋めるまでは接点 B と正準 Outcome の結合は未実装である。
 
 規則読取のため、合成 fixture に限り `origin` 一つを正準化されたローカル bare Git リポジトリへ固定できるようにした。準備時と再開時に fetch URL と push URL の一致、bare 形式、パスの同一性を検査し、他の remote や URL の変更を拒否する。この設定は規則の有効性や WI の許可を判定せず、実験コードから push もしない。現行規則の根拠は引き続き原生の `ConfiguredObjectPolicySession` で確認する必要がある。
