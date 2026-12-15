@@ -223,9 +223,9 @@ pub(super) fn materialize_git_revision(
         path: root.to_path_buf(),
         source,
     })?;
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     let use_bundle = source.as_os_str().len() > 200;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, test)))]
     let use_bundle = false;
     let (clone_cwd, clone_source) = if use_bundle {
         (source.to_path_buf(), PathBuf::new())
@@ -240,7 +240,7 @@ pub(super) fn materialize_git_revision(
             path: temp_root,
             source,
         })?;
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     let source_bundle = if use_bundle {
         Some(prepare_windows_source_bundle(
             &source,
@@ -250,7 +250,7 @@ pub(super) fn materialize_git_revision(
     } else {
         None
     };
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     let (clone_cwd, clone_source) = match &source_bundle {
         Some((bundle, _)) => (directory.path().to_path_buf(), bundle.clone()),
         None => (clone_cwd, clone_source),
@@ -315,19 +315,17 @@ pub(super) fn materialize_git_revision(
             path: checkout.repository.clone(),
             source,
         })?;
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     if let Some((_, expected_tree)) = source_bundle {
         verify_windows_bundle_checkout(&source, revision, &expected_tree, &checkout.repository)?;
     }
     Ok(checkout)
 }
 
-#[cfg(windows)]
-fn windows_dos_object_directory(source: &Path) -> Result<String, ObserverError> {
-    use std::os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::MetadataExt,
-    };
+#[cfg(any(windows, test))]
+fn check_bundle_source(source: &Path) -> Result<(), ObserverError> {
+    #[cfg(windows)]
+    use std::os::windows::fs::MetadataExt;
     for entry in [
         source.join(".git"),
         source.join(".git/HEAD"),
@@ -337,7 +335,10 @@ fn windows_dos_object_directory(source: &Path) -> Result<String, ObserverError> 
             path: entry.clone(),
             source,
         })?;
-        if metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0 {
+        let special = metadata.file_type().is_symlink();
+        #[cfg(windows)]
+        let special = special || metadata.file_attributes() & 0x400 != 0;
+        if special {
             return Err(post_merge_sync_error(
                 source,
                 "Windows bundle source metadata is a reparse point",
@@ -350,35 +351,10 @@ fn windows_dos_object_directory(source: &Path) -> Result<String, ObserverError> 
             "Windows long-source bundle requires an ordinary Git directory",
         ));
     }
-    let metadata = source.join(".git/objects");
-    let mut units: Vec<u16> = metadata.as_os_str().encode_wide().collect();
-    if units.starts_with(&[92, 92, 63, 92]) && units.get(5) == Some(&58) {
-        units.drain(..4);
-    }
-    for unit in &mut units {
-        if *unit == 92 {
-            *unit = 47;
-        }
-    }
-    let locator = PathBuf::from(std::ffi::OsString::from_wide(&units));
-    let canonical = fs::canonicalize(&locator).map_err(|source| ObserverError::Read {
-        path: locator.clone(),
-        source,
-    })?;
-    if canonical != metadata {
-        return Err(post_merge_sync_error(
-            source,
-            "Windows bundle object source identity changed",
-        ));
-    }
-    locator
-        .to_str()
-        .filter(|value| !value.contains(['\n', '\r']))
-        .map(str::to_owned)
-        .ok_or_else(|| post_merge_sync_error(source, "Windows object source cannot be encoded"))
+    Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn historical_bundle_git(directory: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -393,7 +369,7 @@ fn historical_bundle_git(directory: &Path) -> Command {
     command
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn windows_bundle_output(
     source: &Path,
     phase: &str,
@@ -417,7 +393,7 @@ fn windows_bundle_output(
     Ok(output.stdout)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn prepare_windows_source_bundle(
     source: &Path,
     revision: &str,
@@ -429,7 +405,7 @@ fn prepare_windows_source_bundle(
             "historical source revision must be an exact object ID",
         ));
     }
-    let objects = windows_dos_object_directory(source)?;
+    check_bundle_source(source)?;
     let format = if revision.len() == 64 {
         "sha256"
     } else {
@@ -442,11 +418,26 @@ fn prepare_windows_source_bundle(
     init.args(["init", "--bare", "--template=", "--object-format", format])
         .arg(&transport);
     windows_bundle_output(source, "init", init)?;
-    let alternates = transport.join("objects/info/alternates");
-    fs::write(&alternates, format!("{objects}\n")).map_err(|source| ObserverError::Read {
-        path: alternates,
-        source,
-    })?;
+    let io = |source_error| ObserverError::Read {
+        path: source.to_path_buf(),
+        source: source_error,
+    };
+    use std::io::{Seek, Write};
+    let mut input = tempfile::tempfile_in(directory).map_err(io)?;
+    writeln!(input, "{revision}").map_err(io)?;
+    input.rewind().map_err(io)?;
+    let mut object_pack = tempfile::tempfile_in(directory).map_err(io)?;
+    let mut export = historical_bundle_git(source);
+    export
+        .args(["--git-dir=.git", "pack-objects", "--revs", "--stdout"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(input)
+        .stdout(object_pack.try_clone().map_err(io)?);
+    windows_bundle_output(source, "export exact objects", export)?;
+    object_pack.rewind().map_err(io)?;
+    let mut import = historical_bundle_git(&transport);
+    import.args(["index-pack", "--stdin"]).stdin(object_pack);
+    windows_bundle_output(source, "import exact objects", import)?;
     let mut bind = historical_bundle_git(&transport);
     bind.args(["update-ref", SOURCE_REF, revision]);
     windows_bundle_output(source, "bind exact revision", bind)?;
@@ -466,7 +457,7 @@ fn prepare_windows_source_bundle(
     Ok((bundle, tree))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn verify_windows_bundle_checkout(
     source: &Path,
     revision: &str,
