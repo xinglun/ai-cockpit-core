@@ -87,7 +87,8 @@ mod tests {
             let mut cargo = Command::new(env!("CARGO"));
             cargo
                 .current_dir(root)
-                .args(["check", "--locked", "--offline"])
+                .args(["check", "--locked", "--offline", "--color", "never"])
+                .env("CARGO_TERM_COLOR", "always")
                 .env("CARGO_TARGET_DIR", root.join("target"))
                 .env("CARGO_ENCODED_RUSTFLAGS", "-A\x1fwarnings")
                 .env("CARGO_ENCODED_RUSTDOCFLAGS", "-A\x1fwarnings");
