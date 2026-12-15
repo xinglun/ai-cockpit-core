@@ -298,8 +298,8 @@ struct ReportedCargoPhases {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported_unfinished_test: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     process_observer_lock: Option<ProcessObserverLock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     reported_finalization_work: Option<ReportedFinalizationWork>,
 }
 
