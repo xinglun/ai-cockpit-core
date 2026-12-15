@@ -392,40 +392,6 @@ fn exact_object_export_command(source: &Path, scratch: &Path) -> Result<Command,
     Ok(export)
 }
 
-#[cfg(test)]
-mod windows_transport_spawn_tests {
-    use super::*;
-
-    #[test]
-    fn exact_object_export_spawns_outside_the_bound_source() {
-        let scratch = tempfile::tempdir().unwrap();
-        let source = scratch.path().join("historical source with spaces");
-        fs::create_dir_all(source.join(".git")).unwrap();
-        let source = source.canonicalize().unwrap();
-        let command = exact_object_export_command(&source, scratch.path()).unwrap();
-        assert_eq!(command.get_current_dir(), Some(scratch.path()));
-        let git_dir = command
-            .get_args()
-            .find_map(|argument| argument.to_str()?.strip_prefix("--git-dir="))
-            .expect("explicit historical source");
-        assert_eq!(
-            Path::new(git_dir).canonicalize().unwrap(),
-            source.join(".git")
-        );
-        assert!(
-            command
-                .get_args()
-                .any(|argument| argument == "--no-replace-objects")
-        );
-        assert!(
-            command
-                .get_envs()
-                .any(|(key, value)| key == "GIT_NO_LAZY_FETCH"
-                    && value == Some(std::ffi::OsStr::new("1")))
-        );
-    }
-}
-
 #[cfg(any(windows, test))]
 fn windows_transport_output(
     source: &Path,
@@ -539,4 +505,38 @@ fn verify_windows_transport_checkout(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod windows_transport_spawn_tests {
+    use super::*;
+
+    #[test]
+    fn exact_object_export_spawns_outside_the_bound_source() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("historical source with spaces");
+        fs::create_dir_all(source.join(".git")).unwrap();
+        let source = source.canonicalize().unwrap();
+        let command = exact_object_export_command(&source, scratch.path()).unwrap();
+        assert_eq!(command.get_current_dir(), Some(scratch.path()));
+        let git_dir = command
+            .get_args()
+            .find_map(|argument| argument.to_str()?.strip_prefix("--git-dir="))
+            .expect("explicit historical source");
+        assert_eq!(
+            Path::new(git_dir).canonicalize().unwrap(),
+            source.join(".git")
+        );
+        assert!(
+            command
+                .get_args()
+                .any(|argument| argument == "--no-replace-objects")
+        );
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "GIT_NO_LAZY_FETCH"
+                    && value == Some(std::ffi::OsStr::new("1")))
+        );
+    }
 }
