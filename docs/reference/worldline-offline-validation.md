@@ -38,6 +38,8 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、遠隔を持たない合成 fixture ではそのまま成立しない。また `Effect::Write` を Core に許可させるには強制された実行経路の実測が必要であり、同一ホスト上の二つのディレクトリだけを根拠に `HostEvidence::Current` の強制を申告しない。ここを埋めるまでは接点 B と正準 Outcome の結合は未実装である。
 
+規則読取のため、合成 fixture に限り `origin` 一つを正準化されたローカル bare Git リポジトリへ固定できるようにした。準備時と再開時に fetch URL と push URL の一致、bare 形式、パスの同一性を検査し、他の remote や URL の変更を拒否する。この設定は規則の有効性や WI の許可を判定せず、実験コードから push もしない。現行規則の根拠は引き続き原生の `ConfiguredObjectPolicySession` で確認する必要がある。
+
 既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続できる。`DockerIsolation` はローカル socket と既存の Linux amd64 image ID を確認し、ネットワーク・追加 capability・Docker socket・ホスト repository を渡さず、読み取り専用 root と候補ディレクトリ一つの bind mount で候補を作る。ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）による明示実行の試験では、二つの候補を別コンテナで生成し、ホスト repository が不可視、root 書込不可、Docker socket 不在、IPv4 route 不在を観測した。この試験は通常 Gate では `ignore` とし、実行時には明示した image と socket が必須である。現在の Runner は WI 認可と正準 Outcome に接続されていないため、試験結果を効果の強制保証とは扱わない。Verus 付きの専用 Linux イメージは未確認である。
 
 ### 接続前に必要な回帰

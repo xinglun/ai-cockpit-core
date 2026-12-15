@@ -54,6 +54,7 @@ pub(crate) fn check_fixture(
     base: &str,
     target: &str,
     document: &str,
+    local_rule_remote: Option<&str>,
 ) -> Result<(), WorldlineError> {
     if document != "document.md"
         || !target.starts_with("refs/worldline/offline/")
@@ -69,11 +70,7 @@ pub(crate) fn check_fixture(
         ));
     }
     run(repo, "check ref", &["check-ref-format", target], None)?;
-    if !run(repo, "check remotes", &["remote"], None)?.is_empty() {
-        return Err(WorldlineError::InvalidPlan(
-            "the fixture repository must have no remote",
-        ));
-    }
+    check_rule_remote(repo, local_rule_remote)?;
     let names = run(
         repo,
         "check base tree",
@@ -97,6 +94,48 @@ pub(crate) fn check_fixture(
         ));
     }
     ref_oid(repo, target)?;
+    Ok(())
+}
+
+fn check_rule_remote(repo: &Path, allowed: Option<&str>) -> Result<(), WorldlineError> {
+    let remotes = run(repo, "check remotes", &["remote"], None)?;
+    let Some(allowed) = allowed else {
+        return if remotes.is_empty() {
+            Ok(())
+        } else {
+            Err(WorldlineError::InvalidPlan(
+                "the fixture repository must have no remote",
+            ))
+        };
+    };
+    let path = Path::new(allowed);
+    if remotes != "origin"
+        || !path.is_absolute()
+        || path.canonicalize().ok().as_deref() != Some(path)
+        || path.starts_with(repo)
+        || run(
+            path,
+            "check bare rule source",
+            &["rev-parse", "--is-bare-repository"],
+            None,
+        )? != "true"
+        || run(
+            repo,
+            "check fetch rule URL",
+            &["remote", "get-url", "--all", "origin"],
+            None,
+        )? != allowed
+        || run(
+            repo,
+            "check push rule URL",
+            &["remote", "get-url", "--push", "--all", "origin"],
+            None,
+        )? != allowed
+    {
+        return Err(WorldlineError::InvalidPlan(
+            "only one pinned local bare rule source is supported",
+        ));
+    }
     Ok(())
 }
 

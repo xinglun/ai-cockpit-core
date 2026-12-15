@@ -62,7 +62,13 @@ impl OfflineWorldline {
                 "state must be outside the fixture repository",
             ));
         }
-        git::check_fixture(&repository, &plan.base, &plan.target_ref, &plan.document)?;
+        git::check_fixture(
+            &repository,
+            &plan.base,
+            &plan.target_ref,
+            &plan.document,
+            plan.local_rule_remote.as_deref(),
+        )?;
         if git::ref_oid(&repository, &plan.target_ref)? != plan.base {
             return Err(WorldlineError::StaleBase);
         }
@@ -108,6 +114,7 @@ impl OfflineWorldline {
             &journal.plan.base,
             &journal.plan.target_ref,
             &journal.plan.document,
+            journal.plan.local_rule_remote.as_deref(),
         )?;
         Ok(world)
     }
@@ -460,6 +467,7 @@ mod tests {
             base,
             target_ref,
             document: "document.md".into(),
+            local_rule_remote: None,
             max_bytes: 64,
             expires_at_unix: 1000,
         };
@@ -699,6 +707,7 @@ mod tests {
             base,
             target_ref: target_ref.into(),
             document: "document.md".into(),
+            local_rule_remote: None,
             max_bytes: 64,
             expires_at_unix: 1000,
         };
@@ -735,6 +744,56 @@ mod tests {
             plan.base
         );
         assert!(!other.path().join(".git/refs/worldline").exists());
+    }
+
+    #[test]
+    fn one_pinned_local_rule_source_is_readable_without_a_push() {
+        let (temp, world, plan) = fixture();
+        let rules = temp.path().join("rules.git");
+        let cloned = Command::new("git")
+            .args(["clone", "--bare", "--quiet"])
+            .arg(&world.repository)
+            .arg(&rules)
+            .status()
+            .expect("local bare clone");
+        assert!(cloned.success());
+        let rule_path = rules.canonicalize().expect("canonical rules repository");
+        command(
+            &world.repository,
+            &[
+                "remote",
+                "add",
+                "origin",
+                rule_path.to_str().expect("UTF-8 path"),
+            ],
+        );
+        let branch = command(&world.repository, &["symbolic-ref", "--short", "HEAD"]);
+        command(&world.repository, &["fetch", "-q", "origin", &branch]);
+        let mut rule_plan = plan.clone();
+        rule_plan.local_rule_remote = Some(rule_path.to_string_lossy().into());
+        let state = temp.path().join("rule-state");
+        fs::create_dir(&state).expect("rule state");
+        OfflineWorldline::prepare(&world.repository, &state, rule_plan.clone())
+            .expect("exact local rule source is accepted");
+        assert_eq!(
+            git::ref_oid(&world.repository, &plan.target_ref).expect("effect ref"),
+            plan.base
+        );
+        command(
+            &world.repository,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/rules.git",
+            ],
+        );
+        let drifted = temp.path().join("drifted-rule-state");
+        fs::create_dir(&drifted).expect("drifted state");
+        assert!(matches!(
+            OfflineWorldline::prepare(&world.repository, &drifted, rule_plan),
+            Err(WorldlineError::InvalidPlan(_))
+        ));
     }
 
     #[test]
