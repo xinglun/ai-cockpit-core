@@ -67,11 +67,32 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             return if cfg!(target_os = "linux") { 66 } else { 2 };
         }
     };
+    let timed_observer = cfg!(target_os = "linux")
+        && executable_name
+            .strip_prefix("collaboration_scenario_matrix-")
+            .is_some_and(|suffix| {
+                suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+    let lock_started = timed_observer.then(|| {
+        eprintln!("COCKPIT_OBSERVER_LOCK:begin");
+        std::time::Instant::now()
+    });
     let lock_result = if exclusive {
         lock.lock()
     } else {
         lock.lock_shared()
     };
+    if let Some(started) = lock_started {
+        let outcome = if lock_result.is_ok() {
+            "acquired"
+        } else {
+            "failed"
+        };
+        eprintln!(
+            "COCKPIT_OBSERVER_LOCK:{outcome}:{}",
+            started.elapsed().as_millis()
+        );
+    }
     if let Err(error) = lock_result {
         eprintln!(
             "lock process observer file {}: {error}",

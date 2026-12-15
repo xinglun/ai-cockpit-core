@@ -11,6 +11,8 @@ use std::{
 mod libtest;
 
 const PATH: &str = "target/repository-gate-diagnostics/workspace-package-progress.log";
+const OBSERVER_TIMING_GROUP: &str = "cockpit-cli/test/collaboration_scenario_matrix";
+const OBSERVER_TIMING_LIMIT_MS: u64 = 900_000;
 const MAX_GROUPS: usize = 512;
 const MAX_ID_BYTES: usize = 192;
 
@@ -103,6 +105,9 @@ pub(crate) fn publish_owned_snapshot(
                                         .reported_unfinished_test
                                         .as_deref()
                                         .is_none_or(libtest::valid_case_name)
+                                        && phases.process_observer_lock.as_ref().is_none_or(
+                                            |wait| id == OBSERVER_TIMING_GROUP && wait.bounded(),
+                                        )
                                         && phases.reported_finalization_work.as_ref().is_none_or(
                                             |work| {
                                                 phases.reported_unfinished_test.as_deref()
@@ -293,6 +298,8 @@ struct ReportedCargoPhases {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported_unfinished_test: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process_observer_lock: Option<ProcessObserverLock>,
     reported_finalization_work: Option<ReportedFinalizationWork>,
 }
 
@@ -301,6 +308,60 @@ struct ReportedCargoPhases {
 struct ReportedFinalizationWork {
     case: String,
     operation: String,
+}
+
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(
+    deny_unknown_fields,
+    tag = "state",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum ProcessObserverLock {
+    Waiting,
+    Acquired { wait_ms: u64 },
+    Failed { wait_ms: u64 },
+}
+
+impl ProcessObserverLock {
+    fn bounded(&self) -> bool {
+        match self {
+            Self::Waiting => true,
+            Self::Acquired { wait_ms } | Self::Failed { wait_ms } => {
+                *wait_ms <= OBSERVER_TIMING_LIMIT_MS
+            }
+        }
+    }
+}
+
+fn measure_observer_lock(stderr: &str) -> Option<ProcessObserverLock> {
+    let mut state = None;
+    for line in stderr.lines() {
+        let Some(marker) = line.strip_prefix("COCKPIT_OBSERVER_LOCK:") else {
+            continue;
+        };
+        state = match (state, marker) {
+            (None, "begin") => Some(ProcessObserverLock::Waiting),
+            (Some(ProcessObserverLock::Waiting), terminal) => {
+                let (outcome, millis) = terminal.split_once(':')?;
+                if millis.is_empty() || !millis.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let wait_ms = millis.parse().ok()?;
+                let result = match outcome {
+                    "acquired" => ProcessObserverLock::Acquired { wait_ms },
+                    "failed" => ProcessObserverLock::Failed { wait_ms },
+                    _ => return None,
+                };
+                if !result.bounded() {
+                    return None;
+                }
+                Some(result)
+            }
+            _ => return None,
+        };
+    }
+    state
 }
 
 fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
@@ -316,7 +377,11 @@ fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
     let (stdout, stderr) = cockpit_verification::task_output_capture_paths(root, id);
     let stdout = read_diagnostic_stream(&stdout)?;
     let stderr = read_diagnostic_stream(&stderr)?;
-    Some(parse_cargo_phases(&stdout, &stderr))
+    let mut phases = parse_cargo_phases(&stdout, &stderr);
+    if id == OBSERVER_TIMING_GROUP {
+        phases.process_observer_lock = measure_observer_lock(&stderr);
+    }
+    Some(phases)
 }
 
 fn read_diagnostic_stream(path: &Path) -> Option<String> {
@@ -385,6 +450,7 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
         },
         build_lock_message_count,
         reported_unfinished_test: unfinished.map(str::to_owned),
+        process_observer_lock: None,
         reported_finalization_work,
     }
 }
@@ -460,6 +526,34 @@ fn reported_millis(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_actual_observer_lock_wait_from_unmeasured_and_invalid_data() {
+        use super::ProcessObserverLock::{Acquired, Failed, Waiting};
+        let measure = super::measure_observer_lock;
+        let begin = "COCKPIT_OBSERVER_LOCK:begin";
+        assert_eq!(
+            measure("Blocking waiting for file lock on build directory"),
+            None
+        );
+        assert_eq!(measure(begin), Some(Waiting));
+        assert_eq!(
+            measure(&format!("{begin}\nCOCKPIT_OBSERVER_LOCK:acquired:46")),
+            Some(Acquired { wait_ms: 46 })
+        );
+        assert_eq!(
+            measure(&format!("{begin}\nCOCKPIT_OBSERVER_LOCK:failed:2")),
+            Some(Failed { wait_ms: 2 })
+        );
+        for invalid in [
+            format!("{begin}\nCOCKPIT_OBSERVER_LOCK:acquired:900001"),
+            format!("{begin}\nCOCKPIT_OBSERVER_LOCK:acquired:/private"),
+            format!("{begin}\n{begin}"),
+            "COCKPIT_OBSERVER_LOCK:acquired:0".to_owned(),
+        ] {
+            assert_eq!(measure(&invalid), None, "{invalid}");
+        }
+    }
 
     #[test]
     fn reported_finalization_operation_requires_exact_unfinished_test() {
