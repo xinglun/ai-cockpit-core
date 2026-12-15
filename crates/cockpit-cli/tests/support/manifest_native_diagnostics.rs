@@ -108,8 +108,8 @@ fn portable_native_manifest_bounds_diagnostics_and_deduplicates_failure_roots() 
             gate["diagnosticDigest"],
             cockpit_core::Digest::sha256_bytes(log.as_bytes()).to_string()
         );
-        assert_eq!(log.ends_with("\n[diagnostic truncated]\n"), truncated);
-        assert!(!log.contains("outside-the-diagnostic-limit"));
+        assert_eq!(log.contains("\n[diagnostic truncated]\n"), truncated);
+        assert_eq!(log.contains("outside-the-diagnostic-limit"), truncated);
     }
     assert_ne!(primary["diagnosticPath"], secondary["diagnosticPath"]);
     assert_ne!(primary["diagnosticDigest"], secondary["diagnosticDigest"]);

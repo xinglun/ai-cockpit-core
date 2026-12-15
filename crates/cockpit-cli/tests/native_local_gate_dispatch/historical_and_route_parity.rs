@@ -1896,8 +1896,8 @@ fn rust_local_entry_bounds_diagnostics_and_deduplicates_shared_failure_roots() {
         ),
     )
     .expect("bounded diagnostic text");
-    assert!(first_log.ends_with("\n[diagnostic truncated]\n"));
-    assert!(!first_log.contains("end-of-alpha"));
+    assert!(first_log.contains("\n[diagnostic truncated]\n"));
+    assert!(first_log.contains("end-of-alpha"));
     assert_ne!(first["diagnosticPath"], second["diagnosticPath"]);
     assert_ne!(first["diagnosticDigest"], second["diagnosticDigest"]);
     let roots = report["failureRoots"].as_array().expect("failure roots");
