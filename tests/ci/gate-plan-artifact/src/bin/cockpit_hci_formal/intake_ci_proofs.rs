@@ -118,7 +118,7 @@ pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistra
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
     negative: "parallel_candidate_impact_report::workflow_inventory_cannot_assign_missing_or_changed_step",
-    assertion: "assert(missing || changed)",
+    assertion: "assert(missing || changed || missing_native_route)",
 };
 
 pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistration {

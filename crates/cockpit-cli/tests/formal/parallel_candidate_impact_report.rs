@@ -84,11 +84,20 @@ verus! {
         workflow_inventory::workflow_step_is_assigned!(registered, matches)
     }
 
+    fn native_test_registration_preserves_candidate_route(native: bool, test: bool, behavior: bool) -> (ready: bool)
+        ensures
+            ready <==> !native || !test || behavior,
+            native && test && !behavior ==> !ready,
+    {
+        workflow_inventory::native_test_has_candidate_route!(native, test, behavior)
+    }
+
     #[cfg(cockpit_verus_workflow_inventory_negative)]
     fn workflow_inventory_cannot_assign_missing_or_changed_step() {
         let missing = workflow_inventory_requires_current_registration(false, true);
         let changed = workflow_inventory_requires_current_registration(true, false);
-        proof { assert(missing || changed); }
+        let missing_native_route = native_test_registration_preserves_candidate_route(true, true, false);
+        proof { assert(missing || changed || missing_native_route); }
     }
 
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)

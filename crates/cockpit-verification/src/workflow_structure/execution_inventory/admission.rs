@@ -5,3 +5,11 @@ macro_rules! workflow_step_is_assigned {
 }
 
 pub(crate) use workflow_step_is_assigned;
+
+macro_rules! native_test_has_candidate_route {
+    ($native:expr, $test:expr, $candidate_behavior:expr) => {
+        !$native || !$test || $candidate_behavior
+    };
+}
+
+pub(crate) use native_test_has_candidate_route;

@@ -227,6 +227,18 @@ fn compare(
         return Err(format!("stale workflow execution registration: {entry}"));
     }
     for gate in &manifest.gates {
+        let cargo_test = gate.command.first().is_some_and(|arg| arg == "cargo")
+            && gate.command.get(1).is_some_and(|arg| arg == "test");
+        if !admission::native_test_has_candidate_route!(
+            !gate.native_evidence.is_empty(),
+            cargo_test,
+            gate.candidate_preflight == Some(CandidatePreflightKind::Behavior)
+        ) {
+            return Err(format!(
+                "native behavior Gate {} is missing from candidate preflight",
+                gate.id
+            ));
+        }
         let portable = gate.command.first().is_some_and(|arg| arg == "cargo")
             && gate
                 .command
@@ -252,6 +264,20 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         validate_workflow_execution_inventory(&root, &manifest).unwrap();
+        let mut missing_native_behavior = manifest.clone();
+        let native_behavior = missing_native_behavior
+            .gates
+            .iter_mut()
+            .find(|gate| {
+                !gate.native_evidence.is_empty()
+                    && gate.candidate_preflight == Some(CandidatePreflightKind::Behavior)
+            })
+            .expect("registered native behavior");
+        let missing_id = native_behavior.id.clone();
+        native_behavior.candidate_preflight = None;
+        let failure = validate_workflow_execution_inventory(&root, &missing_native_behavior)
+            .expect_err("native behavior without a candidate route must not be accepted");
+        assert!(failure.contains(&missing_id), "{failure}");
         let mut missing_format = manifest;
         missing_format
             .gates
