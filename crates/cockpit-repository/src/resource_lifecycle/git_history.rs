@@ -224,10 +224,10 @@ pub(super) fn materialize_git_revision(
         source,
     })?;
     #[cfg(any(windows, test))]
-    let use_bundle = source.as_os_str().len() > 200;
+    let use_transport = source.as_os_str().len() > 200;
     #[cfg(not(any(windows, test)))]
-    let use_bundle = false;
-    let (clone_cwd, clone_source) = if use_bundle {
+    let use_transport = false;
+    let (clone_cwd, clone_source) = if use_transport {
         (source.to_path_buf(), PathBuf::new())
     } else {
         historical_clone_location(&source)?
@@ -241,8 +241,8 @@ pub(super) fn materialize_git_revision(
             source,
         })?;
     #[cfg(any(windows, test))]
-    let source_bundle = if use_bundle {
-        Some(prepare_windows_source_bundle(
+    let source_transport = if use_transport {
+        Some(prepare_windows_source_transport(
             &source,
             revision,
             directory.path(),
@@ -251,8 +251,8 @@ pub(super) fn materialize_git_revision(
         None
     };
     #[cfg(any(windows, test))]
-    let (clone_cwd, clone_source) = match &source_bundle {
-        Some((bundle, _)) => (directory.path().to_path_buf(), bundle.clone()),
+    let (clone_cwd, clone_source) = match &source_transport {
+        Some((transport, _)) => (directory.path().to_path_buf(), transport.clone()),
         None => (clone_cwd, clone_source),
     };
     let mut checkout = HistoricalGitCheckout {
@@ -263,8 +263,9 @@ pub(super) fn materialize_git_revision(
     clone_command
         .current_dir(&clone_cwd)
         .args(["-c", "core.longpaths=true", "clone", "--quiet"]);
-    if !use_bundle {
-        clone_command.args(["--shared", "--local"]);
+    clone_command.arg("--local");
+    if !use_transport {
+        clone_command.arg("--shared");
     }
     let clone = clone_command
         .args([
@@ -316,14 +317,14 @@ pub(super) fn materialize_git_revision(
             source,
         })?;
     #[cfg(any(windows, test))]
-    if let Some((_, expected_tree)) = source_bundle {
-        verify_windows_bundle_checkout(&source, revision, &expected_tree, &checkout.repository)?;
+    if let Some((_, expected_tree)) = source_transport {
+        verify_windows_transport_checkout(&source, revision, &expected_tree, &checkout.repository)?;
     }
     Ok(checkout)
 }
 
 #[cfg(any(windows, test))]
-fn check_bundle_source(source: &Path) -> Result<(), ObserverError> {
+fn check_transport_source(source: &Path) -> Result<(), ObserverError> {
     #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
     for entry in [
@@ -341,21 +342,21 @@ fn check_bundle_source(source: &Path) -> Result<(), ObserverError> {
         if special {
             return Err(post_merge_sync_error(
                 source,
-                "Windows bundle source metadata is a reparse point",
+                "Windows transport source metadata is a reparse point",
             ));
         }
     }
     if !source.join(".git").is_dir() {
         return Err(post_merge_sync_error(
             source,
-            "Windows long-source bundle requires an ordinary Git directory",
+            "Windows long-source transport requires an ordinary Git directory",
         ));
     }
     Ok(())
 }
 
 #[cfg(any(windows, test))]
-fn historical_bundle_git(directory: &Path) -> Command {
+fn historical_transport_git(directory: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -370,7 +371,7 @@ fn historical_bundle_git(directory: &Path) -> Command {
 }
 
 #[cfg(any(windows, test))]
-fn windows_bundle_output(
+fn windows_transport_output(
     source: &Path,
     phase: &str,
     mut command: Command,
@@ -385,7 +386,7 @@ fn windows_bundle_output(
         return Err(post_merge_sync_error(
             source,
             format!(
-                "Windows historical bundle {phase} failed: {}",
+                "Windows historical transport {phase} failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
         ));
@@ -394,7 +395,7 @@ fn windows_bundle_output(
 }
 
 #[cfg(any(windows, test))]
-fn prepare_windows_source_bundle(
+fn prepare_windows_source_transport(
     source: &Path,
     revision: &str,
     directory: &Path,
@@ -405,7 +406,7 @@ fn prepare_windows_source_bundle(
             "historical source revision must be an exact object ID",
         ));
     }
-    check_bundle_source(source)?;
+    check_transport_source(source)?;
     let format = if revision.len() == 64 {
         "sha256"
     } else {
@@ -413,11 +414,10 @@ fn prepare_windows_source_bundle(
     };
     const SOURCE_REF: &str = "refs/heads/cockpit-historical-source";
     let transport = directory.join("source.git");
-    let bundle = directory.join("source.bundle");
-    let mut init = historical_bundle_git(directory);
+    let mut init = historical_transport_git(directory);
     init.args(["init", "--bare", "--template=", "--object-format", format])
         .arg(&transport);
-    windows_bundle_output(source, "init", init)?;
+    windows_transport_output(source, "init", init)?;
     let io = |source_error| ObserverError::Read {
         path: source.to_path_buf(),
         source: source_error,
@@ -427,23 +427,23 @@ fn prepare_windows_source_bundle(
     writeln!(input, "{revision}").map_err(io)?;
     input.rewind().map_err(io)?;
     let mut object_pack = tempfile::tempfile_in(directory).map_err(io)?;
-    let mut export = historical_bundle_git(source);
+    let mut export = historical_transport_git(source);
     export
         .args(["--git-dir=.git", "pack-objects", "--revs", "--stdout"])
         .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(input)
         .stdout(object_pack.try_clone().map_err(io)?);
-    windows_bundle_output(source, "export exact objects", export)?;
+    windows_transport_output(source, "export exact objects", export)?;
     object_pack.rewind().map_err(io)?;
-    let mut import = historical_bundle_git(&transport);
+    let mut import = historical_transport_git(&transport);
     import.args(["index-pack", "--stdin"]).stdin(object_pack);
-    windows_bundle_output(source, "import exact objects", import)?;
-    let mut bind = historical_bundle_git(&transport);
+    windows_transport_output(source, "import exact objects", import)?;
+    let mut bind = historical_transport_git(&transport);
     bind.args(["update-ref", SOURCE_REF, revision]);
-    windows_bundle_output(source, "bind exact revision", bind)?;
-    let mut tree = historical_bundle_git(&transport);
+    windows_transport_output(source, "bind exact revision", bind)?;
+    let mut tree = historical_transport_git(&transport);
     tree.args(["rev-parse", "--verify", &format!("{SOURCE_REF}^{{tree}}")]);
-    let tree = windows_bundle_output(source, "read exact tree", tree)?;
+    let tree = windows_transport_output(source, "read exact tree", tree)?;
     let tree = String::from_utf8_lossy(&tree).trim().to_owned();
     if !valid_git_object_id(&tree) || tree.len() != revision.len() {
         return Err(post_merge_sync_error(
@@ -451,14 +451,14 @@ fn prepare_windows_source_bundle(
             "historical source tree identity is invalid",
         ));
     }
-    let mut pack = historical_bundle_git(&transport);
-    pack.args(["bundle", "create"]).arg(&bundle).arg(SOURCE_REF);
-    windows_bundle_output(source, "pack exact revision", pack)?;
-    Ok((bundle, tree))
+    let mut head = historical_transport_git(&transport);
+    head.args(["symbolic-ref", "HEAD", SOURCE_REF]);
+    windows_transport_output(source, "bind temporary HEAD", head)?;
+    Ok((PathBuf::from("source.git"), tree))
 }
 
 #[cfg(any(windows, test))]
-fn verify_windows_bundle_checkout(
+fn verify_windows_transport_checkout(
     source: &Path,
     revision: &str,
     expected_tree: &str,
@@ -481,7 +481,7 @@ fn verify_windows_bundle_checkout(
     {
         return Err(post_merge_sync_error(
             source,
-            "Windows bundle checkout HEAD/tree identity mismatch",
+            "Windows transport checkout HEAD/tree identity mismatch",
         ));
     }
     Ok(())

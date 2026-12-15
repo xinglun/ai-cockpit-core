@@ -3021,6 +3021,17 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     }
     let nested = super::materialize_git_revision(&canonical, &revision)
         .expect("materialize historical HEAD from the exact physical long path");
+    assert!(
+        !nested
+            .repository
+            .join(".git/objects/info/alternates")
+            .exists()
+    );
+    let invalid = match super::materialize_git_revision(&canonical, "HEAD") {
+        Ok(_) => panic!("historical transport accepted a mutable revision"),
+        Err(error) => error,
+    };
+    assert!(invalid.to_string().contains("exact object ID"));
     assert_eq!(git(&nested.repository, &["rev-parse", "HEAD"]), revision);
     assert_eq!(
         git(&nested.repository, &["rev-parse", "HEAD^{tree}"]),
