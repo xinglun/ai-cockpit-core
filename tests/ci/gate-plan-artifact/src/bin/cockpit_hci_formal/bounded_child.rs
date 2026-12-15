@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "phase_completion_rule.rs"]
 mod phase_completion_rule;
 #[cfg(unix)]
-use phase_completion_rule::phase_has_complete_evidence;
+use phase_completion_rule::{phase_has_complete_evidence, phase_has_open_pipe};
 
 #[derive(Clone, Copy)]
 pub(super) struct Deadline(Instant);
@@ -25,6 +25,11 @@ impl Deadline {
 
     pub(super) fn reached(self) -> bool {
         Instant::now() >= self.0
+    }
+
+    #[cfg(unix)]
+    fn remaining(self) -> Duration {
+        self.0.saturating_duration_since(Instant::now())
     }
 }
 
@@ -140,7 +145,7 @@ pub(super) fn capture(
                 out.closed,
                 err.closed,
                 !deadline.reached(),
-                status.is_some()
+                status.is_some(),
             ) {
                 return Ok(Output {
                     status: status.expect("terminal status checked"),
@@ -157,7 +162,38 @@ pub(super) fn capture(
                 .into());
             }
         }
-        std::thread::sleep(Duration::from_millis(5));
+        if phase_has_open_pipe!(out.closed, err.closed) {
+            if wait_for_output(&stdout, &stderr, out.closed, err.closed, deadline).is_err() {
+                return Err(failure(&mut child, "phase_pipe_wait").into());
+            }
+        } else {
+            std::thread::sleep(deadline.remaining().min(Duration::from_millis(5)));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_output(
+    stdout: &std::process::ChildStdout,
+    stderr: &std::process::ChildStderr,
+    stdout_closed: bool,
+    stderr_closed: bool,
+    deadline: Deadline,
+) -> rustix::io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let remaining = deadline.remaining().min(Duration::from_secs(1));
+    let timeout = Timespec::try_from(remaining).expect("at most one second");
+    let out = PollFd::new(stdout, PollFlags::IN);
+    let err = PollFd::new(stderr, PollFlags::IN);
+    let result = match (stdout_closed, stderr_closed) {
+        (false, false) => poll(&mut [out, err], Some(&timeout)),
+        (false, true) => poll(&mut [out], Some(&timeout)),
+        (true, false) => poll(&mut [err], Some(&timeout)),
+        (true, true) => return Ok(()),
+    };
+    match result {
+        Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
