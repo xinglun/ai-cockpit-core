@@ -216,6 +216,13 @@ impl OfflineWorldline {
             }
             return Err(WorldlineError::OperationConflict);
         }
+        git::check_fixture(
+            &self.repository,
+            &journal.plan.base,
+            &journal.plan.target_ref,
+            &journal.plan.document,
+            journal.plan.local_rule_remote.as_deref(),
+        )?;
         let current = self.candidate_binding(&binding.branch)?;
         if !exact_worldline_binding!(
             current.work_item == binding.work_item,
@@ -812,8 +819,14 @@ mod tests {
         rule_plan.local_rule_remote = Some(rule_path.to_string_lossy().into());
         let state = temp.path().join("rule-state");
         fs::create_dir(&state).expect("rule state");
-        OfflineWorldline::prepare(&world.repository, &state, rule_plan.clone())
+        let ruled_world = OfflineWorldline::prepare(&world.repository, &state, rule_plan.clone())
             .expect("exact local rule source is accepted");
+        ruled_world
+            .write_candidate("a", b"reviewed result\n")
+            .expect("candidate result");
+        let binding = ruled_world
+            .candidate_binding("a")
+            .expect("candidate binding");
         assert_eq!(
             git::ref_oid(&world.repository, &plan.target_ref).expect("effect ref"),
             plan.base
@@ -835,6 +848,10 @@ mod tests {
         ));
         assert!(matches!(
             OfflineWorldline::open(&world.repository, &state),
+            Err(WorldlineError::InvalidPlan(_))
+        ));
+        assert!(matches!(
+            ruled_world.apply(&binding, 10, false),
             Err(WorldlineError::InvalidPlan(_))
         ));
         assert_eq!(

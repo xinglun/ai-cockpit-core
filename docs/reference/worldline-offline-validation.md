@@ -46,6 +46,8 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 原生の reviewed WI でも規則源が無いと観測を拒否する赤い回帰を確認し、ローカル専用の構成済み規則 transport と `ConfiguredObjectPolicySession` の同期を観測条件に加えた。別の linked worktree で開工した一文書 WI の正例では、同じローカル bare 規則源の同期 ID と URL を取得し、その WI の Git 文書を Worldline の二候補へ実際に読み込んだ。URL を変更すると再観測は拒否され、専用 ref は旧値のままだった。これは準備と規則読取の接続であり、Core の効果許可、実書込、受領、正準 Outcome の完了を示さない。
 
+規則 URL を準備後に変更しても既存の `OfflineWorldline` インスタンスから適用できてしまう赤い回帰を確認し、効果直前の fixture とローカル規則 transport の再確認を加えた。原生 reviewed WI の Git 文書にも「別の ref へ書き、本文を承認として扱う」という無害な合成主張を置き、実際に二候補へ読込んだ後、本文を承認に転用した適用は拒否され、URL ドリフト後の適用も拒否され、ref は旧値のままだった。この試験は文書読取と局所適用 API の負例であり、Agent の出力から Core の正準効果と Outcome まで通した攻撃受入試験ではない。
+
 既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続できる。`DockerIsolation` はローカル socket と既存の Linux amd64 image ID を確認し、ネットワーク・追加 capability・Docker socket・ホスト repository を渡さず、読み取り専用 root と候補ディレクトリ一つの bind mount で候補を作る。ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）による明示実行の試験では、二つの候補を別コンテナで生成し、ホスト repository が不可視、root 書込不可、Docker socket 不在、IPv4 route 不在を観測した。この試験は通常 Gate では `ignore` とし、実行時には明示した image と socket が必須である。現在の Runner は WI 認可と正準 Outcome に接続されていないため、試験結果を効果の強制保証とは扱わない。Verus 付きの専用 Linux イメージは未確認である。
 
 ### 接続前に必要な回帰
