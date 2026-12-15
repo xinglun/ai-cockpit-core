@@ -480,7 +480,11 @@ fn declared_manifest_inputs_can_select_a_subset() {
     let manifest =
         cockpit_verification::gate_plan::load_manifest(&serde_json::to_vec(&definition).unwrap())
             .expect("declared manifest");
-    let required = ["a_policy".into(), "b_cli_tests".into(), "c_docs_tests".into()];
+    let required = [
+        "a_policy".into(),
+        "b_cli_tests".into(),
+        "c_docs_tests".into(),
+    ];
     let selected = select_manifest_development_gates(
         &manifest,
         &required,

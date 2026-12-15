@@ -44,18 +44,38 @@ pub(crate) fn for_cargo_tests_with_executable(
             "pinned Cargo needs a sibling Rust compiler for registered tests",
         ));
     }
+    values.push(("PATH".into(), pinned_toolchain_path(executable)?));
+    values.push(("RUSTC".into(), rustc.into_os_string()));
+    Ok(values)
+}
+
+pub(crate) fn for_pinned_cargo_format(cargo: &Path) -> io::Result<Vec<(OsString, OsString)>> {
+    if !cargo.is_absolute() {
+        return Ok(Vec::new());
+    }
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let rustfmt = cargo.with_file_name(format!("rustfmt{suffix}"));
+    let cargo_fmt = cargo.with_file_name(format!("cargo-fmt{suffix}"));
+    if !rustfmt.is_file() || !cargo_fmt.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "pinned Cargo needs sibling cargo-fmt and rustfmt components for the format gate",
+        ));
+    }
+    Ok(vec![
+        ("PATH".into(), pinned_toolchain_path(cargo)?),
+        ("RUSTFMT".into(), rustfmt.into_os_string()),
+    ])
+}
+
+fn pinned_toolchain_path(cargo: &Path) -> io::Result<OsString> {
     let inherited = env::var_os("PATH").unwrap_or_default();
-    let bins = executable
-        .parent()
-        .expect("absolute Cargo file has a parent");
-    let path = env::join_paths(
+    let bins = cargo.parent().expect("absolute Cargo file has a parent");
+    env::join_paths(
         std::iter::once(bins.to_owned())
             .chain(env::split_paths(&inherited).filter(|part| !part.as_os_str().is_empty())),
     )
-    .map_err(io::Error::other)?;
-    values.push(("PATH".into(), path));
-    values.push(("RUSTC".into(), rustc.into_os_string()));
-    Ok(values)
+    .map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -101,6 +121,30 @@ mod tests {
                 std::env::temp_dir().canonicalize().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn pinned_format_gate_requires_sibling_components() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let cargo = root.join(format!("cargo{suffix}"));
+        let rustfmt = root.join(format!("rustfmt{suffix}"));
+        let cargo_fmt = root.join(format!("cargo-fmt{suffix}"));
+        assert_eq!(
+            for_pinned_cargo_format(&cargo).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        std::fs::write(&rustfmt, []).unwrap();
+        assert!(for_pinned_cargo_format(&cargo).is_err());
+        std::fs::write(cargo_fmt, []).unwrap();
+        let vars = for_pinned_cargo_format(&cargo).unwrap();
+        assert_eq!(vars[0].0, "PATH");
+        assert_eq!(
+            env::split_paths(&vars[0].1).next().as_deref(),
+            Some(root.as_path())
+        );
+        assert_eq!(vars[1], ("RUSTFMT".into(), rustfmt.into_os_string()));
     }
 
     #[test]

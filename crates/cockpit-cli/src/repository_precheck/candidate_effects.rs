@@ -461,6 +461,26 @@ mod tests {
             .iter()
             .map(|gate| gate.id.as_str())
             .collect::<Vec<_>>();
+        let formatting = registered(&expected, "workspace_format").unwrap();
+        assert_eq!(
+            formatting.command,
+            ["cargo", "fmt", "--all", "--", "--check"]
+        );
+        assert_eq!(
+            formatting.candidate_preflight,
+            Some(CandidatePreflightKind::Command)
+        );
+        assert!(gates.contains(&formatting));
+        let mut unsafe_formatter: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let formatter = unsafe_formatter["gates"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gate| gate["id"] == "workspace_format")
+            .unwrap();
+        formatter["command"] = serde_json::json!(["cargo", "fmt", "--all"]);
+        assert!(load_manifest(&serde_json::to_vec(&unsafe_formatter).unwrap()).is_err());
         let required_order = [WORKSPACE_CLIPPY_ID, CLI_REGISTRY];
         let required_positions = required_order.map(|id| {
             gate_order

@@ -82,9 +82,8 @@ fn fixture() -> TempDir {
     fs::write(root.join(".ai/agent-interface.json"), "{}\n").expect("metadata interface");
 
     let canonical_path = root.join("tests/ci/repository_gate_manifest.json");
-    let canonical: Value =
-        serde_json::from_slice(&fs::read(&canonical_path).expect("manifest"))
-            .expect("manifest JSON");
+    let canonical: Value = serde_json::from_slice(&fs::read(&canonical_path).expect("manifest"))
+        .expect("manifest JSON");
     let precheck = canonical["gates"]
         .as_array()
         .expect("gate array")

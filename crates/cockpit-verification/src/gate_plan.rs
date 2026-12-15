@@ -383,6 +383,8 @@ const WORKSPACE_CLIPPY_COMMAND: [&str; 9] = [
     "warnings",
 ];
 
+pub const WORKSPACE_FORMAT_COMMAND: [&str; 5] = ["cargo", "fmt", "--all", "--", "--check"];
+
 pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
 pub const REGISTERED_REPOSITORY_GATE_MANIFEST: &[u8] =
     include_bytes!("../../../tests/ci/repository_gate_manifest.json");
@@ -1049,9 +1051,10 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
     for gate in &manifest.gates {
         if let Some(kind) = gate.candidate_preflight {
             let command_kind = gate.command.get(1).map(String::as_str);
+            let format_check = gate.command == WORKSPACE_FORMAT_COMMAND;
             let admissible = match kind {
                 CandidatePreflightKind::Command => {
-                    matches!(command_kind, Some("check" | "clippy" | "run"))
+                    format_check || matches!(command_kind, Some("check" | "clippy" | "run"))
                 }
                 CandidatePreflightKind::Behavior => {
                     command_kind == Some("test")
@@ -1062,7 +1065,7 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                 }
             };
             if !admissible
-                || !gate.command.iter().any(|argument| argument == "--locked")
+                || (!format_check && !gate.command.iter().any(|argument| argument == "--locked"))
                 || gate.impact_inputs.as_ref().is_none_or(Vec::is_empty)
                 || gate
                     .command

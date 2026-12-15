@@ -294,7 +294,15 @@ fn run_check_with_evidence(
         args
     };
     let environment = contract.as_ref().map_or_else(
-        || Ok(Vec::new()),
+        || {
+            if args == cockpit_verification::gate_plan::WORKSPACE_FORMAT_COMMAND[1..] {
+                crate::native_gate_execution::registered_test_environment::for_pinned_cargo_format(
+                    Path::new(executable),
+                )
+            } else {
+                Ok(Vec::new())
+            }
+        },
         |argv| {
             crate::native_gate_execution::registered_test_environment::for_cargo_tests_with_executable(
                 argv,
