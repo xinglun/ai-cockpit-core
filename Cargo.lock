@@ -485,6 +485,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cockpit-worldline"
+version = "2.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1586,6 +1586,14 @@ const EXACT_CLOSE_REPLAY_INPUTS: &[&str] = &[
 ];
 
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
+    ("worldlineBinding", &WORLDLINE_BINDING, &[
+        "crates/cockpit-worldline/src/rule.rs",
+        "crates/cockpit-worldline/src/state.rs",
+        "crates/cockpit-worldline/src/model.rs",
+        "crates/cockpit-worldline/src/git.rs",
+        "crates/cockpit-worldline/src/lib.rs",
+        "crates/cockpit-worldline/tests/formal/worldline_binding.rs",
+    ]),
     intake_ci_proofs::ORDINARY_PREFIX_DIAGNOSTIC_ENTRY,
     intake_ci_proofs::LINUX_QUALITY_FANOUT_ENTRY,
     intake_ci_proofs::MANAGED_SUMMARY_WRITE_ENTRY,

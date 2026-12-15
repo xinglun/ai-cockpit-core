@@ -1,6 +1,12 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-worldline/src/rule.rs",
+    "crates/cockpit-worldline/src/state.rs",
+    "crates/cockpit-worldline/src/model.rs",
+    "crates/cockpit-worldline/src/git.rs",
+    "crates/cockpit-worldline/src/lib.rs",
+    "crates/cockpit-worldline/tests/formal/worldline_binding.rs",
     "crates/cockpit-cli/tests/audit_query.rs",
     "crates/cockpit-cli/tests/formal/audit_file_export_admission.rs",
     "crates/cockpit-cli/src/audit_file_export_rule.rs",

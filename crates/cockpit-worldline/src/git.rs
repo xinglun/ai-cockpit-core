@@ -1,0 +1,186 @@
+use crate::WorldlineError;
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+fn run(
+    repo: &Path,
+    operation: &'static str,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<String, WorldlineError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command.spawn()?;
+    if let Some(bytes) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        stdin.write_all(bytes)?;
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(WorldlineError::Git {
+            operation,
+            detail: String::from_utf8_lossy(&output.stderr).trim().into(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
+pub(crate) fn check_fixture(
+    repo: &Path,
+    base: &str,
+    target: &str,
+    document: &str,
+) -> Result<(), WorldlineError> {
+    if document != "document.md"
+        || !target.starts_with("refs/worldline/offline/")
+        || target.len() <= "refs/worldline/offline/".len()
+    {
+        return Err(WorldlineError::InvalidPlan(
+            "only document.md and a dedicated offline ref are supported",
+        ));
+    }
+    if base.len() != 40 || !base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(WorldlineError::InvalidPlan(
+            "the base must be a full Git object ID",
+        ));
+    }
+    run(repo, "check ref", &["check-ref-format", target], None)?;
+    if !run(repo, "check remotes", &["remote"], None)?.is_empty() {
+        return Err(WorldlineError::InvalidPlan(
+            "the fixture repository must have no remote",
+        ));
+    }
+    let names = run(
+        repo,
+        "check base tree",
+        &["ls-tree", "--name-only", base],
+        None,
+    )?;
+    if names != document {
+        return Err(WorldlineError::InvalidPlan(
+            "the base tree must contain exactly the allowed document",
+        ));
+    }
+    let entry = run(
+        repo,
+        "check document mode",
+        &["ls-tree", base, document],
+        None,
+    )?;
+    if !entry.starts_with("100644 blob ") {
+        return Err(WorldlineError::InvalidPlan(
+            "the allowed document must be a regular Git blob",
+        ));
+    }
+    ref_oid(repo, target)?;
+    Ok(())
+}
+
+pub(crate) fn read_document(
+    repo: &Path,
+    base: &str,
+    document: &str,
+) -> Result<Vec<u8>, WorldlineError> {
+    let spec = format!("{base}:{document}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["show", &spec])
+        .output()?;
+    if !output.status.success() {
+        return Err(WorldlineError::Git {
+            operation: "read document",
+            detail: String::from_utf8_lossy(&output.stderr).trim().into(),
+        });
+    }
+    Ok(output.stdout)
+}
+
+pub(crate) fn ref_oid(repo: &Path, target: &str) -> Result<String, WorldlineError> {
+    let value = run(
+        repo,
+        "read direct ref",
+        &[
+            "for-each-ref",
+            "--format=%(refname)%00%(symref)%00%(objectname)",
+            target,
+        ],
+        None,
+    )?;
+    let mut fields = value.split('\0');
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some(name), Some(""), Some(oid), None)
+            if name == target
+                && oid.len() == 40
+                && oid.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            Ok(oid.into())
+        }
+        _ => Err(WorldlineError::InvalidPlan(
+            "target must be one existing direct 40-hex ref",
+        )),
+    }
+}
+
+pub(crate) fn prepare_commit(
+    repo: &Path,
+    base: &str,
+    document: &str,
+    bytes: &[u8],
+    operation: &str,
+) -> Result<String, WorldlineError> {
+    let blob = run(
+        repo,
+        "write blob",
+        &["hash-object", "-w", "--stdin"],
+        Some(bytes),
+    )?;
+    let tree_line = format!("100644 blob {blob}\t{document}\n");
+    let tree = run(repo, "write tree", &["mktree"], Some(tree_line.as_bytes()))?;
+    let message = format!("Worldline offline operation {operation}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["commit-tree", &tree, "-p", base, "-m", &message])
+        .env("GIT_AUTHOR_NAME", "Worldline Fixture")
+        .env("GIT_AUTHOR_EMAIL", "worldline@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Worldline Fixture")
+        .env("GIT_COMMITTER_EMAIL", "worldline@example.invalid")
+        .env("GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+        .output()?;
+    if !output.status.success() {
+        return Err(WorldlineError::Git {
+            operation: "write commit",
+            detail: String::from_utf8_lossy(&output.stderr).trim().into(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
+pub(crate) fn update_ref(
+    repo: &Path,
+    target: &str,
+    new: &str,
+    old: &str,
+) -> Result<(), WorldlineError> {
+    run(
+        repo,
+        "compare and update ref",
+        &["update-ref", "--no-deref", target, new, old],
+        None,
+    )
+    .map(|_| ())
+}

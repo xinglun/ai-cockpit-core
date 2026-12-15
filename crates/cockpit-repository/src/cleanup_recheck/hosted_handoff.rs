@@ -741,7 +741,8 @@ fn recheck_hosted_work_within(
     if !hosted_handoff_publication_rule::may_record_bound_background_observation!(
         Instant::now() < deadline,
         refresh(&hint).is_some()
-    ) || Instant::now() >= deadline {
+    ) || Instant::now() >= deadline
+    {
         return None;
     }
     let recorded = store

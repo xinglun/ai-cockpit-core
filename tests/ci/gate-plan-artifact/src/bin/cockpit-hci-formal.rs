@@ -84,6 +84,12 @@ const PREPARED_START: ProofRegistration = ProofRegistration {
     negative: "governance_reachability::a_blocked_preflight_can_start_implementation",
     assertion: "assert(route is Checkpoint)",
 };
+const WORLDLINE_BINDING: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-worldline/tests/formal/worldline_binding.rs",
+    positive: "worldline_binding::admit_same_operation",
+    negative: "worldline_binding::crossed_approval_can_apply",
+    assertion: "assert(allowed)",
+};
 const ACTIVATION_PUBLICATION_PREFIX: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs",
     positive: "activation_publication_prefix::select_next_write",

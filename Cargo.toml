@@ -15,6 +15,7 @@ members = [
     "crates/cockpit-release",
     "crates/cockpit-isolation",
     "crates/cockpit-review-receipt",
+    "crates/cockpit-worldline",
 ]
 
 [profile.release]
