@@ -114,7 +114,10 @@ fn run(mode: &str) -> io::Result<i32> {
             } else {
                 let marker = env::var_os("MARKER")
                     .ok_or_else(|| io::Error::other("missing fixture PID marker"))?;
-                fs::write(marker, pid)?;
+                let marker = std::path::PathBuf::from(marker);
+                let temporary = marker.with_extension(format!("pid.{}.tmp", process::id()));
+                fs::write(&temporary, pid)?;
+                fs::rename(temporary, marker)?;
             }
             if matches!(mode, "detached-stdout-wait" | "detached-marker-wait") {
                 return Ok(child.wait()?.code().unwrap_or(1));

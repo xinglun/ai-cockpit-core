@@ -2562,25 +2562,28 @@ fn archived_execution_fixture() {
                 std::process::id(),
                 NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed)
             ));
+            let started = || fs::read(&marker).is_ok_and(|bytes| bytes == b"started once");
+            fs::write(&marker, b"started").unwrap();
+            assert!(!started(), "partial archive marker is not ready");
+            fs::remove_file(&marker).unwrap();
             let mut child = verify(true)
                 .env("COCKPIT_ARCHIVE_EXECUTION_FIXTURE_MARKER", &marker)
                 .spawn()
                 .unwrap();
             let until = std::time::Instant::now() + std::time::Duration::from_secs(25);
-            while !marker.exists()
+            while !started()
                 && std::time::Instant::now() < until
                 && child.try_wait().unwrap().is_none()
             {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            if !marker.exists() {
+            if !started() {
                 let _ = child.kill();
                 panic!(
                     "archive process did not reach the interruption fixture: {:?}",
                     child.wait_with_output()
                 );
             }
-            assert_eq!(fs::read(&marker).unwrap(), b"started once");
             fs::remove_file(&marker).unwrap();
             child.kill().unwrap();
             let killed = child.wait_with_output().unwrap();

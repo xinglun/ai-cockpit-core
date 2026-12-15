@@ -1787,6 +1787,16 @@ fn supervisor_outcome_channel_failure_is_uncertain_after_cleanup() {
 }
 
 #[cfg(target_os = "linux")]
+fn framed_fixture_pid(path: &std::path::Path) -> Option<libc::pid_t> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    let digits = contents.strip_suffix('\n')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<libc::pid_t>().ok().filter(|pid| *pid > 0)
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn supervisor_parent_disconnect_cancels_and_reaps_detached_child() {
     use std::os::unix::process::CommandExt;
@@ -1802,7 +1812,12 @@ fn supervisor_parent_disconnect_cancels_and_reaps_detached_child() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    let _ = std::fs::remove_file(&marker);
+    std::fs::write(&marker, b"123").expect("write incomplete fixture PID");
+    assert!(
+        framed_fixture_pid(&marker).is_none(),
+        "unframed PID prefix is not ready"
+    );
+    std::fs::remove_file(&marker).expect("clear incomplete fixture PID");
     let fixture = NativeSupervisorFixture::new();
     let command = fixture
         .command("parent-disconnect-probe", "detached-marker-wait")
@@ -1852,14 +1867,16 @@ fn supervisor_parent_disconnect_cancels_and_reaps_detached_child() {
         }))
     ));
     let marker_deadline = Instant::now() + Duration::from_secs(5);
-    while !marker.exists() && Instant::now() < marker_deadline {
+    let child_pid = loop {
+        if let Some(pid) = framed_fixture_pid(&marker) {
+            break pid;
+        }
+        assert!(
+            Instant::now() < marker_deadline,
+            "detached child did not publish its complete PID before parent disconnect"
+        );
         std::thread::sleep(Duration::from_millis(10));
-    }
-    let child_pid = std::fs::read_to_string(&marker)
-        .expect("detached child starts before parent disconnect")
-        .trim()
-        .parse::<libc::pid_t>()
-        .expect("parse detached PID");
+    };
     drop(stdin);
     let outcome = loop {
         match receiver.recv_timeout(SUPERVISOR_PARENT_CLEANUP_GRACE) {
