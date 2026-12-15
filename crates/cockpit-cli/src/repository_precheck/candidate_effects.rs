@@ -426,8 +426,12 @@ pub(super) fn verify(
         .map(|gate| gate.id.as_str())
         .filter(|id| verified_gates.contains(id) || verified_behavior.contains(*id))
         .collect::<Vec<_>>();
+    let required_pending = !behavior.ready(&verified_behavior)
+        || behavior.awaiting_native_host()
+        || !gaps.required.is_empty();
     println!(
-        "candidate pre-CI verified evidence: {}",
+        "{} {}",
+        completion_evidence_heading(required_pending),
         candidate_report(
             gaps.bind_local(base, head, &locally_verified),
             behavior.report(&verified_behavior)
@@ -437,9 +441,9 @@ pub(super) fn verify(
         behavior.ready(&verified_behavior),
         "candidate behavior evidence is pending; do not hand off an incomplete local preflight"
     );
-    if behavior.awaiting_native_host() {
+    if required_pending {
         println!(
-            "candidate pre-CI local execution complete: {base}..{head}; required native behavior evidence is pending"
+            "candidate pre-CI local execution complete: {base}..{head}; required native evidence is pending"
         );
     } else {
         println!(
@@ -449,10 +453,30 @@ pub(super) fn verify(
     Ok(0)
 }
 
+fn completion_evidence_heading(required_pending: bool) -> &'static str {
+    if required_pending {
+        "candidate pre-CI local evidence (required evidence pending):"
+    } else {
+        "candidate pre-CI verified evidence:"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cockpit_verification::gate_plan::WORKSPACE_CLIPPY_ID;
+    #[test]
+    fn candidate_completion_distinguishes_local_from_pending_native_evidence() {
+        assert_eq!(
+            completion_evidence_heading(true),
+            "candidate pre-CI local evidence (required evidence pending):"
+        );
+        assert_eq!(
+            completion_evidence_heading(false),
+            "candidate pre-CI verified evidence:"
+        );
+    }
+
     const DEPENDENCY_DIRECTION: &str = "ci_dependency_direction";
     const CLI_REGISTRY: &str = "ci_hci_cli_workflow_shape";
     const WORKFLOW_ACCEPTANCE_WIRING: &str = "ci_workflow_acceptance_wiring_fixtures";
