@@ -150,8 +150,14 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     );
     assert_eq!(report["behaviorEvidenceState"], "pending");
 
-    let diagnose = |id: &str| {
-        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+    let diagnose = |id: &str, hosted: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
+        if hosted {
+            command.env("GITHUB_ACTIONS", "true");
+        } else {
+            command.env_remove("GITHUB_ACTIONS");
+        }
+        command
             .current_dir(&root)
             .arg("__source-repository-prechecks")
             .arg("--repo")
@@ -161,13 +167,23 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             .output()
             .unwrap()
     };
-    let unknown = diagnose("not-an-executable-check");
-    assert!(!unknown.status.success());
+    let hosted = diagnose("not-an-executable-check", true);
+    assert!(!hosted.status.success());
+    let hosted_stderr = String::from_utf8_lossy(&hosted.stderr);
     assert!(
-        String::from_utf8_lossy(&unknown.stderr).contains("diagnostic check is not executable")
+        hosted_stderr.contains("candidate diagnostic continuation is local only"),
+        "{hosted_stderr}"
     );
 
-    let suffix = diagnose("workspace_clippy");
+    let unknown = diagnose("not-an-executable-check", false);
+    assert!(!unknown.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("diagnostic check is not executable"),
+        "{}",
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+
+    let suffix = diagnose("workspace_clippy", false);
     let suffix_stdout = String::from_utf8_lossy(&suffix.stdout);
     let suffix_stderr = String::from_utf8_lossy(&suffix.stderr);
     assert!(!suffix.status.success(), "{suffix_stdout}\n{suffix_stderr}");
