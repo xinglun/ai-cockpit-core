@@ -27,6 +27,7 @@ use hosted_runner_policy::{
 };
 
 mod candidate_effects;
+mod candidate_warning_policy;
 pub(crate) mod cargo_regression;
 mod revision_diagnostics;
 use revision_diagnostics::check_revision_diagnostics;

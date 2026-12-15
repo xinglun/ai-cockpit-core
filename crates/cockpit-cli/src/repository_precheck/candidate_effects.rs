@@ -299,6 +299,12 @@ pub(super) fn verify(
 ) -> Result<i32> {
     let root = source_precheck_root(repository)?;
     let before = source(&root, base, head)?;
+    if let Some(code) =
+        super::candidate_warning_policy::reenter_if_needed(&root, base, head, cargo_path)?
+    {
+        return Ok(code);
+    }
+
     let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
     let changed_paths = before
