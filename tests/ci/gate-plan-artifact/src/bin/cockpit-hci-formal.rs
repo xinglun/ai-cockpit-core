@@ -1390,6 +1390,16 @@ fn verifier_result(
             output.status.success() && result["success"] == true && result["errors"] == 0,
             "governance proof failed: {diagnostic}"
         );
+        for (_, _, obligation) in ADDITIONAL_NEGATIVES {
+            if obligation.path == proof.path {
+                ensure!(
+                    json["func-details"][obligation.positive].is_object(),
+                    "missing exact positive governance theorem {} in {}",
+                    obligation.positive,
+                    obligation.path
+                );
+            }
+        }
     }
     Ok(json!({"results": result, "verifier": version, "expectedAssertionRejected": negative}))
 }
@@ -1946,6 +1956,57 @@ mod tests {
                 None
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn whole_proof_positive_requires_each_registered_symbol() {
+        let (_, root, _) = PROOF_IMPACT
+            .iter()
+            .find(|(id, _, _)| *id == "parallelCandidateImpactReport")
+            .unwrap();
+        let (_, _, short) = ADDITIONAL_NEGATIVES
+            .iter()
+            .find(|(_, name, _)| *name == "negativeDescriptiveCandidatePreflightHandoff")
+            .unwrap();
+        assert_eq!(root.path, short.path);
+        let mut details = serde_json::Map::from_iter([(root.positive.into(), json!({}))]);
+        for (_, _, additional) in ADDITIONAL_NEGATIVES {
+            if additional.path == root.path {
+                details.insert(additional.positive.into(), json!({}));
+            }
+        }
+        let complete = json!({
+            "verus": {
+                "version": VERUS_RELEASE, "commit": VERUS_COMMIT,
+                "platform":{"os":"linux","arch":"x86_64"}, "toolchain":toolchain(&LINUX)
+            },
+            "verification-results": {
+                "is-verifying-entire-crate":true,"encountered-vir-error":false,
+                "success":true,"verified":details.len(),"errors":0
+            },
+            "func-details": details,
+        });
+        let output = |report: &Value| Output {
+            status: std::process::ExitStatus::default(),
+            stdout: serde_json::to_vec(report).unwrap(),
+            stderr: Vec::new(),
+        };
+        assert!(verifier_result(&output(&complete), false, &LINUX, root).is_ok());
+        let mut missing = complete.clone();
+        let details = missing["func-details"].as_object_mut().unwrap();
+        details.remove(short.positive).expect("registered positive symbol");
+        details.insert(
+            "parallel_candidate_impact_report::unrelated_success".into(),
+            json!({}),
+        );
+        let error = verifier_result(&output(&missing), false, &LINUX, root).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "missing exact positive governance theorem {} in {}",
+                short.positive, short.path
+            )
         );
     }
 
