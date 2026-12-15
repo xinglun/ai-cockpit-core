@@ -132,7 +132,11 @@ fn suffix_path(root: &Path, request: &Value) -> std::path::PathBuf {
 }
 
 pub(super) fn cut_at(phase: &str) {
-    if std::env::var("COCKPIT_MIXED_PUBLICATION_TEST_CUT").as_deref() == Ok(phase) {
+    let Ok(requested) = std::env::var("COCKPIT_MIXED_PUBLICATION_TEST_CUT") else {
+        return;
+    };
+    eprintln!("mixed publication worker: reached {phase} (requested {requested})");
+    if requested == phase {
         let marker_path = std::env::var_os("COCKPIT_MIXED_PUBLICATION_TEST_MARKER").unwrap();
         fs::write(marker_path, phase).unwrap();
         loop {
@@ -147,6 +151,7 @@ fn mixed_governance_publication_child() {
         return;
     };
     let root = Path::new(&root);
+    eprintln!("mixed publication worker: entered fixture");
     assert_eq!(
         fs::read(root.join(".git/mixed-governance-fixture")).unwrap(),
         b"synthetic test only"
@@ -159,6 +164,7 @@ fn mixed_governance_publication_child() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => runtime(),
             Err(error) => panic!("read test-only Runtime binding: {error}"),
         };
+    eprintln!("mixed publication worker: invoking governance controls");
     record_work_item_governance_controls_with_caller(
         root,
         WI,
@@ -176,6 +182,34 @@ impl Drop for Running {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn cut_marker_ready(marker: &Path, phase: &str) -> std::io::Result<bool> {
+    match fs::read(marker) {
+        Ok(bytes) if bytes == phase.as_bytes() => Ok(true),
+        Ok(bytes) if phase.as_bytes().starts_with(&bytes) => Ok(false),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "worker marker does not match the requested cut",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[test]
+fn mixed_governance_cut_requires_the_expected_marker_contents() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("cut-marker");
+    assert!(!cut_marker_ready(&marker, "summary").unwrap());
+    fs::write(&marker, b"").unwrap();
+    assert!(!cut_marker_ready(&marker, "summary").unwrap());
+    fs::write(&marker, b"summ").unwrap();
+    assert!(!cut_marker_ready(&marker, "summary").unwrap());
+    fs::write(&marker, b"receipt").unwrap();
+    assert!(cut_marker_ready(&marker, "summary").is_err());
+    fs::write(&marker, b"summary").unwrap();
+    assert!(cut_marker_ready(&marker, "summary").unwrap());
 }
 
 fn interrupt(root: &Path, phase: &str) {
@@ -201,7 +235,9 @@ fn interrupt(root: &Path, phase: &str) {
             .expect("start mixed-publication fixture worker"),
     );
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !marker.exists() {
+    while !cut_marker_ready(&marker, phase)
+        .unwrap_or_else(|error| panic!("read cut at {phase}: {error}; {}", diagnostics()))
+    {
         assert!(
             child.0.try_wait().unwrap().is_none(),
             "child exited before {phase}: {}",
