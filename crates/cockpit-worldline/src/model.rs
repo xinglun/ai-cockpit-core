@@ -68,6 +68,8 @@ pub enum WorldlineError {
     OperationConflict,
     #[error("operation outcome is uncertain; reconcile before another effect")]
     Uncertain,
+    #[error("offline container isolation unavailable: {0}")]
+    IsolationUnavailable(String),
     #[error("filesystem operation failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("state encoding failed: {0}")]

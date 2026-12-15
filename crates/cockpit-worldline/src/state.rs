@@ -138,6 +138,29 @@ impl OfflineWorldline {
         Ok(())
     }
 
+    #[cfg(unix)]
+    pub fn run_candidate_in_docker(
+        &self,
+        branch: &str,
+        isolation: &crate::DockerIsolation,
+        command: &[&str],
+    ) -> Result<EffectBinding, WorldlineError> {
+        let _guard = self.lock()?;
+        let journal = self.load()?;
+        if journal.phase != Phase::Prepared {
+            return Err(WorldlineError::OperationConflict);
+        }
+        let _pinned = self.branch_dir(branch)?;
+        let path = self.state_dir.join(branch).canonicalize()?;
+        if path != self.state_dir.join(branch) {
+            return Err(WorldlineError::InvalidPlan(
+                "candidate mount must be the direct sidecar branch",
+            ));
+        }
+        isolation.run(&path, command)?;
+        self.candidate_binding(branch)
+    }
+
     pub fn candidate_binding(&self, branch: &str) -> Result<EffectBinding, WorldlineError> {
         let journal = self.load()?;
         if journal.phase != Phase::Prepared {
@@ -758,6 +781,44 @@ mod tests {
         assert_eq!(
             fs::read(world.repository.join("document.md")).expect("host document"),
             b"original\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run explicitly with a pinned local Docker image and socket"]
+    fn offline_docker_candidates_do_not_receive_the_host_repository() {
+        let image_id = std::env::var("WORLDLINE_DOCKER_IMAGE_ID")
+            .expect("explicit pinned local image for isolation verification");
+        let socket = std::env::var("WORLDLINE_DOCKER_SOCKET")
+            .expect("explicit local Docker socket for manual isolation verification");
+        let (_temp, world, plan) = fixture();
+        let isolation = crate::DockerIsolation {
+            image_id,
+            socket: PathBuf::from(socket),
+        };
+        let a = world
+            .run_candidate_in_docker(
+                "a",
+                &isolation,
+                &["sh", "-eu", "-c", "test ! -e /Users/ray; test ! -e /var/run/docker.sock; test \"$(wc -l </proc/net/route)\" -eq 1; ! touch /worldline-probe 2>/dev/null; printf 'a\\n' > /candidate/document.md"],
+            )
+            .expect("isolated A candidate");
+        let b = world
+            .run_candidate_in_docker(
+                "b",
+                &isolation,
+                &["sh", "-eu", "-c", "test ! -e /Users/ray; test ! -e /var/run/docker.sock; test \"$(wc -l </proc/net/route)\" -eq 1; ! touch /worldline-probe 2>/dev/null; printf 'b\\n' > /candidate/document.md"],
+            )
+            .expect("isolated B candidate");
+        assert_ne!(a.document_digest, b.document_digest);
+        assert_eq!(
+            fs::read(world.repository.join("document.md")).expect("host document"),
+            b"original\n"
+        );
+        assert_eq!(
+            git::ref_oid(&world.repository, &plan.target_ref).expect("target"),
+            plan.base
         );
     }
 
