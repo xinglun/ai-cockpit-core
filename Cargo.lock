@@ -438,6 +438,7 @@ dependencies = [
  "cockpit-knowledge",
  "cockpit-protocol",
  "cockpit-verification",
+ "cockpit-worldline",
  "ed25519-dalek",
  "flate2",
  "hex",

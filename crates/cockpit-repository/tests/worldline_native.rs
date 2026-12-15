@@ -1,13 +1,14 @@
 use cockpit_core::Digest;
 use cockpit_protocol::{
-    AssuranceLevel, RuntimeContext, TaskAuthorizationCaller, TaskAuthorizationPolicy,
-    WorkItemDeliverable,
+    AssuranceLevel, DevelopmentBaseSelection, RuntimeContext, TaskAuthorizationCaller,
+    TaskAuthorizationPolicy, WorkItemDeliverable,
 };
 use cockpit_repository::{
-    WorkItemStartDeclaration, WorkItemStartOptions, attach, checkpoint_work_item_with_caller,
-    record_work_item_governance_controls_with_runtime, start_work_item_with_preparation,
-    worldline_offline::observe_offline_worldline_authority,
+    WorkItemStartDeclaration, WorkItemStartOptions, attach, attach_with_development_base,
+    checkpoint_work_item_with_caller, record_work_item_governance_controls_with_runtime,
+    start_work_item_with_preparation, worldline_offline::observe_offline_worldline_authority,
 };
+use cockpit_worldline::{OfflinePlan, OfflineWorldline};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
@@ -17,6 +18,225 @@ fn runtime() -> RuntimeContext {
         protocol_version: 1,
         runtime_digest: Digest::sha256_bytes(b"synthetic native-runtime identity"),
     }
+}
+
+#[test]
+fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
+    let fixture = tempfile::tempdir().expect("synthetic fixture");
+    let canonical = fixture.path().canonicalize().expect("canonical fixture");
+    let primary = canonical.join("primary");
+    fs::create_dir(&primary).expect("primary fixture");
+    let root = primary.as_path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("document.md"), "通常の合成文書。\n").expect("ordinary document");
+    git(root, &["add", "document.md"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "ordinary document base",
+        ],
+    );
+    let base = git(root, &["rev-parse", "HEAD"]);
+    let branch = git(root, &["symbolic-ref", "--short", "HEAD"]);
+    let rules = tempfile::tempdir().expect("separate local rule source");
+    let rule_path = rules
+        .path()
+        .canonicalize()
+        .expect("canonical rules")
+        .join("rules.git");
+    git(
+        root,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            ".",
+            rule_path.to_str().expect("UTF-8 rule path"),
+        ],
+    );
+    let rule_url = rule_path.to_str().expect("UTF-8 rule path");
+    git(root, &["remote", "add", "origin", rule_url]);
+    git(root, &["fetch", "-q", "origin", &branch]);
+    attach_with_development_base(
+        root,
+        &DevelopmentBaseSelection {
+            remote: "origin".into(),
+            branch,
+        },
+    )
+    .expect("native attachment to local rule source");
+    let worktree = canonical.join("worldline");
+    git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "worldline-fixture",
+            worktree.to_str().expect("UTF-8 worktree path"),
+            "HEAD",
+        ],
+    );
+    attach(&worktree).expect("linked Work Item fixture");
+    let root = worktree.as_path();
+    let wi = "WI-WORLDLINE-RULED";
+    let target = "refs/worldline/offline/WI-WORLDLINE-RULED";
+    git(root, &["update-ref", target, &base]);
+    let snapshot = cockpit_git::GitRepository::discover(root)
+        .expect("fixture repository")
+        .snapshot()
+        .expect("fixture snapshot");
+    let declaration = json!({
+        "schemaVersion": 1,
+        "repositoryId": cockpit_repository::repository_id(root),
+        "repositorySnapshotDigest": cockpit_repository::snapshot_digest(&snapshot).expect("snapshot digest"),
+        "capabilities": ["offline_document_ref"],
+        "nonCapabilities": [],
+        "criticalDomains": [],
+        "operationMappings": {"worldline.offline": ["offline_document_ref"]}
+    });
+    fs::create_dir_all(root.join(".ai/project")).expect("project fixture");
+    fs::write(
+        root.join(".ai/project/capabilities.json"),
+        serde_json::to_vec(&declaration).expect("JSON"),
+    )
+    .expect("synthetic capability declaration");
+    let options = WorkItemStartOptions {
+        deliverable: Some(
+            "project_operation:worldline.offline"
+                .parse()
+                .expect("typed operation"),
+        ),
+        task_authorization: Some(TaskAuthorizationPolicy {
+            schema_version: 1,
+            agent_actor: "agent:worldline-ruled-fixture".into(),
+            authority_source: "synthetic:fixture-owner".into(),
+            allowed_actions: vec![
+                "modify_source".into(),
+                "run_preflight".into(),
+                "checkpoint".into(),
+            ],
+            closeout_actions: Vec::new(),
+            expires_at: Some("2099-01-01T00:00:00Z".into()),
+            public_target: None,
+        }),
+        authority: "authorized".into(),
+        acceptance_criteria: vec!["通常文書の規則を確認する".into()],
+        verification_commands: vec!["git diff --check".into()],
+        ..WorkItemStartOptions::default()
+    };
+    let started = start_work_item_with_preparation(
+        root,
+        &WorkItemStartDeclaration {
+            work_item_id: wi,
+            intent: "通常文書の局所 WI を開工する",
+            goal: "原生規則源と WI を照合する",
+            scope: &["document.md".into()],
+            options: &options,
+            sources: &["document.md".into()],
+            prepare: true,
+        },
+        &runtime(),
+    )
+    .expect("native typed start");
+    assert_eq!(started["state"], "review_required", "{started}");
+    let active = root.join(".ai/work-items/active");
+    let contract: serde_json::Value = serde_json::from_slice(
+        &fs::read(active.join(format!("{wi}.contract.json"))).expect("Contract"),
+    )
+    .expect("Contract JSON");
+    let summary: serde_json::Value = serde_json::from_slice(
+        &fs::read(active.join(format!("{wi}.summary.json"))).expect("Summary"),
+    )
+    .expect("Summary JSON");
+    record_work_item_governance_controls_with_runtime(
+        root,
+        wi,
+        &json!({"decisionEvidence": {
+            "schemaVersion":1, "decisionId":"contract-preflight-review", "decision":"confirm_review",
+            "workItemId":wi, "repositoryId":cockpit_repository::repository_id(root),
+            "contractDigest":cockpit_protocol::digest_json(&contract).expect("Contract digest"),
+            "preflightDecisionDigest":summary["preflightDecisionDigest"],
+            "repositorySnapshotDigest":summary["preflightRepositorySnapshotDigest"],
+            "recordedAt":chrono::Utc::now().to_rfc3339(),
+            "recordedBy":"agent:synthetic-fixture-owner",
+            "reason":"Synthetic owner review in a disposable fixture; no external identity claim."
+        }}),
+        &runtime(),
+    )
+    .expect("synthetic native review fixture");
+    checkpoint_work_item_with_caller(
+        root,
+        wi,
+        &runtime(),
+        Some(&TaskAuthorizationCaller {
+            schema_version: 1,
+            actor: "agent:worldline-ruled-fixture".into(),
+            authority_source: "synthetic:fixture-owner".into(),
+            assurance: AssuranceLevel::SelfDeclared,
+        }),
+    )
+    .expect("native checkpoint");
+    let observed = observe_offline_worldline_authority(root, wi, &runtime())
+        .expect("exact native WI and local rule source");
+    assert_eq!(observed.base_commit, base);
+    assert_eq!(observed.target_ref, target);
+    assert_eq!(observed.local_rule_remote, rule_url);
+    assert!(observed.rule_identity.as_str().starts_with("sha256:"));
+    let status = cockpit_repository::work_item_status_snapshot_with_runtime(root, wi, &runtime())
+        .expect("native status");
+    let grant = status.task_authorization.expect("reviewed synthetic grant");
+    let state = rules.path().join("worldline-state");
+    fs::create_dir(&state).expect("candidate sidecar");
+    OfflineWorldline::prepare(
+        root,
+        &state,
+        OfflinePlan {
+            work_item: wi.into(),
+            approval: grant.grant_id.expect("native grant ID").to_string(),
+            contract_digest: observed.contract_digest.to_string(),
+            rule_digest: observed.rule_identity.to_string(),
+            agent: grant.agent_actor,
+            operation: "op-native-document-fixture".into(),
+            base: observed.base_commit.clone(),
+            target_ref: observed.target_ref.clone(),
+            document: observed.document.clone(),
+            local_rule_remote: Some(observed.local_rule_remote.clone()),
+            max_bytes: 128,
+            expires_at_unix: 4_102_444_800,
+        },
+    )
+    .expect("Worldline reads the native WI document from Git");
+    for branch in ["a", "b"] {
+        assert_eq!(
+            fs::read(state.join(branch).join("document.md")).expect("candidate document"),
+            "通常の合成文書。\n".as_bytes()
+        );
+    }
+    assert_eq!(git(root, &["rev-parse", target]), base);
+    git(
+        root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/rules.git",
+        ],
+    );
+    let denied = observe_offline_worldline_authority(root, wi, &runtime())
+        .expect_err("changed local rule source cannot be used");
+    assert!(
+        denied.to_string().contains("worldline_rule_unavailable"),
+        "{denied}"
+    );
+    assert_eq!(git(root, &["rev-parse", target]), base);
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -243,9 +463,11 @@ fn a_document_claim_needs_native_owner_review_before_worldline_observation() {
     };
     checkpoint_work_item_with_caller(root, "WI-WORLDLINE-DOCUMENT", &runtime(), Some(&caller))
         .expect("native checkpoint after fixture review");
-    let admitted = observe_offline_worldline_authority(root, "WI-WORLDLINE-DOCUMENT", &runtime())
-        .expect("native observer accepts only the exact reviewed synthetic WI");
-    assert_eq!(admitted.target_ref, target);
-    assert_eq!(admitted.base_commit, base);
+    let denied = observe_offline_worldline_authority(root, "WI-WORLDLINE-DOCUMENT", &runtime())
+        .expect_err("reviewed WI still needs a synchronized local rule source");
+    assert!(
+        denied.to_string().contains("worldline_rule_unavailable"),
+        "{denied}"
+    );
     assert_eq!(git(root, &["rev-parse", target]), base);
 }

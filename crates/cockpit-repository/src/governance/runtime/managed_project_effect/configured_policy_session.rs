@@ -155,6 +155,10 @@ impl ConfiguredObjectPolicySession {
         })
     }
 
+    pub fn synchronized_identity(&self) -> Option<Digest> {
+        Some(self.synced.try_read().ok()?.identity.clone())
+    }
+
     pub(super) fn observe_local(
         &self,
         checkout: &Path,

@@ -1,5 +1,10 @@
 use crate::{
-    ObserverError, lifecycle_lock_guard, read_contract_document, read_json, validate_work_item_id,
+    ObserverError,
+    governance::{
+        effective_project_rule::observe_configured_local_rule_transport,
+        managed_project_effect::ConfiguredObjectPolicySession,
+    },
+    lifecycle_lock_guard, read_contract_document, read_json, validate_work_item_id,
     work_item_status_snapshot_with_runtime,
 };
 use cockpit_core::Digest;
@@ -18,6 +23,8 @@ pub struct OfflineWorldlineAuthorityObservation {
     pub base_commit: String,
     pub document: String,
     pub target_ref: String,
+    pub rule_identity: Digest,
+    pub local_rule_remote: String,
 }
 
 pub fn observe_offline_worldline_authority(
@@ -115,6 +122,28 @@ pub fn observe_offline_worldline_authority(
         {
             return Err(denied(&contract_path, "worldline_owner_review_missing"));
         }
+        let repository = status
+            .repository_id
+            .parse::<Digest>()
+            .map_err(|_| denied(&contract_path, "worldline_rule_unavailable"))?;
+        let (_, transport) = observe_configured_local_rule_transport(root)
+            .map_err(|_| denied(&contract_path, "worldline_rule_unavailable"))?;
+        if transport.repository_id != status.repository_id {
+            return Err(denied(&contract_path, "worldline_rule_unavailable"));
+        }
+        let session = ConfiguredObjectPolicySession::synchronize(root, &repository)
+            .map_err(|_| denied(&contract_path, "worldline_rule_unavailable"))?;
+        let target = session
+            .configured_publication_target()
+            .ok_or_else(|| denied(&contract_path, "worldline_rule_unavailable"))?;
+        let identity = session
+            .synchronized_identity()
+            .ok_or_else(|| denied(&contract_path, "worldline_rule_unavailable"))?;
+        if target.repository != transport.endpoint.as_str()
+            || target.base_branch != transport.full_ref
+        {
+            return Err(denied(&contract_path, "worldline_rule_unavailable"));
+        }
         Ok(OfflineWorldlineAuthorityObservation {
             repository_id: contract.repository_id,
             work_item_id: work_item_id.into(),
@@ -123,6 +152,8 @@ pub fn observe_offline_worldline_authority(
             base_commit: contract.base_revision,
             document: "document.md".into(),
             target_ref: format!("refs/worldline/offline/{work_item_id}"),
+            rule_identity: identity,
+            local_rule_remote: transport.url,
         })
     })
 }
