@@ -1311,6 +1311,15 @@ pub struct TaskAuthorizationCaller {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupWorkerRequest {
+    pub current_work_item: String,
+    pub caller: Option<TaskAuthorizationCaller>,
+}
+
+pub const CLEANUP_WORKER_REQUEST_LIMIT: u64 = 512;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskAuthorizationRequest {
     pub schema_version: u32,
     pub caller: TaskAuthorizationCaller,

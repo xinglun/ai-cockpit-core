@@ -224,16 +224,55 @@ fn dispatch_entry_with_reopen_observer(
             return;
         }
         Some(RefreshLocalCleanupDiscovery) => {
-            let exit_code = match (arguments.next(), arguments.next()) {
-                (Some(repo), None) => {
-                    if cockpit_repository::refresh_local_cleanup_discovery(std::path::Path::new(
+            let exit_code = match (arguments.next(), arguments.next(), arguments.next()) {
+                (Some(repo), None, None) => i32::from(
+                    cockpit_repository::refresh_local_cleanup_discovery(std::path::Path::new(
                         &repo,
                     ))
-                    .is_ok()
-                    {
-                        0
-                    } else {
-                        1
+                    .is_err(),
+                ),
+                (Some(repo), Some(mode), None) if mode == "--observe-prepared" => {
+                    use std::io::Read;
+                    let mut bytes = Vec::new();
+                    let cap = cockpit_protocol::CLEANUP_WORKER_REQUEST_LIMIT;
+                    let request = std::io::stdin()
+                        .lock()
+                        .take(cap + 1)
+                        .read_to_end(&mut bytes)
+                        .ok()
+                        .filter(|length| *length as u64 <= cap)
+                        .and_then(|_| {
+                            serde_json::from_slice::<cockpit_protocol::CleanupWorkerRequest>(&bytes)
+                                .ok()
+                        });
+                    match (request, runtime_identity::load_current()) {
+                        (Some(request), Ok(runtime)) => {
+                            let root = std::path::Path::new(&repo);
+                            let _ = cockpit_repository::reconcile_local_cleanup_in_worker(
+                                root, &runtime,
+                            );
+                            i32::from(cockpit_repository::recheck_hosted_cleanup_in_worker(
+                                root, &request, &runtime,
+                                &cockpit_agent::hosted_review_api::observe_registered_hosted_handoff,
+                            ).is_err())
+                        }
+                        _ => 2,
+                    }
+                }
+                (Some(repo), Some(mode), None) if mode == "--observe" => {
+                    let result = runtime_identity::load_current().and_then(|runtime| {
+                        cockpit_repository::reconcile_local_cleanup_in_worker(
+                            std::path::Path::new(&repo),
+                            &runtime,
+                        )
+                        .map_err(Into::into)
+                    });
+                    match result {
+                        Ok(report) => {
+                            println!("{report}");
+                            0
+                        }
+                        Err(_) => 1,
                     }
                 }
                 _ => 2,

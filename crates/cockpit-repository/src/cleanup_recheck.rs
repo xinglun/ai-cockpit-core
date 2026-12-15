@@ -135,30 +135,47 @@ fn scan_page<T>(ids: Vec<T>, mut visit: impl FnMut(T) -> PageVisit) -> bool {
     deferred
 }
 
-pub(super) fn after_prepared_start(
+pub(super) fn observe_local_cleanup_in_worker(
     root: &Path,
-    current_work_item: &str,
     runtime: &RuntimeContext,
-    caller: Option<&TaskAuthorizationCaller>,
-    state: &str,
 ) -> Option<CleanupRecheckReport> {
-    after_prepared_start_with(
+    const WORKER_OBSERVATION_BUDGET: Duration = Duration::from_secs(3);
+    scan_cleanup(
         root,
-        current_work_item,
+        "",
         runtime,
-        caller,
-        state,
-        |git, bound, budget| {
+        None,
+        cockpit_core::ActiveWorkItemSummaryState::Checkpointed.as_str(),
+        Instant::now() + WORKER_OBSERVATION_BUDGET,
+        None,
+    )
+}
+
+pub(super) fn observe_bound_provider_cleanup_in_worker(
+    root: &Path,
+    request: &cockpit_protocol::CleanupWorkerRequest,
+    runtime: &RuntimeContext,
+) -> Option<CleanupRecheckReport> {
+    const PROVIDER_WORKER_BUDGET: Duration = Duration::from_secs(5);
+    scan_cleanup(
+        root,
+        &request.current_work_item,
+        runtime,
+        request.caller.as_ref(),
+        cockpit_core::ActiveWorkItemSummaryState::Checkpointed.as_str(),
+        Instant::now() + PROVIDER_WORKER_BUDGET,
+        Some(&|git, bound, budget| {
             git.observe_bound_remote_branch_with_timeout(
                 &bound.remote,
                 &bound.fetch_url,
                 &bound.subject.full_ref,
                 budget,
             )
-        },
+        }),
     )
 }
 
+#[cfg(test)]
 pub(super) fn after_prepared_start_with(
     root: &Path,
     current_work_item: &str,
@@ -182,6 +199,7 @@ pub(super) fn after_prepared_start_with(
     )
 }
 
+#[cfg(test)]
 pub(super) fn after_prepared_start_before(
     root: &Path,
     current_work_item: &str,
@@ -194,6 +212,32 @@ pub(super) fn after_prepared_start_before(
         &BoundCleanupObservation,
         Duration,
     ) -> cockpit_git::RemoteBranchObservation,
+) -> Option<CleanupRecheckReport> {
+    scan_cleanup(
+        root,
+        current_work_item,
+        runtime,
+        caller,
+        state,
+        deadline,
+        Some(&observe),
+    )
+}
+
+type RemoteObserver<'a> = &'a dyn Fn(
+    &cockpit_git::GitRepository,
+    &BoundCleanupObservation,
+    Duration,
+) -> cockpit_git::RemoteBranchObservation;
+
+fn scan_cleanup(
+    root: &Path,
+    current_work_item: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    state: &str,
+    deadline: Instant,
+    observe: Option<RemoteObserver<'_>>,
 ) -> Option<CleanupRecheckReport> {
     let scan = || {
         let Ok(layout) = super::status_projection::discover_worktree_layout(root) else {
@@ -369,9 +413,12 @@ pub(super) fn after_prepared_start_before(
                 });
                 return PageVisit::Continue;
             }
+            let Some(observe) = observe else {
+                return PageVisit::Continue;
+            };
             let (confirmation, attempted, local_observation_reason) = if Instant::now() < deadline {
                 let (observed, attempted, local_reason) =
-                    observe_pending(&context, &id, candidate, &store, deadline, &observe);
+                    observe_pending(&context, &id, candidate, &store, deadline, observe);
                 (Some(observed), attempted, local_reason)
             } else {
                 (None, false, None)
@@ -600,11 +647,7 @@ fn observe_pending(
     candidate: CleanupCandidate,
     store: &pending::PendingStore,
     deadline: Instant,
-    observe: &impl Fn(
-        &cockpit_git::GitRepository,
-        &BoundCleanupObservation,
-        Duration,
-    ) -> cockpit_git::RemoteBranchObservation,
+    observe: RemoteObserver<'_>,
 ) -> (pending::Confirmation, bool, Option<LocalObservationReason>) {
     use crate::resource_lifecycle::cleanup_observation::{
         bind_retained_cleanup_observation, cleanup_observation_binding_is_current,

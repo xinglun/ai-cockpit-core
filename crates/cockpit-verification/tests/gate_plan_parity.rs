@@ -109,8 +109,7 @@ fn repository_gate_ids_are_sorted_unique_and_acyclic() {
     out_of_order.gates.swap(0, 1);
 
     let mut duplicate = repository_manifest();
-    let mut duplicate_gate = duplicate.gates[0].clone();
-    duplicate_gate.command = vec!["true".into()];
+    let duplicate_gate = duplicate.gates[0].clone();
     duplicate.gates.insert(1, duplicate_gate);
 
     for fixture in [out_of_order, duplicate] {

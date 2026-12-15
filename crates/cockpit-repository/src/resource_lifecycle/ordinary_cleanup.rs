@@ -1392,7 +1392,9 @@ fn ordinary_cleanup_within_budget(
     let predecessor =
         ordinary_cleanup_receipt_head(&root, work_item_id, &binding, &binding_digest)?;
     let (observation, hold_code) = if already_absent_only {
-        lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id)?;
+        let readiness = lifecycle_lock.require_cleanup_observation_ready(&root, work_item_id);
+        let writer_ready = readiness.is_ok();
+        readiness?;
         if !authorized {
             return Err(optional_absence_hold(
                 &root,
@@ -1418,6 +1420,7 @@ fn ordinary_cleanup_within_budget(
         let landed =
             require_durable_local_cleanup(&root, &binding, &OrdinaryCleanupHead::Bound).is_ok();
         if !ordinary_cleanup_may_record_observed_absence!(
+            writer_ready,
             authorized,
             landed,
             branch_absent,

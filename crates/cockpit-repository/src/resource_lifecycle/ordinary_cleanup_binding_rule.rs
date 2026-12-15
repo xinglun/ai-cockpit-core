@@ -22,8 +22,8 @@ pub(super) use {
 };
 
 macro_rules! ordinary_cleanup_may_record_observed_absence {
-    ($authorized:expr, $landed:expr, $branch_absent:expr, $worktree_absent:expr) => {
-        $authorized && $landed && $branch_absent && $worktree_absent
+    ($writer_ready:expr, $authorized:expr, $landed:expr, $branch_absent:expr, $worktree_absent:expr) => {
+        $writer_ready && $authorized && $landed && $branch_absent && $worktree_absent
     };
 }
 

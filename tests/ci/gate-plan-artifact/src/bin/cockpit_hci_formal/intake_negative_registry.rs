@@ -142,6 +142,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &ORDINARY_CLEANUP_ABSENCE_NEGATIVE,
     ),
     (
+        "cockpit_verus_negative_background_observation",
+        "negativeHostedBackgroundObservation",
+        &HOSTED_BACKGROUND_OBSERVATION,
+    ),
+    (
         "cockpit_verus_cleanup_budget_negative",
         "negativeExpiredCleanupObservation",
         &START_CLEANUP_BUDGET_NEGATIVE,

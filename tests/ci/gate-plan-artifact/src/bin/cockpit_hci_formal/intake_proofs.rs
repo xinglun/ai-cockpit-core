@@ -1155,7 +1155,7 @@ const ORDINARY_CLEANUP_ABSENCE_NEGATIVE: ProofRegistration = ProofRegistration {
     path: ORDINARY_CLEANUP_APPLY_BINDING.path,
     positive: "ordinary_cleanup_apply_binding::only_exact_proven_absence_may_produce_the_observation_receipt",
     negative: "ordinary_cleanup_apply_binding::partial_absence_or_unbound_authority_cannot_be_recorded_as_complete",
-    assertion: "assert(partial || unbound)",
+    assertion: "assert(partial || unbound || writer_busy)",
 };
 
 const ORDINARY_CLEANUP_DRAFT_NEGATIVE: ProofRegistration = ProofRegistration {
@@ -1922,6 +1922,12 @@ pub(super) const HOSTED_HANDOFF_PUBLICATION: ProofRegistration = ProofRegistrati
     positive: "hosted_handoff_publication::exact_open_review_and_unchanged_local_binding_admit_publication",
     negative: "hosted_handoff_publication::changed_local_binding_cannot_publish_an_open_review",
     assertion: "assert(publish)",
+};
+const HOSTED_BACKGROUND_OBSERVATION: ProofRegistration = ProofRegistration {
+    path: HOSTED_HANDOFF_PUBLICATION.path,
+    positive: "hosted_handoff_publication::only_current_background_binding_may_record",
+    negative: "hosted_handoff_publication::expired_or_stale_background_observation_can_record",
+    assertion: "assert(stale || expired)",
 };
 pub(super) const HOSTED_HANDOFF_PUBLICATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/cleanup_recheck/hosted_handoff.rs",

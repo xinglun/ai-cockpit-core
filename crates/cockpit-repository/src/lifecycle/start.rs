@@ -995,13 +995,19 @@ fn start_work_item_with_preparation_internal(
         if let Some(advisory) = &mut start.start_advisory {
             advisory.continuation = Some(continuation.clone());
         }
-        schedule_start_cleanup(root, declaration.prepare, false, schedule_discovery);
-        return Ok(serde_json::json!({
+        let report = serde_json::json!({
             "state":"implementation_active", "start":start,
             "usageTracking":usage_tracking,
             "sourceAmendment":null, "preflight":null, "checkpoint":null,
             "continuation":continuation,
-        }));
+        });
+        return Ok(finish_start_and_schedule_cleanup(
+            report,
+            root,
+            declaration.prepare,
+            false,
+            schedule_discovery,
+        ));
     }
     let contract_path = root
         .join(".ai/work-items/active")
@@ -1119,15 +1125,6 @@ fn start_work_item_with_preparation_internal(
             "mcp": {"tool": "work_item_status", "arguments": {"workItemId": work_item_id}},
         });
     }
-    if let Some(scan) = super::super::cleanup_recheck::after_prepared_start(
-        root,
-        work_item_id,
-        runtime,
-        caller,
-        state,
-    ) {
-        report["cleanupRecheck"] = serde_json::json!(scan);
-    }
     if checkpointed
         && let Some(observe) = hosted_observer
         && let Some(handoff) = super::super::cleanup_recheck::hosted_handoff::recheck_after_start(
@@ -1140,8 +1137,13 @@ fn start_work_item_with_preparation_internal(
     {
         report["hostedHandoffRecheck"] = serde_json::json!(handoff);
     }
-    schedule_start_cleanup(root, declaration.prepare, checkpointed, schedule_discovery);
-    Ok(report)
+    Ok(finish_start_and_schedule_cleanup(
+        report,
+        root,
+        declaration.prepare,
+        checkpointed,
+        schedule_discovery,
+    ))
 }
 
 fn prepared_start_exit_projection(
@@ -1203,15 +1205,21 @@ fn prepared_start_blocked_projection_keeps_preflight_actions() {
     assert_eq!(continuation["cli"]["preflight"]["argv"][0], "preflight");
 }
 
-fn schedule_start_cleanup(
+fn finish_start_and_schedule_cleanup<T>(
+    report: T,
     root: &Path,
     prepare: bool,
     checkpointed: bool,
     schedule: &dyn Fn(&Path),
-) {
-    if super::start_cleanup_rule::may_schedule_start_cleanup!(prepare, checkpointed) {
+) -> T {
+    use super::start_cleanup_rule::{
+        finish_start_and_schedule_cleanup, may_schedule_start_cleanup,
+    };
+    let (report, scheduled) = finish_start_and_schedule_cleanup!(report, prepare, checkpointed);
+    if scheduled {
         schedule(root);
     }
+    report
 }
 
 fn resume_journal_activation(

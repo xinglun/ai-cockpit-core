@@ -203,7 +203,7 @@ where
         hosted
             .handle(request, raw, repo, runtime)
             .unwrap_or_else(|| {
-                handle_repo_stdio_request(request, raw, repo, runtime, None, None, &|_| {})
+                handle_repo_stdio_request(request, raw, repo, runtime, None, None, &|_, _, _| {})
             })
     })
 }

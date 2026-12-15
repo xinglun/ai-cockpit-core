@@ -56,7 +56,7 @@ Runtime 执行 checkpoint 或 finish 时会检查活动 Summary 的当前状态�
 任务分支和 worktree 是否已移除，回执仅覆盖这两项本地观测。GitLab MR 的评审、合并和远端
 分支删除以团队的 GitLab 记录为准。
 
-准备式启动成功后，AI Cockpit 也可以记录普通本地清理中两个已不存在的资源。原已关闭的 WI 仍须允许记账，精确关闭记录须到达所选开发基线，Git 须确认绑定的分支和工作树都不存在。忙碌、未知或只缺一项时，不写成功回执，也不阻塞新 WI。这条观测不会删除资源。
+checkpoint 成功后，后台 Runtime 也可以记录普通本地清理中两个已不存在的资源。原已关闭的 WI 仍须允许记账，精确关闭记录须到达所选开发基线，Git 须确认绑定的分支和工作树都不存在。忙碌、未知或只缺一项时，不写成功回执，也不阻塞新 WI。这条观测不会删除资源。
 自动回执将来源标记为 `observed_already_absent`，不修改旧回执。
 
 ## 外部资源绑定流程
@@ -71,12 +71,14 @@ verify → finish → push → reviewed PR 与 hosted checks → merge
 → record finalize receipt → finalize-verify → close → clean closure/control context
 ```
 
-清理复查只在准备式启动成功进入 `checkpointed` 后执行；草稿或被拒绝的启动不会触发复查。但不带准备的启动成功后，或 CLI 显式建立检查点成功后，可以另行安排刷新本地发现索引。这项刷新不访问远端，也不删除资源。
+checkpoint 成功后，Runtime 可以安排后台复查旧 WI。草稿或被拒绝的启动不调度，
+新 WI 不等待旧任务清理。共享仓库的工作树使用非阻塞扫描锁；遇到锁占用、中断或无法确认，
+旧任务保持待确认，不视为清理完成，也不授予删除权限。
 
-准备式启动结果中的 `cleanupRecheck.items[].localObservationReason` 为
-`awaiting_retained_receipt` 时，表示原 Work Item 还缺少首份与其准确绑定的 `Retained` 回执；
-为 `local_binding_blocked` 时，表示无法确认本地绑定。这两种情况都未查询该 Work Item 的远端，
-也不会自动关闭或删除。先查看原 Work Item 的状态，只使用当前提示的原生操作，且仍须满足该操作的授权条件。
+准备式启动的后台任务可以只读观察已准确绑定的托管目标或远端 ref；CLI 显式 checkpoint
+只安排本地发现和观测。每次仍以原 WI 的当前权限、身份和目的地绑定为准，新 WI 不授予
+旧任务额外权限。凭据不足、远端未公布 ref 或无法确认都不是删除证据。结果看原 WI 的
+状态；读取状态不会访问远端，也不会重试清理。
 
 合并和必要验收后，由有权操作的人按已接受的计划执行精确 provider cleanup。Runtime 不删除
 branch/worktree：`finalize` 只记录观察到的绑定 identity receipt，`finalize-verify` 在 close 前校验结果。

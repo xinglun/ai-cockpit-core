@@ -435,8 +435,8 @@ pub(super) fn run_with_hosts(
                 },
                 &runtime_context,
                 task_caller.as_ref(),
-                &schedule_local_cleanup_discovery,
-                Some(&cockpit_agent::hosted_review_api::observe_registered_hosted_handoff),
+                &|repo| schedule_prepared_cleanup(repo, &id, task_caller.as_ref()),
+                None,
             )
             .context("start work item with complete declaration")?;
             let mut output = if prepare {
@@ -2223,7 +2223,7 @@ pub(super) fn run_with_hosts(
                 &runtime_context,
                 gitlab_host,
                 reopen_observer,
-                schedule_local_cleanup_discovery,
+                schedule_prepared_cleanup,
             )
             .context("serve MCP")?;
         }

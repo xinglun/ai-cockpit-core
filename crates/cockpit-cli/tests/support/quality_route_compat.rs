@@ -354,8 +354,7 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
             "covers" => gates[0]["covers"] = json!([]),
             "order" => gates.swap(0, 1),
             "duplicate" => {
-                let mut duplicate = gates[0].clone();
-                duplicate["command"] = json!(["true"]);
+                let duplicate = gates[0].clone();
                 gates.insert(1, duplicate);
             }
             "cycle" => {

@@ -67,7 +67,8 @@ fn main() {
         std::process::exit(3);
     }
     use std::io::Write;
-    let file = std::env::var_os("COCKPIT_TEST_HOSTED_RESPONSE").unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let file = executable.parent().unwrap().parent().unwrap().join("review.json");
     let calls = std::path::Path::new(&file).with_extension("calls");
     std::fs::OpenOptions::new().create(true).append(true).open(calls).unwrap()
         .write_all(b"get\n").unwrap();
@@ -289,16 +290,30 @@ fn main() {
         ],
     );
     assert_eq!(deferred["state"], "checkpointed", "{deferred:#}");
-    assert_eq!(
-        deferred["hostedHandoffRecheck"]["workItemId"], id,
+    assert!(
+        deferred.get("hostedHandoffRecheck").is_none(),
         "{deferred:#}"
     );
-    assert_eq!(
-        deferred["hostedHandoffRecheck"]["observation"],
-        "observation_unconfirmed"
-    );
-    assert_eq!(deferred["hostedHandoffRecheck"]["recorded"], true);
     let calls_file = response.with_extension("calls");
+    let observe_status = |predicate: &dyn Fn(&serde_json::Value) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
+            let observation = &status["hostedHandoff"];
+            if calls_file.is_file() && predicate(observation) {
+                return observation.clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background hosted observation did not reach expected state: {status:#}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    };
+    let deferred_observation = observe_status(&|status| {
+        status["observation"] == "observation_unconfirmed" && status["latestProbe"] == "unconfirmed"
+    });
+    assert_eq!(deferred_observation["workItemId"], id);
     let calls_before = fs::read(&calls_file).unwrap();
     let saved = cli(&original, &["work-item", "status", "--id", id, "--json"]);
     assert_eq!(
@@ -328,7 +343,10 @@ fn main() {
         ],
     );
     assert_eq!(resumed["state"], "checkpointed", "{resumed:#}");
-    let found = &resumed["hostedHandoffRecheck"];
+    assert!(resumed.get("hostedHandoffRecheck").is_none(), "{resumed:#}");
+    let found = observe_status(&|status| {
+        status["observation"]["verified_landing"]["landingRevision"] == landing
+    });
     assert_eq!(found["workItemId"], id, "{resumed:#}");
     assert_eq!(
         found["observation"]["verified_landing"]["landingRevision"],
@@ -368,7 +386,11 @@ fn main() {
         ],
     );
     assert_eq!(offline_again["state"], "checkpointed", "{offline_again:#}");
-    let deferred_probe = &offline_again["hostedHandoffRecheck"];
+    assert!(
+        offline_again.get("hostedHandoffRecheck").is_none(),
+        "{offline_again:#}"
+    );
+    let deferred_probe = observe_status(&|status| status["latestProbe"] == "unconfirmed");
     assert_eq!(
         deferred_probe["observation"]["verified_landing"]["landingRevision"], landing,
         "{deferred_probe:#}"
@@ -430,7 +452,11 @@ fn main() {
         ],
     );
     assert_eq!(rejected["state"], "checkpointed", "{rejected:#}");
-    let rejected_probe = &rejected["hostedHandoffRecheck"];
+    assert!(
+        rejected.get("hostedHandoffRecheck").is_none(),
+        "{rejected:#}"
+    );
+    let rejected_probe = observe_status(&|status| status["latestProbe"] == "rejected");
     assert_eq!(rejected_probe["observation"], "observation_unconfirmed");
     assert_eq!(rejected_probe["latestProbe"], "rejected");
     assert!(rejected_probe["landingEvidence"].is_null());

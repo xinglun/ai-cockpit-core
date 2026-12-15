@@ -1830,10 +1830,10 @@ fn ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands() {
         None,
         &schedule,
     )
-    .expect("normal no-network start schedules ordinary recovery");
+    .expect("draft does not schedule ordinary recovery");
     assert_eq!(started["state"], "implementation_active");
-    assert_eq!(scheduled.get(), 1);
-    assert!(!cockpit_repository::local_cleanup_discovery_needs_refresh(
+    assert_eq!(scheduled.get(), 0);
+    assert!(cockpit_repository::local_cleanup_discovery_needs_refresh(
         root
     ));
     assert!(
@@ -1851,7 +1851,10 @@ fn ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands() {
     )
     .expect("normal prepared continuation");
     assert_eq!(prepared["state"], "checkpointed", "{prepared:#}");
-    let recheck = &prepared["cleanupRecheck"];
+    assert_eq!(scheduled.get(), 1);
+    assert!(prepared.get("cleanupRecheck").is_none(), "{prepared:#}");
+    let recheck = &cockpit_repository::reconcile_local_cleanup_in_worker(&next, &runtime)
+        .expect("runtime worker probes the old Work Item separately");
     assert_eq!(
         recheck["networkObservation"], "not_attempted",
         "{recheck:#}"

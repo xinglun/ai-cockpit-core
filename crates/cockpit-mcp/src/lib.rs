@@ -586,7 +586,7 @@ pub fn handle_request_for_repo_with_gitlab(
         runtime,
         gitlab_host,
         None,
-        &|_| {},
+        &|_, _, _| {},
     )
 }
 
@@ -602,7 +602,7 @@ pub fn handle_request_for_repo_with_reopen_observer(
         runtime,
         None,
         reopen_observer,
-        &|_| {},
+        &|_, _, _| {},
     )
 }
 
@@ -612,7 +612,7 @@ fn handle_request_for_repo_with_cleanup_discovery(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
-    schedule_discovery: &dyn Fn(&Path),
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> Value {
     if request.get("method").and_then(Value::as_str) != Some("tools/call") {
         return handle_request(request, runtime);
@@ -1182,7 +1182,7 @@ fn work_item_start(
     input: WorkItemStartInput<'_>,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     runtime: &cockpit_protocol::RuntimeContext,
-    schedule_discovery: &dyn Fn(&Path),
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> Result<Value, String> {
     validate_id(input.work_item_id)?;
     let options = cockpit_repository::WorkItemStartOptions {
@@ -1210,8 +1210,8 @@ fn work_item_start(
         },
         runtime,
         caller,
-        schedule_discovery,
-        Some(&cockpit_agent::hosted_review_api::observe_registered_hosted_handoff),
+        &|scheduled_repo| schedule_discovery(scheduled_repo, input.work_item_id, caller),
+        None,
     )
     .map_err(|error| error.to_string())
 }
@@ -2089,7 +2089,14 @@ pub fn serve_with_repo_and_gitlab<R: BufRead, W: Write>(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
 ) -> io::Result<()> {
-    serve_with_repo_gitlab_and_cleanup_discovery(reader, writer, repo, runtime, gitlab_host, |_| {})
+    serve_with_repo_gitlab_and_cleanup_discovery(
+        reader,
+        writer,
+        repo,
+        runtime,
+        gitlab_host,
+        |_, _, _| {},
+    )
 }
 
 pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
@@ -2098,7 +2105,7 @@ pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
-    schedule_discovery: impl Fn(&Path),
+    schedule_discovery: impl Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> io::Result<()> {
     serve_with_repo_and_observers(
         reader,
@@ -2118,7 +2125,7 @@ pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
-    schedule_discovery: impl Fn(&Path),
+    schedule_discovery: impl Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> io::Result<()> {
     serve_repo_requests(reader, writer, |request, raw| {
         handle_repo_stdio_request(
@@ -2140,7 +2147,7 @@ fn handle_repo_stdio_request(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
-    schedule_discovery: &dyn Fn(&Path),
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> Value {
     legacy_wire_error(request, raw).unwrap_or_else(|| {
         handle_request_for_repo_with_cleanup_discovery(
@@ -2270,10 +2277,10 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint() {
+    fn cleanup_discovery_requires_committed_checkpoint() {
         for (prepare, scope, expected_state, expected_calls) in [
             (true, vec!["README.md"], Some("checkpointed"), 1),
-            (false, vec!["README.md"], Some("implementation_active"), 1),
+            (false, vec!["README.md"], Some("implementation_active"), 0),
             (true, Vec::new(), None, 0),
         ] {
             let directory = tempfile::tempdir().unwrap();
@@ -2324,7 +2331,8 @@ mod tests {
                 root,
                 &runtime,
                 None,
-                |scheduled_root| {
+                |scheduled_root, scheduled_work_item, _| {
+                    assert_eq!(scheduled_work_item, "WI-DISCOVERY-HOST");
                     assert_eq!(scheduled_root, root);
                     let written_summary: ::serde_json::Value = ::serde_json::from_slice(
                         &std::fs::read(

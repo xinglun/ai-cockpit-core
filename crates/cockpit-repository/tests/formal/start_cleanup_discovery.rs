@@ -8,7 +8,7 @@ mod page_visit_rule;
 mod rule;
 
 use page_visit_rule::{PageVisit, cleanup_observation_page_visit};
-use rule::may_schedule_start_cleanup;
+use rule::{finish_start_and_schedule_cleanup, may_schedule_start_cleanup};
 
 verus! {
     #[verifier::external_type_specification]
@@ -16,10 +16,19 @@ verus! {
 
     fn cleanup_schedule_decision(prepare: bool, checkpointed: bool) -> (schedule: bool)
         ensures
-            !prepare ==> schedule,
-            prepare ==> schedule == checkpointed,
+            schedule == (prepare && checkpointed),
     {
         may_schedule_start_cleanup!(prepare, checkpointed)
+    }
+
+    fn current_start_reply_is_not_conditioned_on_cleanup(
+        reply: u64, prepare: bool, checkpointed: bool,
+    ) -> (out: (u64, bool))
+        ensures
+            out.0 == reply,
+            out.1 == (prepare && checkpointed),
+    {
+        finish_start_and_schedule_cleanup!(reply, prepare, checkpointed)
     }
 
     fn expired_observation_cannot_spawn(has_time_remaining: bool) -> (can_spawn: bool)
@@ -49,8 +58,9 @@ verus! {
     #[cfg(cockpit_verus_negative)]
     fn a_prepared_start_can_schedule_before_checkpoint() {
         let scheduled = cleanup_schedule_decision(true, false);
+        let drafted = cleanup_schedule_decision(false, false);
         proof {
-            assert(scheduled);
+            assert(scheduled || drafted);
         }
     }
 }

@@ -154,6 +154,39 @@ pub fn local_cleanup_discovery_needs_refresh(root: &std::path::Path) -> bool {
 pub fn refresh_local_cleanup_discovery(root: &std::path::Path) -> Result<(), ObserverError> {
     cleanup_recheck::refresh_cleanup_discovery(root)
 }
+
+pub fn recheck_hosted_cleanup_in_worker(
+    root: &std::path::Path,
+    request: &cockpit_protocol::CleanupWorkerRequest,
+    runtime: &RuntimeContext,
+    observer: &HostedHandoffObserver<'_>,
+) -> Result<serde_json::Value, ObserverError> {
+    validate_work_item_id(&request.current_work_item)?;
+    let provider =
+        cleanup_recheck::observe_bound_provider_cleanup_in_worker(root, request, runtime);
+    let hosted = cleanup_recheck::hosted_handoff::recheck_after_start(
+        root,
+        &request.current_work_item,
+        runtime,
+        request.caller.as_ref(),
+        observer,
+    );
+    Ok(serde_json::json!({"providerCleanup": provider, "hostedHandoff": hosted}))
+}
+
+pub fn reconcile_local_cleanup_in_worker(
+    root: &std::path::Path,
+    runtime: &RuntimeContext,
+) -> Result<serde_json::Value, ObserverError> {
+    refresh_local_cleanup_discovery(root)?;
+    serde_json::to_value(cleanup_recheck::observe_local_cleanup_in_worker(
+        root, runtime,
+    ))
+    .map_err(|source| ObserverError::State {
+        path: root.into(),
+        message: format!("encode cleanup observation: {source}"),
+    })
+}
 mod status_projection;
 mod task_authorization;
 pub use task_authorization::{

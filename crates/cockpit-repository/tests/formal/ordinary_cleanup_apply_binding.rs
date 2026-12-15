@@ -38,11 +38,11 @@ verus! {
     }
 
     fn only_exact_proven_absence_may_produce_the_observation_receipt(
-        authorized: bool, landed: bool, branch_absent: bool, worktree_absent: bool,
+        writer_ready: bool, authorized: bool, landed: bool, branch_absent: bool, worktree_absent: bool,
     ) -> (allowed: bool)
-        ensures allowed == (authorized && landed && branch_absent && worktree_absent),
+        ensures allowed == (writer_ready && authorized && landed && branch_absent && worktree_absent),
     {
-        ordinary_cleanup_may_record_observed_absence!(authorized, landed, branch_absent, worktree_absent)
+        ordinary_cleanup_may_record_observed_absence!(writer_ready, authorized, landed, branch_absent, worktree_absent)
     }
 
     fn only_exact_unpublished_names_can_be_skipped(
@@ -63,10 +63,11 @@ verus! {
 
     #[cfg(cockpit_verus_negative_ordinary_absence)]
     fn partial_absence_or_unbound_authority_cannot_be_recorded_as_complete() {
-        let partial = only_exact_proven_absence_may_produce_the_observation_receipt(true, true, false, true);
-        let unbound = only_exact_proven_absence_may_produce_the_observation_receipt(false, true, true, true);
+        let partial = only_exact_proven_absence_may_produce_the_observation_receipt(true, true, true, false, true);
+        let unbound = only_exact_proven_absence_may_produce_the_observation_receipt(true, false, true, true, true);
+        let writer_busy = only_exact_proven_absence_may_produce_the_observation_receipt(false, true, true, true, true);
         proof {
-            assert(partial || unbound);
+            assert(partial || unbound || writer_busy);
         }
     }
 
