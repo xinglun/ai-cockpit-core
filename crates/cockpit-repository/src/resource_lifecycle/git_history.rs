@@ -378,13 +378,27 @@ fn exact_object_export_command(source: &Path, transport: &Path) -> Result<Comman
         post_merge_sync_error(source, "cannot bind the exact Windows Git object directory")
     })?;
     #[cfg(windows)]
-    let operand = std::ffi::OsStr::new(operand.as_ref());
+    let operand: &str = operand.as_ref();
     #[cfg(not(windows))]
-    let operand = object_dir.as_os_str();
+    let operand = object_dir.to_str().ok_or_else(|| {
+        post_merge_sync_error(
+            source,
+            "cannot encode the exact Git alternate object directory",
+        )
+    })?;
+    let mut alternate = String::with_capacity(operand.len() + 2);
+    alternate.push('"');
+    for ch in operand.chars() {
+        if matches!(ch, '"' | '\\') {
+            alternate.push('\\');
+        }
+        alternate.push(ch);
+    }
+    alternate.push('"');
     let mut export = historical_transport_git(transport);
     export
         .args(["pack-objects", "--revs", "--stdout"])
-        .env("GIT_OBJECT_DIRECTORY", operand)
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate)
         .env("GIT_NO_LAZY_FETCH", "1");
     Ok(export)
 }
@@ -521,13 +535,26 @@ mod windows_transport_spawn_tests {
                 .to_str()
                 .is_some_and(|text| text.starts_with("--git-dir"))
         }));
-        let object_dir = command
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| { key == "GIT_OBJECT_DIRECTORY" && value.is_none() })
+        );
+        let alternate = command
             .get_envs()
-            .find_map(|(key, value)| (key == "GIT_OBJECT_DIRECTORY").then_some(value).flatten())
-            .expect("exact object store in the export environment");
-        assert_eq!(
-            Path::new(object_dir).canonicalize().unwrap(),
-            source.join(".git/objects")
+            .find_map(|(key, value)| {
+                (key == "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+                    .then_some(value)
+                    .flatten()
+            })
+            .expect("only export resolves objects through the long alternate");
+        assert!(alternate.to_string_lossy().starts_with('"'));
+        assert!(alternate.to_string_lossy().ends_with("/.git/objects\""));
+        let importing = historical_transport_git(scratch.path());
+        assert!(
+            importing.get_envs().any(|(key, value)| {
+                key == "GIT_ALTERNATE_OBJECT_DIRECTORIES" && value.is_none()
+            })
         );
         assert!(
             command
