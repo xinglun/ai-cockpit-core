@@ -310,8 +310,9 @@ fn run_check_with_evidence(
             )
         },
     )?;
+    let (executable, args) = registered_runner::warning_wrapped(id, executable, args)?;
     let command =
-        VerificationCommand::new(id, executable, args, VerificationReusePolicy::NeverReuse)
+        VerificationCommand::new(id, &executable, args, VerificationReusePolicy::NeverReuse)
             .with_current_dir(repo)
             .with_timeout_seconds(timeout)
             .with_environment(environment);

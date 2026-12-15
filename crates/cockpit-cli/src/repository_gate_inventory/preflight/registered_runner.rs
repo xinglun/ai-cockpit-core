@@ -1,5 +1,5 @@
 use crate::native_gate_execution::mixed_governance_paired_gate as paired;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use std::{path::Path, time::Duration};
 
 pub(super) fn run_specialized(
@@ -37,11 +37,88 @@ pub(super) fn run_specialized(
     Ok(Some(()))
 }
 
+pub(super) fn warning_wrapped(
+    id: &str,
+    cargo: &str,
+    args: Vec<String>,
+) -> Result<(String, Vec<String>)> {
+    if id != "v1_behavioral_corpus_pre_push" {
+        return Ok((cargo.to_owned(), args));
+    }
+    ensure!(
+        args == [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-core",
+            "--test",
+            "conformance"
+        ],
+        "v1 corpus requires the registered full conformance target"
+    );
+    let runtime = std::env::current_exe()?
+        .into_os_string()
+        .into_string()
+        .ok()
+        .context("v1 warning gate Runtime path is not UTF-8")?;
+    let mut wrapped = ["__no-warnings", "--require-test-result", "--", cargo]
+        .map(str::to_owned)
+        .to_vec();
+    wrapped.extend(args);
+    wrapped.extend(["--".into(), "--test-threads=1".into()]);
+    Ok((runtime, wrapped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::run_cargo_test_check_with_executable;
     use cockpit_verification::gate_plan::{REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest};
     use std::ffi::{OsStr, OsString};
+
+    #[test]
+    fn v1_corpus_uses_the_exact_serial_warning_gate() {
+        let id = "v1_behavioral_corpus_pre_push";
+        let cargo = "/fixture/pinned-cargo";
+        let args = [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-core",
+            "--test",
+            "conformance",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let (runtime, wrapped) = super::warning_wrapped(id, cargo, args.clone()).unwrap();
+        assert_eq!(
+            std::path::PathBuf::from(runtime),
+            std::env::current_exe().unwrap()
+        );
+        assert_eq!(
+            wrapped,
+            [
+                "__no-warnings",
+                "--require-test-result",
+                "--",
+                cargo,
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-core",
+                "--test",
+                "conformance",
+                "--",
+                "--test-threads=1",
+            ]
+        );
+        let mut changed = args.clone();
+        changed.push("--no-run".into());
+        assert!(super::warning_wrapped(id, cargo, changed).is_err());
+        assert_eq!(
+            super::warning_wrapped("unrelated", cargo, args.clone()).unwrap(),
+            (cargo.into(), args)
+        );
+    }
 
     #[test]
     fn candidate_preflight_rejects_paired_id_with_wrong_test_tuple_before_launch() {

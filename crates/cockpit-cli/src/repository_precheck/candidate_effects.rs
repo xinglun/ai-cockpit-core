@@ -587,6 +587,54 @@ mod tests {
     }
 
     #[test]
+    fn candidate_preflight_covers_the_workflow_v1_oracle() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let paths = [".github/workflows/ci.yml".to_owned()];
+        let gates = selected(&manifest, &manifest, &paths).unwrap();
+        let plan = behavior_evidence::Plan::discover(&manifest, &gates, &paths, MANIFEST);
+        let selected = plan.commands().collect::<Vec<_>>();
+        let oracle = selected
+            .iter()
+            .find(|(id, _)| *id == "v1_behavioral_corpus_pre_push")
+            .expect("missing local v1 corpus registration");
+        assert_eq!(
+            oracle.1,
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-core",
+                "--test",
+                "conformance"
+            ]
+        );
+        let reference = selected
+            .iter()
+            .find(|(id, _)| *id == "v1_reference_source_policy_pre_push")
+            .expect("missing local v1 reference source registration");
+        assert_eq!(
+            reference.1,
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "reference_source_policy",
+                "--",
+                "--exact",
+                "regression_command_preserves_existing_entry_output_and_exit_contract"
+            ]
+        );
+        let workflow = include_str!("../../../../.github/workflows/ci.yml");
+        assert!(
+            workflow
+                .contains("run: target/release/ai-cockpit __reference-source-policy-regression")
+        );
+        assert!(workflow.contains("run: target/release/ai-cockpit __no-warnings -- cargo test --locked -p cockpit-core --test conformance -- --test-threads=1"));
+    }
+
+    #[test]
     fn candidate_dependency_direction_uses_the_registered_gate_and_stops_handoff() {
         let canonical = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let definition = registered(&canonical, DEPENDENCY_DIRECTION).unwrap();
