@@ -1,5 +1,5 @@
 use crate::{
-    ObserverError,
+    ObserverError, assess_task_authorization,
     governance::{
         effective_project_rule::observe_configured_local_rule_transport,
         managed_project_effect::ConfiguredObjectPolicySession,
@@ -8,7 +8,7 @@ use crate::{
     work_item_status_snapshot_with_runtime,
 };
 use cockpit_core::Digest;
-use cockpit_protocol::RuntimeContext;
+use cockpit_protocol::{RuntimeContext, TaskAuthorizationCaller, TaskAuthorizationRequest};
 use std::{fs, path::Path};
 
 const OPERATION: &str = "worldline.offline";
@@ -34,6 +34,30 @@ pub fn observe_offline_worldline_authority(
 ) -> Result<OfflineWorldlineAuthorityObservation, ObserverError> {
     validate_work_item_id(work_item_id)?;
     let status = work_item_status_snapshot_with_runtime(root, work_item_id, runtime)?;
+    let assessment = status
+        .task_authorization
+        .as_ref()
+        .map(|grant| {
+            assess_task_authorization(
+                root,
+                work_item_id,
+                &TaskAuthorizationRequest {
+                    schema_version: 1,
+                    caller: TaskAuthorizationCaller {
+                        schema_version: 1,
+                        actor: grant.agent_actor.clone(),
+                        authority_source: grant.authority_source.clone(),
+                        assurance: grant.assurance,
+                    },
+                    action: "modify_source".into(),
+                    paths: vec!["document.md".into()],
+                    public_target: None,
+                },
+                runtime,
+            )
+            .map_err(|_| denied(root, "worldline_owner_review_missing"))
+        })
+        .transpose()?;
     lifecycle_lock_guard::read_committed(root, work_item_id, |root| {
         let contract_path = root
             .join(".ai/work-items/active")
@@ -119,6 +143,10 @@ pub fn observe_offline_worldline_authority(
                 .allowed_actions
                 .iter()
                 .any(|action| action == "modify_source")
+            || !assessment.as_ref().is_some_and(|assessment| {
+                assessment.authorized
+                    && assessment.authority.as_ref() == status.task_authorization.as_ref()
+            })
         {
             return Err(denied(&contract_path, "worldline_owner_review_missing"));
         }
