@@ -21,9 +21,16 @@ mod tests {
         let ids = ["first", "failed", "later"];
         assert_eq!(start_index(Some("failed"), ids.into_iter()).unwrap(), 1);
         assert!(start_index(Some("missing"), ids.into_iter()).is_err());
-        assert!(!permits_authoritative_completion!(false, false));
-        assert!(!permits_authoritative_completion!(false, true));
-        assert!(!permits_authoritative_completion!(true, false));
-        assert!(permits_authoritative_completion!(true, true));
+        for (fresh, no_pending, expected) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                permits_authoritative_completion!(fresh, no_pending),
+                expected
+            );
+        }
     }
 }
