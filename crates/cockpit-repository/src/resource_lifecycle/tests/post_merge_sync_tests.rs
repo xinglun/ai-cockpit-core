@@ -3009,6 +3009,7 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     std::fs::rename(&first.repository, &spaced).unwrap();
     let canonical = std::fs::canonicalize(&spaced).unwrap();
     assert!(canonical.as_os_str().len() > 260);
+    assert!(canonical.join(".git/objects/info/alternates").is_file());
     #[cfg(not(windows))]
     let (cwd, source_argument) = super::historical_clone_location(&canonical).unwrap();
     #[cfg(not(windows))]
@@ -3032,6 +3033,12 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
         Err(error) => error,
     };
     assert!(invalid.to_string().contains("exact object ID"));
+    let missing = "1".repeat(revision.len());
+    let missing = match super::materialize_git_revision(&canonical, &missing) {
+        Ok(_) => panic!("historical transport accepted a missing object"),
+        Err(error) => error,
+    };
+    assert!(missing.to_string().contains("export exact objects"));
     assert_eq!(git(&nested.repository, &["rev-parse", "HEAD"]), revision);
     assert_eq!(
         git(&nested.repository, &["rev-parse", "HEAD^{tree}"]),
