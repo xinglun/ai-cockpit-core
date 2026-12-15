@@ -98,6 +98,7 @@ mod historical_compatibility;
 mod knowledge_projection;
 mod legacy_closeout_source;
 mod registered_worktree_evidence;
+pub mod worldline_offline;
 #[doc(hidden)]
 pub use legacy_closeout_source::read_install_source_project_digest;
 #[cfg(windows)]
