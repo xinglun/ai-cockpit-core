@@ -911,6 +911,7 @@ fn render_fixture_view_language_with_usage(
     let outcome = OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        worldline_effect: None,
         probe_summary: None,
         repository_id: cockpit_repository::repository_id(directory.path()).to_string(),
         work_item_id: id.into(),
@@ -1650,6 +1651,7 @@ fn release_projection_is_visible_in_summary_and_full_views_without_inference() {
         let outcome = OutcomeV2 {
             schema_version: 2,
             source_coverage: None,
+            worldline_effect: None,
             probe_summary: None,
             repository_id: cockpit_repository::repository_id(directory.path()).to_string(),
             work_item_id: format!("WI-OUTCOME-RELEASE-{language}"),

@@ -2928,6 +2928,20 @@ pub struct OutcomeV2 {
     pub source_coverage: Option<Box<source_coverage::SourceCoverageAdvisory>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_summary: Option<Box<probe_outcome::ProbeOutcomeSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worldline_effect: Option<WorldlineEffectProjection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorldlineEffectProjection {
+    pub state: String,
+    pub operation_id: Option<Digest>,
+    pub target_ref: String,
+    pub old_oid: String,
+    pub new_oid: Option<String>,
+    pub receipt_digest: Option<Digest>,
+    pub human_action_required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

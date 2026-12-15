@@ -799,9 +799,16 @@ pub(crate) fn outcome_v2_internal_with_snapshot_and_hook(
     } else {
         frozen_probe_summary
     };
+    let worldline_effect = crate::worldline_offline::observe_effect_projection(
+        &root,
+        &contract,
+        &contract_digest(&contract_path)?,
+        snapshot.head.as_deref().unwrap_or(""),
+    );
     Ok(OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        worldline_effect,
         probe_summary,
         repository_id: contract.repository_id,
         work_item_id: work_item_id.into(),

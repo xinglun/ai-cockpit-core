@@ -90,6 +90,7 @@ pub(crate) fn persist_blocked_lifecycle_outcome(
         let outcome_v2 = OutcomeV2 {
             schema_version: 2,
             source_coverage: None,
+            worldline_effect: None,
             probe_summary: None,
             repository_id: contract.repository_id.clone(),
             work_item_id: work_item_id.into(),

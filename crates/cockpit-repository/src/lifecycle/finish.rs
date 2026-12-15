@@ -619,6 +619,7 @@ fn finish_work_item_internal_unlocked(
     let outcome_v2 = OutcomeV2 {
         schema_version: 2,
         source_coverage: super::super::core_source_coverage::for_outcome(&root, work_item_id, &snapshot),
+        worldline_effect: None,
         probe_summary,
         repository_id: contract.repository_id.clone(),
         work_item_id: work_item_id.into(),

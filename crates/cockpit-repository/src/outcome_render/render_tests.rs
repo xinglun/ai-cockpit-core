@@ -54,6 +54,7 @@ fn base_outcome() -> OutcomeV2 {
     OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        worldline_effect: None,
         probe_summary: None,
         repository_id: "sha256:aaaa".into(),
         work_item_id: "WI-RENDER-TEST".into(),

@@ -167,6 +167,14 @@ impl ConfiguredObjectPolicySession {
         })
     }
 
+    pub fn synchronized_rule_absent(&self) -> Option<bool> {
+        let current = self.synced.try_read().ok()?;
+        Some(matches!(
+            current.base,
+            ConfiguredRuleReviewBase::NoProjectRules { .. }
+        ))
+    }
+
     pub(super) fn observe_local(
         &self,
         checkout: &Path,

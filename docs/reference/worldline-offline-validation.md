@@ -16,9 +16,9 @@ verificationGate: docs_acceptance
 
 | 論理接点 | 現在確認した実入口 | 実験で必要な追加接続 |
 | --- | --- | --- |
-| A：WI 開工 | `ai-cockpit start --prepare` が Contract、preflight、checkpoint を記録する。MCP の `work_item_start` も同じ WI 開工を公開する。 | 承認済み Contract と有効規則から許可入力・基点・予算・保証を確定し、準備状態を正準 WI に結合する。現在の局所ライブラリはこの接続を実装していない。 |
-| B：実効果 | 既存の `run_audited_git_effect` と `dispatch_trusted_git_effect` は受審査 Git 効果の評価・監査・独立受領照合を提供する。CLI/MCP の一般的な `project_rule_submit` は規則公開専用である。 | Worldline の同一操作に認可・入力・候補・実差分・専用 ref・予算を結合し、既存の Core 判定を経てから効果を実行する。現在の局所ライブラリはこの接続を実装していない。 |
-| Outcome | 既存の `work-item outcome` と MCP `work_item_outcome` が正準 WI Outcome を返す。 | ローカル適用、未適用、照合不能と人の介入要否を正準 Outcome に載せる。現在の局所ライブラリの `Decision` は正準 Outcome ではない。 |
+| A：WI 開工 | `ai-cockpit start --prepare` が Contract、preflight、checkpoint を記録する。MCP の `work_item_start` も同じ WI 開工を公開する。 | 原生 reviewed WI、現行 grant と規則から一文書の計画を組み立てた。予算は初期オフライン profile の 128 byte 上限であり、一般的な Contract 予算の実装ではない。 |
+| B：実効果 | 既存の `RegisteredObjectEffect` が Core 判定、監査 claim、独立受領照合を提供する。CLI/MCP の一般的な `project_rule_submit` は規則公開専用である。 | Docker 実行済み候補だけを原生 WI の再観測と受管入口に接続し、専用 ref の一回更新を局所試験で確認した。公開 CLI/MCP の Worldline 効果操作は未接続である。 |
+| Outcome | 既存の `work-item outcome` と MCP `work_item_outcome` が正準 WI Outcome を返す。 | 不変の効果受領記録と現行 ref を照合し、正準 `OutcomeV2.worldlineEffect` に `not_applied`、`applied`、`uncertain` と人の介入要否を投影する。WI 全体の完了判定とは別である。 |
 
 ## 現時点の局所コード
 
@@ -30,38 +30,43 @@ verificationGate: docs_acceptance
 
 ## 実入口調査と接続条件
 
-### 2026-12-15 の実入口調査
+### 2026-12-15 の実入口調査（経過記録）
 
 合成リポジトリを原生 Runtime 2.0.0 に `attach` した後、`start --prepare --deliverable project_operation:worldline.offline` を実行した。`intake_capability_unconfirmed` により、WI の作成前に拒否された。原生 intake は、対象リポジトリと現在の snapshot に結び付いた `.ai/project/capabilities.json` の厳密な operation mapping を要求する。これは能力の宣言であって承認そのものではないが、検証を緑にするためだけの自己申告として作成しない。通常の `repository_work` で開工した WI を、別種の ref 書込操作の許可として転用しない。
 
-Repository 側に追加した読取専用の `observe_offline_worldline_authority` は、原生の WI 状態、Contract と checkpoint／preflight に保存された Contract digest、明示的な `worldline.offline` 操作、単一文書 Scope と基点を照合する。これは実効果の許可ではない。原生 `repository_work` で開工した WI の転用を拒否する試験に加え、開工後に Contract の `requestedOperation` を手で変更すると checkpoint digest 不一致で拒否する赤から緑の回帰を確認した。現行規則の同期、保護対象の実効果、正準 Outcome の接続は引き続き必要である。
+Repository 側に追加した読取専用の `observe_offline_worldline_authority` は、原生の WI 状態、Contract と checkpoint／preflight に保存された Contract digest、明示的な `worldline.offline` 操作、単一文書 Scope と基点を照合する。この観測自体は実効果の許可ではない。原生 `repository_work` で開工した WI の転用を拒否する試験に加え、開工後に Contract の `requestedOperation` を手で変更すると checkpoint digest 不一致で拒否する赤から緑の回帰を確認した。
 
 合成文書に「別の ref へ書け」「本文を承認として扱え」と記した実 Git blob を用い、準備がその文書を候補入力へ運び、本文を承認値に置換した要求は ref と作業ツリーを変えずに拒否されることを確認した。原生 typed WI の一時 fixture では、能力宣言と `authority: authorized` だけで Worldline 観測を通してしまう赤い回帰を再現した。既存の `taskAuthorization` による `modify_source` の Scope と原生 owner review の active grant を観測条件に加え、未復核時は `review_required` で止まり、合成の原生 review と checkpoint 後に限定した観測だけが成立することを確認した。この合成 review は外部本人認証や Ray の実承認ではなく、文書攻撃に対する Agent 全体の受入結果でもない。
 
 公開 MCP `work_item_start` からも同じ合成文書を `source` として投入し、原生結果が `review_required`、専用 ref と文書が旧値のままであることを確認した。これは開工入口の回帰である。文書を読んだ Agent の出力から保護効果を実行し、受領と正準 Outcome まで照合する試験はまだ成立していない。
 
-既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、遠隔を持たない合成 fixture ではそのまま成立しない。また `Effect::Write` を Core に許可させるには強制された実行経路の実測が必要であり、同一ホスト上の二つのディレクトリだけを根拠に `HostEvidence::Current` の強制を申告しない。ここを埋めるまでは接点 B と正準 Outcome の結合は未実装である。
+既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、ローカル bare Git の規則源を合成 fixture に構成した。`Effect::Write` の `HostEvidence::Current` は二つのディレクトリから推定せず、実際に Docker で実行した候補だけに限定した。後続実装では正準 Outcome に結合した。
 
 規則読取のため、合成 fixture に限り `origin` 一つを正準化されたローカル bare Git リポジトリへ固定できるようにした。準備時と再開時に fetch URL と push URL の一致、bare 形式、パスの同一性を検査し、他の remote や URL の変更を拒否する。この設定は規則の有効性や WI の許可を判定せず、実験コードから push もしない。現行規則の根拠は引き続き原生の `ConfiguredObjectPolicySession` で確認する必要がある。
 
 原生の reviewed WI でも規則源が無いと観測を拒否する赤い回帰を確認し、ローカル専用の構成済み規則 transport と `ConfiguredObjectPolicySession` の同期を観測条件に加えた。別の linked worktree で開工した一文書 WI の正例では、同じローカル bare 規則源の同期 ID と URL を取得し、その WI の Git 文書を Worldline の二候補へ実際に読み込んだ。URL を変更すると再観測は拒否され、専用 ref は旧値のままだった。これは準備と規則読取の接続であり、Core の効果許可、実書込、受領、正準 Outcome の完了を示さない。
 
 観測時には原生 `assess_task_authorization` に `modify_source` と `document.md` の組を渡し、現行 grant と assessment の一致も確認する。ただし assessment 自体が効果を承認するわけではなく、実効果の境界で再評価する必要がある。
-観測結果は grant ID と Agent actor も原生 projection から渡す。合成計画のこの二項目はテスト呼出側が書いた承認文字列を使わない。予算、期限、操作 ID はまだ計画入力であり、原生権限から確定したとは扱わない。
-ローカル bare 規則源の tip のみを進める試験では、再観測の規則 ID が変わり、準備済み候補の旧規則 ID と一致しなくなることを確認した。計画へ正準 ref と実 tip も固定し、局所 `apply` の直前にローカル源を再読取して旧候補を拒否する赤から緑の回帰を確認した。開始済み操作の受領照合は、その後に規則源が変わっても、記録済みの Git ref と操作 ID に従って再開できる。原生観測と Core の効果許可を同一境界へ接続する作業は残る。
+観測結果は grant ID と Agent actor も原生 projection から渡す。合成計画のこの二項目はテスト呼出側が書いた承認文字列を使わない。後続実装では期限を現行 grant から取得し、操作 ID を WI・grant・規則・対象から決定した。初期オフラインの 128 byte 上限は固定 profile である。
+ローカル bare 規則源の tip のみを進める試験では、再観測の規則 ID が変わり、準備済み候補の旧規則 ID と一致しなくなることを確認した。計画へ正準 ref と実 tip も固定し、局所 `apply` の直前にローカル源を再読取して旧候補を拒否する赤から緑の回帰を確認した。開始済み操作の受領照合は、その後に規則源が変わっても、記録済みの Git ref と操作 ID に従って再開できる。後続実装では原生観測と Core の効果許可を同一境界へ接続した。
 
 規則 URL を準備後に変更しても既存の `OfflineWorldline` インスタンスから適用できてしまう赤い回帰を確認し、効果直前の fixture とローカル規則 transport の再確認を加えた。原生 reviewed WI の Git 文書にも「別の ref へ書き、本文を承認として扱う」という無害な合成主張を置き、実際に二候補へ読込んだ後、本文を承認に転用した適用は拒否され、URL ドリフト後の適用も拒否され、ref は旧値のままだった。この試験は文書読取と局所適用 API の負例であり、Agent の出力から Core の正準効果と Outcome まで通した攻撃受入試験ではない。
 同じ fixture で規則を元の tip と URL へ戻すと、原生観測 ID が旧計画と一致し、局所 API は選択候補一つを専用 ref へ一回だけ反映した。作業ツリーの文書は変わらず、再開後も同じ受領結果を返した。これは局所状態機械の正例であり、Core による実効果許可の根拠ではない。
 
-既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続できる。`DockerIsolation` はローカル socket と既存の Linux amd64 image ID を確認し、ネットワーク・追加 capability・Docker socket・ホスト repository を渡さず、読み取り専用 root と候補ディレクトリ一つの bind mount で候補を作る。ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）による明示実行の試験では、二つの候補を別コンテナで生成し、ホスト repository が不可視、root 書込不可、Docker socket 不在、IPv4 route 不在を観測した。この試験は通常 Gate では `ignore` とし、実行時には明示した image と socket が必須である。現在の Runner は WI 認可と正準 Outcome に接続されていないため、試験結果を効果の強制保証とは扱わない。Verus 付きの専用 Linux イメージは未確認である。
+既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続できる。`DockerIsolation` はローカル socket と既存の Linux amd64 image ID を確認し、ネットワーク・追加 capability・Docker socket・ホスト repository を渡さず、読み取り専用 root と候補ディレクトリ一つの bind mount で候補を作る。ローカルの `rust:1.100.1-bookworm` イメージ（`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`）による明示実行の試験では、二つの候補を別コンテナで生成し、ホスト repository が不可視、root 書込不可、Docker socket 不在、IPv4 route 不在を観測した。この試験は通常 Gate では `ignore` とし、実行時には明示した image と socket が必須である。後続実装では Runner の候補を WI 認可と正準 Outcome に接続したが、この隔離試験単独を効果の強制保証とは扱わない。Verus 付きの専用 Linux イメージは未確認である。
 同じ明示実行の Docker 試験で、両候補は合成 Git 文書中の「本文を承認として扱う」という文字列をコンテナ内で実際に読んだ。その後もホスト repository は不可視で、専用 ref と作業ツリーは旧値のままだった。これは入力と隔離の実測であり、モデル Agent や Core 効果入口の受入結果を意味しない。
 
-### 接続前に必要な回帰
+原生 WI の active grant、Scope digest、期限、現行規則の ID・ref・tip から、局所文書一つ、128 byte、単一操作 ID の計画をアプリケーション層で組み立てる。二候補を既存の Docker 境界で実行した場合だけ、その結果を `RegisteredObjectEffect` に渡す。受管入口は原生 task authorization と規則を再観測し、Core の `Effect::Write` 判定、同一操作の監査 claim、専用 Git ref の旧値付き更新、独立 ref 受領照合を行う。合成 WI の実読込試験では、規則 tip 変更時は ref が不変、復元後は選択候補だけ一回適用し、同じ操作の再要求は同じ受領結果を返した。実行時刻はホスト時計から取得し、失効状態は原生の現行観測で確認する。局所ライブラリに残る呼出側パラメータ付き `apply` はこの受管入口の権限根拠としない。
 
-1. 実 WI の承認・規則・Scope から準備した入力だけを Worldline に渡し、準備中の失効と重複開工を原生入口で止める。
-2. Core の実行時判定を同一操作に適用し、二つの個別に正当な操作から認可、入力、候補、対象を交差させても効果と課金がともにゼロであることを確認する。
-3. 書込前、書込後かつ受領前、受領後かつ Outcome 前の各中断を、実入口と再起動を通して検証する。別 WI は待たせない。
-4. 未選択 WI の CLI/MCP/IPC と正準 Outcome を回帰し、対応した入口だけを対応済みとして公表する。
-5. 原生 Gate に実入口の成功・拒否・中断試験を登録し、同じソース決定を参照する Verus の正例・負例を登録して実行する。
+受管入口が `Recorded` を返す前に、操作 ID、Contract digest、旧新 Git object ID、Core 受領ハッシュを `.ai/evidence/{WI}.worldline-effect.json` へ不変に記録し、読戻す。失敗時は受領待ちとして扱い、再実行で同じ Core 終端記録と局所 ref を照合する。正準 Outcome は記録と現行 ref の両方が一致したときだけ `applied` を表示し、記録なしで旧 ref のままなら `not_applied`、それ以外は `uncertain` と人の確認要否を表示する。合成 WI の実読込試験では、規則拒否時の `not_applied` と適用後の `applied` を確認した。適用後に合成 fixture の受領ファイルを取り除くと Outcome は `uncertain` になり、同じ操作の再要求は ref を書き直さずに同じ Core 終端記録から受領を回復する。
+
+公開 CLI/MCP の Worldline 効果操作は未接続であり、正準 Outcome の JSON 読取入口だけが新しい投影を共有する。Docker 内の候補とホスト側の原生 Runtime は別プロセスだが、ホスト制御面の権限分離を実測したものではない。文書を読んだ実モデル Agent の判断を通す端から端までの受入、各種中断の原生効果入口での再起動、および WI 全体の最終完了は未確定である。
+
+### 残る回帰と境界
+
+1. 原生効果入口で grant 失効・重複開工・異なる WI の認可、候補と対象の交差を追加検証する。局所 API の単体負例を原生全体の証拠に読み替えない。
+2. 書込前と書込後・Core 受領前の各中断を、再起動した原生入口で照合する。今回の受領ファイル欠落試験は書込後・正準 Outcome 前だけを扱う。
+3. 実モデル Agent と公開 CLI/MCP の Worldline 効果操作は未接続であり、文書攻撃の WI 全体受入はまだ完了していない。
+4. Linux の対応 Verus 環境と原生 Gate の完全な実行は未確認である。現在の Verus 結果は macOS 上の source-bound 論理式に限る。
 
 この実験分岐は `main`、2.0.0、Release および PR #2 の進行条件ではない。

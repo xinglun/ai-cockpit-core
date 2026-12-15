@@ -16,6 +16,7 @@ cockpit-verification = { path = "../cockpit-verification" }
 cockpit-core = { path = "../cockpit-core" }
 cockpit-evidence = { path = "../cockpit-evidence" }
 cockpit-knowledge = { path = "../cockpit-knowledge" }
+cockpit-worldline = { path = "../cockpit-worldline" }
 hex.workspace = true
 flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
 serde.workspace = true
@@ -41,6 +42,3 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Ioctl", "Win32_System_SystemServices"] }
-
-[dev-dependencies]
-cockpit-worldline = { path = "../cockpit-worldline" }

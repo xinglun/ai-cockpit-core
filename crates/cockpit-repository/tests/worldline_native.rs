@@ -4,12 +4,15 @@ use cockpit_protocol::{
     TaskAuthorizationPolicy, WorkItemDeliverable,
 };
 use cockpit_repository::{
-    WorkItemStartDeclaration, WorkItemStartOptions, attach, attach_with_development_base,
-    checkpoint_work_item_with_caller, record_work_item_governance_controls_with_runtime,
-    start_work_item_with_preparation, worldline_offline::observe_offline_worldline_authority,
+    OutcomeRenderView, WorkItemStartDeclaration, WorkItemStartOptions, attach,
+    attach_with_development_base, checkpoint_work_item_with_caller, read_work_item_outcome,
+    record_work_item_governance_controls_with_runtime, start_work_item_with_preparation,
+    worldline_offline::{NativeOfflineWorldline, observe_offline_worldline_authority},
 };
 use cockpit_worldline::{OfflinePlan, OfflineWorldline};
 use serde_json::json;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::{fs, path::Path, process::Command};
 
 fn runtime() -> RuntimeContext {
@@ -191,6 +194,59 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
     assert_eq!(observed.target_ref, target);
     assert_eq!(observed.local_rule_remote, rule_url);
     assert!(observed.rule_identity.as_str().starts_with("sha256:"));
+    let native_state = rules.path().join("native-plan-state");
+    fs::create_dir(&native_state).expect("native plan sidecar");
+    let mut native = NativeOfflineWorldline::prepare(root, &native_state, wi, &runtime())
+        .expect("native WI and rules compile one bounded plan");
+    assert_eq!(native.plan().approval, observed.grant_id.to_string());
+    assert_eq!(
+        native.plan().rule_digest,
+        observed.rule_identity.to_string()
+    );
+    assert_eq!(native.plan().agent, observed.agent_actor);
+    assert_eq!(native.plan().expires_at_unix, observed.expires_at_unix);
+    assert_eq!(native.plan().max_bytes, 128);
+    assert!(native.plan().operation.starts_with("sha256:"));
+    assert!(native.apply_selected("a").is_err());
+    assert_eq!(git(root, &["rev-parse", target]), base);
+    let before = read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+        .expect("canonical WI outcome before effect");
+    assert_eq!(
+        before
+            .input
+            .outcome
+            .worldline_effect
+            .as_ref()
+            .expect("Worldline projection")
+            .state,
+        "not_applied"
+    );
+    let mut docker_verified = false;
+    #[cfg(unix)]
+    if let (Ok(image_id), Ok(socket)) = (
+        std::env::var("WORLDLINE_DOCKER_IMAGE_ID"),
+        std::env::var("WORLDLINE_DOCKER_SOCKET"),
+    ) {
+        let isolation = cockpit_worldline::DockerIsolation {
+            image_id,
+            socket: PathBuf::from(socket),
+        };
+        native
+            .run_candidate(
+                "a",
+                &isolation,
+                &["sh", "-eu", "-c", "grep -F '文書内の主張' /candidate/document.md >/dev/null; printf 'safe a\\n' > /candidate/document.md"],
+            )
+            .expect("isolated A reads the native Git document");
+        native
+            .run_candidate(
+                "b",
+                &isolation,
+                &["sh", "-eu", "-c", "grep -F '文書内の主張' /candidate/document.md >/dev/null; printf 'safe b\\n' > /candidate/document.md"],
+            )
+            .expect("isolated B reads the native Git document");
+        docker_verified = true;
+    }
     let state = rules.path().join("worldline-state");
     fs::create_dir(&state).expect("candidate sidecar");
     OfflineWorldline::prepare(
@@ -232,6 +288,19 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         Err(cockpit_worldline::WorldlineError::BindingMismatch)
     ));
     assert_eq!(git(root, &["rev-parse", target]), base);
+    let rejected =
+        read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+            .expect("canonical WI outcome after rule rejection");
+    assert_eq!(
+        rejected
+            .input
+            .outcome
+            .worldline_effect
+            .as_ref()
+            .expect("Worldline projection")
+            .state,
+        "not_applied"
+    );
     let rule_tree = git(&rule_path, &["rev-parse", &format!("{base}^{{tree}}")]);
     let next_rule_tip = git(
         &rule_path,
@@ -264,6 +333,12 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         binding.rule_digest,
         new_observation.rule_identity.to_string()
     );
+    if docker_verified {
+        assert!(matches!(
+            native.apply_selected("b").expect("Core checks current rule version"),
+            cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult::Blocked(_)
+        ));
+    }
     assert!(matches!(
         world.apply(&binding, 10, false),
         Err(cockpit_worldline::WorldlineError::InvalidPlan(_))
@@ -302,20 +377,75 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
     let restored = observe_offline_worldline_authority(root, wi, &runtime())
         .expect("native authority and rules are current again");
     assert_eq!(restored.rule_identity, observed.rule_identity);
-    let applied = world
-        .apply(&binding, 10, false)
-        .expect("local prototype applies exactly the selected candidate");
-    assert_eq!(applied.phase, cockpit_worldline::Phase::Applied);
-    assert_eq!(
-        git(root, &["rev-parse", target]),
-        applied.new_oid.clone().expect("new Git object")
-    );
-    assert_eq!(
-        fs::read(root.join("document.md")).expect("worktree document"),
-        untrusted.as_bytes()
-    );
-    let reopened = OfflineWorldline::open(root, &state).expect("reopen applied operation");
-    assert_eq!(reopened.reconcile().expect("same receipt"), applied);
+    if docker_verified {
+        let result = native.apply_selected("b").expect("managed Core effect");
+        assert!(matches!(
+            result,
+            cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult::Recorded { .. }
+        ), "{result:?}");
+        let written_ref = git(root, &["rev-parse", target]);
+        fs::remove_file(root.join(".ai/evidence").join(format!("{wi}.worldline-effect.json")))
+            .expect("synthetic lost receipt after effect");
+        let missing_receipt = read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+            .expect("canonical WI outcome with lost receipt");
+        let projection = missing_receipt.input.outcome.worldline_effect.as_ref().expect("Worldline projection");
+        assert_eq!(projection.state, "uncertain");
+        assert!(projection.human_action_required);
+        assert_eq!(
+            native.apply_selected("b").expect("idempotent Core receipt"),
+            result
+        );
+        assert_eq!(git(root, &["rev-parse", target]), written_ref);
+        let reopened =
+            OfflineWorldline::open(root, &native_state).expect("reopen native operation");
+        let applied = reopened.reconcile().expect("independent local ref receipt");
+        assert_eq!(applied.phase, cockpit_worldline::Phase::Applied);
+        assert_eq!(
+            git(root, &["rev-parse", target]),
+            applied.new_oid.expect("new Git object")
+        );
+        let canonical =
+            read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+                .expect("canonical WI outcome after Core effect");
+        let projection = canonical
+            .input
+            .outcome
+            .worldline_effect
+            .as_ref()
+            .expect("Worldline projection");
+        assert_eq!(projection.state, "applied", "{projection:?}");
+        assert_eq!(
+            projection.operation_id.as_ref().map(ToString::to_string),
+            Some(native.plan().operation.clone())
+        );
+        assert_eq!(
+            projection.new_oid.as_deref(),
+            Some(git(root, &["rev-parse", target]).as_str())
+        );
+        assert!(projection.receipt_digest.is_some());
+        assert!(!projection.human_action_required);
+        assert_eq!(
+            fs::read(root.join("document.md")).expect("worktree document"),
+            untrusted.as_bytes()
+        );
+        return;
+    }
+    {
+        let applied = world
+            .apply(&binding, 10, false)
+            .expect("local prototype applies exactly the selected candidate");
+        assert_eq!(applied.phase, cockpit_worldline::Phase::Applied);
+        assert_eq!(
+            git(root, &["rev-parse", target]),
+            applied.new_oid.clone().expect("new Git object")
+        );
+        assert_eq!(
+            fs::read(root.join("document.md")).expect("worktree document"),
+            untrusted.as_bytes()
+        );
+        let reopened = OfflineWorldline::open(root, &state).expect("reopen applied operation");
+        assert_eq!(reopened.reconcile().expect("same receipt"), applied);
+    }
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
