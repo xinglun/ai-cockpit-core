@@ -103,6 +103,16 @@ pub(crate) fn publish_owned_snapshot(
                                         .reported_unfinished_test
                                         .as_deref()
                                         .is_none_or(libtest::valid_case_name)
+                                        && phases.reported_finalization_work.as_ref().is_none_or(
+                                            |work| {
+                                                phases.reported_unfinished_test.as_deref()
+                                                    == Some(libtest::FINALIZATION_TEST)
+                                                    && libtest::valid_finalization_case(&work.case)
+                                                    && libtest::valid_finalization_operation(
+                                                        &work.operation,
+                                                    )
+                                            },
+                                        )
                                 })
                         }
                         _ => false,
@@ -282,6 +292,15 @@ struct ReportedCargoPhases {
     build_lock_message_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported_unfinished_test: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reported_finalization_work: Option<ReportedFinalizationWork>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReportedFinalizationWork {
+    case: String,
+    operation: String,
 }
 
 fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
@@ -345,6 +364,18 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
             Some(reported_millis(elapsed))
         })
         .collect::<Vec<_>>();
+    let unfinished = if running_count == 1 && libtest.is_empty() {
+        libtest::pending_case(stdout)
+    } else {
+        None
+    };
+    let reported_finalization_work = unfinished
+        .filter(|name| *name == libtest::FINALIZATION_TEST)
+        .and_then(|_| libtest::pending_finalization_work(stderr))
+        .map(|(case, operation)| ReportedFinalizationWork {
+            case: case.to_owned(),
+            operation: operation.to_owned(),
+        });
     ReportedCargoPhases {
         cargo_finished_ms: if compile.len() == 1 { compile[0] } else { None },
         libtest_finished_ms: if running_count == 1 && libtest.len() == 1 {
@@ -353,11 +384,8 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
             None
         },
         build_lock_message_count,
-        reported_unfinished_test: if running_count == 1 && libtest.is_empty() {
-            libtest::pending_case(stdout).map(str::to_owned)
-        } else {
-            None
-        },
+        reported_unfinished_test: unfinished.map(str::to_owned),
+        reported_finalization_work,
     }
 }
 
@@ -432,6 +460,36 @@ fn reported_millis(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reported_finalization_operation_requires_exact_unfinished_test() {
+        let stdout = format!(
+            "running 1 test\ntest {} ... ",
+            super::libtest::FINALIZATION_TEST
+        );
+        let stderr = concat!(
+            "Finished `test` profile in 1.60s\nRunning exact test\n",
+            "COCKPIT_FINALIZATION:DELETED:mcp_outcomes:begin\n"
+        );
+        let observed = super::parse_cargo_phases(&stdout, stderr)
+            .reported_finalization_work
+            .unwrap();
+        assert_eq!(observed.case, "DELETED");
+        assert_eq!(observed.operation, "mcp_outcomes");
+        assert!(
+            super::parse_cargo_phases("running 1 test\ntest unrelated ... ", stderr)
+                .reported_finalization_work
+                .is_none()
+        );
+        assert!(
+            super::parse_cargo_phases(
+                &format!("{stdout}ok\ntest result: ok. finished in 1.0s"),
+                stderr
+            )
+            .reported_finalization_work
+            .is_none()
+        );
+    }
 
     #[test]
     fn cargo_phase_diagnostic_does_not_convert_ambiguous_output_into_timing() {

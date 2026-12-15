@@ -1823,8 +1823,82 @@ fn finalization_receipt(
     receipt
 }
 
+fn observe_finalization<T>(
+    case: FinalizationCase,
+    operation: &'static str,
+    run: impl FnOnce() -> T,
+) -> T {
+    #[cfg(target_os = "linux")]
+    let mark = |phase: &str| {
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(
+            stderr,
+            "COCKPIT_FINALIZATION:{}:{operation}:{phase}",
+            case.slug()
+        );
+        let _ = stderr.flush();
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mark = |_: &str| {
+        let _ = (case, operation);
+    };
+    mark("begin");
+    let result = run();
+    mark("end");
+    result
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn finalization_diagnostic_is_visible_before_libtest_operation_completes() {
+    use std::io::{BufRead, BufReader, Read};
+    const CHILD: &str = "COCKPIT_TEST_FINALIZATION_DIAGNOSTIC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        observe_finalization(FinalizationCase::Retained, "mcp_outcomes", || {
+            let mut release = [0];
+            std::io::stdin().read_exact(&mut release).unwrap();
+            assert_eq!(release, [1]);
+        });
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "finalization_diagnostic_is_visible_before_libtest_operation_completes",
+        ])
+        .env(CHILD, "1")
+        .env_remove("RUST_TEST_NOCAPTURE")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stream = child.stderr.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut stream = BufReader::new(stream);
+        let mut line = String::new();
+        let _ = stream.read_line(&mut line);
+        let _ = send.send(line);
+    });
+    let marker = receive.recv_timeout(std::time::Duration::from_secs(5));
+    let verified = marker.as_deref() == Ok("COCKPIT_FINALIZATION:RETAINED:mcp_outcomes:begin\n");
+    if verified {
+        child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    } else {
+        let _ = child.kill();
+    }
+    let result = child.wait().unwrap();
+    reader.join().unwrap();
+    assert!(
+        verified,
+        "diagnostic hidden until test completion: {marker:?}"
+    );
+    assert!(result.success());
+}
+
 fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFixture {
-    let repository = repository();
+    let repository = observe_finalization(case, "fixture_git", repository);
     let root = repository.path();
     let work_item_id = format!("WI-COLLAB-FINALIZATION-{}", case.slug());
     fs::write(
@@ -1836,10 +1910,12 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
     git_success(root, &["config", "user.name", "AI Cockpit Tests"]);
     git_success(root, &["add", "README.md"]);
     git_success(root, &["commit", "-q", "-m", "fixture base"]);
-    run_json(binary, root, &["attach"]);
-    run_json(
-        binary,
-        root,
+    let cli = |operation, args: &[&str]| {
+        observe_finalization(case, operation, || run_json(binary, root, args))
+    };
+    cli("attach", &["attach"]);
+    cli(
+        "start",
         &[
             "start",
             "--deliverable",
@@ -1878,26 +1954,29 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
             "pullRequest": "https://github.com/example/ai-cockpit/pull/798"
         })
     };
-    plan_with_context(binary, root, &work_item_id, &context);
-    run_json(
-        binary,
-        root,
+    observe_finalization(case, "plan", || {
+        plan_with_context(binary, root, &work_item_id, &context)
+    });
+    cli(
+        "preflight",
         &[
             "preflight",
             "--contract",
             &format!(".ai/work-items/active/{work_item_id}.contract.json"),
         ],
     );
-    run_json(binary, root, &["checkpoint", "--id", &work_item_id]);
+    cli("checkpoint", &["checkpoint", "--id", &work_item_id]);
     run_json(
         binary,
         root,
         &["verify", "--work-item", &work_item_id, "--command", "true"],
     );
-    run_json(binary, root, &["finish", "--id", &work_item_id]);
-    run_json(binary, root, &["archive", "--id", &work_item_id]);
+    cli("finish", &["finish", "--id", &work_item_id]);
+    cli("archive", &["archive", "--id", &work_item_id]);
 
-    let receipt = finalization_receipt(binary, root, &work_item_id, &context, case);
+    let receipt = observe_finalization(case, "receipt", || {
+        finalization_receipt(binary, root, &work_item_id, &context, case)
+    });
     let receipt_path = root
         .join(".ai/decisions")
         .join(format!("{work_item_id}.finalize.json"));
@@ -1919,9 +1998,8 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
             serde_json::to_vec_pretty(&receipt).expect("receipt JSON"),
         )
         .expect("write receipt fixture");
-        run_json(
-            binary,
-            root,
+        cli(
+            "finalize",
             &[
                 "work-item",
                 "finalize",
@@ -2043,16 +2121,18 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
             FinalizationCase::Retained | FinalizationCase::RetainedProtected
         )
         .then(|| {
-            let verified = run_json(
-                binary,
-                root,
-                &[
-                    "work-item",
-                    "finalize-verify",
-                    "--id",
-                    &fixture.work_item_id,
-                ],
-            );
+            let verified = observe_finalization(case, "finalize_verify", || {
+                run_json(
+                    binary,
+                    root,
+                    &[
+                        "work-item",
+                        "finalize-verify",
+                        "--id",
+                        &fixture.work_item_id,
+                    ],
+                )
+            });
             assert_eq!(verified["disposition"], "retained");
             assert_eq!(verified["receipt"]["after"]["pullRequest"], "merged");
             let expected_branch = if matches!(case, FinalizationCase::Retained) {
@@ -2074,10 +2154,13 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
             .into_iter()
             .flat_map(|language| ["summary", "full"].map(|view| (language, view)))
             .collect::<Vec<_>>();
-        let responses = mcp_stdio_responses(binary, root, &fixture.work_item_id, &requests);
+        let responses = observe_finalization(case, "mcp_outcomes", || {
+            mcp_stdio_responses(binary, root, &fixture.work_item_id, &requests)
+        });
         for ((language, view), mcp_response) in requests.into_iter().zip(responses) {
-            let cli_outcome =
-                cli_machine_outcome(binary, root, &fixture.work_item_id, language, view);
+            let cli_outcome = observe_finalization(case, "cli_machine_outcome", || {
+                cli_machine_outcome(binary, root, &fixture.work_item_id, language, view)
+            });
             assert_typed_finalization(
                 &cli_outcome,
                 &fixture.work_item_id,
@@ -2119,7 +2202,9 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
                 "CLI/MCP typed observation state diverged for {case:?}, language={language}, view={view}"
             );
 
-            let cli_handoff = cli_handoff(binary, root, &fixture.work_item_id, language, view);
+            let cli_handoff = observe_finalization(case, "cli_handoff", || {
+                cli_handoff(binary, root, &fixture.work_item_id, language, view)
+            });
             let mcp_handoff = structured["humanHandoff"]
                 .as_str()
                 .expect("MCP human handoff");

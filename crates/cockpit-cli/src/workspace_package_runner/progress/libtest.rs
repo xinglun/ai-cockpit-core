@@ -99,6 +99,66 @@ pub(super) fn valid_fork_join_stage(stage: &str) -> bool {
     )
 }
 
+pub(super) const FINALIZATION_TEST: &str =
+    "finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales";
+
+pub(super) fn valid_finalization_case(case: &str) -> bool {
+    matches!(
+        case,
+        "RETAINED"
+            | "RETAINED-PROTECTED"
+            | "DELETED"
+            | "ABANDONED"
+            | "CORRUPT"
+            | "IDENTITY-MISMATCH"
+            | "CLEANUP-PENDING"
+    )
+}
+
+pub(super) fn valid_finalization_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "fixture_git"
+            | "attach"
+            | "start"
+            | "plan"
+            | "preflight"
+            | "checkpoint"
+            | "verify"
+            | "finish"
+            | "archive"
+            | "receipt"
+            | "finalize"
+            | "finalize_verify"
+            | "mcp_outcomes"
+            | "cli_machine_outcome"
+            | "cli_handoff"
+    )
+}
+
+pub(super) fn pending_finalization_work(stderr: &str) -> Option<(&str, &str)> {
+    let mut pending = None;
+    for line in stderr.lines() {
+        let Some(marker) = line.strip_prefix("COCKPIT_FINALIZATION:") else {
+            continue;
+        };
+        let mut parts = marker.split(':');
+        let (case, operation, phase) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some()
+            || !valid_finalization_case(case)
+            || !valid_finalization_operation(operation)
+        {
+            return None;
+        }
+        match (phase, pending) {
+            ("begin", None) => pending = Some((case, operation)),
+            ("end", Some(current)) if current == (case, operation) => pending = None,
+            _ => return None,
+        }
+    }
+    pending
+}
+
 pub(super) fn valid_case_name(name: &str) -> bool {
     name.len() <= 192
         && name.split("::").all(|part| {
@@ -151,6 +211,28 @@ mod tests {
         );
         assert_eq!(
             super::fork_join_stage(&sample.replace("123", "90001"), case),
+            None
+        );
+    }
+
+    #[test]
+    fn finalization_progress_only_retains_unfinished_allowlisted_work() {
+        let first = "COCKPIT_FINALIZATION:RETAINED:attach:begin
+COCKPIT_FINALIZATION:RETAINED:attach:end
+";
+        let pending = "COCKPIT_FINALIZATION:DELETED:mcp_outcomes:begin
+";
+        assert_eq!(
+            super::pending_finalization_work(&format!("{first}{pending}")),
+            Some(("DELETED", "mcp_outcomes"))
+        );
+        assert_eq!(super::pending_finalization_work(first), None);
+        assert_eq!(
+            super::pending_finalization_work(&format!("{first}{pending}{pending}")),
+            None
+        );
+        assert_eq!(
+            super::pending_finalization_work(&pending.replace("DELETED", "/private")),
             None
         );
     }
