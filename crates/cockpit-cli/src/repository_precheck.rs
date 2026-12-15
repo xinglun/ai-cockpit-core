@@ -27,6 +27,7 @@ use hosted_runner_policy::{
 };
 
 mod candidate_effects;
+pub(crate) use candidate_effects::{hosted_candidate_static_plan, validate_static_plan_root};
 mod candidate_warning_policy;
 pub(crate) mod cargo_regression;
 mod revision_diagnostics;
@@ -143,6 +144,10 @@ pub(crate) fn run_source_repository_prechecks_cli(
         candidate_cargo: Option<PathBuf>,
         #[arg(long, requires = "candidate_base")]
         diagnose_from: Option<String>,
+        #[arg(long, requires = "candidate_base", conflicts_with = "diagnose_from")]
+        plan_only: bool,
+        #[arg(long, requires = "plan_only")]
+        static_plan_only: bool,
     }
     let options = match Options::try_parse_from(input) {
         Ok(options) => options,
@@ -168,14 +173,20 @@ pub(crate) fn run_source_repository_prechecks_cli(
         options.candidate_cargo,
     ) {
         (Some(base), Some(head), Some(cargo)) => {
-            match candidate_effects::verify(
-                &options.repo,
-                &base,
-                &head,
-                &cargo,
-                options.diagnose_from.as_deref(),
-                run,
-            ) {
+            let result = if options.static_plan_only {
+                hosted_candidate_static_plan(&options.repo, &base, &head)
+            } else {
+                candidate_effects::verify(
+                    &options.repo,
+                    &base,
+                    &head,
+                    &cargo,
+                    options.diagnose_from.as_deref(),
+                    options.plan_only.then_some(!options.static_plan_only),
+                    run,
+                )
+            };
+            match result {
                 Ok(code) => code,
                 Err(error) => {
                     eprintln!("candidate pre-CI blocked: {error:#}");

@@ -443,6 +443,18 @@ mod archive_source_resolution {
         assert!(!workflow.join("target/release-quality-route.json").exists());
         let planned = plan_route(envelope.plan_digest.as_str());
         assert!(planned.status.success(), "{planned:?}");
+        let stdout = String::from_utf8(planned.stdout).unwrap();
+        let (_, plan) = stdout
+            .lines()
+            .find_map(|line| line.split_once("release pre-CI plan (not evidence): "))
+            .unwrap_or_else(|| panic!("missing full-route planning boundary: {stdout}"));
+        let plan: Value = serde_json::from_str(plan).unwrap();
+        assert_eq!(plan["selection"], "full");
+        assert_eq!(plan["testedRevision"], revision);
+        assert_eq!(plan["selectedGateIds"], json!(["check"]));
+        assert_eq!(plan["selectorValidation"], "pending_native");
+        assert_eq!(plan["coverageClaimed"], false);
+
         let route: Value = serde_json::from_slice(
             &fs::read(workflow.join("target/release-quality-route.json")).unwrap(),
         )

@@ -110,6 +110,44 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         ],
     );
     let candidate = head(&root);
+    let short = |head: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .current_dir(&root)
+            .arg("__source-repository-prechecks")
+            .arg("--repo")
+            .arg(&root)
+            .args([
+                "--candidate-base",
+                &base,
+                "--expected-head",
+                head,
+                "--candidate-cargo",
+            ])
+            .arg(root.join("cargo-must-not-start"))
+            .args(["--plan-only", "--static-plan-only"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let plan = short(&candidate, &[]);
+    assert!(plan.status.success(), "{plan:?}");
+    let stdout = String::from_utf8_lossy(&plan.stdout);
+    let raw = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("candidate pre-CI plan (not evidence): "))
+        .unwrap();
+    let plan: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(plan["headRevision"], candidate);
+    assert_eq!(plan["authorizesHandoff"], false);
+    assert_eq!(plan["locallyVerifiedGateIds"], serde_json::json!([]));
+    assert!(!stdout.contains("verified evidence"));
+    assert!(!short(&base, &[]).status.success());
+    assert!(
+        !short(&candidate, &["--diagnose-from", "workspace_clippy"])
+            .status
+            .success()
+    );
+
     let actual = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .current_dir(&root)
         .arg("__source-repository-prechecks")
@@ -239,6 +277,30 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             .unwrap()
             .is_empty()
     );
+    let prior = fs::read(root.join(MANIFEST)).unwrap();
+    for change in ["unsorted", "wrong-selector"] {
+        let mut changed: Value = serde_json::from_slice(&prior).unwrap();
+        let gates = changed["gates"].as_array_mut().unwrap();
+        if change == "unsorted" {
+            gates.swap(0, 1);
+        } else {
+            let gate = gates
+                .iter_mut()
+                .find(|gate| gate["id"] == "ci_workflow_acceptance_wiring_fixtures")
+                .unwrap();
+            *gate["command"].as_array_mut().unwrap().last_mut().unwrap() =
+                serde_json::json!("not_an_actual_selector");
+        }
+        fs::write(root.join(MANIFEST), serde_json::to_vec(&changed).unwrap()).unwrap();
+        git(&root, &["add", MANIFEST]);
+        git(
+            &root,
+            &["-c", "commit.gpgsign=false", "commit", "-qm", change],
+        );
+        let result = short(&head(&root), &[]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("plan (not evidence)"));
+    }
 }
 
 #[test]
@@ -272,6 +334,29 @@ fn unregistered_behavior_input_blocks_real_candidate_handoff_before_running_carg
         &["-c", "commit.gpgsign=false", "commit", "-qm", "new entry"],
     );
     let candidate = head(&root);
+    let blocked_plan = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .current_dir(&root)
+        .arg("__source-repository-prechecks")
+        .arg("--repo")
+        .arg(&root)
+        .args([
+            "--candidate-base",
+            &base,
+            "--expected-head",
+            &candidate,
+            "--candidate-cargo",
+        ])
+        .arg(root.join("must-not-run"))
+        .args(["--plan-only", "--static-plan-only"])
+        .output()
+        .unwrap();
+    let plan_error = String::from_utf8_lossy(&blocked_plan.stderr);
+    assert!(!blocked_plan.status.success());
+    assert!(
+        plan_error.contains("Makefile") && plan_error.contains("map the affected inputs"),
+        "{plan_error}"
+    );
+    assert!(!String::from_utf8_lossy(&blocked_plan.stdout).contains("plan (not evidence)"));
     let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .current_dir(&root)
         .arg("__source-repository-prechecks")

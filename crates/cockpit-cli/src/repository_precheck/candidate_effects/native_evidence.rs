@@ -36,6 +36,10 @@ pub(super) struct BoundDiscovery<'a, 'source> {
 }
 
 impl<'a> Discovery<'a> {
+    pub(super) fn is_full(&self) -> bool {
+        self.mode == SelectionMode::Full
+    }
+
     pub(super) fn bind<'source>(
         &'a self,
         base: &'source str,

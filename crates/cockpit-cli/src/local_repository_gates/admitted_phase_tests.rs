@@ -208,6 +208,8 @@ pub(super) fn registered_fixture(repo: PathBuf, tested_revision: String) -> Prep
         report_path: repo.join("must-not-publish.json"),
         artifact_root: repo.join("artifact"),
         binary: std::env::current_exe().unwrap(),
+        #[cfg(target_os = "linux")]
+        initial_hosted_impact: None,
         execution: Execution::Local {
             run_directory: repo.clone(),
             timeout: Duration::from_secs(5),

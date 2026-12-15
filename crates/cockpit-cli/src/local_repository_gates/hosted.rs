@@ -185,6 +185,17 @@ fn run_route(options: Options) -> Result<i32> {
         return Ok(code);
     }
     #[cfg(target_os = "linux")]
+    let mut prepared = prepared;
+    #[cfg(target_os = "linux")]
+    if let Err(error) = plan_ordinary_preflight(&mut prepared, original_ordinary_cutoff) {
+        return preflight_failure(
+            &report,
+            &prepared.route_binding,
+            "gate_runner_preflight_failed",
+            &error,
+        );
+    }
+    #[cfg(target_os = "linux")]
     if let Some(cutoff) = original_ordinary_cutoff
         && let Some(result) = ordinary_parent::stage_and_run_admitted(&prepared, cutoff)?
     {
@@ -198,6 +209,63 @@ fn run_route(options: Options) -> Result<i32> {
     } else {
         1
     })
+}
+
+#[cfg(target_os = "linux")]
+fn plan_ordinary_preflight(prepared: &mut Prepared, deadline: Option<Instant>) -> Result<()> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+            &prepared.route.stage,
+        )
+        || prepared.route.contract_path.is_some()
+        || prepared.route.contract_digest.is_some()
+    {
+        return Ok(());
+    }
+    let observed = verified_hosted_impact_until(prepared, deadline);
+    let plan = || -> Result<()> {
+        if let Ok(impact) = &observed
+            && impact["observation"]["state"] == "confirmed"
+        {
+            let base = impact["observation"]["baseRevision"]
+                .as_str()
+                .context("confirmed tested-source impact has no exact base")?;
+            let tested = impact["testedRevision"]
+                .as_str()
+                .context("confirmed tested-source impact has no tested revision")?;
+            ensure!(
+                crate::repository_precheck::hosted_candidate_static_plan(
+                    &prepared.repository,
+                    base,
+                    tested
+                )? == 0,
+                "ordinary tested-source static plan did not complete"
+            );
+        } else {
+            crate::repository_precheck::validate_static_plan_root(&prepared.repository)?;
+            println!(
+                "ordinary pre-CI plan (not evidence): {}",
+                json!({
+                    "selection": "full_fallback",
+                    "reason": "tested_impact_unconfirmed",
+                    "selectorValidation": "pending_native",
+                    "coverageClaimed": false
+                })
+            );
+        }
+        Ok(())
+    };
+    if let Some(deadline) = deadline {
+        cockpit_git::with_observation_deadline(deadline, plan)?;
+        ensure!(
+            Instant::now() < deadline,
+            "ordinary static plan exhausted inherited step cutoff"
+        );
+    } else {
+        plan()?;
+    }
+    prepared.initial_hosted_impact = Some(observed);
+    Ok(())
 }
 
 fn source_policy_head(repository: &Path, route: &GatePlan) -> Result<String> {
@@ -388,6 +456,8 @@ fn prepare_until(
             .context("hosted report has no parent")?
             .to_path_buf(),
         binary,
+        #[cfg(target_os = "linux")]
+        initial_hosted_impact: None,
         execution: Execution::Hosted(HostedExecution {
             shadow: options.shadow,
             verification,

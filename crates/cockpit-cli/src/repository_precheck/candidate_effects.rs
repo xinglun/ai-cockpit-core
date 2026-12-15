@@ -9,6 +9,7 @@ use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
 mod behavior_evidence;
 mod diagnostic;
 mod native_evidence;
+mod plan_only;
 
 use std::collections::BTreeSet;
 
@@ -296,12 +297,30 @@ fn run_candidate_check(
     Ok(())
 }
 
+pub(crate) fn validate_static_plan_root(root: &Path) -> Result<()> {
+    let trusted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
+    let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
+    ensure!(
+        candidate == trusted,
+        "candidate evidence inventory differs from its trusted registration"
+    );
+    cockpit_verification::workflow_structure::validate_workflow_execution_inventory(root, &trusted)
+        .map_err(anyhow::Error::msg)
+}
+
+pub(crate) fn hosted_candidate_static_plan(repo: &Path, base: &str, head: &str) -> Result<i32> {
+    verify(repo, base, head, Path::new(""), None, Some(false), || {
+        unreachable!("plan-only cannot run repository prechecks")
+    })
+}
+
 pub(super) fn verify(
     repository: &Path,
     base: &str,
     head: &str,
     cargo_path: &Path,
     diagnose_from: Option<&str>,
+    probe_plan: Option<bool>,
     run_prechecks: impl FnOnce() -> i32,
 ) -> Result<i32> {
     ensure!(
@@ -310,13 +329,15 @@ pub(super) fn verify(
     );
     let root = source_precheck_root(repository)?;
     let before = source(&root, base, head)?;
-    if let Some(code) = super::candidate_warning_policy::reenter_if_needed(
-        &root,
-        base,
-        head,
-        cargo_path,
-        diagnose_from,
-    )? {
+    if probe_plan.is_none()
+        && let Some(code) = super::candidate_warning_policy::reenter_if_needed(
+            &root,
+            base,
+            head,
+            cargo_path,
+            diagnose_from,
+        )?
+    {
         return Ok(code);
     }
 
@@ -337,9 +358,9 @@ pub(super) fn verify(
     let mut verified_behavior = BTreeSet::new();
     let mut verified_gates = BTreeSet::new();
     let initial = candidate_report(gaps.bind(base, head), behavior.report(&verified_behavior))?;
-    if diagnose_from.is_some() {
+    if probe_plan.is_none() && diagnose_from.is_some() {
         println!("candidate diagnostic selected checks (not evidence): {initial}");
-    } else {
+    } else if probe_plan.is_none() {
         println!("candidate pre-CI selected evidence: {initial}");
         if !gaps.required.is_empty() {
             println!("candidate pre-CI native evidence: {initial}");
@@ -350,10 +371,14 @@ pub(super) fn verify(
         "candidate behavior evidence pending: map the affected inputs to a trusted executable regression: {}",
         behavior.unmapped().join(", ")
     );
-    cockpit_verification::workflow_structure::validate_workflow_execution_inventory(
-        &root, &expected,
-    )
-    .map_err(anyhow::Error::msg)?;
+    if probe_plan == Some(false) {
+        super::validate_static_plan_root(&root)?;
+    } else {
+        cockpit_verification::workflow_structure::validate_workflow_execution_inventory(
+            &root, &expected,
+        )
+        .map_err(anyhow::Error::msg)?;
+    }
     let command_gates = gates
         .iter()
         .copied()
@@ -375,6 +400,22 @@ pub(super) fn verify(
                 .map(|(id, args)| (id, args.into_iter().map(OsString::from).collect(), true)),
         )
         .collect::<Vec<_>>();
+    if let Some(probe) = probe_plan {
+        ensure!(
+            !probe || !checks.is_empty() || behavior.awaiting_native_host(),
+            "candidate plan selected no executable checks or declared native obligations"
+        );
+        let inventory = plan_only::inspect(&root, cargo_path, &checks, probe && !gaps.is_full())?;
+        ensure!(
+            source(&root, base, head)? == before,
+            "candidate impact changed during plan-only preflight"
+        );
+        let mut report: serde_json::Value = serde_json::from_str(&initial)?;
+        report["authorizesHandoff"] = serde_json::json!(false);
+        report["selectorInventory"] = serde_json::to_value(inventory)?;
+        println!("candidate pre-CI plan (not evidence): {report}");
+        return Ok(0);
+    }
     let start = diagnostic::start_index(diagnose_from, checks.iter().map(|(id, _, _)| *id))?;
     for (id, _, _) in &checks[..start] {
         println!("candidate diagnostic pending (not executed): {id}");

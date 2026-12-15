@@ -93,6 +93,8 @@ struct Prepared {
     artifact_root: PathBuf,
     binary: PathBuf,
     execution: Execution,
+    #[cfg(target_os = "linux")]
+    initial_hosted_impact: Option<Result<hosted::VerifiedHostedImpact>>,
 }
 
 enum Execution {
@@ -464,6 +466,8 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             run_directory,
             timeout: options.timeout,
         },
+        #[cfg(target_os = "linux")]
+        initial_hosted_impact: None,
     })
 }
 
@@ -794,7 +798,8 @@ fn execute_admitted_with_coverage(
         None
     };
     #[cfg(target_os = "linux")]
-    let hosted_impact = (prepared.is_hosted()
+    let fresh_hosted_impact = ((phase.is_some() || prepared.initial_hosted_impact.is_none())
+        && prepared.is_hosted()
         && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
             &prepared.route.stage,
         )
@@ -806,8 +811,17 @@ fn execute_admitted_with_coverage(
         )
     });
     #[cfg(target_os = "linux")]
+    let hosted_impact = if phase.is_none() {
+        prepared
+            .initial_hosted_impact
+            .as_ref()
+            .or(fresh_hosted_impact.as_ref())
+    } else {
+        fresh_hosted_impact.as_ref()
+    };
+    #[cfg(target_os = "linux")]
     let hosted_hci = (|| {
-        let verified = hosted_impact.as_ref()?.as_ref().ok()?;
+        let verified = hosted_impact?.as_ref().ok()?;
         cockpit_verification::incremental_impact::hosted_hci_impact(
             &serde_json::to_value(&prepared.manifest).ok()?,
             &serde_json::to_value(&prepared.route).ok()?,
@@ -862,7 +876,7 @@ fn execute_admitted_with_coverage(
         let hosted = prepared.is_hosted();
         #[cfg(target_os = "linux")]
         let tested_impact = if hosted && dependencies.is_empty() {
-            hosted::optional_impact(prepared, gate, hosted_impact.as_ref(), hosted_hci.as_ref())
+            hosted::optional_impact(prepared, gate, hosted_impact, hosted_hci.as_ref())
         } else {
             None
         };
@@ -875,11 +889,8 @@ fn execute_admitted_with_coverage(
             && gate.id == "workspace_package_tests"
             && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
         {
-            let (impact, subset, admission) = prepare_hosted_workspace_impact(
-                prepared,
-                hosted_impact.as_ref(),
-                hosted_hci.as_ref(),
-            )?;
+            let (impact, subset, admission) =
+                prepare_hosted_workspace_impact(prepared, hosted_impact, hosted_hci.as_ref())?;
             if cockpit_verification::incremental_impact::supports_hosted_impact_stage(
                 &prepared.route.stage,
             ) {

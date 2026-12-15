@@ -551,10 +551,17 @@ pub(super) fn stage_and_run_admitted(
         full_fallback_admission::VerifiedLineage, hosted_optional_impact::copy_verified_image,
         ordinary_workspace_lane::verify_exact_source,
     };
-    let Ok(verified) = verified_hosted_impact_until(prepared, Some(original_deadline)) else {
+    let refreshed;
+    let verified = if let Some(initial) = &prepared.initial_hosted_impact {
+        initial
+    } else {
+        refreshed = verified_hosted_impact_until(prepared, Some(original_deadline));
+        &refreshed
+    };
+    let Ok(verified) = verified else {
         return Ok(None);
     };
-    let Some(admission) = select_full_fallback(prepared, &verified, original_deadline)? else {
+    let Some(admission) = select_full_fallback(prepared, verified, original_deadline)? else {
         return Ok(None);
     };
     let binding = &admission.workspace_binding;
