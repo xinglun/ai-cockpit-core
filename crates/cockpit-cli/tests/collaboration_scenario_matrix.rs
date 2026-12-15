@@ -1122,19 +1122,17 @@ fn mcp_stdio_response(
     language: &str,
     view: &str,
 ) -> serde_json::Value {
-    let request = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "work_item_outcome",
-            "arguments": {
-                "workItemId": id,
-                "language": language,
-                "view": view
-            }
-        }
-    });
+    mcp_stdio_responses(binary, repo, id, &[(language, view)])
+        .pop()
+        .expect("one MCP JSON-RPC response")
+}
+
+fn mcp_stdio_responses(
+    binary: &str,
+    repo: &Path,
+    id: &str,
+    requests: &[(&str, &str)],
+) -> Vec<serde_json::Value> {
     let mut child = Command::new(binary)
         .args(["mcp", "--repo"])
         .arg(repo)
@@ -1144,21 +1142,41 @@ fn mcp_stdio_response(
         .stderr(Stdio::piped())
         .spawn()
         .expect("MCP stdio server");
-    let mut request_bytes = serde_json::to_vec(&request).expect("MCP request JSON");
-    request_bytes.push(b'\n');
-    child
-        .stdin
-        .as_mut()
-        .expect("MCP stdin")
-        .write_all(&request_bytes)
-        .expect("MCP request");
-    let output = child.wait_with_output().expect("MCP response");
+    let mut stdin = child.stdin.take().expect("MCP stdin");
+    for (index, (language, view)) in requests.iter().enumerate() {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": index + 1,
+            "method": "tools/call",
+            "params": {
+                "name": "work_item_outcome",
+                "arguments": {
+                    "workItemId": id,
+                    "language": language,
+                    "view": view
+                }
+            }
+        });
+        serde_json::to_writer(&mut stdin, &request).expect("MCP request JSON");
+        stdin.write_all(b"\n").expect("MCP request delimiter");
+    }
+    drop(stdin);
+    let output = child.wait_with_output().expect("MCP responses");
     assert!(
         output.status.success(),
         "MCP stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).expect("MCP JSON-RPC response")
+    let responses = std::str::from_utf8(&output.stdout)
+        .expect("MCP response UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("MCP JSON-RPC response"))
+        .collect::<Vec<_>>();
+    assert_eq!(responses.len(), requests.len(), "MCP response count");
+    for (index, response) in responses.iter().enumerate() {
+        assert_eq!(response["id"], index + 1, "MCP response identity");
+    }
+    responses
 }
 
 fn expected_language(language: &str) -> &str {
@@ -2052,63 +2070,64 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
             )
         });
         let mut baseline: Option<serde_json::Value> = None;
-        for language in ["en", "zh-CN", "ja"] {
-            for view in ["summary", "full"] {
-                let cli_outcome =
-                    cli_machine_outcome(binary, root, &fixture.work_item_id, language, view);
-                assert_typed_finalization(
-                    &cli_outcome,
-                    &fixture.work_item_id,
-                    case,
-                    retained_reference.as_deref(),
-                );
-                if let Some(expected) = &baseline {
-                    assert_eq!(
-                        &cli_outcome["finalization"]["nextAction"],
-                        &expected["finalization"]["nextAction"],
-                        "CLI typed next_action changed for {case:?}, language={language}, view={view}"
-                    );
-                    assert_eq!(
-                        &cli_outcome["finalization"]["observationState"],
-                        &expected["finalization"]["observationState"],
-                        "CLI typed observation state changed for {case:?}, language={language}, view={view}"
-                    );
-                } else {
-                    baseline = Some(cli_outcome.clone());
-                }
-
-                let mcp_response =
-                    mcp_stdio_response(binary, root, &fixture.work_item_id, language, view);
-                assert_eq!(mcp_response["result"]["isError"], false);
-                let structured = &mcp_response["result"]["structuredContent"];
-                let mcp_outcome = &structured["outcome"];
-                assert_typed_finalization(
-                    mcp_outcome,
-                    &fixture.work_item_id,
-                    case,
-                    retained_reference.as_deref(),
-                );
+        let requests = ["en", "zh-CN", "ja"]
+            .into_iter()
+            .flat_map(|language| ["summary", "full"].map(|view| (language, view)))
+            .collect::<Vec<_>>();
+        let responses = mcp_stdio_responses(binary, root, &fixture.work_item_id, &requests);
+        for ((language, view), mcp_response) in requests.into_iter().zip(responses) {
+            let cli_outcome =
+                cli_machine_outcome(binary, root, &fixture.work_item_id, language, view);
+            assert_typed_finalization(
+                &cli_outcome,
+                &fixture.work_item_id,
+                case,
+                retained_reference.as_deref(),
+            );
+            if let Some(expected) = &baseline {
                 assert_eq!(
                     &cli_outcome["finalization"]["nextAction"],
-                    &mcp_outcome["finalization"]["nextAction"],
-                    "CLI/MCP typed next_action diverged for {case:?}, language={language}, view={view}"
+                    &expected["finalization"]["nextAction"],
+                    "CLI typed next_action changed for {case:?}, language={language}, view={view}"
                 );
                 assert_eq!(
                     &cli_outcome["finalization"]["observationState"],
-                    &mcp_outcome["finalization"]["observationState"],
-                    "CLI/MCP typed observation state diverged for {case:?}, language={language}, view={view}"
+                    &expected["finalization"]["observationState"],
+                    "CLI typed observation state changed for {case:?}, language={language}, view={view}"
                 );
-
-                let cli_handoff = cli_handoff(binary, root, &fixture.work_item_id, language, view);
-                let mcp_handoff = structured["humanHandoff"]
-                    .as_str()
-                    .expect("MCP human handoff");
-                assert_eq!(
-                    normalized_handoff(&cli_handoff),
-                    normalized_handoff(mcp_handoff),
-                    "CLI/MCP handoff diverged for {case:?}, language={language}, view={view}"
-                );
+            } else {
+                baseline = Some(cli_outcome.clone());
             }
+
+            assert_eq!(mcp_response["result"]["isError"], false);
+            let structured = &mcp_response["result"]["structuredContent"];
+            let mcp_outcome = &structured["outcome"];
+            assert_typed_finalization(
+                mcp_outcome,
+                &fixture.work_item_id,
+                case,
+                retained_reference.as_deref(),
+            );
+            assert_eq!(
+                &cli_outcome["finalization"]["nextAction"],
+                &mcp_outcome["finalization"]["nextAction"],
+                "CLI/MCP typed next_action diverged for {case:?}, language={language}, view={view}"
+            );
+            assert_eq!(
+                &cli_outcome["finalization"]["observationState"],
+                &mcp_outcome["finalization"]["observationState"],
+                "CLI/MCP typed observation state diverged for {case:?}, language={language}, view={view}"
+            );
+
+            let cli_handoff = cli_handoff(binary, root, &fixture.work_item_id, language, view);
+            let mcp_handoff = structured["humanHandoff"]
+                .as_str()
+                .expect("MCP human handoff");
+            assert_eq!(
+                normalized_handoff(&cli_handoff),
+                normalized_handoff(mcp_handoff),
+                "CLI/MCP handoff diverged for {case:?}, language={language}, view={view}"
+            );
         }
     }
 }
