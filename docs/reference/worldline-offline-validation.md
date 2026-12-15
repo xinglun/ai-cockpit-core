@@ -24,9 +24,21 @@ verificationGate: docs_acceptance
 
 `cockpit-worldline` は合成 fixture 用の状態機械である。候補を別ディレクトリに置き、WI・承認参照・Contract／規則版・Agent・操作 ID・分岐・基点・対象・文書ハッシュを束縛する。実際の適用時に文書を再ハッシュし、Git object を index や作業ツリーを使わず作成して、旧値付き `git update-ref` で専用 ref を更新する。開始記録を先に永続化し、再起動時は記録した新旧オブジェクト ID と ref を照合する。結果不明を成功へ変換しない。
 
-局所 API の `approval`、`rule_digest`、`revoked` は呼出側が渡す値であり、発行主体と現行規則を独立に確認していない。候補ディレクトリと台帳は同じホストから到達可能で、二つのディレクトリは物理的な隔離を証明しない。Git の到達可能な他の入口や外部通信も遮断していない。したがって、この状態機械の単体テストだけで「Worldline 接入完了」や「強制保護済み」と表示してはならない。
+局所 API の `approval`、`rule_digest`、`revoked` は呼出側が渡す値であり、発行主体と現行規則を独立に確認していない。候補ディレクトリと台帳は同じホストから到達可能で、二つのディレクトリは物理的な隔離を証明しない。Git の到達可能な他の入口や外部通信も遮断していない。したがって、この状態機械の単体テストだけで「Worldline 接続完了」や「強制保護済み」と表示してはならない。
 
-## 接続前に必要な回帰
+実差分については、Git の replace object が見かけの基点ツリーから別パスを隠せる負例を追加し、Worldline の Git object 読取・作成で置換を無効にした。これは元の object に対する一文書制約を検証する局所修正であり、効果入口全体の強制保証ではない。
+
+## 実入口調査と接続条件
+
+### 2026-12-15 の実入口調査
+
+合成リポジトリを原生 Runtime 2.0.0 に `attach` した後、`start --prepare --deliverable project_operation:worldline.offline` を実行した。`intake_capability_unconfirmed` により、WI の作成前に拒否された。原生 intake は、対象リポジトリと現在の snapshot に結び付いた `.ai/project/capabilities.json` の厳密な operation mapping を要求する。これは能力の宣言であって承認そのものではないが、検証を緑にするためだけの自己申告として作成しない。通常の `repository_work` で開工した WI を、別種の ref 書込操作の許可として転用しない。
+
+既存の `RegisteredObjectEffect` は `ConfiguredObjectPolicySession` の同期を実行時にも要求する。このセッションは構成済み規則の公開先を観測するため、遠隔を持たない合成 fixture ではそのまま成立しない。また `Effect::Write` を Core に許可させるには強制された実行経路の実測が必要であり、同一ホスト上の二つのディレクトリだけを根拠に `HostEvidence::Current` の強制を申告しない。ここを埋めるまでは接点 B と正準 Outcome の結合は未実装である。
+
+既存の macOS 用 Verus 0.2026.11.29.f823b28 と Rust 1.100.0 を別ディレクトリで実行した。`worldline_binding.rs` の正例は 1 件検証成功、交差承認の負例は予定した `assert(allowed)` で 1 件失敗した。これは論理式の検証に限られ、Linux の原生 Gate や OS 隔離の証拠ではない。Docker は Linux x86_64 で接続でき、ローカルに Rust 1.100.1 系イメージがあるが、Verus 付きの専用イメージは未確認である。
+
+### 接続前に必要な回帰
 
 1. 実 WI の承認・規則・Scope から準備した入力だけを Worldline に渡し、準備中の失効と重複開工を原生入口で止める。
 2. Core の実行時判定を同一操作に適用し、二つの個別に正当な操作から認可、入力、候補、対象を交差させても効果と課金がともにゼロであることを確認する。

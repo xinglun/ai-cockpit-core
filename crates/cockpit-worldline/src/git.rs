@@ -13,6 +13,7 @@ fn run(
 ) -> Result<String, WorldlineError> {
     let mut command = Command::new("git");
     command
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -95,6 +96,7 @@ pub(crate) fn read_document(
 ) -> Result<Vec<u8>, WorldlineError> {
     let spec = format!("{base}:{document}");
     let output = Command::new("git")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .arg("-C")
         .arg(repo)
         .args(["show", &spec])
@@ -151,6 +153,7 @@ pub(crate) fn prepare_commit(
     let tree = run(repo, "write tree", &["mktree"], Some(tree_line.as_bytes()))?;
     let message = format!("Worldline offline operation {operation}");
     let output = Command::new("git")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .arg("-C")
         .arg(repo)
         .args(["commit-tree", &tree, "-p", base, "-m", &message])

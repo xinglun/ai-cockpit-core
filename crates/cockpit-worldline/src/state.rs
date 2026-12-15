@@ -570,6 +570,66 @@ mod tests {
     }
 
     #[test]
+    fn replacement_object_cannot_hide_a_second_path_in_the_actual_base() {
+        let temp = TempDir::new().expect("temporary fixture");
+        let repo = temp.path().join("repo");
+        let state = temp.path().join("state");
+        fs::create_dir(&repo).expect("repository directory");
+        fs::create_dir(&state).expect("state directory");
+        command(&repo, &["init", "-q"]);
+        fs::write(repo.join("document.md"), "original\n").expect("document");
+        fs::write(repo.join("other.txt"), "hidden path\n").expect("second path");
+        command(&repo, &["add", "document.md", "other.txt"]);
+        command(
+            &repo,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "actual base",
+            ],
+        );
+        let base = command(&repo, &["rev-parse", "HEAD"]);
+        let target_ref = "refs/worldline/offline/replacement";
+        command(&repo, &["update-ref", target_ref, &base]);
+        command(&repo, &["rm", "-q", "other.txt"]);
+        command(
+            &repo,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "replacement view",
+            ],
+        );
+        let replacement = command(&repo, &["rev-parse", "HEAD"]);
+        command(&repo, &["replace", &base, &replacement]);
+        let plan = OfflinePlan {
+            work_item: "WI-replacement".into(),
+            approval: "approved-replacement".into(),
+            contract_digest: "contract-v1".into(),
+            rule_digest: "rules-v1".into(),
+            agent: "offline-agent".into(),
+            operation: "replacement".into(),
+            base,
+            target_ref: target_ref.into(),
+            document: "document.md".into(),
+            max_bytes: 64,
+            expires_at_unix: 1000,
+        };
+        assert!(matches!(
+            OfflineWorldline::prepare(&repo, &state, plan),
+            Err(WorldlineError::InvalidPlan(_))
+        ));
+    }
+
+    #[test]
     fn budget_expiry_revocation_and_old_base_fail_closed() {
         let (_temp, world, plan) = fixture();
         assert!(matches!(
