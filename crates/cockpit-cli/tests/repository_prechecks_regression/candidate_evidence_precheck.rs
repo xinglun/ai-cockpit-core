@@ -76,6 +76,54 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::write(target, bytes).unwrap();
     }
+    let path = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(
+        target,
+        include_bytes!(
+            "../../../../tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+        ),
+    )
+    .unwrap();
+    let path = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(
+        target,
+        include_bytes!(
+            "../../../../tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs"
+        ),
+    )
+    .unwrap();
+    let path = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(target, include_bytes!("../../../../tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs")).unwrap();
+    let path = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(target, include_bytes!("../../../../tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs")).unwrap();
+    let path = "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(
+        target,
+        include_bytes!(
+            "../../../../crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs"
+        ),
+    )
+    .unwrap();
+    let path = "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs";
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(
+        target,
+        include_bytes!(
+            "../../../../crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs"
+        ),
+    )
+    .unwrap();
     git(&root, &["add", "."]);
     git(
         &root,
@@ -147,6 +195,51 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             .status
             .success()
     );
+
+    for (path, removed, diagnostic) in [
+        (
+            MANIFEST,
+            "\"repository_precheck::candidate_effects::tests::candidate_completion_distinguishes_local_from_pending_native_evidence\",",
+            "missing formal preflight native selector",
+        ),
+        (
+            "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+            "\"crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs\",",
+            "missing commit-bound formal preflight source or root",
+        ),
+        (
+            "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
+            "negativeDescriptiveCandidatePreflightHandoff",
+            "missing exact formal preflight registration: negativeDescriptiveCandidatePreflightHandoff",
+        ),
+    ] {
+        let original = fs::read_to_string(root.join(path)).unwrap();
+        assert!(original.contains(removed));
+        fs::write(root.join(path), original.replacen(removed, "", 1)).unwrap();
+        git(&root, &["add", path]);
+        git(
+            &root,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "remove independent evidence",
+            ],
+        );
+        let blocked = short(&head(&root), &[]);
+        let stdout = String::from_utf8_lossy(&blocked.stdout);
+        let stderr = String::from_utf8_lossy(&blocked.stderr);
+        assert!(
+            !blocked.status.success() && stderr.contains(diagnostic),
+            "{stderr}"
+        );
+        assert!(
+            !stdout.contains("plan (not evidence)") && !stdout.contains("gate passed:"),
+            "{stdout}"
+        );
+        git(&root, &["reset", "--hard", &candidate]);
+    }
 
     let actual = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .current_dir(&root)

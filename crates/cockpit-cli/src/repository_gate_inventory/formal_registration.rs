@@ -53,6 +53,171 @@ impl FormalRegistrations {
     }
 }
 
+pub(in super::super) fn require_decision(
+    repo: &Path,
+    need: &super::super::FormalDecisionCoverage,
+) -> Result<()> {
+    use anyhow::ensure;
+    const DIR: &str = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal";
+    let entry = format!("{DIR}/intake_proofs.rs");
+    let parse = |entry: &str| -> Result<File> { Ok(syn::parse_file(&read(repo, entry)?)?) };
+    let intake = parse(&entry)?;
+    let modules = declared_modules(repo, Path::new(&entry), &intake);
+    let imports = named_imports(&intake, &modules);
+    let spec = |name| format!("missing exact formal preflight registration: {name}");
+    let rows = proof_const(&intake, "PROOF_IMPACT", false)
+        .and_then(array)
+        .with_context(|| spec("PROOF_IMPACT"))?;
+    let mut family_rows = rows.elems.iter().filter_map(|row| match row {
+        Expr::Tuple(row)
+            if row.elems.len() == 3
+                && row.elems.first().and_then(text).as_deref() == Some(need.family) =>
+        {
+            Some(row)
+        }
+        _ => None,
+    });
+    let family = family_rows.next().with_context(|| spec(need.family))?;
+    ensure!(
+        family_rows.next().is_none(),
+        "duplicate formal preflight family: {}",
+        need.family
+    );
+    let positive_ref = &family.elems[1];
+    let (_, positive) = resolve_entry_symbol(positive_ref, &intake, &modules, &imports)
+        .with_context(|| spec(need.family))?;
+    ensure!(
+        registered_path(positive).as_deref() == Some(need.root),
+        "{}",
+        spec(need.root)
+    );
+    let (_, scope) = resolve_entry_symbol(&family.elems[2], &intake, &modules, &imports)
+        .with_context(|| spec(need.source))?;
+    let contains = |expr, needle| {
+        array(expr).is_some_and(|array| {
+            array
+                .elems
+                .iter()
+                .filter(|elm| text(elm).as_deref() == Some(needle))
+                .count()
+                == 1
+        })
+    };
+    ensure!(contains(scope, need.source), "{}", spec(need.source));
+    let custody_module = modules
+        .get("intake_bound_files")
+        .with_context(|| spec("intake_bound_files"))?;
+    let custody =
+        proof_const(custody_module, "BOUND_FILES", true).with_context(|| spec("BOUND_FILES"))?;
+    let custody_root_count = array(custody)
+        .into_iter()
+        .flat_map(|rows| &rows.elems)
+        .filter(|expr| {
+            if text(expr).as_deref() == Some(need.root) {
+                return true;
+            }
+            let Expr::Field(path) = expr else {
+                return false;
+            };
+            matches!(&path.member, syn::Member::Named(name) if name == "path")
+                && custody_module.items.iter().any(|item| {
+                    matches!(item, Item::Use(import)
+                if import.attrs.is_empty() && import.leading_colon.is_none()
+                    && matches!(&import.tree, UseTree::Path(path)
+                        if path.ident == "super" && matches!(&*path.tree, UseTree::Glob(_))))
+                })
+                && resolve_entry_symbol(&path.base, &intake, &modules, &imports)
+                    .and_then(|(_, proof)| registered_path(proof))
+                    .as_deref()
+                    == Some(need.root)
+        })
+        .count();
+    ensure!(
+        contains(custody, need.source) && custody_root_count == 1,
+        "missing commit-bound formal preflight source or root: {} / {}",
+        need.source,
+        need.root
+    );
+    for path in [need.root, need.source] {
+        ensure!(
+            repo.join(path)
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_file()),
+            "missing regular formal preflight input: {path}"
+        );
+    }
+    let negative_rows = modules
+        .get("intake_negative_registry")
+        .and_then(|file| proof_const(file, "ADDITIONAL_NEGATIVES", true))
+        .and_then(array)
+        .with_context(|| spec(need.negative))?;
+    let mut matches = negative_rows.elems.iter().filter_map(|row| match row {
+        Expr::Tuple(row)
+            if row.elems.len() == 3
+                && (text(&row.elems[0]).as_deref() == Some(need.cfg)
+                    || text(&row.elems[1]).as_deref() == Some(need.negative)) =>
+        {
+            Some(row)
+        }
+        _ => None,
+    });
+    let row = matches.next().with_context(|| spec(need.negative))?;
+    let (module, symbol) = need.negative_spec;
+    ensure!(
+        matches.next().is_none()
+            && text(&row.elems[0]).as_deref() == Some(need.cfg)
+            && text(&row.elems[1]).as_deref() == Some(need.negative)
+            && exact_path(&row.elems[2]) == Some((module.to_owned(), Some(symbol.to_owned()))),
+        "{}",
+        spec(need.negative)
+    );
+    let (_, negative) = resolve_entry_symbol(&row.elems[2], &intake, &modules, &imports)
+        .with_context(|| spec(need.negative))?;
+    let Expr::Struct(negative) = negative else {
+        anyhow::bail!("{}", spec(need.negative))
+    };
+    let field = |name: &str| {
+        negative
+            .fields
+            .iter()
+            .find_map(|field| match &field.member {
+                syn::Member::Named(member) if member == name => Some(&field.expr),
+                _ => None,
+            })
+    };
+    let same_root = match field("path") {
+        Some(Expr::Field(path))
+            if matches!(&path.member, syn::Member::Named(name) if name == "path")
+                && exact_path(positive_ref)
+                    .and_then(|(base, qualified)| {
+                        qualified.or_else(|| {
+                            imports
+                                .get(&base)?
+                                .as_ref()
+                                .filter(|(owner, _)| owner == module)
+                                .map(|(_, name)| name.clone())
+                        })
+                    })
+                    .is_some_and(|name| exact_path(&path.base) == Some((name, None))) =>
+        {
+            true
+        }
+        Some(path) => text(path).as_deref() == Some(need.root),
+        None => false,
+    };
+    ensure!(
+        negative.path.is_ident("ProofRegistration")
+            && negative.rest.is_none()
+            && same_root
+            && field("assertion").and_then(text).as_deref() == Some(need.assertion)
+            && field("positive").and_then(text).as_deref() == Some(need.positive_fn)
+            && field("negative").and_then(text).as_deref() == Some(need.negative_fn),
+        "{}",
+        spec(need.negative)
+    );
+    Ok(())
+}
+
 fn exact_path(expr: &Expr) -> Option<(String, Option<String>)> {
     let Expr::Path(path) = unreference(expr) else {
         return None;
@@ -105,7 +270,14 @@ fn proof_const<'a>(file: &'a File, name: &str, sibling: bool) -> Option<&'a Expr
     let visible_from_parent = match &item.vis {
         syn::Visibility::Public(_) => true,
         syn::Visibility::Restricted(vis) => {
-            vis.path.is_ident("super") || vis.path.is_ident("crate")
+            vis.path.is_ident("super")
+                || vis.path.is_ident("crate")
+                || (vis.path.segments.len() == 2
+                    && vis
+                        .path
+                        .segments
+                        .iter()
+                        .all(|part| part.ident == "super" && part.arguments.is_empty()))
         }
         syn::Visibility::Inherited => false,
     };

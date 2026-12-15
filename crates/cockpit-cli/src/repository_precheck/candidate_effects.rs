@@ -298,14 +298,51 @@ fn run_candidate_check(
     Ok(())
 }
 
+const PLAN_FORMAL_DECISION: crate::repository_gate_inventory::FormalDecisionCoverage =
+    crate::repository_gate_inventory::FormalDecisionCoverage {
+        gates: &[
+            (
+                "candidate_preflight_registration_growth",
+                "repository_precheck::candidate_effects::tests::candidate_completion_distinguishes_local_from_pending_native_evidence",
+            ),
+            (
+                "formal_root_route_custody",
+                "proof_impact_regressions::proof_route_custody_tests::exact_formal_roots_preserve_quality_release_and_off_host_boundaries",
+            ),
+        ],
+        family: "parallelCandidateImpactReport",
+        root: "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
+        source: "crates/cockpit-cli/src/local_repository_gates/impact_handoff_rule.rs",
+        negative: "negativeDescriptiveCandidatePreflightHandoff",
+        cfg: "cockpit_verus_short_candidate_preflight_negative",
+        negative_spec: ("intake_ci_proofs", "SHORT_CANDIDATE_PREFLIGHT"),
+        assertion: "assert(ready)",
+        positive_fn: "parallel_candidate_impact_report::candidate_preflight_requires_full_execution_and_exact_complete_evidence",
+        negative_fn: "parallel_candidate_impact_report::a_descriptive_plan_cannot_authorize_even_with_no_pending_checks",
+    };
+
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn validate_static_plan_root(root: &Path) -> Result<()> {
     let trusted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
+    validate_plan_requirements(root, &trusted, &candidate)
+}
+
+fn validate_plan_requirements(
+    root: &Path,
+    trusted: &GateManifest,
+    candidate: &GateManifest,
+) -> Result<()> {
+    crate::repository_gate_inventory::validate_formal_decision_coverage(
+        root,
+        candidate,
+        &PLAN_FORMAL_DECISION,
+    )?;
     ensure!(
         candidate == trusted,
         "candidate evidence inventory differs from its trusted registration"
     );
-    cockpit_verification::workflow_structure::validate_workflow_execution_inventory(root, &trusted)
+    cockpit_verification::workflow_structure::validate_workflow_execution_inventory(root, trusted)
         .map_err(anyhow::Error::msg)
 }
 
@@ -344,6 +381,9 @@ pub(super) fn verify(
 
     let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
+    if probe_plan.is_some() && candidate != expected {
+        validate_plan_requirements(&root, &expected, &candidate)?;
+    }
     let changed_paths = before
         .changes
         .iter()
@@ -380,8 +420,8 @@ pub(super) fn verify(
         "candidate behavior evidence pending: map the affected inputs to a trusted executable regression: {}",
         behavior.unmapped().join(", ")
     );
-    if probe_plan == Some(false) {
-        super::validate_static_plan_root(&root)?;
+    if probe_plan.is_some() {
+        validate_plan_requirements(&root, &expected, &candidate)?;
     } else {
         cockpit_verification::workflow_structure::validate_workflow_execution_inventory(
             &root, &expected,

@@ -34,6 +34,35 @@ pub(crate) fn validate_hosted_registration(manifest: &GateManifest) -> Result<()
     Ok(())
 }
 mod cli_workflow_inventory;
+pub(crate) struct FormalDecisionCoverage {
+    pub gates: &'static [(&'static str, &'static str)],
+    pub family: &'static str,
+    pub root: &'static str,
+    pub source: &'static str,
+    pub negative: &'static str,
+    pub cfg: &'static str,
+    pub negative_spec: (&'static str, &'static str),
+    pub assertion: &'static str,
+    pub positive_fn: &'static str,
+    pub negative_fn: &'static str,
+}
+
+pub(crate) fn validate_formal_decision_coverage(
+    root: &Path,
+    manifest: &GateManifest,
+    need: &FormalDecisionCoverage,
+) -> Result<()> {
+    for (id, selector) in need.gates {
+        ensure!(
+            manifest.pre_push_regressions.iter().any(|row| {
+                row.id == *id && row.exact_tests.iter().any(|test| test == selector)
+            }),
+            "missing formal preflight native selector: {id} / {selector}"
+        );
+    }
+    cli_workflow_inventory::formal_registration::require_decision(root, need)
+}
+
 mod coordination_listing;
 mod historical_artifact_handoff;
 pub(crate) use coordination_listing::{
