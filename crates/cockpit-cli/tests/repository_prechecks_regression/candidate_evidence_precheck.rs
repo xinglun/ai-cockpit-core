@@ -27,7 +27,30 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             MANIFEST,
             cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
         ),
-        (WORKFLOW, b"name: Fixture\n".as_slice()),
+        (
+            WORKFLOW,
+            include_bytes!("../../../../.github/workflows/ci.yml").as_slice(),
+        ),
+        (
+            ".github/workflows/release.yml",
+            include_bytes!("../../../../.github/workflows/release.yml").as_slice(),
+        ),
+        (
+            ".github/workflows/workflow-observation.yml",
+            include_bytes!("../../../../.github/workflows/workflow-observation.yml").as_slice(),
+        ),
+        (
+            ".github/actions/dependency-audit/action.yml",
+            include_bytes!("../../../../.github/actions/dependency-audit/action.yml").as_slice(),
+        ),
+        (
+            ".github/actions/hci-formal/action.yml",
+            include_bytes!("../../../../.github/actions/hci-formal/action.yml").as_slice(),
+        ),
+        (
+            cockpit_verification::workflow_structure::EXECUTION_INVENTORY_PATH,
+            include_bytes!("../../../../tests/ci/workflow-execution-inventory.json").as_slice(),
+        ),
         ("crates/cockpit-cli/Cargo.toml", b"".as_slice()),
         ("crates/cockpit-verification/Cargo.toml", b"".as_slice()),
     ] {
@@ -47,7 +70,10 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         ],
     );
     let base = head(&root);
-    fs::write(root.join(WORKFLOW), "name: Changed fixture\n").unwrap();
+    let prior = fs::read_to_string(root.join(WORKFLOW)).unwrap();
+    let changed = prior.replacen("name: ai-cockpit quality", "name: Changed fixture", 1);
+    assert_ne!(prior, changed);
+    fs::write(root.join(WORKFLOW), changed).unwrap();
     git(&root, &["add", WORKFLOW]);
     git(
         &root,

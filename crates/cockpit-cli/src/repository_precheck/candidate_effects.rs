@@ -320,6 +320,7 @@ pub(super) fn verify(
     let gaps = native_evidence::discover(&expected, &before.changes, before.base == before.head);
     let behavior = behavior_evidence::Plan::discover(&expected, &gates, &changed_paths, MANIFEST);
     let mut verified_behavior = BTreeSet::new();
+    let mut verified_gates = BTreeSet::new();
     let initial = candidate_report(gaps.bind(base, head), behavior.report(&verified_behavior))?;
     println!("candidate pre-CI selected evidence: {initial}");
     if !gaps.required.is_empty() {
@@ -330,6 +331,10 @@ pub(super) fn verify(
         "candidate behavior evidence pending: map the affected inputs to a trusted executable regression: {}",
         behavior.unmapped().join(", ")
     );
+    cockpit_verification::workflow_structure::validate_workflow_execution_inventory(
+        &root, &expected,
+    )
+    .map_err(anyhow::Error::msg)?;
     let requires_cargo = gates.iter().any(|gate| {
         !crate::native_governance_integrity::is_registered_gate(&gate.id, &gate.command)
     }) || behavior.commands().next().is_some();
@@ -349,7 +354,9 @@ pub(super) fn verify(
                 &gate.id,
                 gate.command[1..].iter().map(OsString::from).collect(),
                 false,
-            )
+            )?;
+            verified_gates.insert(gate.id.as_str());
+            Ok(())
         },
     )?;
     execute(behavior.commands(), |(id, args)| {
@@ -375,6 +382,7 @@ pub(super) fn verify(
     let locally_verified = gates
         .iter()
         .map(|gate| gate.id.as_str())
+        .filter(|id| verified_gates.contains(id) || verified_behavior.contains(*id))
         .collect::<Vec<_>>();
     println!(
         "candidate pre-CI verified evidence: {}",

@@ -4,7 +4,25 @@ use vstd::prelude::*;
 mod rule;
 use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_gate_omission, same_candidate_impact, selected_gate_membership, must_report_native_evidence_gap, selected_preflight_gate_is_pending, may_accept_local_behavior_handoff};
 
+#[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
+mod workflow_inventory;
+
 verus! {
+    fn workflow_inventory_requires_current_registration(registered: bool, matches: bool) -> (assigned: bool)
+        ensures
+            assigned <==> registered && matches,
+            !registered || !matches ==> !assigned,
+    {
+        workflow_inventory::workflow_step_is_assigned!(registered, matches)
+    }
+
+    #[cfg(cockpit_verus_workflow_inventory_negative)]
+    fn workflow_inventory_cannot_assign_missing_or_changed_step() {
+        let missing = workflow_inventory_requires_current_registration(false, true);
+        let changed = workflow_inventory_requires_current_registration(true, false);
+        proof { assert(missing || changed); }
+    }
+
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)
         ensures
             omitted <==> current && incremental && !selected,

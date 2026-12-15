@@ -411,6 +411,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
     "crates/cockpit-verification/src/gate_plan.rs",
     "crates/cockpit-verification/src/gate_scope_matching.rs",
+    "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
+    "crates/cockpit-verification/src/workflow_structure/execution_inventory/admission.rs",
     "crates/cockpit-verification/src/incremental_impact.rs",
     "crates/cockpit-verification/src/incremental_impact/hosted_hci.rs",
     "crates/cockpit-verification/src/incremental_impact/selection.rs",

@@ -5,6 +5,10 @@ use std::{borrow::Cow, collections::BTreeMap};
 mod rustup_selector_rule;
 use rustup_selector_rule::workflow_rustup_selector_allowed;
 
+#[path = "workflow_structure/execution_inventory.rs"]
+mod execution_inventory;
+pub use execution_inventory::{EXECUTION_INVENTORY_PATH, validate_workflow_execution_inventory};
+
 #[path = "workflow_structure/hci_formal_wiring.rs"]
 mod hci_formal_wiring;
 pub use hci_formal_wiring::validate_required_hci_formal_wiring;

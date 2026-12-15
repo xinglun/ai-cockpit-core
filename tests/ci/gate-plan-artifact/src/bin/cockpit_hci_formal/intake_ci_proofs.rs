@@ -93,6 +93,13 @@ pub(super) const CANDIDATE_PREFLIGHT_COMPLETE: ProofRegistration = ProofRegistra
     assertion: "assert(!pending)",
 };
 
+pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
+    negative: "parallel_candidate_impact_report::workflow_inventory_cannot_assign_missing_or_changed_step",
+    assertion: "assert(missing || changed)",
+};
+
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects/native_evidence.rs",
@@ -103,6 +110,8 @@ pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/repository_gate_report.rs",
     "crates/cockpit-cli/src/development_impact.rs",
     "crates/cockpit-cli/src/dispatch/gate_routing.rs",
+    "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
+    "crates/cockpit-verification/src/workflow_structure/execution_inventory/admission.rs",
     "crates/cockpit-verification/src/incremental_impact.rs",
     "crates/cockpit-cli/tests/parallel_wi_impact.rs",
 ];

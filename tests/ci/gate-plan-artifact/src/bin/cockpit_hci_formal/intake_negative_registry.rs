@@ -97,6 +97,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &NATIVE_PREFLIGHT_EVIDENCE_GAP,
     ),
     (
+        "cockpit_verus_workflow_inventory_negative",
+        "negativeMissingOrChangedWorkflowRegistration",
+        &intake_ci_proofs::WORKFLOW_INVENTORY_ADMISSION,
+    ),
+    (
         "cockpit_verus_candidate_preflight_complete_negative",
         "negativeMissingSelectedCandidateGate",
         &intake_ci_proofs::CANDIDATE_PREFLIGHT_COMPLETE,
