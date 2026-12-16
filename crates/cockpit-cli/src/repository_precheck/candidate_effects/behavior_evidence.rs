@@ -185,7 +185,7 @@ impl<'a> Plan<'a> {
                 .check
                 .arguments()
                 .iter()
-                .map(|arg| std::ffi::OsStr::new(arg))),
+                .map(std::ffi::OsStr::new)),
             "candidate behavior execution has a different command: {id}"
         );
         anyhow::ensure!(
