@@ -1005,6 +1005,10 @@ fn governance_assurance_binds_its_new_effect_boundary_consumer() {
 
 #[test]
 fn exact_assurance_proof_roots_and_producers_remain_in_scope() {
+    let scan_lock = "crates/cockpit-repository/src/cleanup_recheck/hosted_scan_lock.rs";
+    assert!(BOUND_FILES.contains(&scan_lock));
+    assert_eq!(keys(Route::Quality, Some(&[scan_lock])), ["hostedHandoffPublication"]);
+    assert!(keys(Route::Release, Some(&[scan_lock])).contains(&"hostedHandoffPublication"));
     for (path, key) in [
         (
             "crates/cockpit-core/tests/formal/governance_assurance.rs",

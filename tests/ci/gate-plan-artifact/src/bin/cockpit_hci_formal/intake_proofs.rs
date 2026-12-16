@@ -1934,6 +1934,7 @@ const HOSTED_BACKGROUND_OBSERVATION: ProofRegistration = ProofRegistration {
 pub(super) const HOSTED_HANDOFF_PUBLICATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/cleanup_recheck/hosted_handoff.rs",
     "crates/cockpit-repository/src/cleanup_recheck/hosted_handoff_publication_rule.rs",
+    "crates/cockpit-repository/src/cleanup_recheck/hosted_scan_lock.rs",
     "crates/cockpit-cli/tests/hosted_handoff_first_publication.rs",
     "crates/cockpit-cli/tests/support/native_fixture.rs",
     "crates/cockpit-mcp/src/lib.rs",
