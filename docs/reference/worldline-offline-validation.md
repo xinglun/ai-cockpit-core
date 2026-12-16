@@ -3,7 +3,7 @@ author: Ray
 title: "Worldline 初期オフライン検証の実装境界"
 description: "Worldline v0.6 の局所実装、既存入口との接続点、および未検証の保証を記録する。"
 audience: [contributor, maintainer]
-status: experimental
+status: draft
 authority: design
 verificationGate: docs_acceptance
 ---
