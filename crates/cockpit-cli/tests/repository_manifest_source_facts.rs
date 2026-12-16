@@ -481,21 +481,37 @@ fn prebuilt_runtime_checks_production_registration_without_interpreters() {
     assert_eq!(bad_target["rootCause"]["state"], "not_located");
     assert_eq!(bad_target["evidenceCommand"][1], "metadata");
 
-    let mut drifted: Value = serde_json::from_slice(&production).unwrap();
-    let precheck = drifted["gates"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|gate| gate["id"] == "ci_repository_prechecks")
-        .unwrap();
-    precheck["command"] = json!(["git", "--version"]);
-    fs::write(&manifest, serde_json::to_vec(&drifted).unwrap()).unwrap();
-    let rejected = run(&source_repo);
-    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
-    assert!(
-        String::from_utf8_lossy(&rejected.stderr)
-            .contains("registered command drift: ci_repository_prechecks")
-    );
+    for (admissible, expected) in [
+        (true, "registered command drift: ci_repository_prechecks"),
+        (
+            false,
+            "invalid candidate preflight registration for ci_repository_prechecks",
+        ),
+    ] {
+        let mut drifted: Value = serde_json::from_slice(&production).unwrap();
+        let precheck = drifted["gates"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|gate| gate["id"] == "ci_repository_prechecks")
+            .unwrap();
+        if admissible {
+            *precheck["command"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap() = json!("fixture-command-drift");
+        } else {
+            precheck["command"] = json!(["git", "--version"]);
+        }
+        fs::write(&manifest, serde_json::to_vec(&drifted).unwrap()).unwrap();
+        let rejected = run(&source_repo);
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains(expected),
+            "expected {expected}: {rejected:?}"
+        );
+    }
 
     fs::write(&manifest, &production).unwrap();
     for relative in [
