@@ -72,7 +72,11 @@ fn main() {
     let calls = std::path::Path::new(&file).with_extension("calls");
     std::fs::OpenOptions::new().create(true).append(true).open(calls).unwrap()
         .write_all(b"get\n").unwrap();
-    print!("{}", std::fs::read_to_string(file).unwrap());
+    match std::fs::read_to_string(file) {
+        Ok(body) => print!("{body}"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::process::exit(4),
+        Err(_) => std::process::exit(5),
+    }
 }
 "#).unwrap();
     let stub = stub_bin.join(format!("gh{}", std::env::consts::EXE_SUFFIX));
@@ -270,6 +274,15 @@ fn main() {
     git(&primary, &["merge", "--ff-only", &landing]);
     link(&offline, "offline-work", &landing);
     fs::remove_file(&response).unwrap();
+    let calls_file = response.with_extension("calls");
+    let call_count = || {
+        fs::read(&calls_file)
+            .unwrap_or_default()
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+    };
+    let before_offline = call_count();
     let deferred = cli(
         &offline,
         &[
@@ -294,23 +307,23 @@ fn main() {
         deferred.get("hostedHandoffRecheck").is_none(),
         "{deferred:#}"
     );
-    let calls_file = response.with_extension("calls");
-    let observe_status = |predicate: &dyn Fn(&serde_json::Value) -> bool| {
+    let observe_status = |phase, calls_at_start, predicate: &dyn Fn(&serde_json::Value) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
             let observation = &status["hostedHandoff"];
-            if calls_file.is_file() && predicate(observation) {
-                return observation.clone();
-            }
+            let calls_seen = call_count();
             assert!(
                 std::time::Instant::now() < deadline,
-                "background hosted observation did not reach expected state: {status:#}"
+                "background hosted observation did not reach expected state: phase={phase} calls_before={calls_at_start} calls_after={calls_seen} status={status:#}"
             );
+            if calls_seen > calls_at_start && predicate(observation) {
+                return observation.clone();
+            }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
     };
-    let deferred_observation = observe_status(&|status| {
+    let deferred_observation = observe_status("offline", before_offline, &|status| {
         status["observation"] == "observation_unconfirmed" && status["latestProbe"] == "unconfirmed"
     });
     assert_eq!(deferred_observation["workItemId"], id);
@@ -323,6 +336,7 @@ fn main() {
     assert_eq!(fs::read(&calls_file).unwrap(), calls_before);
     link(&later, "next-work", &landing);
     provider_record(true);
+    let before_merge = call_count();
     let resumed = cli(
         &later,
         &[
@@ -344,7 +358,7 @@ fn main() {
     );
     assert_eq!(resumed["state"], "checkpointed", "{resumed:#}");
     assert!(resumed.get("hostedHandoffRecheck").is_none(), "{resumed:#}");
-    let found = observe_status(&|status| {
+    let found = observe_status("merge", before_merge, &|status| {
         status["observation"]["verified_landing"]["landingRevision"] == landing
     });
     assert_eq!(found["workItemId"], id, "{resumed:#}");
@@ -366,6 +380,7 @@ fn main() {
     let offline_retry = fixture.path().join("offline-retry");
     link(&offline_retry, "offline-retry", &landing);
     fs::remove_file(&response).unwrap();
+    let before_retry = call_count();
     let offline_again = cli(
         &offline_retry,
         &[
@@ -390,7 +405,9 @@ fn main() {
         offline_again.get("hostedHandoffRecheck").is_none(),
         "{offline_again:#}"
     );
-    let deferred_probe = observe_status(&|status| status["latestProbe"] == "unconfirmed");
+    let deferred_probe = observe_status("offline_retry", before_retry, &|status| {
+        status["latestProbe"] == "unconfirmed"
+    });
     assert_eq!(
         deferred_probe["observation"]["verified_landing"]["landingRevision"], landing,
         "{deferred_probe:#}"
@@ -432,6 +449,7 @@ fn main() {
     fs::write(&response, serde_json::to_vec(&wrong).unwrap()).unwrap();
     let wrong_target = fixture.path().join("wrong-target");
     link(&wrong_target, "wrong-target", &landing);
+    let before_wrong_target = call_count();
     let rejected = cli(
         &wrong_target,
         &[
@@ -456,7 +474,9 @@ fn main() {
         rejected.get("hostedHandoffRecheck").is_none(),
         "{rejected:#}"
     );
-    let rejected_probe = observe_status(&|status| status["latestProbe"] == "rejected");
+    let rejected_probe = observe_status("wrong_target", before_wrong_target, &|status| {
+        status["latestProbe"] == "rejected"
+    });
     assert_eq!(rejected_probe["observation"], "observation_unconfirmed");
     assert_eq!(rejected_probe["latestProbe"], "rejected");
     assert!(rejected_probe["landingEvidence"].is_null());

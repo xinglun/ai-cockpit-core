@@ -130,7 +130,10 @@ fn managed_prerequisite_deadline_stops_once_and_preserves_final_dispatch() {
             cockpit_agent::run_bounded_probe(child, Duration::from_secs(8), 64_000, 64_000)
                 .expect("top-level managed verification must finish within its watchdog");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(fs::read_to_string(&marker).unwrap(), phases, "{stderr}");
+        let recorded = fs::read_to_string(&marker).unwrap_or_else(|error| {
+            panic!("managed deadline phase marker unavailable ({scenario}, budget={budget}, exit={}): {error}; stderr={stderr}; stdout={}", output.status, String::from_utf8_lossy(&output.stdout))
+        });
+        assert_eq!(recorded, phases, "scenario={scenario}; {stderr}");
         if let Some(diagnostic) = diagnostic {
             assert!(!output.status.success(), "{stderr}");
             assert!(stderr.contains(diagnostic), "{stderr}");
