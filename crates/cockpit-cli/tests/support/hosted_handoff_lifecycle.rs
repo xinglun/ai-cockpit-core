@@ -217,10 +217,21 @@ fn main() {
         &["work-item", "hosted-handoff-register", "--id", id],
     );
     assert_eq!(receipt["reviewedHead"], reviewed);
+    let hosted_index = primary.join(".git/cockpit-cleanup-hosted-v1");
+    let binding_file = fs::read_dir(&hosted_index)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .find_map(|name| name.to_str()?.strip_prefix("binding-").map(str::to_owned))
+        .expect("the registration has an exact binding");
+    let observation_file = hosted_index.join(format!("observation-{binding_file}"));
+    let read_observation = || match fs::read(&observation_file) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("cannot read hosted observation fixture: {error}"),
+    };
     if registration_only {
         let calls_file = response.with_extension("calls");
         let calls_at_registration = fs::read(&calls_file).unwrap();
-        let hosted_index = primary.join(".git/cockpit-cleanup-hosted-v1");
         let read_index = || {
             fs::read_dir(&hosted_index)
                 .unwrap()
@@ -250,11 +261,6 @@ fn main() {
         assert!(registered.get("landingEvidence").is_none());
         assert_eq!(fs::read(&calls_file).unwrap(), calls_at_registration);
         assert_eq!(read_index(), index_at_registration);
-        let binding_file = index_at_registration
-            .keys()
-            .find_map(|name| name.to_str()?.strip_prefix("binding-"))
-            .expect("the registration has an exact binding");
-        let observation_file = hosted_index.join(format!("observation-{binding_file}"));
         fs::write(&observation_file, b"not valid JSON").unwrap();
         let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
         assert!(status.get("hostedHandoff").is_none(), "{status:#}");
@@ -283,6 +289,7 @@ fn main() {
             .count()
     };
     let before_offline = call_count();
+    let receipt_before_offline = read_observation();
     let deferred = cli(
         &offline,
         &[
@@ -307,25 +314,43 @@ fn main() {
         deferred.get("hostedHandoffRecheck").is_none(),
         "{deferred:#}"
     );
-    let observe_status = |phase, calls_at_start, predicate: &dyn Fn(&serde_json::Value) -> bool| {
+    let observe_status = |phase,
+                          calls_at_start,
+                          receipt_before: &Option<Vec<u8>>,
+                          predicate: &dyn Fn(&serde_json::Value) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
-            let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-            let observation = &status["hostedHandoff"];
             let calls_seen = call_count();
-            assert!(
-                std::time::Instant::now() < deadline,
-                "background hosted observation did not reach expected state: phase={phase} calls_before={calls_at_start} calls_after={calls_seen} status={status:#}"
-            );
-            if calls_seen > calls_at_start && predicate(observation) {
+            let receipt = read_observation();
+            if calls_seen > calls_at_start && receipt.is_some() && &receipt != receipt_before {
+                let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
+                let observation = &status["hostedHandoff"];
+                assert!(
+                    predicate(observation),
+                    "published hosted observation did not match: phase={phase} status={status:#}"
+                );
                 return observation.clone();
+            }
+            if std::time::Instant::now() >= deadline {
+                let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
+                panic!(
+                    "background hosted observation did not publish: phase={phase} calls_before={calls_at_start} calls_after={calls_seen} receipt_present={} receipt_unchanged={} status={status:#}",
+                    receipt.is_some(),
+                    &receipt == receipt_before
+                );
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
     };
-    let deferred_observation = observe_status("offline", before_offline, &|status| {
-        status["observation"] == "observation_unconfirmed" && status["latestProbe"] == "unconfirmed"
-    });
+    let deferred_observation = observe_status(
+        "offline",
+        before_offline,
+        &receipt_before_offline,
+        &|status| {
+            status["observation"] == "observation_unconfirmed"
+                && status["latestProbe"] == "unconfirmed"
+        },
+    );
     assert_eq!(deferred_observation["workItemId"], id);
     let calls_before = fs::read(&calls_file).unwrap();
     let saved = cli(&original, &["work-item", "status", "--id", id, "--json"]);
@@ -337,6 +362,7 @@ fn main() {
     link(&later, "next-work", &landing);
     provider_record(true);
     let before_merge = call_count();
+    let receipt_before_merge = read_observation();
     let resumed = cli(
         &later,
         &[
@@ -358,7 +384,7 @@ fn main() {
     );
     assert_eq!(resumed["state"], "checkpointed", "{resumed:#}");
     assert!(resumed.get("hostedHandoffRecheck").is_none(), "{resumed:#}");
-    let found = observe_status("merge", before_merge, &|status| {
+    let found = observe_status("merge", before_merge, &receipt_before_merge, &|status| {
         status["observation"]["verified_landing"]["landingRevision"] == landing
     });
     assert_eq!(found["workItemId"], id, "{resumed:#}");
@@ -381,6 +407,7 @@ fn main() {
     link(&offline_retry, "offline-retry", &landing);
     fs::remove_file(&response).unwrap();
     let before_retry = call_count();
+    let receipt_before_retry = read_observation();
     let offline_again = cli(
         &offline_retry,
         &[
@@ -405,9 +432,12 @@ fn main() {
         offline_again.get("hostedHandoffRecheck").is_none(),
         "{offline_again:#}"
     );
-    let deferred_probe = observe_status("offline_retry", before_retry, &|status| {
-        status["latestProbe"] == "unconfirmed"
-    });
+    let deferred_probe = observe_status(
+        "offline_retry",
+        before_retry,
+        &receipt_before_retry,
+        &|status| status["latestProbe"] == "unconfirmed",
+    );
     assert_eq!(
         deferred_probe["observation"]["verified_landing"]["landingRevision"], landing,
         "{deferred_probe:#}"
@@ -450,6 +480,7 @@ fn main() {
     let wrong_target = fixture.path().join("wrong-target");
     link(&wrong_target, "wrong-target", &landing);
     let before_wrong_target = call_count();
+    let receipt_before_wrong_target = read_observation();
     let rejected = cli(
         &wrong_target,
         &[
@@ -474,9 +505,12 @@ fn main() {
         rejected.get("hostedHandoffRecheck").is_none(),
         "{rejected:#}"
     );
-    let rejected_probe = observe_status("wrong_target", before_wrong_target, &|status| {
-        status["latestProbe"] == "rejected"
-    });
+    let rejected_probe = observe_status(
+        "wrong_target",
+        before_wrong_target,
+        &receipt_before_wrong_target,
+        &|status| status["latestProbe"] == "rejected",
+    );
     assert_eq!(rejected_probe["observation"], "observation_unconfirmed");
     assert_eq!(rejected_probe["latestProbe"], "rejected");
     assert!(rejected_probe["landingEvidence"].is_null());
