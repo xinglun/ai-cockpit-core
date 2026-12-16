@@ -2148,9 +2148,9 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
         ),
         (
             mutate_job(job_name, following, &|job| {
-                job.replacen("    timeout-minutes: 90\n", "", 1)
+                job.replacen("    timeout-minutes: 120\n", "", 1)
             }),
-            "Mac job timeout must be 90 minutes without soft failure",
+            "Mac job timeout must be 120 minutes without soft failure",
         ),
         (
             mutate_job(job_name, following, &|job| {
@@ -2170,7 +2170,7 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
         ),
         (
             mutate_job(job_name, following, &|job| {
-                mutate_step(job, suite, "        timeout-minutes: 45\n")
+                mutate_step(job, suite, "        timeout-minutes: 75\n")
             }),
             "Mac workspace suite timeout",
         ),

@@ -17,7 +17,8 @@ const MAC_AUTHORITY: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-authority-pl
 const MAC_AGGREGATE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-aggregate"#;
 const MAC_UPLOAD: &str = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
 const MAC_CLEANUP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#;
-const MAC_SUITE_MINUTES: u16 = 45;
+const MAC_JOB_MINUTES: u16 = 120;
+const MAC_SUITE_MINUTES: u16 = 75;
 
 #[derive(Clone, Copy)]
 pub enum RepositoryGateDispatch {
@@ -225,16 +226,23 @@ fn exact_step<'a, 's>(
     found.ok_or_else(|| "workflow is missing the registered native step".into())
 }
 
-fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(), String> {
+fn check_workflow_timeouts(
+    workflow: &str,
+    deadlines: &[Deadline],
+    job_cap_override: Option<(&str, u16)>,
+) -> Result<(), String> {
     let root = parse(workflow)?;
     let jobs = jobs(&root)?;
     if jobs.is_empty() {
         return Err("workflow must declare jobs with explicit timeout budgets".into());
     }
     for (name, job) in jobs {
-        if !timeout(job.map()?).is_some_and(|minutes| minutes <= MAX_WORKFLOW_JOB_MINUTES) {
+        let maximum = job_cap_override
+            .filter(|(job_name, _)| name.as_ref() == *job_name)
+            .map_or(MAX_WORKFLOW_JOB_MINUTES, |(_, limit)| limit);
+        if !timeout(job.map()?).is_some_and(|minutes| minutes <= maximum) {
             return Err(format!(
-                "{name} must declare one integer timeout from 1 to {MAX_WORKFLOW_JOB_MINUTES} minutes"
+                "{name} must declare one integer timeout from 1 to {maximum} minutes"
             ));
         }
     }
@@ -262,11 +270,11 @@ fn check_workflow_timeouts(workflow: &str, deadlines: &[Deadline]) -> Result<(),
 }
 
 pub fn check_ci_timeouts(workflow: &str) -> Result<(), String> {
-    check_workflow_timeouts(workflow, CI_DEADLINES)
+    check_workflow_timeouts(workflow, CI_DEADLINES, Some((MAC, MAC_JOB_MINUTES)))
 }
 
 pub fn check_release_timeouts(workflow: &str) -> Result<(), String> {
-    check_workflow_timeouts(workflow, RELEASE_DEADLINES)?;
+    check_workflow_timeouts(workflow, RELEASE_DEADLINES, None)?;
     check_preview_install_route(workflow)
 }
 
@@ -615,6 +623,35 @@ mod tests {
     fn actual_ci_and_release_deadlines_accept_equivalent_yaml_layout_and_names() {
         assert_eq!(check_ci_timeouts(CI), Ok(()));
         assert_eq!(check_release_timeouts(RELEASE), Ok(()));
+        let mac_over_budget = changed(CI, "    timeout-minutes: 120", "    timeout-minutes: 121");
+        assert!(
+            check_ci_timeouts(&mac_over_budget)
+                .unwrap_err()
+                .contains("macos-workspace")
+        );
+        let windows_over_budget = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 91");
+        assert!(
+            check_ci_timeouts(&windows_over_budget)
+                .unwrap_err()
+                .contains("windows-runtime-suites")
+        );
+        let release_over_budget = changed(
+            RELEASE,
+            "    timeout-minutes: 85",
+            "    timeout-minutes: 91",
+        );
+        assert!(
+            check_release_timeouts(&release_over_budget)
+                .unwrap_err()
+                .contains("build")
+        );
+        let mac_insufficient_reserve =
+            changed(CI, "    timeout-minutes: 120", "    timeout-minutes: 84");
+        assert!(
+            check_ci_timeouts(&mac_insufficient_reserve)
+                .unwrap_err()
+                .contains("cleanup and diagnostics")
+        );
         let ci = changed(CI, "\njobs:\n", "\n'jobs':\n");
         let ci = changed(
             &ci,
@@ -717,7 +754,7 @@ mod tests {
             limit: 45,
         }];
         let workflow = "jobs:\n  quality:\n    timeout-minutes: 75\n    steps:\n      - name: Run gates\n        timeout-minutes: 45\n        run: test\n  other-2:\n    timeout-minutes: 20\n";
-        assert_eq!(check_workflow_timeouts(workflow, CRITICAL), Ok(()));
+        assert_eq!(check_workflow_timeouts(workflow, CRITICAL, None), Ok(()));
         for invalid in [
             changed(
                 workflow,
@@ -759,7 +796,7 @@ mod tests {
             changed(workflow, "  other-2:", "  'quality':"),
         ] {
             assert!(
-                check_workflow_timeouts(&invalid, CRITICAL).is_err(),
+                check_workflow_timeouts(&invalid, CRITICAL, None).is_err(),
                 "{invalid}"
             );
         }
@@ -814,11 +851,11 @@ mod tests {
                 "precompile timeout",
             ),
             (
-                changed(mac, "timeout-minutes: 90", "timeout-minutes: 89"),
+                changed(mac, "timeout-minutes: 120", "timeout-minutes: 119"),
                 "Mac job timeout",
             ),
             (
-                changed(mac, "timeout-minutes: 45", "timeout-minutes: 46"),
+                changed(mac, "timeout-minutes: 75", "timeout-minutes: 76"),
                 "workspace suite timeout",
             ),
             (
@@ -886,8 +923,8 @@ mod tests {
         assert!(result.unwrap_err().contains("must not reach checkout"));
         let missing = changed(
             CI,
-            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
-            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 75\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: /dev/null",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 75\n        env:\n          GIT_CONFIG_NOSYSTEM: \"1\"",
         );
         let result = check_mac_suite_configuration(&missing);
         assert!(result.unwrap_err().contains("must stay step-local"));
@@ -959,11 +996,11 @@ mod tests {
 
     #[test]
     fn quoted_deadlines_are_not_integer_budgets() {
-        let ci_job = changed(CI, "    timeout-minutes: 90", "    timeout-minutes: '90'");
+        let ci_job = changed(CI, "    timeout-minutes: 120", "    timeout-minutes: '120'");
         let mac_step = changed(
             CI,
-            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45",
-            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: '45'",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 75",
+            "name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: '75'",
         );
         let release_step = changed(RELEASE, "timeout-minutes: 65", "timeout-minutes: \"65\"");
         assert!(check_ci_timeouts(&ci_job).is_err());

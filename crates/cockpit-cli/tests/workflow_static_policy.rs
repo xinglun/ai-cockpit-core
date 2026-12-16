@@ -983,8 +983,8 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
     });
     let renamed = replace_in_mac_job(
         &renamed,
-        "        timeout-minutes: 45",
-        "        'timeout-minutes': 45",
+        "        timeout-minutes: 75",
+        "        'timeout-minutes': 75",
     );
     fs::write(&workflow_path, &renamed).unwrap();
     let output = run_policy(&root);
@@ -1011,7 +1011,7 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
             "PR_BASE_SHA: ${{ github.event.pull_request.head.sha }}",
         ),
-        ("timeout-minutes: 90", "timeout-minutes: 89"),
+        ("timeout-minutes: 120", "timeout-minutes: 119"),
         ("persist-credentials: false", "persist-credentials: true"),
         (
             r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#,
@@ -1023,8 +1023,8 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "GIT_CONFIG_GLOBAL: /tmp/unexpected",
         ),
         (
-            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 45\n",
-            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 46\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 75\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 76\n",
         ),
         ("mac-run-local-roles'\n", "mac-precompile'\n"),
         (

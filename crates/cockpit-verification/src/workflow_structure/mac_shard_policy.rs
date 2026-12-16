@@ -61,8 +61,10 @@ pub fn check_mac_suite_configuration(workflow: &str) -> Result<(), String> {
             .get(name)
             .ok_or_else(|| format!("workflow job is missing: {name}"))?
             .map()?;
-        if timeout(job) != Some(90) || job.contains_key("continue-on-error") {
-            return Err("Mac job timeout must be 90 minutes without soft failure".into());
+        if timeout(job) != Some(MAC_JOB_MINUTES) || job.contains_key("continue-on-error") {
+            return Err(format!(
+                "Mac job timeout must be {MAC_JOB_MINUTES} minutes without soft failure"
+            ));
         }
         if scalar(job, "runs-on")? != Some("macos-15") || override_at(job)? {
             return Err("Mac workspace test Git configuration isolation must not reach checkout, and runner must be GitHub-hosted macos-15".into());

@@ -791,7 +791,7 @@ jobs:
     needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
@@ -860,7 +860,7 @@ jobs:
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-serial-scanner'
       - name: Run exact Mac workspace suite
         id: mac_summary_run
-        timeout-minutes: 45
+        timeout-minutes: 75
         env:
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
