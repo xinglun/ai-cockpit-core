@@ -49,11 +49,11 @@ pub(super) enum CommandKind {
         about = "Apply one Docker-isolated offline Worldline candidate through the current Work Item and Core effect boundary"
     )]
     WorldlineOfflinePrepare {
-        #[arg(long)]
+        #[arg(long, help = "Attached Work Item checkout")]
         repo: PathBuf,
-        #[arg(long)]
+        #[arg(long, help = "Current reviewed offline Worldline Work Item")]
         work_item: String,
-        #[arg(long, value_parser = ["a", "b"])]
+        #[arg(long, value_parser = ["a", "b"], help = "Candidate branch to prepare")]
         branch: String,
     },
     #[command(
