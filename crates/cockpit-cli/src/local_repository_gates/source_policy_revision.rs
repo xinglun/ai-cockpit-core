@@ -5,7 +5,6 @@ use std::path::Path;
 const GIT_OUTPUT_LIMIT: usize = 64 * 1024;
 
 #[cfg(any(test, target_os = "linux", windows))]
-
 pub(super) fn verify_tested_merge(
     repository: &Path,
     tested: &str,
