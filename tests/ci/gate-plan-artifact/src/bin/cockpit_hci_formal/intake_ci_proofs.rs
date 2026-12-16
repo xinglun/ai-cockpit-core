@@ -1209,3 +1209,19 @@ pub(super) const PIPE_DEADLINE_INPUTS: &[&str] = &[
     "crates/cockpit-git/src/bounded_process/terminal_pipe_deadline_rule.rs",
     "crates/cockpit-git/src/bounded_process/terminal_pipe_deadline_tests.rs",
 ];
+
+pub(super) const LOCAL_CACHE_LEASE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-cli/tests/formal/local_cache_lease.rs",
+    positive: "local_cache_lease::cache_lease_transition_requires_confirmed_evidence",
+    negative: "local_cache_lease::unconfirmed_or_incomplete_cache_can_be_returned_reused_retired_or_cleaned",
+    assertion: "assert(bypass)",
+};
+pub(super) const LOCAL_CACHE_LEASE_INPUTS: &[&str] = &[
+    "tests/ci/local-cache-closeout/darwin.rs",
+    "tests/ci/local-cache-closeout/darwin_tests.rs",
+    "tests/ci/local-cache-closeout/lease_rule.rs",
+    "tests/ci/local-cache-closeout/main.rs",
+    "tests/ci/local-cache-closeout/native_child.rs",
+    "tests/ci/local-cache-closeout/native_fixture.rs",
+    "crates/cockpit-cli/tests/local_cache_closeout.rs",
+];

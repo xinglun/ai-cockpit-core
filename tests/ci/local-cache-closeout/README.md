@@ -38,3 +38,9 @@ is the explicit, time-bounded deletion of that ID. Hold unfamiliar paths,
 symbolic links, foreign mounts, and old unmanaged caches. Source, Git records,
 logs, receipts, and workspace files are outside the managed root. If deletion
 times out, treat it as incomplete; no successful cleanup is reported.
+
+The formal lease check verifies the same transition and age rules used by the
+tool. It does not verify how macOS reports child exits, who holds a lock, target
+identity, filesystem ownership, clock observations, or when deletion finishes.
+Those observations stay in the native checks; a retired, old-enough lease is
+only a candidate for inspection, never deletion authority on its own.

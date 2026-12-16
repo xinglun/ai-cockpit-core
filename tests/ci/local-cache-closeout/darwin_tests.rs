@@ -92,7 +92,7 @@ fn same_owned_target_reuses_and_live_lease_excludes() {
         37
     );
     assert!(run(&root, Some(&id), &wrapper, &["terminated".into()]).is_err());
-    assert!(retire(&root, &id).is_err());
+    assert!(retire(&root, &id, true).is_err());
     assert!(run(&root, Some(&id), &wrapper, &[]).is_err());
 }
 
@@ -104,7 +104,8 @@ fn foreign_unretired_and_freshly_retired_are_held() {
     assert_eq!(run(&root, None, &wrapper, &["test".to_owned()]).unwrap(), 0);
     let id = f.id();
     assert!(clean(&root, &id, true).is_err());
-    retire(&root, &id).unwrap();
+    assert!(retire(&root, &id, false).is_err());
+    retire(&root, &id, true).unwrap();
     assert!(clean(&root, &id, true).is_err());
     assert!(run(&root, Some(&id), &wrapper, &["forbidden".to_owned()]).is_err());
     assert!(clean(&root, "..", true).is_err());
@@ -188,4 +189,26 @@ fn mismatched_architecture_and_changed_native_image_are_held() {
     assert!(admitted.recheck().is_err());
     assert!(run(&f.root(), None, &exe, &["must-not-run".to_owned()]).is_err());
     assert!(!f.root().exists());
+}
+
+#[test]
+fn cache_lease_rejects_unobserved_return_and_only_retired_age_reaches_scan() {
+    for state in [State::Incomplete, State::Returned, State::Retired(100)] {
+        assert_eq!(
+            reuse_lease!(state),
+            (state == State::Returned).then_some(State::Incomplete)
+        );
+        assert_eq!(return_lease!(state, None::<u8>), None);
+        assert_eq!(
+            return_lease!(state, Some(9u8)),
+            (state == State::Incomplete).then_some((State::Returned, 9))
+        );
+        assert_eq!(retire_lease!(state, false, 100), None);
+        assert_eq!(
+            retire_lease!(state, true, 100),
+            (state == State::Returned).then_some(State::Retired(100))
+        );
+        assert!(!age_candidate!(state, 99));
+        assert_eq!(age_candidate!(state, 100), state == State::Retired(100));
+    }
 }

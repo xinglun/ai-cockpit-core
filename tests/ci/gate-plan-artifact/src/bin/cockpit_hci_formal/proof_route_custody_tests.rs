@@ -4,6 +4,12 @@ use super::*;
 fn exact_formal_roots_preserve_quality_release_and_off_host_boundaries() {
     let cases = [
         (
+            "crates/cockpit-cli/tests/formal/local_cache_lease.rs",
+            "localCacheLease",
+            "cache_lease_transition_requires_confirmed_evidence",
+            "unconfirmed_or_incomplete_cache_can_be_returned_reused_retired_or_cleaned",
+        ),
+        (
             "crates/cockpit-git/tests/formal/terminal_pipe_deadline.rs",
             "terminalPipeDeadline",
             "acceptance_requires_every_terminal_fact",

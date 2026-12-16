@@ -15,6 +15,10 @@ use std::{
 #[path = "native_child.rs"]
 mod native_child;
 use native_child::NativeChild;
+
+#[path = "lease_rule.rs"]
+mod lease_rule;
+use lease_rule::{age_candidate, retire_lease, return_lease, reuse_lease};
 const AGE: u64 = 86_400;
 const LIMIT: Duration = Duration::from_secs(20);
 const O_NOFOLLOW_DARWIN: i32 = 0x0100;
@@ -164,11 +168,9 @@ fn run(root: &Path, existing: Option<&str>, wrapper: &Path, args: &[String]) -> 
     let mut lock = lease(root, &id, existing.is_none())?;
     let dir = root.join(&id);
     let mut record = if existing.is_some() {
-        let r = Record::read(&mut lock)?;
+        let mut r = Record::read(&mut lock)?;
         r.target(root, &id)?;
-        if r.state != State::Returned {
-            return Err(fail("target is retired or indeterminate"));
-        }
+        r.state = reuse_lease!(r.state).ok_or(fail("target is retired or indeterminate"))?;
         r
     } else {
         let mut b = fs::DirBuilder::new();
@@ -181,7 +183,6 @@ fn run(root: &Path, existing: Option<&str>, wrapper: &Path, args: &[String]) -> 
             state: State::Incomplete,
         }
     };
-    record.state = State::Incomplete;
     record.write(&mut lock)?;
     println!("managed target: {id}");
     let result = Command::new(native.recheck()?)
@@ -190,23 +191,20 @@ fn run(root: &Path, existing: Option<&str>, wrapper: &Path, args: &[String]) -> 
         .env("CARGO_TARGET_DIR", &dir)
         .status()?;
     native.recheck()?;
-    let code = result
-        .code()
-        .and_then(|n| u8::try_from(n).ok())
+    let code = result.code().and_then(|n| u8::try_from(n).ok());
+    let (returned, code) = return_lease!(record.state, code)
         .ok_or(fail("wrapper exit was indeterminate; target remains held"))?;
-    record.state = State::Returned;
+    record.state = returned;
     record.write(&mut lock)?;
     Ok(code)
 }
 
-fn retire(root: &Path, id: &str) -> io::Result<()> {
+fn retire(root: &Path, id: &str, confirmed: bool) -> io::Result<()> {
     let mut lock = lease(root, id, false)?;
     let mut r = Record::read(&mut lock)?;
     r.target(root, id)?;
-    if r.state != State::Returned {
-        return Err(fail("no newly returned wrapper run"));
-    }
-    r.state = State::Retired(now()?);
+    r.state =
+        retire_lease!(r.state, confirmed, now()?).ok_or(fail("no newly returned wrapper run"))?;
     r.write(&mut lock)
 }
 
@@ -232,11 +230,11 @@ fn clean(root: &Path, id: &str, apply: bool) -> io::Result<()> {
     let record = Record::read(&mut lock)?;
     record.target(root, id)?;
     let cutoff = now()?.checked_sub(AGE).ok_or(fail("invalid clock"))?;
-    let State::Retired(at) = record.state else {
-        return Err(fail("no explicit retirement"));
-    };
-    if at > cutoff {
-        return Err(fail("retention period has not elapsed"));
+    if !age_candidate!(record.state, cutoff) {
+        return Err(match record.state {
+            State::Retired(_) => fail("retention period has not elapsed"),
+            _ => fail("no explicit retirement"),
+        });
     }
     let target = root.join(id);
     scan(&target, record.dev, cutoff as i64)?;
@@ -321,8 +319,8 @@ pub fn handle() -> io::Result<u8> {
             validate_wrapper_args(tail)?;
             run(&root, Some(id), Path::new(wrapper), tail)
         }
-        [mode, id, confirmation] if mode == "retire" && confirmation == "--cleanup-confirmed" => {
-            retire(&root, id)?;
+        [mode, id, confirmation] if mode == "retire" => {
+            retire(&root, id, confirmation == "--cleanup-confirmed")?;
             Ok(0)
         }
         [mode] if mode == "summary" => bounded(&exe, &args),
