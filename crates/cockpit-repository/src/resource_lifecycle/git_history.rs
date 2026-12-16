@@ -224,7 +224,8 @@ pub(super) fn materialize_git_revision(
         source,
     })?;
     #[cfg(any(windows, test))]
-    let use_transport = !historical_linked_short_checkout(&source);
+    let use_transport =
+        historical_object_projection_rule::historical_long_source!(source.as_os_str().len());
     #[cfg(not(any(windows, test)))]
     let use_transport = false;
     let (clone_cwd, clone_source) = if use_transport {
@@ -336,23 +337,6 @@ pub(super) fn materialize_git_revision(
         verify_windows_transport_checkout(&source, revision, &expected_tree, &checkout.repository)?;
     }
     Ok(checkout)
-}
-
-#[cfg(any(windows, test))]
-fn historical_linked_short_checkout(source: &Path) -> bool {
-    let Ok(metadata) = fs::symlink_metadata(source.join(".git")) else {
-        return false;
-    };
-    let plain_file = metadata.file_type().is_file();
-    #[cfg(windows)]
-    let plain_file = {
-        use std::os::windows::fs::MetadataExt;
-        plain_file && metadata.file_attributes() & 0x400 == 0
-    };
-    historical_object_projection_rule::historical_legacy_linked_source!(
-        source.as_os_str().len(),
-        plain_file
-    )
 }
 
 #[cfg(any(windows, test))]

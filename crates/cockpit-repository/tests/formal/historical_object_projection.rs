@@ -3,7 +3,7 @@ use vstd::prelude::*;
 #[path = "../../src/resource_lifecycle/historical_object_projection_rule.rs"]
 mod historical_object_projection_rule;
 use historical_object_projection_rule::{
-    historical_legacy_linked_source, historical_projection_within_budget,
+    historical_long_source, historical_projection_within_budget,
 };
 
 verus! {
@@ -20,9 +20,11 @@ verus! {
         assert(allowed == (entries <= max_entries && bytes <= max_bytes && live));
     }
 
-    proof fn no_legacy_source_route_for_long_or_non_linked_inputs(path_len: usize, plain_git_file: bool) {
-        let legacy = historical_legacy_linked_source!(path_len, plain_git_file);
-        assert(legacy == (plain_git_file && path_len <= 200));
+    proof fn projections_preserve_existing_short_source_dispatch(path_len: usize) {
+        let project = historical_long_source!(path_len);
+        assert(project == (path_len > 200));
+        assert(!historical_long_source!(200usize));
+        assert(historical_long_source!(201usize));
     }
 
     #[cfg(cockpit_verus_negative)]

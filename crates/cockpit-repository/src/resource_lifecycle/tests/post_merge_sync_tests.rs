@@ -3000,6 +3000,14 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     let revision = git(root, &["rev-parse", "HEAD"]);
     let expected_tree = git(root, &["rev-parse", "HEAD^{tree}"]);
     let first = super::materialize_git_revision(root, &revision).unwrap();
+    assert!(root.canonicalize().unwrap().as_os_str().len() <= 200);
+    let first_alternate = first.repository.join(".git/objects/info/alternates");
+    assert!(
+        first_alternate.is_file(),
+        "short sources retain their existing shared checkout"
+    );
+    git(&first.repository, &["repack", "-a", "-d"]);
+    std::fs::remove_file(first_alternate).unwrap();
     let checkout_parent = first.repository.parent().expect("checkout parent");
     let long_parent = checkout_parent
         .join("long local path ".repeat(6).trim_end())
@@ -3095,14 +3103,23 @@ fn post_merge_layout_refuses_unbound_historical_object_alternate() {
     let source = post_merge_history_fixture();
     let external = post_merge_history_fixture();
     let revision = git(source.path(), &["rev-parse", "HEAD"]);
-    let alternates = source.path().join(".git/objects/info/alternates");
+    let nested = source
+        .path()
+        .join("long local path ".repeat(6).trim_end())
+        .join("nested path ".repeat(9).trim_end())
+        .join("local repository with spaces");
+    std::fs::create_dir_all(&nested).unwrap();
+    let nested = nested.canonicalize().unwrap();
+    assert!(nested.as_os_str().len() > 260);
+    std::fs::rename(source.path().join(".git"), nested.join(".git")).unwrap();
+    let alternates = nested.join(".git/objects/info/alternates");
     std::fs::write(
         &alternates,
         format!("{}\n", external.path().join(".git/objects").display()),
     )
     .unwrap();
     let before = std::fs::read(&alternates).unwrap();
-    let result = super::materialize_git_revision(source.path(), &revision);
+    let result = super::materialize_git_revision(&nested, &revision);
     assert!(matches!(
         result,
         Err(error) if error.to_string().contains("unbound historical object alternate")

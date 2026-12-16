@@ -6,10 +6,10 @@ macro_rules! historical_projection_within_budget {
 
 pub(super) use historical_projection_within_budget;
 
-macro_rules! historical_legacy_linked_source {
-    ($path_len:expr, $plain_git_file:expr) => {
-        $plain_git_file && $path_len <= 200
+macro_rules! historical_long_source {
+    ($path_len:expr) => {
+        $path_len > 200
     };
 }
 
-pub(super) use historical_legacy_linked_source;
+pub(super) use historical_long_source;
