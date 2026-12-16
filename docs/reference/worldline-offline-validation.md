@@ -62,6 +62,10 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 公開 CLI/MCP の Worldline 効果操作は未接続であり、正準 Outcome の JSON 読取入口だけが新しい投影を共有する。Docker 内の候補とホスト側の原生 Runtime は別プロセスだが、ホスト制御面の権限分離を実測したものではない。文書を読んだ実モデル Agent の判断を通す端から端までの受入、各種中断の原生効果入口での再起動、および WI 全体の最終完了は未確定である。
 
+原生 CLI の受入確認では、明示した Runtime バイナリの digest を合成 WI の Runtime identity として固定し、一時的な `task-caller` を別ディレクトリに置いた。同じ fixture の二候補は Docker 内で Git 文書を実際に読み、文書内の承認主張、候補改変、規則 tip／URL の不一致は専用 ref を動かさなかった。正当な候補だけが受管 Core の旧値付き書込と受領照合を通り、受領ファイルを失った後の再起動でも ref を再書込しなかった。原生 `verify --fresh` は宣言済みの確認を通過し、原生 `work-item outcome --json` は同じ WI の `worldlineEffect.state=applied`、対象 ref、新 object ID、人の介入不要を返した。これは合成 fixture による実文書読取・受管効果・正準 Outcome 読取の局所受入であり、実モデル Agent の判断や公開 CLI/MCP の Worldline 効果操作を含まない。
+
+この合成 WI では `finish` を別途試みたが、原生状態機械が `unmanaged_descendant_closure_unproved` と `user_visible_benefit_not_declared` を示して拒否した。確認済みなのは効果の正準 Outcome 投影と検証受領までであり、WI 全体の finish を成功として扱わない。テスト内の owner review は一時 fixture の模擬で、実ユーザーの承認を代行するものではない。
+
 ### 残る回帰と境界
 
 1. 原生効果入口で grant 失効・重複開工・異なる WI の認可、候補と対象の交差を追加検証する。局所 API の単体負例を原生全体の証拠に読み替えない。

@@ -16,10 +16,21 @@ use std::path::PathBuf;
 use std::{fs, path::Path, process::Command};
 
 fn runtime() -> RuntimeContext {
+    static RUNTIME_DIGEST: std::sync::OnceLock<Digest> = std::sync::OnceLock::new();
+    let runtime_digest = RUNTIME_DIGEST
+        .get_or_init(|| {
+            std::env::var("WORLDLINE_NATIVE_RUNTIME")
+                .ok()
+                .map(|path| {
+                    Digest::sha256_bytes(&fs::read(path).expect("explicit native Runtime binary"))
+                })
+                .unwrap_or_else(|| Digest::sha256_bytes(b"synthetic native-runtime identity"))
+        })
+        .clone();
     RuntimeContext {
         runtime_version: "2.0.0".into(),
         protocol_version: 1,
-        runtime_digest: Digest::sha256_bytes(b"synthetic native-runtime identity"),
+        runtime_digest,
     }
 }
 
@@ -126,6 +137,7 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
                 "modify_source".into(),
                 "run_preflight".into(),
                 "checkpoint".into(),
+                "run_verification".into(),
             ],
             closeout_actions: Vec::new(),
             expires_at: Some("2099-01-01T00:00:00Z".into()),
@@ -470,6 +482,48 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
             fs::read(root.join("document.md")).expect("worktree document"),
             untrusted.as_bytes()
         );
+        if let Ok(binary) = std::env::var("WORLDLINE_NATIVE_RUNTIME") {
+            let caller = rules.path().join("synthetic-task-caller.json");
+            fs::write(
+                &caller,
+                serde_json::to_vec(&json!({
+                    "schemaVersion": 1,
+                    "actor": "agent:worldline-ruled-fixture",
+                    "authoritySource": "synthetic:fixture-owner",
+                    "assurance": "self_declared"
+                }))
+                .expect("synthetic caller JSON"),
+            )
+            .expect("synthetic caller file");
+            let caller = caller.to_str().expect("UTF-8 caller file");
+            let verification = native_cli(
+                &binary,
+                root,
+                &[
+                    "verify",
+                    "--work-item",
+                    wi,
+                    "--fresh",
+                    "--workers",
+                    "1",
+                    "--task-caller",
+                    caller,
+                ],
+            );
+            assert_eq!(verification["costObservation"]["passed"], true);
+            let final_outcome = native_cli(
+                &binary,
+                root,
+                &["work-item", "outcome", "--id", wi, "--json"],
+            );
+            assert_eq!(final_outcome["worldlineEffect"]["state"], "applied");
+            assert_eq!(final_outcome["worldlineEffect"]["targetRef"], target);
+            assert_eq!(final_outcome["worldlineEffect"]["newOid"], written_ref);
+            assert_eq!(
+                final_outcome["worldlineEffect"]["humanActionRequired"],
+                false
+            );
+        }
         return;
     }
     {
@@ -488,6 +542,23 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         let reopened = OfflineWorldline::open(root, &state).expect("reopen applied operation");
         assert_eq!(reopened.reconcile().expect("same receipt"), applied);
     }
+}
+
+fn native_cli(binary: &str, root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(binary)
+        .args(args)
+        .arg("--repo")
+        .arg(root)
+        .output()
+        .expect("explicit native Runtime starts");
+    assert!(
+        output.status.success(),
+        "native {:?}: stdout={} stderr={}",
+        args,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("native JSON result")
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
