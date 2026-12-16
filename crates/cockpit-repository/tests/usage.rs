@@ -31,6 +31,7 @@ fn repository() -> tempfile::TempDir {
                 "-c",
                 "user.email=ai-cockpit-test@example.invalid",
                 "commit",
+                "--quiet",
                 "--allow-empty",
                 "-m",
                 "fixture baseline",
