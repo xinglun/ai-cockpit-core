@@ -363,6 +363,26 @@ mod tests {
         }
     }
 
+    const FIXTURE_MODE: &str = "COCKPIT_BUILD_WARNING_TEST_MODE";
+    const FIXTURE_LOGS: &str = "COCKPIT_BUILD_WARNING_TEST_LOGS";
+    const FIXTURE_CARGO: &str = "COCKPIT_BUILD_WARNING_TEST_CARGO";
+
+    #[test]
+    fn warning_fixture_child() {
+        let Some(mode) = env::var_os(FIXTURE_MODE) else {
+            return;
+        };
+        let mode = match mode.to_str() {
+            Some("cli") => BuildMode::Cli,
+            Some("route") => BuildMode::Route,
+            _ => panic!("unexpected warning fixture build mode"),
+        };
+        let repo = env::current_dir().unwrap();
+        let logs = PathBuf::from(env::var_os(FIXTURE_LOGS).unwrap());
+        let cargo = env::var_os(FIXTURE_CARGO).unwrap();
+        std::process::exit(build(&repo, &logs, cargo, mode).unwrap());
+    }
+
     #[test]
     fn kept_logs_and_exit_status_follow_the_fixed_build() {
         let scratch = tempfile::tempdir().unwrap();
@@ -399,24 +419,32 @@ mod tests {
             .output()
             .unwrap();
         assert!(compiler.status.success(), "{compiler:?}");
-        for (label, mode) in [("cli", BuildMode::Cli), ("route", BuildMode::Route)] {
+        for label in ["cli", "route"] {
             for (outcome, expected) in [("clean", 0), ("warning", 1), ("failure", 17)] {
                 let repo = scratch.path().join(format!("{label}-{outcome}"));
                 let logs = tempfile::tempdir().unwrap();
                 fs::create_dir(&repo).unwrap();
+                let output = Command::new(env::current_exe().unwrap())
+                    .current_dir(&repo)
+                    .args(["--exact", "tests::warning_fixture_child", "--nocapture"])
+                    .env(FIXTURE_MODE, label)
+                    .env(FIXTURE_LOGS, logs.path())
+                    .env(FIXTURE_CARGO, &cargo)
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(expected), "{output:?}");
+                let stdout =
+                    fs::read_to_string(logs.path().join("ai-cockpit-warning-runner-build.stdout"))
+                        .unwrap();
+                assert_eq!(stdout.trim(), "first-party test build");
+                let stderr =
+                    fs::read_to_string(logs.path().join("ai-cockpit-warning-runner-build.stderr"))
+                        .unwrap();
+                let warning = "warning: synthetic compiler diagnostic";
+                assert_eq!(stderr.contains(warning), outcome == "warning");
                 assert_eq!(
-                    build(&repo, logs.path(), cargo.clone().into_os_string(), mode).unwrap(),
-                    expected
-                );
-                assert!(
-                    logs.path()
-                        .join("ai-cockpit-warning-runner-build.stdout")
-                        .is_file()
-                );
-                assert!(
-                    logs.path()
-                        .join("ai-cockpit-warning-runner-build.stderr")
-                        .is_file()
+                    String::from_utf8_lossy(&output.stderr).contains(warning),
+                    outcome == "warning"
                 );
                 assert_eq!(
                     logs.path()
