@@ -34,6 +34,7 @@ use cockpit_protocol::{
     Contract, RuntimeContext, TaskAuthorizationCaller, TaskAuthorizationRequest,
     WorldlineEffectProjection,
 };
+pub use cockpit_worldline::DockerIsolation;
 use cockpit_worldline::{EffectBinding, OfflinePlan, OfflineWorldline, Phase, WorldlineError};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,7 +45,120 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Validate a configuration binding only after the caller has obtained the
+/// Contract and its digest from the native authorization observation.
+fn validated_local_config_digest(
+    contract: &serde_json::Value,
+    authorized_contract_digest: &Digest,
+    config_bytes: &[u8],
+) -> Option<Digest> {
+    if cockpit_protocol::digest_json(contract).ok().as_ref() != Some(authorized_contract_digest) {
+        return None;
+    }
+    let sources = contract.get("sources")?.as_array()?;
+    let prefix = ".ai/worldline-docker-local.json sha256:";
+    let candidates: Vec<_> = sources
+        .iter()
+        .filter_map(|v| v.as_str())
+        .filter(|s| s.starts_with(".ai/worldline-docker-local.json"))
+        .collect();
+    if candidates.len() != 1 {
+        return None;
+    }
+    let hex = candidates[0].strip_prefix(prefix)?;
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let actual = Digest::sha256_bytes(config_bytes);
+    (actual.to_string() == format!("sha256:{hex}")).then_some(actual)
+}
+
+#[cfg(test)]
+mod local_config_binding_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn exact_authorized_contract_and_unique_config_are_required() {
+        let bytes = b"synthetic configuration";
+        let entry = format!(
+            ".ai/worldline-docker-local.json {}",
+            Digest::sha256_bytes(bytes)
+        );
+        let contract = json!({"sources":[entry]});
+        let digest = cockpit_protocol::digest_json(&contract).unwrap();
+        assert!(validated_local_config_digest(&contract, &digest, bytes).is_some());
+        assert!(validated_local_config_digest(&contract, &digest, b"changed").is_none());
+        assert!(
+            validated_local_config_digest(&contract, &Digest::sha256_bytes(b"old"), bytes)
+                .is_none()
+        );
+        let missing = json!({"sources":[]});
+        assert!(
+            validated_local_config_digest(
+                &missing,
+                &cockpit_protocol::digest_json(&missing).unwrap(),
+                bytes
+            )
+            .is_none()
+        );
+        let duplicate = json!({"sources":[entry, entry]});
+        assert!(
+            validated_local_config_digest(
+                &duplicate,
+                &cockpit_protocol::digest_json(&duplicate).unwrap(),
+                bytes
+            )
+            .is_none()
+        );
+    }
+}
+
 const OFFLINE_DOCUMENT_MAX_BYTES: u64 = 128;
+const CANDIDATE_RECEIPT_MAX_BYTES: u64 = 4096;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IsolatedCandidateReceipt {
+    schema_version: u32,
+    image_id: String,
+    binding: EffectBinding,
+}
+
+fn candidate_receipt_name(branch: &str) -> &'static str {
+    match branch {
+        "a" => "isolated-a.json",
+        "b" => "isolated-b.json",
+        _ => unreachable!("candidate branch is checked by the isolated runner"),
+    }
+}
+
+/// Fixed sibling sidecar for the public offline effect entry. Callers may
+/// select a Work Item, but cannot point the effect at another state directory.
+pub fn managed_offline_state_dir(
+    root: &Path,
+    work_item_id: &str,
+) -> Result<PathBuf, ObserverError> {
+    validate_work_item_id(work_item_id)?;
+    let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
+        path: root.into(),
+        source,
+    })?;
+    let parent: &::std::path::Path = root
+        .parent()
+        .ok_or_else(|| denied(&root, "worldline_state_parent_unavailable"))?;
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| denied(&root, "worldline_state_name_unavailable"))?;
+    Ok(parent
+        .join(format!(".{name}.worldline-offline"))
+        .join(work_item_id))
+}
 
 /// The native WI and the current rule source supply the plan. This type does
 /// not grant an effect; candidate execution and Core admission are separate.
@@ -116,7 +230,36 @@ impl NativeOfflineWorldline {
             return Err(denied(state_dir, "worldline_resume_plan_mismatch"));
         }
         let mut isolated = BTreeMap::new();
-        if phase != Phase::Prepared {
+        if phase == Phase::Prepared {
+            let state_dir: &::std::path::Path = state_dir;
+            let directory =
+                Dir::open_ambient_dir(state_dir, ambient_authority()).map_err(|source| {
+                    ObserverError::Read {
+                        path: state_dir.into(),
+                        source,
+                    }
+                })?;
+            for branch in ["a", "b"] {
+                let name = candidate_receipt_name(branch);
+                let path = state_dir.join(name);
+                if !path.exists() {
+                    continue;
+                }
+                let bytes =
+                    read_regular_cap_bounded(&directory, name, &path, CANDIDATE_RECEIPT_MAX_BYTES)?;
+                let receipt: IsolatedCandidateReceipt = serde_json::from_slice(&bytes)
+                    .map_err(|_| denied(&path, "worldline_candidate_receipt_invalid"))?;
+                if receipt.schema_version != 1
+                    || !receipt.image_id.starts_with("sha256:")
+                    || receipt.binding.branch != branch
+                    || !binding_matches_plan(&receipt.binding, &plan)
+                    || world.candidate_binding(branch).ok().as_ref() != Some(&receipt.binding)
+                {
+                    return Err(denied(&path, "worldline_candidate_receipt_mismatch"));
+                }
+                isolated.insert(branch.into(), receipt.binding);
+            }
+        } else {
             let binding = recorded_binding
                 .ok_or_else(|| denied(state_dir, "worldline_resume_binding_missing"))?;
             if !binding_matches_plan(&binding, &plan) {
@@ -139,6 +282,68 @@ impl NativeOfflineWorldline {
         })
     }
 
+    /// Prepare one fixed synthetic document action using host configuration
+    /// bound to the current authorized Contract. The caller supplies no host
+    /// parameters or executable command.
+    #[cfg(unix)]
+    pub fn prepare_managed_document_action(
+        root: &Path,
+        work_item_id: &str,
+        runtime: &RuntimeContext,
+        branch: &str,
+    ) -> Result<EffectBinding, ObserverError> {
+        let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
+            path: root.into(),
+            source,
+        })?;
+        let current = observe_offline_worldline_authority(&root, work_item_id, runtime)?;
+        let original_plan = trusted_plan(&root, &current)?;
+        let root_path: &::std::path::Path = &root;
+        let contract_path = root_path
+            .join(".ai/work-items/active")
+            .join(format!("{}.contract.json", work_item_id));
+        let contract = read_json(&contract_path)?;
+        let ai_path = root_path.join(".ai");
+        let ai_path_ref: &::std::path::Path = &ai_path;
+        let dir = Dir::open_ambient_dir(&ai_path, ambient_authority()).map_err(|source| {
+            ObserverError::Read {
+                path: ai_path.clone(),
+                source,
+            }
+        })?;
+        let config_path = ai_path_ref.join("worldline-docker-local.json");
+        let bytes =
+            read_regular_cap_bounded(&dir, "worldline-docker-local.json", &config_path, 4096)?;
+        validated_local_config_digest(&contract, &current.contract_digest, &bytes)
+            .ok_or_else(|| denied(&config_path, "worldline_config_binding_mismatch"))?;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Config {
+            schema_version: u32,
+            image_id: String,
+            socket: PathBuf,
+        }
+        let config: Config = serde_json::from_slice(&bytes)
+            .map_err(|_| denied(&config_path, "worldline_config_invalid"))?;
+        if config.schema_version != 1 {
+            return Err(denied(&config_path, "worldline_config_invalid"));
+        }
+        let isolation = DockerIsolation {
+            image_id: config.image_id,
+            socket: config.socket,
+        };
+        let state_dir = managed_offline_state_dir(&root, work_item_id)?;
+        fs::create_dir_all(&state_dir).map_err(|source| ObserverError::Read {
+            path: state_dir.clone(),
+            source,
+        })?;
+        let mut world = Self::prepare(&root, &state_dir, work_item_id, runtime)?;
+        if world.plan != original_plan {
+            return Err(denied(&root, "worldline_authority_changed"));
+        }
+        world.run_candidate(branch, &isolation, &["sh", "-eu", "-c", "cat /candidate/document.md > /dev/null; printf 'Worldline reviewed synthetic document\\n' > /candidate/document.md"])
+    }
+
     pub fn plan(&self) -> &OfflinePlan {
         &self.plan
     }
@@ -154,6 +359,23 @@ impl NativeOfflineWorldline {
             .world
             .run_candidate_in_docker(branch, isolation, command)
             .map_err(|error| denied(&self.root, &format!("worldline_isolation_failed: {error}")))?;
+        let name = candidate_receipt_name(branch);
+        let state_dir: &::std::path::Path = &self.state_dir;
+        let path = state_dir.join(name);
+        let bytes = serde_json::to_vec(&IsolatedCandidateReceipt {
+            schema_version: 1,
+            image_id: isolation.image_id.clone(),
+            binding: binding.clone(),
+        })
+        .map_err(|_| denied(&path, "worldline_candidate_receipt_encode_failed"))?;
+        let directory =
+            Dir::open_ambient_dir(&self.state_dir, ambient_authority()).map_err(|source| {
+                ObserverError::Read {
+                    path: self.state_dir.clone(),
+                    source,
+                }
+            })?;
+        write_cap_immutable(&directory, name, &path, &bytes)?;
         self.isolated.insert(branch.into(), binding.clone());
         Ok(binding)
     }

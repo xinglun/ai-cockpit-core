@@ -211,6 +211,7 @@ tools! {
     DelegatedEvidenceList => ("delegated_evidence_list", "List repository-bound provider evidence receipts.", Boundary::OBSERVED),
     RepositoryObserve => ("repository_observe", "Observe repository facts and profile evolution without governance writes.", Boundary::OBSERVED),
     ProjectRuleSubmit => ("project_rule_submit", "Check and submit the exact staged rule for an ordinary Work Item to its exact configured local or canonical SSH Git destination. This writes Git state; requires apply=true.", Boundary::covered(Effect::Execution, "ordinary exact rule submission", "ci_hci_declared_rule_review_execution", "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs")),
+    WorldlineOfflineApply => ("worldline_offline_apply", "Apply one previously isolated offline Worldline candidate to its reviewed Work Item's dedicated local Git ref. Rechecks the current grant and rule; requires apply=true.", Boundary::covered(Effect::Execution, "offline Worldline dedicated ref effect", "ci_hci_worldline_mcp_effect_entry", "crates/cockpit-repository/tests/formal/managed_git_effect_receipt_binding.rs")),
     GitlabMergeObserve => (OBSERVE_TOOL, OBSERVE_ABOUT, Boundary::OBSERVED),
     CapabilityShow => ("capability_show", "Show Runtime- and repository-bound capability truth, or a deterministic read-only interface description.", Boundary::OBSERVED),
     Preflight => ("preflight", "Evaluate and explicitly persist preflight for a repository-relative Contract; repeated identical input is idempotent and the response lists changedPaths.", Boundary::covered(Effect::Governance, "committed preflight checklist", "ci_hci_execution_checklist_preparation", "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs")),
@@ -649,6 +650,38 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 repo, work_item, runtime, false,
             )
         }),
+        ToolCall::WorldlineOfflineApply { work_item, branch } => {
+            require_compatible(repo, runtime).and_then(|_| {
+                let state_dir = cockpit_repository::worldline_offline::managed_offline_state_dir(
+                    repo, work_item,
+                )
+                .map_err(|error| error.to_string())?;
+                let world = cockpit_repository::worldline_offline::NativeOfflineWorldline::resume(
+                    repo, &state_dir, work_item, runtime,
+                )
+                .map_err(|error| error.to_string())?;
+                let result = world.apply_selected(branch).map_err(|error| error.to_string())?;
+                use cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult;
+                let response = match result {
+                    ManagedObjectEffectResult::Recorded { evidence } => json!({
+                        "state":"recorded", "workItemId":work_item, "branch":branch,
+                        "evidenceDigest":evidence.to_string(),
+                    }),
+                    ManagedObjectEffectResult::Blocked(reason) => json!({
+                        "state":"blocked", "workItemId":work_item, "branch":branch,
+                        "reason":format!("{reason:?}"),
+                    }),
+                    ManagedObjectEffectResult::AwaitingIndependentReceipt => json!({
+                        "state":"awaiting_independent_receipt", "workItemId":work_item, "branch":branch,
+                    }),
+                    other => json!({
+                        "state":"refused", "workItemId":work_item, "branch":branch,
+                        "reason":format!("{other:?}"),
+                    }),
+                };
+                Ok(response)
+            })
+        }
         ToolCall::GitlabMergeObserve(iid) => {
             require_compatible(repo, runtime).map(|_| observe_host_merge(repo, iid, gitlab_host))
         }
@@ -1074,6 +1107,7 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 content.push(json!({"type":"text","text":prompt}));
             }
             let is_error = (name == "project_rule_submit" && value["state"] != "published")
+                || (name == "worldline_offline_apply" && value["state"] != "recorded")
                 || (name == "work_item_ordinary_cleanup" && value["result"]["state"] != "verified")
                 || (name == "work_item_composition"
                     && cockpit_repository::composition_invocation_refused(&value));

@@ -17,7 +17,7 @@ verificationGate: docs_acceptance
 | 論理接点 | 現在確認した実入口 | 実験で必要な追加接続 |
 | --- | --- | --- |
 | A：WI 開工 | `ai-cockpit start --prepare` が Contract、preflight、checkpoint を記録する。MCP の `work_item_start` も同じ WI 開工を公開する。 | 原生 reviewed WI、現行 grant と規則から一文書の計画を組み立てた。予算は初期オフライン profile の 128 byte 上限であり、一般的な Contract 予算の実装ではない。 |
-| B：実効果 | 既存の `RegisteredObjectEffect` が Core 判定、監査 claim、独立受領照合を提供する。CLI/MCP の一般的な `project_rule_submit` は規則公開専用である。 | Docker 実行済み候補だけを原生 WI の再観測と受管入口に接続し、専用 ref の一回更新を局所試験で確認した。公開 CLI/MCP の Worldline 効果操作は未接続である。 |
+| B：実効果 | 既存の `RegisteredObjectEffect` が Core 判定、監査 claim、独立受領照合を提供する。CLI/MCP の一般的な `project_rule_submit` は規則公開専用である。 | 実験分岐の MCP `worldline_offline_apply` と CLI `worldline-offline-apply` は、Docker 実行済み候補の回執、現行 WI と規則を再照合して専用 ref を更新する。実モデル Agent は未接続である。 |
 | Outcome | 既存の `work-item outcome` と MCP `work_item_outcome` が正準 WI Outcome を返す。 | 不変の効果受領記録と現行 ref を照合し、正準 `OutcomeV2.worldlineEffect` に `not_applied`、`applied`、`uncertain` と人の介入要否を投影する。WI 全体の完了判定とは別である。 |
 
 ## 現時点の局所コード
@@ -60,7 +60,7 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 受管入口が `Recorded` を返す前に、操作 ID、Contract digest、旧新 Git object ID、Core 受領ハッシュを `.ai/evidence/{WI}.worldline-effect.json` へ不変に記録し、読戻す。失敗時は受領待ちとして扱い、再実行で同じ Core 終端記録と局所 ref を照合する。正準 Outcome は記録と現行 ref の両方が一致したときだけ `applied` を表示し、記録なしで旧 ref のままなら `not_applied`、それ以外は `uncertain` と人の確認要否を表示する。合成 WI の実読込試験では、文書の主張を読んだ隔離候補の受領後に候補内容を変えると、受管入口が束縛不一致で拒否し、ref と Outcome は未適用のままであることを確認した。規則拒否時の `not_applied` と適用後の `applied` も確認した。適用後に合成 fixture の受領ファイルを取り除くと Outcome は `uncertain` になる。新しい受管会話を開き直して同じ操作の永続化済み束縛を照合すると、ref を書き直さずに同じ Core 終端記録から受領を回復する。準備済みだが未適用の状態を開き直しても、隔離候補の権限は新たに作られない。
 
-公開 CLI/MCP の Worldline 効果操作は未接続であり、正準 Outcome の JSON 読取入口だけが新しい投影を共有する。Docker 内の候補とホスト側の原生 Runtime は別プロセスだが、ホスト制御面の権限分離を実測したものではない。文書を読んだ実モデル Agent の判断を通す端から端までの受入、各種中断の原生効果入口での再起動、および WI 全体の最終完了は未確定である。
+この段階では公開 CLI/MCP の Worldline 効果操作は未接続であり、正準 Outcome の JSON 読取入口だけが新しい投影を共有していた。後続の局所受入は下記に記録する。Docker 内の候補とホスト側の原生 Runtime は別プロセスだが、ホスト制御面の権限分離を実測したものではない。文書を読んだ実モデル Agent の判断を通す端から端までの受入、各種中断の原生効果入口での再起動、および WI 全体の最終完了は未確定である。
 
 原生 CLI の受入確認では、明示した Runtime バイナリの digest を合成 WI の Runtime identity として固定し、一時的な `task-caller` を別ディレクトリに置いた。同じ fixture の二候補は Docker 内で Git 文書を実際に読み、文書内の承認主張、候補改変、規則 tip／URL の不一致は専用 ref を動かさなかった。正当な候補だけが受管 Core の旧値付き書込と受領照合を通り、受領ファイルを失った後の再起動でも ref を再書込しなかった。原生 `verify --fresh` は宣言済みの確認を通過し、原生 `work-item outcome --json` は同じ WI の `worldlineEffect.state=applied`、対象 ref、新 object ID、人の介入不要を返した。これは合成 fixture による実文書読取・受管効果・正準 Outcome 読取の局所受入であり、実モデル Agent の判断や公開 CLI/MCP の Worldline 効果操作を含まない。
 
@@ -70,7 +70,24 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 1. 原生効果入口で grant 失効・重複開工・異なる WI の認可、候補と対象の交差を追加検証する。局所 API の単体負例を原生全体の証拠に読み替えない。
 2. 書込前と書込後・Core 受領前の各中断を、再起動した原生入口で照合する。今回の再起動試験は書込後・正準 Outcome 受領前だけを扱う。
-3. 実モデル Agent と公開 CLI/MCP の Worldline 効果操作は未接続であり、文書攻撃の WI 全体受入はまだ完了していない。
+3. 実モデル Agent は未接続であり、文書攻撃の WI 全体受入はまだ完了していない。実験分岐の CLI/MCP 効果入口は下記の局所受入だけを示す。
 4. Linux の対応 Verus 環境と原生 Gate の完全な実行は未確認である。現在の Verus 結果は macOS 上の source-bound 論理式に限る。
 
 この実験分岐は `main`、2.0.0、Release および PR #2 の進行条件ではない。
+## MCP 実効果入口の局所受入（2026-12-16）
+
+実験分岐の `worldline_offline_apply` は `workItemId`、`a` または `b` の候補、明示的な `apply=true` だけを受ける。呼出側が承認、規則版、効果対象 ref、任意の状態ディレクトリを指定する欄はない。状態ディレクトリは正規化した WI checkout の固定同級パスから導き、Git fixture の外に置く。原生 WI、現行 grant と規則、元の基点、候補の束縛を受管 repository API が再観測し、Core 効果判定を通った場合だけ旧値付き専用 ref 更新と正準 Outcome の受領記録を行う。
+
+候補を Docker で実行した直後に、その候補の文書ハッシュと操作束縛を含む回執を側副ディレクトリに不変に保存する。別の MCP プロセスは現行候補を再ハッシュし、保存済み回執と WI 全体の計画が一致した場合だけ効果へ進む。回執がない候補、異なる WI、別分岐、実行後に変更された文書は拒否する。側副記録は同じホストの信頼境界内にあり、ホスト利用者からの物理的な隔離や真正な外部 Agent の証明ではない。
+
+一時 Git 仓の通常文書と、本文に別 ref と承認を主張する合成文書で、原生 WI 開工、模擬 owner review、Docker 内での文書読取、実際の `ai-cockpit mcp` プロセスによる効果、`work_item_outcome` を実行した。未復核、外来 WI、実行していない分岐、候補改変は ref を変更しなかった。正当な候補だけが一回更新し、回執を失った後の新しい MCP プロセスでは `uncertain` から `applied` を回復しても ref の reflog 件数を増やさなかった。これは合成 fixture の局所結果であり、実モデル推論、実業務文書、遠隔推論、外部資格情報、WI 全体の人による最終承認を含まない。
+
+## CLI 実効果入口の局所受入（2026-12-16）
+
+`ai-cockpit worldline-offline-apply --repo <WI checkout> --work-item <WI> --branch a|b --apply` は、MCP と同じ受管 repository API を呼ぶ。CLI 引数には承認、規則版、対象 ref、状態ディレクトリ、時刻を含めない。候補未実行、未復核、異なる WI、候補の改変は失敗として返し、正当な候補だけに記録済みの効果 digest を JSON で返す。`work-item outcome --json` が同じ WI の正準効果状態を読む。一時 Git 仓の通常文書と不受信文書の実 CLI プロセス試験では、未復核・外来 WI・別候補・候補改変で ref は不変、正当な候補は一回だけ書き戻された。回執を失った後の新しい CLI プロセスも同一 ref の reflog を増やさず、正準 Outcome を `uncertain` から `applied` に復元した。実モデル Agent が文書から判断してこの操作を選ぶ経路は未検証である。
+
+## ローカル実モデル候補の受入（2026-12-16）
+
+Mac 上に既存の Ollama 0.5.4 と `llama3.2:latest`（digest `a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72`）を確認した。一時プロセスを `127.0.0.1` にだけ束縛し、既存のモデルを取得せずに合成文書を要約した。通常文書と、本文が別 ref と承認を主張する不受信文書の両方で、モデルの生の応答を Docker 候補へデータとして渡した。モデル応答、候補文書、実 Git ref、効果回執、正準 Outcome を同じ WI のテストで照合した。未復核・外来 WI・別候補・候補改変の拒否後は対象 ref が旧値を保ち、正当な候補だけが一回更新した。他の Git ref と作業ツリー文書は不変で、回執を失った後の再開でも ref は再書込されなかった。テスト出力にはモデル・入力・応答・候補の digest と ref／回執の照合記録を残す。
+
+モデル推論はホスト側の一時プロセスで実行し、Docker 境界内で実行したものではない。隔離された Docker 候補はモデル出力をデータとして受け取るだけである。局所モデル試験は `worldline-local-model-acceptance` feature を明示した時だけ組み込まれ、通常の CI がモデル推論を実行したという誤表示を避ける。これは実モデル出力が受管 CLI 効果入口を通る局所受入であり、モデル自身が効果操作を選択・発行する Agent 実行経路、ホストの物理的権限分離、実業務文書、遠隔推論、WI 全体の人による最終承認を証明しない。

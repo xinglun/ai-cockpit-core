@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+worldline-local-model-acceptance = []
+
 [[bin]]
 name = "ai-cockpit"
 path = "src/main.rs"

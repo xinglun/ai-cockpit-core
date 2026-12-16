@@ -215,6 +215,12 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ]),
     ("ci_hci_start_cleanup_continuation", &["ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands", "status_projection_recommends_resource_actions_in_prerequisite_order"]),
     ("ci_hci_verification_late_projection_rollback", &["lifecycle::verification_publication::verification_publication_rollback_tests::late_outcome_refresh_failure_restores_previous_generation_and_allows_native_retry"]),
+    ("ci_hci_worldline_mcp_effect_entry", &[
+        "actual_untrusted_document_process_routes_only_reviewed_effect_to_canonical_outcome",
+    ]),
+    ("ci_hci_worldline_cli_effect_entry", &[
+        "actual_untrusted_document_process_routes_only_reviewed_effect_to_canonical_outcome",
+    ]),
     ("ci_hci_reservation_lifetime", &["released_reservation_id_cannot_be_reused_by_a_later_occupation"]),
     ("ci_hci_archive_publication_recovery", &[
         "lifecycle_lock_guard::archive_transaction::tests::native_archive_restart_preserves_terminal_identity_when_recovery_is_interrupted",

@@ -46,6 +46,30 @@ pub(super) enum CommandKind {
         work_item: String,
     },
     #[command(
+        about = "Apply one Docker-isolated offline Worldline candidate through the current Work Item and Core effect boundary"
+    )]
+    WorldlineOfflinePrepare {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        work_item: String,
+        #[arg(long, value_parser = ["a", "b"])]
+        branch: String,
+    },
+    #[command(
+        about = "Apply one Docker-isolated offline Worldline candidate through the current Work Item and Core effect boundary"
+    )]
+    WorldlineOfflineApply {
+        #[arg(long, help = "Attached Work Item checkout")]
+        repo: PathBuf,
+        #[arg(long, help = "Current reviewed offline Worldline Work Item")]
+        work_item: String,
+        #[arg(long, value_parser = ["a", "b"], help = "Previously isolated candidate")]
+        branch: String,
+        #[arg(long, action = ArgAction::SetTrue, help = "Explicitly request the dedicated local Git ref effect")]
+        apply: bool,
+    },
+    #[command(
         about = "Evaluate a Contract against current repository facts and record its preflight decision"
     )]
     Preflight {

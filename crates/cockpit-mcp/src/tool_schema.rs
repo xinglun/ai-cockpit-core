@@ -714,6 +714,10 @@ pub(super) fn mcp_tool_schema(tool: ToolName) -> Value {
             json!({"workItemId": string_property("Current ordinary Work Item that owns the staged rule."), "apply": {"type":"boolean","const":true,"description":"Explicitly apply this Git state-changing operation."}}),
             &["workItemId", "apply"],
         ),
+        ToolName::WorldlineOfflineApply => object_schema(
+            json!({"workItemId": string_property("Current reviewed offline Worldline Work Item."), "branch": {"type":"string","enum":["a","b"],"description":"Previously isolated candidate to select."}, "apply": {"type":"boolean","const":true,"description":"Explicitly request the single dedicated Git ref effect."}}),
+            &["workItemId", "branch", "apply"],
+        ),
         ToolName::GitlabMergeObserve => object_schema(
             json!({(OBSERVE_IID): {"type": "integer", "minimum": 1, "description": OBSERVE_IID_HELP}}),
             &[OBSERVE_IID],

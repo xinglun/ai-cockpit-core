@@ -528,6 +528,41 @@ fn same_version_runtime_rebuild_marks_old_receipt_stale_without_retry_recovery()
 }
 
 #[test]
+fn runtime_mismatch_after_finish_is_rejected_before_verification() {
+    let (directory, original_runtime) = ready_finished_active_repository();
+    let replacement_runtime = RuntimeContext {
+        runtime_version: original_runtime.runtime_version.clone(),
+        protocol_version: original_runtime.protocol_version,
+        runtime_digest: Digest::sha256_bytes(b"different-runtime-after-finish"),
+    };
+    let root = directory.path();
+    let snapshot = cockpit_git::GitRepository::discover(root)
+        .expect("git repository")
+        .snapshot()
+        .expect("source snapshot");
+    let evidence_path = root.join(".ai/evidence/WI-BLOCKED.verification.json");
+    let outcome_path = root.join(".ai/work-items/active/WI-BLOCKED.outcome.json");
+    let evidence_before = fs::read(&evidence_path).expect("formal evidence");
+    let outcome_before = fs::read(&outcome_path).expect("canonical Outcome");
+    let rejection =
+        require_verification_preconditions(root, "WI-BLOCKED", &replacement_runtime, &snapshot)
+            .expect_err("a replacement Runtime must be rejected before executing checks");
+    assert!(
+        rejection
+            .to_string()
+            .contains("finish_ready Runtime identity changed"),
+        "the rejection must identify the exact pre-execution boundary: {rejection}"
+    );
+    assert_eq!(fs::read(&evidence_path).unwrap(), evidence_before);
+    assert_eq!(fs::read(&outcome_path).unwrap(), outcome_before);
+    assert!(
+        !root
+            .join(".ai/locks/WI-BLOCKED.verification-pending")
+            .exists()
+    );
+}
+
+#[test]
 fn source_and_runtime_change_require_retry_before_verification_execution() {
     let directory = repository();
     let previous_runtime = current_runtime();

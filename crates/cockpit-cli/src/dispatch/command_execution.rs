@@ -241,6 +241,48 @@ pub(super) fn run_with_hosts(
                 task_caller.is_some(),
             )?;
         }
+        CommandKind::WorldlineOfflinePrepare {
+            repo,
+            work_item,
+            branch,
+        } => {
+            require_compatible(&repo, &runtime_context).map_err(anyhow::Error::msg)?;
+            cockpit_repository::worldline_offline::NativeOfflineWorldline::prepare_managed_document_action(&repo, &work_item, &runtime_context, &branch)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &json!({"state":"prepared", "workItemId":work_item, "branch":branch})
+                )?
+            );
+        }
+        CommandKind::WorldlineOfflineApply {
+            repo,
+            work_item,
+            branch,
+            apply,
+        } => {
+            anyhow::ensure!(apply, "worldline-offline-apply requires explicit --apply");
+            require_compatible(&repo, &runtime_context).map_err(anyhow::Error::msg)?;
+            let state_dir = cockpit_repository::worldline_offline::managed_offline_state_dir(
+                &repo, &work_item,
+            )?;
+            let world = cockpit_repository::worldline_offline::NativeOfflineWorldline::resume(
+                &repo,
+                &state_dir,
+                &work_item,
+                &runtime_context,
+            )?;
+            let result = world.apply_selected(&branch)?;
+            match result {
+                cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult::Recorded { evidence } => {
+                    println!("{}", serde_json::to_string_pretty(&json!({
+                        "state":"recorded", "workItemId":work_item, "branch":branch,
+                        "evidenceDigest":evidence.to_string(),
+                    }))?);
+                }
+                other => anyhow::bail!("Worldline offline effect was not recorded: {other:?}"),
+            }
+        }
         CommandKind::Observe { repo } => {
             if let Some(compatibility) =
                 cockpit_repository::pending_repository_migration(&repo, &runtime_context)

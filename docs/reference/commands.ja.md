@@ -29,6 +29,8 @@ capabilityClaims:
 | `ai-cockpit` | `--task-caller`, `-V / --version`, `-h / --help` |  |
 | `ai-cockpit inspect` | `--json`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit submit-project-rule` | `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
+| `ai-cockpit worldline-offline-prepare` | `--branch`, `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
+| `ai-cockpit worldline-offline-apply` | `--apply`, `--branch`, `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
 | `ai-cockpit preflight` | `--contract`, `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit observe` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit isolation-manifest` | `--check-containment-of`, `--mask-ancestors-of`, `--output`, `--paths-file`, `--root`, `--source-checkout-output`, `--task-caller`, `-h / --help` |  |

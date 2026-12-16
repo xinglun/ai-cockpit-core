@@ -998,14 +998,24 @@ pub(crate) fn check_verification_preconditions_with_projected_digest(
             && prior["repositorySnapshotDigest"] == policy.source_snapshot_digest.to_string()
             && prior["runtimeDigest"] == policy.producer_runtime_digest.to_string()
             && prior["runtimeVersion"] == policy.producer_runtime_version
-            && policy.source_snapshot_digest.to_string() != current_snapshot_digest
-            && policy.producer_runtime_digest != runtime.runtime_digest
-            && policy.producer_runtime_version == runtime.runtime_version
         {
-            return Err(ObserverError::State {
-                path: summary_path.clone(),
-                message: "source and Runtime identity both changed since the retained Task Outcome policy; use the native retry before verification execution".into(),
-            });
+            if summary["state"] == SummaryState::FinishReady.as_str()
+                && policy.producer_runtime_digest != runtime.runtime_digest
+            {
+                return Err(ObserverError::State {
+                    path: summary_path.clone(),
+                    message: "finish_ready Runtime identity changed since the retained Task Outcome policy; use the native retry before verification execution".into(),
+                });
+            }
+            if policy.source_snapshot_digest.to_string() != current_snapshot_digest
+                && policy.producer_runtime_digest != runtime.runtime_digest
+                && policy.producer_runtime_version == runtime.runtime_version
+            {
+                return Err(ObserverError::State {
+                    path: summary_path.clone(),
+                    message: "source and Runtime identity both changed since the retained Task Outcome policy; use the native retry before verification execution".into(),
+                });
+            }
         }
     }
     require_contract_amendment_policy_review(&root, work_item_id, &contract_path, runtime)?;

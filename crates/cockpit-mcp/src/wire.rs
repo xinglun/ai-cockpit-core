@@ -20,6 +20,10 @@ pub(super) enum ToolCall<'a> {
     Status,
     RepositoryObserve,
     ProjectRuleSubmit(&'a str),
+    WorldlineOfflineApply {
+        work_item: &'a str,
+        branch: &'a str,
+    },
     GitlabMergeObserve(std::num::NonZeroU64),
     CapabilityShow {
         surface: Option<&'a str>,
@@ -101,6 +105,7 @@ impl ToolCall<'_> {
             Self::Status => ToolName::Status,
             Self::RepositoryObserve => ToolName::RepositoryObserve,
             Self::ProjectRuleSubmit(_) => ToolName::ProjectRuleSubmit,
+            Self::WorldlineOfflineApply { .. } => ToolName::WorldlineOfflineApply,
             Self::GitlabMergeObserve(..) => ToolName::GitlabMergeObserve,
             Self::CapabilityShow { .. } => ToolName::CapabilityShow,
             Self::KnowledgeQuery(..) => ToolName::KnowledgeQuery,
@@ -270,6 +275,22 @@ pub(super) fn decode_tool_arguments(
             Ok(DecodedTool {
                 caller: None,
                 call: ToolCall::ProjectRuleSubmit(require_string(object, "workItemId", name)?),
+            })
+        }
+        ToolName::WorldlineOfflineApply => {
+            if object.get("apply").and_then(Value::as_bool) != Some(true) {
+                return Err("worldline_offline_apply requires explicit apply=true".into());
+            }
+            let branch = require_string(object, "branch", name)?;
+            if !matches!(branch, "a" | "b") {
+                return Err("worldline_offline_apply requires branch a or b".into());
+            }
+            Ok(DecodedTool {
+                caller: None,
+                call: ToolCall::WorldlineOfflineApply {
+                    work_item: require_string(object, "workItemId", name)?,
+                    branch,
+                },
             })
         }
         ToolName::WorkItemGet | ToolName::WorkItemValidate => {
@@ -1331,6 +1352,10 @@ mod tests {
             (
                 ToolName::ProjectRuleSubmit,
                 json!({"workItemId":"WI-RULE","apply":true}),
+            ),
+            (
+                ToolName::WorldlineOfflineApply,
+                json!({"workItemId":"WI-WORLDLINE","branch":"a","apply":true}),
             ),
             (ToolName::WorkItemList, json!({})),
             (ToolName::GitlabMergeObserve, json!({(OBSERVE_IID):7})),
