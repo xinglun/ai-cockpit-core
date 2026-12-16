@@ -469,8 +469,6 @@ fn exercise_document_case(document: &str, wi: &str, with_local_model: bool, agen
     .expect("native checkpoint");
     let state = cockpit_repository::worldline_offline::managed_offline_state_dir(&root, wi)
         .expect("fixed sibling state path");
-    // The fixture Contract has no approved host configuration binding.
-    // The actual CLI must reject before creating any candidate state.
     let refs_before = git(
         &root,
         &["for-each-ref", "--format=%(refname) %(objectname)"],

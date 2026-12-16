@@ -111,8 +111,6 @@ impl OfflineWorldline {
         Ok(world)
     }
 
-    /// Read the durable plan and the binding already placed in the effect
-    /// journal. A prepared operation has no recorded effect binding.
     pub fn recorded_state(
         &self,
     ) -> Result<(OfflinePlan, Phase, Option<EffectBinding>), WorldlineError> {

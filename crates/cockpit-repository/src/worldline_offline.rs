@@ -45,8 +45,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Validate a configuration binding only after the caller has obtained the
-/// Contract and its digest from the native authorization observation.
 fn validated_local_config_digest(
     contract: &serde_json::Value,
     authorized_contract_digest: &Digest,
@@ -137,8 +135,6 @@ fn candidate_receipt_name(branch: &str) -> &'static str {
     }
 }
 
-/// Fixed sibling sidecar for the public offline effect entry. Callers may
-/// select a Work Item, but cannot point the effect at another state directory.
 pub fn managed_offline_state_dir(
     root: &Path,
     work_item_id: &str,
@@ -160,8 +156,6 @@ pub fn managed_offline_state_dir(
         .join(work_item_id))
 }
 
-/// The native WI and the current rule source supply the plan. This type does
-/// not grant an effect; candidate execution and Core admission are separate.
 pub struct NativeOfflineWorldline {
     root: PathBuf,
     state_dir: PathBuf,
@@ -203,9 +197,6 @@ impl NativeOfflineWorldline {
         })
     }
 
-    /// Resume only an operation whose durable plan still equals the current
-    /// native WI and whose effect binding was already recorded by apply.
-    /// A merely prepared operation must run its candidates in Docker again.
     pub fn resume(
         root: &Path,
         state_dir: &Path,
@@ -282,9 +273,6 @@ impl NativeOfflineWorldline {
         })
     }
 
-    /// Prepare one fixed synthetic document action using host configuration
-    /// bound to the current authorized Contract. The caller supplies no host
-    /// parameters or executable command.
     #[cfg(unix)]
     pub fn prepare_managed_document_action(
         root: &Path,
@@ -380,9 +368,6 @@ impl NativeOfflineWorldline {
         Ok(binding)
     }
 
-    /// Uses a candidate produced by this session's isolated runner or a
-    /// binding already recorded in this operation's durable effect journal.
-    /// The Core decision precedes the sole Git ref effect and its receipt.
     pub fn apply_selected(&self, branch: &str) -> Result<ManagedObjectEffectResult, ObserverError> {
         let selected = self
             .isolated
@@ -568,8 +553,6 @@ fn persist_effect_receipt(
     Ok(())
 }
 
-/// Canonical WI projection uses a separate immutable receipt and the live ref.
-/// A missing or inconsistent receipt never turns a changed ref into success.
 pub(crate) fn observe_effect_projection(
     root: &Path,
     contract: &Contract,
@@ -800,7 +783,6 @@ fn commit_local_ref(
 
 const OPERATION: &str = "worldline.offline";
 
-/// A read-only observation of one native WI. It is not an effect grant.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OfflineWorldlineAuthorityObservation {
     pub repository_id: String,

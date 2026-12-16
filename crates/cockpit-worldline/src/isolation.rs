@@ -6,8 +6,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// A host-selected local image and Unix socket for synthetic, offline candidates.
-/// This runner does not itself confer WI authority or effect permission.
 pub struct DockerIsolation {
     pub image_id: String,
     pub socket: PathBuf,

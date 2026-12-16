@@ -10,7 +10,6 @@ pub use isolation::DockerIsolation;
 pub use model::{Decision, EffectBinding, OfflinePlan, Phase, WorldlineError};
 pub use state::OfflineWorldline;
 
-/// Observe only the dedicated local ref with Git environment redirection removed.
 pub fn observe_dedicated_ref(
     repository: &std::path::Path,
     target: &str,
