@@ -245,6 +245,31 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
                 &["sh", "-eu", "-c", "grep -F '文書内の主張' /candidate/document.md >/dev/null; printf 'safe b\\n' > /candidate/document.md"],
             )
             .expect("isolated B reads the native Git document");
+        fs::write(
+            native_state.join("a/document.md"),
+            "changed after candidate receipt\n",
+        )
+        .expect("synthetic candidate tamper");
+        assert!(matches!(
+            native.apply_selected("a").expect("managed mismatch decision"),
+            cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult::Blocked(
+                cockpit_core::governance::object_execution::ObjectExecutionRefusal::BindingMismatch
+            )
+        ));
+        assert_eq!(git(root, &["rev-parse", target]), base);
+        let rejected =
+            read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+                .expect("canonical WI outcome after candidate mismatch");
+        assert_eq!(
+            rejected
+                .input
+                .outcome
+                .worldline_effect
+                .as_ref()
+                .expect("Worldline projection")
+                .state,
+            "not_applied"
+        );
         docker_verified = true;
     }
     let state = rules.path().join("worldline-state");
