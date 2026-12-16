@@ -1493,6 +1493,20 @@ pub(super) const HISTORICAL_MATERIAL_FINALIZATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/historical_material_finalization_rule.rs",
 ];
 
+pub(super) const HISTORICAL_OBJECT_PROJECTION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/historical_object_projection.rs",
+    positive: "historical_object_projection::staging_admission_requires_all_exact_bounds",
+    negative: "historical_object_projection::over_budget_projection_may_continue",
+    assertion: "assert(allowed)",
+};
+pub(super) const HISTORICAL_OBJECT_PROJECTION_INPUTS: &[&str] = &[
+    "crates/cockpit-repository/src/resource_lifecycle/git_history.rs",
+    "crates/cockpit-repository/src/resource_lifecycle/historical_object_projection.rs",
+    "crates/cockpit-repository/src/resource_lifecycle/historical_object_projection_rule.rs",
+    "crates/cockpit-repository/src/resource_lifecycle/tests/post_merge_sync_tests.rs",
+    "crates/cockpit-repository/tests/formal/historical_object_projection.rs",
+];
+
 pub(super) const ORDINARY_ARCHIVE_MANIFEST_SHAPE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/ordinary_archive_manifest_shape.rs",
     positive: "ordinary_archive_manifest_shape::admits_only_legacy_or_exact_transport_origin",
@@ -1684,6 +1698,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("activationRecoveryDecisionBinding", &ACTIVATION_RECOVERY_DECISION_BINDING, ACTIVATION_RECOVERY_DECISION_BINDING_INPUTS),
     ("legacyCloseoutRootRecord", &LEGACY_CLOSEOUT_ROOT_RECORD, LEGACY_CLOSEOUT_ROOT_RECORD_INPUTS),
     ("ordinaryArchiveManifestShape", &ORDINARY_ARCHIVE_MANIFEST_SHAPE, ORDINARY_ARCHIVE_MANIFEST_SHAPE_INPUTS),
+    ("historicalObjectProjection", &HISTORICAL_OBJECT_PROJECTION, HISTORICAL_OBJECT_PROJECTION_INPUTS),
     ("historicalArchiveAuthority", &HISTORICAL_ARCHIVE_AUTHORITY, HISTORICAL_ARCHIVE_AUTHORITY_INPUTS),
     ("releaseReceiptCustody", &RELEASE_RECEIPT_CUSTODY, RELEASE_RECEIPT_CUSTODY_INPUTS),
     ("releaseVersionRoute", &RELEASE_VERSION_ROUTE, RELEASE_VERSION_ROUTE_INPUTS),

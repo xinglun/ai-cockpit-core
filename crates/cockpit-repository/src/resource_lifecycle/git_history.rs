@@ -224,7 +224,7 @@ pub(super) fn materialize_git_revision(
         source,
     })?;
     #[cfg(any(windows, test))]
-    let use_transport = source.as_os_str().len() > 200;
+    let use_transport = !historical_linked_short_checkout(&source);
     #[cfg(not(any(windows, test)))]
     let use_transport = false;
     let (clone_cwd, clone_source) = if use_transport {
@@ -259,7 +259,14 @@ pub(super) fn materialize_git_revision(
         repository: directory.path().join("repository"),
         _directory: directory,
     };
+    #[cfg(not(any(windows, test)))]
     let mut clone_command = Command::new("git");
+    #[cfg(any(windows, test))]
+    let mut clone_command = if use_transport {
+        historical_transport_git(&clone_cwd)
+    } else {
+        Command::new("git")
+    };
     clone_command
         .current_dir(&clone_cwd)
         .args(["-c", "core.longpaths=true", "clone", "--quiet"]);
@@ -292,7 +299,15 @@ pub(super) fn materialize_git_revision(
             ),
         ));
     }
-    let detached = Command::new("git")
+    #[cfg(not(any(windows, test)))]
+    let mut detach_command = Command::new("git");
+    #[cfg(any(windows, test))]
+    let mut detach_command = if use_transport {
+        historical_transport_git(&checkout.repository)
+    } else {
+        Command::new("git")
+    };
+    let detached = detach_command
         .arg("-C")
         .arg(&checkout.repository)
         .args(["checkout", "--quiet", "--detach"])
@@ -324,36 +339,29 @@ pub(super) fn materialize_git_revision(
 }
 
 #[cfg(any(windows, test))]
-fn check_transport_source(source: &Path) -> Result<(), ObserverError> {
+fn historical_linked_short_checkout(source: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(source.join(".git")) else {
+        return false;
+    };
+    let plain_file = metadata.file_type().is_file();
     #[cfg(windows)]
-    use std::os::windows::fs::MetadataExt;
-    for entry in [
-        source.join(".git"),
-        source.join(".git/HEAD"),
-        source.join(".git/objects"),
-    ] {
-        let metadata = fs::symlink_metadata(&entry).map_err(|source| ObserverError::Read {
-            path: entry.clone(),
-            source,
-        })?;
-        let special = metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let special = special || metadata.file_attributes() & 0x400 != 0;
-        if special {
-            return Err(post_merge_sync_error(
-                source,
-                "Windows transport source metadata is a reparse point",
-            ));
-        }
-    }
-    if !source.join(".git").is_dir() {
-        return Err(post_merge_sync_error(
-            source,
-            "Windows long-source transport requires an ordinary Git directory",
-        ));
-    }
-    Ok(())
+    let plain_file = {
+        use std::os::windows::fs::MetadataExt;
+        plain_file && metadata.file_attributes() & 0x400 == 0
+    };
+    historical_object_projection_rule::historical_legacy_linked_source!(
+        source.as_os_str().len(),
+        plain_file
+    )
 }
+
+#[cfg(any(windows, test))]
+#[path = "historical_object_projection_rule.rs"]
+mod historical_object_projection_rule;
+
+#[cfg(any(windows, test))]
+#[path = "historical_object_projection.rs"]
+mod historical_object_projection;
 
 #[cfg(any(windows, test))]
 fn historical_transport_git(directory: &Path) -> Command {
@@ -366,41 +374,28 @@ fn historical_transport_git(directory: &Path) -> Command {
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_SHALLOW_FILE")
+        .env_remove("GIT_NAMESPACE")
+        .env_remove("GIT_QUARANTINE_PATH")
+        .env_remove("GIT_GRAFT_FILE")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        );
     command
 }
 
 #[cfg(any(windows, test))]
-fn exact_object_export_command(source: &Path, transport: &Path) -> Result<Command, ObserverError> {
-    let object_dir = source.join(".git/objects");
-    #[cfg(windows)]
-    let operand = cockpit_git::canonical_windows_git_operand(&object_dir).ok_or_else(|| {
-        post_merge_sync_error(source, "cannot bind the exact Windows Git object directory")
-    })?;
-    #[cfg(windows)]
-    let operand: &str = operand.as_ref();
-    #[cfg(not(windows))]
-    let operand = object_dir.to_str().ok_or_else(|| {
-        post_merge_sync_error(
-            source,
-            "cannot encode the exact Git alternate object directory",
-        )
-    })?;
-    let mut alternate = String::with_capacity(operand.len() + 2);
-    alternate.push('"');
-    for ch in operand.chars() {
-        if matches!(ch, '"' | '\\') {
-            alternate.push('\\');
-        }
-        alternate.push(ch);
-    }
-    alternate.push('"');
+fn exact_object_export_command(transport: &Path) -> Command {
     let mut export = historical_transport_git(transport);
     export
         .args(["pack-objects", "--revs", "--stdout"])
-        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate)
         .env("GIT_NO_LAZY_FETCH", "1");
-    Ok(export)
+    export
 }
 
 #[cfg(any(windows, test))]
@@ -439,7 +434,6 @@ fn prepare_windows_source_transport(
             "historical source revision must be an exact object ID",
         ));
     }
-    check_transport_source(source)?;
     let format = if revision.len() == 64 {
         "sha256"
     } else {
@@ -447,10 +441,17 @@ fn prepare_windows_source_transport(
     };
     const SOURCE_REF: &str = "refs/heads/cockpit-historical-source";
     let transport = directory.join("source.git");
-    let mut init = historical_transport_git(directory);
-    init.args(["init", "--bare", "--template=", "--object-format", format])
-        .arg(&transport);
-    windows_transport_output(source, "init", init)?;
+    let projection = tempfile::Builder::new()
+        .prefix("objects-")
+        .tempdir_in(directory)
+        .map_err(|error| post_merge_sync_error(source, error.to_string()))?;
+    for destination in [transport.as_path(), projection.path()] {
+        let mut init = historical_transport_git(directory);
+        init.args(["init", "--bare", "--template=", "--object-format", format])
+            .arg(destination);
+        windows_transport_output(source, "init", init)?;
+    }
+    historical_object_projection::project(source, projection.path(), revision.len())?;
     let io = |source_error| ObserverError::Read {
         path: source.to_path_buf(),
         source: source_error,
@@ -460,11 +461,12 @@ fn prepare_windows_source_transport(
     writeln!(input, "{revision}").map_err(io)?;
     input.rewind().map_err(io)?;
     let mut object_pack = tempfile::tempfile_in(directory).map_err(io)?;
-    let mut export = exact_object_export_command(source, &transport)?;
+    let mut export = exact_object_export_command(projection.path());
     export
         .stdin(input)
         .stdout(object_pack.try_clone().map_err(io)?);
     windows_transport_output(source, "export exact objects", export)?;
+    drop(projection);
     object_pack.rewind().map_err(io)?;
     let mut import = historical_transport_git(&transport);
     import.args(["index-pack", "--stdin"]).stdin(object_pack);
@@ -495,9 +497,7 @@ fn verify_windows_transport_checkout(
     expected_tree: &str,
     checkout: &Path,
 ) -> Result<(), ObserverError> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(checkout)
+    let output = historical_transport_git(checkout)
         .args(["rev-parse", "HEAD", "HEAD^{tree}"])
         .output()
         .map_err(|source| ObserverError::Read {
@@ -525,10 +525,7 @@ mod windows_transport_spawn_tests {
     #[test]
     fn exact_object_export_spawns_outside_the_bound_source() {
         let scratch = tempfile::tempdir().unwrap();
-        let source = scratch.path().join("historical source with spaces");
-        fs::create_dir_all(source.join(".git/objects")).unwrap();
-        let source = source.canonicalize().unwrap();
-        let command = exact_object_export_command(&source, scratch.path()).unwrap();
+        let command = exact_object_export_command(scratch.path());
         assert_eq!(command.get_current_dir(), Some(scratch.path()));
         assert!(!command.get_args().any(|argument| {
             argument
@@ -540,16 +537,12 @@ mod windows_transport_spawn_tests {
                 .get_envs()
                 .any(|(key, value)| { key == "GIT_OBJECT_DIRECTORY" && value.is_none() })
         );
-        let alternate = command
-            .get_envs()
-            .find_map(|(key, value)| {
-                (key == "GIT_ALTERNATE_OBJECT_DIRECTORIES")
-                    .then_some(value)
-                    .flatten()
-            })
-            .expect("only export resolves objects through the long alternate");
-        assert!(alternate.to_string_lossy().starts_with('"'));
-        assert!(alternate.to_string_lossy().ends_with("/.git/objects\""));
+        assert!(
+            command.get_envs().any(|(key, value)| {
+                key == "GIT_ALTERNATE_OBJECT_DIRECTORIES" && value.is_none()
+            }),
+            "Git export must never normalize the original long object directory"
+        );
         let importing = historical_transport_git(scratch.path());
         assert!(
             importing.get_envs().any(|(key, value)| {

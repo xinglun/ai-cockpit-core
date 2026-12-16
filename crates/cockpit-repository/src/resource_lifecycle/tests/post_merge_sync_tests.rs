@@ -3009,7 +3009,7 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     std::fs::rename(&first.repository, &spaced).unwrap();
     let canonical = std::fs::canonicalize(&spaced).unwrap();
     assert!(canonical.as_os_str().len() > 260);
-    assert!(canonical.join(".git/objects/info/alternates").is_file());
+    assert!(!canonical.join(".git/objects/info/alternates").exists());
     #[cfg(not(windows))]
     let (cwd, source_argument) = super::historical_clone_location(&canonical).unwrap();
     #[cfg(not(windows))]
@@ -3020,6 +3020,12 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
             canonical
         );
     }
+    let original_bytes = std::fs::read(canonical.join("source.txt")).unwrap();
+    let captured_commit = git(&canonical, &["rev-parse", "HEAD"]);
+    assert_eq!(captured_commit, revision);
+    let imported_path = fixture.path().join(".git");
+    let removed = fixture.path().join("original-git-unavailable");
+    std::fs::rename(imported_path, removed).unwrap();
     let nested = super::materialize_git_revision(&canonical, &revision)
         .expect("materialize historical HEAD from the exact physical long path");
     assert!(
@@ -3046,8 +3052,9 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     );
     assert_eq!(
         std::fs::read(nested.repository.join("source.txt")).unwrap(),
-        std::fs::read(canonical.join("source.txt")).unwrap()
+        original_bytes
     );
+    assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), captured_commit);
     assert!(
         super::materialize_git_revision(
             std::path::Path::new("ssh://invalid.example/repository"),
@@ -3056,6 +3063,51 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
         .is_err(),
         "remote-looking input must fail local filesystem resolution"
     );
+}
+
+#[test]
+fn post_merge_layout_preserves_existing_short_linked_source() {
+    let source = post_merge_history_fixture();
+    let linked = source.path().join("linked");
+    let revision = git(source.path(), &["rev-parse", "HEAD"]);
+    git(
+        source.path(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            &revision,
+        ],
+    );
+    assert!(linked.canonicalize().unwrap().as_os_str().len() <= 200);
+    assert!(linked.join(".git").is_file());
+    let materialized = super::materialize_git_revision(&linked, &revision).unwrap();
+    assert_eq!(
+        git(&materialized.repository, &["rev-parse", "HEAD"]),
+        revision
+    );
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), revision);
+}
+
+#[test]
+fn post_merge_layout_refuses_unbound_historical_object_alternate() {
+    let source = post_merge_history_fixture();
+    let external = post_merge_history_fixture();
+    let revision = git(source.path(), &["rev-parse", "HEAD"]);
+    let alternates = source.path().join(".git/objects/info/alternates");
+    std::fs::write(
+        &alternates,
+        format!("{}\n", external.path().join(".git/objects").display()),
+    )
+    .unwrap();
+    let before = std::fs::read(&alternates).unwrap();
+    let result = super::materialize_git_revision(source.path(), &revision);
+    assert!(matches!(
+        result,
+        Err(error) if error.to_string().contains("unbound historical object alternate")
+    ));
+    assert_eq!(std::fs::read(alternates).unwrap(), before);
 }
 
 #[test]
