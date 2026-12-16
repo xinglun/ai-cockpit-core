@@ -720,15 +720,21 @@ mod tests {
         let common = tempfile::tempdir().unwrap();
         let store = DiscoveryStore::open(common.path(), Lane::Backfill).unwrap();
         publish_backfill_fixture(&store, vec!["WI-001-old".into(), "WI-002-old".into()]).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "cleanup_recheck::discovery::tests::cursor_persists_across_independent_processes",
             ])
             .env(PATH, common.path())
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(
+            child.status.success(),
+            "discovery cursor process failed: {}; stdout:\n{}\nstderr:\n{}",
+            child.status,
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
         assert_eq!(store.next_page().unwrap()[0].id, "WI-002-old");
     }
 

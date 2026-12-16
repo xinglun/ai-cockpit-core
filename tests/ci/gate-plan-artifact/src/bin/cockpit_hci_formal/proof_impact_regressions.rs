@@ -1204,3 +1204,42 @@ fn candidate_behavior_observation_source_selects_its_registered_proof_and_witnes
             && proof.assertion == "assert(state.1)"
     }));
 }
+
+#[test]
+fn backfill_native_preflight_keeps_exact_hosted_selectors() {
+    let manifest = current_manifest();
+    let hosted: Vec<_> = manifest["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|gate| gate["id"] == "ci_hci_backfill_publication_fence")
+        .collect();
+    let local: Vec<_> = manifest["prePushRegressions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|gate| gate["id"] == "linux_backfill_publication_fence")
+        .collect();
+    let [hosted] = hosted.as_slice() else {
+        panic!("expected one hosted backfill gate");
+    };
+    let [local] = local.as_slice() else {
+        panic!("expected one local backfill registration");
+    };
+    let command = hosted["command"].as_array().unwrap();
+    let start = command.iter().position(|arg| arg == "--").unwrap() + 1;
+    assert_eq!(command.last().unwrap(), "--exact");
+    let mut selectors = command[start..command.len() - 1]
+        .iter()
+        .map(|test| test.as_str().unwrap())
+        .collect::<Vec<_>>();
+    selectors.push("cleanup_recheck::discovery::tests::cursor_persists_across_independent_processes");
+    selectors.sort_unstable();
+    assert!(hosted.get("candidatePreflight").is_none());
+    assert_eq!(local["package"], "cockpit-repository");
+    assert_eq!(local["targetKind"], "library");
+    assert_eq!(local["nativePlatform"], "linux");
+    let exact = local["exactTests"].as_array().unwrap();
+    assert!(exact.iter().map(|test| test.as_str().unwrap()).eq(selectors));
+    assert_eq!(local["impactInputs"], hosted["impactInputs"]);
+}

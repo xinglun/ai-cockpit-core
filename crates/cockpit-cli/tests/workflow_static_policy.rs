@@ -18,6 +18,10 @@ fn project_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn normalized_workflow_fixture(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn fixture() -> (TempDir, PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().to_path_buf();
@@ -50,7 +54,11 @@ fn fixture() -> (TempDir, PathBuf) {
         let from = source.join(relative);
         let to = root.join(relative);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
-        fs::copy(from, to).unwrap();
+        if relative.starts_with(".github/workflows/") {
+            fs::write(to, normalized_workflow_fixture(&from)).unwrap();
+        } else {
+            fs::copy(from, to).unwrap();
+        }
     }
     (temporary, root)
 }
@@ -1382,7 +1390,7 @@ fn hosted_ordinary_workflow_keeps_retired_modes_unavailable_and_quality_steps_un
 #[test]
 fn release_platforms_and_aggregation_checkout_the_preflight_source() {
     let workflow =
-        fs::read_to_string(project_root().join(".github/workflows/release.yml")).unwrap();
+        normalized_workflow_fixture(&project_root().join(".github/workflows/release.yml"));
     let pinned = "ref: ${{ needs.release_preflight.outputs.source_revision }}";
     for (header, next) in [
         ("\n  build:\n", "\n  source_quality:\n"),
@@ -1434,7 +1442,7 @@ fn release_matrix_checks_the_existing_supported_targets() {
     let workflow = directory.path().join(".github/workflows/release.yml");
     fs::create_dir_all(workflow.parent().unwrap()).unwrap();
     let original =
-        fs::read_to_string(project_root().join(".github/workflows/release.yml")).unwrap();
+        normalized_workflow_fixture(&project_root().join(".github/workflows/release.yml"));
     let (before_smoke, smoke) = original.split_once("\n  smoke_homebrew:\n").unwrap();
     let missing_smoke_target = format!(
         "{before_smoke}\n  smoke_homebrew:\n{}",

@@ -98,7 +98,7 @@ pub(super) fn job_budget(name: &str, job: &Fields<'_>) -> Result<Option<u16>, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workflow_structure::test_fixtures::replace as changed;
+    use crate::workflow_structure::test_fixtures::{for_each_line_ending, replace as changed};
     use crate::workflow_structure::{check_release_timeouts, parse};
 
     const RELEASE: &str = include_str!("../../../../../.github/workflows/release.yml");
@@ -109,92 +109,106 @@ mod tests {
         action(jobs[name].map().unwrap())
     }
 
+    fn change_job_fixture(source: &str, job: &str, from: &str, to: &str) -> String {
+        let header = format!("  {job}:");
+        let mut start = None;
+        let mut end = source.len();
+        let mut offset = 0;
+        for line in source.split_inclusive('\n') {
+            let content = line.trim_end_matches(['\n', '\r']);
+            if content == header {
+                start = Some(offset);
+            } else if start.is_some()
+                && content
+                    .strip_prefix("  ")
+                    .is_some_and(|rest| !rest.starts_with(' ') && rest.ends_with(':'))
+            {
+                end = offset;
+                break;
+            }
+            offset += line.len();
+        }
+        let start = start.unwrap_or_else(|| panic!("missing workflow fixture job: {job}"));
+        let changed = changed(&source[start..end], from, to);
+        format!("{}{}{}", &source[..start], changed, &source[end..])
+    }
+
     #[test]
     fn mac_release_uses_only_the_approved_aggregate_job_envelopes() {
-        for (job, minimum) in [
-            ("build", 85),
-            ("smoke_homebrew", 75),
-            ("staged_intel_candidate", 135),
-            ("public_intel_acceptance", 95),
-        ] {
-            with_job_budget(RELEASE, job, |fields| {
-                assert_eq!(job_budget(job, fields), Ok(Some(minimum)));
-            });
-        }
-        assert_eq!(check_release_timeouts(RELEASE), Ok(()));
+        for_each_line_ending(RELEASE, |fixture| {
+            for (job, minimum) in [
+                ("build", 85),
+                ("smoke_homebrew", 75),
+                ("staged_intel_candidate", 135),
+                ("public_intel_acceptance", 95),
+            ] {
+                with_job_budget(fixture, job, |fields| {
+                    assert_eq!(job_budget(job, fields), Ok(Some(minimum)));
+                });
+            }
+            assert_eq!(check_release_timeouts(fixture), Ok(()));
+        });
     }
 
     #[test]
     fn mac_release_rejects_arbitrary_budget_scope_and_cap_changes() {
-        for (job, from, to) in [
-            ("build", "&& 145 || 85", "&& 145 || 95"),
-            ("build", "&& 145 || 85", "&& 146 || 85"),
-            (
-                "build",
-                "matrix.os == 'macos-15'",
-                "matrix.os != 'macos-15'",
-            ),
-            ("build", "os: ubuntu-24.04-arm", "os: macos-15"),
-            (
-                "smoke_homebrew",
-                "timeout-minutes: 75",
-                "timeout-minutes: 76",
-            ),
-            (
-                "staged_intel_candidate",
-                "timeout-minutes: 135",
-                "timeout-minutes: 136",
-            ),
-            (
-                "public_intel_acceptance",
-                "timeout-minutes: 95",
-                "timeout-minutes: 96",
-            ),
-        ] {
-            let start = RELEASE.find(&format!("\n  {job}:\n")).unwrap();
-            let tail = &RELEASE[start + 1..];
-            let end = tail
-                .char_indices()
-                .find_map(|(i, _)| {
-                    tail[i..]
-                        .strip_prefix("\n  ")
-                        .is_some_and(|rest| {
-                            rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                        })
-                        .then_some(start + 1 + i)
-                })
-                .unwrap_or(RELEASE.len());
-            let part = changed(&RELEASE[start..end], from, to);
-            let invalid = format!("{}{}{}", &RELEASE[..start], part, &RELEASE[end..]);
-            assert!(
-                check_release_timeouts(&invalid).is_err(),
-                "{job}: {from} -> {to}"
-            );
-            with_job_budget(&invalid, job, |fields| {
-                assert!(job_budget(job, fields).is_err(), "{job}: {from} -> {to}");
-            });
-        }
-        for (from, to) in [
-            ("  smoke_homebrew:", "  unrelated_homebrew:"),
-            ("  staged_intel_candidate:", "  unrelated_staged:"),
-            ("  public_intel_acceptance:", "  unrelated_public:"),
-            (
-                "timeout-minutes: 75\n    env:\n      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics\n      CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-",
-                "timeout-minutes: 91\n    env:\n      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics\n      CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-",
-            ),
-            (
-                "    runs-on: macos-15-intel\n    permissions:\n      contents: read\n    timeout-minutes: 95",
-                "    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    timeout-minutes: 95",
-            ),
-            (
-                "      actions: read\n    timeout-minutes: 45\n    outputs:",
-                "      actions: read\n    timeout-minutes: 91\n    outputs:",
-            ),
-        ] {
-            assert!(
-                check_release_timeouts(&changed(RELEASE, from, to)).is_err(),
-                "{from} -> {to}"
-            );
-        }
+        for_each_line_ending(RELEASE, |fixture| {
+            for (job, from, to) in [
+                ("build", "&& 145 || 85", "&& 145 || 95"),
+                ("build", "&& 145 || 85", "&& 146 || 85"),
+                (
+                    "build",
+                    "matrix.os == 'macos-15'",
+                    "matrix.os != 'macos-15'",
+                ),
+                ("build", "os: ubuntu-24.04-arm", "os: macos-15"),
+                (
+                    "smoke_homebrew",
+                    "timeout-minutes: 75",
+                    "timeout-minutes: 76",
+                ),
+                (
+                    "staged_intel_candidate",
+                    "timeout-minutes: 135",
+                    "timeout-minutes: 136",
+                ),
+                (
+                    "public_intel_acceptance",
+                    "timeout-minutes: 95",
+                    "timeout-minutes: 96",
+                ),
+            ] {
+                let invalid = change_job_fixture(fixture, job, from, to);
+                assert!(
+                    check_release_timeouts(&invalid).is_err(),
+                    "{job}: {from} -> {to}"
+                );
+                with_job_budget(&invalid, job, |fields| {
+                    assert!(job_budget(job, fields).is_err(), "{job}: {from} -> {to}");
+                });
+            }
+            for (from, to) in [
+                ("  smoke_homebrew:", "  unrelated_homebrew:"),
+                ("  staged_intel_candidate:", "  unrelated_staged:"),
+                ("  public_intel_acceptance:", "  unrelated_public:"),
+                (
+                    "timeout-minutes: 75\n    env:\n      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics\n      CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-",
+                    "timeout-minutes: 91\n    env:\n      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics\n      CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-",
+                ),
+                (
+                    "    runs-on: macos-15-intel\n    permissions:\n      contents: read\n    timeout-minutes: 95",
+                    "    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    timeout-minutes: 95",
+                ),
+                (
+                    "      actions: read\n    timeout-minutes: 45\n    outputs:",
+                    "      actions: read\n    timeout-minutes: 91\n    outputs:",
+                ),
+            ] {
+                assert!(
+                    check_release_timeouts(&changed(fixture, from, to)).is_err(),
+                    "{from} -> {to}"
+                );
+            }
+        });
     }
 }

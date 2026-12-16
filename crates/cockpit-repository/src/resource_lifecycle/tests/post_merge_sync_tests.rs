@@ -2993,6 +2993,18 @@ fn post_merge_layout_historical_checkout_pins_byte_preserving_git_configuration(
     }
 }
 
+fn long_spaced_checkout_path(parent: &Path) -> PathBuf {
+    let mut directory = parent.canonicalize().unwrap();
+    let leaf = "local repository with spaces";
+    while directory.join(leaf).as_os_str().len() <= 260 {
+        directory.push("long local path with spaces repeated in fixture");
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    let checkout = directory.canonicalize().unwrap().join(leaf);
+    assert!(checkout.as_os_str().len() > 260);
+    checkout
+}
+
 #[test]
 fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     let fixture = post_merge_history_fixture();
@@ -3008,12 +3020,15 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     );
     git(&first.repository, &["repack", "-a", "-d"]);
     std::fs::remove_file(first_alternate).unwrap();
+    assert_eq!(git(&first.repository, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(
+        git(&first.repository, &["rev-parse", "HEAD^{tree}"]),
+        expected_tree
+    );
+    let head_bytes = std::fs::read(first.repository.join(".git/HEAD")).unwrap();
+    let original_bytes = std::fs::read(first.repository.join("source.txt")).unwrap();
     let checkout_parent = first.repository.parent().expect("checkout parent");
-    let long_parent = checkout_parent
-        .join("long local path ".repeat(6).trim_end())
-        .join("nested path ".repeat(8).trim_end());
-    std::fs::create_dir_all(&long_parent).unwrap();
-    let spaced = long_parent.join("local repository with spaces");
+    let spaced = long_spaced_checkout_path(checkout_parent);
     std::fs::rename(&first.repository, &spaced).unwrap();
     let canonical = std::fs::canonicalize(&spaced).unwrap();
     assert!(canonical.as_os_str().len() > 260);
@@ -3028,9 +3043,14 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
             canonical
         );
     }
-    let original_bytes = std::fs::read(canonical.join("source.txt")).unwrap();
-    let captured_commit = git(&canonical, &["rev-parse", "HEAD"]);
-    assert_eq!(captured_commit, revision);
+    assert_eq!(
+        std::fs::read(canonical.join(".git/HEAD")).unwrap(),
+        head_bytes
+    );
+    assert_eq!(
+        std::fs::read(canonical.join("source.txt")).unwrap(),
+        original_bytes
+    );
     let imported_path = fixture.path().join(".git");
     let removed = fixture.path().join("original-git-unavailable");
     std::fs::rename(imported_path, removed).unwrap();
@@ -3062,7 +3082,10 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
         std::fs::read(nested.repository.join("source.txt")).unwrap(),
         original_bytes
     );
-    assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), captured_commit);
+    assert_eq!(
+        std::fs::read(canonical.join(".git/HEAD")).unwrap(),
+        head_bytes
+    );
     assert!(
         super::materialize_git_revision(
             std::path::Path::new("ssh://invalid.example/repository"),
@@ -3103,12 +3126,8 @@ fn post_merge_layout_refuses_unbound_historical_object_alternate() {
     let source = post_merge_history_fixture();
     let external = post_merge_history_fixture();
     let revision = git(source.path(), &["rev-parse", "HEAD"]);
-    let nested = source
-        .path()
-        .join("long local path ".repeat(6).trim_end())
-        .join("nested path ".repeat(9).trim_end())
-        .join("local repository with spaces");
-    std::fs::create_dir_all(&nested).unwrap();
+    let nested = long_spaced_checkout_path(source.path());
+    std::fs::create_dir(&nested).unwrap();
     let nested = nested.canonicalize().unwrap();
     assert!(nested.as_os_str().len() > 260);
     std::fs::rename(source.path().join(".git"), nested.join(".git")).unwrap();

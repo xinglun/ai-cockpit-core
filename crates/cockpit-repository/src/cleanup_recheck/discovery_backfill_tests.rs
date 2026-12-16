@@ -109,9 +109,15 @@ fn backfill_loses_authority_at_the_real_marker_rename() {
                     "cleanup_recheck::discovery::backfill_tests::backfill_loses_authority_at_the_real_marker_rename",
                 ])
                 .env(NEXT_COMMON, common.path())
-                .status()
+                .output()
                 .unwrap();
-            assert!(later.success());
+            assert!(
+                later.status.success(),
+                "replacement process failed: {}; stdout:\n{}\nstderr:\n{}",
+                later.status,
+                String::from_utf8_lossy(&later.stdout),
+                String::from_utf8_lossy(&later.stderr)
+            );
             assert_eq!(
                 std::fs::read(first.entry_path(PUBLISHED)).unwrap(),
                 br#"{"last_page":0,"snapshot":"head-b"}"#
@@ -165,9 +171,16 @@ fn backfill_process_interruption_keeps_v1_marker_atomic_and_reopens() {
             .args(["--exact", "cleanup_recheck::discovery::backfill_tests::backfill_process_interruption_keeps_v1_marker_atomic_and_reopens"])
             .env(CUT_COMMON, common.path())
             .env(CUT_PHASE, phase)
-            .status()
+            .output()
             .unwrap();
-        assert_eq!(result.code(), Some(CUT_EXIT));
+        assert_eq!(
+            result.status.code(),
+            Some(CUT_EXIT),
+            "wrong process exit at {phase}: {}; stdout:\n{}\nstderr:\n{}",
+            result.status,
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
         let reader = DiscoveryStore::open(common.path(), Lane::Backfill).unwrap();
         if phase == "before" {
             assert_eq!(
