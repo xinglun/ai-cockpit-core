@@ -1197,3 +1197,15 @@ pub(super) const OBJECT_SCOPE_POLICY_ENTRY: (&str, &ProofRegistration, &[&str]) 
         "crates/cockpit-repository/tests/contract_scope_policy.rs",
     ],
 );
+
+pub(super) const PIPE_DEADLINE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-git/tests/formal/terminal_pipe_deadline.rs",
+    positive: "terminal_pipe_deadline::acceptance_requires_every_terminal_fact",
+    negative: "terminal_pipe_deadline::late_or_missing_stream_can_succeed_after_disconnect",
+    assertion: "assert(late_stdout || late_stderr)",
+};
+pub(super) const PIPE_DEADLINE_INPUTS: &[&str] = &[
+    "crates/cockpit-git/src/bounded_process.rs",
+    "crates/cockpit-git/src/bounded_process/terminal_pipe_deadline_rule.rs",
+    "crates/cockpit-git/src/bounded_process/terminal_pipe_deadline_tests.rs",
+];

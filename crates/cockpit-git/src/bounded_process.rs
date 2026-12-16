@@ -1,5 +1,7 @@
 use super::*;
 
+mod terminal_pipe_deadline_rule;
+
 #[cfg(unix)]
 #[repr(C)]
 struct PollFd {
@@ -1271,6 +1273,7 @@ fn forward_pipe<R: BoundedPipeReader>(
     stream: BoundedStream,
     sender: SyncSender<BoundedReadMessage>,
     cancelled: Arc<AtomicBool>,
+    eof: Arc<std::sync::OnceLock<Instant>>,
 ) {
     #[cfg(unix)]
     let mut poll_fd = {
@@ -1307,7 +1310,10 @@ fn forward_pipe<R: BoundedPipeReader>(
             }
         }
         match reader.read(&mut buffer) {
-            Ok(0) => break,
+            Ok(0) => {
+                let _ = eof.set(Instant::now());
+                break;
+            }
             Ok(count) => {
                 if sender
                     .send(BoundedReadMessage::Chunk(stream, buffer[..count].to_vec()))
@@ -1452,6 +1458,10 @@ where
     };
     let (sender, receiver) = mpsc::sync_channel(4);
     let reader_cancelled = Arc::new(AtomicBool::new(false));
+    let stdout_eof = Arc::new(std::sync::OnceLock::new());
+    let stderr_eof = Arc::new(std::sync::OnceLock::new());
+    let stdout_reader_eof = Arc::clone(&stdout_eof);
+    let stderr_reader_eof = Arc::clone(&stderr_eof);
     let stdout_sender = sender.clone();
     let stdout_cancelled = Arc::clone(&reader_cancelled);
     let stderr_cancelled = Arc::clone(&reader_cancelled);
@@ -1463,6 +1473,7 @@ where
                 BoundedStream::Stdout,
                 stdout_sender,
                 stdout_cancelled,
+                stdout_reader_eof,
             )
         }),
     ) {
@@ -1480,7 +1491,15 @@ where
     };
     let stderr_reader = match spawn_reader(
         BoundedStream::Stderr,
-        Box::new(move || forward_pipe(stderr, BoundedStream::Stderr, sender, stderr_cancelled)),
+        Box::new(move || {
+            forward_pipe(
+                stderr,
+                BoundedStream::Stderr,
+                sender,
+                stderr_cancelled,
+                stderr_reader_eof,
+            )
+        }),
     ) {
         Ok(reader) => reader,
         Err(error) => {
@@ -1508,12 +1527,15 @@ where
     let mut pipes_disconnected = false;
     let mut termination_requested_at = None;
     loop {
-        if termination_requested_at.is_some_and(|requested_at: Instant| {
-            requested_at.elapsed() >= BOUNDED_PIPE_CLOSE_TIMEOUT
-        }) {
+        if let Some(deadline) = termination_requested_at
+            .map(|requested_at: Instant| requested_at + BOUNDED_PIPE_CLOSE_TIMEOUT)
+            .filter(|deadline| Instant::now() >= *deadline)
+        {
             if completed_at_pipe_deadline(
                 process_exit_observed,
                 timed_out || overflow || read_error.is_some(),
+                || (stdout_eof.get().copied(), stderr_eof.get().copied()),
+                deadline,
                 &receiver,
             ) {
                 break;
@@ -1684,6 +1706,17 @@ where
     if stdout_panicked || stderr_panicked {
         return Err(GitError::Command("git output reader failed".into()));
     }
+    if termination_requested_at.is_some_and(|requested_at| {
+        !streams_completed_by_deadline(
+            stdout_eof.get().copied(),
+            stderr_eof.get().copied(),
+            requested_at + BOUNDED_PIPE_CLOSE_TIMEOUT,
+        )
+    }) {
+        return Err(GitError::OutputPipeCloseTimeout {
+            timeout_ms: BOUNDED_PIPE_CLOSE_TIMEOUT.as_millis() as u64,
+        });
+    }
     Ok(BoundedGitOutput {
         success: status.success(),
         stdout: stdout_bytes,
@@ -1692,14 +1725,32 @@ where
     })
 }
 
+fn streams_completed_by_deadline(
+    stdout_eof: Option<Instant>,
+    stderr_eof: Option<Instant>,
+    deadline: Instant,
+) -> bool {
+    [stdout_eof, stderr_eof]
+        .into_iter()
+        .all(|eof| eof.is_some_and(|observed| observed <= deadline))
+}
+
 fn completed_at_pipe_deadline(
     root_exit_observed: bool,
     earlier_failure: bool,
+    observe_stream_eofs: impl FnOnce() -> (Option<Instant>, Option<Instant>),
+    deadline: Instant,
     receiver: &mpsc::Receiver<BoundedReadMessage>,
 ) -> bool {
-    root_exit_observed
-        && !earlier_failure
-        && matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected))
+    terminal_pipe_deadline_rule::pipe_deadline_allows_completion!(
+        root_exit_observed,
+        earlier_failure,
+        matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+        {
+            let (stdout, stderr) = observe_stream_eofs();
+            streams_completed_by_deadline(stdout, stderr, deadline)
+        }
+    )
 }
 
 #[cfg(test)]

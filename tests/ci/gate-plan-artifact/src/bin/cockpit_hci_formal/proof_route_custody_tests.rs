@@ -4,6 +4,12 @@ use super::*;
 fn exact_formal_roots_preserve_quality_release_and_off_host_boundaries() {
     let cases = [
         (
+            "crates/cockpit-git/tests/formal/terminal_pipe_deadline.rs",
+            "terminalPipeDeadline",
+            "acceptance_requires_every_terminal_fact",
+            "late_or_missing_stream_can_succeed_after_disconnect",
+        ),
+        (
             "crates/cockpit-cli/tests/formal/legacy_tier_replay.rs",
             "legacyTierReplay",
             "tier_inputs_require_both_historical_formats",
