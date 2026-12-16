@@ -606,6 +606,8 @@ fn current_binding(
 
 #[path = "hosted_handoff_publication_rule.rs"]
 mod hosted_handoff_publication_rule;
+#[path = "hosted_scan_lock.rs"]
+mod hosted_scan_lock;
 
 use hosted_handoff_publication_rule::may_publish_hosted_handoff;
 
@@ -692,7 +694,11 @@ fn recheck_hosted_work_within(
     let common_dir = GitRepository::observe_worktree_common_dir(root).ok()?;
     let store = DiscoveryStore::open_existing(&common_dir, Lane::Hosted).ok()??;
     let layout = crate::status_projection::discover_worktree_layout(root).ok()?;
-    let _lock = super::try_repo_scan_lock(&layout.primary).ok()??;
+    if GitRepository::observe_worktree_common_dir(&layout.primary).ok()? != common_dir {
+        return None;
+    }
+    let _lock =
+        hosted_scan_lock::acquire_until(deadline, || super::try_common_scan_lock(&common_dir))?;
     if GitRepository::observe_worktree_common_dir(&layout.primary).ok()? != common_dir {
         return None;
     }
