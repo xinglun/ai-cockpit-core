@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn one_current_success_for_each_exact_target() {
-        let identity = json!({"package":"p","target":"t","source":"/s"});
+        let identity = json!({"package":"cockpit-cli","target":"local_cache_closeout","source":"/sealed/crates/cockpit-cli/tests/local_cache_closeout.rs"});
         let plan = json!({"parent":3,"candidate":"c","run":7,"attempt":2});
         let expected = BTreeMap::from([(key(&identity).unwrap(), "h".to_owned())]);
         let good = json!({"identity":identity,"parent":3,"candidate":"c","run":7,"attempt":2,
@@ -391,7 +391,12 @@ mod tests {
         assert!(check(&plan, "native", &expected, vec![good.clone(), good.clone()]).is_err());
         assert!(check(&plan, "native", &expected, vec![]).is_err());
         for (field, value) in [
+            (
+                "identity",
+                json!({"package":"cockpit-cli","target":"different_harness","source":"/sealed/crates/cockpit-cli/tests/local_cache_closeout.rs"}),
+            ),
             ("attempt", 1.into()),
+            ("code", 1.into()),
             ("signal", 15.into()),
             ("program_sha256", "bad".into()),
         ] {

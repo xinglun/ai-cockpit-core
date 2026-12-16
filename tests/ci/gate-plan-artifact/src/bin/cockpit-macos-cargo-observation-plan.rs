@@ -20,6 +20,85 @@ mod macos {
     type Target = (String, String, String, PathBuf);
 
     use super::portable;
+
+    fn required_cache_target(root: &Path) -> Target {
+        (
+            "cockpit-cli".into(),
+            "test".into(),
+            "local_cache_closeout".into(),
+            root.join("crates/cockpit-cli/tests/local_cache_closeout.rs"),
+        )
+    }
+
+    fn require_cache_target(expected: &BTreeSet<Target>, root: &Path) -> Result<()> {
+        ensure!(
+            expected.contains(&required_cache_target(root)),
+            "Mac authority is missing exact ci_local_cache_closeout_regression test target"
+        );
+        Ok(())
+    }
+
+    fn matching_mach_executable(header: &[u8; 16]) -> bool {
+        let native_cpu: u32 = if cfg!(target_arch = "aarch64") {
+            0x0100_000c
+        } else {
+            0x0100_0007
+        };
+        header[0..4] == 0xfeed_facf_u32.to_le_bytes()
+            && header[4..8] == native_cpu.to_le_bytes()
+            && header[12..16] == 2_u32.to_le_bytes()
+    }
+
+    #[test]
+    fn cache_closeout_requires_exact_target_and_native_executable() {
+        let root = Path::new("/sealed");
+        let target = required_cache_target(root);
+        let expected = BTreeSet::from([target.clone()]);
+        require_cache_target(&expected, root).unwrap();
+        assert!(
+            lane_groups(expected.into_iter()).contains_key(&(target.2.clone(), target.1.clone()))
+        );
+        let wrong = [
+            (
+                "another-package".into(),
+                target.1.clone(),
+                target.2.clone(),
+                target.3.clone(),
+            ),
+            (
+                target.0.clone(),
+                "bin".into(),
+                target.2.clone(),
+                target.3.clone(),
+            ),
+            (
+                target.0.clone(),
+                target.1.clone(),
+                "not-the-cache-regression".into(),
+                target.3.clone(),
+            ),
+            (
+                target.0.clone(),
+                target.1.clone(),
+                target.2.clone(),
+                root.join("foreign.rs"),
+            ),
+        ];
+        assert!(require_cache_target(&BTreeSet::new(), root).is_err());
+        for item in wrong {
+            assert!(require_cache_target(&BTreeSet::from([item]), root).is_err());
+        }
+
+        let mut header = [0; 16];
+        File::open(env::current_exe().unwrap())
+            .unwrap()
+            .read_exact(&mut header)
+            .unwrap();
+        assert!(matching_mach_executable(&header));
+        header[4..8].fill(0);
+        assert!(!matching_mach_executable(&header));
+    }
+
     use super::portable::{FeatureProjection, ScopedCompatibility, scoped_compatibility};
 
     struct Native {
@@ -176,6 +255,7 @@ mod macos {
         expected: &BTreeSet<Target>,
     ) -> Result<BTreeMap<Target, Native>> {
         let target_dir = fs::canonicalize(target_dir)?;
+        let required_cache = required_cache_target(root);
         let mut artifact = BTreeMap::new();
         let mut finished = false;
         for line in BufReader::new(build_bytes).lines() {
@@ -200,6 +280,14 @@ mod macos {
                 executable.is_file() && executable.starts_with(&target_dir),
                 "Mac artifact outside Cargo target"
             );
+            if id == required_cache {
+                let mut header = [0; 16];
+                File::open(&executable)?.read_exact(&mut header)?;
+                ensure!(
+                    matching_mach_executable(&header),
+                    "Mac cache closeout artifact does not match the native test executor architecture"
+                );
+            }
             ensure!(
                 row["features"].is_array()
                     && artifact
@@ -330,6 +418,7 @@ mod macos {
             packages.len() == members.len() && !expected.is_empty() && !docs.is_empty(),
             "incomplete Mac metadata inventory"
         );
+        require_cache_target(&expected, &root)?;
         let lock = sha(&root.join("Cargo.lock"))?;
         ensure!(
             doc_counts["workflow"] == workflow_sha.as_str()
