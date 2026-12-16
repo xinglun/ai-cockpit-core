@@ -384,11 +384,20 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
             cockpit_repository::governance::managed_project_effect::ManagedObjectEffectResult::Recorded { .. }
         ), "{result:?}");
         let written_ref = git(root, &["rev-parse", target]);
-        fs::remove_file(root.join(".ai/evidence").join(format!("{wi}.worldline-effect.json")))
-            .expect("synthetic lost receipt after effect");
-        let missing_receipt = read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
-            .expect("canonical WI outcome with lost receipt");
-        let projection = missing_receipt.input.outcome.worldline_effect.as_ref().expect("Worldline projection");
+        fs::remove_file(
+            root.join(".ai/evidence")
+                .join(format!("{wi}.worldline-effect.json")),
+        )
+        .expect("synthetic lost receipt after effect");
+        let missing_receipt =
+            read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
+                .expect("canonical WI outcome with lost receipt");
+        let projection = missing_receipt
+            .input
+            .outcome
+            .worldline_effect
+            .as_ref()
+            .expect("Worldline projection");
         assert_eq!(projection.state, "uncertain");
         assert!(projection.human_action_required);
         assert_eq!(
