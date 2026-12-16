@@ -18,6 +18,10 @@ fn project_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn normalized_workflow_fixture(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn fixture() -> (TempDir, PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().to_path_buf();
@@ -28,6 +32,7 @@ fn fixture() -> (TempDir, PathBuf) {
         "tests/ci/development-check/src/main.rs",
         "tests/ci/workflow-tools.rs",
         ".github/workflows/release.yml",
+        ".github/workflows/workflow-observation.yml",
         ".github/actions/hci-formal/action.yml",
         "crates/cockpit-cli/src/work_item_selection.rs",
         "crates/cockpit-cli/src/work_item_selection/release.rs",
@@ -49,7 +54,11 @@ fn fixture() -> (TempDir, PathBuf) {
         let from = source.join(relative);
         let to = root.join(relative);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
-        fs::copy(from, to).unwrap();
+        if relative.starts_with(".github/workflows/") {
+            fs::write(to, normalized_workflow_fixture(&from)).unwrap();
+        } else {
+            fs::copy(from, to).unwrap();
+        }
     }
     (temporary, root)
 }
@@ -73,7 +82,7 @@ fn actual_workflow_policy_refuses_disabled_hci_proof() {
     assert_eq!(source.matches(header).count(), 1);
     fs::write(
         path,
-        source.replacen(header, &format!("{header}        if: false\n"), 1),
+        source.replacen(header, "      - name: Verify HCI governance proof and native test coverage\n        if: false\n", 1),
     )
     .unwrap();
     let result = run_policy(&root);
@@ -455,7 +464,7 @@ fn workflow_static_policy_rejects_quality_permission_expansion() {
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("quality workflow token must remain read-only"),
+            .contains("Linux quality must use read-only contents permissions"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -521,66 +530,141 @@ fn workflow_static_policy_rejects_uploads_before_their_report_producers() {
     }
 }
 
-fn run_coverage_file_check(root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-        .args(["__ci-quality-route", "verify-workspace-coverage-receipt"])
-        .env("GITHUB_WORKSPACE", root)
-        .output()
-        .unwrap()
+struct CoverageCheck {
+    temporary: TempDir,
+    digest: String,
+    report: serde_json::Value,
+}
+
+impl CoverageCheck {
+    fn new(selected: bool) -> Self {
+        use cockpit_verification::gate_plan::{GatePlanInput, load_manifest, plan_gate_route};
+        use serde_json::json;
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fs::create_dir(root.join("target")).unwrap();
+        let id = if selected {
+            "workspace_package_tests"
+        } else {
+            "another_gate"
+        };
+        let manifest = load_manifest(&serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "gates": [{"id": id, "minimumProfile": "light", "command": ["git","--version"], "category": "ci"}],
+            "pathProfiles": {"light": ["docs/**"], "standard": ["src/**"], "strict": [".github/**"]},
+            "releaseOwnedPatterns": ["release/**"],
+            "profileOrder": ["light","standard","strict"],
+            "stageFloors": {"task":"light","pre_ci":"light","pull_request":"light","merge":"light","release":"strict"},
+            "unknownProfile":"strict"
+        })).unwrap()).unwrap();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pull_request".into(),
+                risk: "normal".into(),
+                changed_paths: vec!["docs/readme.md".into()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        fs::write(
+            root.join("target/quality-route.json"),
+            serde_json::to_vec(&route).unwrap(),
+        )
+        .unwrap();
+        Self {
+            temporary,
+            digest: route.receipt_digest.clone(),
+            report: json!({
+                "schemaVersion":2, "state":"passed",
+                "route":{"receiptDigest": route.receipt_digest},
+                "executionOrder": route.execution_order,
+                "gates":[{"id": id, "state":"passed"}],
+                "launchedGateIds":[id], "reusedGateIds":[]
+            }),
+        }
+    }
+
+    fn receipt(&self) -> PathBuf {
+        self.temporary
+            .path()
+            .join("target/workspace-package-coverage.json")
+    }
+
+    fn run(&self) -> (Output, String) {
+        let root = self.temporary.path();
+        let output = root.join("github-output");
+        fs::write(&output, "").unwrap();
+        fs::write(
+            root.join("target/repository-gates.json"),
+            serde_json::to_vec(&self.report).unwrap(),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .args(["__ci-quality-route", "verify-workspace-coverage-receipt"])
+            .env("GITHUB_WORKSPACE", root)
+            .env("GITHUB_OUTPUT", &output)
+            .env("ROUTE_RECEIPT_DIGEST_FROM_PLAN", &self.digest)
+            .output()
+            .unwrap();
+        (result, fs::read_to_string(output).unwrap())
+    }
 }
 
 #[test]
-fn workspace_coverage_check_accepts_only_the_fixed_regular_file() {
-    let repository = tempfile::tempdir().unwrap();
-    let root = repository.path();
-    let target = root.join("target");
-    let receipt = target.join("workspace-package-coverage.json");
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("other-coverage.json"), "{}").unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("workspace package coverage receipt"),
-        "{result:?}"
-    );
-
-    fs::create_dir(&receipt).unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("regular non-symlink file"),
-        "{result:?}"
-    );
-
-    fs::remove_dir(&receipt).unwrap();
-    fs::write(&receipt, "{}").unwrap();
-    let result = run_coverage_file_check(root);
+fn workspace_coverage_check_uses_selected_gate_result_and_bound_receipt() {
+    use serde_json::json;
+    let absent = CoverageCheck::new(false);
+    fs::write(absent.receipt(), "{}").unwrap();
+    let (result, output) = absent.run();
     assert!(result.status.success(), "{result:?}");
-    assert!(result.stdout.is_empty(), "{result:?}");
-    assert_eq!(fs::read_to_string(&receipt).unwrap(), "{}");
+    assert_eq!(output.trim(), "workspace_coverage_verified=false");
+
+    let mut selected = CoverageCheck::new(true);
+    assert!(!selected.run().0.status.success());
+    fs::write(selected.receipt(), "{}").unwrap();
+    assert!(!selected.run().0.status.success());
+
+    let receipt = serde_json::to_vec(&json!({
+        "schemaVersion":1, "state":"passed", "coverage":"development_partial", "complete":false,
+        "planned":["example"], "executed":["example"], "omitted":[]
+    }))
+    .unwrap();
+    fs::write(selected.receipt(), &receipt).unwrap();
+    selected.report["gates"][0]["workspaceCoverageDigest"] =
+        json!(cockpit_core::Digest::sha256_bytes(&receipt).to_string());
+    let (result, output) = selected.run();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(output.trim(), "workspace_coverage_verified=true");
+
+    let mut replaced = receipt;
+    replaced.push(b' ');
+    fs::write(selected.receipt(), replaced).unwrap();
+    let (result, output) = selected.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("changed after the gate ran"));
+
+    selected.report["state"] = json!("failed");
+    selected.report["gates"][0]["state"] = json!("failed");
+    let (result, output) = selected.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
+    assert!(selected.receipt().is_file());
 }
 
 #[cfg(unix)]
 #[test]
 fn workspace_coverage_check_rejects_a_symlink_even_to_a_regular_receipt() {
-    let repository = tempfile::tempdir().unwrap();
-    let root = repository.path();
-    let target = root.join("target");
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("actual.json"), "{}").unwrap();
-    let receipt = target.join("workspace-package-coverage.json");
-    std::os::unix::fs::symlink("actual.json", &receipt).unwrap();
-    let result = run_coverage_file_check(root);
-    assert!(!result.status.success(), "{result:?}");
+    let fixture = CoverageCheck::new(true);
+    let path = fixture.receipt();
+    fs::write(path.with_file_name("actual.json"), "{}").unwrap();
+    std::os::unix::fs::symlink("actual.json", &path).unwrap();
+    let (result, output) = fixture.run();
+    assert!(!result.status.success() && output.is_empty(), "{result:?}");
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("regular non-symlink file"),
         "{result:?}"
     );
-    assert!(fs::symlink_metadata(&receipt).unwrap().is_symlink());
-    assert_eq!(
-        fs::read_to_string(target.join("actual.json")).unwrap(),
-        "{}"
-    );
+    assert!(fs::symlink_metadata(path).unwrap().is_symlink());
 }
 
 #[test]
@@ -594,9 +678,9 @@ fn workflow_static_policy_preserves_workspace_coverage_check() {
             "workspace package coverage must use the Rust receipt file check",
         ),
         (
-            "name: verify workspace package coverage receipt\n        if: steps.quality_route.outputs.profile != 'light'".to_owned(),
-            "name: verify workspace package coverage receipt\n        if: false".to_owned(),
-            "workspace package coverage must apply to non-light routes",
+            "id: workspace_coverage\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
+            "id: workspace_coverage\n        if: false\n        env:\n          ROUTE_RECEIPT_DIGEST_FROM_PLAN:".to_owned(),
+            "workspace package coverage must check actual selection after successful execution",
         ),
     ] {
         policy_rejects_source_mutation(".github/workflows/ci.yml", &from, &to, diagnosis);
@@ -703,18 +787,36 @@ fn workflow_static_policy_rejects_windows_command_coverage_changes() {
     let workflow = fs::read_to_string(&workflow_path).unwrap();
     fs::write(
         &workflow_path,
-        workflow.replace(
-            "cargo test --locked -p cockpit-agent --all-targets",
-            "cargo test -p cockpit-agent --lib",
+        workflow.replace("--run-local-suites'", "--record-success'"),
+    )
+    .unwrap();
+    let output = run_policy(&root);
+    assert!(!output.status.success());
+    assert!(!output.stderr.is_empty());
+}
+
+#[test]
+fn windows_task_caller_exact_selector_must_match_the_authoritative_gate() {
+    let (_temporary, root) = fixture();
+    let manifest_path = root.join("tests/ci/repository_gate_manifest.json");
+    let canonical = "adapter_and_governance_boundaries::explicit_task_caller_and_resumption_assessment_match_cli_and_mcp";
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains(canonical));
+    fs::write(
+        &manifest_path,
+        manifest.replace(
+            canonical,
+            "explicit_task_caller_and_resumption_assessment_match_cli_and_mcp",
         ),
     )
     .unwrap();
     let output = run_policy(&root);
     assert!(!output.status.success());
     assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("Windows command coverage changed")
+        String::from_utf8_lossy(&output.stderr).contains(
+            "Windows task caller parity exact selector must match its registered repository gate"
+        ),
+        "{output:?}"
     );
 }
 
@@ -793,10 +895,14 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
 
     for name in validation_jobs {
         let expected = match name {
-            "quality" | "platform-impact" => {
-                "platform planner and quality depend only on the shared route"
+            "quality" => {
+                "Linux quality must use one required native runner after route and impact evidence"
             }
+            "platform-impact" => "platform planner depends only on the shared route",
             "sbom_smoke" => "Linux SBOM gate requires exactly one needs: [route, platform-impact]",
+            name if name.starts_with("macos-workspace") => {
+                "Mac role dependency/path-impact gate differs"
+            }
             _ => "native validation jobs depend only on route and platform planning",
         };
         for dependency in ["quality", "[route, quality]"] {
@@ -809,7 +915,7 @@ fn workflow_static_policy_rejects_serializing_independent_validation_jobs() {
             );
             assert!(
                 String::from_utf8_lossy(&output.stderr).contains(expected),
-                "{}",
+                "{name} with needs {dependency}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }
@@ -885,8 +991,8 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
     });
     let renamed = replace_in_mac_job(
         &renamed,
-        "        timeout-minutes: 45",
-        "        'timeout-minutes': 45",
+        "        timeout-minutes: 75",
+        "        'timeout-minutes': 75",
     );
     fs::write(&workflow_path, &renamed).unwrap();
     let output = run_policy(&root);
@@ -913,25 +1019,22 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
             "PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
             "PR_BASE_SHA: ${{ github.event.pull_request.head.sha }}",
         ),
-        ("timeout-minutes: 75", "timeout-minutes: 76"),
+        ("timeout-minutes: 120", "timeout-minutes: 119"),
         ("persist-credentials: false", "persist-credentials: true"),
         (
             r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#,
             r#""$RUNNER_TEMP/ci-workflow-tools" skip-mac-precompile"#,
         ),
-        ("check-macos-scanner", "skip-macos-scanner"),
+        ("mac-serial-scanner", "skip-macos-scanner"),
         (
             "GIT_CONFIG_GLOBAL: /dev/null",
             "GIT_CONFIG_GLOBAL: /tmp/unexpected",
         ),
         (
-            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
-            "      - name: Run exact Mac workspace suite\n        timeout-minutes: 46\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 75\n",
+            "      - name: Run exact Mac workspace suite\n        id: mac_summary_run\n        timeout-minutes: 76\n",
         ),
-        (
-            "cargo test --locked --workspace'\n",
-            "cargo test --locked --workspace --no-run'\n",
-        ),
+        ("mac-run-local-roles'\n", "mac-precompile'\n"),
         (
             "name: ci-revision-binding-macos-workspace",
             "name: ci-revision-binding-macos",
@@ -954,6 +1057,12 @@ fn workflow_static_policy_rejects_changes_to_the_hosted_mac_runner_contract() {
         );
         fs::write(&workflow_path, &workflow).unwrap();
     }
+    policy_rejects_source_mutation(
+        ".github/workflows/ci.yml",
+        "components: rustfmt, clippy, llvm-tools-preview",
+        "components: rustfmt, clippy",
+        "must install its exact pinned Rust components",
+    );
     for (from, to, diagnostic) in [
         (
             "--message-format=json-render-diagnostics",
@@ -1118,21 +1227,23 @@ fn workflow_static_policy_rejects_missing_windows_clippy_component() {
     let (_temporary, root) = fixture();
     let workflow_path = root.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).unwrap();
-    let changed = workflow.replacen(
-        "          components: clippy\n",
+    for replacement in [
         "          components: rustfmt\n",
-        1,
-    );
-    assert_ne!(changed, workflow);
-    fs::write(&workflow_path, changed).unwrap();
-    let output = run_policy(&root);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("Windows suite must install the Clippy component"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        "          components: clippy\n",
+    ] {
+        let changed = workflow.replacen("          components: clippy, rustfmt\n", replacement, 1);
+        assert_ne!(changed, workflow);
+        fs::write(&workflow_path, changed).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "Windows suite must install the Clippy and Rustfmt components before local parallelism"
+            ),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> String {
@@ -1152,6 +1263,36 @@ fn replace_job_fragment(workflow: &str, name: &str, from: &str, to: &str) -> Str
     assert!(block.contains(from), "missing {name} fragment: {from}");
     let changed = block.replacen(from, to, 1);
     format!("{}{}{}", &workflow[..start], changed, &workflow[end..])
+}
+
+#[test]
+fn workflow_static_policy_rejects_green_platform_plan_without_evidence() {
+    let (_temporary, root) = fixture();
+    let path = root.join(".github/workflows/ci.yml");
+    let workflow = fs::read_to_string(&path).unwrap();
+    for (from, to) in [
+        (
+            "        id: select",
+            "        id: select\n        continue-on-error: true",
+        ),
+        (
+            "--reject-missing-platform-impact",
+            "--select-platform-impact",
+        ),
+        (
+            "          path: target/ci-platform-selection.json\n          if-no-files-found: error",
+            "          path: target/ci-platform-selection.json\n          if-no-files-found: warn",
+        ),
+    ] {
+        let mutated = replace_job_fragment(&workflow, "platform-impact", from, to);
+        fs::write(&path, mutated).unwrap();
+        let output = run_policy(&root);
+        assert!(!output.status.success(), "{from}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("must not appear verified"),
+            "{from}: {output:?}"
+        );
+    }
 }
 
 #[test]
@@ -1223,7 +1364,7 @@ fn hosted_ordinary_workflow_keeps_retired_modes_unavailable_and_quality_steps_un
             .iter()
             .filter_map(|line| line.strip_prefix("    needs: "))
             .collect::<Vec<_>>(),
-        ["route"]
+        ["[route, platform-impact]"]
     );
     assert!(
         header.contains(&"    if: always() && !cancelled() && needs.route.result == 'success'")
@@ -1249,7 +1390,7 @@ fn hosted_ordinary_workflow_keeps_retired_modes_unavailable_and_quality_steps_un
 #[test]
 fn release_platforms_and_aggregation_checkout_the_preflight_source() {
     let workflow =
-        fs::read_to_string(project_root().join(".github/workflows/release.yml")).unwrap();
+        normalized_workflow_fixture(&project_root().join(".github/workflows/release.yml"));
     let pinned = "ref: ${{ needs.release_preflight.outputs.source_revision }}";
     for (header, next) in [
         ("\n  build:\n", "\n  source_quality:\n"),
@@ -1301,7 +1442,7 @@ fn release_matrix_checks_the_existing_supported_targets() {
     let workflow = directory.path().join(".github/workflows/release.yml");
     fs::create_dir_all(workflow.parent().unwrap()).unwrap();
     let original =
-        fs::read_to_string(project_root().join(".github/workflows/release.yml")).unwrap();
+        normalized_workflow_fixture(&project_root().join(".github/workflows/release.yml"));
     let (before_smoke, smoke) = original.split_once("\n  smoke_homebrew:\n").unwrap();
     let missing_smoke_target = format!(
         "{before_smoke}\n  smoke_homebrew:\n{}",
@@ -1335,12 +1476,12 @@ fn release_matrix_checks_the_existing_supported_targets() {
         (
             wrong_binding,
             1,
-            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+            "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default",
         ),
         (
             duplicate_binding,
             1,
-            "release gate policy failure: Run public-artifact N-1 upgrade acceptance must use the manual upgrade target and its default",
+            "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default",
         ),
         (
             missing_smoke_target,
@@ -1490,10 +1631,23 @@ fn workflow_static_policy_rejects_route_controller_source_drift() {
 
 #[test]
 fn release_verify_stage_keeps_the_workflow_bound_rust_driver_and_propagates_failure() {
-    policy_rejects_source_mutation(
-        ".github/workflows/release.yml",
-        "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}",
+    let (_temporary, root) = fixture();
+    let relative = ".github/workflows/release.yml";
+    let path = root.join(relative);
+    let mut source = fs::read_to_string(&path).unwrap();
+    let (start, end) =
+        workflow_step_bounds(&source, "Verify manifest, checksums, and archive members");
+    let original = &source[start..end];
+    let replacement = original.replace(
+        "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
         "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ github.workflow_sha }}",
+    );
+    assert_ne!(original, replacement);
+    source.replace_range(start..end, &replacement);
+    fs::write(path, source).unwrap();
+    assert_static_policy_rejection(
+        &root,
+        relative,
         "release candidate verification must use the workflow-bound Rust driver",
     );
     StaticFixtureStep::ReleaseCandidateVerification.assert_rejects_ignored_failure();

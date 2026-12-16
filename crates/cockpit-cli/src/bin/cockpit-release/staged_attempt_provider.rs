@@ -57,7 +57,13 @@ pub(crate) fn download_prior_attempt(
     let matches = named(&artifacts, &name);
     let artifact = match matches.as_slice() {
         [] => {
-            validate_skipped_job(&jobs, stage, run_id, prior_attempt, workflow_head)?;
+            validate_skipped_job(
+                &jobs,
+                "staged_adopter_acceptance",
+                run_id,
+                prior_attempt,
+                workflow_head,
+            )?;
             return Ok(false);
         }
         [artifact] => *artifact,

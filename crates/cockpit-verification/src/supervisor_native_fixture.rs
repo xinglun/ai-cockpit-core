@@ -4,11 +4,12 @@ use std::{
     os::unix::process::CommandExt,
     process::{self, Child, Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 unsafe extern "C" {
     fn setsid() -> i32;
+    fn getppid() -> i32;
     fn getsid(pid: i32) -> i32;
     fn getpgid(pid: i32) -> i32;
 }
@@ -60,6 +61,33 @@ fn run(mode: &str) -> io::Result<i32> {
                 ));
             }
         }
+        "paired-detached-timeout" => {
+            let mut child = spawn_sleep(true)?;
+            let identity = format!(
+                "{} {} {}\n",
+                unsafe { getppid() },
+                process::id(),
+                child.id()
+            );
+            emit(identity.as_bytes(), b"")?;
+            return Ok(child.wait()?.code().unwrap_or(1));
+        }
+        "paired-surviving-marker" => {
+            let release = env::var_os("PAIRED_RELEASE")
+                .ok_or_else(|| io::Error::other("missing paired fixture marker"))?;
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while !fs::exists(&release)? {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "paired fixture marker",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let identity = format!("{} {}\n", unsafe { getppid() }, process::id());
+            emit(identity.as_bytes(), b"")?;
+        }
         "normal-output" => emit(b"normal local output", b"")?,
         "late-warning" => {
             let mut bytes = vec![b' '; 65_540];
@@ -86,7 +114,10 @@ fn run(mode: &str) -> io::Result<i32> {
             } else {
                 let marker = env::var_os("MARKER")
                     .ok_or_else(|| io::Error::other("missing fixture PID marker"))?;
-                fs::write(marker, pid)?;
+                let marker = std::path::PathBuf::from(marker);
+                let temporary = marker.with_extension(format!("pid.{}.tmp", process::id()));
+                fs::write(&temporary, pid)?;
+                fs::rename(temporary, marker)?;
             }
             if matches!(mode, "detached-stdout-wait" | "detached-marker-wait") {
                 return Ok(child.wait()?.code().unwrap_or(1));

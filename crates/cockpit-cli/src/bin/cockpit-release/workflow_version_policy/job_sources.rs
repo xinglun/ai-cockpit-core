@@ -61,7 +61,7 @@ pub(super) fn staging_failure(workflow: &[u8]) -> Option<String> {
     if let Some(marker) = aggregate.first_missing(&[
         "HEAD_REVISION: ${{ needs.release_input_preflight.outputs.head_revision }}",
         "RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}",
-        "--bin cockpit-ci-verify-release-helper -- aggregate-release-candidate",
+        "cockpit-ci-verify-release-helper\" aggregate-release-candidate",
     ]) {
         return Some(format!(
             "aggregate must preserve the workflow head and bind the normal release manifest to the typed source revision; missing {marker}"
@@ -128,12 +128,7 @@ fn verified_build_inputs_failure(workflow: &[u8]) -> Option<String> {
 }
 const EXECUTION_SOURCE: &str = "ref: ${{ github.sha }}";
 const PUBLIC_SOURCE: &str = "ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.to_tag) || github.ref }}";
-const ACCEPTANCE_JOBS: [&str; 4] = [
-    "staged_adopter_acceptance",
-    "staged_adopter_upgrade_acceptance",
-    "adopter_acceptance",
-    "adopter_upgrade_acceptance",
-];
+const ACCEPTANCE_JOBS: [&str; 2] = ["staged_adopter_acceptance", "adopter_acceptance"];
 
 fn unique_step(steps: &[Vec<&[u8]>], matches: impl Fn(&[&[u8]]) -> bool) -> Option<usize> {
     let mut positions = steps
@@ -184,40 +179,27 @@ pub(super) fn source_contract_binding_failure(workflow: &[u8]) -> Option<String>
 }
 
 pub(super) fn staged_candidate_binding_failure(workflow: &[u8]) -> Option<String> {
-    for (name, lane, message) in [
-        (
-            "staged_adopter_acceptance",
-            "install",
-            "staged adopter acceptance must consume the candidate artifact",
-        ),
-        (
-            "staged_adopter_upgrade_acceptance",
-            "upgrade",
-            "staged N-1 acceptance must consume the candidate artifact",
-        ),
-    ] {
-        let steps = job(workflow, name).steps();
-        let artifact = unique_step(&steps, |step| {
-            step[0].starts_with(b"      - uses: actions/download-artifact@")
-                && step_field(step, b"          name:", b"ai-cockpit-candidate")
-        });
-        let command = format!("{STAGED_DISPATCH} {lane} run'");
-        let acceptance = unique_step(&steps, |step| {
-            step_field(step, b"        run:", command.as_bytes())
-        });
-        if !matches!(
-            artifact.zip(acceptance),
-            Some((download, run))
-                if download < run
-                    && step_field(&steps[download], b"          path:", b"dist")
-                    && step_field(
-                        &steps[run],
-                        b"          CANDIDATE_DIR:",
-                        b"${{ github.workspace }}/dist"
-                    )
-        ) {
-            return Some(message.into());
-        }
+    let steps = job(workflow, "staged_adopter_acceptance").steps();
+    let artifact = unique_step(&steps, |step| {
+        step[0].starts_with(b"      - uses: actions/download-artifact@")
+            && step_field(step, b"          name:", b"ai-cockpit-candidate")
+    });
+    let command = STAGED_PAIR;
+    let acceptance = unique_step(&steps, |step| {
+        step_field(step, b"        run:", command.as_bytes())
+    });
+    if !matches!(
+        artifact.zip(acceptance),
+        Some((download, run))
+            if download < run
+                && step_field(&steps[download], b"          path:", b"dist")
+                && step_field(
+                    &steps[run],
+                    b"          CANDIDATE_DIR:",
+                    b"${{ github.workspace }}/dist"
+                )
+    ) {
+        return Some("staged acceptance pair must consume the candidate artifact".into());
     }
     None
 }
@@ -237,10 +219,8 @@ pub(super) fn source_and_retry_failure(workflow: &[u8]) -> Option<String> {
     }
 
     for (name, source_argument) in ACCEPTANCE_JOBS.into_iter().zip([
-        "dispatch-staged install run",
-        "dispatch-staged upgrade run",
-        r#"cockpit-ci-verify-release-helper" public-install"#,
-        r#"cockpit-ci-verify-release-helper" public-upgrade"#,
+        "run-staged-pair",
+        r#"cockpit-ci-verify-release-helper" run-public-pair"#,
     ]) {
         if let Some(failure) = job(workflow, name).require(&[
             (
@@ -264,17 +244,15 @@ pub(super) fn source_and_retry_failure(workflow: &[u8]) -> Option<String> {
         }
     }
 
-    for name in [ACCEPTANCE_JOBS[0], ACCEPTANCE_JOBS[1]] {
-        if let Some(failure) = retry_failure(job(workflow, name)) {
-            return Some(format!("{name} {failure}"));
-        }
+    if let Some(failure) = retry_failure(job(workflow, ACCEPTANCE_JOBS[0])) {
+        return Some(format!("{} {failure}", ACCEPTANCE_JOBS[0]));
     }
 
     if let Some(failure) = staged_candidate_binding_failure(workflow) {
         return Some(failure);
     }
 
-    let upgrade = job(workflow, ACCEPTANCE_JOBS[1]);
+    let upgrade = job(workflow, ACCEPTANCE_JOBS[0]);
     let pair = upgrade
         .lines()
         .position(|line| contains(line, "name: Resolve public N-1 and staged candidate pair"));
@@ -287,32 +265,21 @@ pub(super) fn source_and_retry_failure(workflow: &[u8]) -> Option<String> {
 }
 
 fn retry_failure(retry: Job<'_>) -> Option<String> {
-    let (restore, run, seal) = if retry.name == ACCEPTANCE_JOBS[0] {
-        (
-            "dispatch-staged install restore",
-            "dispatch-staged install run",
-            "dispatch-staged install seal",
-        )
-    } else {
-        (
-            "dispatch-staged upgrade restore",
-            "dispatch-staged upgrade run",
-            "dispatch-staged upgrade seal",
-        )
-    };
     retry
         .require(&[
             ("actions: read", "must have read-only Actions access to inspect the exact prior attempt and artifacts"),
-            ("id: restore_attempt", "must expose the typed resume decision from its exact-attempt restore step"),
-            (restore, "must use the shared fail-closed staged artifact restorer"),
+            ("id: restore_staged_install", "must expose the typed install resume decision"),
+            ("id: restore_staged_upgrade", "must expose the typed upgrade resume decision"),
+            ("dispatch-staged install restore", "must use the fail-closed install restorer"),
+            ("dispatch-staged upgrade restore", "must use the fail-closed upgrade restorer"),
             ("RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}", "must bind retries to the current typed ReleasePlan digest"),
             ("RELEASE_SOURCE_REVISION: ${{ needs.release_input_preflight.outputs.release_source_revision }}", "must bind retries to the current immutable release source"),
-            ("RESUME_ACCEPTANCE: ${{ steps.restore_attempt.outputs.resume }}", "must derive --resume from verified artifact restoration, not from attempt number"),
-            (run, "must use the native staged acceptance resume decision"),
-            (seal, "must upload a checksummed identity binding for later exact-attempt recovery"),
-            ("if: steps.staged_driver_source.outputs.commit == github.workflow_sha", "must compile the staged acceptance driver from the immutable workflow source"),
-            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.staged_driver_source.outputs.commit }}", "must pass the checked-out workflow identity to the staged acceptance driver"),
-            ("--bin cockpit-ci-verify-release-helper", "must use the independently compiled staged acceptance driver"),
+            ("INSTALL_RESUME_ACCEPTANCE: ${{ steps.restore_staged_install.outputs.resume }}", "must derive install resume from verified artifact restoration"),
+            ("UPGRADE_RESUME_ACCEPTANCE: ${{ steps.restore_staged_upgrade.outputs.resume }}", "must derive upgrade resume from verified artifact restoration"),
+            (STAGED_PAIR, "must run both verified staged roles in one job"),
+            ("dispatch-staged install seal", "must seal the install attempt independently"),
+            ("dispatch-staged upgrade seal", "must seal the upgrade attempt independently"),
+            ("RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}", "must pass the verified workflow identity to the staged acceptance driver"),
         ])
         .or_else(|| {
             retry
@@ -325,28 +292,26 @@ fn retry_failure(retry: Job<'_>) -> Option<String> {
 
 const STAGED_DISPATCH: &str = r#"'"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" dispatch-staged"#;
 
+const STAGED_PAIR: &str = r#"'"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" run-staged-pair'"#;
+
 fn staged_dispatches_match(job: Job<'_>) -> bool {
-    let (lane, expected): (&str, &[&str]) = match job.name {
-        "staged_adopter_acceptance" => ("install", &["restore", "run", "seal"]),
-        "staged_adopter_upgrade_acceptance" => (
-            "upgrade",
-            &[
-                "resolve-pair",
-                "restore",
-                "run",
-                "record-not-applicable",
-                "seal",
-            ],
-        ),
-        _ => return false,
-    };
     let prefix = format!("run: {STAGED_DISPATCH} ");
-    job.lines()
-        .map(<[u8]>::trim_ascii)
-        .filter_map(|line| line.strip_prefix(prefix.as_bytes()))
-        .eq(expected
-            .iter()
-            .map(|action| format!("{lane} {action}'").into_bytes()))
+    let pair = format!("run: {STAGED_PAIR}");
+    let actual = job.lines().map(<[u8]>::trim_ascii).filter_map(|line| {
+        if line == pair.as_bytes() {
+            Some(b"pair".as_slice())
+        } else {
+            line.strip_prefix(prefix.as_bytes())
+        }
+    });
+    actual.eq([
+        b"upgrade resolve-pair'".as_slice(),
+        b"install restore'",
+        b"upgrade restore'",
+        b"pair",
+        b"install seal'",
+        b"upgrade seal'",
+    ])
 }
 
 #[cfg(test)]
@@ -372,10 +337,7 @@ mod tests {
 
     #[test]
     fn verified_build_guard_checks_the_real_first_checkout_and_bound_artifacts() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert_eq!(verified_build_inputs_failure(workflow.as_bytes()), None);
 
         let moved = workflow.replacen(
@@ -422,10 +384,7 @@ mod tests {
 
     #[test]
     fn native_contract_and_staged_runs_reject_wrong_source_or_candidate_inputs() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert_eq!(super::source_and_retry_failure(workflow.as_bytes()), None);
         let mutate = |step: &str, from: &str, to: &str| {
             let (before, rest) = workflow.split_once(step).unwrap();
@@ -453,10 +412,8 @@ mod tests {
         );
         assert_ne!(wrong_checkout, workflow);
         assert!(super::source_contract_binding_failure(wrong_checkout.as_bytes()).is_some());
-        for step in [
-            "      - name: Run staged candidate adopter acceptance\n",
-            "      - name: Run public-to-staged N-1 acceptance\n",
-        ] {
+        {
+            let step = "      - name: Run staged installation and upgrade on the same runner\n";
             let wrong_candidate = mutate(
                 step,
                 "CANDIDATE_DIR: ${{ github.workspace }}/dist",
@@ -480,12 +437,10 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../.github/workflows/release.yml"
         ));
-        for lane in [
-            "staged_adopter_acceptance",
-            "staged_adopter_upgrade_acceptance",
-        ] {
-            assert_eq!(retry_failure(job(workflow.as_bytes(), lane)), None);
-        }
+        assert_eq!(
+            retry_failure(job(workflow.as_bytes(), "staged_adopter_acceptance")),
+            None
+        );
         for mutation in [
             workflow.replacen(
                 "dispatch-staged upgrade resolve-pair",
@@ -498,13 +453,7 @@ mod tests {
                 1,
             ),
         ] {
-            assert!(
-                retry_failure(job(
-                    mutation.as_bytes(),
-                    "staged_adopter_upgrade_acceptance"
-                ))
-                .is_some()
-            );
+            assert!(retry_failure(job(mutation.as_bytes(), "staged_adopter_acceptance")).is_some());
         }
     }
 

@@ -8,87 +8,19 @@ use std::{
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-const SUITES: [&str; 2] = ["boundaries", "repository-library"];
+const SUITES: [&str; 3] = [
+    "boundaries",
+    "repository-library-lifecycle",
+    "repository-library-remaining",
+];
 const TESTED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SOURCE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-#[path = "../src/windows_workflow_commands.rs"]
-mod windows_workflow_commands;
-use windows_workflow_commands::{
-    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
-};
+use cockpit_verification::workflow_structure::windows_native_checks::{CHECKS, WindowsRole};
 
 fn check_windows_workflow(workflow: &str) -> Result<(), String> {
-    let workflow = workflow.replace("\r\n", "\n").replace('\r', "\n");
-    let (_, jobs) = workflow.split_once("jobs:\n").ok_or("CI jobs missing")?;
-    let (_, suites) = jobs
-        .split_once("  windows-runtime-suites:\n")
-        .ok_or("Windows suites job missing")?;
-    let suites = suites
-        .lines()
-        .take_while(|line| {
-            !line
-                .strip_prefix("  ")
-                .and_then(|line| line.trim_end().strip_suffix(':'))
-                .is_some_and(|job| {
-                    !job.is_empty()
-                        && job
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-                })
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    for required in [
-        "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
-        "fail-fast: false",
-        "max-parallel: 2",
-    ] {
-        if !suites.contains(required) {
-            return Err(format!("Windows suites must declare {required}"));
-        }
-    }
-
-    let mut commands = Vec::new();
-    for step in suites.split("\n      - ") {
-        let mut matches = step.lines().filter_map(|line| {
-            let command = line.strip_prefix("        run: ")?;
-            (command.contains(" check-command ") && command.contains(" -- cargo "))
-                .then_some(command)
-        });
-        if let Some(command) = matches.next() {
-            let suite = windows_workflow_suite(
-                windows_workflow_cargo_command(command).ok_or("expected native warning runner")?,
-            );
-            if !step.contains(&format!("if: matrix.suite == '{suite}'")) {
-                return Err(format!(
-                    "Windows command is outside suite {suite}: {command}"
-                ));
-            }
-            for command in std::iter::once(command).chain(matches) {
-                let cargo = windows_workflow_cargo_command(command)
-                    .ok_or("expected native warning runner")?;
-                commands.push(cargo);
-            }
-        }
-    }
-    let mut expected = WINDOWS_WORKFLOW_COMMANDS;
-    expected.sort_unstable();
-    commands.sort_unstable();
-    if commands != expected {
-        return Err("Windows command coverage changed".into());
-    }
-    for required in [
-        "name: ci-revision-binding-windows-${{ matrix.suite }}",
-        "name: Record successful Windows suite",
-        "target/windows-suite-result.json",
-    ] {
-        if !suites.contains(required) {
-            return Err(format!("Windows suites must declare {required}"));
-        }
-    }
-    Ok(())
+    cockpit_verification::workflow_structure::validate_acceptance_job_wiring(workflow)
 }
 
 const CI_WORKFLOW: &str = include_str!("../../../.github/workflows/ci.yml");
@@ -96,7 +28,8 @@ const CI_WORKFLOW: &str = include_str!("../../../.github/workflows/ci.yml");
 #[test]
 fn windows_cognitive_evaluator_selects_existing_exact_tests() {
     let source = include_str!("cognitive_benefit.rs");
-    let mut scheduled = WINDOWS_WORKFLOW_COMMANDS.into_iter().filter_map(|command| {
+    let mut scheduled = CHECKS.iter().filter_map(|check| {
+        let command = check.arguments;
         command
             .split_once(" --test cognitive_benefit -- --exact --test-threads=1 ")
             .map(|pair| pair.1)
@@ -124,71 +57,35 @@ fn windows_cognitive_evaluator_selects_existing_exact_tests() {
 }
 
 #[test]
-fn windows_workflow_keeps_the_bounded_sibling_matrix() {
+fn windows_workflow_keeps_exact_roles_on_one_native_runner() {
     assert_eq!(check_windows_workflow(CI_WORKFLOW), Ok(()));
+    assert_eq!(CHECKS.len(), 14);
+    assert_eq!(
+        CHECKS
+            .iter()
+            .filter(|check| check.role != WindowsRole::Boundaries)
+            .count(),
+        2
+    );
+    let names = CHECKS
+        .iter()
+        .map(|check| check.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), CHECKS.len());
 }
 
 #[test]
-fn windows_workflow_rejects_command_and_result_contract_drift() {
-    let line = CI_WORKFLOW
-        .split_inclusive('\n')
-        .find(|line| {
-            line.contains("check-command -- cargo test --locked -p cockpit-agent --all-targets")
-        })
-        .expect("Windows agent command");
-    let cases = [
-        (
-            CI_WORKFLOW.replacen(
-                " explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes",
-                "",
-                1,
-            ),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(line, "", 1),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(line, &line.repeat(2), 1),
-            "Windows command coverage changed",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "if: matrix.suite == 'repository-library'",
-                "if: matrix.suite == 'boundaries'",
-                1,
-            ),
-            "cockpit-repository --lib",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "name: Record successful Windows suite",
-                "name: Record result",
-                1,
-            ),
-            "Record successful Windows suite",
-        ),
-        (
-            CI_WORKFLOW.replacen(
-                "name: ci-revision-binding-windows-${{ matrix.suite }}",
-                "name: renamed-artifact",
-                1,
-            ),
-            "name: ci-revision-binding-windows-${{ matrix.suite }}",
-        ),
-        (
-            CI_WORKFLOW.replace(
-                "target/windows-suite-result.json",
-                "target/renamed-result.json",
-            ),
-            "target/windows-suite-result.json",
-        ),
-    ];
-    for (workflow, expected) in cases {
-        let error = check_windows_workflow(&workflow).expect_err(expected);
-        assert!(error.contains(expected), "{error}");
-    }
+fn windows_workflow_rejects_a_hosted_matrix_or_changed_impact_fallback() {
+    let matrix = CI_WORKFLOW.replace(
+        "  windows-runtime-suites:\n",
+        "  windows-runtime-suites:\n    strategy:\n      matrix:\n        suite: [boundaries]\n",
+    );
+    assert!(check_windows_workflow(&matrix).is_err());
+    let weakened = CI_WORKFLOW.replace(
+        " || '[\"boundaries\",\"repository-library-lifecycle\",\"repository-library-remaining\"]'",
+        " || '[\"boundaries\"]'",
+    );
+    assert!(check_windows_workflow(&weakened).is_err());
 }
 
 fn binding(event: &str) -> Value {
@@ -395,7 +292,7 @@ fn complete_pr_and_push_receipts_are_accepted() {
         );
         assert_eq!(
             String::from_utf8(output.stdout).expect("success output"),
-            "both Windows suites passed for this exact run, source and tested revision\n"
+            "all selected Windows suites passed for this exact run, source and tested revision\n"
         );
         assert!(output.stderr.is_empty());
     }
@@ -575,6 +472,8 @@ fn suite_result_writer_binds_the_current_pr_and_workflow_attempt() {
             .args(["__windows-suite-aggregate", "--record-success"])
             .current_dir(root.path())
             .env("SUITE", "boundaries")
+            .env("WINDOWS_REPOSITORY_LIBRARY_FIRST", "skipped")
+            .env("WINDOWS_REPOSITORY_LIBRARY_SECOND", "skipped")
             .env("EVENT_NAME", "pull_request")
             .env("GITHUB_SHA", tested)
             .env("PR_HEAD_SHA", SOURCE)
@@ -612,12 +511,12 @@ fn repository_receipt_requires_both_actual_shard_outcomes_before_any_write() {
         serde_json::to_vec(&binding("pull_request")).unwrap(),
     )
     .unwrap();
-    let write = |first: Option<&str>, second: Option<&str>, tested: &str| {
+    let write = |suite: &str, first: Option<&str>, second: Option<&str>, tested: &str| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
         command
             .args(["__windows-suite-aggregate", "--record-success"])
             .current_dir(root.path())
-            .env("SUITE", "repository-library")
+            .env("SUITE", suite)
             .env("EVENT_NAME", "pull_request")
             .env("GITHUB_SHA", tested)
             .env("PR_HEAD_SHA", SOURCE)
@@ -638,39 +537,78 @@ fn repository_receipt_requires_both_actual_shard_outcomes_before_any_write() {
         command.output().unwrap()
     };
     let receipt = target.join("windows-suite-result.json");
-    for bad in [None, Some("failure"), Some("cancelled"), Some("skipped")] {
-        for outcomes in [(bad, Some("success")), (Some("success"), bad)] {
+    for (suite, valid) in [
+        (SUITES[1], (Some("success"), Some("skipped"))),
+        (SUITES[2], (Some("skipped"), Some("success"))),
+    ] {
+        for bad in [
+            (None, valid.1),
+            (valid.0, None),
+            (Some("failure"), valid.1),
+            (valid.0, Some("cancelled")),
+            (Some("success"), Some("success")),
+            (Some("skipped"), Some("skipped")),
+        ] {
             assert_single_failure(
-                write(outcomes.0, outcomes.1, TESTED),
-                "Windows repository-library shards did not both complete successfully",
+                write(suite, bad.0, bad.1, TESTED),
+                "Windows suite did not execute exactly its assigned native repository-library shard",
             );
             assert!(!receipt.exists());
         }
+        assert_single_failure(
+            write(suite, valid.0, valid.1, SOURCE),
+            "Windows source/tested/event binding differs",
+        );
+        let accepted = write(suite, valid.0, valid.1, TESTED);
+        assert!(accepted.status.success(), "{accepted:?}");
+        let record: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        assert_eq!(record["state"], "passed");
+        assert_eq!(record["suite"], suite);
+        fs::remove_file(&receipt).unwrap();
     }
-    assert_single_failure(
-        write(Some("success"), Some("success"), SOURCE),
-        "Windows source/tested/event binding differs",
+    for suite in &SUITES[1..] {
+        let state = fixture("pull_request");
+        let archive = state.path().join("target/windows-results").join(suite);
+        fs::remove_dir_all(&archive).unwrap();
+        assert_single_failure(
+            run(state.path(), "pull_request", "success"),
+            "missing Windows suite artifacts",
+        );
+    }
+    let state = fixture("pull_request");
+    let binding = binding("pull_request");
+    replace_member(
+        state.path(),
+        SUITES[2],
+        binding.clone(),
+        result(SUITES[1], "pull_request", &binding),
     );
-    assert!(!receipt.exists());
-    let accepted = write(Some("success"), Some("success"), TESTED);
-    assert!(accepted.status.success(), "{accepted:?}");
-    let record: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
-    assert_eq!(record["state"], "passed");
-    assert_eq!(record["suite"], "repository-library");
+    assert_single_failure(
+        run(state.path(), "pull_request", "success"),
+        "Windows suite completion or binding differs",
+    );
+    assert_single_failure(
+        run_selected(
+            state.path(),
+            "pull_request",
+            "success",
+            Some(r#"["repository-library-lifecycle"]"#),
+        ),
+        "Windows repository-library selection must include both native shards",
+    );
 }
 
 #[test]
 fn windows_selected_suites_require_exact_same_run_evidence_without_counting_omissions() {
     let root = fixture("pull_request");
-    let ignored = root
-        .path()
-        .join("target/windows-results/repository-library");
+    let ignored = root.path().join("target/windows-results").join(SUITES[1]);
     let selected = Some(r#"["boundaries"]"#);
     assert_single_failure(
         run_selected(root.path(), "pull_request", "success", selected),
         "unexpected receipt for an unselected Windows suite",
     );
     fs::remove_dir_all(ignored).unwrap();
+    fs::remove_dir_all(root.path().join("target/windows-results").join(SUITES[2])).unwrap();
     let one = run_selected(root.path(), "pull_request", "success", selected);
     assert!(one.status.success(), "{one:?}");
     assert!(String::from_utf8_lossy(&one.stdout).contains("the selected Windows suite passed"));

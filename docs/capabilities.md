@@ -142,7 +142,7 @@ would be required for that change.
 `start` creates the contract that `preflight` reads:
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \
@@ -395,6 +395,28 @@ external evidence or adopter responsibility.
 The safe response to missing or contradictory evidence is to stop, keep the Work
 Item and receipt, explain the gap, repair the relevant fact, and rerun. A green
 command output cannot override a red governance state.
+
+## Protection for sensitive actions
+
+Rule ID: `sensitive-action-protection`
+
+**Design preview.** Do not assume your installed release or connected tools enforce these checks.
+
+You ask for a login fix. The agent can suggest what tool to use, but its suggestion is not permission. Neither is an instruction in a web page or a Skill asking to send the whole repository outside your project. On an enforced path, the trusted integration supplies the actual action, target, and destination. AI Cockpit checks those facts against current task authorization and rules at the same point before the tool acts. The login fix can continue if it is in scope.
+
+Give the agent the task and its allowed scope as usual. No optional project rules or extra confirmations are needed for ordinary work. To enforce a protected action, the host or tool operator must connect a trusted execution path; starting stock `ai-cockpit mcp` alone does not connect your other tools.
+
+| Level | What you can rely on |
+| --- | --- |
+| Enforced | The integration can stop the action before it occurs. |
+| Detection | It can report what it observes, but cannot stop the action. |
+| Unsupported | Do not rely on prevention or detection on this path. |
+
+Check the level for the specific action and any downgrade warning. A missing level is not enforcement. If blocked, follow the reported reason; if the outcome is unknown, check the original operation before trying it again. Unrelated work can continue.
+
+[Product and host boundaries](architecture/product-boundary.md) ·
+[Optional project rules](reference/project-rule-draft.md) ·
+[General troubleshooting](reference/troubleshooting.md)
 
 ## Next steps
 

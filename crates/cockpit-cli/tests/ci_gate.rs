@@ -51,22 +51,25 @@ fn repository(name: &str) -> tempfile::TempDir {
 
 fn start(root: &tempfile::TempDir, required_evidence: Option<&str>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
-    command.args(["start", "--repo"]).arg(root.path()).args([
-        "--id",
-        "WI-CLI-GATE",
-        "--intent",
-        "validate the CI Contract gate",
-        "--goal",
-        "keep CI governance read-only",
-        "--scope",
-        "crates/**",
-        "--out-of-scope",
-        "target/**",
-        "--authority",
-        "authorized",
-        "--acceptance",
-        "the gate is identity bound",
-    ]);
+    command
+        .args(["start", "--deliverable", "repository_work", "--repo"])
+        .arg(root.path())
+        .args([
+            "--id",
+            "WI-CLI-GATE",
+            "--intent",
+            "validate the CI Contract gate",
+            "--goal",
+            "keep CI governance read-only",
+            "--scope",
+            "crates/**",
+            "--out-of-scope",
+            "target/**",
+            "--authority",
+            "authorized",
+            "--acceptance",
+            "the gate is identity bound",
+        ]);
     if let Some(required_evidence) = required_evidence {
         command.args(["--required-evidence", required_evidence]);
     }

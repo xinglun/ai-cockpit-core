@@ -106,9 +106,27 @@ fn cargo_coordinators_leave_the_observer_lock_available_for_nested_tests() {
         .unwrap();
     assert!(build.status.success(), "{build:?}");
     let lock = temp.path().join("nested-observer.lock");
+    let registered_command = &cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND;
+    let [mode] = registered_command
+        .split(|argument| *argument == "--")
+        .nth(1)
+        .unwrap()
+    else {
+        panic!("registered repository precheck must have one bounded mode");
+    };
+    let documentation_args = cockpit_verification::gate_plan::DOCUMENTATION_ACCEPTANCE_COMMAND
+        .split(|argument| *argument == "--")
+        .nth(1)
+        .unwrap();
+    let mut altered_documentation = documentation_args.to_vec();
+    altered_documentation[2] = "another-receipt.json";
     for (program, arguments, exit_code) in [
+        ("ai-cockpit", documentation_args, 0),
+        ("ai-cockpit", &altered_documentation, 23),
         ("cockpit-repository-prechecks", &[][..], 0),
         ("cockpit-repository-prechecks", &["--repo", "."], 0),
+        ("cockpit-repository-prechecks", &[*mode], 0),
+        ("cockpit-repository-prechecks", &[*mode, "unexpected"], 23),
         (
             "cockpit-resource-finalization-markers",
             &["--regression"],

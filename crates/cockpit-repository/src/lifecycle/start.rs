@@ -49,6 +49,7 @@ pub fn start_work_item_with_options(
             prepare: false,
         },
         None,
+        None,
     )
 }
 
@@ -73,13 +74,24 @@ pub fn start_work_item_with_options_and_runtime(
             prepare: false,
         },
         Some(runtime),
+        None,
     )
+}
+
+pub fn start_work_item_with_synced_scope(
+    root: &Path,
+    declaration: &crate::WorkItemStartDeclaration<'_>,
+    runtime: &RuntimeContext,
+    policy: &crate::governance::managed_project_effect::ConfiguredObjectPolicySession,
+) -> Result<LifecycleReceipt, ObserverError> {
+    start_work_item_with_options_internal(root, declaration, Some(runtime), Some(policy))
 }
 
 fn start_work_item_with_options_internal(
     root: &Path,
     declaration: &super::super::WorkItemStartDeclaration<'_>,
     runtime: Option<&RuntimeContext>,
+    scope_policy: Option<&crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 ) -> Result<LifecycleReceipt, ObserverError> {
     let super::super::WorkItemStartDeclaration {
         work_item_id,
@@ -106,6 +118,18 @@ fn start_work_item_with_options_internal(
             message,
         }
     })?;
+    let _scope =
+        crate::governance::managed_project_effect::contract_scope_policy::check_declared_scope(
+            root,
+            crate::repository_id(root).as_str(),
+            options
+                .deliverable
+                .as_ref()
+                .and_then(|item| item.requested_operation()),
+            options.task_authorization.as_ref(),
+            scope_policy,
+            false,
+        )?;
     let recovery_continuation = recovery_scaffold_exists(root, work_item_id);
     let mut start_advisory =
         work_item_start_advisory_with_mode(root, work_item_id, recovery_continuation)?;
@@ -133,6 +157,7 @@ fn start_work_item_with_options_internal(
         state: ActiveWorkItemSummaryState::ImplementationActive,
         development_base: development_base.as_ref(),
         runtime,
+        scope_policy,
     };
     let activation = activate_not_ready_scaffold(root, &scaffold)?;
     if activation.is_none() {
@@ -690,6 +715,9 @@ fn prepared_start_continuation(
         "scenarioCoverage": options.scenario_coverage,
         "prepare": true
     });
+    if let Some(deliverable) = &options.deliverable {
+        arguments["deliverable"] = serde_json::json!(deliverable.to_string());
+    }
     if let Some(policy) = &options.task_authorization {
         arguments["taskAuthorization"] = serde_json::json!(policy);
     }
@@ -780,8 +808,14 @@ fn resume_uncheckpointed_start(
         fields
             .iter()
             .all(|(key, value)| contract.get(key) == Some(value))
-    }) && policy["taskAuthorization"]
-        == serde_json::json!(options.task_authorization)
+    }) && contract["requestedOperation"]
+        == serde_json::json!(
+            options
+                .deliverable
+                .as_ref()
+                .and_then(|item| item.requested_operation())
+        )
+        && policy["taskAuthorization"] == serde_json::json!(options.task_authorization)
         && policy["developmentReview"] == serde_json::json!(options.development_review)
         && (contract["scenarioCoverage"] == serde_json::json!(options.scenario_coverage)
             || (contract["scenarioCoverage"].is_null() && options.scenario_coverage.is_empty()));
@@ -820,7 +854,10 @@ pub fn start_work_item_with_preparation_and_cleanup_discovery(
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     schedule_discovery: &dyn Fn(&Path),
 ) -> Result<serde_json::Value, ObserverError> {
-    start_work_item_with_preparation_and_hosted_handoff(
+    if let Some(deliverable) = declaration.options.deliverable.as_ref() {
+        super::super::require_managed_work_item_deliverable(root, Some(deliverable))?;
+    }
+    start_work_item_with_preparation_internal(
         root,
         declaration,
         runtime,
@@ -875,18 +912,75 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     schedule_discovery: &dyn Fn(&Path),
     hosted_observer: Option<&super::super::HostedHandoffObserver<'_>>,
 ) -> Result<serde_json::Value, ObserverError> {
+    let deliverable = declaration.options.deliverable.as_ref();
+    super::super::require_managed_work_item_deliverable(root, deliverable)?;
+    let resumed_migration = super::super::resume_pending_migration(root, runtime)?.is_some();
+    if let Some(report) = super::super::compatibility_report_for_managed_entry(root, runtime)?
+        && report.state != "COMPATIBLE"
+    {
+        let message = if report.state == "MIGRATION_PENDING" {
+            report.safe_actions.join("; ")
+        } else {
+            format!(
+                "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",
+                report.state
+            )
+        };
+        return Err(ObserverError::State {
+            path: root.into(),
+            message,
+        });
+    }
+    if resumed_migration
+        || matches!(
+            deliverable,
+            Some(cockpit_protocol::WorkItemDeliverable::ProjectOperation(_))
+        )
+    {
+        super::super::require_managed_work_item_deliverable(root, deliverable)?;
+    }
+    start_work_item_with_preparation_internal(
+        root,
+        declaration,
+        runtime,
+        caller,
+        schedule_discovery,
+        hosted_observer,
+    )
+}
+
+fn start_work_item_with_preparation_internal(
+    root: &Path,
+    declaration: &super::super::WorkItemStartDeclaration<'_>,
+    runtime: &RuntimeContext,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+    schedule_discovery: &dyn Fn(&Path),
+    hosted_observer: Option<&super::super::HostedHandoffObserver<'_>>,
+) -> Result<serde_json::Value, ObserverError> {
     let sources = normalized_start_sources(root, declaration.sources)?;
     let declaration = &super::super::WorkItemStartDeclaration {
         sources: &sources,
         ..*declaration
     };
     let work_item_id = declaration.work_item_id;
+    crate::governance::managed_project_effect::contract_scope_policy::check_declared_scope(
+        root,
+        crate::repository_id(root).as_str(),
+        declaration
+            .options
+            .deliverable
+            .as_ref()
+            .and_then(|item| item.requested_operation()),
+        declaration.options.task_authorization.as_ref(),
+        None,
+        false,
+    )?;
     let mut start = if let Some(resumed) = resume_journal_activation(root, declaration, runtime)? {
         resumed
     } else if let Some(resumed) = resume_uncheckpointed_start(root, declaration)? {
         resumed
     } else {
-        start_work_item_with_options_internal(root, declaration, Some(runtime))?
+        start_work_item_with_options_internal(root, declaration, Some(runtime), None)?
     };
     let usage_tracking = serde_json::json!({
         "workItemId": work_item_id,
@@ -901,13 +995,19 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
         if let Some(advisory) = &mut start.start_advisory {
             advisory.continuation = Some(continuation.clone());
         }
-        schedule_start_cleanup(root, declaration.prepare, false, schedule_discovery);
-        return Ok(serde_json::json!({
+        let report = serde_json::json!({
             "state":"implementation_active", "start":start,
             "usageTracking":usage_tracking,
             "sourceAmendment":null, "preflight":null, "checkpoint":null,
             "continuation":continuation,
-        }));
+        });
+        return Ok(finish_start_and_schedule_cleanup(
+            report,
+            root,
+            declaration.prepare,
+            false,
+            schedule_discovery,
+        ));
     }
     let contract_path = root
         .join(".ai/work-items/active")
@@ -1025,15 +1125,6 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
             "mcp": {"tool": "work_item_status", "arguments": {"workItemId": work_item_id}},
         });
     }
-    if let Some(scan) = super::super::cleanup_recheck::after_prepared_start(
-        root,
-        work_item_id,
-        runtime,
-        caller,
-        state,
-    ) {
-        report["cleanupRecheck"] = serde_json::json!(scan);
-    }
     if checkpointed
         && let Some(observe) = hosted_observer
         && let Some(handoff) = super::super::cleanup_recheck::hosted_handoff::recheck_after_start(
@@ -1046,8 +1137,13 @@ pub fn start_work_item_with_preparation_and_hosted_handoff(
     {
         report["hostedHandoffRecheck"] = serde_json::json!(handoff);
     }
-    schedule_start_cleanup(root, declaration.prepare, checkpointed, schedule_discovery);
-    Ok(report)
+    Ok(finish_start_and_schedule_cleanup(
+        report,
+        root,
+        declaration.prepare,
+        checkpointed,
+        schedule_discovery,
+    ))
 }
 
 fn prepared_start_exit_projection(
@@ -1109,15 +1205,21 @@ fn prepared_start_blocked_projection_keeps_preflight_actions() {
     assert_eq!(continuation["cli"]["preflight"]["argv"][0], "preflight");
 }
 
-fn schedule_start_cleanup(
+fn finish_start_and_schedule_cleanup<T>(
+    report: T,
     root: &Path,
     prepare: bool,
     checkpointed: bool,
     schedule: &dyn Fn(&Path),
-) {
-    if super::start_cleanup_rule::may_schedule_start_cleanup!(prepare, checkpointed) {
+) -> T {
+    use super::start_cleanup_rule::{
+        finish_start_and_schedule_cleanup, may_schedule_start_cleanup,
+    };
+    let (report, scheduled) = finish_start_and_schedule_cleanup!(report, prepare, checkpointed);
+    if scheduled {
         schedule(root);
     }
+    report
 }
 
 fn resume_journal_activation(
@@ -1131,6 +1233,20 @@ fn resume_journal_activation(
         work_item_id,
         runtime,
         |root, record, authenticated_prepared_path| {
+            if record.new_contract["requestedOperation"]
+                != serde_json::json!(
+                    declaration
+                        .options
+                        .deliverable
+                        .as_ref()
+                        .and_then(|item| item.requested_operation())
+                )
+            {
+                return Err(scaffold_recovery_error(
+                    root,
+                    "pending activation deliverable differs from the original declaration",
+                ));
+            }
             if record.new_contract["sources"] != serde_json::json!(declaration.sources) {
                 return Err(scaffold_recovery_error(
                     root,
@@ -1159,6 +1275,7 @@ fn resume_journal_activation(
                 state: ActiveWorkItemSummaryState::ImplementationActive,
                 development_base: development_base.as_ref(),
                 runtime: Some(runtime),
+                scope_policy: None,
             };
             project_activation_members(
                 root,
@@ -1357,7 +1474,34 @@ fn project_activation_members(
             ));
         }
     }
+    if let Some(deliverable) = &options.deliverable {
+        let operation = serde_json::json!(deliverable.requested_operation());
+        if !contract["requestedOperation"].is_null() && contract["requestedOperation"] != operation
+        {
+            return Err(scaffold_recovery_error(
+                &contract_path,
+                "the draft contains a different recorded deliverable",
+            ));
+        }
+        if !operation.is_null() {
+            contract["requestedOperation"] = operation;
+        }
+    }
     apply_initial_scenarios(&mut contract, &mut summary, options);
+    let synchronized_scope =
+        crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+            root,
+            &contract,
+            input.scope_policy,
+        )?;
+    if !cockpit_core::governance::object_execution::may_publish_draft_activation(
+        synchronized_scope.is_some(),
+    ) {
+        return Err(scaffold_recovery_error(
+            &contract_path,
+            "protected_draft_activation_unsupported_without_exact_recovery: preserve this draft; the protected operation requires a fresh declaration through the synchronized host",
+        ));
+    }
     summary["state"] = ActiveWorkItemSummaryState::ImplementationActive
         .as_str()
         .into();
@@ -1452,6 +1596,7 @@ fn scaffold_work_item_internal(
             state: ActiveWorkItemSummaryState::NotReady,
             development_base,
             runtime: None,
+            scope_policy: None,
         },
     )?;
     Ok(WorkItemScaffoldReceipt {
@@ -1488,6 +1633,8 @@ pub(super) struct ContractScaffoldInput<'a> {
     pub(super) state: ActiveWorkItemSummaryState,
     pub(super) development_base: Option<&'a TrackedDevelopmentBase>,
     pub(super) runtime: Option<&'a RuntimeContext>,
+    pub(super) scope_policy:
+        Option<&'a crate::governance::managed_project_effect::ConfiguredObjectPolicySession>,
 }
 
 pub(super) const SCAFFOLD_INTENT_LIMIT: u64 = 8 * 1024 * 1024;
@@ -2151,7 +2298,20 @@ pub(super) fn prepare_work_item_scaffold(
         "createdAt": now,
         "updatedAt": now,
     });
+    if let Some(operation) = input
+        .options
+        .deliverable
+        .as_ref()
+        .and_then(|item| item.requested_operation())
+    {
+        contract["requestedOperation"] = serde_json::json!(operation);
+    }
     apply_initial_scenarios(&mut contract, &mut summary, input.options);
+    crate::governance::managed_project_effect::contract_scope_policy::check_projected_scope(
+        root,
+        &contract,
+        input.scope_policy,
+    )?;
     if input.state == ActiveWorkItemSummaryState::ImplementationActive {
         summary["lifecycleFacts"]["start"] = start_lifecycle_fact(
             &super::super::usage::lifecycle_now(),

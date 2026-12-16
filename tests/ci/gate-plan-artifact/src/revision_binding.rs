@@ -32,6 +32,14 @@ enum ImpactAction {
     SelectPlatforms,
 }
 
+struct EventRevisions<'a> {
+    name: &'a str,
+    tested: &'a str,
+    payload_path: Option<&'a Path>,
+    pr_head: &'a str,
+    pr_base: &'a str,
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error:#}");
@@ -54,6 +62,15 @@ fn run() -> Result<()> {
         Some(argument) if argument == "--select-platform-impact" => {
             (Lane::Quality, Some(ImpactAction::SelectPlatforms))
         }
+        Some(argument) if argument == "--reject-missing-platform-impact" => {
+            ensure!(
+                arguments.next().is_none(),
+                "unexpected revision binding arguments"
+            );
+            bail!(
+                "Platform selection was not verified. Native jobs use the full fallback; this check remains failed."
+            );
+        }
         Some(argument) => bail!("unsupported revision binding option: {argument:?}"),
     };
     ensure!(
@@ -69,11 +86,13 @@ fn run() -> Result<()> {
     });
     bind(
         &repository,
-        &env::var("EVENT_NAME")?,
-        &env::var("GITHUB_SHA")?,
-        event_path.as_deref().map(Path::new),
-        &env::var("PR_HEAD_SHA").unwrap_or_default(),
-        &env::var("PR_BASE_SHA").unwrap_or_default(),
+        EventRevisions {
+            name: &env::var("EVENT_NAME")?,
+            tested: &env::var("GITHUB_SHA")?,
+            payload_path: event_path.as_deref().map(Path::new),
+            pr_head: &env::var("PR_HEAD_SHA").unwrap_or_default(),
+            pr_base: &env::var("PR_BASE_SHA").unwrap_or_default(),
+        },
         lane,
         impact_action,
     )
@@ -81,14 +100,17 @@ fn run() -> Result<()> {
 
 fn bind(
     repo: &Path,
-    event: &str,
-    github: &str,
-    event_path: Option<&Path>,
-    pr_head: &str,
-    pr_base: &str,
+    revisions: EventRevisions<'_>,
     lane: Lane,
     impact_action: Option<ImpactAction>,
 ) -> Result<()> {
+    let EventRevisions {
+        name: event,
+        tested: github,
+        payload_path: event_path,
+        pr_head,
+        pr_base,
+    } = revisions;
     ensure!(
         matches!(event, "pull_request" | "push"),
         "unsupported CI event: {event}"
@@ -436,10 +458,6 @@ fn validate_quality_route(
         contract.is_empty() || repo.join(&contract).is_file(),
         "selected quality Contract is missing"
     );
-    let profile = route["selectedProfile"]
-        .as_str()
-        .filter(|profile| matches!(*profile, "light" | "standard" | "strict"))
-        .context("quality route has an invalid profile")?;
     let base = route["baseRevision"]
         .as_str()
         .context("quality route has no base revision")?;
@@ -451,8 +469,7 @@ fn validate_quality_route(
     let mut output = fs::OpenOptions::new().append(true).open(output)?;
     write!(
         output,
-        "profile={profile}
-base_revision={base}
+        "base_revision={base}
 head_revision={source}
 tested_revision={tested}
 stage={stage}

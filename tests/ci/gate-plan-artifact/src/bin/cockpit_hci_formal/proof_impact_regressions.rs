@@ -14,10 +14,12 @@ fn keys(route: Route, paths: Option<&[&str]>) -> Vec<&'static str> {
 }
 
 fn git(source: &Path, args: &[&str]) -> String {
-    String::from_utf8(tested_impact_revision_git::git_read(source, args).expect("fixture Git command"))
-        .unwrap()
-        .trim()
-        .to_owned()
+    String::from_utf8(
+        tested_impact_revision_git::git_read(source, args).expect("fixture Git command"),
+    )
+    .unwrap()
+    .trim()
+    .to_owned()
 }
 
 fn commit(source: &Path, file: &str, value: &str) -> String {
@@ -206,11 +208,33 @@ fn manifest_and_runner_registration_match_both_directions_without_duplicates() {
     let current = current_manifest();
     let roots = registered_fixture_roots();
     check_registered_evidence(&current, &roots).unwrap();
+    let mut missing_adapter_input = current.clone();
+    let intake = missing_adapter_input["gates"].as_array_mut().unwrap().iter_mut()
+        .find(|gate| gate["id"] == "ci_hci_work_item_intake_admission").unwrap();
+    let shared_adapter = "crates/cockpit-interface/src/mcp_input.rs";
+    intake["impactInputs"].as_array_mut().unwrap().retain(|path| path != shared_adapter);
+    let error = check_registered_evidence(&missing_adapter_input, &roots).unwrap_err().to_string();
+    assert!(error.contains("ci_hci_work_item_intake_admission") && error.contains(shared_adapter), "{error}");
+    let mut wrong_selector = current.clone();
+    let intake = wrong_selector["gates"].as_array_mut().unwrap().iter_mut()
+        .find(|gate| gate["id"] == "ci_hci_work_item_intake_admission").unwrap();
+    *intake["command"].as_array_mut().unwrap().last_mut().unwrap() = json!("unrelated_success");
+    let error = check_registered_evidence(&wrong_selector, &roots).unwrap_err().to_string();
+    assert!(error.contains("ci_hci_work_item_intake_admission"), "{error}");
+    let mut unsorted = current.clone();
+    unsorted["gates"].as_array_mut().unwrap().swap(0, 1);
+    assert!(
+        check_registered_evidence(&unsorted, &roots)
+            .unwrap_err()
+            .to_string()
+            .contains("gate IDs must be sorted and unique")
+    );
     let mut manifest = current.clone();
     let gates = manifest["gates"].as_array_mut().unwrap();
     let mut extra = gates[0].clone();
     extra["id"] = json!("unrelated_native_gate");
     gates.push(extra.clone());
+    gates.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
     check_registered_evidence(&manifest, &roots).unwrap();
     extra["id"] = json!("ci_hci_unenrolled_fixture");
     manifest["gates"].as_array_mut().unwrap().push(extra);
@@ -323,6 +347,11 @@ fn interrupted_boundary_producers_and_native_fixtures_select_bound_proofs() {
 fn inherited_authority_registration_binds_real_reservation_and_rule() {
     let gate_id = "ci_hci_batch_authority_inheritance";
     let name = "withdrawn_parent_cannot_reserve_or_replay_a_batch_member";
+    let registered = "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots";
+    let effect = "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap";
+    let no_send = "governance::runtime::qualified_local::capacity_native_tests::changed_ordinary_contract_at_transport_refuses_without_sending";
+    let restart = "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim";
+    let parallel = "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost";
     let key = "batchAuthorityInheritance";
     let (_, proof, inputs) = PROOF_IMPACT
         .iter()
@@ -341,7 +370,7 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
     assert!(
         GATES
             .iter()
-            .any(|(id, names)| *id == gate_id && *names == [name])
+            .any(|(id, names)| *id == gate_id && *names == [name, registered, effect, no_send, restart, parallel])
     );
     let manifest: Value =
         serde_json::from_str(include_str!("../../../../repository_gate_manifest.json")).unwrap();
@@ -351,7 +380,12 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
         .iter()
         .find(|gate| gate["id"] == gate_id)
         .expect("native gate");
-    assert_eq!(gate["minimumProfile"], "light");
+    assert!(gate.get("minimumProfile").is_none());
+    assert!(
+        gate["impactInputs"]
+            .as_array()
+            .is_some_and(|paths| !paths.is_empty())
+    );
     let expected_inputs = inputs
         .iter()
         .copied()
@@ -373,9 +407,17 @@ fn inherited_authority_registration_binds_real_reservation_and_rule() {
             "--offline",
             "-p",
             "cockpit-repository",
+            "--lib",
             "--test",
             "task_authorization",
-            name
+            "--",
+            "--exact",
+            name,
+            registered,
+            effect,
+            no_send,
+            restart,
+            parallel
         ])
     );
     let changed = ["crates/cockpit-repository/src/authorization_rules.rs".into()];
@@ -456,7 +498,10 @@ fn native_hci_impact_rebinds_receipt_to_the_actual_tested_pr() {
     git(source, &["checkout", "-qb", "topic"]);
     let head = commit(source, "docs/changed.md", "change");
     git(source, &["checkout", "-q", "base"]);
-    git(source, &["merge", "--no-ff", "-qm", "fixture merge", "topic"]);
+    git(
+        source,
+        &["merge", "--no-ff", "-qm", "fixture merge", "topic"],
+    );
     let tested = git(source, &["rev-parse", "HEAD"]);
     let tree = git(source, &["rev-parse", "HEAD^{tree}"]);
     let plan = json!({"headRevision":head,"stage":"pull_request","risk":"normal",
@@ -487,24 +532,34 @@ fn native_hci_impact_rebinds_receipt_to_the_actual_tested_pr() {
     put(&impact);
     assert_eq!(
         independently_verified_native_impact(source, &tested, &plan, &manifest, &quality)
-            .unwrap().unchanged_gate_ids,
+            .unwrap()
+            .unchanged_gate_ids,
         BTreeSet::from(["ci_hci_unchanged".into()])
     );
     let error = independently_verified_native_impact_until(
-        source, &tested, &plan, &manifest, &quality,
+        source,
+        &tested,
+        &plan,
+        &manifest,
+        &quality,
         Deadline::after(std::time::Duration::ZERO),
-    ).expect_err("an expired Git read cannot attest unchanged paths");
+    )
+    .expect_err("an expired Git read cannot attest unchanged paths");
     let failure = error.downcast_ref::<bounded_child::ChildFailure>().unwrap();
     assert_eq!(failure.reason, "phase_deadline");
     assert_eq!(failure.operation, "bind tested source impact (rev-parse)");
     assert_eq!(failure.direct_reaped, None);
     impact["observation"]["changes"] = json!([]);
     put(&impact);
-    assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
+    assert!(
+        independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none()
+    );
     impact["observation"]["changes"] = json!([{"path":"docs/changed.md","kind":"added"}]);
     impact["testedTree"] = json!(first);
     put(&impact);
-    assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
+    assert!(
+        independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none()
+    );
     let mut push_plan = plan.clone();
     push_plan["stage"] = json!("merge");
     push_plan["baseRevision"] = json!(first);
@@ -542,7 +597,9 @@ fn native_hci_impact_rebinds_receipt_to_the_actual_tested_pr() {
     release["stage"] = json!("release");
     assert!(replay(&release, Some(&event)).is_none());
     fs::remove_file(path).unwrap();
-    assert!(independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none());
+    assert!(
+        independently_verified_native_impact(source, &tested, &plan, &manifest, &quality).is_none()
+    );
 }
 
 #[test]
@@ -625,8 +682,10 @@ fn trusted_tested_impact_distinguishes_confirmed_empty_and_unbound_or_uncertain(
         git(source, &["rev-parse", "HEAD^{tree}"])
     );
     assert!(
-        super::tested_impact_revision_git::verified_tested_changes(source, &empty, &route, &binding, None,)
-            .is_err()
+        super::tested_impact_revision_git::verified_tested_changes(
+            source, &empty, &route, &binding, None,
+        )
+        .is_err()
     );
 
     git(source, &["rm", "README.md"]);
@@ -699,9 +758,7 @@ fn verification_restart_selects_exact_proof_inputs_and_release_keeps_full() {
     for producer in VERIFICATION_RESTART_PRODUCERS {
         assert!(keys(Route::Quality, Some(&[*producer])).contains(&"verificationRestart"));
     }
-    assert!(
-        !keys(Route::Quality, Some(&["docs/unrelated.md"])).contains(&"verificationRestart")
-    );
+    assert!(!keys(Route::Quality, Some(&["docs/unrelated.md"])).contains(&"verificationRestart"));
     assert!(keys(Route::Release, Some(&[])).contains(&"verificationRestart"));
 }
 
@@ -900,4 +957,289 @@ fn release_version_writer_sources_select_the_formal_route_and_remain_bound() {
             "{source}: stale formal custody path"
         );
     }
+}
+
+#[test]
+fn project_rule_candidate_certificate_binds_its_shared_kernel() {
+    let kernel = "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs";
+    assert_eq!(
+        keys(Route::Quality, Some(&[kernel])),
+        ["projectRuleCandidateCertificate"]
+    );
+    assert!(BOUND_FILES.contains(&kernel));
+}
+
+#[test]
+fn governance_assurance_binds_its_new_effect_boundary_consumer() {
+    for path in [
+        "crates/cockpit-core/src/governance/governance_assurance.rs",
+        "crates/cockpit-core/src/governance/governance_assurance/rule.rs",
+    ] {
+        let mut expected = vec!["governanceAssurance", "governanceRuleEnable"];
+        if path.ends_with("/governance_assurance.rs") {
+            expected.insert(0, "objectExecutionDecision");
+            expected.push("projectRuleCandidateCertificate");
+        }
+        expected.push("gitEffectHost");
+        assert_eq!(keys(Route::Quality, Some(&[path])), expected);
+        assert!(BOUND_FILES.contains(&path));
+    }
+    for path in [
+        "crates/cockpit-core/tests/governance_assurance.rs",
+        "crates/cockpit-repository/src/governance/assurance_projection.rs",
+    ] {
+        assert_eq!(
+            keys(Route::Quality, Some(&[path])),
+            ["governanceAssurance", "governanceRuleEnable"]
+        );
+        assert!(BOUND_FILES.contains(&path));
+    }
+    for path in [
+        "crates/cockpit-repository/src/governance/managed_git_effect/protected_action_notice.rs",
+        "crates/cockpit-repository/tests/formal/managed_git_effect_boundary.rs",
+    ] {
+        assert_eq!(keys(Route::Quality, Some(&[path])), ["gitEffectHost"]);
+        assert!(BOUND_FILES.contains(&path));
+    }
+}
+
+#[test]
+fn exact_assurance_proof_roots_and_producers_remain_in_scope() {
+    let scan_lock = "crates/cockpit-repository/src/cleanup_recheck/hosted_scan_lock.rs";
+    assert!(BOUND_FILES.contains(&scan_lock));
+    assert_eq!(keys(Route::Quality, Some(&[scan_lock])), ["hostedHandoffPublication"]);
+    assert!(keys(Route::Release, Some(&[scan_lock])).contains(&"hostedHandoffPublication"));
+    for (path, key) in [
+        (
+            "crates/cockpit-core/tests/formal/governance_assurance.rs",
+            "governanceAssurance",
+        ),
+        (
+            "crates/cockpit-core/tests/formal/governance_project_enablement.rs",
+            "governanceRuleEnable",
+        ),
+        (
+            "crates/cockpit-core/tests/formal/governance_rule_authority_lineage.rs",
+            "ruleAuthorityLineage",
+        ),
+        (
+            "crates/cockpit-repository/tests/formal/managed_git_effect_receipt_binding.rs",
+            "gitReceiptBinding",
+        ),
+    ] {
+        assert_eq!(keys(Route::Quality, Some(&[path])), [key]);
+        assert!(BOUND_FILES.contains(&path));
+    }
+    for path in [
+        "crates/cockpit-repository/src/governance/managed_git_effect/boundary_rule.rs",
+        "crates/cockpit-repository/src/governance/managed_git_effect/audited_run.rs",
+    ] {
+        assert_eq!(
+            keys(Route::Quality, Some(&[path])),
+            ["gitEffectHost", "gitReceiptBinding"]
+        );
+        assert!(BOUND_FILES.contains(&path));
+    }
+}
+
+#[test]
+fn rule_publication_requires_real_restart_case_in_single_unfiltered_execution() {
+    let id = RULE_PUBLICATION_GATE;
+    let expected = RULE_PUBLICATION_NATIVE;
+    let manifest = current_manifest();
+    let command: Vec<String> = serde_json::from_value(exact_named_gate(&manifest, id).unwrap()["command"].clone()).unwrap();
+    assert!(GATES.contains(&(id, expected)));
+    let path = "crates/cockpit-repository/tests/rule_publication/local_git_custody/restart_cases.rs";
+    assert!(BOUND_FILES.contains(&path));
+    assert!(keys(Route::Quality, Some(&[path])).contains(&"runtimeRuleRecord"));
+    for contract in [
+        "crates/cockpit-cli/src/governance_rule_publication_gate_contract.rs",
+        "crates/cockpit-cli/src/repository_gate_report/rule_publication_receipt.rs",
+    ] {
+        assert!(BOUND_FILES.contains(&contract));
+        assert!(keys(Route::Quality, Some(&[contract])).contains(&"runtimeRuleRecord"));
+    }
+    validate_native_gate_command(id, &command, expected).unwrap();
+
+    let mut old = manifest.clone();
+    let gate = old["gates"].as_array_mut().unwrap().iter_mut().find(|gate| gate["id"] == id).unwrap();
+    gate["id"] = json!("ci_governance_rule_publication");
+    assert!(validate_registration_inventory(&old, &registered_fixture_roots(), GATES, PROOF_IMPACT, BOUND_FILES).is_err());
+
+    let mut filtered = command.clone();
+    filtered.extend(["--".to_owned(), "--exact".to_owned(), expected[0].to_owned()]);
+    assert!(validate_native_gate_command(id, &filtered, expected).is_err());
+
+    let mut receipt = json!({
+        "route":{"requiredGateIds":[id]},
+        "launchedGateIds":[],
+        "gates":[{"id":id, "command":command, "state":"passed", "exitCode":0}]
+    });
+    assert!(observed_native_gate(&receipt, &manifest, id, None, false).is_err());
+    receipt["launchedGateIds"] = json!([id]);
+    assert!(observed_native_gate(&receipt, &manifest, id, None, false).is_err());
+    receipt["gates"][0][RULE_PUBLICATION_RECEIPT_FIELD] = json!(["some_sibling"]);
+    assert!(observed_native_gate(&receipt, &manifest, id, None, false).is_err());
+    receipt["gates"][0][RULE_PUBLICATION_RECEIPT_FIELD] = json!(RULE_PUBLICATION_NATIVE);
+    let actual = observed_native_gate(&receipt, &manifest, id, None, false).unwrap().unwrap();
+    let args = required_native_gate_inventory_arguments(id, &actual, false);
+    assert!(args.ends_with(&["--exact", expected[0]]) && args.contains(&"--list"));
+    let ignored = required_native_gate_inventory_arguments(id, &actual, true);
+    assert!(ignored.ends_with(&["--exact", expected[0]]) && ignored.contains(&"--ignored"));
+    assert!(check_inventory(id, expected, "some_sibling: test\n", "").is_err());
+    let named = format!("{}: test\n", expected[0]);
+    assert!(check_inventory(id, expected, &named, &named).is_err());
+    assert_eq!(check_inventory(id, expected, &named, "").unwrap(), expected);
+
+    let witness = json!({"state":"confirmed_unaffected","receiptDigest":"sha256:fixture"});
+    let impact = HostedHciImpact {
+        unchanged_gate_ids: BTreeSet::from([id.to_owned()]),
+        witness: witness.clone(),
+    };
+    receipt["launchedGateIds"] = json!([]);
+    let gate = &mut receipt["gates"][0];
+    gate["state"] = json!("not_applicable");
+    gate["exitCode"] = Value::Null;
+    gate["coverageClaimed"] = json!(false);
+    gate["testedImpact"] = witness;
+    gate["notApplicableReason"] = json!("confirmed_unaffected_by_tested_source");
+    assert!(observed_native_gate(&receipt, &manifest, id, Some(&impact), true).unwrap().is_none());
+    assert!(observed_native_gate(&receipt, &manifest, id, Some(&impact), false).is_err());
+}
+
+#[test]
+fn project_rule_template_selects_exact_bound_formal_and_native_evidence() {
+    let kernel = "crates/cockpit-repository/src/repository_facade/repository_attachment/template_offer_rule.rs";
+    let entry = "crates/cockpit-repository/src/repository_facade/repository_attachment/project_rule_template.rs";
+    let gate = "ci_hci_repository_profile_adoption";
+    let manifest = current_manifest();
+    let native = exact_named_gate(&manifest, gate).unwrap();
+    assert_eq!(
+        named_native_gate_tests(gate),
+        Some(&["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"][..])
+    );
+    for path in [kernel, entry] {
+        assert_eq!(keys(Route::Quality, Some(&[path])), ["projectRuleTemplateOffer"]);
+        assert!(BOUND_FILES.contains(&path));
+        assert!(native["impactInputs"].as_array().unwrap().contains(&json!(path)));
+    }
+    let unknown_sibling = "crates/cockpit-repository/src/repository_facade/repository_attachment/unknown.rs";
+    assert_eq!(keys(Route::Quality, Some(&[unknown_sibling])), keys(Route::Release, None));
+    assert!(keys(Route::Release, None).contains(&"projectRuleTemplateOffer"));
+}
+
+#[test]
+fn scenario_completion_registration_requires_blocked_and_ordinary_controls() {
+    let id = "ci_hci_scenario_coverage_completion";
+    let names = [
+        "high_risk_scenario_coverage_fails_closed_until_verified",
+        "scenario_shape_is_checked_without_making_low_risk_coverage_mandatory",
+        "high_risk_scenario_coverage_stops_at_preflight_for_human_review",
+    ];
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../../repository_gate_manifest.json")).unwrap();
+    let gate = exact_named_gate(&manifest, id).expect("scenario completion must have a native gate");
+    let command: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+    assert_eq!(named_native_gate_tests(id), Some(names.as_slice()));
+    validate_native_gate_command(id, &command, &names).unwrap();
+    for source in [
+        "crates/cockpit-repository/src/governance_controls.rs",
+        "crates/cockpit-repository/src/scenario_coverage_record_rule.rs",
+        "crates/cockpit-repository/tests/governance_controls.rs",
+        "crates/cockpit-repository/tests/contract_preflight.rs",
+    ] {
+        assert!(gate["impactInputs"].as_array().unwrap().iter().any(|entry| entry == source));
+        assert!(BOUND_FILES.contains(&source));
+        let impact = [source.to_owned()];
+        assert!(selected_proofs(Route::Quality, Some(&impact)).iter()
+            .any(|(name, _)| *name == "scenarioCoverageRecord"));
+    }
+}
+
+#[test]
+fn full_budget_observer_proof_is_bound_for_quality_and_release() {
+    let (_, proof, inputs) = PROOF_IMPACT
+        .iter()
+        .find(|(id, _, _)| *id == "fullBudgetAdmission")
+        .expect("registered observer admission proof");
+    assert!(BOUND_FILES.contains(&proof.path));
+    assert_eq!(keys(Route::Quality, Some(&[proof.path])), ["fullBudgetAdmission"]);
+    for input in *inputs {
+        assert!(BOUND_FILES.contains(input), "unbound full-budget input: {input}");
+        assert!(keys(Route::Quality, Some(&[input])).contains(&"fullBudgetAdmission"));
+    }
+    assert!(keys(Route::Release, Some(&[])).contains(&"fullBudgetAdmission"));
+}
+
+#[test]
+fn parent_effect_budget_proof_is_content_bound_and_selected_by_exact_inputs() {
+    let path = "crates/cockpit-core/tests/formal/parent_effect_budget.rs";
+    let model = "crates/cockpit-core/src/governance/parent_effect_budget/rule.rs";
+    let runtime = "crates/cockpit-core/src/governance/parent_effect_budget.rs";
+    assert_eq!(keys(Route::Quality, Some(&[path])), ["parentEffectBudget"]);
+    for input in [path, model, runtime] {
+        assert!(BOUND_FILES.contains(&input), "unbound parent budget input: {input}");
+        assert!(keys(Route::Quality, Some(&[input])).contains(&"parentEffectBudget"));
+    }
+    assert!(keys(Route::Release, Some(&[])).contains(&"parentEffectBudget"));
+}
+
+#[path = "proof_route_custody_tests.rs"]
+mod proof_route_custody_tests;
+
+#[test]
+fn candidate_behavior_observation_source_selects_its_registered_proof_and_witness() {
+    let source = "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs";
+    assert!(BOUND_FILES.contains(&source));
+    let bindings = [source.to_owned()];
+    let selected = selected_proofs(Route::Quality, Some(&bindings));
+    let (_, selected_model) = selected
+        .iter()
+        .find(|(name, _)| *name == "parallelCandidateImpactReport")
+        .expect("the behavior observation source must select its proof");
+    assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, name, proof)| {
+        *cfg == "cockpit_verus_candidate_behavior_native_negative"
+            && *name == "negativeWrongNativeCandidateBehavior"
+            && proof.path == selected_model.path
+            && proof.assertion == "assert(state.1)"
+    }));
+}
+
+#[test]
+fn backfill_native_preflight_keeps_exact_hosted_selectors() {
+    let manifest = current_manifest();
+    let hosted: Vec<_> = manifest["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|gate| gate["id"] == "ci_hci_backfill_publication_fence")
+        .collect();
+    let local: Vec<_> = manifest["prePushRegressions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|gate| gate["id"] == "linux_backfill_publication_fence")
+        .collect();
+    let [hosted] = hosted.as_slice() else {
+        panic!("expected one hosted backfill gate");
+    };
+    let [local] = local.as_slice() else {
+        panic!("expected one local backfill registration");
+    };
+    let command = hosted["command"].as_array().unwrap();
+    let start = command.iter().position(|arg| arg == "--").unwrap() + 1;
+    assert_eq!(command.last().unwrap(), "--exact");
+    let mut selectors = command[start..command.len() - 1]
+        .iter()
+        .map(|test| test.as_str().unwrap())
+        .collect::<Vec<_>>();
+    selectors.push("cleanup_recheck::discovery::tests::cursor_persists_across_independent_processes");
+    selectors.sort_unstable();
+    assert!(hosted.get("candidatePreflight").is_none());
+    assert_eq!(local["package"], "cockpit-repository");
+    assert_eq!(local["targetKind"], "library");
+    assert_eq!(local["nativePlatform"], "linux");
+    let exact = local["exactTests"].as_array().unwrap();
+    assert!(exact.iter().map(|test| test.as_str().unwrap()).eq(selectors));
+    assert_eq!(local["impactInputs"], hosted["impactInputs"]);
 }

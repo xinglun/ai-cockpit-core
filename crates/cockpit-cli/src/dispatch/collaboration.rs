@@ -233,9 +233,25 @@ pub(super) fn record_ordinary_cleanup_command(
 pub(super) const LOCAL_CLEANUP_DISCOVERY: &str = "__refresh-local-cleanup-discovery";
 
 pub(super) fn schedule_local_cleanup_discovery(repo: &std::path::Path) {
-    if !cockpit_repository::local_cleanup_discovery_needs_refresh(repo) {
-        return;
-    }
+    spawn_cleanup_worker(repo, None);
+}
+
+pub(super) fn schedule_prepared_cleanup(
+    repo: &std::path::Path,
+    current_work_item: &str,
+    caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
+) {
+    let request = cockpit_protocol::CleanupWorkerRequest {
+        current_work_item: current_work_item.to_owned(),
+        caller: caller.cloned(),
+    };
+    let body = serde_json::to_vec(&request)
+        .ok()
+        .filter(|body| body.len() as u64 <= cockpit_protocol::CLEANUP_WORKER_REQUEST_LIMIT);
+    spawn_cleanup_worker(repo, body);
+}
+
+fn spawn_cleanup_worker(repo: &std::path::Path, prepared: Option<Vec<u8>>) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -243,7 +259,16 @@ pub(super) fn schedule_local_cleanup_discovery(repo: &std::path::Path) {
     child
         .arg(LOCAL_CLEANUP_DISCOVERY)
         .arg(repo)
-        .stdin(std::process::Stdio::null())
+        .arg(if prepared.is_some() {
+            "--observe-prepared"
+        } else {
+            "--observe"
+        })
+        .stdin(if prepared.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .env_clear();
@@ -262,7 +287,26 @@ pub(super) fn schedule_local_cleanup_discovery(repo: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         child.creation_flags(0x08000000);
     }
+    if prepared.is_some() {
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "GH_CONFIG_DIR",
+            "GLAB_CONFIG_DIR",
+            "SSH_AUTH_SOCK",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                child.env(key, value);
+            }
+        }
+    }
     if let Ok(mut child) = child.spawn() {
+        if let Some(body) = prepared {
+            use std::io::Write;
+            if let Some(mut input) = child.stdin.take() {
+                let _ = input.write_all(&body);
+            }
+        }
         std::thread::spawn(move || {
             let _ = child.wait();
         });

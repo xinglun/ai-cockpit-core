@@ -120,10 +120,7 @@ their source language; only the human presentation layer is localized.
 
 The hosted quality boundary is dynamic and convergent. Pull Request runs for
 the same PR share a concurrency group and superseded runs are cancelled;
-`main` and release truth are not cancelled by that PR policy. A first route
-planning job selects `light`, `standard`, or `strict` from changed paths,
-stage, and risk. A documentation-only `light` route does not start the
-Windows workspace job. The checks assigned to the selected profile still run. Before any repository gate runs, the route rejects a
+`main` and release truth are not cancelled by that PR policy. The initial job computes the candidate's affected checks. Only verified unaffected platform work is skipped. Before any repository gate runs, the route rejects a
 malformed or stale active Summary, an impossible checkpoint count, or a
 `finish_ready` state without green preflight. Failures have one stable root
 code and remediation, so expected negative fixture output is not mistaken for

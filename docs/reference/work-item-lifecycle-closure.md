@@ -87,7 +87,7 @@ delete remote branches or handle provider-bound Work Items. For a GitLab MR,
 rely on the team's GitLab
 records for review, merge and remote branch deletion.
 
-During a successful prepared start, AI Cockpit can also record an already-absent ordinary
+After a committed checkpoint, the background Runtime can record an already-absent ordinary
 local branch and worktree. The original closed Work Item must still authorize recording,
 its exact close must be on the development base, and Git must confirm that both bound
 resources are absent. A busy, uncertain, or partial result neither writes a successful
@@ -99,30 +99,21 @@ without that field are unchanged.
 
 Rule ID: `work-item.resource-finalization`
 
-After a Work Item successfully reaches `checkpointed`, the shared CLI and MCP
-start path checks unresolved cleanup from this repository's primary worktree.
-Draft and rejected starts do not trigger the scan. Parallel starts in one
-repository, including linked worktrees, share a nonblocking scan lock; work
-continues if another scan is running or an old Work Item is busy. Each scan
-selects one rotating page of up to eight archived items before evaluating
-their status. An exhausted scan budget leaves remaining items for another
-successful start. At most one read-only Git probe uses the remaining budget,
-the verified configuration endpoint and the exact independently bound remote
-ref. When the old Work Item requires a caller, CLI `--task-caller` or MCP
-`taskCaller` must match that item's current policy; a new Work Item grants no
-authority over an older one. The probe records its pending state before network
-access and never grants deletion authority. Access uncertainty and
-unadvertised refs remain unconfirmed until a trusted finalization receipt. The CLI and MCP status views can display
-the previous observation as `lastRemoteCleanupObservation` if it still matches
-the archived identity. Reading status never contacts a remote or retries cleanup.
+A committed checkpoint can schedule a background cleanup check. Draft or
+rejected starts do not schedule it, and a new Work Item does not wait for old
+cleanup. The worker is bounded and shares a nonblocking scan lock across linked
+worktrees. A busy, interrupted or unconfirmed item remains pending; none of
+these states authorizes deletion.
 
-In a prepared start, `cleanupRecheck.items[].localObservationReason` can report
-`awaiting_retained_receipt` when the original Work Item's first exact `Retained`
-receipt is missing, or `local_binding_blocked` when the local binding cannot be
-verified. In either case, the Runtime has not checked that Work Item's remote
-and does not automatically close it or delete resources. Read the original
-Work Item's status and use only a native action it currently offers, subject
-to that action's authorization checks.
+For a prepared start, the worker can also perform a read-only check against
+the exact bound provider or remote ref. An explicit CLI checkpoint schedules
+local discovery and observation only. The original Work Item's current
+authorization, identity and independently bound destination still apply;
+starting another Work Item does not grant additional access. Missing
+credentials, an unadvertised ref, or an unknown result is not proof of
+cleanup. See the original Work Item's status for stored observations, such as
+`lastRemoteCleanupObservation` and `hostedHandoff` when present. Status reads
+do not contact the remote or retry cleanup.
 
 `work-item finalize-verify` revalidates stored evidence without a network query by
 default. With `--observe-remote`, it can additionally read the Git advertisement
@@ -166,7 +157,7 @@ An authorized operator checks the exact merged PR, head, dirty state and protect
 
 ### Finalization receipt chain
 
-Finalization evidence is append-only. The canonical `<id>.finalize.json` is the immutable chain root; later provider observations use `<id>.finalize.<digest>.json` and bind the predecessor digest and sequence. The archived Contract freezes its `baseRevision`. A provider PR receipt keeps `pullRequest.baseRevision` as the actual comparison base; legacy receipts without `contractBaseRevision` must still equal the Contract base, while new receipts may carry `contractBaseRevision` and must bind it to that immutable value. Rebase before archive requires a fresh active Contract binding and review; rebase after archive is prohibited and requires fail-closed recovery instead of rewriting either record. `finalize-verify` and `close` require one unique linear head. Stale predecessors, forks, malformed records, symlinks, missing or wrong Contract-base binding, and identity drift fail closed. A pre-merge blocked root advances through continuous merge-observation (`retained`) and cleanup (`deleted`) transitions. If committing the canonical governance receipt advances the PR head, only the first unmerged-to-merged observation may declare `governanceAppendRevision`: all PR, branch, and worktree heads must move together, and Git must prove the old head is its ancestor. That append range may add regular same-Work-Item finalization receipts and the complete Runtime-generated post-finalize evidence bundle at exactly `.ai/evidence/<id>/quality-route-post-finalize.json` and `.ai/evidence/<id>/repository-gates-post-finalize.json`. Every accepted path is an `A`-only Git change whose tree entry is a `100644` regular blob. The evidence files must have their fixed schemas and bind the archived Contract, PR base and bounded head, route receipt digest, manifest digest, selected profile, and passing required gates. They are bound observations, not authority by themselves, and the range must still contain a finalization receipt addition. Missing bundle members, another Work Item or filename, malformed or duplicate-key JSON, mismatched bindings, deletion, modification, rename, symlink, unrelated change, non-merge drift, or later head drift is rejected. Archive bytes are never rewritten. Cleanup retains the accepted head.
+Finalization evidence is append-only. The canonical `<id>.finalize.json` is the immutable chain root; later provider observations use `<id>.finalize.<digest>.json` and bind the predecessor digest and sequence. The archived Contract freezes its `baseRevision`. A provider PR receipt keeps `pullRequest.baseRevision` as the actual comparison base; legacy receipts without `contractBaseRevision` must still equal the Contract base, while new receipts may carry `contractBaseRevision` and must bind it to that immutable value. Rebase before archive requires a fresh active Contract binding and review; rebase after archive is prohibited and requires fail-closed recovery instead of rewriting either record. `finalize-verify` and `close` require one unique linear head. Stale predecessors, forks, malformed records, symlinks, missing or wrong Contract-base binding, and identity drift fail closed. A pre-merge blocked root advances through continuous merge-observation (`retained`) and cleanup (`deleted`) transitions. If committing the canonical governance receipt advances the PR head, only the first unmerged-to-merged observation may declare `governanceAppendRevision`: all PR, branch, and worktree heads must move together, and Git must prove the old head is its ancestor. That append range may add regular same-Work-Item finalization receipts and may carry an optional historical post-finalize evidence pair from the earlier route format at exactly `.ai/evidence/<id>/quality-route-post-finalize.json` and `.ai/evidence/<id>/repository-gates-post-finalize.json`. Every accepted path is an `A`-only Git change whose tree entry is a `100644` regular blob. The evidence files must have their fixed schemas and bind the archived Contract, PR base and bounded head, route receipt digest, manifest digest, the historical profile field, and passing required gates. The current route does not write this pair; current CI receipts stay on the [CI evidence path](ci-release-evidence.md). The historical pair is an observation, not authority, and the range must still contain a finalization receipt addition. An incomplete pair, another Work Item or filename, malformed or duplicate-key JSON, mismatched bindings, deletion, modification, rename, symlink, unrelated change, non-merge drift, or later head drift is rejected. Archive bytes are never rewritten. Cleanup retains the accepted head.
 
 ### Resume a hosted handoff after a restart
 

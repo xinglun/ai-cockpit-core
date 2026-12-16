@@ -29,7 +29,7 @@ capabilityClaims:
 下面的变量请替换为真实约定。其中 `project_check` 是负责人确认的完整命令，包含参数；`authority` 仅记录实际授权状态，填写它不能获得权限。
 
 ```bash
-ai-cockpit start --prepare --repo "$repo" --id "$id" \
+ai-cockpit start --prepare --repo "$repo" --id "$id" --deliverable repository_work \
   --intent "$intent" --goal "$goal" --scope "$allowed_paths" \
   --out-of-scope "$excluded_paths" --risk "$risk" --authority "$authority" \
   --acceptance "$acceptance" --verification "$project_check" \

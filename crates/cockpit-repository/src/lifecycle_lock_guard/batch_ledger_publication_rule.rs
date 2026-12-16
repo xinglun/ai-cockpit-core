@@ -40,6 +40,18 @@ macro_rules! public_outcome_read_mode {
 
 pub(super) use public_outcome_read_mode;
 
+macro_rules! ordinary_finish_observation_mode {
+    ($public_status:expr) => {
+        if $public_status {
+            ReadMode::PublicStatus
+        } else {
+            ReadMode::Ordinary
+        }
+    };
+}
+
+pub(super) use ordinary_finish_observation_mode;
+
 macro_rules! publication_read_must_try_lock {
     ($nested:expr, $mode:expr) => {
         $nested || !matches!($mode, ReadMode::Ordinary)

@@ -48,7 +48,12 @@ impl Route {
         validate_defaults(job)?;
         let needs = child(job, "needs")?;
         let deps_ok = match self {
-            Self::Quality => needs.scalar()? == "route",
+            Self::Quality => needs.seq().is_ok_and(|dependencies| {
+                dependencies
+                    .iter()
+                    .map(Node::scalar)
+                    .eq([Ok("route"), Ok("platform-impact")])
+            }),
             Self::Release => {
                 let deps = needs
                     .seq()?
@@ -75,7 +80,23 @@ impl Route {
         let (proof_index, proof) = unique_step(steps, "formal HCI action", |step| {
             Ok(scalar(step, "uses")? == Some(ACTION))
         })?;
-        exact_keys(proof, &["name", "timeout-minutes", "uses", "with"], &["if"])?;
+        match self {
+            Self::Quality => {
+                let proof_id = "quality_hci_proof";
+                exact_keys(
+                    proof,
+                    &["name", "id", "timeout-minutes", "uses", "with"],
+                    &["if"],
+                )?;
+                required_scalar(proof, "id", proof_id)?;
+                unique_step(steps, "quality_hci_proof step ID", |step| {
+                    Ok(scalar(step, "id")? == Some(proof_id))
+                })?;
+            }
+            Self::Release => {
+                exact_keys(proof, &["name", "timeout-minutes", "uses", "with"], &["if"])?
+            }
+        }
         exact_optional_scalar(proof, "if", step_if)?;
         required_scalar(proof, "timeout-minutes", "10")?;
         exact_inputs(
@@ -299,6 +320,14 @@ mod tests {
     fn quality_rejects_missing_skipped_misbound_native_proof_or_report() {
         for (bad, why) in [
             (
+                replace(
+                    CI,
+                    "name: quality\n    needs: [route, platform-impact]",
+                    "name: quality\n    needs: route",
+                ),
+                "HCI requires the existing eligible Linux x64 job",
+            ),
+            (
                 change_step(CI, PROOF_STEP, |_| String::new()),
                 "missing formal HCI action",
             ),
@@ -366,6 +395,41 @@ mod tests {
             let error = validate_required_hci_formal_wiring(&bad, RELEASE, COMPOSITE).unwrap_err();
             assert!(error.contains(why), "{why}: {error}");
         }
+    }
+
+    #[test]
+    fn quality_requires_its_summary_step_id_and_rejects_duplicate_binding() {
+        let id = "        id: quality_hci_proof\n";
+        for (changed, diagnostic) in [
+            (
+                change_step(CI, PROOF_STEP, |step| replace(step, id, "")),
+                "unregistered field",
+            ),
+            (
+                change_step(CI, PROOF_STEP, |step| {
+                    replace(step, id, "        id: another_proof\n")
+                }),
+                "HCI field id",
+            ),
+            (
+                change_step(CI, REPORT_STEP, |step| {
+                    replace(step, REPORT_STEP, &format!("{REPORT_STEP}{id}"))
+                }),
+                "multiple steps claim quality_hci_proof step ID",
+            ),
+        ] {
+            let error =
+                validate_required_hci_formal_wiring(&changed, RELEASE, COMPOSITE).unwrap_err();
+            assert!(error.contains(diagnostic), "{error}");
+        }
+        let release = change_step(RELEASE, PROOF_STEP, |step| {
+            replace(step, PROOF_STEP, &format!("{PROOF_STEP}{id}"))
+        });
+        let error = validate_required_hci_formal_wiring(CI, &release, COMPOSITE).unwrap_err();
+        assert!(
+            error.starts_with("release:") && error.contains("unregistered field"),
+            "{error}"
+        );
     }
 
     #[test]

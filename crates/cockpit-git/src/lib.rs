@@ -1,18 +1,39 @@
 mod committed_file_sizes;
+mod configured_ssh_target;
 pub use committed_file_sizes::CommittedFileSizeInventory;
+pub use configured_ssh_target::CanonicalSshTarget;
 mod exact_blob_batch;
+#[cfg(test)]
+mod governance_ref_cas;
 pub use exact_blob_batch::{
     MAX_EXACT_BLOB_BATCH_BYTES, MAX_EXACT_BLOB_BATCH_OBJECTS, MAX_EXACT_BLOB_BYTES,
     read_exact_blobs_bounded,
 };
 mod local_candidate;
+mod local_transport;
 pub use local_candidate::*;
+#[cfg(windows)]
+pub use local_transport::canonical_windows_git_operand;
+mod staged_review;
+pub use staged_review::StagedRegularFileReview;
+mod isolated_staged_tree;
+pub use isolated_staged_tree::IsolatedStagedTree;
+mod isolated_tree_snapshot;
+pub use isolated_tree_snapshot::IsolatedExecutionSnapshot;
+mod private_tested_revision;
+pub use private_tested_revision::{
+    ImportedFinalCommit, LocalOrdinaryGitSend, PrivateTestedRevision,
+};
 
 mod bounded_process;
 use bounded_process::*;
 mod profile_inventory;
+mod remote_branch_file;
 mod remote_ref_observation;
 pub use profile_inventory::{ProfileInventory, TrackedProfileEntry};
+pub use remote_branch_file::{
+    RemoteBranchFile, RemoteBranchFileInvalid, RemoteBranchFileUnavailable,
+};
 pub use remote_ref_observation::{RemoteBranchObservation, RemoteBranchUnknown};
 
 use serde::{Deserialize, Serialize};
@@ -463,6 +484,10 @@ pub fn with_observation_deadline<T>(deadline: Instant, operation: impl FnOnce() 
     with_read_only_observation(operation)
 }
 
+pub fn inherited_observation_deadline() -> Option<Instant> {
+    OBSERVATION_DEADLINE.get()
+}
+
 pub fn observation_output(mut command: Command) -> Result<BoundedGitOutput, GitError> {
     const SCOPED_MAX_OUTPUT: usize = 16 * 1024 * 1024;
     if let Some(deadline) = OBSERVATION_DEADLINE.get() {
@@ -558,7 +583,16 @@ impl GitRepository {
                 use std::os::unix::process::CommandExt;
                 command.process_group(0);
             }
-            let output = bounded_process_output(command, MAX_COMMON_DIR_OUTPUT)?;
+            let output = match OBSERVATION_DEADLINE.get() {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(GitError::CommandTimeout { timeout_ms: 0 });
+                    }
+                    bounded_process_output_with_timeout(command, MAX_COMMON_DIR_OUTPUT, remaining)?
+                }
+                None => bounded_process_output(command, MAX_COMMON_DIR_OUTPUT)?,
+            };
             if !output.success {
                 return Err(GitError::NotRepository(path.into()));
             }
@@ -1288,11 +1322,26 @@ impl GitRepository {
     }
 
     pub fn unique_fetch_remote_url(&self, remote: &str) -> Option<String> {
+        self.unique_remote_url(remote, false)
+    }
+
+    pub fn unique_push_remote_url(&self, remote: &str) -> Option<String> {
+        self.unique_remote_url(remote, true)
+    }
+
+    fn unique_remote_url(&self, remote: &str, push: bool) -> Option<String> {
         if remote.is_empty() || remote.starts_with("-") || remote.chars().any(char::is_whitespace) {
             return None;
         }
         let output = with_read_only_observation(|| {
-            self.output_bounded(["remote", "get-url", "--all", "--", remote], 16 * 1024)
+            if push {
+                self.output_bounded(
+                    ["remote", "get-url", "--push", "--all", "--", remote],
+                    16 * 1024,
+                )
+            } else {
+                self.output_bounded(["remote", "get-url", "--all", "--", remote], 16 * 1024)
+            }
         })
         .ok()?;
         if !output.success {

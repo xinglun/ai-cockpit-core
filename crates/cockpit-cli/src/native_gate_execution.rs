@@ -23,6 +23,8 @@ use crate::workspace_package_runner::{
 
 #[path = "mixed_governance_paired_gate.rs"]
 pub(crate) mod mixed_governance_paired_gate;
+pub(crate) mod observer_gate;
+pub(crate) mod registered_test_environment;
 
 struct Request {
     repository: PathBuf,
@@ -150,13 +152,15 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     {
         bail!("native gate request identity does not match the validated route")
     }
-    if !route.required_gate_ids.contains(&request.gate_id)
-        || !route.execution_order.contains(&request.gate_id)
-        || impact.as_ref().is_some_and(|impact| {
-            !impact.selected_gate_ids.contains(&request.gate_id)
-                || !impact.execution_order.contains(&request.gate_id)
-        })
-    {
+    let impact_selection = impact.as_ref().map(|impact| {
+        impact.selected_gate_ids.contains(&request.gate_id)
+            && impact.execution_order.contains(&request.gate_id)
+    });
+    if !crate::local_repository_gates::impact_handoff_rule::selected_gate_membership!(
+        impact_selection,
+        route.required_gate_ids.contains(&request.gate_id)
+            && route.execution_order.contains(&request.gate_id)
+    ) {
         bail!("native gate is not selected by the validated route")
     }
     let gate = manifest
@@ -260,26 +264,9 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         )
         .chain(arguments)
         .collect()
-    } else if gate.id == "ci_process_observer_test_runner"
-        && gate.command
-            == [
-                "cargo",
-                "test",
-                "--locked",
-                "-p",
-                "cockpit-cli",
-                "--test",
-                "process_observer_arguments",
-                "--test",
-                "process_observer_compatibility",
-                "--",
-                "--test-threads=1",
-            ]
+    } else if let Some(command) =
+        observer_gate::execution_command(&repository, &gate.id, &gate.command)?
     {
-        let (host, config) =
-            crate::workspace_package_runner::native_observer_cargo_config(&repository)?;
-        let mut command = declared;
-        command.splice(2..2, ["--config".into(), config, "--target".into(), host]);
         command
     } else if route.stage == "merge" && !registered_package_gate && !registered_docs_acceptance {
         declared
@@ -311,16 +298,9 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             .map(String::as_str)
             .eq(crate::repository_gate_inventory::COORDINATION_PROCESS_GATE_COMMAND)
     {
-        let runtime = std::env::current_exe()
-            .context("resolve development coordination Runtime")?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("development coordination Runtime path must be UTF-8"))?;
-        let mut command = declared;
-        *command
-            .last_mut()
-            .context("coordination Runtime argument is missing")? = runtime;
-        command
+        let runtime =
+            std::env::current_exe().context("resolve development coordination Runtime")?;
+        cockpit_cli::cross_wi_acceptance::bind_registered_runtime(&declared, &runtime)?
     } else if request.gate_id == cockpit_verification::gate_plan::WORKFLOW_CONVERGENCE_ID
         && gate
             .command
@@ -596,6 +576,17 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         declared
     };
     let execute_command = |mut command: Vec<String>, timeout: Duration| {
+        if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+            ensure!(
+                gate.command.iter().map(String::as_str).eq(
+                    cockpit_verification::retirement_policy::GATE_COMMAND
+                        .iter()
+                        .copied()
+                ),
+                "retirement gate command differs from its registered authority"
+            );
+            command.extend(["--base".into(), route.base_revision.clone()]);
+        }
         let program = command.first().context("gate command is empty")?.clone();
         let command = VerificationCommand::new(
             &request.gate_id,
@@ -606,7 +597,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .with_current_dir(&repository)
         .with_nonreusable_timeout(timeout)
         .map_err(anyhow::Error::msg)?;
-        let mut environment = Vec::new();
+        let mut environment = registered_test_environment::for_cargo_tests(&gate.command)?;
         if request.workspace_shard.is_some() {
             environment.push(("WORKSPACE_TEST_SCHEDULE".into(), "independent".into()));
         }
@@ -774,11 +765,30 @@ pub(crate) fn run_supervised_command(
     command: VerificationCommand,
     capture_directory: &Path,
 ) -> Result<VerificationReceipt> {
+    run_supervised_command_until(command, capture_directory, None)
+}
+
+pub(crate) fn run_supervised_command_until(
+    command: VerificationCommand,
+    capture_directory: &Path,
+    deadline: Option<std::time::Instant>,
+) -> Result<VerificationReceipt> {
     let supervisor = VerificationSupervisorLaunch::for_current_executable(vec![
         "__verification-supervisor".into(),
     ])
     .context("resolve native gate Runtime")?
     .with_task_output_capture(capture_directory, MAX_TASK_OUTPUT_CAPTURE_BYTES);
+    #[cfg(unix)]
+    let supervisor = if let Some(deadline) = deadline {
+        supervisor.with_owner_deadline(deadline)
+    } else {
+        supervisor
+    };
+    #[cfg(not(unix))]
+    ensure!(
+        deadline.is_none(),
+        "absolute owner deadline is not supported"
+    );
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> Result<std::process::Child, String>| spawn(),
     );

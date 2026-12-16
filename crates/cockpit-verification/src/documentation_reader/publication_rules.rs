@@ -1,6 +1,15 @@
 use super::rule_authority::{self, Rule, Section};
 use std::path::Path;
 
+const SENSITIVE_ACTION_PREVIEW: rule_authority::PreviewRule = rule_authority::PreviewRule {
+    id: "sensitive-action-protection",
+    owners: [
+        "docs/capabilities.md",
+        "docs/capabilities.ja.md",
+        "docs/capabilities.zh-CN.md",
+    ],
+};
+
 const RELEASE: [&str; 3] = [
     "docs/release/maintainer-publication.md",
     "docs/release/maintainer-publication.ja.md",
@@ -334,12 +343,13 @@ fn check_reader_routes(root: &Path, findings: &mut Vec<String>) {
 
 pub(super) fn check(root: &Path, findings: &mut Vec<String>) {
     rule_authority::check(root, RULES, findings);
+    rule_authority::check_preview_family(root, &SENSITIVE_ACTION_PREVIEW, findings);
     rule_authority::check_compatibility_entry(root, UPGRADE_NAVIGATION, UPGRADE[0], findings);
     check_reader_routes(root, findings);
 }
 
 pub(super) fn check_declared_rules(path: &Path, text: &str, findings: &mut Vec<String>) {
-    rule_authority::check_declared_rules(path, text, RULES, findings);
+    rule_authority::check_declared_rules(path, text, RULES, &[SENSITIVE_ACTION_PREVIEW], findings);
 }
 
 #[cfg(test)]

@@ -1,12 +1,18 @@
 use super::{
-    BoundedGitOutput, GitRepository, bounded_process_output_with_timeout, observation_command,
-    valid_commit_oid, with_read_only_observation,
+    BoundedGitOutput, CanonicalSshTarget, GitRepository, bounded_process_output_with_timeout,
+    observation_command, valid_commit_oid, with_read_only_observation,
 };
-use std::process::Stdio;
+mod rule;
+use rule::{exact_branch_reply, unavailable_branch_reply};
+
+use crate::configured_ssh_target::impose_configured_ssh_command;
+use crate::local_transport::ObservationTransport;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const OBSERVATION_BYTES: usize = 16 * 1024;
-const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const OBSERVATION_BYTES: usize = 16 * 1024;
+pub(super) const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteBranchObservation {
@@ -45,6 +51,17 @@ impl GitRepository {
         full_ref: &str,
         timeout: Duration,
     ) -> RemoteBranchObservation {
+        self.observe_bound_remote_branch_using(remote, bound_fetch_url, full_ref, timeout, None)
+    }
+
+    pub(crate) fn observe_bound_remote_branch_using(
+        &self,
+        remote: &str,
+        bound_fetch_url: &str,
+        full_ref: &str,
+        timeout: Duration,
+        ssh: Option<&CanonicalSshTarget<'_>>,
+    ) -> RemoteBranchObservation {
         use RemoteBranchUnknown::*;
 
         if !full_ref.starts_with("refs/heads/")
@@ -55,53 +72,37 @@ impl GitRepository {
         {
             return RemoteBranchObservation::Unknown(InvalidBranch);
         }
-        let binding_matches =
-            || self.unique_fetch_remote_url(remote).as_deref() == Some(bound_fetch_url);
+        let binding_matches = || match ssh {
+            Some(target) => {
+                target.literal() == bound_fetch_url
+                    && self.configured_ssh_target_matches(remote, target)
+            }
+            None => self.unique_fetch_remote_url(remote).as_deref() == Some(bound_fetch_url),
+        };
         if !binding_matches() {
             return RemoteBranchObservation::Unknown(RemoteBindingChanged);
         }
+        let Some(transport) =
+            ObservationTransport::from_bound_target(bound_fetch_url, ssh.is_some())
+        else {
+            return RemoteBranchObservation::Unknown(Transport);
+        };
         let output = with_read_only_observation(|| {
-            let mut command = observation_command();
-            command
-                .args(["-C"])
-                .arg(self.root())
-                .arg(if cfg!(windows) {
-                    "--git-dir=NUL"
-                } else {
-                    "--git-dir=/dev/null"
-                })
-                .args(["-c", "http.followRedirects=false"])
-                .args([
-                    "ls-remote",
-                    "--exit-code",
-                    "--refs",
-                    "--branches",
-                    "--upload-pack=git-upload-pack",
-                    "--",
-                    bound_fetch_url,
-                    full_ref,
-                ])
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env(
-                    "GIT_CONFIG_GLOBAL",
-                    if cfg!(windows) { "NUL" } else { "/dev/null" },
-                )
-                .env_remove("GIT_CONFIG")
-                .env_remove("GIT_CONFIG_COUNT")
-                .env_remove("GIT_CONFIG_PARAMETERS")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_COMMON_DIR")
-                .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
-                .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                command.process_group(0);
+            let mut command = remote_observation_command(self.root());
+            if ssh.is_some() {
+                impose_configured_ssh_command(&mut command);
             }
+            transport.constrain_local(&mut command);
+            command.arg(null_git_directory()).args([
+                "ls-remote",
+                "--exit-code",
+                "--refs",
+                "--heads",
+                "--upload-pack=git-upload-pack",
+                "--",
+                transport.operand(),
+                full_ref,
+            ]);
             bounded_process_output_with_timeout(
                 command,
                 OBSERVATION_BYTES,
@@ -118,11 +119,57 @@ impl GitRepository {
     }
 }
 
+fn null_git_directory() -> &'static str {
+    if cfg!(windows) {
+        "--git-dir=NUL"
+    } else {
+        "--git-dir=/dev/null"
+    }
+}
+
+pub(super) fn remote_observation_command(directory: &Path) -> Command {
+    let mut command = observation_command();
+    command
+        .arg("-C")
+        .arg(directory)
+        .args(["-c", "http.followRedirects=false"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
+        .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
 fn interpret_remote_branch(full_ref: &str, output: &BoundedGitOutput) -> RemoteBranchObservation {
     use RemoteBranchObservation::*;
     use RemoteBranchUnknown::*;
+    if unavailable_branch_reply!(
+        output.exit_code == Some(2),
+        output.stdout.is_empty(),
+        output.stderr.is_empty()
+    ) {
+        return NotAdvertised;
+    }
     match output.exit_code {
-        Some(2) if output.stdout.is_empty() && output.stderr.is_empty() => NotAdvertised,
         Some(0) => {
             let Some((oid, reference)) = std::str::from_utf8(&output.stdout)
                 .ok()
@@ -131,7 +178,7 @@ fn interpret_remote_branch(full_ref: &str, output: &BoundedGitOutput) -> RemoteB
             else {
                 return Unknown(InvalidResponse);
             };
-            if reference != full_ref || !valid_commit_oid(oid) {
+            if !exact_branch_reply!(reference == full_ref, valid_commit_oid(oid)) {
                 return Unknown(InvalidResponse);
             }
             Present { oid: oid.into() }

@@ -226,6 +226,29 @@ pub(crate) fn staged_candidate_ready(
     summary: &Value,
     runtime: &RuntimeContext,
 ) -> Result<LocalStagedCandidate, ObserverError> {
+    validate_before_edit_checkpoint(root, contract, contract_digest, summary)?;
+    let git = GitRepository::discover(root).map_err(|error| refusal(root, error.to_string()))?;
+    let staged = git
+        .local_staged_candidate()
+        .map_err(|error| refusal(root, error.to_string()))?;
+    validate_staged_candidate_holding(
+        root,
+        contract,
+        contract_digest,
+        summary,
+        runtime,
+        &git,
+        &staged,
+    )?;
+    Ok(staged)
+}
+
+fn validate_before_edit_checkpoint(
+    root: &Path,
+    contract: &Contract,
+    contract_digest: &Digest,
+    summary: &Value,
+) -> Result<(), ObserverError> {
     if summary["state"].as_str() != Some(ActiveWorkItemSummaryState::Checkpointed.as_str())
         || summary["workItemId"] != contract.work_item_id
         || summary["repositoryId"] != contract.repository_id
@@ -245,10 +268,18 @@ pub(crate) fn staged_candidate_ready(
             "the current work item requires its exact before-edit checkpoint",
         ));
     }
-    let git = GitRepository::discover(root).map_err(|error| refusal(root, error.to_string()))?;
-    let staged = git
-        .local_staged_candidate()
-        .map_err(|error| refusal(root, error.to_string()))?;
+    Ok(())
+}
+
+fn validate_staged_candidate_holding(
+    root: &Path,
+    contract: &Contract,
+    contract_digest: &Digest,
+    summary: &Value,
+    runtime: &RuntimeContext,
+    git: &GitRepository,
+    staged: &LocalStagedCandidate,
+) -> Result<(), ObserverError> {
     if contract.checkpoint_policy.is_some() {
         let before = summary["checkpointEvidence"]
             .as_array()
@@ -309,7 +340,7 @@ pub(crate) fn staged_candidate_ready(
             "leave out staged paths not covered by the Contract; no files were staged or written",
         ));
     }
-    Ok(staged)
+    Ok(())
 }
 
 use cockpit_git::{
@@ -1432,3 +1463,6 @@ mod advisory_mismatch_tests {
         assert!(!special(&current, true, true));
     }
 }
+
+mod qualified_rule;
+pub(crate) use qualified_rule::freeze_qualified_project_rule;

@@ -4,6 +4,14 @@ mod job_sources;
 mod prerelease_requirements;
 mod release_gate_regression;
 
+#[cfg(test)]
+fn release_workflow_fixture() -> &'static str {
+    static SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        include_str!("../../../../../.github/workflows/release.yml").replace("\r\n", "\n")
+    });
+    SOURCE.as_str()
+}
+
 use std::{fs, io, path::Path, process::ExitCode};
 
 use clap::ValueEnum;
@@ -373,18 +381,21 @@ mod tests {
         assert_eq!(check.first_failure(workflow), None);
     }
 
-    const RELEASE_WORKFLOW: &str = include_str!("../../../../../.github/workflows/release.yml");
-
     #[test]
     fn acceptance_recovery_requires_native_entry_in_the_public_install_job() {
         let check = VersionCheck::AcceptanceRecovery;
-        assert_eq!(check.first_failure(RELEASE_WORKFLOW.as_bytes()), None);
+        assert_eq!(
+            check.first_failure(super::release_workflow_fixture().as_bytes()),
+            None
+        );
         let header = "  adopter_acceptance:";
-        let (before, public) = RELEASE_WORKFLOW.split_once(header).unwrap();
-        let native = r#"cockpit-ci-verify-release-helper" public-install"#;
+        let (before, public) = super::release_workflow_fixture()
+            .split_once(header)
+            .unwrap();
+        let native = r#"cockpit-ci-verify-release-helper" run-public-pair"#;
         assert!(
             public
-                .split_once("  adopter_upgrade_acceptance:")
+                .split_once("  release_close:")
                 .unwrap()
                 .0
                 .contains(native)
@@ -400,8 +411,13 @@ mod tests {
     #[test]
     fn homebrew_smoke_requires_matching_intel_and_apple_silicon_lanes() {
         let check = VersionCheck::HomebrewSmoke;
-        assert_eq!(check.first_failure(RELEASE_WORKFLOW.as_bytes()), None);
-        let (before, smoke) = RELEASE_WORKFLOW.split_once("  smoke_homebrew:").unwrap();
+        assert_eq!(
+            check.first_failure(super::release_workflow_fixture().as_bytes()),
+            None
+        );
+        let (before, smoke) = super::release_workflow_fixture()
+            .split_once("  smoke_homebrew:")
+            .unwrap();
         let mismatched = format!(
             "{before}  smoke_homebrew:{}",
             smoke.replacen(
@@ -426,7 +442,9 @@ mod tests {
             "Verify the prebuilt platform helper",
             "Install and uninstall the staged Formula",
         ] {
-            let (before, smoke) = RELEASE_WORKFLOW.split_once("  smoke_homebrew:\n").unwrap();
+            let (before, smoke) = super::release_workflow_fixture()
+                .split_once("  smoke_homebrew:\n")
+                .unwrap();
             let header = format!("      - name: {step}\n");
             let (other_steps, following) = smoke.split_once(&header).unwrap();
             let position = following.find(binding).unwrap();
@@ -452,10 +470,14 @@ mod tests {
     fn release_jobs_have_timeouts_and_source_diagnostics_remain_collectable() {
         use cockpit_verification::workflow_structure::check_release_timeouts;
 
-        assert_eq!(check_release_timeouts(RELEASE_WORKFLOW), Ok(()));
-        let missing = RELEASE_WORKFLOW.replacen("    timeout-minutes: 45\n", "", 1);
+        assert_eq!(
+            check_release_timeouts(super::release_workflow_fixture()),
+            Ok(())
+        );
+        let missing =
+            super::release_workflow_fixture().replacen("    timeout-minutes: 45\n", "", 1);
         assert!(check_release_timeouts(&missing).is_err());
-        assert!(RELEASE_WORKFLOW.contains(
+        assert!(super::release_workflow_fixture().contains(
             "name: Upload release source gate diagnostics\n        if: always() && hashFiles"
         ));
     }
@@ -463,8 +485,11 @@ mod tests {
     #[test]
     fn official_targets_require_each_target_in_the_build_job() {
         let check = VersionCheck::OfficialTargets;
-        assert_eq!(check.first_failure(RELEASE_WORKFLOW.as_bytes()), None);
-        let missing = RELEASE_WORKFLOW.replacen(
+        assert_eq!(
+            check.first_failure(super::release_workflow_fixture().as_bytes()),
+            None
+        );
+        let missing = super::release_workflow_fixture().replacen(
             "target: aarch64-unknown-linux-gnu",
             "target: placeholder",
             1,
@@ -486,8 +511,14 @@ mod tests {
             ("smoke_windows", VersionCheck::OfficialTargets),
         ] {
             let header = format!("  {job}:\n");
-            let (before, body) = RELEASE_WORKFLOW.split_once(&header).unwrap();
-            assert!(check.first_failure(RELEASE_WORKFLOW.as_bytes()).is_none());
+            let (before, body) = super::release_workflow_fixture()
+                .split_once(&header)
+                .unwrap();
+            assert!(
+                check
+                    .first_failure(super::release_workflow_fixture().as_bytes())
+                    .is_none()
+            );
             for (from, to) in [
                 ("ref: ${{ github.workflow_sha }}", "ref: ${{ github.ref }}"),
                 ("platform-verifier/Cargo.toml", "Cargo.toml"),

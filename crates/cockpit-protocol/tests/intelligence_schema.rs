@@ -113,6 +113,7 @@ fn v2_records_round_trip_with_explicit_unknowns_and_provenance() {
     let outcome = OutcomeV2 {
         schema_version: 2,
         source_coverage: None,
+        probe_summary: None,
         repository_id: "sha256:repo".into(),
         work_item_id: "WI-75".into(),
         state: OutcomeState::Verified,

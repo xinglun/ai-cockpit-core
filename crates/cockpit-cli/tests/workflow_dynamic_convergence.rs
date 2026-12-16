@@ -57,6 +57,7 @@ fn static_policy_fixture() -> (TempDir, PathBuf) {
         "tests/ci/development-check/src/main.rs",
         "tests/ci/workflow-tools.rs",
         ".github/workflows/release.yml",
+        ".github/workflows/workflow-observation.yml",
         ".github/actions/hci-formal/action.yml",
         "crates/cockpit-cli/src/work_item_selection.rs",
         "crates/cockpit-cli/src/work_item_selection/release.rs",
@@ -1648,9 +1649,15 @@ fn workflow_warning_policy_requires_rustdoc_clippy_and_bounded_release_checks() 
         ),
         (
             ".github/workflows/ci.yml",
-            "components: clippy",
+            "components: clippy, rustfmt",
             "components: rustfmt",
-            "Windows suite must install the Clippy component",
+            "Windows suite must install the Clippy and Rustfmt components before local parallelism",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "components: clippy, rustfmt",
+            "components: clippy",
+            "Windows suite must install the Clippy and Rustfmt components before local parallelism",
         ),
         (
             ".github/workflows/ci.yml",
@@ -1707,7 +1714,11 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
             "cancel-in-progress: true",
             "cancel-in-progress must be pull-request-only",
         ),
-        ("needs: route", "needs: validation", "route dependency"),
+        (
+            "needs: [route, platform-impact]",
+            "needs: [route, validation]",
+            "Linux quality must use one required native runner after route and impact evidence",
+        ),
         (
             "needs.platform-impact.outputs.windows_any != 'false'",
             "needs.platform-impact.outputs.windows_any != 'true'",
@@ -1729,114 +1740,27 @@ fn workflow_ci_scheduling_limits_cancellation_and_excludes_light_routes() {
 }
 
 #[test]
-fn workflow_windows_repository_library_isolates_fixture_git_config() {
+fn workflow_windows_local_runner_rejects_unchecked_success_or_missing_receipt() {
     let (_fixture, root) = static_policy_fixture();
     let path = root.join(".github/workflows/ci.yml");
     let original = fs::read_to_string(&path).unwrap();
     let baseline = policy(&root);
     assert!(baseline.status.success(), "{baseline:?}");
-    for key in [
-        "          GIT_CONFIG_NOSYSTEM: \"1\"\n          GIT_CONFIG_GLOBAL: NUL",
-        "          GIT_CONFIG_GLOBAL: NUL",
+    for (before, after) in [
+        ("--run-local-suites'", "--record-success'"),
+        (
+            "if: success() && contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-remaining')",
+            "if: always()",
+        ),
+        (
+            "target/windows-local-role-receipts/repository-library-lifecycle/windows-suite-result.json",
+            "target/windows-local-role-receipts/boundaries/windows-suite-result.json",
+        ),
     ] {
-        let changed = original.replacen(key, "          UNRELATED_ENV: ignored", 1);
+        let changed = original.replacen(before, after, 1);
         assert_ne!(original, changed);
         fs::write(&path, changed).unwrap();
-        let result = policy(&root);
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
-        assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains("Windows repository-library test Git configuration isolation"),
-            "{result:?}"
-        );
-    }
-}
-
-#[test]
-fn workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards() {
-    let (_fixture, root) = static_policy_fixture();
-    let path = root.join(".github/workflows/ci.yml");
-    let original = fs::read_to_string(&path).unwrap();
-    let start = original
-        .find("      - name: verify remaining Windows repository library behavior")
-        .unwrap();
-    let end = start
-        + original[start..]
-            .find("\n      - name: verify Windows preflight")
-            .unwrap()
-        + 1;
-    let shard = &original[start..end];
-    let budget_rejection = "Windows repository-library shard 2 needs a bounded timeout";
-    let receipt_rejection =
-        "Windows repository-library receipt must read each native shard outcome";
-    for (case, changed, diagnostic) in [
-        (
-            "missing shard",
-            original.replacen(shard, "", 1),
-            budget_rejection,
-        ),
-        (
-            "duplicate shard",
-            original.replacen(shard, &shard.repeat(2), 1),
-            budget_rejection,
-        ),
-        (
-            "no real selector",
-            original.replacen(
-                " --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::",
-                " --exact no_such_test",
-                1,
-            ),
-            "native test commands must use the standalone warning scanner",
-        ),
-        (
-            "missing checked result",
-            original.replacen(shard, &shard.replace("--require-test-result ", ""), 1),
-            budget_rejection,
-        ),
-        (
-            "changed shard timeout",
-            original.replacen(
-                shard,
-                &shard.replace("timeout-minutes: 35", "timeout-minutes: 1"),
-                1,
-            ),
-            "exact shard command changed: verify remaining Windows repository library behavior",
-        ),
-        (
-            "unconditional success",
-            original.replacen(
-                "      - name: Record successful Windows suite\n        if: success()",
-                "      - name: Record successful Windows suite\n        if: always()",
-                1,
-            ),
-            "Windows suite receipt requires success of both repository-library shards",
-        ),
-        (
-            "duplicate shard receipt",
-            original.replacen(
-                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}",
-                "WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_first.outcome }}",
-                1,
-            ),
-            receipt_rejection,
-        ),
-        (
-            "fixed shard receipt",
-            original.replacen(
-                "WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}",
-                "WINDOWS_REPOSITORY_LIBRARY_FIRST: success",
-                1,
-            ),
-            receipt_rejection,
-        ),
-    ] {
-        assert_ne!(changed, original, "{case}");
-        fs::write(&path, changed).unwrap();
-        let result = policy(&root);
-        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains(diagnostic), "{case}: {error}");
+        assert!(!policy(&root).status.success());
     }
 }
 
@@ -1879,7 +1803,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
         ),
         (
             "windows-aggregate-results",
-            "name: ci-revision-binding-windows-repository-library",
+            "name: ci-revision-binding-windows-repository-library-lifecycle-${{ github.run_attempt }}",
             "name: omitted-suite",
             "per-suite Windows revision binding",
         ),
@@ -1887,7 +1811,7 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
             "windows-aggregate-results",
             "digest-mismatch: error",
             "digest-mismatch: warn",
-            "both Windows suite receipts require digest-checked downloads",
+            "all Windows suite receipts require digest-checked downloads",
         ),
     ] {
         let source = workflow.replacen(original, changed, 1);
@@ -2191,38 +2115,85 @@ fn workflow_mac_workspace_suite_configuration_preserves_failure_order() {
     let result = run();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), renamed);
-    let without = |needle: &str| original.replace(needle, "omitted");
-    let (before_mac, tail) = original.split_once("\n  macos-workspace:\n").unwrap();
-    let (mac, after_mac) = tail.split_once("\n  v1-behavioral-oracle:\n").unwrap();
-    let mac_without_git_isolation = mac.replacen("      GIT_CONFIG_GLOBAL: /dev/null\n", "", 1);
-    assert_ne!(mac_without_git_isolation, mac);
-    let missing_mac_git_isolation = format!(
-        "{before_mac}\n  macos-workspace:\n{mac_without_git_isolation}\n  v1-behavioral-oracle:\n{after_mac}"
-    );
+    let mutate_job = |name: &str, next: &str, change: &dyn Fn(&str) -> String| -> String {
+        let start = format!("\n  {name}:\n");
+        let end = format!("\n  {next}:\n");
+        let (before, rest) = original.split_once(&start).unwrap();
+        let (job, after) = rest.split_once(&end).unwrap();
+        let changed = change(job);
+        assert_ne!(changed, job);
+        format!("{before}{start}{changed}{end}{after}")
+    };
+    let mutate_step = |job: &str, name: &str, remove: &str| -> String {
+        let (start, body) = workflow_step(job, name);
+        assert_eq!(body.matches(remove).count(), 1);
+        let start = start + format!("      - name: {name}\n").len();
+        let end = start + body.len();
+        format!(
+            "{}{}{}",
+            &job[..start],
+            body.replacen(remove, "", 1),
+            &job[end..]
+        )
+    };
+    let job_name = "macos-workspace";
+    let following = "v1-behavioral-oracle";
+    let suite = "Run exact Mac workspace suite";
     for (changed, diagnostic) in [
         (
-            original
-                .replace("        timeout-minutes: 15\n", "")
-                .replace("    timeout-minutes: 75\n", ""),
+            mutate_job(job_name, following, &|job| {
+                job.replacen("    needs: [route, platform-impact]\n", "", 1)
+            }),
+            "Mac role has no dependency gate",
+        ),
+        (
+            mutate_job(job_name, following, &|job| {
+                job.replacen("    timeout-minutes: 120\n", "", 1)
+            }),
+            "Mac job timeout must be 120 minutes without soft failure",
+        ),
+        (
+            mutate_job(job_name, following, &|job| {
+                mutate_step(
+                    job,
+                    "Precompile Mac workspace tests",
+                    "        timeout-minutes: 15\n",
+                )
+            }),
             "Mac workspace precompile timeout",
         ),
         (
-            without(r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#),
+            mutate_job(job_name, following, &|job| {
+                job.replacen(r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#, "omitted", 1)
+            }),
             "Mac canonical temporary directory",
         ),
         (
-            original.replace(
-                "name: Run exact Mac workspace suite\n        timeout-minutes: 45\n",
-                "name: Run exact Mac workspace suite\n",
-            ),
+            mutate_job(job_name, following, &|job| {
+                mutate_step(job, suite, "        timeout-minutes: 75\n")
+            }),
             "Mac workspace suite timeout",
         ),
         (
-            missing_mac_git_isolation,
+            mutate_job(job_name, following, &|job| {
+                job.replacen("mac-worker-fetch", "omitted-worker-fetch", 1)
+            }),
+            "Mac workspace dependency fetch",
+        ),
+        (
+            mutate_job(job_name, following, &|job| {
+                mutate_step(job, suite, "          GIT_CONFIG_GLOBAL: /dev/null\n")
+            }),
             "Mac workspace test Git configuration isolation",
         ),
         (
-            without(r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup"#),
+            mutate_job(job_name, following, &|job| {
+                job.replacen(
+                    r#""$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'"#,
+                    "omitted'",
+                    1,
+                )
+            }),
             "Mac owner cleanup executable binding",
         ),
     ] {
@@ -2539,22 +2510,9 @@ fn workflow_ordinary_no_history_phase_uses_the_real_resolver_in_an_isolated_git_
 
 #[test]
 fn workflow_warning_and_artifact_policy_keeps_the_original_failure_order() {
-    let fixture = tempfile::tempdir().expect("artifact declaration fixture");
-    let source = source_root();
-    let root = fixture.path();
+    let (_fixture, root) = static_policy_fixture();
+    let root = root.as_path();
     let workflow = ".github/workflows/ci.yml";
-    for relative in [
-        workflow,
-        ".github/workflows/release.yml",
-        "crates/cockpit-cli/src/local_repository_gates.rs",
-        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
-        "crates/cockpit-cli/src/repository_gate_report.rs",
-        "crates/cockpit-cli/src/workspace_package_runner.rs",
-        "crates/cockpit-cli/src/main.rs",
-        "crates/cockpit-cli/src/dispatch/gate_routing.rs",
-    ] {
-        copy_fixture_path(&source, root, relative);
-    }
     let path = root.join(workflow);
     let original = fs::read_to_string(&path).unwrap();
     let run = |phase| {

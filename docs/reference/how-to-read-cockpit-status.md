@@ -104,7 +104,7 @@ repository's status cannot authorize or describe another repository's work.
 
 ## Next references
 
-- [Governance profiles](governance-profiles.md) explains proportional quality routing.
+- [Governance profiles](governance-profiles.md) explains checkpoint policy and what verification cannot authorize.
 - [Human-facing Outcome](outcome-report.md) defines the complete handoff and machine boundary.
 - [Command reference](commands.md) lists the lifecycle commands and explicit bindings.
 - [Troubleshooting and recovery](troubleshooting.md) explains how to resume after a stop.

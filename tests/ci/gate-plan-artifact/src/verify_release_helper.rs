@@ -18,6 +18,7 @@ use std::{
 mod public_rerun_rule;
 mod release_handoff;
 mod release_preflight;
+mod staged_driver_identity;
 
 fn main() {
     let result = (|| -> Result<i32> {
@@ -42,6 +43,8 @@ fn main() {
                 verify(Path::new(&root), &target).map(|()| 0)
             }
             #[cfg(unix)]
+            Some(operation) if operation == "run-staged-pair" => run_staged_pair(Path::new(&root)),
+            #[cfg(unix)]
             Some(operation) if operation == "validate-release-candidate" => {
                 dispatch_release_candidate(Path::new(&root), ReleaseCandidateAction::Validate)
             }
@@ -60,6 +63,10 @@ fn main() {
                 let directory = Path::new(&runner_temp).join("release-adopter-upgrade");
                 record_public_no_predecessor(&directory, &env::var("TO_TAG")?, &env::var("TARGET")?)
                     .map(|()| 0)
+            }
+            #[cfg(unix)]
+            Some(operation) if operation == "run-public-pair" => {
+                public_acceptance_pair::launch(Path::new(&root))
             }
             #[cfg(unix)]
             Some(operation) if operation == "public-install" => {
@@ -92,6 +99,12 @@ fn main() {
             }
             Some(operation) if operation == "resolve-release-plan" => {
                 release_preflight::resolve_plan(Path::new(&root))
+            }
+            Some(operation) if operation == "seal-staged-driver" => {
+                staged_driver_identity::seal(false).map(|()| 0)
+            }
+            Some(operation) if operation == "seal-public-driver" => {
+                staged_driver_identity::seal(true).map(|()| 0)
             }
             Some(operation) if operation == "bind-release-source" => {
                 release_preflight::bind_source(Path::new(&root))
@@ -154,6 +167,17 @@ fn dispatch_release_candidate(root: &Path, action: ReleaseCandidateAction) -> Re
 fn dispatch_staged(root: &Path, stage: &std::ffi::OsStr, action: &std::ffi::OsStr) -> Result<i32> {
     use std::os::unix::process::CommandExt;
 
+    let root = verified_workflow_release_helper(root)?;
+    let mut command = staged_command(&root, stage, action)?;
+    Err(command.exec()).context("cannot launch the verified staged acceptance helper")
+}
+
+#[cfg(unix)]
+fn staged_command(
+    root: &Path,
+    stage: &std::ffi::OsStr,
+    action: &std::ffi::OsStr,
+) -> Result<Command> {
     let (contract, output, upgrade) = match stage.to_str() {
         Some("install") => (
             "staged_adopter_acceptance",
@@ -172,7 +196,6 @@ fn dispatch_staged(root: &Path, stage: &std::ffi::OsStr, action: &std::ffi::OsSt
         Some(action @ ("resolve-pair" | "record-not-applicable")) if upgrade => action,
         _ => bail!("unregistered action for the staged acceptance lane"),
     };
-    let root = verified_workflow_release_helper(root)?;
     let runner = env::var_os("RUNNER_TEMP").context("RUNNER_TEMP missing")?;
     let mut command = Command::new(root.join("tools/cockpit-release"));
     command.current_dir(&root);
@@ -185,7 +208,75 @@ fn dispatch_staged(root: &Path, stage: &std::ffi::OsStr, action: &std::ffi::OsSt
         command.args(["staged-attempt-artifact", action, "--stage", contract]);
     }
     command.arg("--output").arg(Path::new(&runner).join(output));
-    Err(command.exec()).context("cannot launch the verified staged acceptance helper")
+    Ok(command)
+}
+
+#[cfg(unix)]
+fn run_staged_pair(root: &Path) -> Result<i32> {
+    use std::{ffi::OsStr, thread, time::Instant};
+
+    let root = verified_workflow_release_helper(root)?;
+    let upgrade = if env::var("FROM_TAG")?.is_empty() {
+        "record-not-applicable"
+    } else {
+        "run"
+    };
+    let cpus = thread::available_parallelism()?.get();
+    let shards = cpus.min(2);
+    let workers_per_shard = (cpus / shards).to_string();
+    let runner =
+        std::path::PathBuf::from(env::var_os("RUNNER_TEMP").context("RUNNER_TEMP missing")?);
+    let command = |lane: &str, action: &str, resume: &str| -> Result<Command> {
+        let work = runner.join(format!("staged-pair-{lane}"));
+        fs::create_dir(&work)?;
+        let output = work.join("github-output");
+        fs::File::create_new(&output)?;
+        let mut child = staged_command(&root, OsStr::new(lane), OsStr::new(action))?;
+        child
+            .env("GITHUB_OUTPUT", output)
+            .env("TMPDIR", &work)
+            .env("CARGO_BUILD_JOBS", &workers_per_shard)
+            .env("RUST_TEST_THREADS", &workers_per_shard)
+            .env("RESUME_ACCEPTANCE", env::var_os(resume).unwrap_or_default())
+            .env(
+                "CI_FAILURE_DIAGNOSTIC_SCOPE",
+                format!("release-staged-{lane}"),
+            );
+        if lane == "install" {
+            child.env_remove("FROM_TAG").env_remove("TO_TAG");
+        }
+        Ok(child)
+    };
+    let install = command("install", "run", "INSTALL_RESUME_ACCEPTANCE")?;
+    let upgrade = command("upgrade", upgrade, "UPGRADE_RESUME_ACCEPTANCE")?;
+    let run = |lane: &str, mut command: Command| {
+        let started = Instant::now();
+        let result = command.status();
+        eprintln!(
+            "release stage={lane} elapsed_ms={} result={result:?}",
+            started.elapsed().as_millis()
+        );
+        result
+    };
+    let successful = |status: io::Result<ExitStatus>| status.is_ok_and(|status| status.success());
+    let (install, upgrade) = if shards == 1 {
+        (run("install", install), run("upgrade", upgrade))
+    } else {
+        let (install, upgrade) = thread::scope(|scope| {
+            let install = scope.spawn(|| run("install", install));
+            let upgrade = scope.spawn(|| run("upgrade", upgrade));
+            (install.join(), upgrade.join())
+        });
+        (
+            install
+                .map_err(|_| io::Error::other("install shard panicked"))
+                .and_then(|result| result),
+            upgrade
+                .map_err(|_| io::Error::other("upgrade shard panicked"))
+                .and_then(|result| result),
+        )
+    };
+    Ok(i32::from(!successful(install) || !successful(upgrade)))
 }
 
 #[cfg(unix)]
@@ -270,7 +361,6 @@ fn dispatch_public(root: &Path, operation: PublicAcceptance) -> Result<i32> {
                 FreshInstallRoute::Blocked => {
                     bail!("public install recovery contains incomplete phase identity");
                 }
-
             }
         } else {
             command.arg("--resume");
@@ -1052,3 +1142,6 @@ mod tests {
         assert!(require_workflow_checkout(root, &revision).is_err());
     }
 }
+
+#[cfg(unix)]
+mod public_acceptance_pair;

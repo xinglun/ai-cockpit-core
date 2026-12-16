@@ -601,6 +601,10 @@ fn interrupted_cleanup_reopens_after_the_real_git_removal() {
     let tools = root.join("cut-tools");
     let marker = root.join("remove-completed");
     let release = root.join("release-wrapper");
+    let removal_ready = || fs::read(&marker).is_ok_and(|bytes| bytes == b"removed");
+    fs::write(&marker, b"rem").unwrap();
+    assert!(!removal_ready(), "partial removal marker is not ready");
+    fs::remove_file(&marker).unwrap();
     fs::create_dir(&tools).unwrap();
     native_fixture::compile(
         &tools,
@@ -650,13 +654,13 @@ fn interrupted_cleanup_reopens_after_the_real_git_removal() {
         .spawn()
         .expect("start synthetic cleanup");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !marker.exists() && std::time::Instant::now() < deadline {
+    while !removal_ready() && std::time::Instant::now() < deadline {
         if child.try_wait().unwrap().is_some() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let cut_reached = marker.exists();
+    let cut_reached = removal_ready();
     let _ = child.kill();
     let status = child.wait().unwrap();
     fs::write(release, b"done").unwrap();

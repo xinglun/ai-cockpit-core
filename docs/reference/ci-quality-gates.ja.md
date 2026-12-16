@@ -13,17 +13,7 @@ verificationGate: docs_acceptance
 
 # CI Contract 対応品質ゲート
 
-AI Cockpit はリソースを意識した品質ルートを使用します。すべての変更で
-最も高価な検査を無条件に実行する設計ではありません。
-
-- `light`：ドキュメントだけの変更に対する集中検査
-- `standard`：ソース、テスト、workspace 検査を追加
-- `strict`：ガバナンス、workflow、release-owned、高リスク、未知の表面で必須
-
-ステージ下限とリスクのエスカレーションは profile を引き上げます。要求された
-profile は自動判定を引き上げることだけができ、下げることはできません。
-canonical manifest はコマンド一覧を定義し、route receipt は manifest、Git の
-base/head、変更パス、Contract のパス/digest、有順序の gate ID を束ねます。
+開発 CI は実際の Git 差分とゲート manifest に登録された依存関係から検査を選びます。route receipt は manifest、Git の base/head、変更パス、Contract のパスとダイジェスト、順序付きのゲート ID を束ねます。影響を特定できなければ検査範囲を保守的に広げ、スキップとは見なしません。Release は必要な検査を独立して全件再実行します。詳細は [CI と Release の証拠](ci-release-evidence.ja.md) を参照してください。
 
 Pull Request 向けにこのワークフローを初めて有効にする前に、信頼済みの
 ベースコミットに Rust の `__resolve-work-item` コマンドを含めてください。
@@ -32,7 +22,7 @@ CI は固定されたベースからリゾルバーをビルドして確認し�
 
 ## Rust によるルート選択とゲート
 
-active Contract がある standard/strict の Pull Request では、CI はリポジトリの
+active Contract がある Pull Request では、CI はリポジトリの
 コマンドを実行する前に read-only Rust gate を実行します。
 
 ```text
@@ -74,9 +64,7 @@ base と一致し、重複した誤失敗を防ぎます。review の権威は P
 Pull Request 実行は workflow/PR の concurrency group を共有し、
 `cancel-in-progress` は Pull Request event にだけ設定します。同じ PR の新しい commit
 は古い実行を supersede しますが、`main` push と immutable な release workflow はこの
-方針で cancel されません。dynamic route は最初の小さな job で計画され、documentation-only
-の `light` route では Windows workspace job を省略します。`standard` と `strict` ではこの job を実行します。これはコスト選択であり、選択した profile の必須検査を弱める
-ものではありません。
+方針で cancel されません。初期 job がルートを計算します。検証済みのプラットフォーム選択で影響なしと判定された場合だけ Windows と V1 oracle を省略します。選択失敗時はフォールバックを使用し、成功とは見なしません。
 
 gate 選択の前に active Work Item Summary があれば検査します。`checkpointed` または
 `finish_ready` は checkpoint をちょうど 1 件持ち、`finish_ready` は green preflight に
@@ -94,6 +82,13 @@ gate runner は command output を捕捉し、fixture が意図的に出す nega
 Linux のゲートステップとジョブ全体には、[品質ワークフロー](../../.github/workflows/ci.yml)
 で別々の期限を設定します。タイムアウトはゲート ID と診断を残して失敗とし、
 証跡のない依存検証を通過扱いにしません。
+
+通常の Pull Request で、検証対象の変更からパッケージの担当範囲を特定できず、
+全ワークスペースの検査が必要な場合は、Linux のリポジトリゲートとワークスペーステストが
+別のランナーで動きます。必須チェック名は引き続き `quality` です。両方が成功し、同じ
+ソース、経路、実行番号、試行番号にひも付く受領証がそろってから、完全な証拠を公開します。
+影響パッケージのみを検査する経路と Work Item の経路は従来どおりです。Release の独立した
+全量検証は変わりません。
 
 workspace package tests が失敗した場合、package receipt は失敗した package、終了コード、上限付きの診断末尾を記録し、gate receipt
 にもその事実を引き継ぎます。これにより最初の recovery で具体的な失敗を特定できます。`reference_inventory_mismatch` は canonical
@@ -138,7 +133,7 @@ request は明示的な `--repo` を持ち、repository Evidence は分離され
 
 CI `route` は共有 Rust ビルド前に `tests/ci/repository-prechecks/Cargo.toml` の Rust ランチャーを実行します。release入力計画はworkflowソースを最初のresolver build前に検査し、release preflightは正確な不変release-sourceをroute tool build前に検査します。元ソースの既存検査を再利用し、旧ソースに新wrapperを要求しません。hosted宣言コマンドも同じ前提を使用します。canonical manifestは全既存ゲートを維持し、軽量前提とその回帰を追加します。全選択ゲートが推移的に依存し、失敗は依存コマンドをblockし、coverage成功とはしません。source／manifest／route／commandの束縛は維持し、古い／別由来の成功reportを暗黙に再利用しません。
 
-`windows-runtime-suites` は元の十三Rustコマンドを `boundaries` と `repository-library` の隔離二組に分け、`max-parallel: 2`／`fail-fast: false` で各一回実行します。完全repository libと厳格workspace Clippyを保ち、部分テストで置換しません。成功時だけのmarkerはsuite、repository、run／attempt、元source／tested receiptを束縛します。失敗時も診断revisionをuploadします。既存名 `windows-runtime` はmatrix全成功と同一runの二artifact／成功marker一致を確認してから成功します。欠落、失敗、取消、別由来を拒否し、light routeはWindowsをskipします。テスト結果cache、新action、credentialは追加しません。
+`windows-runtime-suites` は Windows ランナーを一台使います。対象の `boundaries`、`repository-library-lifecycle`、`repository-library-remaining` を分離したローカルシャードで実行し、CPU とメモリに余裕があることを計測できた場合のみ二枠目を使います。一枠でも対象の検査はすべて実行します。影響範囲を確認できない場合は全ロールを実行し、`windows-runtime` が同じ試行の成功証跡をロールごとに確認します。欠落、失敗、キャンセル、別実行の結果は合格にしません。
 
 効果は同等な実CIだけで比較します。同じroute、全command、runner／toolchain、source／native laneでroute、quality、二suite、aggregate、全体wall timeと合計runner timeを記録します。隔離suiteではcompileが重複し得ます。構造上の並列化は実装済みでも、比較可能な承認済みhosted evidenceまでは実測速度／cost効果は未測量です。実装runと文書だけのcloseout runを同じbaselineにしません。
 
@@ -158,6 +153,19 @@ verifier は起動しません。新しいリポジトリでこの経路を有�
 Contract ゲートレポートとテスト済みのマージ checkout を使って文書ガバナンスを確認します。
 active Contract と Summary は PR のソースと一致する必要があります。ガバナンスの
 確認対象パスに許される生成差分は、そのジョブで検証済みの receipt のみです。
+
+## 通常の hosted CI で診断を読む
+
+通常の Linux quality、Mac の workspace role、Windows suite の集約では、ネイティブの
+要約ツールが使える場合に限り、観測できたフェーズを表示します。失敗時は、追跡対象の
+うち最初に失敗が確定したフェーズを示します。skip、cancel、未観測は成功ではありません。
+テスト対象 revision が未確認なら、workflow の候補と同一視しません。診断の案内であり、
+job の証跡や release の証明を置き換えません。
+
+コミット済みのソースゲートは Rust のセットアップ入力と、workflow・job・step にある
+YAML の `RUSTUP_TOOLCHAIN` を解析して確認します。YAML で上書きする場合は、
+`rust-toolchain.toml` にコミット済みの channel と完全に一致させます。上書きの省略は
+有効です。Mac のネイティブヘルパーが検証済みの Cargo/Rustc を選ぶ動作は変更しません。
 
 ## 任意の cognitive-benefit corpus
 

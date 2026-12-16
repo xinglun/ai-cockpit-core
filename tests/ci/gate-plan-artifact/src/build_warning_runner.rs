@@ -1,5 +1,15 @@
+#[cfg(target_os = "macos")]
+mod macos_child_receiver;
+#[cfg(target_os = "macos")]
+mod macos_comparison;
+#[cfg(target_os = "macos")]
+mod macos_lane_receipt;
+
 #[path = "../../../../crates/cockpit-cli/src/no_warnings.rs"]
 mod no_warnings;
+
+#[cfg(target_os = "macos")]
+use no_warnings::ci_failure_record;
 
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -12,8 +22,33 @@ use std::{
     process::Command,
 };
 
+mod mac_cleanup_cli;
+
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
+    #[cfg(target_os = "macos")]
+    if args.peek().is_some_and(|arg| {
+        arg == "observe-macos-cargo"
+            || arg == "exec-macos-cargo-after-handshake"
+            || arg == "aggregate-macos-receipts"
+            || arg == "observe-macos-cargo-plan"
+    }) {
+        let mode = args.next().and_then(|mode| mode.into_string().ok());
+        let result = match mode.as_deref() {
+            Some("observe-macos-cargo") => macos_child_receiver::observe(args),
+            Some("observe-macos-cargo-plan") => macos_child_receiver::observe_planned_role(args),
+            Some("aggregate-macos-receipts") => macos_lane_receipt::aggregate(args),
+            _ => macos_child_receiver::exec_after_handshake(args),
+        };
+        match result {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if args
         .peek()
         .is_some_and(|argument| argument == "check-command")
@@ -24,6 +59,12 @@ fn main() {
     let result = if args.peek().is_some_and(|arg| arg == "check-macos-scanner") {
         args.next();
         verify_precompiled_macos_scanner(args)
+    } else if args
+        .peek()
+        .is_some_and(|arg| arg == "seal-macos-cleanup-cli" || arg == "verify-macos-cleanup-cli")
+    {
+        let mode = args.next().expect("peeked Mac cleanup mode");
+        mac_cleanup_cli::run(mode == "seal-macos-cleanup-cli", args)
     } else {
         run()
     };
@@ -98,20 +139,67 @@ fn verify_precompiled_macos_scanner(mut arguments: impl Iterator<Item = OsString
     let messages = arguments
         .next()
         .context("Cargo build message file required")?;
-    ensure!(
-        arguments.next().is_none(),
-        "only one build message file is supported"
-    );
+    let extra = arguments.next();
+    #[cfg(target_os = "macos")]
+    let scanner_receipt = if extra.as_deref() == Some(std::ffi::OsStr::new("--receipt")) {
+        let inventory = PathBuf::from(
+            arguments
+                .next()
+                .context("missing scanner receipt inventory")?,
+        );
+        let template = PathBuf::from(arguments.next().context("missing scanner receipt plan")?);
+        let output = PathBuf::from(arguments.next().context("missing scanner receipt output")?);
+        ensure!(
+            arguments.next().is_none(),
+            "unexpected scanner receipt arguments"
+        );
+        Some((inventory, template, output))
+    } else {
+        ensure!(extra.is_none(), "unexpected scanner arguments");
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    ensure!(extra.is_none(), "unexpected scanner arguments");
     let repo = PathBuf::from(env::var_os("GITHUB_WORKSPACE").context("GITHUB_WORKSPACE missing")?);
     let scanner = macos_scanner_from_build(
         &fs::canonicalize(repo)?,
         io::BufReader::new(File::open(messages)?),
     )?;
-    Ok(no_warnings::run([
+    #[cfg(target_os = "macos")]
+    let pending = scanner_receipt
+        .map(|(inventory, template, output)| -> Result<_> {
+            let raw = macos_lane_receipt::read(&template)?;
+            let plan: serde_json::Value = serde_json::from_slice(&raw)?;
+            let entries = plan["entries"]
+                .as_array()
+                .context("missing reserved scanner inventory")?;
+            ensure!(entries.len() == 1, "ambiguous reserved scanner inventory");
+            let expected = &entries[0];
+            let mut state = Sha256::new();
+            io::copy(&mut File::open(&scanner)?, &mut state)?;
+            let digest = format!("{:x}", state.finalize());
+            ensure!(
+                expected["identity"]["package"] == "cockpit-isolation"
+                    && expected["identity"]["target"] == "scanner"
+                    && expected["program"] == serde_json::json!(scanner)
+                    && expected["sha256"] == digest,
+                "reserved scanner differs from actual artifact"
+            );
+            macos_lane_receipt::Pending::new("scanner".to_owned(), &inventory, output, &plan, &raw)
+        })
+        .transpose()?;
+    let result = no_warnings::run([
         OsString::from("--"),
         scanner.into_os_string(),
         OsString::from("--test-threads=1"),
-    ]))
+    ]);
+    #[cfg(target_os = "macos")]
+    if result == 0
+        && let Some(pending) = pending
+    {
+        pending.success()?;
+    }
+    Ok(result)
 }
 
 fn run() -> Result<i32> {
@@ -173,7 +261,7 @@ fn build(repo: &Path, logs: &Path, cargo: OsString, mode: BuildMode) -> Result<i
     let stdout_path = logs.join("ai-cockpit-warning-runner-build.stdout");
     let stderr_path = logs.join("ai-cockpit-warning-runner-build.stderr");
     let combined_path = logs.join("ai-cockpit-warning-runner-build.log");
-    let arguments = match mode {
+    let arguments: &[&str] = match mode {
         BuildMode::Cli => &[
             "build",
             "--locked",
@@ -191,6 +279,12 @@ fn build(repo: &Path, logs: &Path, cargo: OsString, mode: BuildMode) -> Result<i
             "--package",
             "cockpit-verification",
             "--release",
+            "--bin",
+            "ai-cockpit",
+            "--bin",
+            "cockpit-process-observer-test-runner",
+            "--bin",
+            "cockpit-runtime-shadow-policy",
         ],
     };
     let status = Command::new(cargo)
@@ -269,6 +363,26 @@ mod tests {
         }
     }
 
+    const FIXTURE_MODE: &str = "COCKPIT_BUILD_WARNING_TEST_MODE";
+    const FIXTURE_LOGS: &str = "COCKPIT_BUILD_WARNING_TEST_LOGS";
+    const FIXTURE_CARGO: &str = "COCKPIT_BUILD_WARNING_TEST_CARGO";
+
+    #[test]
+    fn warning_fixture_child() {
+        let Some(mode) = env::var_os(FIXTURE_MODE) else {
+            return;
+        };
+        let mode = match mode.to_str() {
+            Some("cli") => BuildMode::Cli,
+            Some("route") => BuildMode::Route,
+            _ => panic!("unexpected warning fixture build mode"),
+        };
+        let repo = env::current_dir().unwrap();
+        let logs = PathBuf::from(env::var_os(FIXTURE_LOGS).unwrap());
+        let cargo = env::var_os(FIXTURE_CARGO).unwrap();
+        std::process::exit(build(&repo, &logs, cargo, mode).unwrap());
+    }
+
     #[test]
     fn kept_logs_and_exit_status_follow_the_fixed_build() {
         let scratch = tempfile::tempdir().unwrap();
@@ -276,10 +390,18 @@ mod tests {
         fs::write(
             &source,
             r#"fn main() {
-    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(),
-        ["build", "--locked", "--release", "-p", "cockpit-cli", "--bin", "ai-cockpit"]);
+    let repo = std::env::current_dir().unwrap();
+    let (mode, outcome) = repo.file_name().unwrap().to_str().unwrap().split_once('-').unwrap();
+    let expected: &[&str] = match mode {
+        "cli" => &["build", "--locked", "--release", "-p", "cockpit-cli", "--bin", "ai-cockpit"],
+        "route" => &["build", "--locked", "--package", "cockpit-cli", "--package",
+            "cockpit-verification", "--release", "--bin", "ai-cockpit", "--bin",
+            "cockpit-process-observer-test-runner", "--bin", "cockpit-runtime-shadow-policy"],
+        _ => panic!("unexpected test build mode"),
+    };
+    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), expected);
     println!("first-party test build");
-    match std::env::current_dir().unwrap().file_name().unwrap().to_str().unwrap() {
+    match outcome {
         "warning" => eprintln!("warning: synthetic compiler diagnostic"),
         "failure" => std::process::exit(17),
         _ => {}
@@ -297,36 +419,40 @@ mod tests {
             .output()
             .unwrap();
         assert!(compiler.status.success(), "{compiler:?}");
-        for (mode, expected) in [("clean", 0), ("warning", 1), ("failure", 17)] {
-            let repo = scratch.path().join(mode);
-            let logs = tempfile::tempdir().unwrap();
-            fs::create_dir(&repo).unwrap();
-            assert_eq!(
-                build(
-                    &repo,
-                    logs.path(),
-                    cargo.clone().into_os_string(),
-                    BuildMode::Cli
-                )
-                .unwrap(),
-                expected
-            );
-            assert!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.stdout")
-                    .is_file()
-            );
-            assert!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.stderr")
-                    .is_file()
-            );
-            assert_eq!(
-                logs.path()
-                    .join("ai-cockpit-warning-runner-build.log")
-                    .is_file(),
-                mode != "failure"
-            );
+        for label in ["cli", "route"] {
+            for (outcome, expected) in [("clean", 0), ("warning", 1), ("failure", 17)] {
+                let repo = scratch.path().join(format!("{label}-{outcome}"));
+                let logs = tempfile::tempdir().unwrap();
+                fs::create_dir(&repo).unwrap();
+                let output = Command::new(env::current_exe().unwrap())
+                    .current_dir(&repo)
+                    .args(["--exact", "tests::warning_fixture_child", "--nocapture"])
+                    .env(FIXTURE_MODE, label)
+                    .env(FIXTURE_LOGS, logs.path())
+                    .env(FIXTURE_CARGO, &cargo)
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(expected), "{output:?}");
+                let stdout =
+                    fs::read_to_string(logs.path().join("ai-cockpit-warning-runner-build.stdout"))
+                        .unwrap();
+                assert_eq!(stdout.trim(), "first-party test build");
+                let stderr =
+                    fs::read_to_string(logs.path().join("ai-cockpit-warning-runner-build.stderr"))
+                        .unwrap();
+                let warning = "warning: synthetic compiler diagnostic";
+                assert_eq!(stderr.contains(warning), outcome == "warning");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr).contains(warning),
+                    outcome == "warning"
+                );
+                assert_eq!(
+                    logs.path()
+                        .join("ai-cockpit-warning-runner-build.log")
+                        .is_file(),
+                    outcome != "failure"
+                );
+            }
         }
     }
 }

@@ -64,7 +64,7 @@ enum Check {
 #[path = "source_lines.rs"]
 mod source_lines;
 
-use source_lines::{LinePattern, action_reference, source_lines};
+use source_lines::{LinePattern, source_lines};
 
 enum Failure {
     Diagnostic(String),
@@ -135,7 +135,9 @@ impl<'a> Policy<'a> {
                 Ok(self.fixed_matches(input, text)?.then(|| message.to_owned()))
             }
             Check::Fact(fact) => Ok(fact.first_failure(self.source.as_bytes())),
-            Check::ActionReferences => self.action_references(),
+            Check::ActionReferences => Ok(
+                cockpit_verification::workflow_structure::validate_release_action_references(&self.source).err()
+            ),
             Check::ContentsPermission => Ok(contents_write_outside_publish(&self.source)
             .then(|| "only general publication and guarded scoped Intel publication may receive contents write".to_owned())),
             Check::AttestationPermission => Ok(build_has_attest_permission(&self.source)
@@ -165,21 +167,6 @@ impl<'a> Policy<'a> {
         Ok(bytes
             .windows(marker.len())
             .any(|window| window == marker.as_bytes()))
-    }
-
-    fn action_references(&self) -> io::Result<Option<String>> {
-        for reference in source_lines(&self.source).filter_map(action_reference) {
-            if reference.len() != 40
-                || !reference
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
-                return Ok(Some(format!(
-                    "action reference is not a full lowercase commit SHA: {reference}",
-                )));
-            }
-        }
-        Ok(None)
     }
 
     fn close_mode(&self) -> io::Result<Option<String>> {
@@ -250,6 +237,14 @@ pub(crate) fn run(workflow: &Path) -> io::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+    }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_macos_release_strip_tooling(
+            &policy.source,
+        )
+    {
+        eprintln!("policy failure: {message}");
+        return Ok(ExitCode::FAILURE);
     }
     let stdout = io::stdout();
     let mut stdout = stdout.lock();
@@ -388,10 +383,6 @@ const CHECKS: &[Check] = &[
         "macOS 14 runner is in the deprecation window",
     ),
     Check::Forbid(
-        LinePattern::MovingScalarAction,
-        "actions must be pinned to full commit SHAs",
-    ),
-    Check::Forbid(
         LinePattern::PrefixThenSpace("permissions:"),
         "workflow-wide permissions are not allowed",
     ),
@@ -523,6 +514,11 @@ const CHECKS: &[Check] = &[
         "version-specific temporary release exception must be absent",
     ),
     Check::Fact(VersionCheck::StagedSourcePlan),
+    Check::Forbid(
+        LinePattern::EscapedDispatchReinference,
+        "downstream release jobs must not re-infer mode from raw dispatch flags",
+    ),
+    Check::DispatchRouting,
     Check::Fact(VersionCheck::OfficialTargets),
     Check::Fact(VersionCheck::PreflightOwner),
     Check::Forbid(
@@ -563,11 +559,6 @@ const CHECKS: &[Check] = &[
         "canonical repository manifest must derive workspace package tests from cargo metadata",
     ),
     Check::ReleaseVersionRoute,
-    Check::RequireLiteral(
-        RepositoryInput::PlanAdapter,
-        r#".args(["metadata", "--locked", "--format-version", "1"])"#,
-        "source quality must gate locked workspace metadata",
-    ),
     Check::Fact(VersionCheck::ReleaseSourceIdentity),
     Check::RequireLiteral(
         RepositoryInput::HandoffDriver,
@@ -579,11 +570,6 @@ const CHECKS: &[Check] = &[
         r#"manifest["commit"] == peeled"#,
         "release identity must verify the immutable tag commit",
     ),
-    Check::Forbid(
-        LinePattern::EscapedDispatchReinference,
-        "downstream release jobs must not re-infer mode from raw dispatch flags",
-    ),
-    Check::DispatchRouting,
     Check::CloseMode,
     Check::RequireLiteral(
         RepositoryInput::HandoffDriver,
@@ -628,7 +614,7 @@ const CHECKS: &[Check] = &[
     ),
     Check::Require(
         LinePattern::Contains(
-            "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+            "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
         ),
         "publish must depend on every final gate, including typed preflight",
     ),
@@ -843,32 +829,30 @@ mod tests {
 
     #[test]
     fn native_line_checks_preserve_the_legacy_pattern_boundaries() {
-        let fixtures: &[(&[&str], &[&str])] = &[
-            (&["# ubuntu-latest", "# windows-latest"], &["ubuntu-24.04"]),
-            (&["macos-13-x64"], &["macos-15"]),
-            (&["macos-14"], &["macos-15"]),
+        use std::collections::BTreeMap;
+        let fixtures: &[(&str, &[&str], &[&str])] = &[
             (
-                &[
-                    "  uses: action@v4 ",
-                    "uses: action@main",
-                    "uses: action@stable\t",
-                    "uses: action@master\r",
-                    "uses: first@other@main",
-                    "uses: @main",
-                ],
-                &[
-                    "uses: action@v40",
-                    "- uses: action@main",
-                    "uses: act#ion@main",
-                    "uses: action@main#comment",
-                    "uses:@main",
-                ],
+                "moving runner aliases are not allowed",
+                &["# ubuntu-latest", "# windows-latest"],
+                &["ubuntu-24.04"],
             ),
             (
+                "retired macOS 13 runners are not allowed",
+                &["macos-13-x64"],
+                &["macos-15"],
+            ),
+            (
+                "macOS 14 runner is in the deprecation window",
+                &["macos-14"],
+                &["macos-15"],
+            ),
+            (
+                "workflow-wide permissions are not allowed",
                 &["permissions:\t", "permissions: "],
                 &[" permissions:", "permissions: read"],
             ),
             (
+                "shell bootstrap installers are not part of release",
                 &[
                     "run: curl x | sh",
                     "run: curl  |bash",
@@ -882,20 +866,32 @@ mod tests {
                 ],
             ),
             (
+                "release workflow must not mutate the external tap",
                 &["homebrew-tap git push", "homebrew-tap contents: write"],
                 &["git push homebrew-tap", "homebrew-tap git  push"],
             ),
             (
+                "publication must use an explicit asset allowlist",
                 &["files:dist/*", "files: \tdist/*\r", "files: b files:dist/*"],
                 &["files: dist/*/other", "files: dist/* # note"],
             ),
             (
+                "publication and attestation must use the target-bound SBOM allowlist",
                 &["dist/*.spdx.json"],
                 &["dist/*Xspdx.json", "dist/*.spdxXjson"],
             ),
-            (&["\tworkflow_dispatch: {}"], &["on: workflow_dispatch:"]),
-            (&["  push:\t"], &["  push: {}"]),
             (
+                "manual verification trigger is required",
+                &["\tworkflow_dispatch: {}"],
+                &["on: workflow_dispatch:"],
+            ),
+            (
+                "implicit tag triggers are not allowed; publication requires explicit workflow dispatch",
+                &["  push:\t"],
+                &["  push: {}"],
+            ),
+            (
+                "release jobs must not retain an implicit tag-event publication route",
                 &[
                     "github.event_name == 'push'",
                     "startsWith(github.ref, 'refs/tags/')",
@@ -906,6 +902,7 @@ mod tests {
                 ],
             ),
             (
+                "macOS ARM release jobs must consume a prebuilt platform helper",
                 &[
                     "artifact:macos-arm64",
                     "artifact: macos-arm64-x",
@@ -913,8 +910,13 @@ mod tests {
                 ],
                 &["artifact: macos-x64"],
             ),
-            (&["artifact:\twindows-x86_64"], &["artifact: windows-arm64"]),
             (
+                "Windows release jobs must consume a prebuilt platform helper",
+                &["artifact:\twindows-x86_64"],
+                &["artifact: windows-arm64"],
+            ),
+            (
+                "release jobs must not implicitly rebuild the release helper",
                 &[
                     "cargo run --locked --package cockpit-release",
                     "cargo run --bin cockpit-release",
@@ -926,14 +928,17 @@ mod tests {
                 ],
             ),
             (
+                "SBOM action must not upload an orphan default artifact",
                 &["upload-artifact: \tfalse", "upload-artifact:falsehood"],
                 &["upload-artifact: true"],
             ),
             (
+                "SBOM action must not publish an orphan default SBOM",
                 &["upload-release-assets: false"],
                 &["upload-release-assets: true"],
             ),
             (
+                "each target SBOM must be bound to its packaged archive and executable",
                 &[
                     "cockpit-release -- bind-sbom",
                     "tools/${{ matrix.helper_binary }} bind-build-sbom",
@@ -944,11 +949,12 @@ mod tests {
                 ],
             ),
             (
+                "checksums must be generated after all public assets exist",
                 &[
                     "cockpit-release -- checksums",
                     "COCKPIT_RELEASE_BIN aggregate",
                     "COCKPIT_RELEASE_BIN\" --other aggregate",
-                    "cockpit-ci-verify-release-helper -- aggregate-release-candidate",
+                    "cockpit-ci-verify-release-helper\" aggregate-release-candidate",
                 ],
                 &[
                     "COCKPIT_RELEASE_BINaggregate",
@@ -957,6 +963,7 @@ mod tests {
                 ],
             ),
             (
+                "version-specific temporary release exception must be absent",
                 &[
                     "temporary_release_exception",
                     "temporaryReleaseException",
@@ -965,14 +972,17 @@ mod tests {
                 &["temporary_release-exception"],
             ),
             (
+                "release must not run the compatibility Python route",
                 &["python3 tests/ci/quality_route.py"],
                 &["python3 tests/ci/quality_routeXpy"],
             ),
             (
+                "release preflight must use the canonical immutable source identity",
                 &["--bin cockpit-ci-verify-release-helper -- bind-release-source"],
                 &["--bin cockpit-ci-verify-release-helper -- unbind-release-source"],
             ),
             (
+                "release must retain the governance identity alongside the source route",
                 &[
                     "release-governance-binding.json",
                     "release-governance-binding💡json",
@@ -982,8 +992,13 @@ mod tests {
                     "release-governance-binding..json",
                 ],
             ),
-            (&["--command-line"], &["-- command"]),
             (
+                "release workflow must not substitute an arbitrary verification command for canonical gates",
+                &["--command-line"],
+                &["-- command"],
+            ),
+            (
+                "downstream release jobs must not re-infer mode from raw dispatch flags",
                 &[
                     "github\\.event\\.inputs\\.close_only needs\\.job",
                     "github\\Xevent\\Yinputs\\Zpost_release_acceptance needs\\!",
@@ -995,12 +1010,18 @@ mod tests {
                     "github\\.event\\.inputs\\.other needs\\.job",
                 ],
             ),
-            (&["provider-release-state"], &["provider-release-status"]),
             (
+                "provider Release identity must be persisted for publish recovery",
+                &["provider-release-state"],
+                &["provider-release-status"],
+            ),
+            (
+                "publish must skip creation when the existing Release identity is reusable",
                 &["if: steps.release_identity.outputs.state == 'new'"],
                 &["if: steps.release_identity.outputs.state == 'old'"],
             ),
             (
+                "publish must bind GitHub Release creation to the explicit recovery tag instead of the workflow ref",
                 &["          tag_name: ${{ github.event.inputs.to_tag || github.ref_name }}"],
                 &[
                     "         tag_name: ${{ github.event.inputs.to_tag || github.ref_name }}",
@@ -1008,35 +1029,46 @@ mod tests {
                 ],
             ),
             (
+                "final candidate/handoff attestation must be defined",
                 &["actions/attest-build-provenance@"],
                 &["actions/attest-build-provenance/"],
             ),
             (
+                "published assets must include the canonical manifest",
                 &["dist/release-manifest.json"],
                 &["dist/release-manifestXjson"],
             ),
             (
+                "published assets must include the Formula",
                 &["dist/Formula/ai-cockpit.rb"],
                 &["dist/Formula/ai-cockpitXrb"],
             ),
             (
+                "publish must depend on every final gate, including typed preflight",
                 &[
-                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest, release_input_preflight]",
+                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest, release_input_preflight]",
                 ],
                 &[
-                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, staged_adopter_upgrade_acceptance, attest]",
+                    "needs: [build, aggregate, source_quality, release_policy, verify, smoke_homebrew, smoke_linux, smoke_windows, staged_adopter_acceptance, attest]",
                 ],
             ),
             (
+                "handoff must be a separate post-publication job",
                 &["  publish_handoff: anything"],
                 &["   publish_handoff: anything"],
             ),
-            (&["  publish_handoff: "], &["  publish_handoff: other"]),
             (
+                "post-publication handoff job must be addressable",
+                &["  publish_handoff: "],
+                &["  publish_handoff: other"],
+            ),
+            (
+                "post-release adopter acceptance job must be addressable",
                 &["  adopter_acceptance:\t"],
                 &["  adopter_acceptance: other"],
             ),
             (
+                "adopter acceptance must not retain an implicit tag-triggered post-publication path",
                 &[
                     "github.event_name == 'push'",
                     "startsWith(github.ref, 'refs/tags/')",
@@ -1047,6 +1079,7 @@ mod tests {
                 ],
             ),
             (
+                "publish must not retain an implicit tag-triggered path",
                 &[
                     "github.event_name == 'push'",
                     "startsWith(github.ref, 'refs/tags/')",
@@ -1057,49 +1090,89 @@ mod tests {
                 ],
             ),
             (
+                "the retired historical release request must stay disabled",
                 &["PUBLISH_EXISTING_TAG: 'false'"],
                 &["PUBLISH_EXISTING_TAG: 'true'"],
             ),
-            (&["publish_existing_tag:"], &["publish_existing_tags:"]),
+            (
+                "the workflow must not expose a retired historical release input",
+                &["publish_existing_tag:"],
+                &["publish_existing_tags:"],
+            ),
         ];
-        let patterns: Vec<_> = CHECKS
-            .iter()
-            .filter_map(|check| match check {
+        let mut by_check = BTreeMap::new();
+        for &(message, matches, misses) in fixtures {
+            assert!(
+                by_check.insert(message, (matches, misses)).is_none(),
+                "duplicate boundary fixtures for: {message}"
+            );
+        }
+        for check in CHECKS {
+            let (pattern, message) = match check {
                 Check::Require(pattern, message) | Check::Forbid(pattern, message) => {
-                    Some((pattern, message))
+                    (pattern, *message)
                 }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(patterns.len(), fixtures.len());
-        for ((pattern, message), (matches, misses)) in patterns.into_iter().zip(fixtures) {
-            for line in *matches {
+                _ => continue,
+            };
+            let (matches, misses) = by_check.remove(message).unwrap_or_else(|| {
+                panic!("missing boundary fixtures or duplicate check: {message}")
+            });
+            assert!(!matches.is_empty() && !misses.is_empty(), "{message}");
+            for line in matches {
                 assert!(pattern.matches(line), "{message}: missing {line:?}");
             }
-            for line in *misses {
+            for line in misses {
                 assert!(!pattern.matches(line), "{message}: unexpected {line:?}");
             }
+        }
+        assert!(
+            by_check.is_empty(),
+            "orphan line fixtures: {:?}",
+            by_check.keys()
+        );
+    }
+
+    #[test]
+    fn release_source_policy_dispatches_structural_action_pinning() {
+        let mut actions = CHECKS
+            .iter()
+            .filter(|check| matches!(check, Check::ActionReferences));
+        let action = actions.next().expect("registered structural action check");
+        assert!(actions.next().is_none());
+        let check = |source: &str| {
+            Policy {
+                workflow: Path::new("release.yml"),
+                root: PathBuf::new(),
+                source: source.into(),
+            }
+            .check(action)
+            .unwrap()
+        };
+        const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
+        let source = format!(
+            "jobs:\n  reusable:\n    uses: owner/repo/.github/workflows/build.yml@{PIN} \n  build:\n    steps:\n      - name: check\n        uses: 'owner/action@{PIN}' # approved\n      - uses: ./.github/actions/local\n      - run: |\n          uses: owner/not-an-action@main\n"
+        );
+        assert!(check(&source).is_none());
+        for (reference, location) in [
+            ("owner/action", "release job build step 1"),
+            (
+                "owner/repo/.github/workflows/build.yml",
+                "release job reusable",
+            ),
+        ] {
+            let altered =
+                source.replace(&format!("{reference}@{PIN}"), &format!("{reference}@main"));
+            assert_ne!(altered, source);
+            let Some(Failure::Diagnostic(failure)) = check(&altered) else {
+                panic!("structural pinning did not reject the moving reference at {location}");
+            };
+            assert!(failure.contains(location), "{failure}");
+            assert!(failure.contains("full lowercase commit SHA"), "{failure}");
         }
     }
 
     #[test]
-    fn native_action_extraction_and_line_endings_preserve_the_legacy_boundaries() {
-        for (line, expected) in [
-            (
-                " - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\r",
-                Some("0123456789abcdef0123456789abcdef01234567"),
-            ),
-            ("-uses: action@main # comment", Some("main")),
-            ("- uses: action@main@again", Some("main@again")),
-            ("- uses: @main", Some("main")),
-            ("- uses: action@main#comment", Some("main#comment")),
-            ("uses: action@main", None),
-            ("- uses:@main", None),
-            ("- uses: action@ main", None),
-            ("- uses: action@", None),
-        ] {
-            assert_eq!(action_reference(line), expected, "{line:?}");
-        }
+    fn source_lines_preserve_line_endings_for_diagnostics() {
         assert_eq!(
             source_lines("\u{feff}one\r\n\nthree").collect::<Vec<_>>(),
             ["one\r", "", "three"]
@@ -1126,7 +1199,7 @@ mod tests {
 
     #[test]
     fn apple_silicon_uses_the_scoped_build_without_entering_publication() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         let staged = workflow
             .split_once("\n  staged_intel_candidate:\n")
             .unwrap()
@@ -1190,7 +1263,7 @@ mod tests {
 
     #[test]
     fn scoped_publication_permission_requires_the_existing_intel_guard() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert!(!contents_write_outside_publish(workflow));
         let unguarded = workflow.replace(
             "      needs.release_input_preflight.outputs.allows_publish == 'true'\n    needs: [release_input_preflight, staged_intel_candidate, attest_intel_candidate]",
@@ -1198,17 +1271,45 @@ mod tests {
         );
         assert_ne!(workflow, unguarded);
         assert!(contents_write_outside_publish(&unguarded));
-        let non_publication = workflow.replace(
-            "    needs: [aggregate, verify, release_input_preflight]\n    runs-on: windows-2025\n    permissions:\n      contents: read",
-            "    needs: [aggregate, verify, release_input_preflight]\n    runs-on: windows-2025\n    permissions:\n      contents: write",
+        let (before_smoke, after_smoke) = workflow
+            .split_once("\n  smoke_windows:\n")
+            .expect("committed Release Windows smoke job");
+        let (smoke, later) = after_smoke
+            .split_once("\n  staged_adopter_acceptance:\n")
+            .expect("next Release job");
+        let permission = "    permissions:\n      contents: read";
+        assert_eq!(smoke.matches(permission).count(), 1);
+        let smoke = smoke.replacen(permission, "    permissions:\n      contents: write", 1);
+        let non_publication = format!(
+            "{before_smoke}\n  smoke_windows:\n{smoke}\n  staged_adopter_acceptance:\n{later}"
         );
-        assert_ne!(workflow, non_publication);
         assert!(contents_write_outside_publish(&non_publication));
+    }
+
+    fn replace_close_step(workflow: &str, id: &str, old: &str, new: &str) -> String {
+        let anchor = format!("\n        id: {id}\n");
+        assert_eq!(
+            workflow.matches(&anchor).count(),
+            1,
+            "unique close step {id}"
+        );
+        let (before, after) = workflow.split_once(&anchor).unwrap();
+        let end = after
+            .find("\n      - ")
+            .map_or(after.len(), |index| index + 1);
+        let (step, remaining) = after.split_at(end);
+        assert_eq!(
+            step.matches(old).count(),
+            1,
+            "mutation did not match {id}: {old}"
+        );
+        format!("{before}{anchor}{}{remaining}", step.replacen(old, new, 1))
     }
 
     #[test]
     fn release_close_rejects_alternate_writers_and_a_successful_pending_exit() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow =
+            include_str!("../../../../../../.github/workflows/release.yml").replace("\r\n", "\n");
         let fixture = tempfile::tempdir().unwrap();
         let root: &::std::path::Path = fixture.path();
         let path = root.join(".github/workflows/release.yml");
@@ -1217,7 +1318,7 @@ mod tests {
             fs::write(&path, source).unwrap();
             Policy::new(&path).unwrap().close_writer_boundary().unwrap()
         };
-        assert_eq!(check(workflow), None);
+        assert_eq!(check(&workflow), None);
         let pending = "      - name: Close is pending without a Rust writer; rerun the close job\n";
         let substituted = workflow.replacen(
             pending,
@@ -1226,10 +1327,11 @@ mod tests {
         );
         assert_ne!(substituted, workflow);
         assert!(check(&substituted).is_some());
-        let success = workflow.replacen(
+        let success = replace_close_step(
+            &workflow,
+            "close_writer_unavailable",
             "        run: /usr/bin/false\n",
             "        run: /usr/bin/true\n",
-            1,
         );
         assert_ne!(success, workflow);
         assert!(check(&success).is_some());
@@ -1253,23 +1355,28 @@ mod tests {
     }
     #[test]
     fn release_close_preserves_the_ordered_writer_and_validator_authority() {
-        let workflow = include_str!("../../../../../../.github/workflows/release.yml");
+        let workflow =
+            include_str!("../../../../../../.github/workflows/release.yml").replace("\r\n", "\n");
         let validate = cockpit_verification::workflow_structure::validate_release_close_writer;
-        assert_eq!(validate(workflow), Ok(()));
+        assert_eq!(validate(&workflow), Ok(()));
         for (old, new) in [
             (
                 "name: Verify the installed close writer bytes against the producer",
                 "name: Verify staged native writer bytes",
             ),
             (
-                "          retention-days: 7",
-                "          retention-days: 14",
+                "          path: ${{ runner.temp }}/release-close/\n          if-no-files-found: error\n          retention-days: 30",
+                "          path: ${{ runner.temp }}/release-close/\n          if-no-files-found: error\n          retention-days: 14",
             ),
             ("id: close_writer_identity", "id: 'close_writer_identity'"),
             ("id: close_writer_probed", "'id': close_writer_probed"),
             ("run: /usr/bin/false", "run: '/usr/bin/false'"),
         ] {
-            let equivalent = workflow.replacen(old, new, 1);
+            let equivalent = if old == "run: /usr/bin/false" {
+                replace_close_step(&workflow, "close_writer_unavailable", old, new)
+            } else {
+                workflow.replacen(old, new, 1)
+            };
             assert_ne!(equivalent, workflow);
             assert_eq!(validate(&equivalent), Ok(()), "{old}");
         }
@@ -1391,7 +1498,13 @@ mod tests {
                 "        run: /usr/bin/false\n      - name: Unregistered close command\n        run: /usr/bin/true\n",
             ),
         ] {
-            let changed = workflow.replacen(old, new, 1);
+            let changed = if old.contains("sha256sum --strict --check") {
+                replace_close_step(&workflow, "close_writer_staged_checksum", old, new)
+            } else if old.contains("run: /usr/bin/false") {
+                replace_close_step(&workflow, "close_writer_unavailable", old, new)
+            } else {
+                workflow.replacen(old, new, 1)
+            };
             assert_ne!(changed, workflow, "mutation did not match: {old}");
             assert!(validate(&changed).is_err(), "accepted invalid close: {old}");
         }

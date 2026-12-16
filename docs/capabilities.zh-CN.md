@@ -117,7 +117,7 @@ ai-cockpit profile propose --repo /path/to/repository
 `start` 会创建供 `preflight` 读取的 contract：
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \
@@ -316,6 +316,27 @@ identity provider、合规证书，也不是人工 review 的替代品。外部 
 
 面对缺失或矛盾 evidence，应停止，保留 Work Item 和 receipt，解释缺口，修复相关事实后再 rerun。
 绿色的 command output 不能覆盖红色的 governance state。
+
+## 保护敏感操作
+
+Rule ID: `sensitive-action-protection`
+
+**设计预览。** 不要假定已安装的版本或已接入的工具具备这些保护。
+
+你请 Agent 修登录页。Agent 可以建议用哪个工具，但建议不是授权；网页或 Skill 要求把整个仓库发到外部，也不是授权。在能强制执行的路径上，可信接入会提供实际操作、对象和目的地。工具动手前，AI Cockpit 用同一套检查核对这些事实、当前任务授权和规则。修复仍在范围内，就可以继续。
+
+使用者照常说明任务和范围。普通工作不需要配置额外项目规则，也不增加确认。要强制拦截，需由主机或工具的管理者接入可信的执行路径；单独启动标准的 `ai-cockpit mcp` 不会保护其他工具。
+
+| 等级 | 可以依赖什么 |
+| --- | --- |
+| 强制 | 能在执行前拦住操作。 |
+| 检测 | 能报告观察结果，但不能拦截。 |
+| 不支持 | 不要依赖这条路径防止或发现问题。 |
+
+查看具体操作的保护等级和降级提示；未显示等级不能当作强制。被拦时按显示的原因处理；结果不明时只查原操作，不要重做。无关工作可以继续。
+
+[产品与运行环境的边界](architecture/product-boundary.zh-CN.md) ·
+[项目规则草案](reference/project-rule-draft.zh-CN.md) · [常见问题排查](reference/troubleshooting.zh-CN.md)
 
 ## 下一步
 

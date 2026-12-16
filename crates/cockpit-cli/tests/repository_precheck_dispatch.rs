@@ -82,9 +82,8 @@ fn fixture() -> TempDir {
     fs::write(root.join(".ai/agent-interface.json"), "{}\n").expect("metadata interface");
 
     let canonical_path = root.join("tests/ci/repository_gate_manifest.json");
-    let mut canonical: Value =
-        serde_json::from_slice(&fs::read(&canonical_path).expect("manifest"))
-            .expect("manifest JSON");
+    let canonical: Value = serde_json::from_slice(&fs::read(&canonical_path).expect("manifest"))
+        .expect("manifest JSON");
     let precheck = canonical["gates"]
         .as_array()
         .expect("gate array")
@@ -92,20 +91,19 @@ fn fixture() -> TempDir {
         .find(|gate| gate["id"] == "ci_repository_prechecks")
         .expect("canonical precheck gate")
         .clone();
-    canonical["gates"] = json!([
+    let local = json!({"schemaVersion": canonical["schemaVersion"], "gates": [
         precheck,
         {
             "category": "ci",
             "command": ["/bin/false"],
             "dependsOn": [],
             "id": "synthetic_unselected_control",
-            "minimumProfile": "light",
             "impactInputs": ["other/**"]
         }
-    ]);
+    ]});
     fs::write(
         root.join("tests/ci/local_precheck_manifest.json"),
-        serde_json::to_vec_pretty(&canonical).expect("local manifest JSON"),
+        serde_json::to_vec_pretty(&local).expect("local manifest JSON"),
     )
     .expect("local manifest");
 
@@ -159,7 +157,7 @@ fn run_local_precheck(root: &Path) -> (Output, Value, Value) {
         .arg(root)
         .args(["--manifest"])
         .arg(root.join("tests/ci/local_precheck_manifest.json"))
-        .args(["--base", "HEAD~1", "--profile", "light", "--report"])
+        .args(["--base", "HEAD~1", "--report"])
         .arg("target/precheck/gates.json")
         .args([
             "--result",
@@ -277,7 +275,11 @@ fn local_precheck_stops_at_documentation_failure_before_later_policy() {
         .canonicalize()
         .expect("precheck tool source root");
     let cold = Command::new("cargo")
-        .args(&cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND[1..])
+        .args(
+            cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND[1..]
+                .strip_suffix(&["--", "registered-repository-prechecks"])
+                .expect("registered command ends with the scoped precheck mode"),
+        )
         .args(["--", "--repo"])
         .arg(root.path())
         .current_dir(&source)
@@ -430,7 +432,6 @@ fn failed_precheck_blocks_unattached_documentation_dependencies() {
             "command": ["git", "version"],
             "dependsOn": ["docs_closed_work_item_promotion"],
             "id": "docs_acceptance",
-            "minimumProfile": "light",
             "impactInputs": ["**"]
         },
         {
@@ -438,7 +439,6 @@ fn failed_precheck_blocks_unattached_documentation_dependencies() {
             "command": ["git", "status", "--short"],
             "dependsOn": ["ci_repository_prechecks"],
             "id": "docs_closed_work_item_promotion",
-            "minimumProfile": "light",
             "impactInputs": ["**"]
         },
         unselected

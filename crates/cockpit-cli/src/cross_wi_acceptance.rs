@@ -1,8 +1,21 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 pub const GATE_ID: &str = "conformance_cross_wi_coordination_processes";
+pub const COMMAND: [&str; 11] = [
+    "cargo",
+    "run",
+    "--locked",
+    "--quiet",
+    "-p",
+    "cockpit-cli",
+    "--example",
+    "coordination_worktree_processes",
+    "--",
+    "--binary",
+    "target/release/ai-cockpit",
+];
 pub const LINKED_WORKTREE_COUNT: usize = 3;
 pub const DEPENDENT_PROCESSES: u64 = 2;
 pub const SEPARATE_PROCESSES: u64 = 1;
@@ -74,6 +87,30 @@ mod unique_json;
 pub fn parse_evidence(output: &str) -> Result<Value> {
     let report = unique_json::parse(output).context("acceptance evidence is not unique JSON")?;
     validate_report(&report)?;
+    Ok(report)
+}
+
+pub fn bind_registered_runtime(command: &[String], runtime: &Path) -> Result<Vec<String>> {
+    ensure!(
+        command.iter().map(String::as_str).eq(COMMAND),
+        "coordination gate command or Runtime path drifted"
+    );
+    let runtime = runtime
+        .to_str()
+        .context("development coordination Runtime path must be UTF-8")?;
+    let mut bound = command.to_vec();
+    *bound
+        .last_mut()
+        .context("coordination Runtime argument is missing")? = runtime.to_owned();
+    Ok(bound)
+}
+
+pub fn parse_runtime_evidence(output: &str, expected: &cockpit_core::Digest) -> Result<Value> {
+    let report = parse_evidence(output)?;
+    ensure!(
+        report["currentRuntimeDigest"].as_str() == Some(expected.as_str()),
+        "coordination evidence names a different Runtime digest"
+    );
     Ok(report)
 }
 

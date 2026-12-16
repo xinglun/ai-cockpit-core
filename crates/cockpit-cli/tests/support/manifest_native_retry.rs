@@ -89,11 +89,7 @@ impl Fixture {
         fs::write(repo.join(".gitignore"), "/target/\n").unwrap();
         let manifest = repo.join("tests/ci/repository_gate_manifest.json");
         fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        let mut input: Value = serde_json::from_str(include_str!(
-            "../../../../tests/ci/repository_gate_manifest.json"
-        ))
-        .unwrap();
-        input["gates"] = gates;
+        let input = json!({"schemaVersion": 3, "gates": gates});
         fs::write(manifest, serde_json::to_vec(&input).unwrap()).unwrap();
         fs::write(repo.join("Cargo.toml"), "[workspace]\n# before\n").unwrap();
         git(repo, &["add", "."]);
@@ -118,7 +114,7 @@ fn portable_native_manifest_retry_reruns_gates_and_preserves_route() {
             .enumerate()
             .map(|(index, id)| {
                 json!({
-                    "category": "fixture", "id": id, "minimumProfile": "light",
+                    "category": "fixture", "id": id,
                     "impactInputs": ["**"], "dependsOn": &IDS[index.saturating_sub(1)..index],
                     "command": [test_binary.to_str().unwrap(), "--exact",
                         &format!("manifest_native_retry::{}", commands[index]), "--ignored"],

@@ -21,11 +21,42 @@ use super::{
 
 const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 
+use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
+
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_release_receipt_custody",
+    "ci_hci_audit_file_export_admission",
+    "ci_hci_object_execution_batch",
+    "ci_hci_object_execution_decision",
+    "ci_hci_object_execution_lifecycle",
+    "ci_hci_object_execution_mcp",
+    "ci_hci_object_execution_stock_refusal",
+    "ci_hci_object_scope_policy",
+    "ci_hci_scenario_coverage_completion",
+    "ci_hci_existing_final_effect_authority",
+    "ci_hci_hosted_quality_summary",
+    "ci_hci_hosted_scan_lock_recovery",
+    "ci_hci_committed_workflow_toolchain_authority",
+    "ci_hci_managed_summary_write",
+    "ci_hci_work_item_intake_admission",
+    "ci_hci_repository_migration_completion",
+    "ci_hci_repository_migration_entry",
+    "ci_hci_verified_no_change_development",
+    "ci_hci_configured_ssh_target",
+    "ci_hci_project_rule_candidate_certificate",
+    "ci_hci_isolated_staged_rule_tree",
+    "ci_hci_declared_rule_review_execution",
+    "ci_governance_effective_project_rule",
+    "ci_governance_ordinary_git_rule_publication",
+    "ci_governance_rule_write_binding",
+    "ci_hci_retired_tier_cli_contract",
     "ci_hci_dependency_cycle_consumers",
     "ci_hci_composition_registered_scope",
     "ci_hci_composition_registered_scope_custody",
     "ci_hci_composition_registered_scope_transition",
+    "ci_hci_ordinary_cleanup_git_budget",
+    "ci_hci_ordinary_finish_status_busy",
+    "ci_hci_composition_target_observation_budget",
     "ci_hci_parallel_slot_authority",
     "ci_hci_parallel_slot_pending_authority",
     "ci_hci_parallel_slot_publication_identity",
@@ -39,6 +70,8 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_parallel_slot_quarantine_observation",
     "ci_hci_composition_supervisor_registration_portable_staging",
     "ci_hci_repository_profile_adoption",
+    "ci_hci_governance_assurance_cli_observe",
+    "ci_hci_governance_assurance_mcp_observe",
     "ci_hci_repository_profile_reobservation",
     "ci_hci_repository_profile_trust",
     CHECKLIST_PREPARATION_GATE,
@@ -51,18 +84,59 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_object_file_size_advisory_outcome",
 ];
 
+pub(super) const MANAGED_RULE_REVIEW_GATES: &[(&str, &[&str])] = &[
+    (
+        "ci_governance_effective_project_rule",
+        &[
+            "current_remote_rule_ignores_worktree_index_local_commit_and_stale_tracking",
+            "missing_malformed_and_unavailable_remote_are_distinct_and_never_use_local_shadow",
+            "nonregular_and_oversize_remote_rules_cannot_become_effective",
+            "configured_rule_review_reads_fresh_selected_base_without_a_tracking_ref",
+            "detached_or_mismatched_local_attachment_never_supplies_rule_review_authority",
+        ],
+    ),
+    (
+        "ci_governance_ordinary_git_rule_publication",
+        &[
+            "ordinary_local_git_requires_current_review_and_records_exact_original",
+        ],
+    ),
+    (
+        "ci_governance_rule_write_binding",
+        &[
+            "candidate_must_match_the_exact_reviewed_source",
+            "cannot_use_same_bytes_on_another_hosted_endpoint",
+            "stale_parent_and_revoked_authority_do_not_prepare_write",
+            "unknown_is_not_an_empty_rule_history_and_missing_proof_is_not_green",
+        ],
+    ),
+];
+
 pub(super) const GATES: &[(&str, &[&str])] = &[
+    ("ci_hci_audit_file_export_admission", &["audit_export_observation_preserves_filtered_and_legacy_wire", "audit_file_export_without_destination_authority_denies_before_reads_and_writes", "cli_and_mcp_audit_query_share_filtered_page_and_discovery"]),
+    ("ci_hci_work_item_intake_admission", &["typed_intake_rejects_unsupported_before_scaffold_and_allows_matching_docs_in_cli_and_mcp"]),
+    ("ci_hci_configured_ssh_target", &["only_literal_unambiguous_ssh_targets_parse", "ssh_scope_requires_matching_raw_and_resolved_fetch_and_push", "ssh_branch_read_refuses_mismatched_config_before_transport", "ssh_test_fixture_directory::isolated_ssh_fixture_root_is_relative_to_platform_temp_and_rejects_other_paths"]),
+    ("ci_hci_project_rule_candidate_certificate", &["governance::project_rule_draft::candidate_certificate::tests::concrete_rules_require_exact_product_authority_and_preserve_the_floor_at_effect", "governance::project_rule_draft::candidate_certificate::tests::sealed_identity_reports_exact_product_policy_and_authority_version", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::every_rule_requires_real_positive_and_negative_cases_and_trusted_facts", "governance::project_rule_draft::candidate_certificate::acceptance_cases::tests::configured_publication_read_only_review_checks_the_fixed_scope_and_actual_cases"]),
+    ("ci_hci_isolated_staged_rule_tree", &["isolated_tree_matches_staged_bytes_and_never_changes_source_objects_or_refs"]),
+    ("ci_hci_declared_rule_review_execution", &["authorized_staged_rule_change_cannot_substitute_an_ordinary_verify_receipt", "configured_rule_submission_uses_exact_wi_grant_and_local_git_readback", "submit_project_rule_cli_checks_ordinary_wi_and_reads_back_local_git", "submit_project_rule_mcp_requires_explicit_apply_and_reads_back_local_git", "first_rule_requires_verified_remote_absence_in_both_cli_and_mcp", "configured_budget_with_no_original_receipt_cannot_mint_or_send", "confirmed_rule_receipt_write_failure_never_resends", "capacity_bootstrap_is_published_but_unbound_effect_stays_closed"]),
+    (RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE),
+    ("ci_hci_retired_tier_cli_contract", &["current_gate_commands_reject_removed_tier_options"]),
     ("ci_hci_shared_parallel_slot_store", &["linked_worktree_legacy_occupation_is_preserved_and_only_original_exact_release_unblocks", "linked_worktrees_enforce_one_common_capacity_and_keep_independent_repositories_separate", "linked_worktrees_reject_overlap_and_preserve_lease_through_holder_directory_interruption"]),
     ("ci_hci_parallel_pr_conflict_handoff", &["same_pr_conflict_requires_human_and_keeps_distinct_contracts"]),
-    ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_repository_library_rejects_missing_duplicate_empty_or_unchecked_shards"]),
-    ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once"]),
+    ("ci_hci_windows_repository_shard_receipt", &["repository_receipt_requires_both_actual_shard_outcomes_before_any_write", "workflow_windows_local_runner_rejects_unchecked_success_or_missing_receipt"]),
+    ("ci_hci_parallel_wi_candidate_impact", &["parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_union_once", "native_and_hosted_select_the_same_registered_mcp_intake_gate_once"]),
     ("ci_hci_committed_close_outcome_handoff", &["committed_close_survives_outcome_read_failure"]),
     ("ci_hci_exact_close_replay", &["close_rejects_missing_projection_before_writing_a_close_decision"]),
     (
         "ci_hci_composition_supervisor_registration_portable_staging",
         &[
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_rechecks_child_published_after_listing",
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_does_not_discard_malformed_committed_child",
+            "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_continuous_writes_stay_unknown_with_recheck",
             "collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target",
             "collaboration::composition_supervision::composition_parent_observation_tests::supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name",
+            "collaboration::composition_supervision::composition_parent_observation_tests::durable_parent_fault_distinguishes_no_dispatch_from_unknown_execution",
+            "collaboration::composition_supervision::composition_parent_observation_tests::saved_success_then_each_parent_failure_stays_unknown_in_both_consumers",
         ],
     ),
     (
@@ -72,6 +146,14 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (
         "ci_hci_repository_profile_adoption",
         &["bounded_profile_scan_adopts_unrecognized_stack_without_executing_discovery"],
+    ),
+    (
+        "ci_hci_governance_assurance_cli_observe",
+        &["observe_returns_languages_build_systems_and_evolution"],
+    ),
+    (
+        "ci_hci_governance_assurance_mcp_observe",
+        &["repository_observe_accepts_the_attached_profile_wrapper"],
     ),
     (
         "ci_hci_repository_profile_reobservation",
@@ -84,6 +166,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "missing_first_release_install_receipt_allows_fresh_read_only_acceptance",
             "existing_partial_install_identity_cannot_be_discarded_and_complete_identity_can_resume",
             "release_workflow_first_source_rerun_orders_staged_install_and_refreshes_public_evidence",
+            "public_pair_keeps_roles_and_results_independent",
         ],
     ),
     (
@@ -111,9 +194,15 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "ci_hci_object_file_size_advisory_outcome",
         &["object_file_size_is_advisory_even_with_legacy_block_configuration"],
     ),
+    ("ci_hci_committed_workflow_toolchain_authority", &["committed_workflow_rejects_rustup_toolchain_drift_at_every_env_scope"]),
+    ("ci_hci_release_receipt_custody", &[
+        "repository_gate_inventory::tests::release_executor_binds_route_schema_to_the_registered_manifest",
+        "repository_gate_inventory::tests::release_executor_rejects_non_release_foreign_and_incomplete_routes",
+    ]),
     ("ci_hci_release_version_route", &[
         "workflow_structure::release_version_route::tests::actual_release_yaml_requires_both_version_routes",
         "workflow_structure::release_version_route::tests::deceptive_version_wiring_is_rejected",
+        "workflow_structure::release_manifest_wire::staged_driver::tests::staged_acceptance_shares_one_pinned_driver_without_allowing_transport_or_execution_bypasses",
     ]),
     ("ci_hci_outcome_host_entry", &[
         "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp",
@@ -127,7 +216,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "command_host_marks_delivery_unknown_when_output_does_not_complete_before_deadline",
         "command_host_rejects_receipts_over_the_capture_limit",
     ]),
-    ("ci_hci_start_cleanup_continuation", &["ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands"]),
+    ("ci_hci_start_cleanup_continuation", &["ordinary_cleanup_continues_after_exact_normal_topic_close_commit_lands", "status_projection_recommends_resource_actions_in_prerequisite_order"]),
     ("ci_hci_verification_late_projection_rollback", &["lifecycle::verification_publication::verification_publication_rollback_tests::late_outcome_refresh_failure_restores_previous_generation_and_allows_native_retry"]),
     ("ci_hci_reservation_lifetime", &["released_reservation_id_cannot_be_reused_by_a_later_occupation"]),
     ("ci_hci_archive_publication_recovery", &[
@@ -249,10 +338,16 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_activates_an_empty_scaffold_with_initial_sources_not_an_amendment",
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
+    ("ci_hci_hosted_scan_lock_recovery", &["cleanup_recheck::hosted_handoff::hosted_scan_lock::tests::hosted_scan_lock_recovers_after_real_contention", "cleanup_recheck::hosted_handoff::hosted_scan_lock::tests::hosted_scan_lock_skips_expired_and_stops_on_error"]),
+    ("ci_hci_hosted_handoff_lifecycle", &["hosted_handoff_registration_is_visible_without_observation_or_writes", "hosted_handoff_resume_finds_original_work_after_a_squash_in_a_new_cli_process"]),
     ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
     (
         "ci_hci_verified_no_change_development",
-        &["historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates"],
+        &[
+            "historical_and_route_parity::exact_clean_no_change_development_does_not_launch_gates",
+            "historical_and_route_parity::development_planning_stall_is_bounded_without_replacing_gate_receipts",
+            "historical_and_route_parity::unconfirmed_development_driver_cancellation_preserves_original_receipt",
+        ],
     ),
     ("ci_hci_mcp_batch_manifest_review", &["explicit_batch_authorization_manifest_has_cli_mcp_parity"]),
     ("ci_hci_mcp_explicit_verification_admission", &["repository_bound_verify_rejects_missing_custom_evidence_before_spawning"]),
@@ -272,13 +367,19 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_registered_scope", &["collaboration::composition_registered_scope::tests::current_scope_requires_each_participant_current_and_known"]),
     ("ci_hci_composition_registered_scope_custody", &["composition::composition_execution_digest_tests::scoped_child_receipt_requires_matching_initial_registration"]),
     ("ci_hci_composition_registered_scope_transition", &["generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt"]),
+    ("ci_hci_ordinary_cleanup_git_budget", &["resource_lifecycle::ordinary_cleanup::effect_boundary_tests::ordinary_cleanup_git_proof_cannot_outlive_inherited_budget_or_start_after_expiry"]),
+    ("ci_hci_composition_target_observation_budget", &["collaboration::outcome_publication_tests::stalled_composition_target_git_is_bounded_and_releases_shared_phase"]),
     ("ci_hci_registration_head_scope", &["dependencies_and_outcomes::linked_worktree_head_drift_is_scoped_and_unowned_corruption_is_not"]),
     ("ci_hci_dependency_cycle_admission", &["dependencies_and_outcomes::dependency_cycle_is_diagnosed_without_blocking_unrelated_work"]),
-    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller"]),
+    ("ci_hci_cli_mcp_verification_and_cleanup_parity", &["rejected_cli_and_mcp_verification_keep_the_same_selected_base_without_spawn", "ordinary_cleanup_status_uses_the_task_caller_not_the_nested_assessment_caller", "linked_declaration_is_enforced_at_finish_not_during_verification", "linked_notice_is_returned_only_to_the_current_implementer_plan", "fresh_archive_instructs_the_agent_to_share_one_official_outcome_summary"]),
     ("ci_hci_ordinary_archive_manifest_origin", &[
         "resource_lifecycle::post_merge_sync_tests::archive_manifest_origin_tests::native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift",
         "resource_lifecycle::post_merge_sync_tests::schema_v3_same_green_finish_requires_valid_material",
         "resource_lifecycle::post_merge_sync_tests::archive_manifest_origin_tests::native_protected_archive_cannot_be_relabelled_as_origin_only",
+        "resource_lifecycle::post_merge_sync_tests::post_merge_layout_nested_checkout_uses_local_paths_with_spaces",
+        "resource_lifecycle::post_merge_sync_tests::post_merge_layout_refuses_unbound_historical_object_alternate",
+        "resource_lifecycle::post_merge_sync_tests::post_merge_layout_preserves_existing_short_linked_source",
+        "resource_lifecycle::git_history::windows_transport_spawn_tests::exact_object_export_spawns_outside_the_bound_source",
     ]),
     ("ci_hci_protected_archive_historical_authority", &[
         "resource_lifecycle::signed_layout::archived_authority::tests::malformed_historical_archive_digest_is_rejected_before_git_lookup",
@@ -296,18 +397,19 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ]),
     ("ci_hci_composition_exact_target_snapshot", &["collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target"]),
     ("ci_hci_configured_finish_recovery", &["configured_finish::configured_finish_preserves_unjournaled_reports_and_stops_retrying"]),
+    ("ci_hci_ordinary_prefix_failure_diagnostic", &["local_repository_gates::ordinary_diagnostics::tests::ordinary_prefix_fault_diagnostic_is_accountable"]),
     ("ci_hci_ordinary_verification_without_projection", &["failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries"]),
     ("ci_hci_finish_reverification_projection", &[
         "verification_promotes_initial_yellow_preflight_and_allows_recovery",
         "lifecycle::recovery_retry_consumption_tests::consumed_retry_receipt_remains_valid_after_verification",
     ]),
-    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "proof_impact_regressions::release_version_writer_sources_select_the_formal_route_and_remain_bound", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result"]),
+    ("ci_hci_hosted_proof_phase_completion", &["bounded_phase_tests::hosted_proof_phase_timeout_reports_failure_without_waiting_for_a_late_green", "bounded_phase_tests::hosted_proof_phase_preserves_real_child_status_and_bounds_inherited_output", "bounded_phase_tests::hosted_proof_phase_refuses_truncated_child_evidence", "bounded_phase_tests::hosted_proof_phase_gate_refuses_another_manifest_id_bin_or_flags", "bounded_phase_tests::hosted_independent_blob_custody_rejects_late_stream", "proof_impact_regressions::native_hci_impact_rebinds_receipt_to_the_actual_tested_pr", "proof_impact_regressions::release_version_writer_sources_select_the_formal_route_and_remain_bound", "proof_impact_regressions::candidate_behavior_observation_source_selects_its_registered_proof_and_witness", "formal_proof_roots_are_invoked_as_libraries", "tests::prepared_start_receipt_keeps_every_executed_verus_result", "tests::native_gate_commands_accept_only_the_registered_test_shapes"]),
     ("ci_hci_coordination_committed_receipt_projection", &["committed_coordination_registration_survives_projection_io_failure_in_cli_and_mcp", "coordination_cli_and_mcp_queries_preserve_store_bytes_across_processes"]),
     ("ci_hci_preparatory_probe_retry", &["workspace_package_runner::probe_tests::workspace_metadata_rejects_output_beyond_the_read_only_probe_budget", "workspace_package_runner::probe_tests::preparatory_capture_reports_deadline_and_bound_diagnostics_without_replay", "dependency_audit::tests::registered_audit_handler_preserves_facts_and_only_retries_with_a_bound_host"]),
     ("ci_hci_exact_review_close", &["superseded_review::tests::observation_only_host_never_claims_or_sends_even_with_matching_head", "superseded_review::tests::a_capable_host_requires_independently_approved_head_before_claiming", "superseded_review::tests::an_atomic_adapter_rejects_a_head_change_after_the_last_observation", "hosted_review_api::tests::builtin_review_adapters_are_observation_only"]),
     ("ci_hci_outcome_dispatch_journal", &["accepted_effect_with_lost_receipt_is_not_resent_and_does_not_block_another_wi", "exact_transport_readback_advances_only_to_unsent_part_and_terminal_never_resends", "legacy_partial_progress_is_unknown_not_failed_and_cannot_resend", "process_cut_after_external_effect_keeps_exact_pending_marker_for_next_invocation", "linked_worktrees_share_exact_delivery_lock_without_blocking_another_wi"]),
     ("ci_hci_outcome_dispatch_origin", &["interrupted_host_effect_remains_pending_without_resend_or_rearchive", "historical_outcome_missing_transport_origin_cannot_resend_erased_delivery_history", "configured_host_is_called_only_by_explicit_outcome_delivery_in_cli_and_mcp"]),
-    ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence"]),
+    ("ci_hci_local_gate_stop_custody", &["local_repository_gates::bounded_gate_stop_regression::local_gate_wrapper_never_uses_blocking_final_wait", "local_repository_gates::bounded_gate_stop_regression::unavailable_final_reap_is_bounded_and_retains_no_replay_evidence", "development_impact::tests::development_driver_does_not_claim_cleanup_from_a_terminal_status_alone", "cargo_test_evidence::tests::registered_unix_development_gate_rejects_zero_and_partial_execution"]),
     ("ci_hci_retained_verification_generation", &["lifecycle::verification_publication::verification_retained_generation_tests::explicit_full_capture_recovers_first_record_without_rerunning_verification"]),
     ("ci_hci_outcome_receipt_route", &["mcp_return_only_outcome_does_not_reflect_client_claimed_host_acknowledgement"]),
     ("ci_hci_parallel_slot_authority", &["withdrawn_parallel_grant_cannot_reserve_or_rebind_but_exact_release_and_unrelated_work_continue"]),
@@ -338,6 +440,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_recovery_workflow_intake", &["workflow_intake::protected_archive_apply_requires_its_exact_recovery_mode"]),
     ("ci_hci_prepared_retry_budget", &["lifecycle::checkpoint::prepared_retry_tests::repeated_prepared_preflight_blockers_exhaust_only_this_work_item", "lifecycle::checkpoint::prepared_retry_tests::prepared_checkpoint_without_current_authority_never_offers_automatic_retry"]),
     ("ci_hci_cli_workflow_shape", &["repository_gate_inventory::cli_workflow_inventory::tests::authoritative_cli_shape_gate_requires_exact_registrations_for_top_level_and_mode"]),
+    ("ci_hci_managed_verification_prerequisite_deadline", &["managed_prerequisite_deadline_stops_once_and_preserves_final_dispatch", "managed_verification_never_redispatches_an_exhausted_prepared_start", "hosted_verification_respects_prepared_hold_in_every_observed_checkout"]),
     ("ci_hci_candidate_pr_base", &["repository_gate_inventory::preflight::candidate_pr_base_tests::candidate_pr_base_is_explicit_or_exact_local_bound_tracking_not_release_base"]),
     ("ci_hci_legacy_reopen_bound_remote", &["legacy_reopen_uses_the_exact_bound_remote_never_guesses"]),
     ("ci_hci_adopter_install_cleanup", &["adopter_cleanup::install_cleanup_tests::install_cleanup_reports_a_persistent_removal_error_and_leaves_the_target", "adopter_cleanup::install_cleanup_tests::install_cleanup_retries_a_transient_removal_error_and_preserves_neighbors"]),
@@ -348,7 +451,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_transport_line_limit", &["rpc_transport_limit_counts_line_bytes_and_identifies_the_transport", "legacy_wire_diagnostic_does_not_replace_transport_or_close_a_normal_session"]),
     ("ci_hci_delegated_reopen_cli", &["tests::delegated_reopen_cli_routes_only_the_embedded_authorized_observer"]),
     ("ci_hci_historical_artifact_handoff_inventory", &["repository_gate_inventory::historical_artifact_handoff::tests::real_handoff_sites_reject_detached_or_missing_guards", "repository_gate_inventory::historical_artifact_handoff::tests::detached_macro_is_not_an_admission_check", "repository_gate_inventory::historical_artifact_handoff::tests::production_gate_rejects_an_omitted_evidence_binding"]),
-    ("ci_hci_mixed_governance_interruption", &["governance_controls::mixed_governance_publication::tests::mixed_governance_exact_request_resumes_at_each_real_process_cut","governance_controls::mixed_governance_publication::tests::mixed_governance_receipt_loss_restores_only_the_exact_incomplete_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_revoked_caller_cannot_resume_receipt_only_state","governance_controls::mixed_governance_publication::tests::mixed_governance_no_intent_cannot_claim_legacy_receipt_or_foreign_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_pending_work_item_does_not_block_unrelated_controls_or_retirement"]),
+    ("ci_hci_mixed_governance_interruption", &["governance_controls::mixed_governance_publication::tests::mixed_governance_cut_requires_the_expected_marker_contents","governance_controls::mixed_governance_publication::tests::mixed_governance_exact_request_resumes_at_each_real_process_cut","governance_controls::mixed_governance_publication::tests::mixed_governance_receipt_loss_restores_only_the_exact_incomplete_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_revoked_caller_cannot_resume_receipt_only_state","governance_controls::mixed_governance_publication::tests::mixed_governance_no_intent_cannot_claim_legacy_receipt_or_foreign_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_pending_work_item_does_not_block_unrelated_controls_or_retirement"]),
     ("ci_hci_mcp_mixed_governance_publication", &["mcp_mixed_control_validation_precedes_summary_and_receipt_publication"]),
     ("ci_hci_mcp_pause_unconfirmed_refusal", &["pause_unknown::mcp_pause_refuses_an_unconfirmed_or_obsolete_composition_without_releasing_anything"]),
     ("ci_hci_mcp_supersede_recovery", &["mcp_supersede_requires_reciprocal_existing_binding_and_appends_once"]),
@@ -357,12 +460,25 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_legacy_closeout_extension", &["complete_source_parity::mcp_extend_and_resume_extension_require_exact_bound_obligation"]),
     ("ci_hci_mcp_coordination_track_unknown", &["track_unknown::mcp_tracks_only_the_current_unresolved_composition_without_execution"]),
     ("ci_hci_mcp_evidence_class_record", &["mcp_evidence_class_record_binds_stage_contract_and_file_digest"]),
+    ("ci_hci_mcp_evidence_observation_boundary", &["evidence_get_reads_only_bounded_canonical_repository_records"]),
     ("ci_hci_mcp_intent_alignment_control", &["mcp_intent_alignment_records_only_structurally_complete_claims"]),
     ("ci_hci_mcp_standard_controls_atomic_projection", &["mcp_standard_overlay_never_partially_writes_summary"]),
     ("ci_hci_mcp_final_dimensions_control_boundary", &["mcp_final_dimensions_only_publishes_current_repository_and_runtime_receipts"]),
     ("ci_hci_mcp_coordination_pause_request", &["mcp_pause_request_requires_current_target_and_never_claims_a_safe_stop"]),
     ("ci_hci_mcp_coordination_resume_binding", &["mcp_coordination_resume_updates_only_exact_safely_paused_requests"]),
     ("ci_hci_mcp_selected_lineage_record", &["selected_lineage_mcp_records_and_replays_only_the_exact_archive_binding"]),
+    ("ci_hci_managed_summary_write", &["cli_and_mcp_controls_write_only_current_scoped_summary"]),
+    ("ci_hci_object_execution_batch", &["non_rust_two_wi_batch_has_real_effects_only_for_exact_current_authorized_host_calls"]),
+    ("ci_hci_object_execution_decision", &["only_exact_current_protected_effect_can_proceed", "untrusted_unknown_and_unverified_routes_never_acquire_authority", "current_project_rules_only_restrict_an_exact_builtin_admission"]),
+    ("ci_hci_object_execution_lifecycle", &["exact_registered_invocation_delivers_once_and_a_wrong_object_delivers_nothing", "a_lost_reply_keeps_the_exact_claim_without_restarting_the_receiver", "untrusted_unsupported_and_stale_requests_leave_the_receiver_untouched", "active_configured_rules_decide_exact_registered_selector_before_receiver"]),
+    ("ci_hci_object_execution_mcp", &["actual_mcp_stdio_runs_only_the_host_bound_effect_with_current_authority", "actual_mcp_stdio_preserves_unknown_result_and_does_not_repeat_after_reconnect"]),
+    ("ci_hci_object_execution_stock_refusal", &["mcp_command_serves_json_rpc_over_stdio"]),
+    ("ci_hci_object_scope_policy", &["real_scope_generation_amendment_and_preflight_use_one_synchronized_policy"]),
+    ("ci_hci_release_action_references", &["workflow_structure::action_references::tests::release_workflow_action_pinning_accepts_current_yaml_pinned_and_local_routes", "workflow_structure::action_references::tests::release_workflow_action_pinning_rejects_unpinned_steps_and_jobs_without_execution", "workflow_structure::mac_release_strip::tests::keeps_native_mac_strip_provisioning_before_all_stripped_builds"]),
+    ("ci_hci_v4_configured_post_merge_target", &["resource_lifecycle::post_merge_sync_tests::github_v4_writer_binds_configured_project_and_exact_development_ref", "resource_lifecycle::post_merge_sync_tests::gitlab_v4_writer_uses_configured_upstream_develop_without_widening_authority", "resource_lifecycle::post_merge_sync_tests::gitlab_finalization_requires_authorized_durable_evidence_at_the_work_item_writer"]),
+    ("ci_hci_ordinary_finish_status_busy", &["lifecycle_lock_guard::ordinary_finish::finish_status_observes_real_writer_busy_without_wait_or_cross_item_blocking"]),
+    ("ci_hci_existing_final_effect_authority", &["resource_lifecycle::ordinary_cleanup::effect_boundary_tests::changed_close_stops_only_the_remaining_real_git_cleanup_effect", "resource_lifecycle::ordinary_cleanup::effect_boundary_tests::ordinary_cleanup_effect_rechecks_authority_per_operation_without_replaying"]),
+    ("ci_hci_scenario_coverage_completion", &["high_risk_scenario_coverage_fails_closed_until_verified", "scenario_shape_is_checked_without_making_low_risk_coverage_mandatory", "high_risk_scenario_coverage_stops_at_preflight_for_human_review"]),
     ("ci_hci_mcp_scenario_coverage_record", &["mcp_scenario_coverage_records_a_plan_without_marking_it_verified"]),
     ("ci_hci_mcp_hosted_handoff_publication", &["hosted_handoff_mcp_first_publication_requires_exact_open_review_and_current_binding"]),
     ("ci_hci_mcp_batch_ledger_committed_read", &["mcp_batch_ledger_observes_committed_state_without_waiting_for_or_repairing_writers"]),
@@ -392,11 +508,14 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_composition_launch_custody", &["persistence_error_after_worktree_creation_cleans_the_temporary_worktree"]),
     ("ci_hci_composition_timed_out_cleanup", &["timed_out_node_is_durable_and_reports_cleanup"]),
     ("ci_hci_composition_scope_handoff", &["parallel_handoff::parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup"]),
+    ("ci_hci_hosted_quality_summary", &["actual_summary_paths_preserve_red_unknown_and_unstarted_phases", "ordinary_workflow_binds_the_report_to_observed_phase_outcomes_only", "mac_local_shard_plan_runs_every_role_and_retains_the_first_red"]),
     ("ci_hci_composition_scope_custody", &["composition_scope_store::tests::durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock", "composition_scope_store::tests::composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff"]),
     ("ci_hci_mcp_composition_backend_admission", &["cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes"]),
     ("ci_hci_quarantined_close_usage", &["supersede_quarantines_a_bound_optional_archive_report_mismatch", "supersede_accepts_a_successor_bound_before_a_predecessor_amendment"]),
     ("ci_hci_advisory_usage_archive", &["optional_fresh_usage_failure_does_not_block_native_archive_after_finish"]),
-    ("ci_hci_mcp_start_cleanup_discovery", &["tests::cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint"]),
+    ("ci_hci_mcp_start_cleanup_discovery", &["tests::cleanup_discovery_requires_committed_checkpoint"]),
+    ("ci_hci_repository_migration_completion", &["repository_migration::tests::migration_publication_cutpoints_never_report_compatible_without_terminal_confirmation", "repository_migration::tests::migration_forward_rejects_unknown_plans_and_external_member_divergence", "repository_migration::tests::migration_forward_refuses_unowned_historical_directory_without_publishing", "repository_migration::tests::incomplete_protocol_cannot_hide_an_approved_migration_from_managed_entry", "repository_migration::tests::migration_recovery_requires_the_original_approved_intent_and_published_pointer"]),
+    ("ci_hci_repository_migration_entry", &["managed_schema_migration_refuses_active_work_and_preserves_current_source", "managed_schema_migration_receipt_destination_failure_keeps_original_schema", "managed_schema_migration_refuses_linked_and_unknown_checkout_work", "same_schema_compatibility_preserves_runtime_independent_repository_bytes", "pending_migration_is_read_only_and_visible_from_real_cli_and_mcp_observers"]),
     ("ci_hci_cleanup_discovery_deadline", &["stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint"]),
     ("ci_hci_start_cleanup_discovery", &["archive_is_not_blocked_by_the_live_cleanup_discovery_publisher"]),
     (
@@ -415,6 +534,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     (
         "ci_hci_prepared_start_cli",
         &[
+            "idle_checkpoint::prepared_preflight_pauses_only_the_affected_work_item_across_cli_and_mcp",
             "idle_checkpoint::prepared_start_stops_repeating_the_same_blocked_checkpoint_and_preserves_a_safe_exit",
             "governance_reachability_prepared_start_makes_the_real_checkpoint_available",
             "native_sourced_start_resumes_from_its_original_scaffold_intent",
@@ -513,7 +633,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ),
     (
         "ci_hci_batch_authority_inheritance",
-        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member"],
+        &["withdrawn_parent_cannot_reserve_or_replay_a_batch_member", "registered_publication::registered_publication_batch_uses_actual_distinct_worktrees_and_exact_snapshots", "governance::runtime::qualified_local::capacity_native_tests::fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap", "governance::runtime::qualified_local::capacity_native_tests::changed_ordinary_contract_at_transport_refuses_without_sending", "rule_runtime_attempt_journal::parent_spend::tests::restart_before_any_receiver_call_still_keeps_the_irreversible_claim", "rule_runtime_attempt_journal::parent_spend::tests::two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost"],
     ),
     (ARCHIVED_DERIVATIVE_GATE, &[ARCHIVED_DERIVATIVE_NATIVE_TEST]),
     (SCOPE_OLD_GREEN_GATE, &[SCOPE_OLD_GREEN_NATIVE]),
@@ -541,3 +661,50 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+mod managed_rule_review_tests {
+    use super::MANAGED_RULE_REVIEW_GATES;
+    use super::super::{
+        RULE_REVIEW_CANDIDATE_PATH, RULE_REVIEW_PROOF_FAMILIES, Route, exact_named_gate,
+        named_native_gate_tests, selected_proofs, validate_native_gate_command,
+    };
+
+    #[test]
+    fn rules_only_selects_exact_rule_proofs_and_release_keeps_full_family_set() {
+        fn selected(route: Route, path: &str) -> std::collections::BTreeSet<&'static str> {
+            selected_proofs(route, Some(&[path.to_owned()]))
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        }
+        let required = RULE_REVIEW_PROOF_FAMILIES.iter().copied().collect();
+        assert_eq!(selected(Route::Quality, RULE_REVIEW_CANDIDATE_PATH), required);
+        assert!(selected(Route::Quality, "docs/README.md").is_disjoint(&required));
+        assert!(selected(Route::Release, "docs/README.md").is_superset(&required));
+        assert!(selected(Route::Quality, ".ai/governance/unknown.toml").is_superset(&required));
+    }
+
+    #[test]
+    fn registered_managed_rule_review_gates_require_every_exact_native_case() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../repository_gate_manifest.json"
+        ))
+        .unwrap();
+        for (id, registered) in MANAGED_RULE_REVIEW_GATES.iter().copied() {
+            let gate = exact_named_gate(&manifest, id).unwrap();
+            let arguments: Vec<String> = serde_json::from_value(gate["command"].clone()).unwrap();
+            let tests = named_native_gate_tests(id).unwrap();
+            assert_eq!(tests, registered);
+            assert!(validate_native_gate_command(id, &arguments, tests).is_ok());
+            let mut incomplete = arguments.clone();
+            incomplete.pop();
+            assert!(validate_native_gate_command(id, &incomplete, tests).is_err());
+            let unfiltered = arguments
+                .into_iter()
+                .take_while(|argument| argument != "--")
+                .collect::<Vec<_>>();
+            assert!(validate_native_gate_command(id, &unfiltered, tests).is_err());
+        }
+    }
+}

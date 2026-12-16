@@ -1,6 +1,7 @@
 use crate::native_gate_host_capability::{
     NATIVE_HOSTED_SESSION_SUPPORTED, requires_native_hosted_session,
 };
+use crate::repository_gate_report::UNIX_RULE_PUBLICATION_EVIDENCE_PENDING;
 use crate::repository_gate_report::diagnostic::{
     DiagnosticMetadata, persist_gate_diagnostic, persist_gate_evidence,
 };
@@ -9,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use cockpit_verification::{
     CapturedOutputStream, MAX_TASK_OUTPUT_CAPTURE_BYTES, TaskOutputCaptureRecord,
     documentation_reader::source_only_terminal_records_unavailable,
-    gate_plan::{GateDefinition, GateManifest, GatePlan},
+    gate_plan::{GATE_PLAN_SCHEMA_VERSION, GateDefinition, GateManifest, GatePlan},
     incremental_impact::{DevelopmentImpactReceipt, SelectionMode},
     task_output_capture_paths,
 };
@@ -30,11 +31,23 @@ use std::time::{Duration, Instant};
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-mod gate_stop_rule;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod full_fallback_admission;
+pub(crate) mod gate_stop_rule;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod hosted;
 mod hosted_optional_impact;
-mod impact_handoff_rule;
+pub(crate) mod impact_handoff_rule;
+#[cfg(any(target_os = "linux", test))]
+mod ordinary_diagnostics;
+#[cfg(any(target_os = "linux", test))]
+mod ordinary_progress;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_workspace_lane;
+#[cfg(any(target_os = "linux", test))]
+mod workspace_fallback_partition;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod workspace_isolated_materialization_core;
 
 #[derive(Debug, thiserror::Error)]
 #[error("candidate impact changed before gate launch: {0}")]
@@ -45,8 +58,7 @@ const REPLAN_IMPACT: &str =
 mod report_publication;
 use gate_stop_rule::gate_stop_unconfirmed;
 use report_publication::{PublicationFailure, publish_report};
-#[cfg(any(test, target_os = "linux", windows))]
-mod source_policy_revision;
+pub(crate) mod source_policy_revision;
 
 #[derive(Clone)]
 pub struct Options {
@@ -55,7 +67,6 @@ pub struct Options {
     pub base: Option<String>,
     pub stage: String,
     pub risk: String,
-    pub profile: Option<String>,
     pub contract: Option<PathBuf>,
     pub route_receipt: Option<PathBuf>,
     pub impact_receipt: Option<PathBuf>,
@@ -81,6 +92,8 @@ struct Prepared {
     artifact_root: PathBuf,
     binary: PathBuf,
     execution: Execution,
+    #[cfg(target_os = "linux")]
+    initial_hosted_impact: Option<Result<hosted::VerifiedHostedImpact>>,
 }
 
 enum Execution {
@@ -263,10 +276,7 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
     }
     let manifest_path = resolve_repo_file(repository, &options.manifest, "gate manifest")?;
     let manifest_bytes = fs::read(&manifest_path).context("read gate manifest")?;
-    let manifest: GateManifest =
-        serde_json::from_slice(&manifest_bytes).context("parse gate manifest")?;
-    cockpit_verification::gate_plan::validate_manifest(&manifest)
-        .map_err(|error| anyhow::anyhow!(error))?;
+    let manifest = cockpit_verification::gate_plan::load_manifest(&manifest_bytes)?;
     let head =
         git_output(repository, &["rev-parse", "HEAD"]).context("cannot resolve current HEAD")?;
     if let Some(expected) = options.expected_head.as_deref()
@@ -321,9 +331,6 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             "--receipt".into(),
             route_path.display().to_string(),
         ];
-        if let Some(profile) = options.profile.as_deref() {
-            command.extend(["--profile".into(), profile.into()]);
-        }
         if let Some(contract) = options.contract.as_ref() {
             let contract = resolve_repo_file(repository, contract, "Contract")?;
             command.extend(["--contract".into(), contract.display().to_string()]);
@@ -342,19 +349,13 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             bail!("route Contract does not match the requested Contract")
         }
     }
-    crate::first_party_script_policy::reject_new_scripts(
+    crate::first_party_script_policy::enforce_committed_source_policy(
         repository,
         &route.base_revision,
         &route.head_revision,
     )?;
     crate::first_party_script_policy::reject_retired_gate_entries(&manifest)?;
-    let mut route_binding = json!({
-        "manifestDigest": route.manifest_digest,
-        "receiptDigest": route.receipt_digest,
-        "requiredGateIds": route.required_gate_ids,
-        "executionOrder": route.execution_order,
-        "selectedProfile": route.selected_profile
-    });
+    let mut route_binding = base_route_binding(&route);
     let development = if merge {
         None
     } else {
@@ -405,14 +406,14 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
         if impact.selected_gate_ids.is_empty() && !impact.is_verified_no_change() {
             return Err(EmptyLocalImpact(route_binding).into());
         }
-        validate_selection(&route, &impact, &manifest)?;
+        let registry = validate_selection(&route, &impact, &manifest)?;
         let dispatch = DevelopmentDispatch {
             path: impact_path,
             receipt: impact,
         };
         let impact = &dispatch.receipt;
         route_binding["requiredGateIds"] = json!(impact.selected_gate_ids);
-        route_binding["fullRequiredGateIds"] = json!(route.required_gate_ids);
+        route_binding["fullRequiredGateIds"] = json!(registry);
         route_binding["executionOrder"] = json!(impact.execution_order);
         route_binding["impactReceiptDigest"] = json!(impact.receipt_digest);
         route_binding["impactMode"] = json!(impact.mode);
@@ -464,6 +465,8 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             run_directory,
             timeout: options.timeout,
         },
+        #[cfg(target_os = "linux")]
+        initial_hosted_impact: None,
     })
 }
 
@@ -540,9 +543,6 @@ fn validate_route(
             repository.join(contract).display().to_string(),
         ]);
     }
-    if let Some(profile) = route.requested_profile.as_deref() {
-        arguments.extend(["--profile".into(), profile.into()]);
-    }
     let stdout = run_runtime(binary, repository, &arguments, "validate gate route")?;
     serde_json::from_slice(&stdout).context("parse validated gate route")
 }
@@ -551,7 +551,7 @@ fn validate_selection(
     route: &GatePlan,
     impact: &DevelopmentImpactReceipt,
     manifest: &GateManifest,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if impact.route_receipt_digest != route.receipt_digest
         || impact.manifest_digest != route.manifest_digest
         || impact.base_revision != route.base_revision
@@ -560,17 +560,16 @@ fn validate_selection(
     {
         bail!("impact selection binding is invalid")
     }
-    let full = route.required_gate_ids.iter().collect::<BTreeSet<_>>();
+    let (registry, _) = cockpit_verification::gate_plan::full_gate_inventory(manifest)?;
+    let full = registry.iter().collect::<BTreeSet<_>>();
     let selected = impact.selected_gate_ids.iter().collect::<BTreeSet<_>>();
     let ordered = impact.execution_order.iter().collect::<BTreeSet<_>>();
-    if full.len() != route.required_gate_ids.len()
-        || selected.len() != impact.selected_gate_ids.len()
+    if selected.len() != impact.selected_gate_ids.len()
         || selected != ordered
         || !selected.is_subset(&full)
-        || (impact.mode == SelectionMode::Full
-            && impact.selected_gate_ids != route.required_gate_ids)
+        || (impact.mode == SelectionMode::Full && impact.selected_gate_ids != registry)
     {
-        bail!("impact selection is not a valid subset of the full route")
+        bail!("impact selection is not a valid subset of the registered gate inventory")
     }
     let by_id = manifest
         .gates
@@ -588,14 +587,15 @@ fn validate_selection(
             .get(id.as_str())
             .context("selected gate is absent from manifest")?;
         for dependency in &gate.depends_on {
-            if selected.contains(dependency)
-                && positions[dependency.as_str()] >= positions[id.as_str()]
+            if positions
+                .get(dependency.as_str())
+                .is_none_or(|dependency_position| *dependency_position >= positions[id.as_str()])
             {
                 bail!("impact execution order violates selected gate dependencies")
             }
         }
     }
-    Ok(())
+    Ok(registry)
 }
 
 fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
@@ -606,9 +606,10 @@ fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
         return None;
     }
     let omitted = prepared
-        .route
-        .required_gate_ids
+        .manifest
+        .gates
         .iter()
+        .map(|gate| &gate.id)
         .filter(|id| {
             impact_handoff_rule::may_report_gate_omission!(
                 current,
@@ -630,7 +631,98 @@ fn impact_handoff(prepared: &Prepared, current: bool) -> Option<Value> {
     Some(json!({"impactSelectionReason": impact.reason, "omittedGates": omitted}))
 }
 
+struct AdmittedPhaseEvaluation<'a> {
+    exact_route_digest: &'a str,
+    exact_manifest_digest: &'a str,
+    tested_revision: &'a str,
+    order: &'a [String],
+    prefix_terminals: &'a BTreeMap<String, Value>,
+    remaining_deadline: Instant,
+}
+
 fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
+    execute_admitted(prepared, None, execute_gate)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn admitted_partition_matches(
+    prepared: &Prepared,
+    tested_revision: &str,
+    order: &[String],
+    prefix: &BTreeMap<String, Value>,
+) -> bool {
+    workspace_fallback_partition::plan(
+        &prepared.route,
+        &prepared.manifest.gates,
+        tested_revision,
+        true,
+    )
+    .is_some_and(|plan| plan.admits_order_and_prefix(order, prefix))
+}
+
+#[cfg(not(any(test, target_os = "linux")))]
+fn admitted_partition_matches(
+    _prepared: &Prepared,
+    _tested_revision: &str,
+    _order: &[String],
+    _prefix: &BTreeMap<String, Value>,
+) -> bool {
+    false
+}
+
+fn execute_admitted(
+    prepared: &Prepared,
+    phase: Option<AdmittedPhaseEvaluation<'_>>,
+    launch_gate: impl Fn(
+        &Prepared,
+        &GateDefinition,
+        Option<Instant>,
+        Option<&Path>,
+    ) -> Result<GateExecution>,
+) -> Result<(Value, bool)> {
+    execute_admitted_with_coverage(prepared, phase, launch_gate, &mut None)
+}
+
+fn execute_admitted_with_coverage(
+    prepared: &Prepared,
+    phase: Option<AdmittedPhaseEvaluation<'_>>,
+    launch_gate: impl Fn(
+        &Prepared,
+        &GateDefinition,
+        Option<Instant>,
+        Option<&Path>,
+    ) -> Result<GateExecution>,
+    workspace_output: &mut Option<crate::workspace_package_runner::CapturedWorkspaceCoverage>,
+) -> Result<(Value, bool)> {
+    *workspace_output = None;
+    let mut workspace_coverage = None;
+    if let Some(phase) = &phase {
+        anyhow::ensure!(
+            admitted_partition_matches(
+                prepared,
+                phase.tested_revision,
+                phase.order,
+                phase.prefix_terminals
+            ),
+            "ordinary phase order or successful prefix is not an exact registered partition"
+        );
+        anyhow::ensure!(
+            phase.exact_route_digest == prepared.route.receipt_digest
+                && phase.exact_manifest_digest == prepared.route.manifest_digest
+                && phase.exact_manifest_digest
+                    == format!("sha256:{:x}", Sha256::digest(&prepared.manifest_bytes))
+                && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                    &prepared.route.stage
+                )
+                && prepared.route.contract_path.is_none()
+                && prepared.route.contract_digest.is_none()
+                && prepared.development.is_none(),
+            "ordinary phase does not belong to the admitted plan"
+        );
+    }
+    let execution_order = phase
+        .as_ref()
+        .map_or(prepared.execution_order.as_slice(), |phase| phase.order);
     if prepared
         .development
         .as_ref()
@@ -679,7 +771,11 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         .map(|gate| (gate.id.as_str(), gate))
         .collect::<BTreeMap<_, _>>();
     let mut results = Vec::<Value>::new();
-    let mut results_by_id = BTreeMap::<String, Value>::new();
+    let mut results_by_id = phase
+        .as_ref()
+        .map_or_else(BTreeMap::<String, Value>::new, |phase| {
+            phase.prefix_terminals.clone()
+        });
     let mut launched = Vec::<String>::new();
     let mut failures = Vec::<Value>::new();
     let mut interrupted = false;
@@ -701,16 +797,30 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         None
     };
     #[cfg(target_os = "linux")]
-    let hosted_impact = (prepared.is_hosted()
+    let fresh_hosted_impact = ((phase.is_some() || prepared.initial_hosted_impact.is_none())
+        && prepared.is_hosted()
         && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
             &prepared.route.stage,
         )
-        && prepared.route.contract_path.is_none()
-        && (prepared.route.stage == "merge" || prepared.route.selected_profile != "strict"))
-        .then(|| hosted::verified_hosted_impact(prepared));
+        && prepared.route.contract_path.is_none())
+    .then(|| {
+        hosted::verified_hosted_impact_until(
+            prepared,
+            phase.as_ref().map(|phase| phase.remaining_deadline),
+        )
+    });
+    #[cfg(target_os = "linux")]
+    let hosted_impact = if phase.is_none() {
+        prepared
+            .initial_hosted_impact
+            .as_ref()
+            .or(fresh_hosted_impact.as_ref())
+    } else {
+        fresh_hosted_impact.as_ref()
+    };
     #[cfg(target_os = "linux")]
     let hosted_hci = (|| {
-        let verified = hosted_impact.as_ref()?.as_ref().ok()?;
+        let verified = hosted_impact?.as_ref().ok()?;
         cockpit_verification::incremental_impact::hosted_hci_impact(
             &serde_json::to_value(&prepared.manifest).ok()?,
             &serde_json::to_value(&prepared.route).ok()?,
@@ -719,8 +829,15 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
     })();
     let mut cleanup_stopped = false;
     let mut candidate_invalidated = false;
-    for gate_id in &prepared.execution_order {
+    for gate_id in execution_order {
         let step_started = Instant::now();
+        if phase
+            .as_ref()
+            .is_some_and(|phase| Instant::now() >= phase.remaining_deadline)
+        {
+            failures.push(json!({"code":"phase_deadline_expired","gateId":gate_id}));
+            break;
+        }
         if prepared.take_interruption() {
             failures.push(json!({
                 "code": "gate_interrupted",
@@ -728,27 +845,37 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                 "remediation": "resume from the partial report after repairing the interruption"
             }));
             interrupted = true;
-            report_checkpoint(
-                prepared,
-                &results,
-                &launched,
-                &failures,
-                "interrupted",
-                None,
-                Some(step_started),
-            )?;
+            if phase.is_none() {
+                report_checkpoint(
+                    prepared,
+                    &results,
+                    &launched,
+                    &failures,
+                    "interrupted",
+                    None,
+                    Some(step_started),
+                )?;
+            }
             break;
         }
         let gate = gates_by_id
             .get(gate_id.as_str())
             .context("selected gate is absent from the current manifest")?;
         let mut result = gate_result(gate);
-        let dependencies = dependencies_not_passed(gate, &results_by_id);
+        let mut dependencies = dependencies_not_passed(gate, &results_by_id);
+        if phase.is_some() {
+            dependencies.extend(
+                gate.depends_on
+                    .iter()
+                    .filter(|id| !results_by_id.contains_key(*id))
+                    .cloned(),
+            );
+        }
         let post_merge_gate = is_post_merge_documentation_gate(&gate.id);
         let hosted = prepared.is_hosted();
         #[cfg(target_os = "linux")]
         let tested_impact = if hosted && dependencies.is_empty() {
-            hosted::optional_impact(prepared, gate, hosted_impact.as_ref(), hosted_hci.as_ref())
+            hosted::optional_impact(prepared, gate, hosted_impact, hosted_hci.as_ref())
         } else {
             None
         };
@@ -756,16 +883,59 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         let tested_impact: Option<Value> = None;
         #[cfg(target_os = "linux")]
         let (tested_impact, workspace_subset) = if hosted
+            && phase.is_none()
             && dependencies.is_empty()
             && gate.id == "workspace_package_tests"
             && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
         {
-            prepare_hosted_workspace_impact(prepared, hosted_impact.as_ref(), hosted_hci.as_ref())?
+            let (impact, subset, admission) =
+                prepare_hosted_workspace_impact(prepared, hosted_impact, hosted_hci.as_ref())?;
+            if cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage,
+            ) {
+                let reason = impact
+                    .as_ref()
+                    .and_then(|value| value["reason"].as_str())
+                    .filter(|value| value.len() <= 128);
+                let fallback_partition = admission.as_ref().map(|admission| &admission.partition);
+                let diagnostic = json!({
+                    "schemaVersion": 1,
+                    "kind": "workspace_package_selection_diagnostic",
+                    "complete": false,
+                    "routeReceiptDigest": prepared.route.receipt_digest,
+                    "selection": if subset.is_some() { "verified_subset" } else {
+                        if impact.as_ref().is_some_and(|value| value["state"] == "confirmed_unaffected") {
+                            "unaffected"
+                        } else {
+                            "full_or_existing_route"
+                        }
+                    },
+                    "reason": reason,
+                    "serialOnlyPartitionPreview": fallback_partition,
+                    "workspaceLaneBindingPreviewDigest": admission.as_ref()
+                        .map(|admission| admission.workspace_binding.binding_digest()),
+                    "fullFallbackAdmissionPreview": admission,
+                });
+                if resolve_target_output(
+                    &prepared.repository,
+                    Path::new("target/repository-gate-diagnostics/workspace-package-selection.log"),
+                )
+                .and_then(|path| write_json_atomically(&path, &diagnostic))
+                .is_err()
+                {
+                    eprintln!("Workspace package selection diagnostic is unavailable");
+                }
+            }
+            (impact, subset)
         } else {
             (tested_impact, None)
         };
         hosted_optional_impact::dispatch(tested_impact, &mut result, |result| {
-            if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
+            if phase.is_some() && !dependencies.is_empty() {
+                result["blockedBy"] = json!(dependencies);
+                result["failureCode"] = json!("prerequisite_failed_or_unobserved");
+                result["state"] = json!("blocked");
+            } else if hosted && prepared.route.stage == "pull_request" && post_merge_gate {
                 result["state"] = json!("not_applicable");
                 result["notApplicableReason"] = json!("deferred_until_synchronized_main");
             } else if post_merge_gate
@@ -780,13 +950,24 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                 result["remediation"] =
                     json!("repair the prerequisite gate(s), then rerun this route once");
                 result["state"] = json!("blocked");
-            } else if !hosted
-                && matches!(prepared.route.stage.as_str(), "task" | "pre_ci")
-                && prepared.route.contract_path.is_none()
-                && prepared
-                    .development
-                    .as_ref()
-                    .is_none_or(|dispatch| !dispatch.receipt.final_candidate)
+            } else if !cfg!(unix)
+                && crate::cargo_test_evidence::rule_publication_requires_unix_evidence(
+                    &gate.id,
+                    &gate.command,
+                )
+            {
+                result["coverageClaimed"] = json!(false);
+                let remediation = "Run this rule publication source gate on its Unix host; no signed restart or revocation fixture was executed here.";
+                result["remediation"] = json!(remediation);
+                if allows_local_platform_pending(prepared, hosted) {
+                    result["state"] = json!("not_applicable");
+                    result["notApplicableReason"] = json!(UNIX_RULE_PUBLICATION_EVIDENCE_PENDING);
+                } else {
+                    result["state"] = json!("failed");
+                    result["failureCode"] = json!(UNIX_RULE_PUBLICATION_EVIDENCE_PENDING);
+                    persist_diagnostic(prepared, gate, result, remediation)?;
+                }
+            } else if allows_local_platform_pending(prepared, hosted)
                 && !NATIVE_HOSTED_SESSION_SUPPORTED
                 && requires_native_hosted_session(&gate.command)
             {
@@ -799,14 +980,49 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             } else {
                 launched.push(gate.id.clone());
                 let started = Instant::now();
-                let launch = || {
+                let phase_capture = if phase.is_some()
+                    && hosted
+                    && gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                    && gate.command
+                        == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+                {
+                    let parent = resolve_target_output(
+                        &prepared.repository,
+                        Path::new("target/repository-gate-captures"),
+                    )?;
+                    create_private_directory(&parent)?;
+                    Some(
+                        tempfile::Builder::new()
+                            .prefix("phase-coverage-")
+                            .tempdir_in(parent)?,
+                    )
+                } else {
+                    None
+                };
+                let phase_report = phase_capture
+                    .as_ref()
+                    .map(|capture| capture.path().join("coverage.json"));
+                let launch = || -> Result<GateExecution> {
                     #[cfg(target_os = "linux")]
                     if let Some((metadata, selected, all, tested)) = workspace_subset.as_ref() {
                         return hosted::execute_workspace_subset(
                             prepared, gate, metadata, selected, all, tested,
                         );
                     }
-                    execute_gate(prepared, gate)
+                    let deadline = phase.as_ref().map(|phase| phase.remaining_deadline);
+                    let mut execution =
+                        launch_gate(prepared, gate, deadline, phase_report.as_deref())?;
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                        && !execution.cleanup_uncertain
+                        && !execution.interrupted
+                    {
+                        execution.timed_out = true;
+                        execution.exit_code = Some(124);
+                        execution
+                            .stderr
+                            .push_str("\nadmitted phase deadline exceeded\n");
+                    }
+                    Ok(execution)
                 };
                 match launch() {
                     Ok(execution) if execution.cleanup_uncertain => {
@@ -842,7 +1058,14 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
                         "remediation": "resume from the partial report after repairing the interruption"
                     }));
                     }
-                    Ok(execution) => apply_execution_result(prepared, gate, result, execution)?,
+                    Ok(execution) => apply_execution_result(
+                        prepared,
+                        gate,
+                        result,
+                        execution,
+                        phase_report.as_deref(),
+                        &mut workspace_coverage,
+                    )?,
                     Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
                         launched.pop();
                         candidate_invalidated = true;
@@ -907,15 +1130,17 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
         };
         results.push(result.clone());
         results_by_id.insert(gate.id.clone(), result.clone());
-        report_checkpoint(
-            prepared,
-            &results,
-            &launched,
-            &failures,
-            report_state,
-            Some((gate, &result)),
-            Some(step_started),
-        )?;
+        if phase.is_none() {
+            report_checkpoint(
+                prepared,
+                &results,
+                &launched,
+                &failures,
+                report_state,
+                Some((gate, &result)),
+                Some(step_started),
+            )?;
+        }
         if interrupted || cleanup_stopped || candidate_invalidated {
             break;
         }
@@ -926,16 +1151,57 @@ fn execute(prepared: &Prepared) -> Result<(Value, bool)> {
             "gateId": "execution",
             "remediation": "resume from the partial report after repairing the interruption"
         }));
-        report_checkpoint(
-            prepared,
-            &results,
-            &launched,
-            &failures,
-            "interrupted",
-            None,
-            None,
-        )?;
+        if phase.is_none() {
+            report_checkpoint(
+                prepared,
+                &results,
+                &launched,
+                &failures,
+                "interrupted",
+                None,
+                None,
+            )?;
+        }
         interrupted = true;
+    }
+    if let Some(phase) = phase {
+        let complete = !interrupted
+            && !cleanup_stopped
+            && !candidate_invalidated
+            && Instant::now() < phase.remaining_deadline
+            && results.len() == execution_order.len()
+            && results
+                .iter()
+                .all(|gate| matches!(gate["state"].as_str(), Some("passed" | "not_applicable")))
+            && failures.is_empty();
+        #[cfg(any(target_os = "linux", test))]
+        if complete {
+            *workspace_output = workspace_coverage.take().filter(|capture| {
+                results.iter().any(|gate| {
+                    gate["id"] == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                        && gate["workspaceCoverageDigest"]
+                            .as_str()
+                            .is_some_and(|digest| capture.matches_digest(digest))
+                })
+            });
+        }
+        let complete = complete && Instant::now() < phase.remaining_deadline;
+        if !complete {
+            *workspace_output = None;
+        }
+        return Ok((
+            json!({
+                "kind": "ordinary_gate_phase_observation",
+                "complete": complete,
+                "routeReceiptDigest": prepared.route.receipt_digest,
+                "executionOrder": execution_order,
+                "gates": results,
+                "launchedGateIds": launched,
+                "reusedGateIds": [],
+                "failureRoots": failures,
+            }),
+            interrupted,
+        ));
     }
     if interrupted {
         let report: Value = read_json_regular(&prepared.report_path, "interrupted gate report")?;
@@ -1068,19 +1334,24 @@ fn with_hosted_gate_timing<T>(
 type HostedWorkspaceSubset = (Vec<u8>, Value, Value, Value);
 
 #[cfg(target_os = "linux")]
-fn prepare_hosted_workspace_impact(
-    prepared: &Prepared,
-    verified: Option<&Result<Value>>,
+fn prepare_hosted_workspace_impact<'a>(
+    prepared: &'a Prepared,
+    verified: Option<&'a Result<hosted::VerifiedHostedImpact>>,
     impact: Option<&cockpit_verification::incremental_impact::HostedHciImpact>,
-) -> Result<(Option<Value>, Option<HostedWorkspaceSubset>)> {
+) -> Result<(
+    Option<Value>,
+    Option<HostedWorkspaceSubset>,
+    Option<full_fallback_admission::FullFallbackAdmission<'a>>,
+)> {
     use crate::workspace_package_runner::hosted_source_impact::{Selection, plan};
 
     let Some(verified) = verified else {
-        return Ok((None, None));
+        return Ok((None, None, None));
     };
     let (Ok(verified), Some(impact)) = (verified, impact) else {
         return Ok((
             Some(json!({"state":"full_fallback","reason":"trusted_workspace_impact_unavailable"})),
+            None,
             None,
         ));
     };
@@ -1094,6 +1365,7 @@ fn prepare_hosted_workspace_impact(
                 json!({"state":"full_fallback","reason":"tested_checkout_changed_before_workspace_gate"}),
             ),
             None,
+            None,
         ));
     }
     let changes: Vec<cockpit_verification::incremental_impact::ChangedPath> =
@@ -1103,7 +1375,15 @@ fn prepare_hosted_workspace_impact(
         .as_str()
         .context("verified workspace impact has no digest")?;
     let mut tested = impact.witness.clone();
-    match plan(&prepared.repository, &changes, digest) {
+    let selection = if impact
+        .unchanged_gate_ids
+        .contains(crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID)
+    {
+        Selection::NoChange
+    } else {
+        plan(&prepared.repository, &changes, digest)
+    };
+    match selection {
         Selection::NoChange => {
             let path = resolve_target_output(
                 &prepared.repository,
@@ -1117,7 +1397,7 @@ fn prepare_hosted_workspace_impact(
                     "processesSpawned":0, "testedImpact":tested
                 }),
             )?;
-            Ok((Some(tested), None))
+            Ok((Some(tested), None, None))
         }
         Selection::Partial {
             metadata,
@@ -1129,18 +1409,58 @@ fn prepare_hosted_workspace_impact(
             Ok((
                 Some(tested.clone()),
                 Some((metadata, selected, all, tested)),
+                None,
             ))
         }
-        Selection::Full(reason) => Ok((
-            Some(json!({
-                "state":"full_fallback", "reason":reason, "receiptDigest":digest
-            })),
-            None,
-        )),
+        Selection::Full(reason) => {
+            let admission = full_fallback_admission::from_verified(
+                prepared,
+                verified,
+                &reason,
+                Instant::now() + Duration::from_secs(2),
+            );
+            Ok((
+                Some(json!({
+                    "state":"full_fallback", "reason":reason.diagnostic(), "receiptDigest":digest
+                })),
+                None,
+                admission,
+            ))
+        }
     }
 }
 
-fn execute_gate(prepared: &Prepared, gate: &GateDefinition) -> Result<GateExecution> {
+fn allows_local_platform_pending(prepared: &Prepared, hosted: bool) -> bool {
+    !hosted
+        && matches!(prepared.route.stage.as_str(), "task" | "pre_ci")
+        && prepared.route.contract_path.is_none()
+        && prepared
+            .development
+            .as_ref()
+            .is_none_or(|dispatch| !dispatch.receipt.final_candidate)
+}
+
+fn execute_gate(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    deadline: Option<Instant>,
+    phase_report: Option<&Path>,
+) -> Result<GateExecution> {
+    if let Some(deadline) = deadline {
+        #[cfg(target_os = "linux")]
+        if let Execution::Hosted(execution) = &prepared.execution {
+            return hosted::execute_admitted_gate(
+                prepared,
+                gate,
+                execution,
+                deadline,
+                phase_report,
+            );
+        }
+        let _ = deadline;
+        anyhow::bail!("admitted phase requires the native Linux hosted supervisor");
+    }
+    let _ = phase_report;
     if let (Execution::Local { .. }, Some(development)) =
         (&prepared.execution, &prepared.development)
         && let Some(root) = crate::workspace_package_runner::hosted_draft_package_root(
@@ -1308,6 +1628,9 @@ fn execute_gate_node(
         process.arg("--workspace-shard").arg(shard.to_string());
     }
     process.arg("--").args(&command);
+    if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
+        process.env_remove("RUST_TEST_NOCAPTURE");
+    }
     process
         .current_dir(&prepared.repository)
         .env("AI_COCKPIT_GATE_ID", &gate.id)
@@ -1523,7 +1846,11 @@ fn apply_execution_result(
     gate: &GateDefinition,
     result: &mut Value,
     execution: GateExecution,
+    phase_report: Option<&Path>,
+    workspace_coverage: &mut Option<crate::workspace_package_runner::CapturedWorkspaceCoverage>,
 ) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = (phase_report, workspace_coverage);
     if execution.timed_out {
         result["timedOut"] = json!(true);
         result["state"] = json!("failed");
@@ -1567,6 +1894,11 @@ fn apply_execution_result(
     }
     result["exitCode"] = json!(exit_code);
     result["state"] = json!(if exit_code == 0 { "passed" } else { "failed" });
+    if exit_code == 0
+        && let Some(cases) = crate::cargo_test_evidence::required_rule_publication_cases(&gate.id)
+    {
+        result[crate::repository_gate_report::rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD] = json!(cases);
+    }
     if let Some(unavailable) =
         verify_historical_unavailable(&prepared.repository, gate, exit_code, &stdout, &stderr)
     {
@@ -1574,6 +1906,39 @@ fn apply_execution_result(
             object.extend(unavailable.as_object().cloned().unwrap_or_default());
         }
         return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if exit_code == 0
+        && prepared.is_hosted()
+        && gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+        && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND
+    {
+        let coverage = if let Some(report) = phase_report {
+            crate::workspace_package_runner::read_workspace_coverage_at(
+                &prepared.repository,
+                report,
+                true,
+            )
+            .map(|capture| {
+                let digest = capture.digest.clone();
+                *workspace_coverage = Some(capture);
+                digest
+            })
+        } else {
+            crate::workspace_package_runner::passed_workspace_coverage_digest(&prepared.repository)
+        };
+        match coverage {
+            Ok(digest) => result["workspaceCoverageDigest"] = json!(digest),
+            Err(error) => {
+                result["state"] = json!("failed");
+                result["exitCode"] = json!(1);
+                result["processExitCode"] = json!(exit_code);
+                result["failureCode"] = json!("workspace_coverage_evidence_invalid");
+                result["remediation"] =
+                    json!("repair the workspace runner receipt and rerun this gate");
+                persist_diagnostic(prepared, gate, result, &format!("{error:#}"))?;
+            }
+        }
     }
     if exit_code == 0 && gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID {
         let failure = match persist_acceptance_evidence(prepared, gate, result, &stdout)? {
@@ -1761,6 +2126,23 @@ fn record_report_publication_problem(summary: &mut Value, error: &anyhow::Error)
     Ok(())
 }
 
+pub(crate) fn project_legacy_quality_tier(report: &mut Value, route: &GatePlan) {
+    if route.schema_version == GATE_PLAN_SCHEMA_VERSION {
+        report["selectedProfile"] = Value::String(route.selected_profile.clone());
+    }
+}
+
+fn base_route_binding(route: &GatePlan) -> Value {
+    let mut binding = json!({
+        "manifestDigest": route.manifest_digest,
+        "receiptDigest": route.receipt_digest,
+        "requiredGateIds": route.required_gate_ids,
+        "executionOrder": route.execution_order,
+    });
+    project_legacy_quality_tier(&mut binding, route);
+    binding
+}
+
 fn write_preflight_report(
     repository: &Path,
     report_path: &Path,
@@ -1770,13 +2152,7 @@ fn write_preflight_report(
     let detail = format!("{error:#}");
     let remediation = "repair the route, manifest, Contract, or bound evidence before rerunning";
     let bound_route = if let Some(MissingLocalImpact(route)) = error.downcast_ref() {
-        Some(json!({
-            "manifestDigest": route.manifest_digest,
-            "receiptDigest": route.receipt_digest,
-            "requiredGateIds": route.required_gate_ids,
-            "executionOrder": route.execution_order,
-            "selectedProfile": route.selected_profile
-        }))
+        Some(base_route_binding(route))
     } else {
         error
             .downcast_ref::<EmptyLocalImpact>()
@@ -2467,6 +2843,106 @@ fn accept_historical_unavailable(
 }
 
 #[cfg(test)]
+mod impact_registry_tests {
+    use super::*;
+    use cockpit_verification::{
+        gate_plan::{GatePlanInput, load_manifest, plan_gate_route},
+        incremental_impact::{ChangeKind, ChangedPath},
+    };
+
+    #[test]
+    fn current_preflight_failure_does_not_publish_a_retired_tier() {
+        let manifest = load_manifest(
+            br#"{"schemaVersion":3,"gates":[{"id":"preflight","category":"ci","command":["git","--version"],"impactInputs":["docs/**"]}]}"#,
+        )
+        .unwrap();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pre_ci".into(),
+                risk: "normal".into(),
+                changed_paths: vec!["docs/readme.md".into()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let report_path = directory.path().join("report.json");
+        write_preflight_report(
+            directory.path(),
+            &report_path,
+            &anyhow::anyhow!("missing development impact")
+                .context(MissingLocalImpact(route.clone())),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(report_path).unwrap()).unwrap();
+        assert_eq!(report["state"], "failed");
+        assert_eq!(report["launchedGateIds"], json!([]));
+        assert_eq!(report["route"]["receiptDigest"], route.receipt_digest);
+        assert_eq!(report["route"]["requiredGateIds"], json!(["preflight"]));
+        assert!(
+            report["route"].get("selectedProfile").is_none(),
+            "retired tier appeared in {report}"
+        );
+    }
+
+    #[test]
+    fn dispatch_accepts_gates_selected_from_the_complete_registered_impact_map() {
+        let manifest = load_manifest(&serde_json::to_vec(&json!({
+            "schemaVersion": 2,
+            "gates": [
+                {"id": "base_gate", "minimumProfile": "light", "command": ["git","--version"], "category": "ci", "impactInputs": ["docs/**"]},
+                {"id": "docs_gate", "minimumProfile": "strict", "command": ["git","status","--short"], "category": "docs", "impactInputs": ["docs/**"], "dependsOn": ["base_gate"]}
+            ],
+            "pathProfiles": {"light": ["docs/**"], "standard": ["src/**"], "strict": [".github/**"]},
+            "releaseOwnedPatterns": ["release/**"],
+            "profileOrder": ["light","standard","strict"],
+            "stageFloors": {"task":"light","pre_ci":"light","pull_request":"light","merge":"light","release":"strict"},
+            "unknownProfile":"strict"
+        })).unwrap()).unwrap();
+        let path = "docs/readme.md".to_owned();
+        let route = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "pre_ci".into(),
+                risk: "normal".into(),
+                changed_paths: vec![path.clone()],
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(route.required_gate_ids, ["base_gate"]);
+        assert_eq!(base_route_binding(&route)["selectedProfile"], "light");
+        let impact = DevelopmentImpactReceipt::derive(
+            &manifest,
+            &route,
+            vec![ChangedPath {
+                path,
+                kind: ChangeKind::Modified,
+            }],
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(impact.selected_gate_ids, ["base_gate", "docs_gate"]);
+        validate_selection(&route, &impact, &manifest).unwrap();
+        let mut reordered = impact.clone();
+        reordered.execution_order.reverse();
+        assert!(
+            validate_selection(&route, &reordered, &manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("violates selected gate dependencies")
+        );
+        let mut missing_dependency = impact.clone();
+        missing_dependency.selected_gate_ids.remove(0);
+        missing_dependency.execution_order.remove(0);
+        assert!(validate_selection(&route, &missing_dependency, &manifest).is_err());
+    }
+}
+
+#[cfg(test)]
 mod ordinary_pr_tests {
     use super::*;
 
@@ -2597,7 +3073,7 @@ fn read_utf8(path: &Path) -> Result<String> {
         .context("local executor output is not UTF-8")
 }
 
-fn write_json_atomically(path: &Path, value: &Value) -> Result<()> {
+pub(crate) fn write_json_atomically(path: &Path, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     write_output_atomically(path, &bytes)
@@ -2634,6 +3110,11 @@ fn write_output_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(unix)]
 extern "C" fn record_interrupt(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+pub(crate) fn interruption_requested() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
 }
 
 pub(crate) fn install_interrupt_handler() -> Result<()> {
@@ -2810,3 +3291,6 @@ fn local_report_paths_do_not_use_unbounded_child_input_or_wait() {
     assert!(!report_paths.contains(&[".wait", "_with_output()"].concat()));
     assert!(!report_paths.contains(&[".stdin(", "Stdio::piped())"].concat()));
 }
+
+#[cfg(test)]
+mod admitted_phase_tests;

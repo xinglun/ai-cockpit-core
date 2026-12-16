@@ -211,6 +211,33 @@ fn check_macos(workflow: &str, job: &str) -> Result<(), String> {
     }
     if job == "smoke_homebrew" {
         formula_smoke_steps(&body)?;
+        let fail =
+            || "macOS Release must validate the helper before mandatory native smoke".to_owned();
+        let (verify, _) =
+            named_step(&body, "Verify the prebuilt platform helper").ok_or_else(fail)?;
+        let (intel, direct) =
+            named_step(&body, "Smoke test the staged Intel archive directly").ok_or_else(fail)?;
+        let (formula, step) =
+            named_step(&body, "Install and uninstall the staged Formula").ok_or_else(fail)?;
+        if !(verify < intel && intel < formula)
+            || !required_step(&step)
+            || !literal_property(
+                &direct,
+                "        if: ",
+                "matrix.target == 'x86_64-apple-darwin'",
+            )
+            || direct
+                .iter()
+                .any(|line| line.starts_with("        continue-on-error:"))
+            || !literal_property(
+                &direct,
+                "        run: ",
+                "tools/cockpit-release run-smoke-archive --dist dist --target x86_64-apple-darwin",
+            )
+        {
+            return Err(fail());
+        }
+        check_native_failure_diagnostics(&body, |step| runs_tool(step, "run-homebrew-smoke"))?;
         return native_helper_verification(&body, job, "${{ matrix.target }}");
     }
     check_same_lane_helper(&body)?;
@@ -350,11 +377,235 @@ fn check_linux_smoke(workflow: &str) -> Result<(), String> {
     {
         return Err(steps_error());
     }
+    check_native_failure_diagnostics(&body, |step| runs_tool(step, "run-smoke-archive"))
+}
+
+fn step_blocks<'a>(body: &'a [&'a str]) -> impl Iterator<Item = (usize, &'a [&'a str])> {
+    body.iter().enumerate().filter_map(|(index, line)| {
+        if !line.starts_with("      - ") {
+            return None;
+        }
+        let end = body[index + 1..]
+            .iter()
+            .position(|line| line.starts_with("      - "))
+            .map_or(body.len(), |offset| index + 1 + offset);
+        Some((index, &body[index..end]))
+    })
+}
+
+fn runs_tool(step: &[&str], operation: &str) -> bool {
+    step.iter()
+        .map(|line| line.trim().trim_start_matches("run: "))
+        .any(|line| {
+            let mut words = line.split_ascii_whitespace();
+            words.next().is_some_and(|program| {
+                program.ends_with("/cockpit-release") || program.ends_with("/cockpit-release.exe")
+            }) && words.next() == Some(operation)
+        })
+}
+
+pub fn check_native_failure_diagnostics(
+    body: &[&str],
+    is_native: impl Fn(&[&str]) -> bool,
+) -> Result<(), String> {
+    check_native_observation(
+        body,
+        is_native,
+        "failure",
+        "CI_FAILURE_DIAGNOSTIC_DIR",
+        "ci-failure",
+    )
+}
+
+pub fn check_native_comparison_observation(
+    body: &[&str],
+    is_native: impl Fn(&[&str]) -> bool,
+) -> Result<(), String> {
+    check_native_observation(
+        body,
+        is_native,
+        "success",
+        "CI_COMPARISON_DIAGNOSTIC_DIR",
+        "ci-comparison",
+    )
+}
+
+fn check_native_observation(
+    body: &[&str],
+    is_native: impl Fn(&[&str]) -> bool,
+    outcome: &str,
+    directory_key: &str,
+    artifact_prefix: &str,
+) -> Result<(), String> {
+    let fail = || {
+        format!("native jobs must retain separate bounded {outcome} observations after execution")
+    };
+    let env = property_block(body, "    env:").ok_or_else(fail)?;
+    let declared = |key: &str| {
+        let mut values = env.iter().filter_map(|line| line.strip_prefix(key));
+        values.next().filter(|_| values.next().is_none())
+    };
+    let directory = declared(&format!("      {directory_key}: ")).ok_or_else(fail)?;
+    let scope = declared("      CI_FAILURE_DIAGNOSTIC_SCOPE: ").ok_or_else(fail)?;
+    if !directory
+        .strip_prefix("target/")
+        .is_some_and(|suffix| !suffix.is_empty())
+        || !directory.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+        || scope.is_empty()
+    {
+        return Err(fail());
+    }
+    let path = format!("{directory}/*.json");
+    let when = format!("{outcome}() && hashFiles('{path}') != ''");
+    let native = step_blocks(body)
+        .filter(|(_, step)| is_native(step))
+        .map(|(index, _)| index)
+        .last()
+        .ok_or_else(fail)?;
+    let path_property = format!("path: {path}");
+    let mut uploads = step_blocks(body)
+        .filter(|(_, step)| step.iter().any(|line| line.trim_start() == path_property));
+    let (upload, step) = uploads.next().ok_or_else(fail)?;
+    let name = format!("{artifact_prefix}-{scope}-{}", "${{ github.run_attempt }}");
+    if uploads.next().is_some()
+        || upload <= native
+        || !literal_property(step, "        if: ", &when)
+        || !step
+            .iter()
+            .any(|line| line.starts_with("        uses: actions/upload-artifact@"))
+        || !literal_property(step, "          name: ", &name)
+        || !literal_property(step, "          path: ", &path)
+        || !literal_property(step, "          if-no-files-found: ", "error")
+        || (outcome == "success" && !literal_property(step, "        continue-on-error: ", "true"))
+        || (outcome == "failure"
+            && step
+                .iter()
+                .any(|line| line.starts_with("        continue-on-error:")))
+    {
+        return Err(fail());
+    }
     Ok(())
+}
+
+fn check_windows_smoke(workflow: &str) -> Result<(), String> {
+    let job = "smoke_windows";
+    let body = job_body(workflow, job);
+    let err = || "Windows Release must download, verify, and run its native archive".to_owned();
+    let steps = property_block(&body, "    steps:").ok_or_else(err)?;
+    let candidate = linux_smoke_download(&steps, "ai-cockpit-candidate", "dist").ok_or_else(err)?;
+    let helper = linux_smoke_download(&steps, "cockpit-release-tool-windows-x86_64", "tools")
+        .ok_or_else(err)?;
+    let (verify, _) = named_step(&steps, "Verify the prebuilt platform helper").ok_or_else(err)?;
+    let (smoke, native) = named_step(&steps, "Verify and run Windows archive").ok_or_else(err)?;
+    if !literal_property(&body, "    runs-on: ", "windows-2025")
+        || candidate >= verify
+        || helper >= verify
+        || verify >= smoke
+        || !required_step(&native)
+        || !literal_property(
+            &native,
+            "        run: ",
+            "./tools/cockpit-release.exe run-smoke-archive --dist dist --target x86_64-pc-windows-msvc",
+        )
+    {
+        return Err(err());
+    }
+    native_helper_verification(&steps, job, "x86_64-pc-windows-msvc")?;
+    check_native_failure_diagnostics(&body, |step| runs_tool(step, "run-smoke-archive"))
 }
 
 pub fn check_homebrew_smoke(workflow: &str) -> Result<(), String> {
     check_macos(workflow, "smoke_homebrew")
+}
+
+fn check_release_stage_observation(
+    workflow: &str,
+    job: &str,
+    required_operations: &[&str],
+) -> Result<(), String> {
+    let body = job_body(workflow, job);
+    let fail =
+        || format!("release {job} must record actual failed phases using immutable workflow tools");
+    let env = property_block(&body, "    env:").ok_or_else(fail)?;
+    if !literal_property(
+        &env,
+        "      VERIFIED_RELEASE_SOURCE_REVISION: ",
+        "${{ needs.release_preflight.outputs.source_revision }}",
+    ) {
+        return Err(fail());
+    }
+
+    let (diagnosis, diagnostic) = step_blocks(&body)
+        .find(|(_, step)| literal_property(step, "        id: ", "release_failure_diagnostics"))
+        .ok_or_else(fail)?;
+    let (compile, compiler) = step_blocks(&body)
+        .find(|(_, step)| literal_property(step, "        id: ", "release_failure_recorder"))
+        .ok_or_else(fail)?;
+    if compile >= diagnosis
+        || !literal_property(compiler, "        if: ", "failure()")
+        || !literal_property(
+            diagnostic,
+            "        if: ",
+            "failure() && steps.release_failure_recorder.outcome == 'success'",
+        )
+    {
+        return Err(fail());
+    }
+    let (source_step, source) = compiler
+        .iter()
+        .find_map(|line| line.split_once("$GITHUB_WORKSPACE/"))
+        .and_then(|(prefix, rest)| {
+            rest.split_once("/tests/ci/workflow-tools.rs")
+                .map(|(path, _)| (prefix, path))
+        })
+        .ok_or_else(fail)?;
+    if source_step != r#"        run: rustc --edition=2024 -D warnings ""# {
+        return Err(fail());
+    }
+    if !step_blocks(&body).any(|(index, step)| {
+        index < compile
+            && step
+                .iter()
+                .any(|line| line.contains("uses: actions/checkout@"))
+            && literal_property(step, "          ref: ", "${{ github.workflow_sha }}")
+            && literal_property(step, "          path: ", source)
+            && literal_property(step, "          persist-credentials: ", "false")
+    }) {
+        return Err(fail());
+    }
+    for operation in required_operations {
+        let (phase, step) = step_blocks(&body)
+            .find(|(_, step)| {
+                step.iter()
+                    .any(|line| !line.contains("name: ") && line.contains(operation))
+            })
+            .ok_or_else(fail)?;
+        let id = step
+            .iter()
+            .find_map(|line| line.strip_prefix("        id: "))
+            .ok_or_else(fail)?;
+        let expected = format!("          COCKPIT_OUTCOME_{id}: ${{{{ steps.{id}.outcome }}}}");
+        let called = diagnostic.iter().any(|line| {
+            line.strip_prefix(
+                r#"        run: '"$RUNNER_TEMP/ci-release-diagnostics.exe" release-failure "#,
+            )
+            .and_then(|arguments| arguments.strip_suffix('\''))
+            .is_some_and(|arguments| {
+                arguments
+                    .split_ascii_whitespace()
+                    .any(|argument| argument == id)
+            })
+        });
+        if !diagnostic.contains(&expected.as_str()) || !called || phase >= compile {
+            return Err(fail());
+        }
+    }
+    check_native_failure_diagnostics(&body, |step| step == diagnostic).map_err(|_| fail())
 }
 
 pub fn check_official_targets(workflow: &str) -> Result<(), String> {
@@ -388,23 +639,85 @@ pub fn check_official_targets(workflow: &str) -> Result<(), String> {
         return Err("shipping binaries must keep the release profile for every target".into());
     }
     check_macos(workflow, "build")?;
+    check_macos(workflow, "smoke_homebrew")?;
     check_linux_smoke(workflow)?;
-    native_helper_verification(
-        &job_body(workflow, "smoke_windows"),
-        "smoke_windows",
-        "x86_64-pc-windows-msvc",
-    )
+    check_windows_smoke(workflow)?;
+    for job in ["smoke_homebrew", "smoke_linux", "smoke_windows"] {
+        let body = job_body(workflow, job);
+        if !body
+            .iter()
+            .filter_map(|line| line.strip_prefix("    needs: ["))
+            .filter_map(|value| value.strip_suffix(']'))
+            .any(|value| {
+                let dependencies = value
+                    .split(',')
+                    .map(str::trim)
+                    .collect::<std::collections::BTreeSet<_>>();
+                dependencies.contains("release_policy") && dependencies.contains("verify")
+            })
+        {
+            return Err(format!(
+                "official release {job} must wait for candidate verification and release policy"
+            ));
+        }
+    }
+    check_release_stage_observation(
+        workflow,
+        "build",
+        &[
+            "cargo build --locked --profile release-helper",
+            "seal-platform-helper --lane",
+            "id: verify_release_checkout",
+            "platform-verifier/Cargo.toml",
+            "cargo build --locked --release --package cockpit-cli",
+            "verify-macos-runtime --target",
+            "package-build-artifacts --target",
+            "uses: anchore/sbom-action@",
+            "bind-build-sbom --target",
+            "verify-build-source --target",
+            "id: preview_native_install",
+        ],
+    )?;
+    check_release_stage_observation(
+        workflow,
+        "staged_adopter_acceptance",
+        &[
+            "id: download_staged_driver",
+            "id: missing_staged_driver",
+            "id: staged_driver_source_mode",
+            "id: verify_staged_driver",
+            "id: install_staged_driver",
+            "id: staged_candidate_download",
+            "id: staged_helper_download",
+            "id: restore_staged_install",
+            "id: restore_staged_upgrade",
+            "dispatch-staged upgrade resolve-pair",
+            "run-staged-pair",
+            "dispatch-staged install seal",
+            "dispatch-staged upgrade seal",
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn release_workflow_fixture() -> &'static str {
+    static SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        include_str!("../../../.github/workflows/release.yml").replace("\r\n", "\n")
+    });
+    SOURCE.as_str()
 }
 
 #[cfg(test)]
 mod linux_smoke_tests {
     use super::*;
 
-    const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
     const ARM_ROW: &str = "          - os: ubuntu-24.04-arm\n            target: aarch64-unknown-linux-gnu\n            helper_artifact: ubuntu-arm64\n";
 
     fn change_linux_job(from: &str, to: &str) -> String {
-        let (before, rest) = WORKFLOW.split_once("\n  smoke_linux:\n").unwrap();
+        let (before, rest) = release_workflow_fixture()
+            .split_once("\n  smoke_linux:\n")
+            .unwrap();
         let (body, after) = rest.split_once("\n  smoke_windows:\n").unwrap();
         assert!(body.contains(from));
         let body = body.replacen(from, to, 1);
@@ -412,8 +725,72 @@ mod linux_smoke_tests {
     }
 
     #[test]
+    fn official_release_preflight_rejects_skipped_native_smoke_and_missing_diagnostics() {
+        assert!(check_official_targets(release_workflow_fixture()).is_ok());
+        for (original, mutated) in [
+            (
+                "      - name: Install and uninstall the staged Formula\n",
+                "      - name: Install and uninstall the staged Formula\n        if: false\n",
+            ),
+            (
+                "      - name: Verify and run Windows archive\n",
+                "      - name: Verify and run Windows archive\n        continue-on-error: true\n",
+            ),
+            (
+                "          path: target/ci-failure-diagnostics/*.json",
+                "          path: target/wrong-diagnostics/*.json",
+            ),
+        ] {
+            assert!(release_workflow_fixture().contains(original));
+            assert!(
+                check_official_targets(&release_workflow_fixture().replacen(original, mutated, 1))
+                    .is_err(),
+                "{original}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_failure_gate_rejects_mismatched_phase_and_mutable_collector_source() {
+        assert!(check_official_targets(release_workflow_fixture()).is_ok());
+        let (before, staging) = release_workflow_fixture()
+            .split_once("\n  staged_adopter_acceptance:\n")
+            .unwrap();
+        let missing = staging.replacen(
+            "      VERIFIED_RELEASE_SOURCE_REVISION: ${{ needs.release_preflight.outputs.source_revision }}\n",
+            "",
+            1,
+        );
+        assert_ne!(missing, staging);
+        assert!(
+            check_official_targets(&format!(
+                "{before}\n  staged_adopter_acceptance:\n{missing}"
+            ))
+            .is_err()
+        );
+
+        for (before, after) in [
+            (
+                "COCKPIT_OUTCOME_staged_pair: ${{ steps.staged_pair.outcome }}",
+                "COCKPIT_OUTCOME_staged_pair: ${{ steps.seal_staged_upgrade.outcome }}",
+            ),
+            (
+                "ref: ${{ github.workflow_sha }}
+          path: target/release-diagnostic-source",
+                "ref: main
+          path: target/release-diagnostic-source",
+            ),
+        ] {
+            assert!(release_workflow_fixture().contains(before));
+            assert!(
+                check_official_targets(&release_workflow_fixture().replace(before, after)).is_err()
+            );
+        }
+    }
+
+    #[test]
     fn official_targets_require_both_native_linux_smoke_lanes() {
-        assert_eq!(check_official_targets(WORKFLOW), Ok(()));
+        assert_eq!(check_official_targets(release_workflow_fixture()), Ok(()));
         for (from, to) in [
             (ARM_ROW, ""),
             ("ubuntu-24.04-arm\n", "ubuntu-24.04\n"),
@@ -467,7 +844,7 @@ mod linux_smoke_tests {
 
     #[test]
     fn official_targets_still_reject_a_non_zip_windows_build() {
-        let (before, windows) = WORKFLOW
+        let (before, windows) = release_workflow_fixture()
             .split_once("target: x86_64-pc-windows-msvc\n            archive: zip")
             .unwrap();
         let bad =
@@ -494,9 +871,24 @@ mod per_target_pipeline_tests {
         let needs = build.iter().find(|line| line.starts_with("    needs: "));
         assert_eq!(
             needs.copied(),
-            Some("    needs: [release_input_preflight, release_preflight, source_quality]"),
-            "each native target must start without waiting for other targets' helpers"
+            Some("    needs: [release_input_preflight, release_preflight]"),
+            "native packaging must start after source preflight without waiting for full source quality"
         );
+        for job in ["aggregate", "attest", "publish"] {
+            let dependencies = job_body(workflow, job);
+            let dependencies = dependencies
+                .iter()
+                .find_map(|line| line.strip_prefix("    needs: ["))
+                .and_then(|items| items.strip_suffix(']'))
+                .unwrap_or_else(|| panic!("{job} lacks declared release dependencies"));
+            assert!(
+                dependencies
+                    .split(',')
+                    .map(str::trim)
+                    .any(|id| id == "source_quality"),
+                "{job} must still require independent source quality"
+            );
+        }
         for step in [
             "Build the platform release helper once",
             "Seal the exact platform release helper with Rust",
@@ -515,11 +907,16 @@ mod per_target_pipeline_tests {
     }
 
     #[test]
+    fn official_target_guard_accepts_both_workflow_line_endings() {
+        let lf = release_workflow_fixture();
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(check_official_targets(lf), Ok(()));
+        assert_eq!(check_official_targets(&crlf), Ok(()));
+    }
+
+    #[test]
     fn native_matrix_rejects_reintroduced_helpers_and_wrong_platform_inputs() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = release_workflow_fixture();
         for (old, new) in [
             (
                 "working-directory: target/release-helper-verifier-source",

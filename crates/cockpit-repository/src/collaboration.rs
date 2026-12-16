@@ -1,6 +1,7 @@
 mod composition_registered_scope;
 pub(crate) mod composition_scope_rule;
 mod composition_supervision;
+mod composition_target_observation;
 mod coordination_confirmed_pause_rule;
 mod coordination_resume_rule;
 mod coordination_tracking_rule;
@@ -39,6 +40,9 @@ use cockpit_verification::{
     new_supervised_composition_attempt_id,
 };
 pub use composition_supervision::*;
+use composition_target_observation::{
+    COMPOSITION_GIT_BUDGET, local_target, target_allows_start, with_composition_git_budget,
+};
 use dependency_cycle::{dependency_cycle_reaches_consumer, find_cycles};
 use registration_head_scope::{registration_head_drift_blockers, registration_scope_allows_action};
 use serde::{Serialize, de::DeserializeOwned};
@@ -697,6 +701,16 @@ pub fn collaboration_outcome_projection(
     work_item_id: &str,
     runtime: &RuntimeContext,
 ) -> CollaborationOutcomeProjection {
+    with_composition_git_budget(|| {
+        collaboration_outcome_projection_under_budget(root, work_item_id, runtime)
+    })
+}
+
+fn collaboration_outcome_projection_under_budget(
+    root: &Path,
+    work_item_id: &str,
+    runtime: &RuntimeContext,
+) -> CollaborationOutcomeProjection {
     let fallback = |state: &str, reason: String| CollaborationOutcomeProjection {
         schema_version: 2,
         work_item_id: work_item_id.into(),
@@ -736,7 +750,10 @@ pub fn collaboration_outcome_projection(
     };
     let store = match CoordinationStore::open_read_only(&git, binding) {
         Ok(store) => store,
-        Err(error) => return fallback("unsupported", format!("collaboration_store:{error}")),
+        Err(error @ CoordinationError::Runtime(_)) => {
+            return fallback("unsupported", format!("collaboration_store:{error}"));
+        }
+        Err(error) => return fallback("unknown", format!("collaboration_store:{error}")),
     };
     let projection = match collaboration_projection(&store) {
         Ok(projection) => projection,
@@ -962,7 +979,24 @@ pub fn collaboration_outcome_projection(
             }
             match &view.child_attempt {
                 Some(attempt) => {
-                    let mut facts = composition_facts(store.root(), attempt);
+                    let (merge_state, applicability) = if view.parent_context_valid {
+                        with_composition_git_budget(|| {
+                            let target = local_target(&git, &attempt.binding.target_branch).ok();
+                            (
+                                target_merge_state(&git, attempt, target.as_deref()),
+                                composition_applicability(attempt, &projection, target.as_deref()),
+                            )
+                        })
+                    } else {
+                        ("unknown".into(), "unknown".into())
+                    };
+                    if view.parent_context_valid && merge_state == "unknown" {
+                        unknowns.push(format!(
+                            "composition_target_observation:{}",
+                            view.attempt_id
+                        ));
+                    }
+                    let mut facts = composition_facts(attempt, merge_state);
                     if !view.parent_context_valid {
                         facts.composition_state = "unknown".into();
                         facts.reusable_checks.clear();
@@ -971,14 +1005,7 @@ pub fn collaboration_outcome_projection(
                             view.attempt_id
                         ));
                     }
-                    (
-                        facts,
-                        if view.parent_context_valid {
-                            composition_applicability(store.root(), attempt, &projection)
-                        } else {
-                            "unknown".into()
-                        },
-                    )
+                    (facts, applicability)
                 }
                 None => {
                     unknowns.push(format!(
@@ -1335,7 +1362,10 @@ impl CompositionProjectionFacts {
     }
 }
 
-fn composition_facts(root: &Path, attempt: &CompositionAttempt) -> CompositionProjectionFacts {
+fn composition_facts(
+    attempt: &CompositionAttempt,
+    target_merge_state: String,
+) -> CompositionProjectionFacts {
     let coherent_success = attempt.is_coherent_successful_terminal();
     let execution_outcome = if attempt.schema_version >= 3 {
         attempt.execution_outcome
@@ -1373,7 +1403,6 @@ fn composition_facts(root: &Path, attempt: &CompositionAttempt) -> CompositionPr
             CompositionExecutionOutcome::Passed | CompositionExecutionOutcome::Unknown => "unknown",
         }
     };
-    let target_merge_state = target_merge_state(root, attempt);
     let cleanup_state = match cleanup_disposition {
         CompositionCleanupDisposition::Cleaned => "cleaned",
         CompositionCleanupDisposition::Deferred => "deferred",
@@ -1402,33 +1431,36 @@ fn composition_facts(root: &Path, attempt: &CompositionAttempt) -> CompositionPr
     }
 }
 
-fn target_merge_state(root: &Path, attempt: &CompositionAttempt) -> String {
-    let Some(target) = resolve_local_branch(root, &attempt.binding.target_branch) else {
+fn target_merge_state(
+    git: &GitRepository,
+    attempt: &CompositionAttempt,
+    target: Option<&str>,
+) -> String {
+    let Some(target) = target else {
         return "unknown".into();
     };
+    if attempt.binding.participant_heads.is_empty() {
+        return "unknown".into();
+    }
     if !attempt.text_conflicts.is_empty() {
         return "not_merged".into();
     }
     for participant_head in &attempt.binding.participant_heads {
-        let output = Command::new("git")
-            .args(["merge-base", "--is-ancestor", participant_head, &target])
-            .current_dir(root)
-            .output();
-        match output {
-            Ok(output) if output.status.success() => {}
-            Ok(output) if output.status.code() == Some(1) => return "not_merged".into(),
-            _ => return "unknown".into(),
+        match git.is_ancestor_bounded(participant_head, target, 1024) {
+            Ok(true) => {}
+            Ok(false) => return "not_merged".into(),
+            Err(_) => return "unknown".into(),
         }
     }
     "merged".into()
 }
 
 fn composition_applicability(
-    root: &Path,
     attempt: &CompositionAttempt,
     projection: &CollaborationProjection,
+    target_head: Option<&str>,
 ) -> String {
-    let Some(target_head) = resolve_local_branch(root, &attempt.binding.target_branch) else {
+    let Some(target_head) = target_head else {
         return "unknown".into();
     };
     if target_head != attempt.binding.target_sha {
@@ -1651,6 +1683,7 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 "environment_drift_capability_unsupported:{work_item_id}"
             ));
         }
+        let mut environment_refresh_attempted = false;
         for dependency in &registration.declaration.consumed_outcomes {
             let key = provider_outcome_key(dependency);
             if !selected_outcomes.is_empty() && !selected_outcomes.contains(&key) {
@@ -1675,6 +1708,7 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 work_item_id: provider.work_item_id.clone(),
                 expected_generation: provider.generation,
             };
+            environment_refresh_attempted = true;
             if let Err(error) = locked.record_environment_drift(&request) {
                 environment_unknowns.push(format!(
                     "environment_refresh:{}:{error}",
@@ -1682,7 +1716,9 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 ));
             }
         }
-        projection = refresh_dependency_state(store, work_item_id, generation)?;
+        if environment_refresh_attempted {
+            projection = refresh_dependency_state(store, work_item_id, generation)?;
+        }
     }
     environment_unknowns.extend(environment_refresh_unknowns(
         store,
@@ -1830,13 +1866,15 @@ fn validate_composition_identity_for_process_start(
     expected_scope: &CompositionRegisteredScope,
 ) -> Result<(), String> {
     let mut current_input = input.clone();
-    let blockers = verify_composition_identity(
-        store,
-        work_item_id,
-        generation,
-        &mut current_input,
-        Some(expected_scope),
-    )
+    let blockers = with_composition_git_budget(|| {
+        verify_composition_identity(
+            store,
+            work_item_id,
+            generation,
+            &mut current_input,
+            Some(expected_scope),
+        )
+    })
     .map_err(|error| error.to_string())?;
     if blockers.is_empty() {
         Ok(())
@@ -2047,12 +2085,18 @@ fn verify_composition_identity(
         }
         Some(_) => {}
     }
-    let execution_topology = GitRepository::discover(&input.repository_root)
-        .and_then(|repository| repository.topology())
-        .map_err(|error| {
-            CoordinationError::RecoveryRequired(format!("composition topology: {error}"))
+    let execution_git = GitRepository::discover(&input.repository_root).map_err(|error| {
+        CoordinationError::RecoveryRequired(format!(
+            "composition_repository_unknown: discover worktree: {error}"
+        ))
+    })?;
+    let actual_common =
+        GitRepository::observe_worktree_common_dir(execution_git.root()).map_err(|error| {
+            CoordinationError::RecoveryRequired(format!(
+                "composition_repository_unknown: observe common directory: {error}"
+            ))
         })?;
-    if execution_topology.common_dir != store.git_common_dir() {
+    if actual_common != store.git_common_dir() {
         blockers.push("composition_repository_common_directory_mismatch".into());
     }
     if input.binding.repository_id != target.repository_id {
@@ -2061,11 +2105,20 @@ fn verify_composition_identity(
     if input.binding.target_branch != target.declaration.integration_responsibility.target_branch {
         blockers.push("composition_target_branch_mismatch".into());
     }
-    if execution_topology.common_dir == store.git_common_dir() {
-        let resolved_target =
-            resolve_local_branch(&input.repository_root, &input.binding.target_branch);
-        if resolved_target.as_deref() != Some(input.binding.target_sha.as_str()) {
-            blockers.push("composition_target_head_mismatch".into());
+    if actual_common == store.git_common_dir() {
+        let observed = local_target(&execution_git, &input.binding.target_branch);
+        if !target_allows_start!(
+            observed.is_ok(),
+            observed
+                .as_ref()
+                .is_ok_and(|target| target == &input.binding.target_sha)
+        ) {
+            blockers.push(match observed {
+                Ok(_) => "composition_target_head_mismatch".into(),
+                Err(error) => format!(
+                    "composition_target_head_unknown: {error}; recheck the target before retrying"
+                ),
+            });
         }
     }
     if input.binding.participant_work_items.is_empty()
@@ -2371,44 +2424,12 @@ fn verify_composition_identity(
     Ok(blockers)
 }
 
-fn resolve_local_branch(root: &Path, branch: &str) -> Option<String> {
-    let checked = Command::new("git")
-        .args(["check-ref-format", "--branch", branch])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !checked.status.success() {
-        return None;
-    }
-    let reference = format!("refs/heads/{branch}^{{commit}}");
-    let output = Command::new("git")
-        .args(["rev-parse", "--verify", "--end-of-options", &reference])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8(output.stdout)
-        .ok()
-        .map(|value| value.trim().to_owned())
-}
-
 fn commit_is_ancestor(root: &Path, branch: &str, commit: &str) -> Option<bool> {
-    if commit.len() != 40 || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Some(false);
-    }
-    let target = resolve_local_branch(root, branch)?;
-    let output = Command::new("git")
-        .args(["merge-base", "--is-ancestor", commit, &target])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    match output.status.code() {
-        Some(0) => Some(true),
-        Some(1) => Some(false),
-        _ => None,
-    }
+    with_composition_git_budget(|| {
+        let git = GitRepository::discover(root).ok()?;
+        let target = local_target(&git, branch).ok()?;
+        git.is_ancestor_bounded(commit, &target, 1024).ok()
+    })
 }
 
 fn dependency_closure(

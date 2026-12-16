@@ -167,6 +167,8 @@ fn start(primary: &Path, checkout: &Path, branch: &str, id: &str, scope: &str) {
         checkout,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -738,4 +740,114 @@ fn parallel_work_items_keep_scope_separate_and_integrated_candidate_runs_gate_un
             }),
         "{refused}"
     );
+}
+
+#[test]
+fn native_and_hosted_select_the_same_registered_mcp_intake_gate_once() {
+    use cockpit_verification::incremental_impact::hosted_hci_impact;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.name", "Impact Test"]);
+    git(root, &["config", "user.email", "impact@example.invalid"]);
+    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    let manifest = include_bytes!("../../../tests/ci/repository_gate_manifest.json");
+    fs::write(root.join("manifest.json"), manifest).unwrap();
+    let manifest: Value = serde_json::from_slice(manifest).unwrap();
+    let inputs = [
+        "crates/cockpit-interface/src/mcp_input.rs",
+        "crates/cockpit-mcp/src/unclassified_adapter.rs",
+        "docs/irrelevant.md",
+    ];
+    for path in inputs {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "before\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    let mut base = git(root, &["rev-parse", "HEAD"]);
+    for (path, selected) in inputs
+        .into_iter()
+        .map(Some)
+        .chain([None])
+        .zip([true, true, false, false])
+    {
+        if let Some(path) = path {
+            fs::write(root.join(path), "after\n").unwrap();
+            git(root, &["add", "--", path]);
+            git(root, &["commit", "-qm", "candidate"]);
+        }
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+        let launch = |args: &[&str]| {
+            let output = Command::new(binary)
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        launch(&[
+            "gate-plan",
+            "--repo",
+            ".",
+            "--manifest",
+            "manifest.json",
+            "--base",
+            base.trim(),
+            "--stage",
+            "task",
+            "--receipt",
+            "target/route.json",
+        ]);
+        launch(&[
+            "impact-plan",
+            "--repo",
+            ".",
+            "--manifest",
+            "manifest.json",
+            "--route-receipt",
+            "target/route.json",
+            "--receipt",
+            "target/impact.json",
+        ]);
+        let read =
+            |path| serde_json::from_slice::<Value>(&fs::read(root.join(path)).unwrap()).unwrap();
+        let local = read("target/impact.json");
+        let mut route = read("target/route.json");
+        route["stage"] = json!("merge");
+        let observed = json!({
+            "schemaVersion": 1, "kind": "ci_tested_impact", "eventName": "push",
+            "sourceHeadRevision": route["headRevision"], "testedManifestDigest": route["manifestDigest"],
+            "testedRevision": route["headRevision"], "testedTree": "fixture", "receiptDigest": "bound-fixture",
+            "observation": {"state": "confirmed", "baseRevision": route["baseRevision"], "changes": local["changedPaths"]}
+        });
+        let hosted = hosted_hci_impact(&manifest, &route, &observed).unwrap();
+        let gate = "ci_hci_work_item_intake_admission";
+        assert_eq!(local["mode"], "incremental", "{path:?}");
+        assert_eq!(
+            local["executionOrder"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|id| *id == gate)
+                .count(),
+            usize::from(selected),
+            "{path:?}"
+        );
+        assert_eq!(
+            !hosted.unchanged_gate_ids.contains(gate),
+            selected,
+            "{path:?}"
+        );
+        assert!(
+            hosted
+                .unchanged_gate_ids
+                .contains("ci_hci_governance_rule_publication"),
+            "{path:?}"
+        );
+        base = head;
+    }
 }

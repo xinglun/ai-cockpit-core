@@ -1,3 +1,4 @@
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -168,6 +169,11 @@ fn failure_receipt_needs_neither_candidate_checkout_nor_candidate_runtime() {
             .current_dir(runner.path())
             .env("GITHUB_WORKSPACE", work.path())
             .env_remove("EXPECTED_SOURCE")
+            .env_remove("EXPECTED_RELEASE_SOURCE")
+            .env_remove("EXPECTED_RELEASE_PLAN_DIGEST")
+            .env_remove("GITHUB_RUN_ID")
+            .env_remove("GITHUB_RUN_ATTEMPT")
+            .env("SOURCE_QUALITY_OUTCOME", "cancelled")
             .arg("record-source-quality-failure")
             .output()
             .unwrap()
@@ -178,10 +184,15 @@ fn failure_receipt_needs_neither_candidate_checkout_nor_candidate_runtime() {
     for _ in 0..2 {
         let output = emit();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(
-            fs::read(&receipt).unwrap(),
-            b"{\"schemaVersion\":1,\"kind\":\"release_source_quality_failure\",\"state\":\"failed\",\"failureCode\":\"source_quality_failed\"}\n"
-        );
+        let value: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        assert_eq!(value["schemaVersion"], 2);
+        assert_eq!(value["kind"], "release_source_quality_failure");
+        assert_eq!(value["state"], "failed");
+        assert_eq!(value["failureCode"], "source_quality_failed");
+        assert_eq!(value["dispatchOutcome"], "cancelled");
+        assert_eq!(value["terminationReason"], "unconfirmed");
+        assert_eq!(value["evidenceState"], "unconfirmed");
+        assert!(value["progress"].is_null());
     }
     assert!(!work.path().join("target/release/ai-cockpit").exists());
     assert!(!work.path().join("release-source/.git").exists());
@@ -191,4 +202,89 @@ fn failure_receipt_needs_neither_candidate_checkout_nor_candidate_runtime() {
     let output = emit();
     assert!(!output.status.success(), "{output:?}");
     assert_eq!(fs::read(receipt).unwrap(), b"existing different evidence");
+}
+
+#[test]
+fn actual_recorder_preserves_a_bound_timeout_and_does_not_infer_no_start_after_cancellation() {
+    for (outcome, report_state) in [("failure", "failed"), ("cancelled", "running")] {
+        let (fixture, commit) = fixture();
+        let workspace = fixture.path();
+        let plan = format!("sha256:{}", "a".repeat(64));
+        let manifest = format!("sha256:{}", "b".repeat(64));
+        let route_digest = format!("sha256:{}", "c".repeat(64));
+        let order = ["lint", "build", "acceptance"];
+        let route = json!({
+            "kind":"repository_quality_route", "stage":"release", "headRevision":commit,
+            "manifestDigest":manifest, "receiptDigest":route_digest,
+            "requiredGateIds":order,"executionOrder":order,
+        });
+        fs::write(
+            workspace.join("target/release-quality-route.json"),
+            serde_json::to_vec(&route).unwrap(),
+        )
+        .unwrap();
+        assert!(stage(workspace, &commit, "prepare").status.success());
+        let source = workspace.join("release-source/target");
+        let first = json!({"id":"lint","state":"passed"});
+        let (gates, launched) = if outcome == "failure" {
+            (
+                json!([first,
+                    {"id":"build","state":"failed","failureCode":"gate_timeout","timedOut":true,
+                     "detail":"private synthetic diagnostic"},
+                    {"id":"acceptance","state":"blocked"}
+                ]),
+                json!(["lint", "build"]),
+            )
+        } else {
+            (json!([first]), json!(["lint"]))
+        };
+        let report = json!({
+            "schemaVersion":2,"state":report_state,"executionOrder":order,
+            "gates":gates,"launchedGateIds":launched,"reusedGateIds":[],
+            "route":{
+               "manifestDigest":manifest,"receiptDigest":route_digest,
+               "requiredGateIds":order,"executionOrder":order,
+               "releaseDiagnosticBinding":{"sourceRevision":commit,"planDigest":plan,
+                                           "runId":"12","runAttempt":"3"},
+            },
+        });
+        fs::write(
+            source.join("repository-gates.json"),
+            serde_json::to_vec(&report).unwrap(),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_cockpit-ci-stage-release-source"))
+            .current_dir(workspace)
+            .env("GITHUB_WORKSPACE", workspace)
+            .env("EXPECTED_RELEASE_SOURCE", &commit)
+            .env("EXPECTED_RELEASE_PLAN_DIGEST", &plan)
+            .env("GITHUB_RUN_ID", "12")
+            .env("GITHUB_RUN_ATTEMPT", "3")
+            .env("SOURCE_QUALITY_OUTCOME", outcome)
+            .arg("record-source-quality-failure")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let receipt =
+            fs::read_to_string(source.join("release-source-quality-failure.json")).unwrap();
+        assert!(!receipt.contains("private synthetic diagnostic"));
+        let value: Value = serde_json::from_str(&receipt).unwrap();
+        assert_eq!(value["evidenceState"], "bound_observation");
+        assert_eq!(value["sourceRevision"], commit);
+        assert_eq!(value["planDigest"], plan);
+        assert_eq!(value["terminationReason"], "unconfirmed");
+        let progress = &value["progress"];
+        if outcome == "failure" {
+            assert_eq!(value["dispatchOutcome"], "failed");
+            assert_eq!(
+                progress["firstObservedFailure"],
+                json!({"gateId":"build","cause":"gate_timed_out","elapsedMs":null})
+            );
+            assert_eq!(progress["notStartedObservedGateIds"], json!(["acceptance"]));
+        } else {
+            assert_eq!(value["dispatchOutcome"], "cancelled");
+            assert!(progress["firstObservedFailure"].is_null());
+            assert_eq!(progress["notStartedObservedGateIds"], json!([]));
+        }
+    }
 }

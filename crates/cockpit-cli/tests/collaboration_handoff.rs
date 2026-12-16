@@ -149,6 +149,8 @@ fn new_agent_reconstructs_handoff_from_runtime_records_without_conversation_hist
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

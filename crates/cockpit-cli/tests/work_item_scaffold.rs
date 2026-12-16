@@ -299,6 +299,10 @@ fn fresh_linked_attach_inherits_the_primary_and_starts_without_base_reselection(
         );
         assert!(error.contains("use a fresh linked worktree"), "{error}");
         assert!(
+            !error.contains("receipt store directory rejected"),
+            "{error}"
+        );
+        assert!(
             fs::symlink_metadata(symlinked.join(".ai"))
                 .unwrap()
                 .file_type()
@@ -308,6 +312,18 @@ fn fresh_linked_attach_inherits_the_primary_and_starts_without_base_reselection(
             fs::read(primary.join(".ai/decisions/owner-fixture.json")).unwrap(),
             b"primary-only decision"
         );
+
+        let ai = symlinked.join(".ai");
+        fs::remove_file(&ai).unwrap();
+        let absent = fixture.path().join("absent");
+        std::os::unix::fs::symlink(&absent, &ai).unwrap();
+        let result = attach(&symlinked, &[]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{error}");
+        assert!(error.contains(".ai must be a regular directory"), "{error}");
+        assert!(error.contains("use a fresh linked worktree"), "{error}");
+        assert_eq!(fs::read_link(ai).unwrap(), absent);
+        assert!(!absent.exists());
     }
 }
 

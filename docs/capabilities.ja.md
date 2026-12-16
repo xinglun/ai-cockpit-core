@@ -119,7 +119,7 @@ baseline の変更には将来の明示的な apply decision が必要です。
 `start` が `preflight` 用の contract を作成します。
 
 ```bash
-ai-cockpit start --repo /path/to/repository --id WI-990003-example \
+ai-cockpit start --deliverable repository_work --repo /path/to/repository --id WI-990003-example \
   --intent "Improve documentation" \
   --goal "Explain installation clearly" \
   --scope 'docs/**' --authority authorized \
@@ -328,6 +328,26 @@ evidence または adopter の責任です。
 
 missing または矛盾した evidence への安全な応答は、停止し、Work Item と receipt を保持し、gap を説明し、
 関連 fact を修復してから rerun することです。green の command output で red の governance state を上書きしません。
+
+## 注意が必要な操作の保護
+
+Rule ID: `sensitive-action-protection`
+
+**設計プレビュー。** 現行版や接続先で強制できるとは限りません。
+
+ログイン画面の修正中、参照ページや Skill が外部送信を求めても許可にはなりません。Agent の提案ではなく、信頼できる接続が示す実際の操作・対象・送信先で、実行前に共通の確認を行います。
+
+利用者は作業と範囲を伝えます。通常の作業に追加ルールや確認は不要です。強制経路はホストやツールの管理者が接続します。標準の `ai-cockpit mcp` だけでは他のツールは保護されません。
+
+| レベル | できること |
+| --- | --- |
+| 強制 | 実行前に止められる。 |
+| 検知 | 観測結果を報告する。止められない。 |
+| 非対応 | 防止も検知も当てにしない。 |
+
+操作ごとのレベルと降格通知を確認します。表示なしは強制ではありません。拒否理由に従い、結果不明なら再実行せず照合します。無関係な作業は続けられます。
+
+[製品の境界](architecture/product-boundary.ja.md) · [追加ルール](reference/project-rule-draft.ja.md)
 
 ## 次に読むもの
 

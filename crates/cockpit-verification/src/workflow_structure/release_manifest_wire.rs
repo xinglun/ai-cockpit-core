@@ -1,6 +1,21 @@
 use super::{Node, RepositoryGateDispatch, parse, validate_defaults};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "release_manifest_wire/public_driver.rs"]
+mod public_driver;
+#[path = "release_manifest_wire/staged_driver.rs"]
+mod staged_driver;
+
+pub(super) fn validate_staged_driver_native_launch(
+    job: &str,
+    id: &str,
+    shell: Option<&str>,
+    source: &str,
+) -> Option<Result<(), String>> {
+    staged_driver::validate_staged_driver_native_launch(job, id, shell, source)
+        .or_else(|| public_driver::native_launch(job, id, shell, source))
+}
+
 type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
 const PLAN_ENV: &str = "${{ needs.release_input_preflight.outputs.plan_digest }}";
@@ -10,7 +25,7 @@ const WORKFLOW_SHA: &str = "${{ github.workflow_sha }}";
 pub(super) const RELEASE_IF: &str =
     "needs.release_input_preflight.outputs.plan_mode != 'post_release_acceptance'";
 const PLAN: &str = "target/release/ai-cockpit __release-source-quality-preflight plan-route";
-const BIND: &str = "cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir \"$RUNNER_TEMP/release-preflight-driver\" --bin cockpit-ci-verify-release-helper -- bind-release-source";
+const BIND: &str = "cargo run --locked --quiet --manifest-path target/release-preflight-driver-source/tests/ci/gate-plan-artifact/Cargo.toml --target-dir \"$RUNNER_TEMP/release-preflight-driver\" --bin cockpit-ci-verify-release-helper -- bind-release-source";
 const PREPARE: &str = "cargo run --quiet --locked --manifest-path \"$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml\" --target-dir \"$RUNNER_TEMP/release-source-stager\" --bin cockpit-ci-stage-release-source -- prepare";
 const RECEIPTS: &str = "release-preflight-receipts";
 const REQUIRED_RECEIPTS: &[&str] = &[
@@ -57,6 +72,8 @@ pub fn validate_release_manifest_wiring(source: &str) -> Result<(), String> {
     )?;
     paths(upload.1, REQUIRED_RECEIPTS)?;
     ordered(&[bind.0, producer_checkout.0, plan.0, upload.0])?;
+    staged_driver::validate(jobs, preflight, producer, bind.0)?;
+    public_driver::validate(jobs)?;
 
     let source_checkout = checkout(consumer, "release-source", SOURCE_ENV, true)?;
     let stager = checkout(
@@ -189,10 +206,19 @@ fn job<'tree, 'source>(
     name: &str,
     expected_needs: &[&str],
 ) -> Result<(&'tree Fields<'source>, &'tree [Node<'source>]), String> {
+    let (job, steps) = job_dependencies(jobs, name, expected_needs)?;
+    expect(job, "if", RELEASE_IF)?;
+    Ok((job, steps))
+}
+
+fn job_dependencies<'tree, 'source>(
+    jobs: &'tree Fields<'source>,
+    name: &str,
+    expected_needs: &[&str],
+) -> Result<(&'tree Fields<'source>, &'tree [Node<'source>]), String> {
     let job = map(jobs, name)?;
     manifest_defaults(job)?;
     disallow(job, &["strategy", "continue-on-error", "uses"])?;
-    expect(job, "if", RELEASE_IF)?;
     let needs = node(job, "needs")?;
     let mut actual = match needs.scalar() {
         Ok(need) => vec![need],
@@ -357,7 +383,7 @@ mod tests {
         assert_eq!(validate_release_manifest_wiring(RELEASE), Ok(()));
         let renamed = RELEASE
             .replace(
-                "Plan the strict release quality route",
+                "Plan the full release quality route",
                 "Resolve native gate plan",
             )
             .replace("Run source quality gates", "Execute the selected gates");
@@ -378,8 +404,8 @@ mod tests {
                 "dispatch-quality",
             ),
             (
-                "needs: [release_input_preflight, release_preflight]",
-                "needs: [release_input_preflight]",
+                "needs: [release_input_preflight, release_preflight]\n    runs-on: ubuntu-24.04",
+                "needs: [release_input_preflight]\n    runs-on: ubuntu-24.04",
                 "producer dependencies",
             ),
             (

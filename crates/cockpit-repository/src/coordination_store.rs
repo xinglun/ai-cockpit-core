@@ -89,6 +89,7 @@ pub enum CoordinationError {
         owning_work_item_id: String,
         owning_attempt_id: String,
         owning_worktree: String,
+        deferred_retry_refusal: Option<cockpit_verification::composition::DeferredRetryRefusal>,
         human_action_required: bool,
     },
     #[error("coordination record requires recovery: {0}")]
@@ -284,6 +285,22 @@ impl CoordinationStore {
         let registration: WorktreeRegistration =
             self.read_json(&self.registration_path(work_item_id))?;
         validate_registration(&registration)?;
+        Ok(registration)
+    }
+
+    pub(crate) fn read_validated_publication_registration(
+        &self,
+        work_item_id: &str,
+    ) -> Result<WorktreeRegistration, CoordinationError> {
+        let registration = self.read_composition_scope_registration(work_item_id)?;
+        if registration.work_item_id != work_item_id
+            || !registration.runtime.same_identity(&self.runtime)
+        {
+            return Err(CoordinationError::RecoveryRequired(
+                "registered publication Work Item or Runtime identity changed".into(),
+            ));
+        }
+        self.validate_registration_facts(&registration)?;
         Ok(registration)
     }
 
@@ -1969,7 +1986,7 @@ pub(crate) fn lock_state_file(path: &Path) -> Result<File, CoordinationError> {
     lock_state_file_handle(open_lock_file(path)?, path)
 }
 
-fn lock_state_file_handle(lock: File, path: &Path) -> Result<File, CoordinationError> {
+pub(crate) fn lock_state_file_handle(lock: File, path: &Path) -> Result<File, CoordinationError> {
     let started = Instant::now();
     loop {
         match try_lock_exclusive(&lock) {

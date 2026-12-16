@@ -365,7 +365,7 @@ mod archive_source_resolution {
     }
 
     #[test]
-    fn release_plan_resolution_source_preview_uses_the_strict_untagged_source_route() {
+    fn release_plan_resolution_source_preview_uses_the_full_untagged_source_route() {
         use cockpit_protocol::{ReleasePlan, ReleasePlanEnvelope};
 
         let directory = tempfile::tempdir().unwrap();
@@ -443,11 +443,25 @@ mod archive_source_resolution {
         assert!(!workflow.join("target/release-quality-route.json").exists());
         let planned = plan_route(envelope.plan_digest.as_str());
         assert!(planned.status.success(), "{planned:?}");
+        let stdout = String::from_utf8(planned.stdout).unwrap();
+        let (_, plan) = stdout
+            .lines()
+            .find_map(|line| line.split_once("release pre-CI plan (not evidence): "))
+            .unwrap_or_else(|| panic!("missing full-route planning boundary: {stdout}"));
+        let plan: Value = serde_json::from_str(plan).unwrap();
+        assert_eq!(plan["selection"], "full");
+        assert_eq!(plan["testedRevision"], revision);
+        assert_eq!(plan["selectedGateIds"], json!(["check"]));
+        assert_eq!(plan["selectorValidation"], "pending_native");
+        assert_eq!(plan["coverageClaimed"], false);
+
         let route: Value = serde_json::from_slice(
             &fs::read(workflow.join("target/release-quality-route.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(route["selectedProfile"], "strict");
+        assert!(route["requestedProfile"].is_null());
+        assert_eq!(route["requiredGateIds"], json!(["check"]));
+        assert_eq!(route["executionOrder"], json!(["check"]));
         assert_eq!(route["stage"], "release");
         assert_eq!(route["headRevision"], revision);
         assert!(route["contractPath"].is_null());
@@ -648,11 +662,13 @@ mod archive_source_resolution {
     }
 
     #[test]
-    fn release_source_preflight_binds_workspace_versions_to_the_selected_checkout() {
+    fn release_plan_resolution_workspace_versions_use_a_cold_cache_and_bind_exact_source() {
         let fixture = tempfile::tempdir().unwrap();
-        let workspace = fixture.path();
+        let workspace = fixture.path().canonicalize().unwrap();
         let source = workspace.join("release-source");
         fs::create_dir(&source).unwrap();
+        let cargo_home = workspace.join("empty-cargo-home");
+        fs::create_dir(&cargo_home).unwrap();
         git(&source, &["init", "-q"]);
         git(&source, &["config", "user.name", "Fixture"]);
         git(
@@ -667,23 +683,46 @@ mod archive_source_resolution {
         write(
             &source,
             "cli/Cargo.toml",
-            b"[package]\nname='cockpit-cli'\nversion='1.2.3'\n",
+            b"[package]\nname='cockpit-cli'\nversion='1.2.3'\n[dependencies]\nhex='0.4'\n",
         );
         write(&source, "cli/src/lib.rs", b"");
         write(&source, "lib/src/lib.rs", b"");
-        let lock = || {
-            let outcome = Command::new(env!("CARGO"))
-                .current_dir(&source)
-                .args(["generate-lockfile", "--offline"])
-                .output()
-                .unwrap();
-            assert!(outcome.status.success(), "{outcome:?}");
+        let cargo = std::path::Path::new(env!("CARGO"));
+        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+        let cargo_path = std::env::join_paths(
+            std::iter::once(cargo.parent().unwrap().to_path_buf())
+                .chain(std::env::split_paths(&inherited_path)),
+        )
+        .unwrap();
+        let lock = |version: &str| {
+            let lock = format!(
+                r#"version = 4
+
+[[package]]
+name = "cockpit-cli"
+version = "1.2.3"
+dependencies = ["hex"]
+
+[[package]]
+name = "companion"
+version = "{version}"
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+"#
+            );
+            write(&source, "Cargo.lock", lock.as_bytes());
         };
         let check = |selected: &str| {
             Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-                .current_dir(workspace)
+                .current_dir(&workspace)
                 .args(["__release-source-quality-preflight", "workspace-versions"])
                 .env("EXPECTED_RELEASE_SOURCE", selected)
+                .env("PATH", &cargo_path)
+                .env("CARGO_HOME", &cargo_home)
                 .env("CARGO_NET_OFFLINE", "true")
                 .output()
                 .unwrap()
@@ -693,24 +732,48 @@ mod archive_source_resolution {
             "lib/Cargo.toml",
             b"[package]\nname='companion'\nversion='1.2.3'\n",
         );
-        lock();
+        lock("1.2.3");
         let initial = commit(&source, "aligned versions");
         let accepted = check(&initial);
         assert!(accepted.status.success(), "{accepted:?}");
+        let version_only = Command::new(env!("CARGO_BIN_EXE_cockpit-release"))
+            .current_dir(&source)
+            .arg("workspace-version")
+            .env("PATH", &cargo_path)
+            .env("CARGO_HOME", &cargo_home)
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        assert!(version_only.status.success(), "{version_only:?}");
+        assert_eq!(version_only.stdout, b"1.2.3\n");
+        assert!(!cargo_home.join("registry").exists());
+        lock("1.2.4");
+        let dirty = check(&initial);
+        assert!(!dirty.status.success());
+        assert!(String::from_utf8_lossy(&dirty.stderr).contains("unchanged Cargo manifests"));
+        let stale_lock = commit(&source, "stale tracked member lock");
+        let stale = check(&stale_lock);
+        assert!(!stale.status.success());
+        assert!(
+            String::from_utf8_lossy(&stale.stderr)
+                .contains("Cargo.lock has workspace package companion at 1.2.4, expected 1.2.3")
+        );
         write(
             &source,
             "lib/Cargo.toml",
             b"[package]\nname='companion'\nversion='1.2.4'\n",
         );
-        lock();
         let mismatched = commit(&source, "changed companion version");
-        let rejected = check(&initial);
-        assert!(!rejected.status.success());
-        assert!(String::from_utf8_lossy(&rejected.stderr).contains("resolved source revision"));
+        let wrong_revision = check(&initial);
+        assert!(!wrong_revision.status.success());
+        assert!(
+            String::from_utf8_lossy(&wrong_revision.stderr).contains("resolved source revision")
+        );
         let rejected = check(&mismatched);
         assert!(!rejected.status.success());
         assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("do not share the version 1.2.3")
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("workspace package companion has version 1.2.4, expected 1.2.3")
         );
     }
 
@@ -811,7 +874,7 @@ fn main() {
                 head_revision: source.clone(),
                 stage: "release".into(),
                 risk: "high".into(),
-                requested_profile: Some("strict".into()),
+                requested_profile: None,
                 changed_paths: vec![MANIFEST.into()],
                 manifest_digest: Digest::sha256_bytes(&source_manifest).to_string(),
                 contract_path: Some(CONTRACT.into()),
@@ -844,7 +907,8 @@ fn main() {
                 assert!(selected.stdout.is_empty());
                 assert!(
                     String::from_utf8_lossy(&selected.stderr)
-                        .contains("retired Python gate runner")
+                        .contains("retired Python gate runner"),
+                    "{selected:?}"
                 );
             } else {
                 assert!(selected.status.success(), "{selected:?}");
@@ -855,7 +919,7 @@ fn main() {
                 &manifest,
                 &GatePlanInput {
                     manifest_digest: Digest::sha256_bytes(b"different manifest").to_string(),
-                    ..route_input
+                    ..route_input.clone()
                 },
             )
             .unwrap();
@@ -867,6 +931,37 @@ fn main() {
             let manifest_error = select("target/plan.json", &plan);
             assert!(!manifest_error.status.success());
             assert!(String::from_utf8_lossy(&manifest_error.stderr).contains("manifest digest"));
+            write(
+                root,
+                "target/route.json",
+                &serde_json::to_vec(&route).unwrap(),
+            );
+
+            let mut incomplete_manifest = manifest.clone();
+            let removable = incomplete_manifest
+                .gates
+                .iter()
+                .position(|gate| {
+                    !manifest
+                        .gates
+                        .iter()
+                        .any(|candidate| candidate.depends_on.contains(&gate.id))
+                })
+                .expect("current manifest contains a leaf");
+            incomplete_manifest.gates.remove(removable);
+            let incomplete = plan_gate_route(&incomplete_manifest, &route_input).unwrap();
+            write(
+                root,
+                "target/route.json",
+                &serde_json::to_vec(&incomplete).unwrap(),
+            );
+            let incomplete_error = select("target/plan.json", &plan);
+            assert!(!incomplete_error.status.success(), "{incomplete_error:?}");
+            assert!(
+                String::from_utf8_lossy(&incomplete_error.stderr)
+                    .contains("complete gate inventory"),
+                "{incomplete_error:?}"
+            );
             write(
                 root,
                 "target/route.json",

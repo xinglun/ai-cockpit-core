@@ -125,7 +125,6 @@ pub(super) fn confirmed_unaffected_cognitive(
         && route.stage == "pull_request"
         && route.contract_path.is_none()
         && route.contract_digest.is_none()
-        && route.selected_profile != "strict"
         && !matches!(route.risk.as_str(), "high" | "critical" | "destructive")
         && receipt["schemaVersion"] == 1
         && receipt["kind"] == "ci_tested_impact"
@@ -272,7 +271,7 @@ mod tests {
                 head_revision: "b".repeat(40),
                 stage: "pull_request".into(),
                 risk: "normal".into(),
-                requested_profile: Some("standard".into()),
+                requested_profile: None,
                 changed_paths: vec!["docs/tutorial.md".into()],
                 manifest_digest: format!("sha256:{}", "e".repeat(64)),
                 contract_path: None,
@@ -342,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn verified_hosted_docs_only_never_prunes_a_mandatory_or_strict_gate() {
+    fn verified_hosted_docs_only_never_prunes_a_mandatory_gate_or_a_release_check() {
         let manifest_bytes = include_bytes!("../../../../tests/ci/repository_gate_manifest.json");
         let manifest = crate::repository_gate_inventory::parse_manifest(manifest_bytes).unwrap();
         let optional = manifest
@@ -362,7 +361,7 @@ mod tests {
                 head_revision: "b".repeat(40),
                 stage: "pull_request".into(),
                 risk: "normal".into(),
-                requested_profile: Some("standard".into()),
+                requested_profile: None,
                 changed_paths: vec!["docs/tutorial.md".into()],
                 manifest_digest: format!("sha256:{:x}", Sha256::digest(manifest_bytes)),
                 contract_path: None,
@@ -400,10 +399,6 @@ mod tests {
         receipt["observation"] =
             json!({"state":"confirmed","baseRevision":"a".repeat(40),"changes":[]});
         assert!(confirmed_unaffected_cognitive(
-            &manifest, optional, &route, &receipt
-        ));
-        route.selected_profile = "strict".into();
-        assert!(!confirmed_unaffected_cognitive(
             &manifest, optional, &route, &receipt
         ));
         route.stage = "release".into();

@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, bail};
-use cockpit_verification::gate_plan::QUALITY_ROUTE_REGRESSION_PHASE;
-use std::ffi::OsString;
+use cockpit_verification::gate_plan::{
+    DOCUMENTATION_ACCEPTANCE_COMMAND, QUALITY_ROUTE_REGRESSION_PHASE, REPOSITORY_PRECHECK_COMMAND,
+};
+use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,14 +24,7 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             &test_executable,
         );
     }
-    let exclusive = [
-        "collaboration_admission-",
-        "collaboration_scenario_matrix-",
-        "cockpit_verification-",
-        "composition-",
-    ]
-    .iter()
-    .any(|prefix| executable_name.starts_with(prefix));
+    let exclusive = requires_exclusive_process_observer(&executable_name);
     let mut test_arguments = Vec::new();
     if exclusive {
         let mut arguments = arguments.into_iter();
@@ -72,11 +67,32 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             return if cfg!(target_os = "linux") { 66 } else { 2 };
         }
     };
+    let timed_observer = cfg!(target_os = "linux")
+        && executable_name
+            .strip_prefix("collaboration_scenario_matrix-")
+            .is_some_and(|suffix| {
+                suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+    let lock_started = timed_observer.then(|| {
+        eprintln!("COCKPIT_OBSERVER_LOCK:begin");
+        std::time::Instant::now()
+    });
     let lock_result = if exclusive {
         lock.lock()
     } else {
         lock.lock_shared()
     };
+    if let Some(started) = lock_started {
+        let outcome = if lock_result.is_ok() {
+            "acquired"
+        } else {
+            "failed"
+        };
+        eprintln!(
+            "COCKPIT_OBSERVER_LOCK:{outcome}:{}",
+            started.elapsed().as_millis()
+        );
+    }
     if let Err(error) = lock_result {
         eprintln!(
             "lock process observer file {}: {error}",
@@ -100,6 +116,21 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     run_observed_child(&mut command, &test_executable)
 }
 
+pub(crate) fn requires_exclusive_process_observer(target_or_executable: &str) -> bool {
+    [
+        "collaboration_admission",
+        "collaboration_scenario_matrix",
+        "cockpit_verification",
+        "composition",
+    ]
+    .iter()
+    .any(|target| {
+        target_or_executable
+            .strip_prefix(target)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+    })
+}
+
 fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) -> bool {
     let name = executable_name
         .strip_suffix(".exe")
@@ -108,6 +139,24 @@ fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) ->
         .strip_prefix("repository_prechecks_regression-")
         .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
+        return true;
+    }
+    let registered = match name {
+        "cockpit-repository-prechecks" => Some(REPOSITORY_PRECHECK_COMMAND.as_slice()),
+        "ai-cockpit" => Some(DOCUMENTATION_ACCEPTANCE_COMMAND.as_slice()),
+        _ => None,
+    };
+    if registered.is_some_and(|command| {
+        command
+            .iter()
+            .position(|token| *token == "--")
+            .is_some_and(|boundary| {
+                command[boundary + 1..]
+                    .iter()
+                    .map(|token| OsStr::new(*token))
+                    .eq(arguments.iter().map(OsString::as_os_str))
+            })
+    }) {
         return true;
     }
     match (name, arguments) {

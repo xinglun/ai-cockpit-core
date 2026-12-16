@@ -581,3 +581,83 @@ fn committed_core_source_policy_enforces_git_process_budget() {
         "Git starts (total, cat-file): Core {core_starts:?}, red policy {red_starts:?}, unbatched control {unbatched_starts:?}; Core limits ({MAX_GIT_STARTS}, {MAX_CAT_FILE_STARTS})"
     );
 }
+
+#[test]
+fn committed_workflow_rejects_rustup_toolchain_drift_at_every_env_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.name", "Policy fixture"]);
+    git(root, &["config", "user.email", "fixture@example.invalid"]);
+    for name in ["cockpit-cli", "cockpit-verification"] {
+        let package = root.join("crates").join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\n"),
+        )
+        .unwrap();
+    }
+    let manifest = root.join("tests/ci/repository_gate_manifest.json");
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest,
+        include_str!("../../../tests/ci/repository_gate_manifest.json"),
+    )
+    .unwrap();
+    let path = root.join(".github/workflows/verify.yml");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"7.5.3\"\n",
+    )
+    .unwrap();
+    let steps = "    steps:\n      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772\n        with: {toolchain: '7.5.3'}\n      - run: cargo test --locked\n";
+    let workflow = |top: &str, job: &str, step: &str| {
+        format!("{top}jobs:\n  renamed_verification:\n{job}{steps}{step}")
+    };
+    fs::write(&path, workflow("", "", "")).unwrap();
+    let base = commit(root);
+    let positive = check(root, &base, &base);
+    assert!(positive.status.success(), "{positive:?}");
+    let positives = [
+        workflow("env: {RUSTUP_TOOLCHAIN: '7.5.3'}\n", "", ""),
+        workflow("", "    env: {RUSTUP_TOOLCHAIN: '7.5.3'}\n", ""),
+        workflow(
+            "",
+            "",
+            "        env:\n          RUSTUP_TOOLCHAIN: >-\n            7.5.3\n",
+        ),
+    ];
+    for source in positives {
+        fs::write(&path, source).unwrap();
+        let accepted = commit(root);
+        assert!(check(root, &base, &accepted).status.success());
+    }
+    let negatives = [
+        workflow("env: {RUSTUP_TOOLCHAIN: '7.5.4'}\n", "", ""),
+        workflow("", "    env: {RUSTUP_TOOLCHAIN: 'stable'}\n", ""),
+        workflow(
+            "",
+            "",
+            "        env:\n          \"RUSTUP_\\u0054OOLCHAIN\": '${{ inputs.channel }}'\n",
+        ),
+    ];
+    for source in negatives {
+        fs::write(&path, &source).unwrap();
+        let rejected = commit(root);
+        for comparison in [&base, &rejected] {
+            let output = check(root, comparison, &rejected);
+            assert!(
+                !output.status.success(),
+                "wrong effective Rustup pin was not rejected: {source}\n{output:?}"
+            );
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                diagnostic.contains("RUSTUP_TOOLCHAIN")
+                    && diagnostic.contains("committed channel 7.5.3"),
+                "{diagnostic}"
+            );
+        }
+    }
+}

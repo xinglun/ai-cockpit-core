@@ -606,6 +606,8 @@ fn current_binding(
 
 #[path = "hosted_handoff_publication_rule.rs"]
 mod hosted_handoff_publication_rule;
+#[path = "hosted_scan_lock.rs"]
+mod hosted_scan_lock;
 
 use hosted_handoff_publication_rule::may_publish_hosted_handoff;
 
@@ -674,13 +676,32 @@ pub(crate) fn recheck_after_start(
     caller: Option<&TaskAuthorizationCaller>,
     observe: &HostedHandoffObserver<'_>,
 ) -> Option<HostedHandoffRecheck> {
-    let deadline = Instant::now() + super::SCAN_BUDGET;
+    const HOSTED_WORKER_BUDGET: Duration = Duration::from_secs(5);
+    let deadline = Instant::now() + HOSTED_WORKER_BUDGET;
+    cockpit_git::with_observation_deadline(deadline, || {
+        recheck_hosted_work_within(root, current_work_item, runtime, caller, observe, deadline)
+    })
+}
+
+fn recheck_hosted_work_within(
+    root: &Path,
+    current_work_item: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    observe: &HostedHandoffObserver<'_>,
+    deadline: Instant,
+) -> Option<HostedHandoffRecheck> {
+    let common_dir = GitRepository::observe_worktree_common_dir(root).ok()?;
+    let store = DiscoveryStore::open_existing(&common_dir, Lane::Hosted).ok()??;
     let layout = crate::status_projection::discover_worktree_layout(root).ok()?;
-    let _lock = super::try_repo_scan_lock(&layout.primary).ok()??;
-    let topology =
-        cockpit_git::with_read_only_observation(|| GitRepository::discover(root)?.topology())
-            .ok()?;
-    let store = DiscoveryStore::open_existing(&topology.common_dir, Lane::Hosted).ok()??;
+    if GitRepository::observe_worktree_common_dir(&layout.primary).ok()? != common_dir {
+        return None;
+    }
+    let _lock =
+        hosted_scan_lock::acquire_until(deadline, || super::try_common_scan_lock(&common_dir))?;
+    if GitRepository::observe_worktree_common_dir(&layout.primary).ok()? != common_dir {
+        return None;
+    }
     let refresh = |hint: &HostedBinding| {
         if !layout.paths.contains(&hint.original_root) {
             return None;
@@ -691,7 +712,7 @@ pub(crate) fn recheck_after_start(
             })
         })
         .ok()?;
-        (binding == *hint && common == topology.common_dir).then_some((review, git))
+        (binding == *hint && common == common_dir).then_some((review, git))
     };
     let mut current = None;
     let hint = find_resume_candidate(&store, current_work_item, deadline, |hint| {
@@ -723,7 +744,13 @@ pub(crate) fn recheck_after_start(
         observed,
         crate::usage::lifecycle_now(),
     );
-    refresh(&hint)?;
+    if !hosted_handoff_publication_rule::may_record_bound_background_observation!(
+        Instant::now() < deadline,
+        refresh(&hint).is_some()
+    ) || Instant::now() >= deadline
+    {
+        return None;
+    }
     let recorded = store
         .write_hosted_observation(&hint.work_item_id, &stored)
         .is_ok();

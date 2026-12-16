@@ -60,6 +60,8 @@ fn out_of_scope_change_is_stopped_before_spawn_and_same_intent_amendment_recover
     );
     let output = invoke(&[
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",

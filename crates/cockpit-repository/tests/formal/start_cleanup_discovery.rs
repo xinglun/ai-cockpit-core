@@ -8,7 +8,7 @@ mod page_visit_rule;
 mod rule;
 
 use page_visit_rule::{PageVisit, cleanup_observation_page_visit};
-use rule::may_schedule_start_cleanup;
+use rule::{finish_start_and_schedule_cleanup, may_schedule_start_cleanup};
 
 verus! {
     #[verifier::external_type_specification]
@@ -16,10 +16,19 @@ verus! {
 
     fn cleanup_schedule_decision(prepare: bool, checkpointed: bool) -> (schedule: bool)
         ensures
-            !prepare ==> schedule,
-            prepare ==> schedule == checkpointed,
+            schedule == (prepare && checkpointed),
     {
         may_schedule_start_cleanup!(prepare, checkpointed)
+    }
+
+    fn current_start_reply_is_not_conditioned_on_cleanup(
+        reply: u64, prepare: bool, checkpointed: bool,
+    ) -> (out: (u64, bool))
+        ensures
+            out.0 == reply,
+            out.1 == (prepare && checkpointed),
+    {
+        finish_start_and_schedule_cleanup!(reply, prepare, checkpointed)
     }
 
     fn expired_observation_cannot_spawn(has_time_remaining: bool) -> (can_spawn: bool)
@@ -37,6 +46,22 @@ verus! {
         cleanup_observation_page_visit!(exhausted, attempted)
     }
 
+    fn cleanup_scan_respects_locked_namespace(same_common_dir: bool, unexpired: bool) -> (may_read: bool)
+        ensures
+            may_read == (same_common_dir && unexpired),
+    {
+        page_visit_rule::cleanup_scan_may_read_locked_namespace!(same_common_dir, unexpired)
+    }
+
+    #[cfg(cockpit_verus_cleanup_locked_namespace_negative)]
+    fn stale_or_expired_namespace_can_be_read() {
+        let changed = cleanup_scan_respects_locked_namespace(false, true);
+        let expired = cleanup_scan_respects_locked_namespace(true, false);
+        proof {
+            assert(changed || expired);
+        }
+    }
+
     #[cfg(cockpit_verus_cleanup_budget_negative)]
     fn expired_observation_can_spawn() {
         let can_spawn = expired_observation_cannot_spawn(false);
@@ -49,8 +74,9 @@ verus! {
     #[cfg(cockpit_verus_negative)]
     fn a_prepared_start_can_schedule_before_checkpoint() {
         let scheduled = cleanup_schedule_decision(true, false);
+        let drafted = cleanup_schedule_decision(false, false);
         proof {
-            assert(scheduled);
+            assert(scheduled || drafted);
         }
     }
 }

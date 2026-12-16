@@ -2630,7 +2630,7 @@ fn work_item_status_in_view(
         safe_actions = vec!["read_outcome".into()];
     } else if !archived {
         use super::lifecycle_lock_guard::ordinary_finish::{self, Observation};
-        match ordinary_finish::observe(&root, work_item_id, Some(runtime)) {
+        match ordinary_finish::observe_for_status(&root, work_item_id, Some(runtime)) {
             Ok(Observation::Absent | Observation::Complete) => {}
             Ok(Observation::Pending) => {
                 completion_domains.insert("workResult".into(), "pending".into());
@@ -2679,6 +2679,23 @@ fn work_item_status_in_view(
                 safe_actions = vec!["stop".into()];
                 diagnostics.push(ordinary_finish::INVALIDATED.into());
             }
+            Err(ObserverError::State { message, .. })
+                if message == "verification_publication_busy" =>
+            {
+                governance_state = if governance_state == "red" {
+                    "red"
+                } else {
+                    "yellow"
+                }
+                .into();
+                activity_health = "waiting".into();
+                blocking = true;
+                governance_permissions.retain(|permission| permission != "review_evidence");
+                completion_domains.insert("workResult".into(), "pending".into());
+                completion_domains.insert("review".into(), "required".into());
+                safe_actions = vec!["stop".into()];
+                diagnostics.push("ordinary_finish_publication_busy: a current writer holds this Work Item; recheck after it releases the lock. Do not resend the operation. Independent Work Items can continue.".into());
+            }
             Err(error) => {
                 lifecycle_phase = "unknown".into();
                 governance_state = "red".into();
@@ -2722,6 +2739,28 @@ fn work_item_status_in_view(
         governance_permissions = vec!["read_status".into(), "read_outcome".into()];
         safe_actions = vec!["read_outcome".into()];
         diagnostics.push(format!("{code}: preserve the original evidence; no same-Work-Item retry, cleanup, or close is available. Independent work requires a fresh Work Item and normal authorization."));
+    }
+    if !archived
+        && !historical
+        && lifecycle_phase == "implementation_active"
+        && safe_actions.iter().any(|action| action == "run_preflight")
+    {
+        match super::lifecycle::prepared_retry_hold(&root, work_item_id, &contract.repository_id) {
+            Ok(None) => {}
+            hold => {
+                let cause = match hold {
+                    Ok(Some(cause)) => cause,
+                    _ => "prepared_start_retry_observation_unavailable",
+                };
+                governance_state = "red".into();
+                activity_health = "waiting".into();
+                blocking = true;
+                blockers.push(cockpit_protocol::PREPARED_START_RETRY_HOLD_BLOCKER.into());
+                blockers.push(cause.into());
+                diagnostics.push(format!("{cause}: prepared start is paused. Resolve the original blocker before explicitly retrying this Work Item; independent work may continue."));
+                safe_actions.insert(0, "resolve_blockers".into());
+            }
+        }
     }
     if summary["activationRecovery"]["historicalTransitionAuthentication"] == "unknown" {
         unknowns.push("historical_transition_authentication_unknown".into());

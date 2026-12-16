@@ -55,8 +55,24 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
             Digest::sha256_bytes(&body).as_str().as_bytes(),
         )
         .unwrap();
+    #[cfg(unix)]
+    let inherited_descriptor = {
+        let name = format!("{}.lock", key(&running.attempt_id));
+        let display = storage.display.with_file_name("locks").join(&name);
+        let independent = open_cap_existing_nofollow(&storage.locks, &name, &display).unwrap();
+        assert!(matches!(
+            independent.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        owner.0.try_clone().unwrap()
+    };
     drop(owner);
-    let recovered = storage.attempt_lock(&running.attempt_id).unwrap().unwrap();
+    let recovered = storage
+        .attempt_lock(&running.attempt_id)
+        .unwrap()
+        .expect("the previous scope owner relinquished the lock");
+    #[cfg(unix)]
+    drop(inherited_descriptor);
     let persisted = storage.claims().unwrap().pop().unwrap();
     assert_eq!(persisted, running);
     let may_have_released = storage.may_have_released(&persisted).unwrap();
@@ -66,6 +82,34 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
         may_have_released,
         false
     ));
+    for (parent_absent, armed, exact_predecessor, expected) in [
+        (false, false, false, false),
+        (false, false, true, false),
+        (false, true, false, false),
+        (false, true, true, false),
+        (true, false, false, false),
+        (true, false, true, false),
+        (true, true, false, false),
+        (true, true, true, true),
+    ] {
+        assert_eq!(
+            may_prepare_deferred_scope_successor!(parent_absent, armed, exact_predecessor),
+            expected,
+            "deferred successor: parent_absent={parent_absent}, armed={armed}, exact_predecessor={exact_predecessor}"
+        );
+    }
+    for (retained_predecessor, successor_terminal, expected) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        assert_eq!(
+            may_retire_deferred_scope_predecessor!(retained_predecessor, successor_terminal),
+            expected,
+            "deferred predecessor: retained_predecessor={retained_predecessor}, successor_terminal={successor_terminal}"
+        );
+    }
     let independent = sample("WI-C");
     assert!(independent.conflict(&persisted).is_none());
     let mut overlap = sample("WI-B");
@@ -86,18 +130,22 @@ fn durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock() {
 
 #[test]
 fn composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff() {
+    let unknown = CoordinationError::RecoveryRequired("unknown deferred proof".into());
+    assert!(crate::composition_scope_conflict_response(&unknown.into(), "WI-B").is_none());
     for human_action_required in [false, true] {
         let error = CoordinationError::CompositionScopeConflict {
             subject: "participant WI-A".into(),
             owning_work_item_id: "WI-A".into(),
             owning_attempt_id: "A-running-attempt".into(),
             owning_worktree: "owner/worktree with spaces".into(),
+            deferred_retry_refusal: None,
             human_action_required,
         };
         let response = crate::composition_scope_conflict_response(&error.into(), "WI-B").unwrap();
         assert!(crate::composition_invocation_refused(&response));
         assert!(response.get("result").is_none());
         let status = &response["invocationStatus"];
+        assert!(status.get("deferredRetryReason").is_none());
         assert_eq!(status["reason"], "composition_scope_conflict");
         assert_eq!(status["signal"], "red");
         assert_eq!(status["workItemId"], "WI-B");

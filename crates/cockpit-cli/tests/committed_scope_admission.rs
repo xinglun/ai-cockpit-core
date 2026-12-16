@@ -114,6 +114,8 @@ fn candidate_with_scope(
     cli_ok(root, &["attach"]);
     let mut args = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         ID,
         "--intent",
@@ -665,6 +667,7 @@ fn assert_checklist_scope_amendments(surface: &str) {
     const CHECK: &str = "crates/cockpit-repository/src/execution_checklist.rs";
     const HELP: &str = "docs/reference/commands.md";
     const HELP_TREE: &str = "docs/reference/**";
+    const PARITY_LEDGER: &str = "docs/reference/reference-parity.ja.md";
     let (repo, _, _) = candidate_with_scope("owned.txt", false, "git diff --check", &[], |root| {
         fs::create_dir_all(root.join("tests/ci")).unwrap();
         fs::write(
@@ -693,13 +696,17 @@ fn assert_checklist_scope_amendments(surface: &str) {
             }}),
         );
     };
-    let assert_checklist = |pre_push: &[&str], help: bool| {
+    let assert_checklist = |pre_push: &[&str], help: bool, documentation: &str| {
         let result = if surface == "cli" {
             cli_ok(root, &["preflight", "--contract", CONTRACT])
         } else {
             mcp(root, "preflight", json!({"contract": CONTRACT}))
         };
         let checks = &result["executionChecklist"];
+        assert_eq!(
+            checks["documentation"], documentation,
+            "{surface}: {result}"
+        );
         assert!(checks["gatePreparationAdvisory"].is_null(), "{result}");
         assert_eq!(
             checks["publicHelpPreparation"]["gateId"].as_str(),
@@ -719,24 +726,43 @@ fn assert_checklist_scope_amendments(surface: &str) {
     };
 
     if surface == "cli" {
-        assert_checklist(&[], false);
+        assert_checklist(&[], false, "not_applicable");
     }
     amend(
         "expand-checklist-scope",
         &["owned.txt", CHECK, HELP_TREE],
         &["unrelated.txt"],
     );
-    assert_checklist(&["projection_lifecycle"], true);
+    assert_checklist(
+        &[
+            "collaboration_scenario_matrix_pre_push",
+            "projection_lifecycle",
+        ],
+        true,
+        "not_applicable",
+    );
     amend(
         "exclude-checklist-help",
         &["owned.txt", CHECK, HELP_TREE],
         &[HELP_TREE],
     );
-    assert_checklist(&["projection_lifecycle"], false);
+    assert_checklist(&["projection_lifecycle"], false, "not_applicable");
     amend(
         "narrow-checklist-scope",
         &["owned.txt", HELP],
         &["unrelated.txt"],
     );
-    assert_checklist(&[], true);
+    assert_checklist(&[], true, "not_applicable");
+    amend(
+        "admit-exact-parity-ledger",
+        &["owned.txt", PARITY_LEDGER],
+        &["unrelated.txt"],
+    );
+    assert_checklist(&[], false, "required");
+    amend(
+        "exclude-exact-parity-ledger",
+        &["owned.txt", PARITY_LEDGER],
+        &[HELP_TREE],
+    );
+    assert_checklist(&[], false, "not_applicable");
 }

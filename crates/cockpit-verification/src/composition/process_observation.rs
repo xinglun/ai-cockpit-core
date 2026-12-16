@@ -890,7 +890,7 @@ pub(super) fn linux_process_ancestor_ids(
 pub(super) fn verifier_process_using_worktree(worktree: &Path) -> Result<Option<u32>, String> {
     let worktree = fs::canonicalize(worktree).map_err(|error| error.to_string())?;
     let user_id = unsafe { libc::getuid() }.to_string();
-    let mut command = Command::new("lsof");
+    let mut command = Command::new("/usr/sbin/lsof");
     command
         .args(["-nP", "-Fpn", "-a", "-u", &user_id, "+D"])
         .arg(&worktree);

@@ -19,6 +19,7 @@ pub(super) enum EnvironmentDriftMode {
 pub(super) enum ToolCall<'a> {
     Status,
     RepositoryObserve,
+    ProjectRuleSubmit(&'a str),
     GitlabMergeObserve(std::num::NonZeroU64),
     CapabilityShow {
         surface: Option<&'a str>,
@@ -99,6 +100,7 @@ impl ToolCall<'_> {
         match self {
             Self::Status => ToolName::Status,
             Self::RepositoryObserve => ToolName::RepositoryObserve,
+            Self::ProjectRuleSubmit(_) => ToolName::ProjectRuleSubmit,
             Self::GitlabMergeObserve(..) => ToolName::GitlabMergeObserve,
             Self::CapabilityShow { .. } => ToolName::CapabilityShow,
             Self::KnowledgeQuery(..) => ToolName::KnowledgeQuery,
@@ -261,6 +263,15 @@ pub(super) fn decode_tool_arguments(
         None
     };
     match tool {
+        ToolName::ProjectRuleSubmit => {
+            if object.get("apply").and_then(Value::as_bool) != Some(true) {
+                return Err("project_rule_submit requires explicit apply=true".into());
+            }
+            Ok(DecodedTool {
+                caller: None,
+                call: ToolCall::ProjectRuleSubmit(require_string(object, "workItemId", name)?),
+            })
+        }
         ToolName::WorkItemGet | ToolName::WorkItemValidate => {
             let id = require_exactly_one_string(object, WI_ID_KEYS, name)?;
             Ok(DecodedTool {
@@ -1317,6 +1328,10 @@ mod tests {
         let cases = [
             (ToolName::Status, json!({})),
             (ToolName::RepositoryObserve, json!({})),
+            (
+                ToolName::ProjectRuleSubmit,
+                json!({"workItemId":"WI-RULE","apply":true}),
+            ),
             (ToolName::WorkItemList, json!({})),
             (ToolName::GitlabMergeObserve, json!({(OBSERVE_IID):7})),
             (

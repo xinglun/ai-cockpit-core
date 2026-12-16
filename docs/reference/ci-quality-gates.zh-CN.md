@@ -13,16 +13,7 @@ verificationGate: docs_acceptance
 
 # CI Contract 感知质量门
 
-AI Cockpit 使用资源感知的质量路由。路由是动态的，并不意味着每次变更
-都无条件执行最昂贵的检查：
-
-- `light`：文档-only 变更的聚焦检查；
-- `standard`：增加源码、测试和 workspace 检查；
-- `strict`：治理、workflow、release-owned、高风险和未知表面必须使用。
-
-阶段下限和风险升级可以提高 profile。请求的 profile 只能升级自动结果，
-不能降低它。规范 manifest 仍然定义命令清单；route receipt 绑定 manifest、
-Git base/head、变更路径、Contract 路径/摘要和有序 gate ID。
+开发 CI 根据实际 Git 差异和门禁清单登记的依赖选择检查。路由回执绑定清单、Git 基线和候选提交、变更路径、Contract 路径和摘要，以及按序排列的门禁 ID。无法确认影响范围时保守扩大，不当作跳过。Release 独立全量重跑，不复用开发结果。详见 [CI 与 Release 证据](ci-release-evidence.zh-CN.md)。
 
 首次对 Pull Request 启用此工作流前，受信的基准提交必须已包含 Rust
 `__resolve-work-item` 命令。CI 从该固定基准构建并检查解析器。
@@ -30,7 +21,7 @@ Pull Request 不能提供用于检查自身的解析器。
 
 ## Rust 原生路由与门禁
 
-对于存在 active Contract 的 standard/strict Pull Request，CI 在执行仓库命令
+对于存在 active Contract 的 Pull Request，CI 在执行仓库命令
 前运行只读 Rust gate：
 
 ```text
@@ -69,8 +60,7 @@ Contract 时，route 使用 Contract 记录的 base revision，
 
 Pull Request 运行共享 workflow/PR 并发组，并且只对 Pull Request 事件启用
 `cancel-in-progress`。因此同一 PR 的新提交会取代旧运行；`main` push 和不可变的
-release workflow 不会被这条策略取消。动态 route 先在一个轻量 job 中规划；文档-only
-的 `light` route 会跳过 Windows workspace job，`standard` 和 `strict` route 仍运行该 job。这是成本选择，不会降低所选 profile 的必需检查。
+release workflow 不会被这条策略取消。首个任务负责计算路由。只有已验证的平台选测确认无影响，才跳过 Windows 和 V1 oracle；选测失败时保留保守回退，不能记为通过。
 
 选择 gate 之前，route 会在 active Work Item Summary 存在时检查它。`checkpointed` 或
 `finish_ready` 必须恰好有一个 checkpoint，`finish_ready` 还必须有绿色 preflight。
@@ -86,6 +76,11 @@ post-finalize evidence。
 普通门禁命令与 Cargo 包分组都有各自的时间限制。Linux 门禁步骤与整个作业的期限
 分别由[质量工作流](../../.github/workflows/ci.yml)定义。门禁超时会记录门禁 ID 和诊断
 并判失败，不会将缺少证据的依赖检查视为通过。
+
+普通 PR 中，如果无法从实际被测的改动确认包的归属，必须检查整个工作区，
+Linux 仓库门禁与工作区测试会在不同的运行器上执行。必需检查仍叫 `quality`，
+只有两路都通过，并且回执对应同一源码、计划、工作流运行和尝试编号，才会发布完整证据。
+只验受影响包的路径和 Work Item 路径保持原样；Release 仍独立运行全量检查。
 
 如果 workspace package tests 失败，package receipt 会记录失败包、退出码和有界诊断尾部，gate receipt
 也会携带这些事实，供第一次恢复尝试直接定位。`reference_inventory_mismatch` 只保留给 canonical
@@ -126,9 +121,21 @@ decision；这些可变记录仍只由 lifecycle 命令产生。
 
 CI `route` 在共享 Rust 编译前执行 `tests/ci/repository-prechecks/Cargo.toml` 的 Rust 启动器。release 输入计划先检查工作流源码，release preflight 在构建路由工具前检查精确不可变的 release-source；复用来源本身的现有检查，旧源码不要求包含新包装脚本。hosted 声明命令前使用同一前置门。规范 manifest 保留全部既有门禁并增加廉价前置门及其回归；每个所选门禁传递依赖此前置门。失败会阻止依赖命令，不能算覆盖通过；源码、manifest、route 和命令绑定不变，旧或外来的成功报表不是隐式复用授权。
 
-`windows-runtime-suites` 将全部十三条原 Rust 命令分到隔离的 `boundaries` 与 `repository-library` 两组，`max-parallel: 2`、`fail-fast: false`，每条恰好执行一次，包括完整 repository lib 和严格 workspace Clippy，不用子集代替完整覆盖。仅成功后写入的标记绑定分组、仓库、本次 run／attempt 及原 source／tested receipt；失败时仍上传诊断 revision。稳定的 `windows-runtime` 检查必须确认整个矩阵成功且两个同轮原生材料／成功标记一致。缺失、失败、取消或外来材料均拒绝报绿；light 路由跳过 Windows。不增加测试结果缓存、action 或凭据。
+`windows-runtime-suites` 只申请一台 Windows runner。入选的 `boundaries`、`repository-library-lifecycle` 和 `repository-library-remaining` 由本机隔离分片执行；只有确认 CPU 和内存够用才开第二个槽位。只有一个槽位时，仍会跑完所有入选角色。无法确认影响范围就跑全三项，`windows-runtime` 核对每个角色本次尝试的成功凭证；缺失、失败、取消或其他运行的结果都不计入。
 
 只用等价真实 CI 比较收益：相同路由、全部命令、runner／toolchain 和源码／原生材料通道，记录 route、quality、两分组和汇总耗时，以及端到端与 runner 累计时间。隔离分组可能重复编译。结构并行已实现，实际提速与成本在可比、已授权 hosted 证据出现前仍未测量；不能拿实现任务与纯文档收尾互相充当基线。
+
+## 查看普通托管 CI 的诊断
+
+普通 Linux 质量作业、Mac 工作区分组和 Windows 套件汇总在原生摘要工具可用时，会列出
+已观察的阶段。失败时指出跟踪范围内第一个**已确认失败**的阶段。跳过、取消或未观察
+都不算通过；未确认的测试提交也不能用工作流候选提交代替。摘要用于定位问题，不能
+代替作业回执，也不是发布通过的证明。
+
+已提交源码的门禁会检查 Rust 安装参数和 workflow、job、step 三层 YAML 中解码后的
+`RUSTUP_TOOLCHAIN`。若显式覆盖，必须与已提交的 `rust-toolchain.toml` channel 完全
+一致；也可以不覆盖。Mac 原生工具核验后选择成对的 Cargo 和 Rustc，不受这一 YAML
+规则限制。
 
 ## 托管工作项的准入配置
 

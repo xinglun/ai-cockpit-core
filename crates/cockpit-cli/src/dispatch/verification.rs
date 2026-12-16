@@ -1,5 +1,29 @@
 use super::*;
 
+fn verification_failure_label(
+    result: &cockpit_verification::VerificationResult,
+    execution_records: &[cockpit_verification::VerificationExecutionRecord],
+) -> String {
+    let mut candidates = execution_records
+        .iter()
+        .filter(|record| record.node_id == result.node_id);
+    let observation = match (result.reused, candidates.next(), candidates.next()) {
+        (false, Some(record), None) if !record.passed && record.timed_out => "timed out".into(),
+        (false, Some(record), None) if !record.passed && !record.spawned => {
+            "process did not start".into()
+        }
+        (false, Some(record), None) if !record.passed => {
+            match (record.termination_signal, record.exit_code) {
+                (Some(signal), None) => format!("terminated by signal {signal}"),
+                (None, Some(code)) if code != 0 => format!("exited with code {code}"),
+                _ => "process failure cause unconfirmed".into(),
+            }
+        }
+        _ => "process failure cause unconfirmed".into(),
+    };
+    format!("{} ({observation})", result.node_id)
+}
+
 pub(super) fn run_verification_command(
     command: CommandKind,
     runtime_context: RuntimeContext,
@@ -57,6 +81,13 @@ pub(super) fn run_verification_command(
         other => VerificationStage::parse(other).map_err(|error| anyhow::anyhow!(error))?,
     };
     let root = std::fs::canonicalize(&repo).context("canonicalize repository")?;
+    let implementer = if plan_only && stage == VerificationStage::Task && !archived_recovery {
+        work_item.as_deref().and_then(|id| {
+            cockpit_repository::LinkedImplementerRecipient::capture(&root, id, task_caller.as_ref())
+        })
+    } else {
+        None
+    };
     if plan_only
         && stage == VerificationStage::Task
         && !archived_recovery
@@ -67,7 +98,7 @@ pub(super) fn run_verification_command(
         && timeout_seconds.is_none()
         && base_revision.is_none()
         && let (Some(work_item_id), [node_id]) = (work_item.as_deref(), node.as_slice())
-        && let Some(plan) = cockpit_repository::try_plan_current_declared_local_node(
+        && let Some(mut plan) = cockpit_repository::try_plan_current_declared_local_node(
             &root,
             work_item_id,
             node_id,
@@ -75,6 +106,9 @@ pub(super) fn run_verification_command(
             task_caller.as_ref(),
         )?
     {
+        if let Some(recipient) = implementer {
+            recipient.annotate(&runtime_context, task_caller.as_ref(), &mut plan);
+        }
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
@@ -218,6 +252,11 @@ pub(super) fn run_verification_command(
         && !archived_recovery
         && let Err(rejection) = cockpit_repository::check_declared_verification_preconditions(
             cockpit_repository::DeclaredVerificationPreflightInput {
+                purpose: if plan_only {
+                    cockpit_repository::DeclaredVerificationPurpose::PlanOnly
+                } else {
+                    cockpit_repository::DeclaredVerificationPurpose::Execute
+                },
                 root: &root,
                 work_item_id,
                 runtime: &runtime_context,
@@ -478,7 +517,7 @@ pub(super) fn run_verification_command(
             .iter()
             .filter(|node| node["action"] == "reuse")
             .count();
-        let plan = ::serde_json::json!({
+        let mut plan = ::serde_json::json!({
             "coverageManifest": coverage_manifest,
             "declaredCoverage": declared_coverage,
             "requests": requests.iter().zip(&planned_nodes).map(|(request, node)| ::serde_json::json!({
@@ -505,6 +544,9 @@ pub(super) fn run_verification_command(
                 .unwrap_or(cockpit_verification::DEFAULT_EXECUTION_SECONDS),
             "plannedNodes": planned_nodes,
         });
+        if let Some(recipient) = implementer {
+            recipient.annotate(&runtime_context, task_caller.as_ref(), &mut plan);
+        }
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
@@ -961,7 +1003,7 @@ pub(super) fn run_verification_command(
             .results
             .iter()
             .filter(|result| !result.passed)
-            .map(|result| format!("{} ({})", result.node_id, result.reason))
+            .map(|result| verification_failure_label(result, &run.receipt.execution_records))
             .collect::<Vec<_>>();
         if work_item.is_some() {
             let failure_coverage_description = serde_json::to_string(&json!({

@@ -73,7 +73,7 @@ fn cockpit_cli_version(metadata: &[u8]) -> Result<String, Box<dyn Error>> {
 }
 
 pub(crate) fn workspace_version() -> Result<String, Box<dyn Error>> {
-    cockpit_cli_version(&cargo_metadata()?)
+    Ok(cockpit_release::version_consistency::validate_workspace_versions(Path::new("."))?.version)
 }
 
 fn cargo_metadata() -> Result<Vec<u8>, Box<dyn Error>> {
@@ -376,6 +376,18 @@ pub(crate) fn run_smoke_archive(dist: &Path, target: &str) -> Result<ExitCode, B
         }
         let status = command.status()?;
         if !status.success() {
+            crate::ci_failure_record::record(
+                if argument == "--version" {
+                    "archive_version"
+                } else {
+                    "archive_help"
+                },
+                Some(target.rust_target),
+                "command_failed",
+                status.code(),
+                &[],
+                false,
+            );
             eprintln!("staged Runtime {argument} failed: {status}");
             return Ok(ExitCode::from(
                 status

@@ -3,6 +3,7 @@ use std::{
     collections::BTreeSet,
     fs,
     fs::OpenOptions,
+    io::{Read, Seek},
     path::Path,
     process::{Child, Command},
     sync::atomic::{AtomicU64, Ordering},
@@ -131,7 +132,7 @@ fn linked_attachment_bootstrap_allows_native_mcp_work_item_start() {
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":61,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":work_item,
                 "taskCaller":{"schemaVersion":1,"actor":"agent:fixture","authoritySource":"conversation:fixture","assurance":"self_declared"},
                 "intent":"attach a fresh Git-linked worktree",
@@ -206,7 +207,29 @@ fn lifecycle_lock_file(root: &std::path::Path, work_item_id: &str) -> std::fs::F
         .expect("open lifecycle lock")
 }
 
-fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
+fn lifecycle_child_diagnostics(log: &mut fs::File) -> String {
+    const LIMIT: u64 = 16 * 1024;
+    let mut bytes = Vec::new();
+    if let Err(error) = log
+        .rewind()
+        .and_then(|()| log.take(LIMIT + 1).read_to_end(&mut bytes))
+    {
+        return format!("[lifecycle subprocess log unavailable: {error}]");
+    }
+    let truncated = bytes.len() > LIMIT as usize;
+    bytes.truncate(LIMIT as usize);
+    format!(
+        "[lifecycle subprocess log]\n{}{}",
+        String::from_utf8_lossy(&bytes),
+        if truncated {
+            "\n[diagnostic truncated]"
+        } else {
+            ""
+        }
+    )
+}
+
+fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path, log: &mut fs::File) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         match fs::read_to_string(path) {
@@ -215,8 +238,12 @@ fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
             Err(error) => panic!("read lifecycle operation result: {error}"),
         }
         if let Some(status) = child.try_wait().expect("inspect lifecycle subprocess") {
-            return fs::read_to_string(path)
-                .unwrap_or_else(|error| panic!("lifecycle subprocess exited {status}: {error}"));
+            return fs::read_to_string(path).unwrap_or_else(|error| {
+                panic!(
+                    "lifecycle subprocess exited {status}: {error}\n{}",
+                    lifecycle_child_diagnostics(log)
+                )
+            });
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -226,7 +253,10 @@ fn wait_for_lifecycle_lock_result(child: &mut Child, path: &Path) -> String {
     child
         .wait()
         .expect("reap over-deadline synthetic subprocess");
-    panic!("lifecycle subprocess supplied no result before the test deadline");
+    panic!(
+        "lifecycle subprocess supplied no result before the test deadline\n{}",
+        lifecycle_child_diagnostics(log)
+    );
 }
 
 fn publish_lifecycle_fixture_result(path: &Path, result: String) {
@@ -344,7 +374,18 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
     let original_contract = fs::read(&contract).expect("original Contract bytes");
     let lock = lifecycle_lock_file(root, work_item_id);
     lock.lock().expect("hold lifecycle lock in parent process");
+    let mut child_log = tempfile::tempfile().expect("isolated lifecycle subprocess log");
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
+        .stdout(
+            child_log
+                .try_clone()
+                .expect("clone lifecycle log for stdout"),
+        )
+        .stderr(
+            child_log
+                .try_clone()
+                .expect("clone lifecycle log for stderr"),
+        )
         .args([
             "--exact",
             "lifecycle_lock_waiter_child_process",
@@ -354,7 +395,11 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
         .env("COCKPIT_LIFECYCLE_LOCK_ROOT", root)
         .spawn()
         .expect("spawn separate lifecycle process");
-    let first = wait_for_lifecycle_lock_result(&mut child, &root.join(".lifecycle-child-first"));
+    let first = wait_for_lifecycle_lock_result(
+        &mut child,
+        &root.join(".lifecycle-child-first"),
+        &mut child_log,
+    );
     let lock_path = Path::new(".ai/locks").join(format!("{work_item_id}.lifecycle.lock"));
     let busy = first.contains("lifecycle_writer_busy")
         && first.contains(lock_path.display().to_string().as_str());
@@ -368,8 +413,16 @@ fn assert_lifecycle_busy_and_retry(operation: &str, action: &str) {
         b"retry exact operation",
     )
     .unwrap();
-    let next = wait_for_lifecycle_lock_result(&mut child, &root.join(".lifecycle-child-second"));
-    assert!(child.wait().expect("reap lifecycle subprocess").success());
+    let next = wait_for_lifecycle_lock_result(
+        &mut child,
+        &root.join(".lifecycle-child-second"),
+        &mut child_log,
+    );
+    assert!(
+        child.wait().expect("reap lifecycle subprocess").success(),
+        "{}",
+        lifecycle_child_diagnostics(&mut child_log)
+    );
     assert!(
         busy,
         "the real held lifecycle lock must return exact busy: {first}"
@@ -476,6 +529,7 @@ fn mcp_initialize_and_tool_list_are_read_only_and_deterministic() {
             "evidence_bundle_plan",
             "delegated_evidence_list",
             "repository_observe",
+            "project_rule_submit",
             "gitlab_merge_observe",
             "capability_show",
             "preflight",
@@ -1052,7 +1106,7 @@ fn governance_reachability_mcp_prepared_start_persists_preflight_and_exactly_one
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":31,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-AUTO-START",
                 "taskCaller":{"schemaVersion":1,"actor":"agent:fixture","authoritySource":"conversation:fixture","assurance":"self_declared"},
                 "intent":"reduce repeated lifecycle commands",
@@ -1216,7 +1270,7 @@ fn mcp_staged_start_recommends_knowledge_once_without_preflight_or_query() {
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":41,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-STAGED-KNOWLEDGE","intent":"履歴参照",
                 "goal":"scope advice","scope":["src/api.py","Makefile","packages/web/index.ts"],
                 "authority":"authorized","prepare":false
@@ -1412,7 +1466,7 @@ fn governance_reachability_mcp_prepared_start_preserves_human_review_without_che
     let response = handle_request_for_repo(
         &serde_json::json!({
             "jsonrpc":"2.0","id":34,"method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-AUTO-REVIEW",
                 "intent":"preserve human authority",
                 "goal":"wait for review before creating an implementation checkpoint",
@@ -1994,11 +2048,17 @@ fn mcp_work_item_controls_persists_the_same_bound_preflight_receipt_as_cli() {
 
 #[test]
 fn mcp_parallel_tool_exposes_explicit_repository_bound_slot_list() {
-    let directory = std::env::temp_dir().join(format!(
-        "cockpit-mcp-parallel-list-{}",
-        NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&directory).expect("repository");
+    let directory = TestTempDir::new("cockpit-mcp-parallel-list");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(directory.path())
+            .status()
+            .expect("git init")
+            .success()
+    );
+    commit_empty_baseline(directory.path());
+    cockpit_repository::attach(directory.path()).expect("attach");
     let runtime = test_runtime_context();
     let response = handle_request_for_repo(
         &serde_json::json!({
@@ -2007,15 +2067,14 @@ fn mcp_parallel_tool_exposes_explicit_repository_bound_slot_list() {
             "method": "tools/call",
             "params": {"name": "work_item_parallel", "arguments": {"action": "list"}}
         }),
-        &directory,
+        directory.path(),
         &runtime,
     );
-    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["isError"], false, "{response:#}");
     assert_eq!(
         response["result"]["structuredContent"]["leases"],
         serde_json::json!([])
     );
-    fs::remove_dir_all(directory).expect("cleanup");
 }
 
 #[test]
@@ -2088,7 +2147,21 @@ fn mcp_work_item_outcome_returns_explicit_human_handoff_with_cli_parity() {
         structured["outcome"]["taskOutcomeReport"]["bindings"]["workItemId"],
         "WI-MCP-HANDOFF"
     );
-    assert!(handoff.starts_with("Outcome: 🟡 验证尚未就绪 — WI-MCP-HANDOFF\n结果"));
+    let mut lines = handoff.lines();
+    assert_eq!(
+        lines.next(),
+        Some("Outcome: 🟡 验证尚未就绪 — WI-MCP-HANDOFF"),
+        "{handoff}"
+    );
+    assert!(
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("人的下一步: "))
+            .is_some_and(|action| !action.trim().is_empty()),
+        "{handoff}"
+    );
+    assert_eq!(lines.next(), Some(""), "{handoff}");
+    assert_eq!(lines.next(), Some("结果"), "{handoff}");
     assert!(handoff.contains("人工决定"));
     assert!(handoff.contains("决定: continue"));
     assert!(handoff.contains("生命周期状态: 实施中"));
@@ -2868,6 +2941,18 @@ fn repository_observe_accepts_the_attached_profile_wrapper() {
     );
     assert_eq!(response["result"]["isError"], false);
     assert!(response["result"]["structuredContent"]["evolution"].is_array());
+    assert_eq!(
+        response["result"]["structuredContent"]["governanceAssurance"],
+        serde_json::json!({
+            "assurance": "unsupported",
+            "projectRulesCanBeEnabled": false,
+            "protectedAction": {
+                "disposition": "denied",
+                "reason": "enforcement_unavailable",
+                "nextAction": "use_enforced_path"
+            }
+        })
+    );
     fs::remove_dir_all(directory).expect("cleanup");
 }
 
@@ -3075,7 +3160,7 @@ fn mcp_staged_start_preserves_the_complete_plan_without_checkpointing() {
     let response = handle_request_for_repo(
         &::serde_json::json!({
             "jsonrpc":"2.0", "id":910, "method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":"WI-MCP-STAGED", "intent":"declare first", "goal":"review complete plan",
                 "scope":["README.md"], "authority":"authorized", "prepare":false,
                 "sources":["README.md:staged input"], "verification":["git diff --check"],
@@ -3138,7 +3223,7 @@ fn mcp_non_boolean_prepare_is_rejected_before_any_work_item_write() {
         cockpit_repository::attach(directory.path()).unwrap();
         let response = handle_request_for_repo(
             &::serde_json::json!({
-                "jsonrpc":"2.0", "id":911, "method":"tools/call", "params":{"name":"work_item_start","arguments":{
+                "jsonrpc":"2.0", "id":911, "method":"tools/call", "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                     "workItemId":"WI-MCP-INVALID-PREPARE", "intent":"declare", "goal":"reject before writes", "scope":["README.md"], "prepare":prepare
                 }}
             }),

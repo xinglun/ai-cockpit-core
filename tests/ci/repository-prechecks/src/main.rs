@@ -10,6 +10,11 @@ mod release_input;
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 
+enum PrecheckScope {
+    Comprehensive,
+    RegisteredPrerequisite,
+}
+
 fn repository(mut args: impl Iterator<Item = OsString>, source: &Path) -> Result<PathBuf, String> {
     let mut target = None;
     while let Some(argument) = args.next() {
@@ -180,8 +185,20 @@ fn validate_source(target: &Path) -> Result<(), i32> {
     Ok(())
 }
 
-fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
-    validate_source(target)?;
+fn phase(name: &str, check: impl FnOnce() -> Result<(), i32>) -> Result<(), i32> {
+    eprintln!("repository-precheck start phase={name}");
+    let started = std::time::Instant::now();
+    let result = check();
+    let code = result.as_ref().err().copied().unwrap_or(0);
+    eprintln!(
+        "repository-precheck end phase={name} exit={code} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+    result
+}
+
+fn prechecks(source: &Path, target: &Path, scope: PrecheckScope) -> Result<(), i32> {
+    phase("source-validation", || validate_source(target))?;
     let cargo = |package: &str, binary: &str| {
         [
             "run", "--locked", "--quiet", "-p", package, "--bin", binary, "--",
@@ -189,27 +206,37 @@ fn prechecks(source: &Path, target: &Path) -> Result<(), i32> {
         .map(OsString::from)
         .into_iter()
     };
-    run(
-        source,
-        cargo("cockpit-verification", "cockpit-documentation-reader")
-            .chain([target.as_os_str().into(), "--budget-only".into()]),
-    )?;
-    crlf_regression(target)?;
-    candidate_registration_regression(target)?;
-    run(
-        target,
-        cargo("cockpit-cli", "ai-cockpit").chain([
-            "__workflow-source-facts".into(),
-            "--repo".into(),
-            target.as_os_str().into(),
-            "full-shared-convergence".into(),
-        ]),
-    )?;
-    run(
-        source,
-        cargo("cockpit-verification", "cockpit-action-runtime-policy")
-            .chain([target.as_os_str().into()]),
-    )
+    phase("documentation-budget", || {
+        run(
+            source,
+            cargo("cockpit-verification", "cockpit-documentation-reader")
+                .chain([target.as_os_str().into(), "--budget-only".into()]),
+        )
+    })?;
+    phase("crlf-regression", || crlf_regression(target))?;
+    phase("candidate-registration", || {
+        candidate_registration_regression(target)
+    })?;
+    if matches!(scope, PrecheckScope::Comprehensive) {
+        phase("workflow-convergence", || {
+            run(
+                target,
+                cargo("cockpit-cli", "ai-cockpit").chain([
+                    "__workflow-source-facts".into(),
+                    "--repo".into(),
+                    target.as_os_str().into(),
+                    "full-shared-convergence".into(),
+                ]),
+            )
+        })?;
+    }
+    phase("action-runtime-policy", || {
+        run(
+            source,
+            cargo("cockpit-verification", "cockpit-action-runtime-policy")
+                .chain([target.as_os_str().into()]),
+        )
+    })
 }
 
 fn main() {
@@ -221,6 +248,21 @@ fn main() {
         }
     };
     let mut arguments = env::args_os().skip(1).peekable();
+    if arguments
+        .next_if(|argument| argument == "release-fresh-run")
+        .is_some()
+    {
+        let result = if arguments.next().is_some() {
+            Err("release-fresh-run does not accept additional arguments".into())
+        } else {
+            release_input::validate_fresh_attempt()
+        };
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if arguments
         .peek()
         .is_some_and(|argument| argument == "release-input")
@@ -237,6 +279,19 @@ fn main() {
         }
         return;
     }
+    if arguments
+        .next_if(|argument| argument == "registered-repository-prechecks")
+        .is_some()
+    {
+        if arguments.next().is_some() {
+            eprintln!("registered-repository-prechecks does not accept additional arguments");
+            std::process::exit(2);
+        }
+        if let Err(code) = prechecks(&source, &source, PrecheckScope::RegisteredPrerequisite) {
+            std::process::exit(code);
+        }
+        return;
+    }
     let source_only = arguments
         .next_if(|argument| argument == "source-only")
         .is_some();
@@ -250,7 +305,7 @@ fn main() {
     let result = if source_only {
         validate_source(&target)
     } else {
-        prechecks(&source, &target)
+        prechecks(&source, &target, PrecheckScope::Comprehensive)
     };
     if let Err(code) = result {
         std::process::exit(code);

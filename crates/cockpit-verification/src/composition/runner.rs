@@ -185,6 +185,34 @@ pub(super) fn recovery_state_from_linux_supervisor(
     }
 }
 
+pub fn stopped_deferred_composition_receipt<'a>(
+    catalog: &CompositionParentCatalog,
+    view: &'a CompositionParentView,
+    input: &CompositionInput,
+    generation: u64,
+    registered_scope: &CompositionRegisteredScope,
+    environment: &Digest,
+) -> Result<&'a CompositionSupervisorReceipt, DeferredPredecessorProofError> {
+    validate_supervisor_registrations(&input.state_dir, None, Some(catalog))
+        .map_err(|error| error.to_string())?;
+    if !view.parent_context_valid || view.binding != input.binding {
+        return Err("deferred predecessor does not bind this candidate".into());
+    }
+    let attempt = view
+        .child_attempt
+        .as_ref()
+        .filter(|attempt| attempt.attempt_id == view.attempt_id)
+        .ok_or("missing exact deferred predecessor")?;
+    validate_stopped_deferred_predecessor(
+        attempt,
+        input,
+        generation,
+        Some(registered_scope),
+        environment,
+    )
+    .map(|(receipt, _)| receipt)
+}
+
 pub fn validate_explicit_composition_retry(
     catalog: &CompositionParentCatalog,
     view: &CompositionParentView,

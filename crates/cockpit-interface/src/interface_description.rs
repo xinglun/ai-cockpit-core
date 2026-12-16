@@ -1068,7 +1068,7 @@ fn audit_interface_description(surface: &str, export: bool) -> InterfaceDescript
             "output",
             "string",
             false,
-            "Explicit local output path; identical legacy bytes or the same filtered source snapshot and page are accepted without replacing the file.",
+            "File export is unavailable without a verified destination. Omit for the existing console report.",
         ));
     }
     let mut surfaces = vec![InterfaceSurface {

@@ -19,3 +19,11 @@ macro_rules! cleanup_observation_page_visit {
 }
 
 pub(super) use cleanup_observation_page_visit;
+
+macro_rules! cleanup_scan_may_read_locked_namespace {
+    ($same_common_dir:expr, $unexpired:expr) => {
+        $same_common_dir && $unexpired
+    };
+}
+
+pub(super) use cleanup_scan_may_read_locked_namespace;

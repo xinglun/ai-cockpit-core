@@ -327,6 +327,16 @@ fn outcome_description_has_stable_shared_facts() {
     assert_eq!(normalize_work_item_outcome_language("zh-CN"), "zh");
     assert_eq!(normalize_work_item_outcome_language("ja-JP"), "ja");
     assert_eq!(normalize_work_item_outcome_language("en-US"), "en");
+    for (language, expected) in [
+        (" JA_jp.UTF-8 ", "ja"),
+        ("zh_Hant@calendar", "zh"),
+        ("ja:en", "ja"),
+        ("java", "en"),
+        ("zhx", "en"),
+        ("", "en"),
+    ] {
+        assert_eq!(normalize_work_item_outcome_language(language), expected);
+    }
 }
 
 #[test]

@@ -1,5 +1,7 @@
 use super::*;
-use crate::composition_scope_store::{CompositionScopeClaim, CompositionScopeLease};
+use crate::composition_scope_store::{
+    CompositionScopeClaim, CompositionScopeLease, observe_deferred_scope_conflict,
+};
 
 pub(super) fn with_admitted_composition_operation<T, V, F>(
     store: &CoordinationStore,
@@ -15,30 +17,39 @@ where
 {
     store
         .with_locked_coordination(|locked| {
-            let admission = refresh_and_admit_collaboration_action_under_lock(
-                locked,
-                work_item_id,
-                generation,
-                action,
-            )
-            .map_err(|error| {
-                CoordinationError::RecoveryRequired(format!(
-                    "composition process-start admission failed: {error}"
-                ))
+            let deadline = Instant::now() + COMPOSITION_GIT_BUDGET;
+            cockpit_git::with_observation_deadline(deadline, || {
+                let admission = refresh_and_admit_collaboration_action_under_lock(
+                    locked,
+                    work_item_id,
+                    generation,
+                    action,
+                )
+                .map_err(|error| {
+                    CoordinationError::RecoveryRequired(format!(
+                        "composition process-start admission failed: {error}"
+                    ))
+                })?;
+                if !admission.allowed {
+                    let details = admission
+                        .blockers
+                        .iter()
+                        .chain(admission.unknowns.iter())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    return Err(CoordinationError::RecoveryRequired(format!(
+                        "composition process start is not admitted: {}",
+                        details.join(", ")
+                    )));
+                }
+                validate_identity().map_err(CoordinationError::RecoveryRequired)?;
+                if Instant::now() >= deadline {
+                    return Err(CoordinationError::RecoveryRequired(
+                        "composition process-start observation budget exhausted; recheck Outcome before retrying".into(),
+                    ));
+                }
+                Ok(())
             })?;
-            if !admission.allowed {
-                let details = admission
-                    .blockers
-                    .iter()
-                    .chain(admission.unknowns.iter())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                return Err(CoordinationError::RecoveryRequired(format!(
-                    "composition process start is not admitted: {}",
-                    details.join(", ")
-                )));
-            }
-            validate_identity().map_err(CoordinationError::RecoveryRequired)?;
             perform().map_err(CoordinationError::RecoveryRequired)
         })
         .map_err(|error| error.to_string())
@@ -190,27 +201,29 @@ fn prepare_admitted_composition(
     generation: u64,
     mut input: CompositionInput,
 ) -> Result<CompositionInput, CollaborationExecutionError> {
-    let action = composition_action(store, work_item_id)?;
-    let admission =
-        refresh_and_admit_collaboration_action(store, work_item_id, generation, action)?;
-    if !admission.allowed {
-        return Err(CollaborationExecutionError::Blocked {
-            work_item_id: work_item_id.into(),
-            blockers: admission.blockers,
-            unknowns: admission.unknowns,
-        });
-    }
-    let identity_blockers =
-        verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
-    if !identity_blockers.is_empty() {
-        return Err(CollaborationExecutionError::Blocked {
-            work_item_id: work_item_id.into(),
-            blockers: identity_blockers,
-            unknowns: Vec::new(),
-        });
-    }
-    input.state_dir = store.root().join("compositions");
-    Ok(input)
+    with_composition_git_budget(|| {
+        let action = composition_action(store, work_item_id)?;
+        let admission =
+            refresh_and_admit_collaboration_action(store, work_item_id, generation, action)?;
+        if !admission.allowed {
+            return Err(CollaborationExecutionError::Blocked {
+                work_item_id: work_item_id.into(),
+                blockers: admission.blockers,
+                unknowns: admission.unknowns,
+            });
+        }
+        let identity_blockers =
+            verify_composition_identity(store, work_item_id, generation, &mut input, None)?;
+        if !identity_blockers.is_empty() {
+            return Err(CollaborationExecutionError::Blocked {
+                work_item_id: work_item_id.into(),
+                blockers: identity_blockers,
+                unknowns: Vec::new(),
+            });
+        }
+        input.state_dir = store.root().join("compositions");
+        Ok(input)
+    })
 }
 
 fn composition_action(
@@ -269,7 +282,7 @@ fn run_admitted_composition_in_process(
     .map_err(recovery_error)?;
     let recheck_scope = registered_scope.clone();
     let start_scope = registered_scope.clone();
-    let action = composition_action(store, work_item_id)?;
+    let action = with_composition_git_budget(|| composition_action(store, work_item_id))?;
     let check_store = store.clone();
     let check_work_item_id = work_item_id.to_owned();
     let check_action = action.clone();
@@ -351,7 +364,7 @@ fn launch_composition_supervisor(
     let owner = current_composition_process_identity().map_err(recovery_error)?;
     let run_nonce = new_composition_run_nonce();
     let attempt_id = new_supervised_composition_attempt_id(&input, &run_nonce);
-    let inspection = store.inspect_collaboration()?;
+    let inspection = with_composition_git_budget(|| store.inspect_collaboration())?;
     if !inspection.unknowns.is_empty() {
         return Err(recovery_error("cannot bind registered composition generations while coordination observation is unknown".into()));
     }
@@ -383,7 +396,7 @@ fn launch_composition_supervisor(
     }
     let startup_deadline =
         composition_deadline(COMPOSITION_HANDSHAKE_BUDGET).map_err(recovery_error)?;
-    let action = composition_action(store, work_item_id)?;
+    let action = with_composition_git_budget(|| composition_action(store, work_item_id))?;
     let catalog = read_stable_composition_parent_catalog(store.root())
         .map_err(|error| recovery_error(error.to_string()))?;
     let previous = catalog.latest_for_binding(&input.binding);
@@ -393,7 +406,7 @@ fn launch_composition_supervisor(
         let registration = (current
             .as_ref()
             .is_some_and(|current| current.attempt_id == view.attempt_id))
-        .then(|| store.inspect().ok())
+        .then(|| with_composition_git_budget(|| store.inspect().ok()))
         .flatten()
         .and_then(|inspection| {
             inspection
@@ -433,14 +446,64 @@ fn launch_composition_supervisor(
     {
         return Err(recovery_error(recovery_guidance(view, None)));
     }
-    let lease = CompositionScopeLease::begin(
+    let deferred_stop = previous
+        .as_ref()
+        .filter(|view| {
+            options.retry_attempt.is_none()
+                && view.child_attempt.as_ref().is_some_and(|attempt| {
+                    attempt.cleanup_disposition
+                        == cockpit_verification::CompositionCleanupDisposition::Deferred
+                })
+        })
+        .map(|view| {
+            cockpit_verification::composition::stopped_deferred_composition_receipt(
+                &catalog,
+                view,
+                &input,
+                generation,
+                &registered_scope,
+                &process_environment_digest(extra_environment),
+            )
+            .map_err(|error| {
+                if let cockpit_verification::composition::DeferredPredecessorProofError::Refused(
+                    refusal,
+                ) = &error
+                    && view.parent_context_valid
+                    && view.binding == input.binding
+                    && let Some(receipt) = view
+                        .child_attempt
+                        .as_ref()
+                        .and_then(|attempt| attempt.supervisor_receipt.as_ref())
+                    && receipt.attempt_id == view.attempt_id
+                    && receipt.registered_scope.as_ref() == Some(&registered_scope)
+                    && let Ok(Some(conflict)) = observe_deferred_scope_conflict(
+                        store,
+                        work_item_id,
+                        generation,
+                        &input.binding,
+                        *refusal,
+                        receipt,
+                    )
+                {
+                    return CollaborationExecutionError::Coordination(conflict);
+                }
+                recovery_error(recovery_guidance(view, Some(&error.to_string())))
+            })
+        })
+        .transpose()?;
+    let lease = CompositionScopeLease::begin_with_deferred_predecessor(
         store,
         work_item_id,
         generation,
         attempt_id.clone(),
         launch.run_nonce.clone(),
         input.binding.clone(),
-        |occupied| scope_stop_verified(&catalog, occupied, options.retry_attempt, &input.state_dir),
+        (
+            |occupied| {
+                scope_stop_verified(&catalog, occupied, options.retry_attempt, &input.state_dir)
+            },
+            deferred_stop,
+        ),
     )?;
     let spawn_store = store.clone();
     let spawn_work_item_id = work_item_id.to_owned();
@@ -480,7 +543,7 @@ fn launch_composition_supervisor(
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
-            finish_prepared_scope(lease);
+            finish_prepared_scope(lease, false);
             return Err(recovery_error(error));
         }
     };
@@ -709,7 +772,7 @@ fn launch_composition_supervisor(
     match result {
         Ok(attempt) => {
             if scope_terminal_is_safe(&attempt) {
-                finish_prepared_scope(lease);
+                finish_prepared_scope(lease, attempt.is_coherent_successful_terminal());
             }
             if attempt.passed {
                 validate_composition_identity_for_process_start(
@@ -725,7 +788,7 @@ fn launch_composition_supervisor(
         }
         Err(error) => {
             if !release_may_have_been_delivered {
-                finish_prepared_scope(lease);
+                finish_prepared_scope(lease, false);
             }
             Err(record_failed_parent_operation(
                 store.root(),
@@ -739,8 +802,8 @@ fn launch_composition_supervisor(
         }
     }
 }
-fn finish_prepared_scope(lease: CompositionScopeLease<'_>) {
-    if let Err(error) = lease.finish() {
+fn finish_prepared_scope(lease: CompositionScopeLease<'_>, retire_predecessor: bool) {
+    if let Err(error) = lease.finish_successor(retire_predecessor) {
         eprintln!("composition scope cleanup retained; keep the recorded Outcome: {error}");
     }
 }
@@ -1352,6 +1415,23 @@ impl From<&str> for CompositionCatalogReadError {
     }
 }
 
+fn child_catalog_entry_names(
+    directory: &Dir,
+) -> Result<BTreeSet<std::ffi::OsString>, CompositionCatalogReadError> {
+    let mut names = BTreeSet::new();
+    for (index, entry) in directory
+        .entries()
+        .map_err(|error| error.to_string())?
+        .enumerate()
+    {
+        if index >= MAX_COMPOSITION_CATALOG_ENTRIES {
+            return Err("composition catalog entry limit".into());
+        }
+        names.insert(entry.map_err(|error| error.to_string())?.file_name());
+    }
+    Ok(names)
+}
+
 struct NativeCompositionParentStore {
     path: std::path::PathBuf,
     pinned_root: crate::legacy_closeout_source::PinnedRoot,
@@ -1524,19 +1604,11 @@ impl NativeCompositionParentStore {
             .map_err(|error| error.to_string())?
             .into_std_file();
         let before = directory_change_token(&handle).map_err(|error| error.to_string())?;
+        let child_names = child_catalog_entry_names(&self.compositions)?;
         let mut attempts = Vec::new();
         let mut catalog_bytes = 0_usize;
-        for (index, entry) in self
-            .compositions
-            .entries()
-            .map_err(|error| error.to_string())?
-            .enumerate()
-        {
-            if index >= MAX_COMPOSITION_CATALOG_ENTRIES {
-                return Err("composition catalog entry limit".into());
-            }
-            let name = entry.map_err(|error| error.to_string())?.file_name();
-            if Path::new(&name)
+        for name in &child_names {
+            if Path::new(name)
                 .extension()
                 .and_then(|extension| extension.to_str())
                 != Some("json")
@@ -1546,7 +1618,7 @@ impl NativeCompositionParentStore {
             let bytes = crate::legacy_closeout_source::read_regular_cap_bounded(
                 &self.compositions,
                 name.to_str().ok_or("non-UTF8 child record name")?,
-                &self.path.join(&name),
+                &self.path.join(name),
                 MAX_COMPOSITION_CHILD_RECORD_BYTES,
             )
             .map_err(|error| error.to_string())?;
@@ -1559,7 +1631,7 @@ impl NativeCompositionParentStore {
             let attempt: CompositionAttempt =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
             if !cockpit_verification::composition_attempt_record_name_matches(
-                Path::new(&name),
+                Path::new(name),
                 &attempt.attempt_id,
             ) {
                 return Err("child attempt filename/identity mismatch".into());
@@ -1704,7 +1776,9 @@ impl NativeCompositionParentStore {
                 }
             }
         }
-        if directory_change_token(&handle).map_err(|error| error.to_string())? != before {
+        if child_catalog_entry_names(&self.compositions)? != child_names
+            || directory_change_token(&handle).map_err(|error| error.to_string())? != before
+        {
             return Err(CompositionCatalogReadError::Changed(
                 "child catalog changed during registration read",
             ));

@@ -180,6 +180,339 @@ fn migration_fixture_repository() -> std::path::PathBuf {
     directory
 }
 
+fn downgrade_migration_fixture(root: &std::path::Path) {
+    for name in ["project.json", "agent-interface.json"] {
+        let path = root.join(".ai").join(name);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("repositorySchemaVersion");
+        fs::write(path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    }
+    let config = root.join(".ai/cockpit.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        text.lines()
+            .filter(|line| !line.starts_with("repository_schema_version"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn managed_schema_migration_refuses_active_work_and_preserves_current_source() {
+    let root = migration_fixture_repository();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(migration_run(binary, &root, &["attach"]).status.success());
+    let committed = Command::new("git")
+        .current_dir(&root)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ])
+        .output()
+        .unwrap();
+    assert!(committed.status.success(), "{committed:?}");
+    let started = migration_run(
+        binary,
+        &root,
+        &[
+            "start",
+            "--deliverable",
+            "repository_work",
+            "--id",
+            "WI-SYNTHETIC",
+            "--intent",
+            "synthetic migration guard",
+            "--goal",
+            "preserve the active Work Item",
+            "--scope",
+            "README.md",
+            "--authority",
+            "authorized",
+            "--verification",
+            "true",
+        ],
+    );
+    assert!(started.status.success(), "{started:?}");
+    downgrade_migration_fixture(&root);
+    let names = [
+        ".ai/cockpit.toml",
+        ".ai/project.json",
+        ".ai/agent-interface.json",
+        ".ai/work-items/active/WI-SYNTHETIC.contract.json",
+    ];
+    let before = names.map(|path| fs::read(root.join(path)).unwrap());
+    let result = migration_run(binary, &root, &["migrate", "apply", "--approved"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("active or unconfirmed work"),
+        "{result:?}"
+    );
+    assert_eq!(before, names.map(|path| fs::read(root.join(path)).unwrap()));
+    assert!(!root.join(".ai/migrations").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn managed_schema_migration_receipt_destination_failure_keeps_original_schema() {
+    let root = migration_fixture_repository();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(migration_run(binary, &root, &["attach"]).status.success());
+    downgrade_migration_fixture(&root);
+    let names = [
+        ".ai/cockpit.toml",
+        ".ai/project.json",
+        ".ai/agent-interface.json",
+    ];
+    let before = names.map(|path| fs::read(root.join(path)).unwrap());
+    fs::write(
+        root.join(".ai/migrations"),
+        b"synthetic ordinary file conflict",
+    )
+    .unwrap();
+    let result = migration_run(binary, &root, &["migrate", "apply", "--approved"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(before, names.map(|path| fs::read(root.join(path)).unwrap()));
+    assert_eq!(
+        fs::read(root.join(".ai/migrations")).unwrap(),
+        b"synthetic ordinary file conflict"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn managed_schema_migration_refuses_linked_and_unknown_checkout_work() {
+    let root = migration_fixture_repository();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(migration_run(binary, &root, &["attach"]).status.success());
+    downgrade_migration_fixture(&root);
+    let names = [
+        ".ai/cockpit.toml",
+        ".ai/project.json",
+        ".ai/agent-interface.json",
+    ];
+    let before = names.map(|path| fs::read(root.join(path)).unwrap());
+    let unknown = root.join(".ai/work-items/active/unclassified.txt");
+    fs::write(&unknown, b"unconfirmed operation").unwrap();
+    let reject = migration_run(binary, &root, &["migrate", "apply", "--approved"]);
+    assert!(!reject.status.success(), "{reject:?}");
+    assert!(
+        String::from_utf8_lossy(&reject.stderr).contains("active or unconfirmed work"),
+        "{reject:?}"
+    );
+    assert_eq!(before, names.map(|path| fs::read(root.join(path)).unwrap()));
+    assert_eq!(fs::read(&unknown).unwrap(), b"unconfirmed operation");
+    fs::remove_file(unknown).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+    };
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "fixture",
+    ]);
+    git(&[
+        "worktree",
+        "add",
+        "-qb",
+        "synthetic-linked",
+        "isolated-linked",
+    ]);
+    let reject = migration_run(binary, &root, &["migrate", "apply", "--approved"]);
+    assert!(!reject.status.success(), "{reject:?}");
+    assert!(
+        String::from_utf8_lossy(&reject.stderr).contains("linked or unknown checkout custody"),
+        "{reject:?}"
+    );
+    assert_eq!(before, names.map(|path| fs::read(root.join(path)).unwrap()));
+    assert!(!root.join(".ai/migrations").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn same_schema_compatibility_preserves_runtime_independent_repository_bytes() {
+    let root = migration_fixture_repository();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(migration_run(binary, &root, &["attach"]).status.success());
+    fs::write(
+        root.join(".ai/evidence/historical.json"),
+        br#"{"syntheticOriginal":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".ai/work-items/active/WI-STAY.contract.json"),
+        br#"{"workItemId":"WI-STAY"}"#,
+    )
+    .unwrap();
+    let files = [
+        ".ai/cockpit.toml",
+        ".ai/project.json",
+        ".ai/agent-interface.json",
+        ".ai/evidence/historical.json",
+        ".ai/work-items/active/WI-STAY.contract.json",
+    ];
+    let before = files.map(|file| fs::read(root.join(file)).unwrap());
+    let status = migration_run(binary, &root, &["compatibility"]);
+    assert!(status.status.success(), "{status:?}");
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(report["state"], "COMPATIBLE");
+    assert!(
+        report["runtimeDigest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut server = Command::new(binary)
+        .args(["mcp", "--repo"])
+        .arg(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    server
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")
+        .unwrap();
+    let response = server.wait_with_output().unwrap();
+    assert!(response.status.success(), "{response:?}");
+    let server: serde_json::Value = serde_json::from_slice(&response.stdout).unwrap();
+    assert_eq!(
+        server["result"]["serverInfo"]["runtimeDigest"],
+        report["runtimeDigest"]
+    );
+    assert_eq!(
+        server["result"]["serverInfo"]["version"],
+        report["runtimeVersion"]
+    );
+    let apply = migration_run(binary, &root, &["migrate", "apply", "--approved"]);
+    assert!(!apply.status.success(), "{apply:?}");
+    assert!(String::from_utf8_lossy(&apply.stderr).contains("already migrated"));
+    assert_eq!(before, files.map(|file| fs::read(root.join(file)).unwrap()));
+    assert!(!root.join(".ai/migrations").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pending_migration_is_read_only_and_visible_from_real_cli_and_mcp_observers() {
+    use serde_json::{Value, json};
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::Stdio;
+
+    let root = migration_fixture_repository();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    assert!(migration_run(binary, &root, &["attach"]).status.success());
+    let mut server = Command::new(binary)
+        .args(["mcp", "--repo"])
+        .arg(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut output = BufReader::new(server.stdout.take().unwrap());
+    let mut request = |message: Value| {
+        writeln!(input, "{message}").unwrap();
+        input.flush().unwrap();
+        let mut line = String::new();
+        assert_ne!(
+            output.read_line(&mut line).unwrap(),
+            0,
+            "missing MCP response to {message}"
+        );
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let hello = request(json!({"jsonrpc":"2.0","id":1,"method":"initialize"}));
+    let runtime = &hello["result"]["serverInfo"];
+    assert!(runtime["runtimeDigest"].is_string(), "{hello}");
+    let control = request(
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}),
+    );
+    assert_eq!(control["result"]["isError"], false, "{control}");
+    assert!(control["result"]["structuredContent"]["compatibility"].is_null());
+
+    let ai = root.join(".ai");
+    let destination = ai.join("migrations");
+    fs::create_dir(&destination).unwrap();
+    let pending = destination.join(".pending.json");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let bytes = serde_json::to_vec_pretty(&json!({
+        "schemaVersion":2,"migrationId":"synthetic-unconfirmed","repositoryId":digest,
+        "runtimeVersion":runtime["version"],"runtimeDigest":runtime["runtimeDigest"],
+        "fromSchema":1,"toSchema":2,"beforeDigest":digest,"afterDigest":digest,
+        "originalMembers":["unconfirmed","unconfirmed","unconfirmed"],
+        "checkoutIdentity":[0,0],"migrationDirectoryIdentity":[0,0],"preservedEvidenceDigest":digest
+    }))
+    .unwrap();
+    fs::write(&pending, &bytes).unwrap();
+    fs::remove_file(ai.join("project.json")).unwrap();
+    let report = migration_run(binary, &root, &["compatibility"]);
+    assert!(report.status.success(), "{report:?}");
+    let compatibility: Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(compatibility["state"], "MIGRATION_PENDING");
+    assert!(
+        compatibility["safeActions"][0]
+            .as_str()
+            .unwrap()
+            .contains("protected reconciliation")
+    );
+    let expected = json!({"compatibility":compatibility});
+    for command in ["status", "observe"] {
+        let cli = migration_run(binary, &root, &[command]);
+        assert!(cli.status.success(), "{command}: {cli:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&cli.stdout).unwrap(),
+            expected,
+            "{command}"
+        );
+    }
+    for (id, tool) in [(3, "status"), (4, "repository_observe")] {
+        let result = request(
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{}}}),
+        );
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert_eq!(result["result"]["structuredContent"], expected, "{tool}");
+    }
+    drop(input);
+    drop(output);
+    assert!(server.wait_with_output().unwrap().status.success());
+    assert_eq!(fs::read(pending).unwrap(), bytes);
+    assert_eq!(fs::read_dir(destination).unwrap().count(), 1);
+    assert!(!ai.join("project.json").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn migration_run(
     binary: &str,
     repository: &std::path::Path,

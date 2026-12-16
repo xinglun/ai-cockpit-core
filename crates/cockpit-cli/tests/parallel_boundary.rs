@@ -27,6 +27,8 @@ fn cli_binds_contract_boundary_and_manages_slot_lease() {
         repo.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-CLI-PARALLEL",
             "--intent",

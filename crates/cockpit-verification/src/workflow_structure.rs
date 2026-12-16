@@ -1,6 +1,14 @@
 use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "workflow_structure/rustup_selector_rule.rs"]
+mod rustup_selector_rule;
+use rustup_selector_rule::workflow_rustup_selector_allowed;
+
+#[path = "workflow_structure/execution_inventory.rs"]
+mod execution_inventory;
+pub use execution_inventory::{EXECUTION_INVENTORY_PATH, validate_workflow_execution_inventory};
+
 #[path = "workflow_structure/hci_formal_wiring.rs"]
 mod hci_formal_wiring;
 pub use hci_formal_wiring::validate_required_hci_formal_wiring;
@@ -21,18 +29,35 @@ pub use release_manifest_wire::validate_release_manifest_wiring;
 mod release_dispatch_routing;
 pub use release_dispatch_routing::validate_release_dispatch_routing;
 
+#[path = "workflow_structure/linux_quality_fanout.rs"]
+mod linux_quality_fanout;
+pub use linux_quality_fanout::validate_linux_quality_fanout;
+
 #[path = "workflow_structure/deadlines.rs"]
 mod deadlines;
 pub use deadlines::{
     RELEASE_SOURCE_QUALITY_DISPATCH_ID, RepositoryGateDispatch, WINDOWS_REPOSITORY_LIBRARY_SHARDS,
     check_ci_timeouts, check_hosted_dispatch_environment, check_hosted_dispatch_order,
-    check_mac_suite_configuration, check_release_dispatch_budget_and_failure_order,
-    check_release_dispatch_order, check_release_timeouts, check_route_event_snapshot,
+    check_mac_suite_configuration, check_mac_validation_dependencies,
+    check_release_dispatch_budget_and_failure_order, check_release_dispatch_order,
+    check_release_timeouts, check_route_event_snapshot,
 };
 
 #[path = "workflow_structure/acceptance_job_wiring.rs"]
 mod acceptance_job_wiring;
 pub use acceptance_job_wiring::validate_acceptance_job_wiring;
+
+#[path = "workflow_structure/action_references.rs"]
+mod action_references;
+pub use action_references::validate_release_action_references;
+
+#[path = "workflow_structure/mac_release_strip.rs"]
+mod mac_release_strip;
+pub use mac_release_strip::validate_macos_release_strip_tooling;
+
+#[path = "workflow_structure/workflow_observer.rs"]
+mod workflow_observer;
+pub use workflow_observer::validate_workflow_observer;
 
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
@@ -266,6 +291,34 @@ fn validate_defaults(fields: &BTreeMap<Cow<'_, str>, Node<'_>>) -> Result<(), St
     Ok(())
 }
 
+fn validate_defaults_with_committed_pin(
+    fields: &BTreeMap<Cow<'_, str>, Node<'_>>,
+    expected_rust_toolchain: Option<&str>,
+) -> Result<(), String> {
+    validate_defaults(fields)?;
+    if let Some(env) = fields.get("env") {
+        for (key, selector) in env.map()? {
+            let key = key.to_ascii_uppercase();
+            if !workflow_rustup_selector_allowed!(
+                key == "RUSTUP_TOOLCHAIN",
+                expected_rust_toolchain.is_some(),
+                expected_rust_toolchain.is_some_and(|expected| selector.scalar() == Ok(expected))
+            ) {
+                return Err(match expected_rust_toolchain {
+                    Some(expected) => format!(
+                        "RUSTUP_TOOLCHAIN override must match committed channel {expected} exactly"
+                    ),
+                    None => {
+                        "RUSTUP_TOOLCHAIN override requires a committed rust-toolchain.toml channel"
+                            .into()
+                    }
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_action(
     step: &BTreeMap<Cow<'_, str>, Node<'_>>,
     expected_rust_toolchain: Option<&str>,
@@ -359,7 +412,7 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
     ) -> Result<(), String> {
         for step in body.seq()? {
             let step = step.map()?;
-            validate_defaults(step)?;
+            validate_defaults_with_committed_pin(step, expected_rust_toolchain)?;
             let Some(run) = step.get("run") else {
                 validate_action(step, expected_rust_toolchain)?;
                 continue;
@@ -368,6 +421,11 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
             let id = step.get("id").map(Node::scalar).transpose()?.unwrap_or("");
             let shell = step.get("shell").map(Node::scalar).transpose()?;
             let launch = || -> Result<(), String> {
+                if let Some(result) =
+                    release_manifest_wire::validate_staged_driver_native_launch(job, id, shell, run)
+                {
+                    return result;
+                }
                 if shell == Some(r#"/usr/bin/sha256sum --strict --check "{0}""#) {
                     let target = match (job, id) {
                         ("release_close", "close_writer_source_checksum") => {
@@ -428,11 +486,11 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
     }
 
     let fields = root.map()?;
-    validate_defaults(fields)?;
+    validate_defaults_with_committed_pin(fields, expected_rust_toolchain)?;
     if let Some(jobs) = fields.get("jobs") {
         for (name, job) in jobs.map()? {
             let job = job.map()?;
-            validate_defaults(job)?;
+            validate_defaults_with_committed_pin(job, expected_rust_toolchain)?;
             if let Some(strategy) = job.get("strategy")
                 && let Some(matrix) = strategy.map()?.get("matrix")
             {
@@ -573,3 +631,5 @@ mod release_version_route;
 pub use release_version_route::{
     validate_release_version_route, validate_release_version_route_in_repository,
 };
+
+pub mod windows_native_checks;

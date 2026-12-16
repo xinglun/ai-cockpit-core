@@ -96,6 +96,8 @@ fn observe_serial(binary: &Path, root: &Path) -> Result<Value> {
     }
     checked(&mut runtime_call(binary, root, &["attach"]))?;
     checked(runtime_call(binary, root, &["start"]).args([
+        "--deliverable",
+        "repository_work",
         "--id",
         "WI-SERIAL",
         "--intent",
@@ -489,7 +491,11 @@ fn run_contract_case(binary: &Path, repository: &Path, reusable: bool) -> Result
         dependent_input["timeoutSeconds"] = json!(timeout_to_seed_predecessor_cache);
     }
     write_json(&dependent_path, &dependent_input)?;
-    let first: Value = serde_json::from_slice(&super::dependent_result(binary, &fixture)?)?;
+    let first: Value = serde_json::from_slice(&super::dependent_result(
+        binary,
+        &fixture,
+        "dependent_first",
+    )?)?;
     let preconditions = first["result"]["preconditions"]
         .as_array()
         .context("missing observed composition preconditions")?;

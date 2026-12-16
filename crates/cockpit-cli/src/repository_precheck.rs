@@ -16,13 +16,9 @@ use std::process::Command;
 const CORPUS_PATH: &str =
     "tests/conformance/fixtures/repository-prompt-injection/repository/material.txt";
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
-#[path = "windows_workflow_commands.rs"]
-mod windows_workflow_commands;
-use windows_workflow_commands::{
-    WINDOWS_WORKFLOW_COMMANDS, windows_workflow_cargo_command, windows_workflow_suite,
-};
 
 mod windows_shard_policy;
+mod windows_task_parity;
 pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
 
 mod hosted_runner_policy;
@@ -30,7 +26,14 @@ use hosted_runner_policy::{
     check_mac_suite_configuration, check_macos_workspace_policy, require_development_runner,
 };
 
+mod candidate_effects;
+pub(crate) use candidate_effects::hosted_candidate_static_plan;
+#[cfg(target_os = "linux")]
+pub(crate) use candidate_effects::validate_static_plan_root;
+mod candidate_warning_policy;
 pub(crate) mod cargo_regression;
+mod revision_diagnostics;
+use revision_diagnostics::check_revision_diagnostics;
 
 const WORKFLOW_CONVERGENCE_GATE: &str = "ci_workflow_convergence";
 const QUALITY_ROUTE_REGRESSION_GATE: &str = "ci_quality_route_regression";
@@ -133,8 +136,20 @@ pub(crate) fn run_source_repository_prechecks_cli(
     struct Options {
         #[arg(long)]
         repo: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "candidate_base")]
         cold_budget: bool,
+        #[arg(long, requires_all = ["expected_head", "candidate_cargo"])]
+        candidate_base: Option<String>,
+        #[arg(long, requires = "candidate_base")]
+        expected_head: Option<String>,
+        #[arg(long, requires = "candidate_base")]
+        candidate_cargo: Option<PathBuf>,
+        #[arg(long, requires = "candidate_base")]
+        diagnose_from: Option<String>,
+        #[arg(long, requires = "candidate_base", conflicts_with = "diagnose_from")]
+        plan_only: bool,
+        #[arg(long, requires = "plan_only")]
+        static_plan_only: bool,
     }
     let options = match Options::try_parse_from(input) {
         Ok(options) => options,
@@ -143,14 +158,45 @@ pub(crate) fn run_source_repository_prechecks_cli(
             return error.exit_code();
         }
     };
-    if options.cold_budget {
-        run_source_prechecks_with_budget(
-            &options.repo,
-            BudgetMode::ColdCompatibility,
-            WorkflowConvergence::Shared,
-        )
-    } else {
-        run_source_repository_prechecks(&options.repo)
+    let run = || {
+        if options.cold_budget {
+            run_source_prechecks_with_budget(
+                &options.repo,
+                BudgetMode::ColdCompatibility,
+                WorkflowConvergence::Shared,
+            )
+        } else {
+            run_source_repository_prechecks(&options.repo)
+        }
+    };
+    match (
+        options.candidate_base,
+        options.expected_head,
+        options.candidate_cargo,
+    ) {
+        (Some(base), Some(head), Some(cargo)) => {
+            let result = if options.static_plan_only {
+                hosted_candidate_static_plan(&options.repo, &base, &head)
+            } else {
+                candidate_effects::verify(
+                    &options.repo,
+                    &base,
+                    &head,
+                    &cargo,
+                    options.diagnose_from.as_deref(),
+                    options.plan_only.then_some(!options.static_plan_only),
+                    run,
+                )
+            };
+            match result {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("candidate pre-CI blocked: {error:#}");
+                    1
+                }
+            }
+        }
+        _ => run(),
     }
 }
 
@@ -344,7 +390,7 @@ fn run_quality_route_verification_cases(root: &Path, gate_id: &str) -> i32 {
     for (target, test) in [
         (
             &["--test", "gate_plan_parity"][..],
-            "strict_repository_route_cannot_drop_gates_or_be_downgraded",
+            "current_repository_route_binds_inventory_and_rejects_retired_tiers",
         ),
         (
             &["--lib"][..],
@@ -656,30 +702,19 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
     )?;
     check_precheck_order(&ci, &release)?;
     let release_verify = job_block(&release, "verify")?;
-    let verify_source = workflow_step(
-        release_verify,
-        "Checkout workflow source for candidate verification",
-    )?;
     let verify_candidate = workflow_step(
         release_verify,
         "Verify manifest, checksums, and archive members",
     )?;
     for (step, line) in [
-        (verify_source, "id: release_verify_workflow"),
-        (
-            verify_source,
-            "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        ),
-        (verify_source, "ref: ${{ github.workflow_sha }}"),
-        (verify_source, "persist-credentials: false"),
         (verify_candidate, "working-directory: ${{ runner.temp }}"),
         (
             verify_candidate,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_verify_workflow.outputs.commit }}",
+            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ needs.release_preflight.outputs.staged_driver_workflow_revision }}",
         ),
         (
             verify_candidate,
-            r#"run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-verify" --bin cockpit-ci-verify-release-helper -- validate-release-candidate"#,
+            r#"run: '"$RUNNER_TEMP/staged-release-driver/debug/cockpit-ci-verify-release-helper" validate-release-candidate'"#,
         ),
     ] {
         require_exact_line(
@@ -694,46 +729,8 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
             .any(|line| line.trim_start().starts_with("continue-on-error:")),
         "release candidate verification failure must not be ignored"
     );
-    let aggregate = job_block(&release, "aggregate")?;
-    let aggregate_source = workflow_step(
-        aggregate,
-        "Checkout workflow source for candidate aggregation",
-    )?;
-    let aggregate_candidate = workflow_step(aggregate, "Aggregate and bind the candidate")?;
-    for (step, line) in [
-        (aggregate_source, "id: release_aggregate_workflow"),
-        (
-            aggregate_source,
-            "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        ),
-        (aggregate_source, "ref: ${{ github.workflow_sha }}"),
-        (
-            aggregate_source,
-            "path: target/release-aggregate-driver-source",
-        ),
-        (aggregate_source, "persist-credentials: false"),
-        (aggregate_candidate, "working-directory: ${{ runner.temp }}"),
-        (
-            aggregate_candidate,
-            "RELEASE_VERIFY_WORKFLOW_CHECKOUT: ${{ steps.release_aggregate_workflow.outputs.commit }}",
-        ),
-        (
-            aggregate_candidate,
-            r#"run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-aggregate-driver-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-candidate-aggregate" --bin cockpit-ci-verify-release-helper -- aggregate-release-candidate"#,
-        ),
-    ] {
-        require_exact_line(
-            step,
-            line,
-            "release candidate aggregation must use the workflow-bound Rust driver",
-        )?;
-    }
-    ensure!(
-        !aggregate_candidate
-            .lines()
-            .any(|line| line.trim_start().starts_with("continue-on-error:")),
-        "release candidate aggregation failure must not be ignored"
-    );
+    cockpit_verification::workflow_structure::validate_release_manifest_wiring(&release)
+        .map_err(anyhow::Error::msg)?;
     cockpit_verification::workflow_structure::check_release_dispatch_order(&release)
         .map_err(anyhow::Error::msg)?;
 
@@ -760,7 +757,11 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
             "base revision selection",
         ),
         (&ci, "outputs:", "route output declaration"),
-        (&ci, "profile:", "route profile output"),
+        (
+            &ci,
+            "route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}",
+            "route receipt digest output",
+        ),
         (
             &ci,
             "Verify the route plan is stable across jobs",
@@ -808,6 +809,7 @@ fn check_workflow_static_policy(root: &Path) -> Result<()> {
 
     check_independent_validation_dependencies(&ci)?;
     check_windows_split_policy(&ci)?;
+    windows_task_parity::validate_windows_task_parity_registration(root, &ci)?;
     check_macos_workspace_policy(&ci)?;
     check_development_route_policy(root, &ci)?;
     check_hosted_verification_artifact_contract(
@@ -907,9 +909,15 @@ fn check_hosted_verification_artifact_contract(
     let coverage_step = workflow_step(quality, "verify workspace package coverage receipt")?;
     require_exact_line(
         coverage_step,
-        "if: steps.quality_route.outputs.profile != 'light'",
-        "workspace package coverage must apply to non-light routes",
+        "ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}",
+        "workspace package coverage must verify the bound gate plan",
     )?;
+    if coverage_step
+        .lines()
+        .any(|line| line.trim_start().starts_with("if:"))
+    {
+        bail!("workspace package coverage must check actual selection after successful execution");
+    }
     require_exact_line(
         coverage_step,
         "run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt",
@@ -933,6 +941,20 @@ fn check_hosted_verification_artifact_contract(
     let gate_diagnostic_upload = workflow_step(quality, "upload repository gate diagnostics")?;
     let contract_upload = workflow_step(quality, "Upload Rust Contract gate receipt")?;
     let coverage_upload = workflow_step(quality, "upload workspace package coverage")?;
+    let coverage_diagnostics =
+        workflow_step(quality, "upload workspace package coverage diagnostics")?;
+    for line in [
+        "if: failure() && hashFiles('target/workspace-package-coverage.json') != ''",
+        "name: workspace-package-coverage-diagnostics",
+        "path: target/workspace-package-coverage.json",
+        "if-no-files-found: error",
+    ] {
+        require_exact_line(
+            coverage_diagnostics,
+            line,
+            "workspace coverage failure diagnostic wiring changed",
+        )?;
+    }
     for upload in [
         hosted_upload,
         revision_upload,
@@ -940,6 +962,7 @@ fn check_hosted_verification_artifact_contract(
         gate_diagnostic_upload,
         contract_upload,
         coverage_upload,
+        coverage_diagnostics,
     ] {
         require_exact_line(
             upload,
@@ -1224,7 +1247,7 @@ fn check_hosted_verification_artifact_contract(
         ),
         (
             coverage_upload,
-            "if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''",
+            "if: steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'",
             "workspace package coverage artifact contract changed",
         ),
         (
@@ -1611,125 +1634,6 @@ fn check_parallel_guidance(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_revision_diagnostics(root: &Path, ci: &str) -> Result<()> {
-    require_contains(
-        ci,
-        "CI_QUALITY_EVENT_PATH: ${{ github.event_path }}",
-        "CI event path declaration",
-    )?;
-    let verifier =
-        read_normalized_text(&root.join("tests/ci/gate-plan-artifact/src/revision_binding.rs"))?;
-    for (required, label) in [
-        ("eventBaseRevision", "event base revision diagnostic"),
-        ("testedBaseRevision", "tested base revision diagnostic"),
-        (
-            "\"merge-base\", \"--is-ancestor\"",
-            "base ancestry assertion",
-        ),
-        ("exactly two parents", "merge arity assertion"),
-        (
-            "checked-out commit does not match GITHUB_SHA",
-            "checkout revision mismatch diagnostic",
-        ),
-    ] {
-        require_contains(&verifier, required, label)?;
-    }
-
-    let (impact, binding) = verifier
-        .split_once("    if let Some(action) = impact_action {\n")
-        .and_then(|(_, remaining)| remaining.split_once("\n    }\n"))
-        .context("workflow static policy failed: separate read-only tested impact from binding")?;
-    ensure!(
-        !impact.contains("write_binding("),
-        "workflow static policy failed: tested impact must not write revision diagnostics"
-    );
-    let write = "    write_binding(repo, &binding)?;";
-    for assertion in ["    check_lineage(", "        validate_quality_route("] {
-        require_before(
-            binding,
-            write,
-            assertion,
-            "write revision diagnostics before any source/route binding assertion",
-        )?;
-    }
-
-    let suites = job_block(ci, "windows-runtime-suites")?;
-    let binding_name = "      - name: Bind source and tested revisions";
-    let checkout = suites
-        .split_once(binding_name)
-        .map_or(suites, |(checkout, _)| checkout);
-    require_contains(
-        checkout,
-        "fetch-depth: 0",
-        "Windows revision diagnostics need complete checkout history",
-    )?;
-    for (required, label) in [
-        (
-            "runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission",
-            "Windows preflight lock regression",
-        ),
-        (
-            "runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write",
-            "Windows controls lock regression",
-        ),
-    ] {
-        require_contains(suites, required, label)?;
-    }
-    let composition = section(
-        suites,
-        "      - name: verify Windows process and composition lifecycle boundaries",
-        "      - name:",
-    )?;
-    require_contains(
-        composition,
-        "cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
-        "Windows composition lifecycle command",
-    )?;
-    let upload = section(
-        suites,
-        "      - name: upload Windows revision binding",
-        "      - name:",
-    )?;
-    require_contains(
-        upload,
-        "if: always()",
-        "Windows revision diagnostics are uploaded on failure",
-    )?;
-
-    let binding = section(
-        suites,
-        binding_name,
-        "      - name: Build Rust warning runner",
-    )?;
-    require_contains(
-        binding,
-        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
-        "Windows revision binding must use the native verifier",
-    )?;
-    require_before(
-        suites,
-        "--test revision_binding",
-        "windows-ci-build/debug/cockpit-ci-revision-binding.exe",
-        "run the Rust Windows revision binding regressions before verification",
-    )?;
-
-    let quality = section(
-        ci,
-        "      - name: Bind source and tested revisions; validate the shared typed quality route",
-        "      - name: verify immutable Runtime shadow",
-    )?;
-    require_contains(
-        quality,
-        "CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}",
-        "quality revision binder must be built from the workflow revision",
-    )?;
-    require_contains(
-        quality,
-        r#"exec "$CI_QUALITY_REVISION_BINDER" --quality"#,
-        "quality revision binding must use the native verifier",
-    )
-}
-
 fn check_ordinary_no_history_route(_source: &Path) -> Result<()> {
     use std::process::Stdio;
 
@@ -1841,7 +1745,7 @@ fn check_ordinary_no_history_route(_source: &Path) -> Result<()> {
 
 fn check_quality_source_declarations(root: &Path, ci: &str) -> Result<()> {
     check_hosted_native_receipt_gate(root)?;
-    let quality_permissions = section(ci, "  quality:", "  windows-runtime-suites:")?;
+    let quality_permissions = job_block(ci, "quality")?;
     if !quality_source_read_permission(quality_permissions) {
         bail!("quality source must declare read-only contents permission");
     }
@@ -2062,6 +1966,8 @@ fn quality_source_zero(value: &str) -> bool {
 
 fn check_ci_scheduling(ci: &str) -> Result<()> {
     cockpit_verification::workflow_structure::check_ci_timeouts(ci).map_err(anyhow::Error::msg)?;
+    cockpit_verification::workflow_structure::validate_linux_quality_fanout(ci)
+        .map_err(anyhow::Error::msg)?;
     require_contains(
         ci,
         "group: ai-cockpit-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
@@ -2071,7 +1977,7 @@ fn check_ci_scheduling(ci: &str) -> Result<()> {
     if !concurrency.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' }}") {
         bail!("cancel-in-progress must be pull-request-only");
     }
-    require_contains(ci, "needs: route", "route dependency")?;
+    shared_route_platform_job(ci)?;
     require_contains(
         ci,
         "needs.platform-impact.outputs.windows_any != 'false'",
@@ -2121,7 +2027,10 @@ fn check_ci_planning_declarations(root: &Path, ci: &str) -> Result<()> {
     )?;
     for (expected, label) in [
         ("outputs:", "route output declaration"),
-        ("profile:", "route profile output"),
+        (
+            "route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}",
+            "route receipt digest output",
+        ),
         (
             "Verify the route plan is stable across jobs",
             "cross-job route stability check",
@@ -2158,6 +2067,13 @@ fn check_warning_policy_source(root: &Path, include_artifact_policy: bool) -> Re
     if include_artifact_policy {
         check_artifact_download_policy(&ci)?;
     }
+    let observer = read_normalized_text(&root.join(".github/workflows/workflow-observation.yml"))?;
+    let release = read_normalized_text(&root.join(".github/workflows/release.yml"))?;
+    cockpit_verification::workflow_structure::validate_workflow_observer(
+        &observer,
+        &[&ci, &release],
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(())
 }
 
@@ -2210,22 +2126,25 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         ("RUSTFLAGS: -D warnings", "workspace warning denial"),
         ("RUSTDOCFLAGS: -D warnings", "rustdoc warning denial"),
         (
-            "name: verify Windows zero-warning workspace Clippy",
-            "Windows zero-warning Clippy job",
+            "name: Run exact Windows suites using local runner slots",
+            "Windows local native suite job",
         ),
     ] {
         require_contains(ci, expected, label)?;
     }
-    require_contains(
-        job_block(ci, "windows-runtime-suites")?,
-        "components: clippy",
-        "Windows suite must install the Clippy component",
-    )?;
-    require_contains(
+    windows_shard_policy::check_windows_toolchain_components(job_block(
         ci,
-        r#"run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'"#,
-        "Windows native Clippy command",
-    )?;
+        "windows-runtime-suites",
+    )?)?;
+    ensure!(
+        cockpit_verification::workflow_structure::windows_native_checks::CHECKS
+            .iter()
+            .filter(|check| check.arguments
+                == "clippy --locked --workspace --all-targets --all-features -- -D warnings")
+            .count()
+            == 1,
+        "Windows native Clippy command must remain exact and complete"
+    );
     if ci.contains("tests/ci/run_no_warnings.py") {
         bail!("CI must call the native warning runner");
     }
@@ -2263,27 +2182,33 @@ fn check_warning_policy(ci: &str, release: &str, runner: &str, package_runner: &
         r#"run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'"#,
         "macOS warning scanner must come from immutable workflow tools",
     )?;
+    for (job, entry) in [
+        ("windows-runtime-suites", " --run-local-suites"),
+        ("macos-workspace", " mac-run-local-roles"),
+    ] {
+        let body = job_block(ci, job)?.lines().collect::<Vec<_>>();
+        cockpit_release::workflow_targets::check_native_failure_diagnostics(&body, |step| {
+            step.iter()
+                .filter(|line| line.trim_start().starts_with("run: "))
+                .any(|line| line.contains(entry))
+        })
+        .map_err(anyhow::Error::msg)?;
+    }
+    let mac_steps = mac.lines().collect::<Vec<_>>();
+    cockpit_release::workflow_targets::check_native_comparison_observation(&mac_steps, |step| {
+        step.iter().any(|line| {
+            line.trim_start().starts_with("run: ") && line.contains(" mac-run-local-roles")
+        })
+    })
+    .map_err(anyhow::Error::msg)?;
     let windows = job_block(ci, "windows-runtime-suites")?;
-    let windows_runner = r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo "#;
-    require_contains(
-        windows,
-        r#""$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success"#,
-        "Windows suite records must use the standalone receipt writer",
-    )?;
-    for (job, runner, is_windows) in [(mac, mac_runner, false), (windows, windows_runner, true)] {
+    for job in [mac, windows] {
         for line in job
             .lines()
             .filter(|line| line.contains("cargo test ") || line.contains("cargo clippy "))
         {
-            let guarded_windows_shard = is_windows
-                && line
-                    .strip_prefix("        run: ")
-                    .and_then(windows_workflow_cargo_command)
-                    .is_some_and(|command| windows_workflow_suite(command) == "repository-library");
             ensure!(
-                line.contains(runner)
-                    || line.contains("--test revision_binding")
-                    || guarded_windows_shard,
+                line.contains(mac_runner) || line.contains("--test revision_binding"),
                 "native test commands must use the standalone warning scanner"
             );
         }
@@ -2566,11 +2491,9 @@ fn check_manual_upgrade_target(workflow: &str) -> Result<()> {
     }
 
     let binding = format!("TARGET: ${{{{ github.event.inputs.target || '{default}' }}}}");
-    let job = job_block(workflow, "adopter_upgrade_acceptance")?;
-    for step in [
-        "Run public-artifact N-1 upgrade acceptance",
-        "Record N-1 not-applicable result",
-    ] {
+    let job = job_block(workflow, "adopter_acceptance")?;
+    {
+        let step = "Run public installation and upgrade on the same runner";
         let body = workflow_step(job, step)?;
         let mut target_bindings = body.lines().map(str::trim).filter(|line| {
             line.split_once(':')
@@ -2578,7 +2501,7 @@ fn check_manual_upgrade_target(workflow: &str) -> Result<()> {
         });
         if target_bindings.next() != Some(binding.as_str()) || target_bindings.next().is_some() {
             bail!(
-                "release gate policy failure: {step} must use the manual upgrade target and its default"
+                "release gate policy failure: adopter_acceptance must bind the manual upgrade target exactly once using its default"
             );
         }
     }
@@ -2830,50 +2753,6 @@ fn check_fixed_corpus_source(root: &Path) -> Result<()> {
 fn check_windows_split_policy(ci: &str) -> Result<()> {
     let suites = job_block(ci, "windows-runtime-suites")?;
     check_windows_repository_library_registration(suites)?;
-    for (expected, label) in [
-        (
-            "suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '[\"boundaries\",\"repository-library\"]') }}",
-            "Windows suite matrix",
-        ),
-        ("fail-fast: false", "independent Windows suite results"),
-        ("max-parallel: 2", "bounded Windows suite concurrency"),
-        (
-            "components: clippy",
-            "Windows suite must install the Clippy component",
-        ),
-        (
-            "name: ci-revision-binding-windows-${{ matrix.suite }}",
-            "Windows revision binding receipt",
-        ),
-        (
-            "name: Record successful Windows suite",
-            "Windows success receipt",
-        ),
-        (
-            "target/windows-suite-result.json",
-            "Windows suite result path",
-        ),
-    ] {
-        require_contains(suites, expected, label)?;
-    }
-    let mut actual = Vec::new();
-    let mut step_start = 0;
-    for (offset, _) in suites.match_indices("\n      - ") {
-        if step_start < offset {
-            collect_windows_command(&suites[step_start..offset], &mut actual)?;
-        }
-        step_start = offset + 1;
-    }
-    collect_windows_command(&suites[step_start..], &mut actual)?;
-    let mut expected = WINDOWS_WORKFLOW_COMMANDS
-        .iter()
-        .map(|command| (*command).to_string())
-        .collect::<Vec<_>>();
-    actual.sort();
-    expected.sort();
-    if actual != expected {
-        bail!("Windows command coverage changed");
-    }
     check_windows_aggregate_route(ci)?;
     check_windows_aggregate_results(ci)
 }
@@ -2947,24 +2826,27 @@ fn check_windows_aggregate_results(ci: &str) -> Result<()> {
         "name: Download exact Windows boundaries receipts",
         "require successful Windows matrix before downloads",
     )?;
-    for suite in ["boundaries", "repository-library"] {
+    for suite in [
+        "boundaries",
+        "repository-library-lifecycle",
+        "repository-library-remaining",
+    ] {
         require_contains(
             aggregate,
-            &format!("name: ci-revision-binding-windows-{suite}"),
+            &format!("name: ci-revision-binding-windows-{suite}-${{{{ github.run_attempt }}}}"),
             "per-suite Windows revision binding",
         )?;
     }
-    if aggregate.matches("skip-decompress: true").count() != 2
-        || aggregate.matches("digest-mismatch: error").count() != 2
+    if aggregate.matches("skip-decompress: true").count() != 3
+        || aggregate.matches("digest-mismatch: error").count() != 3
     {
-        bail!("both Windows suite receipts require digest-checked downloads");
+        bail!("all Windows suite receipts require digest-checked downloads");
     }
     Ok(())
 }
 
-const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 4] = [
+const PLATFORM_VALIDATION_JOBS: [(&str, &str, bool); 3] = [
     ("windows-runtime-suites", "windows_any", false),
-    ("macos-workspace", "mac_workspace", true),
     ("sbom_smoke", "linux_sbom_smoke", true),
     ("v1-behavioral-oracle", "v1_behavioral_oracle", false),
 ];
@@ -2973,15 +2855,22 @@ fn check_convergence_validation_fanout(ci: &str) -> Result<()> {
     check_independent_validation_dependencies(ci)
 }
 
-fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
-    for name in ["quality", "platform-impact"] {
-        require_contains(
-            job_block(ci, name)?,
-            "\n    needs: route\n",
-            "platform planner and quality depend only on the shared route",
-        )?;
-    }
+fn shared_route_platform_job(ci: &str) -> Result<&str> {
     let planner = job_block(ci, "platform-impact")?;
+    require_contains(
+        planner,
+        "\n    needs: route\n",
+        "platform planner depends only on the shared route",
+    )?;
+    Ok(planner)
+}
+
+fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
+    let planner = shared_route_platform_job(ci)?;
+    let route = job_block(ci, "route")?;
+    if route.contains("cockpit-ci-revision-binding") || route.contains("name: ci-tested-impact") {
+        bail!("tested impact must be produced only by the independent platform planner");
+    }
     for expected in [
         "steps.platform_controller.outputs.commit == github.workflow_sha",
         "name: ci-tested-impact",
@@ -2990,6 +2879,36 @@ fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
     ] {
         require_contains(planner, expected, "trusted platform-impact route")?;
     }
+    if planner
+        .lines()
+        .any(|line| line.trim_start().starts_with("continue-on-error:"))
+    {
+        bail!("missing platform selection evidence must not appear verified");
+    }
+    let reject = workflow_step(planner, "Reject missing platform selection evidence")?;
+    require_exact_line(
+        reject,
+        r#"if: "!cancelled() && steps.select.outcome != 'success'""#,
+        "missing platform selection evidence must fail even when the selector did not start",
+    )?;
+    require_exact_line(
+        reject,
+        r#"run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --reject-missing-platform-impact'"#,
+        "missing platform selection evidence must not appear verified; use the native verifier",
+    )?;
+    let retention = workflow_step(planner, "Retain verified platform selection")?;
+    require_exact_line(
+        retention,
+        "if: steps.select.outcome == 'success'",
+        "only the successful selector may retain verified platform evidence",
+    )?;
+    require_exact_line(
+        retention,
+        "if-no-files-found: error",
+        "missing platform selection artifact must not appear verified",
+    )?;
+    cockpit_verification::workflow_structure::check_mac_validation_dependencies(ci)
+        .map_err(anyhow::Error::msg)?;
     for (name, field, pr_only) in PLATFORM_VALIDATION_JOBS {
         let block = job_block(ci, name)?;
         require_contains(
@@ -3014,29 +2933,6 @@ fn check_independent_validation_dependencies(ci: &str) -> Result<()> {
     if ci.lines().any(|line| line == "    needs: quality") {
         bail!("workflow static policy failed: validation jobs must not wait for quality");
     }
-    Ok(())
-}
-
-fn collect_windows_command(step: &str, actual: &mut Vec<String>) -> Result<()> {
-    let Some(command) = step
-        .lines()
-        .find_map(|line| line.strip_prefix("        run: "))
-    else {
-        return Ok(());
-    };
-    if !command.contains(" check-command ") || !command.contains(" -- cargo ") {
-        return Ok(());
-    }
-    let normalized = windows_workflow_cargo_command(command).ok_or_else(|| {
-        anyhow::anyhow!("Windows gate command must use the native warning runner")
-    })?;
-    let suite = windows_workflow_suite(normalized);
-    require_contains(
-        step,
-        &format!("if: matrix.suite == '{suite}'"),
-        "Windows command suite assignment",
-    )?;
-    actual.push(normalized.to_owned());
     Ok(())
 }
 
@@ -3466,7 +3362,7 @@ fn check_native_workflow_driver_source(root: &Path) -> Result<()> {
     )
 }
 
-fn job_block<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
+pub(crate) fn job_block<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
     let jobs_start = workflow
         .find("jobs:\n")
         .ok_or_else(|| anyhow::anyhow!("workflow has no jobs section"))?;

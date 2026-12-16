@@ -1,3 +1,6 @@
+#[path = "ci_failure_record.rs"]
+pub(crate) mod ci_failure_record;
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -170,7 +173,7 @@ fn run_command(
     exact_selectors: Option<BTreeSet<String>>,
 ) -> i32 {
     let require_test_result = require_test_result || exact_selectors.is_some();
-    let mut process = match Command::new(&command[0])
+    let process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -178,10 +181,18 @@ fn run_command(
     {
         Ok(process) => process,
         Err(error) => {
+            ci_failure_record::record("quality_command", None, "spawn_failed", None, &[], false);
             eprintln!("start quality command: {error}");
             return 1;
         }
     };
+    finish_spawned_command(process, require_test_result, exact_selectors)
+}
+pub(crate) fn finish_spawned_command(
+    mut process: std::process::Child,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
     let stdout_thread = thread::spawn(move || {
@@ -197,6 +208,7 @@ fn run_command(
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
+            ci_failure_record::record("quality_command", None, "wait_failed", None, &[], false);
             eprintln!("wait for quality command: {error}");
             return 1;
         }
@@ -205,13 +217,25 @@ fn run_command(
     let stderr_result = stderr_thread.join();
     let child_code = child_exit_code(&status);
     if child_code != 0 {
+        let stdout_cases = stdout_result
+            .as_ref()
+            .ok()
+            .and_then(|result| result.as_ref().ok());
+        ci_failure_record::record(
+            "quality_command",
+            None,
+            "command_failed",
+            status.code(),
+            stdout_cases.map_or(&[], |(_, _, cases, _)| cases.as_slice()),
+            stdout_cases.is_some_and(|(_, _, _, truncated)| *truncated),
+        );
         return child_code;
     }
     let mut diagnostics = Vec::new();
     let mut relay_failed = false;
     for (index, result) in [stdout_result, stderr_result].into_iter().enumerate() {
         match result {
-            Ok(Ok((mut found, test_result))) => {
+            Ok(Ok((mut found, test_result, _, _))) => {
                 diagnostics.append(&mut found);
                 if index == 0 && require_test_result && !test_result {
                     eprintln!(
@@ -231,10 +255,33 @@ fn run_command(
         }
     }
     if relay_failed || !diagnostics.is_empty() {
+        ci_failure_record::record(
+            "quality_command",
+            None,
+            "output_rejected",
+            status.code(),
+            &[],
+            false,
+        );
         eprintln!("quality command has warnings or incomplete output; zero warnings is required");
         return 1;
     }
     0
+}
+
+fn failed_case(line: &str) -> Option<&str> {
+    let name = line
+        .trim()
+        .strip_prefix("test ")?
+        .strip_suffix(" ... FAILED")?;
+    (name.len() <= 192
+        && name.split("::").all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        }))
+    .then_some(name)
 }
 
 fn relay<R: Read, W: Write>(
@@ -242,10 +289,13 @@ fn relay<R: Read, W: Write>(
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
-) -> io::Result<(Vec<String>, bool)> {
+) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
     let mut final_test_result = false;
+    let mut unexpected_test_record = false;
+    let mut failed_cases = Vec::new();
+    let mut truncated = false;
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
@@ -257,6 +307,15 @@ fn relay<R: Read, W: Write>(
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         diagnostics.extend(warning_diagnostics(line));
+        if let Some(name) = failed_case(line)
+            && !failed_cases.iter().any(|case| case == name)
+        {
+            if failed_cases.len() < ci_failure_record::MAX_CASES {
+                failed_cases.push(name.to_owned());
+            } else {
+                truncated = true;
+            }
+        }
         if require_test_result && !line.trim().is_empty() {
             let normalized = strip_ansi_csi(line);
             let normalized = normalized.trim();
@@ -264,8 +323,9 @@ fn relay<R: Read, W: Write>(
                 && let Some(name) = normalized
                     .strip_prefix("test ")
                     .and_then(|result| result.strip_suffix(" ... ok"))
+                && !selectors.remove(name)
             {
-                selectors.remove(name);
+                unexpected_test_record = true;
             }
             final_test_result = bytes.ends_with(b"\n")
                 && complete_nonempty_test_result(normalized)
@@ -279,25 +339,24 @@ fn relay<R: Read, W: Write>(
         );
         final_test_result = false;
     }
-    Ok((diagnostics, final_test_result))
+    if unexpected_test_record {
+        eprintln!("exact Cargo test execution contains unexpected or repeated passing records");
+    }
+    Ok((
+        diagnostics,
+        final_test_result && !unexpected_test_record,
+        failed_cases,
+        truncated,
+    ))
 }
 
 fn complete_nonempty_test_result(line: &str) -> Option<usize> {
-    let Some((count, rest)) = line
+    let (count, rest) = line
         .strip_prefix("test result: ok. ")
-        .and_then(|rest| rest.split_once(" passed; 0 failed; "))
-    else {
-        return None;
-    };
-    let Some((ignored, rest)) = rest.split_once(" ignored; ") else {
-        return None;
-    };
-    let Some((measured, rest)) = rest.split_once(" measured; ") else {
-        return None;
-    };
-    let Some((filtered, _)) = rest.split_once(" filtered out; finished in ") else {
-        return None;
-    };
+        .and_then(|rest| rest.split_once(" passed; 0 failed; "))?;
+    let (ignored, rest) = rest.split_once(" ignored; ")?;
+    let (measured, rest) = rest.split_once(" measured; ")?;
+    let (filtered, _) = rest.split_once(" filtered out; finished in ")?;
     let count = count.parse::<usize>().ok()?;
     (count > 0
         && [ignored, measured, filtered]
@@ -331,7 +390,7 @@ pub fn warning_diagnostics(output: &str) -> Vec<String> {
         .collect()
 }
 
-fn strip_ansi_csi(input: &str) -> String {
+pub(crate) fn strip_ansi_csi(input: &str) -> String {
     let characters = input.chars().collect::<Vec<_>>();
     let mut output = String::with_capacity(input.len());
     let mut index = 0;
@@ -425,7 +484,7 @@ fn line_number_warning(line: &str, kind: &str) -> bool {
     })
 }
 
-fn is_incomplete(line: &str) -> bool {
+pub(crate) fn is_incomplete(line: &str) -> bool {
     matches!(line, "[diagnostic truncated]" | "[output truncated]")
         || line.starts_with("Warning: truncated output")
 }
@@ -433,6 +492,30 @@ fn is_incomplete(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::warning_diagnostics;
+
+    #[test]
+    fn exact_receipt_rejects_missing_wrong_or_repeated_success_records() {
+        let selectors = std::collections::BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+        for (lines, expected) in [
+            ("test a ... ok\ntest b ... ok\n", true),
+            ("test a ... ok\n", false),
+            ("test a ... ok\ntest wrong ... ok\n", false),
+            ("test a ... ok\ntest b ... ok\ntest wrong ... ok\n", false),
+            ("test a ... ok\ntest b ... ok\ntest a ... ok\n", false),
+        ] {
+            let output = format!(
+                "{lines}test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+            );
+            let (_, complete, _, _) = super::relay(
+                std::io::BufReader::new(output.as_bytes()),
+                std::io::sink(),
+                true,
+                Some(selectors.clone()),
+            )
+            .unwrap();
+            assert_eq!(complete, expected, "{lines}");
+        }
+    }
 
     #[test]
     fn recognizes_existing_warning_prefixes_without_plain_word_matches() {

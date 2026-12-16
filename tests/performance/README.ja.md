@@ -80,3 +80,5 @@ merge 後 cleanup の cycle cost は別 report とし、provider step が取得�
 Rust コマンド `cargo run --locked -p cockpit-verification --bin cockpit-development-cycle-cost -- INPUT.json OUTPUT.json` は lifecycle capture を別々に処理し、Contract→reviewable、verification→finish、merge 後 cleanup の raw sample、p50/p95、agent operation 数、preflight reject 数を分けて出力します。provider stage がない場合は unavailable とし、0 には置き換えません。
 `AI_COCKPIT_BENCHMARK_DIAGNOSTICS=on` と `AI_COCKPIT_BENCHMARK_CAPTURE_DIAGNOSIS=1` を設定すると、各測定 sample に read-only Runtime diagnosis を結び付けます。diagnosis は順次実行される別 CLI 境界であり、その時間も保持します。条件を揃えた on/off capture で overhead を測定します。Runtime が提供しない counter は明示的な unavailable reason を持ちます。
 各 fixture/scenario について schema 2 capture を作成し、paired report に渡してください。1 回の invocation が未選択 scenario を暗黙に代替することはありません。
+
+Linux と macOS の直列 CLI 測定では、回収した対象子プロセスに対してカーネルが報告した最大常駐メモリをバイト単位で記録できます。回収済みの子孫の最大値を含む場合があり、プロセスツリー全体の同時最大値ではありません。他の環境や根拠を確認できない測定では取得不可です。この値は診断用であり、承認済みメモリ閾値ではありません。

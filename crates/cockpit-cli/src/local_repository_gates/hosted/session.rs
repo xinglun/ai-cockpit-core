@@ -9,8 +9,17 @@ use std::io::{self, Read};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
+
+static HOSTED_CAPTURE_OWNER: Mutex<()> = Mutex::new(());
+
+fn acquire_capture_owner() -> Result<MutexGuard<'static, ()>> {
+    HOSTED_CAPTURE_OWNER.try_lock().map_err(|_| {
+        anyhow::anyhow!("hosted capture requires a dedicated process owner; concurrent capture cannot share descendant cleanup")
+    })
+}
 
 const STOP_CAPTURE_GRACE: Duration = Duration::from_secs(1);
 
@@ -61,9 +70,22 @@ pub(super) fn capture(
     command: &mut Command,
     timeout: Option<Duration>,
 ) -> Result<(Output, Option<Stop>)> {
+    capture_until(command, timeout, None)
+}
+
+pub(super) fn capture_until(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    deadline: Option<Instant>,
+) -> Result<(Output, Option<Stop>)> {
+    let _capture_owner = acquire_capture_owner()?;
     anyhow::ensure!(
         OwnerInterruptionGuard::received_signal().is_none(),
         "hosted gate interrupted before launch"
+    );
+    anyhow::ensure!(
+        deadline.is_none_or(|deadline| Instant::now() < deadline),
+        "hosted phase deadline expired before launch"
     );
     let mut child = command
         .process_group(0)
@@ -103,9 +125,9 @@ pub(super) fn capture(
             let reason = OwnerInterruptionGuard::received_signal()
                 .map(|_| Stop::Interrupted)
                 .or_else(|| {
-                    timeout
-                        .filter(|limit| started.elapsed() >= *limit)
-                        .map(|_| Stop::TimedOut)
+                    (deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                        || timeout.is_some_and(|limit| started.elapsed() >= limit))
+                    .then_some(Stop::TimedOut)
                 });
             if let Some(reason) = reason {
                 if status.is_none() {
@@ -145,7 +167,11 @@ pub(super) fn capture(
                     stdout: stdout.bytes,
                     stderr: stderr.bytes,
                 },
-                stop.map(|(reason, _)| reason),
+                stop.map(|(reason, _)| reason).or_else(|| {
+                    deadline
+                        .filter(|deadline| Instant::now() >= *deadline)
+                        .map(|_| Stop::TimedOut)
+                }),
             ));
         }
         thread::sleep(Duration::from_millis(10));
@@ -201,6 +227,36 @@ mod tests {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
 
+    fn check_admitted_capture_deadline() {
+        let mut short = Command::new("/usr/bin/true");
+        let (output, stop) = capture_until(
+            &mut short,
+            Some(Duration::from_secs(5)),
+            Some(Instant::now() + Duration::from_secs(2)),
+        )
+        .expect("short registered process");
+        assert!(output.status.success() && stop.is_none());
+
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("10");
+        let started = Instant::now();
+        let (output, stop) = capture_until(
+            &mut slow,
+            Some(Duration::from_secs(8)),
+            Some(started + Duration::from_millis(200)),
+        )
+        .expect("stop and reap slow registered process");
+        assert!(matches!(stop, Some(Stop::TimedOut)));
+        assert!(!output.status.success());
+        assert!(started.elapsed() < Duration::from_secs(4));
+
+        let mut absent = Command::new("/not-a-real-registered-command");
+        let error = capture_until(&mut absent, None, Some(Instant::now()))
+            .err()
+            .expect("expired before attempting spawn");
+        assert!(error.to_string().contains("deadline expired before launch"));
+    }
+
     #[test]
     fn hosted_capture_reads_progress_without_waiting_for_eof() {
         let (mut writer, reader) = UnixStream::pair().expect("create stream pair");
@@ -216,6 +272,25 @@ mod tests {
         drop(writer);
         output.collect().expect("capture end of stream");
         assert!(output.eof);
+    }
+
+    #[test]
+    fn overlapping_capture_is_refused_before_any_child_launch() {
+        let owner = acquire_capture_owner().expect("acquire test capture owner");
+        let mut command = Command::new("invalid-unlaunchable-hosted-gate-fixture");
+        let error = capture(&mut command, None)
+            .err()
+            .expect("refuse overlapping capture");
+        assert!(
+            error
+                .to_string()
+                .contains("concurrent capture cannot share descendant cleanup")
+        );
+        drop(owner);
+        let error = capture(&mut command, None)
+            .err()
+            .expect("now attempt the invalid program");
+        assert!(error.to_string().contains("start hosted gate"));
     }
 
     #[test]
@@ -239,6 +314,7 @@ mod tests {
             return;
         }
         let _owner = enter().expect("establish isolated process ownership");
+        check_admitted_capture_deadline();
         let mut command = Command::new("/bin/sleep");
         command.arg("10");
         let (result, stop) = capture(&mut command, Some(Duration::from_millis(100)))

@@ -251,6 +251,8 @@ fn candidate_fixture_with_checkpoint_or_preflight(
     );
     let mut start_args = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         "WI-CANDIDATE-FREEZE",
         "--intent",
@@ -272,7 +274,7 @@ fn candidate_fixture_with_checkpoint_or_preflight(
         let result = candidate_mcp(
             &linked,
             "work_item_start",
-            json!({
+            json!({"deliverable":"repository_work",
                 "workItemId":"WI-CANDIDATE-FREEZE", "intent":"review staged candidate",
                 "goal":"retain exact local source", "scope":["README.md"], "authority":"authorized",
                 "verification":["true"], "prepare":true
@@ -989,6 +991,8 @@ fn assert_protected_candidate_action(grant_freeze: bool) {
         &root,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

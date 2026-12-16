@@ -142,7 +142,7 @@
       "sourceType": "observed",
       "citation": "ai-cockpit start ...: \"lifecycle entry rejected before start: non-governance changes were present before start: docs/reference/...\"",
       "precondition": "Implementation files were written into the worktree before running `start`.",
-      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --intent ... --goal ..."},
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --deliverable repository_work --intent ... --goal ..."},
       "inputFacts": {
         "lifecycleState": "not_ready",
         "operation": "start",
@@ -213,7 +213,7 @@
       "sourceType": "observed",
       "citation": "ai-cockpit start ... -> {\"state\": \"implementation_active\"}",
       "precondition": "Clean worktree; not_ready scaffold exists; full Contract fields supplied via CLI flags.",
-      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --intent <text> --goal <text> --scope <path>... --authority authorized --risk low --acceptance <A1..An> --required-evidence verification"},
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --deliverable repository_work --intent <text> --goal <text> --scope <path>... --authority authorized --risk low --acceptance <A1..An> --required-evidence verification"},
       "expected": {
         "result": "accepted",
         "decisionState": null,
@@ -229,7 +229,7 @@
       "sourceType": "observed",
       "citation": "ai-cockpit start --out-of-scope \"CLI/MCP behavior, Contract/Outcome schema, lifecycle state machine\" produced three separate outOfScope array entries, not one",
       "precondition": "A --out-of-scope value containing literal commas is passed to `start`.",
-      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> ... --out-of-scope \"a, b, c\""},
+      "action": {"entrypoint": "cli", "command": "start --repo <repo> --id <id> --deliverable repository_work ... --out-of-scope \"a, b, c\""},
       "expected": {
         "result": "accepted_but_misleading",
         "decisionState": null,

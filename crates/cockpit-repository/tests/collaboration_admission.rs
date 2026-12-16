@@ -1354,16 +1354,26 @@ fn concurrent_composition_requests_run_the_same_verifier_once() {
         fs::write(&gate, b"ready").expect("release the first supervisor");
         let racing = racing.expect("one caller returns while the first supervisor is held");
         let error = racing.expect_err("second request cannot race the pending registration");
-        assert!(
-            error
-                .to_string()
-                .contains("a composition request is already in progress"),
-            "{error}"
-        );
+        let cockpit_repository::CollaborationExecutionError::Coordination(
+            cockpit_repository::CoordinationError::CompositionScopeConflict {
+                owning_work_item_id,
+                owning_attempt_id,
+                subject,
+                human_action_required,
+                ..
+            },
+        ) = error
+        else {
+            panic!("the pending registered owner must supply an exact scope conflict: {error}");
+        };
+        assert_eq!(owning_work_item_id, "WI-CONSUMER");
+        assert_eq!(subject, "participant WI-CONSUMER");
+        assert!(!human_action_required, "the live owner is still running");
         let executed = receive
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("first caller returns")
             .expect("first request executes");
+        assert_eq!(owning_attempt_id, executed.attempt_id);
         assert_eq!(executed.processes_spawned, 1);
         assert!(executed.is_coherent_successful_terminal());
         assert!(executed.supervisor_receipt.as_ref().is_some_and(|receipt| {
@@ -1472,9 +1482,15 @@ fn interrupted_started_verifier_remains_unknown_after_reopen() {
         input.clone(),
         Some(&first.attempt_id),
     )
-    .expect_err("the sleep fixture is outside the allowlist");
+    .expect_err("the exact interrupted predecessor cannot prove termination");
     assert!(
-        denied.to_string().contains("outside the safe retry rules"),
+        matches!(
+            denied,
+            cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(&first.attempt_id)
+                && reason.contains("cannot prove that the original supervisor and its owned processes stopped")
+        ),
         "{denied}"
     );
     for _ in 0..2 {
@@ -1851,26 +1867,6 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
             );
             std::thread::sleep(Duration::from_millis(20));
         };
-        let refused = cockpit_repository::run_admitted_composition_with_retry(
-            &store,
-            "WI-CONSUMER",
-            1,
-            input.clone(),
-            Some("selection-while-in-progress"),
-        )
-        .expect_err("do not start another attempt while the supervisor is active");
-        assert!(
-            refused.to_string().contains("already in progress"),
-            "{refused}"
-        );
-        let pause = cockpit_repository::pause_unknown_composition(
-            &store,
-            "WI-CONSUMER",
-            "selection-while-in-progress",
-        )
-        .expect_err("an active composition cannot be confirmed paused");
-        assert!(pause.to_string().contains("already in progress"), "{pause}");
-        assert!(store.inspect().unwrap().requests.is_empty());
         assert!(
             observed
                 .next_action
@@ -1882,6 +1878,44 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
             .and_then(|text| text.split_whitespace().next())
             .expect("Outcome identifies the selected attempt");
         assert!(observed.next_action.contains("track-unknown-composition"));
+        let stale = cockpit_repository::run_admitted_composition_with_retry(
+            &store,
+            "WI-CONSUMER",
+            1,
+            input.clone(),
+            Some("selection-while-in-progress"),
+        )
+        .expect_err("a made-up predecessor cannot select the live attempt");
+        assert!(
+            matches!(stale, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains("the selected attempt is no longer current")),
+            "{stale}"
+        );
+        let refused = cockpit_repository::run_admitted_composition_with_retry(
+            &store,
+            "WI-CONSUMER",
+            1,
+            input.clone(),
+            Some(attempt),
+        )
+        .expect_err("the exact running attempt cannot grant a retry");
+        assert!(
+            matches!(refused, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(attempt) && reason.contains("is still running") && reason.contains("cannot prove that the original supervisor and its owned processes stopped")),
+            "{refused}"
+        );
+        let pause = cockpit_repository::pause_unknown_composition(&store, "WI-CONSUMER", attempt)
+            .expect_err("the exact running attempt cannot be confirmed paused");
+        assert!(
+            matches!(pause, cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+                if reason.contains(attempt)
+                    && reason.contains("is still running")
+                    && reason.contains("cannot prove that the original supervisor and its owned processes stopped")),
+            "{pause}"
+        );
+        assert!(store.inspect().unwrap().requests.is_empty());
         let tracked = cockpit_repository::track_unknown_composition(&store, "WI-CONSUMER", attempt)
             .expect("persist tracking without stopping the verifier");
         assert_eq!(tracked.state, CoordinationRequestState::Requested);
@@ -1923,7 +1957,9 @@ fn composition_outcome_recheck_observes_running_and_later_completion() {
         let blocked = run_admitted_composition(&store, "WI-CONSUMER", 1, input.clone())
             .expect_err("tracking cannot release the running attempt");
         assert!(
-            blocked.to_string().contains("already in progress"),
+            matches!(blocked, cockpit_repository::CollaborationExecutionError::Coordination(
+                cockpit_repository::CoordinationError::RecoveryRequired(ref reason)
+            ) if reason.contains(attempt) && reason.contains("is still running")),
             "{blocked}"
         );
         let completed = original.join().unwrap().expect("same attempt returned");
@@ -2916,6 +2952,14 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
     let (first, old_attempt_path, old_worktree, old_marker) =
         defer_successful_composition_cleanup(&store, input.clone(), &fault);
 
+    let active_scope_count = || {
+        fs::read_dir(store.root().join("composition-scopes/active"))
+            .expect("read active composition scope directory")
+            .map(|entry| entry.expect("scope entry"))
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".scope.json"))
+            .count()
+    };
+    assert_eq!(active_scope_count(), 1);
     let executable = std::env::current_exe().expect("controlled test helper path");
     let mut unsafe_input = input.clone();
     unsafe_input.commands[0]
@@ -2930,12 +2974,12 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("wrong command effects produce a separate no-worktree diagnostic");
-    assert_eq!(refusal.processes_spawned, 0);
-    assert!(refusal.isolated_worktree.is_empty());
+    .expect_err("wrong command effects are denied before acquisition");
+    assert_deferred_command_refusal(refusal, &first.attempt_id);
     assert_eq!(
-        refusal.reuse_decision.predecessor_attempt_id.as_deref(),
-        Some(first.attempt_id.as_str())
+        active_scope_count(),
+        1,
+        "rejected request retains the original custody"
     );
     let second = run_admitted_composition_with_supervisor_environment(
         &store,
@@ -2946,6 +2990,15 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
         &fault.supervisor_environment,
     )
     .expect("safe retry creates a fresh formal attempt");
+    assert_eq!(
+        active_scope_count(),
+        if second.is_coherent_successful_terminal() {
+            0
+        } else {
+            2
+        },
+        "an unconfirmed fresh outcome must not drop custody of either claim"
+    );
     let fresh_attempt_path =
         persist_composition_attempt_snapshot(root.path(), "fresh-attempt", &second);
     let diagnostic = format!(
@@ -3482,6 +3535,21 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         .push("README.md".into());
     unsafe_input.identity.command_digest = composition_commands_digest(&unsafe_input.commands);
     let executable = std::env::current_exe().expect("controlled test helper path");
+    let state_dir = unsafe_input.state_dir.clone();
+    let counts = || {
+        ["", "supervisors", "parent-observations"].map(|relative| {
+            match fs::read_dir(state_dir.join(relative)) {
+                Ok(entries) => entries
+                    .map(|entry| entry.expect("formal evidence entry").file_name())
+                    .collect::<std::collections::BTreeSet<_>>(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::collections::BTreeSet::new()
+                }
+                Err(error) => panic!("cannot inspect formal evidence directory: {error}"),
+            }
+        })
+    };
+    let before = counts();
     let blocked = run_admitted_composition_with_supervisor_environment(
         &store,
         "WI-CONSUMER",
@@ -3490,16 +3558,8 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("unsafe repeat is recorded as a blocked formal attempt");
-    assert!(!blocked.passed);
-    assert_eq!(blocked.processes_spawned, 0);
-    assert!(blocked.execution_records.is_empty());
-    assert!(
-        blocked
-            .failure
-            .as_deref()
-            .is_some_and(|failure| failure.starts_with("unsafe_deferred_cleanup_retry:"))
-    );
+    .expect_err("unsafe repeat cannot acquire a supervisor");
+    assert_deferred_command_refusal(blocked, &first.attempt_id);
     assert!(
         old_marker.is_file(),
         "unsafe retry must preserve the old tree"
@@ -3516,13 +3576,12 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         &executable,
         &fault.supervisor_environment,
     )
-    .expect("another unsafe repeat remains a refusal rather than a verifier start");
-    assert_ne!(third.attempt_id, blocked.attempt_id);
-    assert_eq!(third.processes_spawned, 0);
-    assert!(third.isolated_worktree.is_empty());
+    .expect_err("same unsafe repeat remains refused");
+    assert_deferred_command_refusal(third, &first.attempt_id);
     assert_eq!(
-        third.reuse_decision.predecessor_attempt_id.as_deref(),
-        Some(first.attempt_id.as_str())
+        counts(),
+        before,
+        "denial must not launch or register a successor"
     );
     assert!(old_worktree.is_dir());
     assert!(old_marker.is_file());
@@ -3530,6 +3589,28 @@ fn deferred_cleanup_retry_blocks_unbound_command_effects_before_verifier_spawn()
         serde_json::from_slice::<serde_json::Value>(&fs::read(&attempt_path).unwrap()).unwrap(),
         old_attempt
     );
+}
+
+#[cfg(target_os = "linux")]
+fn assert_deferred_command_refusal(
+    error: cockpit_repository::CollaborationExecutionError,
+    original_attempt: &str,
+) {
+    use cockpit_repository::{CollaborationExecutionError::Coordination, CoordinationError};
+    use cockpit_verification::composition::DeferredRetryRefusal;
+    let exact_refusal = match &error {
+        Coordination(CoordinationError::RecoveryRequired(reason)) => {
+            reason.contains(original_attempt)
+                && reason.contains("command effects are outside the safe retry allowlist")
+        }
+        Coordination(CoordinationError::CompositionScopeConflict {
+            owning_attempt_id,
+            deferred_retry_refusal: Some(DeferredRetryRefusal::CommandEffectsOutsideAllowlist),
+            ..
+        }) => owning_attempt_id == original_attempt,
+        _ => false,
+    };
+    assert!(exact_refusal, "{error}");
 }
 
 #[test]

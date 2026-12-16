@@ -21,6 +21,7 @@ pub(super) fn execute_supervised_captured(
     let started = Instant::now();
     let timeout_seconds = command.timeout_seconds;
     let timeout = command.timeout();
+    let absolute_deadline = supervisor.owner_deadline;
     let deadline_ms = unix_epoch_millis().saturating_add(timeout.as_nanos().div_ceil(1_000_000));
     let mut target_process_id = None;
     let mut startup_reader = None;
@@ -30,6 +31,9 @@ pub(super) fn execute_supervised_captured(
     let mut windows_tree = None;
     let mut launch_attempted = false;
     let mut spawn = || {
+        if absolute_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err("verification supervisor owner deadline expired before spawn".into());
+        }
         launch_attempted = true;
         #[cfg(windows)]
         {
@@ -63,11 +67,16 @@ pub(super) fn execute_supervised_captured(
         Ok(worker) => worker,
         Err(error) => {
             if launch_attempted {
-                return failed_execution_outcome(started, timeout_seconds, deadline_ms, error);
+                let mut outcome =
+                    failed_execution_outcome(started, timeout_seconds, deadline_ms, error);
+                refuse_late_supervisor_result(&mut outcome, absolute_deadline);
+                outcome.output_digest = execution_outcome_digest(&outcome);
+                return outcome;
             }
             let mut outcome =
                 observer_failed_outcome(started, timeout_seconds, deadline_ms, String::new());
             outcome.spawned = false;
+            refuse_late_supervisor_result(&mut outcome, absolute_deadline);
             let message = truncate_diagnostic(&error, MAX_CAPTURE_BYTES_PER_STREAM - 8);
             outcome.stderr = format!("\nerror: {message}").into_bytes();
             outcome.output_digest = execution_outcome_digest(&outcome);
@@ -129,6 +138,7 @@ pub(super) fn execute_supervised_captured(
             }
             outcome.deadline_ms = deadline_ms;
             outcome.elapsed_ms = started.elapsed().as_millis();
+            refuse_late_supervisor_result(&mut outcome, absolute_deadline);
             outcome.output_digest = execution_outcome_digest(&outcome);
             return outcome;
         }
@@ -186,7 +196,9 @@ pub(super) fn execute_supervised_captured(
         };
     }
 
-    let command_deadline = Instant::now() + timeout;
+    let normal_cancel_at = Instant::now() + timeout + SUPERVISOR_CLEANUP_GRACE;
+    let cancel_at =
+        absolute_deadline.map_or(normal_cancel_at, |deadline| deadline.min(normal_cancel_at));
     let mut parent_timed_out = false;
     let mut cleanup_forced_termination = false;
     #[cfg(unix)]
@@ -274,8 +286,11 @@ pub(super) fn execute_supervised_captured(
                     &mut parent_group_signal_diagnostic,
                 );
             }
-            Ok(None) if Instant::now() < command_deadline + SUPERVISOR_CLEANUP_GRACE => {
-                std::thread::sleep(Duration::from_millis(10));
+            Ok(None) if Instant::now() < cancel_at => {
+                let poll = Duration::from_millis(10);
+                std::thread::sleep(absolute_deadline.map_or(poll, |_| {
+                    poll.min(cancel_at.saturating_duration_since(Instant::now()))
+                }));
             }
             Ok(None) if !parent_timed_out => {
                 parent_timed_out = true;
@@ -433,8 +448,17 @@ pub(super) fn execute_supervised_captured(
     }
     outcome.deadline_ms = deadline_ms;
     outcome.elapsed_ms = started.elapsed().as_millis();
+    refuse_late_supervisor_result(&mut outcome, absolute_deadline);
     outcome.output_digest = execution_outcome_digest(&outcome);
     outcome
+}
+
+fn refuse_late_supervisor_result(outcome: &mut ExecutionOutcome, deadline: Option<Instant>) {
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        outcome.passed = false;
+        outcome.timed_out = true;
+        outcome.exit_code = None;
+    }
 }
 
 pub(super) fn spawn_verification_supervisor(
@@ -482,6 +506,12 @@ pub(super) fn spawn_verification_supervisor(
     {
         use std::os::windows::process::CommandExt;
         process.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
+    }
+    if supervisor
+        .owner_deadline
+        .is_some_and(|deadline| Instant::now() >= deadline)
+    {
+        return Err("verification supervisor owner deadline expired before spawn".into());
     }
     let mut child = process
         .spawn()
@@ -531,11 +561,15 @@ pub(super) fn spawn_verification_supervisor(
         }
     };
     *startup_reader = reader;
-    let start_message = match exchange_verification_supervisor_startup(
+    let startup_deadline = Instant::now() + SUPERVISOR_STARTUP_DEADLINE;
+    let startup_deadline = supervisor
+        .owner_deadline
+        .map_or(startup_deadline, |deadline| deadline.min(startup_deadline));
+    let start_message = match exchange_verification_supervisor_startup_until(
         child.stdin.as_mut(),
         &request_bytes,
         &receiver,
-        SUPERVISOR_STARTUP_DEADLINE,
+        startup_deadline,
     ) {
         Ok(message) => message,
         Err(VerificationSupervisorStartupError::Request(error)) => {
@@ -640,13 +674,28 @@ pub(super) enum VerificationSupervisorStartupError {
     Receive(mpsc::RecvTimeoutError),
 }
 
+#[cfg(all(test, unix))]
 pub(super) fn exchange_verification_supervisor_startup(
     stdin: Option<&mut std::process::ChildStdin>,
     request_bytes: &[u8],
     receiver: &VerificationSupervisorMessages,
     startup_timeout: Duration,
 ) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
-    exchange_verification_supervisor_startup_with_writer(
+    exchange_verification_supervisor_startup_until(
+        stdin,
+        request_bytes,
+        receiver,
+        Instant::now() + startup_timeout,
+    )
+}
+
+fn exchange_verification_supervisor_startup_until(
+    stdin: Option<&mut std::process::ChildStdin>,
+    request_bytes: &[u8],
+    receiver: &VerificationSupervisorMessages,
+    deadline: Instant,
+) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
+    exchange_verification_supervisor_startup_until_with_writer(
         |_deadline| match stdin {
             #[cfg(unix)]
             Some(stdin) => {
@@ -660,16 +709,33 @@ pub(super) fn exchange_verification_supervisor_startup(
             )),
         },
         receiver,
-        startup_timeout,
+        deadline,
     )
 }
 
+#[cfg(all(test, unix))]
 pub(super) fn exchange_verification_supervisor_startup_with_writer(
     write_request: impl FnOnce(Instant) -> std::io::Result<()>,
     receiver: &VerificationSupervisorMessages,
     startup_timeout: Duration,
 ) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
-    let deadline = Instant::now() + startup_timeout;
+    exchange_verification_supervisor_startup_until_with_writer(
+        write_request,
+        receiver,
+        Instant::now() + startup_timeout,
+    )
+}
+
+fn exchange_verification_supervisor_startup_until_with_writer(
+    write_request: impl FnOnce(Instant) -> std::io::Result<()>,
+    receiver: &VerificationSupervisorMessages,
+    deadline: Instant,
+) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
+    if Instant::now() >= deadline {
+        return Err(VerificationSupervisorStartupError::Receive(
+            mpsc::RecvTimeoutError::Timeout,
+        ));
+    }
     write_request(deadline).map_err(VerificationSupervisorStartupError::Request)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -811,6 +877,10 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
         return None;
     }
     let deadline = Instant::now() + grace;
+    let terminal_ready_after_exit = || {
+        messages.is_some_and(|messages| messages.pump().is_ok() && messages.completed_naturally())
+            && Instant::now() < deadline
+    };
     let signal_at = deadline - grace.min(SUPERVISOR_PROTOCOL_CLOSE_GRACE);
     let mut signalled = false;
     loop {
@@ -832,10 +902,7 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
             }
         } else {
             match observe(child) {
-                Ok(true)
-                    if messages
-                        .is_some_and(VerificationSupervisorMessages::completed_naturally) =>
-                {
+                Ok(true) if terminal_ready_after_exit() => {
                     return reap(child).ok().flatten();
                 }
                 Ok(true) => {
@@ -864,9 +931,12 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
                 }
             }
             if !signalled && Instant::now() >= signal_at {
-                *forced_termination = true;
                 match observe(child) {
+                    Ok(true) if terminal_ready_after_exit() => {
+                        return reap(child).ok().flatten();
+                    }
                     Ok(_) => {
+                        *forced_termination = true;
                         #[cfg(target_os = "macos")]
                         {
                             let signal = mac_signal_owned_group(child, child_id);
@@ -884,7 +954,10 @@ pub(super) fn wait_supervisor_cleanup_with_operations_recording(
                         signalled = true;
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return None,
+                    Err(_) => {
+                        *forced_termination = true;
+                        return None;
+                    }
                 }
             }
         }
@@ -1077,3 +1150,7 @@ fn supervised_pre_spawn_hold_preserves_reason_without_spawn_or_observation() {
         "\nerror: verification_restart_held:held-node: original attempt custody is unconfirmed"
     );
 }
+
+#[cfg(all(test, unix))]
+#[path = "supervisor_cancellation_eof_tests.rs"]
+mod supervisor_cancellation_eof_tests;

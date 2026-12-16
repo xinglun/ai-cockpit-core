@@ -70,13 +70,19 @@ fn status_warm_startup_is_measured_and_bounded() {
 #[test]
 fn observation_medium_fixture_is_measured_once() {
     let repo = fixture();
-    for index in 0..200 {
-        fs::write(
-            repo.join(format!("src-{index}.rs")),
-            "pub fn fixture() {}\n",
-        )
-        .expect("source");
+    let paths: Vec<_> = (0..200)
+        .map(|index| format!(".github/workflows/fixture-{index:03}.yml"))
+        .collect();
+    fs::create_dir_all(repo.join(".github/workflows")).expect("workflow directory");
+    for path in &paths {
+        fs::write(repo.join(path), "name: synthetic inventory fixture\n").expect("workflow");
     }
+    let add = Command::new("git")
+        .args(["add", "--force", "--", ".github/workflows", "Cargo.toml"])
+        .current_dir(&repo)
+        .output()
+        .expect("stage inventory fixture");
+    assert!(add.status.success(), "{add:?}");
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let attach = Command::new(binary)
         .args(["attach", "--repo"])
@@ -99,7 +105,15 @@ fn observation_medium_fixture_is_measured_once() {
     assert!(output.status.success());
     let elapsed = started.elapsed();
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
-    assert!(json["filesRead"].as_u64().unwrap_or_default() >= 200);
+    assert_eq!(
+        json["ciSurfaces"],
+        serde_json::json!(paths),
+        "missing tracked inventory"
+    );
+    assert_eq!(
+        json["filesRead"], 1,
+        "only Cargo.toml content should be read"
+    );
     assert_eq!(json["cacheHit"], false);
     assert!(
         !repo.join(".ai/decisions/observer-snapshot.json").exists(),

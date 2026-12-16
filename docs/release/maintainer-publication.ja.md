@@ -17,6 +17,10 @@ capabilityClaims:
 
 ## メンテナー向けの手順
 
+### 作業ブランチとリリースブランチ
+
+作業ブランチは CI が通過してから `main` にマージし、マージ済みブランチを整理します。更新した `main` からリリースブランチを切り、独立した全量検証とリリース固有の修正をそこで行います。公開版とダウンロードを確認した後、リリース修正を `main` に戻してブランチを整理します。PR、タグ、リリースの記録は残します。
+
 ### Outcome の表示
 
 要約と完全な監査表示の切替は、[Outcome の読み方](../reference/outcome-report.ja.md)を参照してください。
@@ -29,16 +33,9 @@ capabilityClaims:
 
 ### CI quality gate と Runtime shadow の境界
 
-CI は versioned `repository_gate_manifest.json` を canonical gate set とします。型付き
-receipt は changed paths、Contract risk、workflow stage から累積的な `light`、
-`standard`、`strict` coverage を選択します。unknown、release-owned、high-risk、merge、
-release inputs は `strict` へ fail closed します。runner は Git revisions、Contract と
-manifest digest を検証し、receipt の順序付き gate ID だけを実行します。任意 command
-で置換できません。
+登録済みのゲート manifest を基準とします。開発 CI は候補の実差分から影響を受ける検査を実行し、影響が不明なら保守的に範囲を広げます。Release はすべての必須検査を新たに実行し、CI 結果を再利用しません。どちらも検証したソースと順序付きゲート ID に証拠を結び付けます。詳細は [CI と Release の証拠](../reference/ci-release-evidence.ja.md) を参照してください。
 
-release source quality は常に `strict` を要求します。manifest-owned Cargo gates は
-deterministic package-by-package tests を使い、CI と release は route/gate receipts を
-upload します。`.gitattributes` は source archive から `.ai` と generated roots を除外し、
+`.gitattributes` は source archive から `.ai` と generated roots を除外し、
 Cargo sources と lockfile を保持します。
 
 `cockpit-runtime-shadow-policy --execute` のレシートは、ルートジョブで検証した Runtime と
@@ -60,7 +57,7 @@ Rust resolver は source、証拠、許可段階を `ReleasePlan` の `planDiges
 | Dispatch の経路 | 証拠と実行範囲 |
 | --- | --- |
 | Work Item 管理下の全対象公開（`normal_release`） | `publish_candidate=true` と `work_item_id` または `contract_path` を指定します。`resourceContext`、Contract、引き渡し証拠を使い、5 ターゲットを検証後に公開します。 |
-| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。5 対象を検証し、公開・tag 作成・集約・close はしません。 |
+| クリーンソースのプレビュー（`source_only_preview`） | `source_only_preview=true`、`to_tag`、`source_only_pull_request`、`source_only_ci_run` を指定。5 対象それぞれでパッケージと SBOM を作成し、対応するネイティブ環境で導入を確認します。公開・tag 作成・集約・close はしません。 |
 | クリーンソースの全対象公開（`source_only_release`） | `publish_candidate=true`、同じ merge 済み PR と CI run、対象コミットの annotated `to_tag` を指定。Work Item・Contract・close なし。 |
 | 対象を限定した macOS | `stage_intel_candidate=true` または `stage_apple_silicon_candidate=true` は 1 ターゲットのみステージング。公開・close なし。Work Item 証拠付き `publish_intel_candidate=true` のみが単一対象を公開します。フラグの併用は禁止です。 |
 | 公開済み資産の確認と復旧 | `post_release_acceptance` は既存の引き渡し証拠を照合します。再ビルド・再公開なし。`close_only` は以前の成功した証拠を使います。`independent_public_acceptance` は公開済みの組を確認し、公開や Work Item の close は行いません。 |
@@ -74,7 +71,7 @@ Rule ID: `release.clean-source`
 検証済み source の provider 証拠が必要です。Work Item、Contract、復旧、run 再利用、対象限定と併用せず、旧履歴を使いません。`from_tag` は直前の安定版です。初回と確認できる場合だけ省略できます。
 
 1. **タグ作成前に確認。** コミット、マージ済み PR、成功した通常 CI、予定タグを照合します。事前検査は版、対象、タグ衝突、計画を表示するだけで、ビルド・公開・権限付与はしません。
-2. **タグなしでプレビュー。** 上表のクリーンソースのプレビューで 5 対象のパッケージを確認します。公開はしません。
+2. **タグなしでプレビュー。** 5 対象のパッケージと `ai-cockpit-preview-native-install-*` の証跡を確認します。証跡はソース、アーカイブ、SBOM、実行ファイルを結び付け、アーカイブから導入した Runtime による新規 Git リポジトリの `attach` と `status` を確認します。公開ダウンロードや Homebrew tap の検証ではありません。正式 Release はプレビューの結果を再利用せず、全検証を実施します。
 3. **通過後に正式公開。** 権限を持つ管理者またはメンテナーが不変の注釈付きタグを作り、既定ブランチから正式実行します。タグ、権限、CI、ソースを再照合します。5 対象の品質、SBOM、ハッシュ、導入と公開後の受け入れ確認は必須です。
 
 #### Work Item 管理経路の dispatch
@@ -105,7 +102,7 @@ Intel 単一対象公開には、まだ Release のない annotated tag と Inte
 この節のコマンドは Work Item 管理下の候補用です。クリーンソースでは上記の workflow プレビューを使います。
 
 tag は release source を凍結します。workflow は tag の peeled commit を読み、失敗した tag は永久に保持されます。そのため
-`git tag -a` の**前**に、候補に対して strict release route の軽量層を実行します。
+`git tag -a` の**前**に、候補の事前検証を実行します。
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \
@@ -154,8 +151,9 @@ duplicate/missing、digest mismatch は fail closed です。既存の staged/pu
 
 publication 前に `staged_adopter_acceptance` は download 済み candidate archive、manifest、
 checksums を source `HEAD` に bind し、canonical adopter lifecycle、isolation checks、cleanup
-proof を実行します。別の `staged_adopter_upgrade_acceptance` は直前の public Release から
-staged target への upgrade を行います。publish は両 job に依存します。receipt は
+proof を実行します。同じ Linux ランナー内で、アップグレードの分片が直前の public
+Release から staged target への移行を検証します。公開には両方の検証完了が必要です。
+receipt は
 `stagedCandidate: true` と `releasePublished: false` を記録し、provider Release truth を
 書き換えません。
 
@@ -187,10 +185,11 @@ Migration acceptance artifact は adopter の installation path とは分離し�
 
 移行ハーネスに必要な記録フィールドをサポートする Runtime を使います。
 
-publication 前の staged N-1 job は public N-1 archive と staged candidate archive を使い、
-source build や任意 verification command に置換しません。publication 後、release workflow は
-publication handoff の後に独立した
-`adopter_upgrade_acceptance` で実行します。全体公開の `from_tag` は、provider API で確定した
+publication 前の staged N-1 検証 は public N-1 archive と staged candidate archive を使い、
+source build や任意 verification command に置換しません。publication handoff の後は、
+`adopter_acceptance` が一つの Linux runner 上でインストールとアップグレードを独立して
+実行し、それぞれの証跡を残します。独立した公開版の検証ではアップグレードのみを実行します。
+全体公開の `from_tag` は、provider API で確定した
 直前の安定公開版（draft・prerelease を除く）と一致させます。初回公開と確認できた場合に限り省略し、
 `adopterAcceptance: not_applicable` を記録します。旧版ペアの独立検証は公開済み artifact のみを使い、
 正式 N−1・公開・close には使いません。失敗時も

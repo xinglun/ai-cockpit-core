@@ -9,7 +9,10 @@ use std::{
 mod automatic_absence;
 #[path = "support/close_handoff.rs"]
 mod close_handoff;
+#[path = "support/hosted_handoff_lifecycle.rs"]
+mod hosted_handoff_lifecycle;
 use close_handoff::close_local_work_item;
+use hosted_handoff_lifecycle::check_hosted_handoff;
 mod common;
 
 #[cfg(target_os = "linux")]
@@ -143,6 +146,8 @@ fn run_interrupted_verification(
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-PARTIAL",
             "--intent",
@@ -927,6 +932,8 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--prepare",
             "--id",
             "WI-INDEPENDENT",
@@ -1031,6 +1038,18 @@ fn ordinary_cleanup_cli_keeps_a_held_apply_nonzero_and_reports_the_receipt() {
             suggested_binding
         ])
     );
+    let branch_before = git(&primary, &["rev-parse", "refs/heads/ordinary"]);
+    let stale = cockpit_core::Digest::sha256_bytes(b"not the current cleanup binding").to_string();
+    assert_ne!(stale, suggested_binding);
+    let denied = mcp(suggested_tool, &stale);
+    assert_eq!(denied["result"]["isError"], true, "{denied}");
+    assert_eq!(
+        git(&primary, &["rev-parse", "refs/heads/ordinary"]),
+        branch_before
+    );
+    assert_eq!(fs::read(&result_path).unwrap(), retained_bytes);
+    assert!(linked.exists());
+
     let verified = mcp(suggested_tool, suggested_binding);
     assert_eq!(verified["result"]["isError"], false, "{verified}");
     assert_eq!(
@@ -1123,6 +1142,8 @@ fn prepare_local_work_item_for_finish(repo: &std::path::Path, required_evidence:
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-LOCAL-LIFECYCLE",
             "--intent",
@@ -1250,6 +1271,7 @@ fn mcp_hci_start_continues_the_same_item_after_bound_owner_confirmation() {
     });
     let declaration = serde_json::json!({
         "workItemId": id, "intent": "keep authorized MCP work moving",
+        "deliverable": "repository_work",
         "goal": "continue the original declaration after owner review",
         "scope": ["README.md"], "authority": "authorized",
         "acceptanceCriteria": ["independent review is respected"],
@@ -1352,6 +1374,8 @@ fn hci_start_staged_cli_exposes_its_exact_continue_actions() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-HCI-STAGED-CLI",
             "--intent",
@@ -1414,6 +1438,8 @@ fn hci_start_isolates_damaged_archive_from_provably_disjoint_work() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 id,
@@ -1480,6 +1506,8 @@ fn draft_then_checkpoint_schedules_local_cleanup_discovery() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -1560,6 +1588,8 @@ fn prepared_start_records_sources_preflight_and_one_checkpoint_in_one_command_wi
             "--task-caller",
             caller.to_str().unwrap(),
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-AUTO-PREPARE",
             "--intent",
@@ -1673,6 +1703,8 @@ fn amend_cli_reports_automatic_revalidation_and_the_single_next_action() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",
@@ -1807,6 +1839,8 @@ fn prepared_start_preserves_human_review_and_does_not_checkpoint() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-AUTO-REVIEW",
             "--intent",
@@ -1857,7 +1891,7 @@ fn finish_command_requires_finalize_plan_for_bound_resource_and_preserves_active
             .success()
     );
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -1973,7 +2007,7 @@ fn work_item_lifecycle_is_atomic_and_archive_is_content_bound() {
         .expect("attach");
     assert!(attached.status.success());
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2027,7 +2061,7 @@ fn work_item_lifecycle_is_atomic_and_archive_is_content_bound() {
             .is_file()
     );
     let duplicate_start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2159,7 +2193,7 @@ fn start_preserves_commas_inside_repeated_acceptance_criteria() {
         .expect("attach");
     assert!(attached.status.success());
     let started = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2206,7 +2240,7 @@ fn current_cli_rejects_foreign_runtime_verification_evidence() {
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     assert!(run_output(binary, &["attach"], &repo).status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2276,7 +2310,7 @@ fn invalid_work_item_id_is_rejected_without_path_traversal() {
     let repo = repository();
     let binary = env!("CARGO_BIN_EXE_ai-cockpit");
     let output = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2528,25 +2562,28 @@ fn archived_execution_fixture() {
                 std::process::id(),
                 NEXT_REPOSITORY_ID.fetch_add(1, Ordering::Relaxed)
             ));
+            let started = || fs::read(&marker).is_ok_and(|bytes| bytes == b"started once");
+            fs::write(&marker, b"started").unwrap();
+            assert!(!started(), "partial archive marker is not ready");
+            fs::remove_file(&marker).unwrap();
             let mut child = verify(true)
                 .env("COCKPIT_ARCHIVE_EXECUTION_FIXTURE_MARKER", &marker)
                 .spawn()
                 .unwrap();
             let until = std::time::Instant::now() + std::time::Duration::from_secs(25);
-            while !marker.exists()
+            while !started()
                 && std::time::Instant::now() < until
                 && child.try_wait().unwrap().is_none()
             {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            if !marker.exists() {
+            if !started() {
                 let _ = child.kill();
                 panic!(
                     "archive process did not reach the interruption fixture: {:?}",
                     child.wait_with_output()
                 );
             }
-            assert_eq!(fs::read(&marker).unwrap(), b"started once");
             fs::remove_file(&marker).unwrap();
             child.kill().unwrap();
             let killed = child.wait_with_output().unwrap();
@@ -2851,7 +2888,7 @@ fn archive_failure_keeps_active_files_for_recovery() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2926,7 +2963,7 @@ fn finish_rejects_self_declared_completion_without_receipt() {
         .expect("attach");
     assert!(attach.status.success());
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&repo)
         .args([
             "--id",
@@ -2970,6 +3007,8 @@ fn in_scope_committed_changes_do_not_stale_contract_and_unreviewable_scope_escap
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-SCOPE",
                 "--intent",
@@ -3056,6 +3095,8 @@ fn in_scope_committed_changes_do_not_stale_contract_and_unreviewable_scope_escap
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-OUT-OF-SCOPE",
                 "--intent",
@@ -3151,6 +3192,8 @@ fn close_rechecks_governance_after_archive() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-CLOSE-GATE",
                 "--intent",
@@ -3235,6 +3278,8 @@ fn preflight_blocks_prompt_injection_without_echoing_material() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-INPUT-TRUST",
                 "--intent",
@@ -3368,6 +3413,8 @@ fn preflight_is_blocked_by_test_and_coverage_weakening_from_tracked_diff() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-WEAKENING",
                 "--intent",
@@ -3462,6 +3509,8 @@ fn node_subset_repository() -> tempfile::TempDir {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-NODE-SUBSET",
             "--intent",
@@ -3833,6 +3882,8 @@ fn cli_causal_failure_cannot_fall_back_to_the_older_real_profile_receipt() {
         binary,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             "WI-DUAL-CACHE",
             "--intent",
@@ -4003,434 +4054,4 @@ fn hosted_handoff_resume_finds_original_work_after_a_squash_in_a_new_cli_process
 #[test]
 fn hosted_handoff_registration_is_visible_without_observation_or_writes() {
     check_hosted_handoff(true);
-}
-
-fn check_hosted_handoff(registration_only: bool) {
-    use serde_json::json;
-    use std::{ffi::OsString, path::Path};
-
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
-    let primary = root.join("primary");
-    let original = root.join("original");
-    let offline = root.join("offline");
-    let later = root.join("later");
-    let stub_bin = root.join("bin");
-    fs::create_dir(&primary).unwrap();
-    fs::create_dir(&stub_bin).unwrap();
-    let git = |repo: &Path, args: &[&str]| {
-        let output = Command::new("git")
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-            ])
-            .args(args)
-            .current_dir(repo)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    git(&primary, &["init", "-qb", "develop"]);
-    fs::write(primary.join("README.md"), "before\n").unwrap();
-    git(&primary, &["add", "README.md"]);
-    git(&primary, &["commit", "-qm", "base"]);
-    let base = git(&primary, &["rev-parse", "HEAD"]);
-    git(
-        &primary,
-        &[
-            "remote",
-            "add",
-            "upstream",
-            "https://github.com/fixture/core.git",
-        ],
-    );
-    git(
-        &primary,
-        &["update-ref", "refs/remotes/upstream/develop", &base],
-    );
-    git(
-        &primary,
-        &[
-            "symbolic-ref",
-            "refs/remotes/upstream/HEAD",
-            "refs/remotes/upstream/develop",
-        ],
-    );
-    let response = root.join("review.json");
-    let stub_source = root.join("observer.rs");
-    fs::write(&stub_source, r#"
-fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args != ["api", "--hostname", "github.com", "--method", "GET", "repos/fixture/core/pulls/3"] {
-        std::process::exit(3);
-    }
-    use std::io::Write;
-    let file = std::env::var_os("COCKPIT_TEST_HOSTED_RESPONSE").unwrap();
-    let calls = std::path::Path::new(&file).with_extension("calls");
-    std::fs::OpenOptions::new().create(true).append(true).open(calls).unwrap()
-        .write_all(b"get\n").unwrap();
-    print!("{}", std::fs::read_to_string(file).unwrap());
-}
-"#).unwrap();
-    let stub = stub_bin.join(format!("gh{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-    let compiled = Command::new(rustc)
-        .arg(&stub_source)
-        .args(["--crate-name", "fixture_observer", "-o"])
-        .arg(&stub)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let fixture_path = std::env::join_paths(
-        std::iter::once(stub_bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let cli = |repo: &Path, args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-            .args(args)
-            .arg("--repo")
-            .arg(repo)
-            .env("PATH", &fixture_path)
-            .env("COCKPIT_TEST_HOSTED_RESPONSE", &response)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("CLI JSON")
-    };
-    let primary_profile = cli(
-        &primary,
-        &["attach", "--development-base", "upstream:develop"],
-    );
-    let primary_config = fs::read(primary.join(".ai/cockpit.toml")).unwrap();
-    let link = |checkout: &Path, branch: &str, from: &str| {
-        git(
-            &primary,
-            &[
-                "worktree",
-                "add",
-                "-qb",
-                branch,
-                checkout.to_str().unwrap(),
-                from,
-            ],
-        );
-        let config = checkout.join(".ai/cockpit.toml");
-        assert!(!config.exists());
-        let linked_profile = cli(checkout, &["attach"]);
-        assert_eq!(
-            linked_profile["repositoryId"],
-            primary_profile["repositoryId"]
-        );
-        assert_eq!(fs::read(config).unwrap(), primary_config);
-    };
-    link(&original, "reviewed-work", &base);
-    let id = "WI-HOSTED-HANDOFF-ORIGINAL";
-    cli(
-        &original,
-        &[
-            "start",
-            "--id",
-            id,
-            "--intent",
-            "synthetic hosted handoff",
-            "--goal",
-            "retain verified source through process restart",
-            "--scope",
-            "README.md",
-            "--authority",
-            "authorized",
-            "--verification",
-            "git diff --check",
-        ],
-    );
-    let finalize_input = root.join("finalize-plan.json");
-    fs::write(
-        &finalize_input,
-        serde_json::to_vec(&json!({
-            "branch":"reviewed-work","worktree":original.canonicalize().unwrap(),
-            "baseBranch":"develop","baseRemote":"upstream","provider":"github",
-            "pullRequest":"https://github.com/fixture/core/pull/3"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    cli(
-        &original,
-        &[
-            "work-item",
-            "finalize-plan",
-            "--id",
-            id,
-            "--input",
-            finalize_input.to_str().unwrap(),
-        ],
-    );
-    let contract = format!(".ai/work-items/active/{id}.contract.json");
-    assert_eq!(
-        cli(&original, &["preflight", "--contract", &contract])["state"],
-        "green"
-    );
-    cli(&original, &["checkpoint", "--id", id]);
-    fs::write(original.join("README.md"), "reviewed\n").unwrap();
-    git(&original, &["add", "README.md"]);
-    git(&original, &["commit", "-qm", "reviewed"]);
-    let reviewed = git(&original, &["rev-parse", "HEAD"]);
-    let reviewed_tree = git(&original, &["rev-parse", "HEAD^{tree}"]);
-    let landing = git(
-        &original,
-        &["commit-tree", &reviewed_tree, "-p", &base, "-m", "squash"],
-    );
-    let provider_record = |merged: bool| {
-        fs::write(&response, serde_json::to_vec(&json!({
-            "number": 3, "html_url":"https://github.com/fixture/core/pull/3",
-            "state": if merged { "closed" } else { "open" }, "merged": merged,
-            "merge_commit_sha": landing,
-            "head":{"sha":reviewed}, "base":{"ref":"develop","repo":{"full_name":"fixture/core"}}
-        })).unwrap()).unwrap();
-    };
-    provider_record(false);
-    cli(&original, &["preflight", "--contract", &contract]);
-    assert_eq!(
-        cli(&original, &["verify", "--work-item", id])["passed"],
-        true
-    );
-    cli(&original, &["finish", "--id", id, "--json"]);
-    let receipt = cli(
-        &original,
-        &["work-item", "hosted-handoff-register", "--id", id],
-    );
-    assert_eq!(receipt["reviewedHead"], reviewed);
-    if registration_only {
-        let calls_file = response.with_extension("calls");
-        let calls_at_registration = fs::read(&calls_file).unwrap();
-        let hosted_index = primary.join(".git/cockpit-cleanup-hosted-v1");
-        let read_index = || {
-            fs::read_dir(&hosted_index)
-                .unwrap()
-                .map(|entry| {
-                    let entry = entry.unwrap();
-                    (entry.file_name(), fs::read(entry.path()).unwrap())
-                })
-                .collect::<std::collections::BTreeMap<_, _>>()
-        };
-        let index_at_registration = read_index();
-        assert!(
-            !index_at_registration
-                .keys()
-                .any(|name| name.to_string_lossy().starts_with("observation-"))
-        );
-        let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-        let registered = &status["hostedHandoff"];
-        assert_eq!(
-            registered["observation"], "registered_awaiting_observation",
-            "{status:#}"
-        );
-        assert_eq!(registered["workItemId"], id);
-        assert_eq!(registered["recorded"], false);
-        assert_eq!(registered["safeActions"], json!(["read_status"]));
-        assert!(registered.get("observedAt").is_none());
-        assert!(registered.get("latestProbe").is_none());
-        assert!(registered.get("landingEvidence").is_none());
-        assert_eq!(fs::read(&calls_file).unwrap(), calls_at_registration);
-        assert_eq!(read_index(), index_at_registration);
-        let binding_file = index_at_registration
-            .keys()
-            .find_map(|name| name.to_str()?.strip_prefix("binding-"))
-            .expect("the registration has an exact binding");
-        let observation_file = hosted_index.join(format!("observation-{binding_file}"));
-        fs::write(&observation_file, b"not valid JSON").unwrap();
-        let status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-        assert!(status.get("hostedHandoff").is_none(), "{status:#}");
-        assert_eq!(fs::read(&observation_file).unwrap(), b"not valid JSON");
-        assert_eq!(fs::read(&calls_file).unwrap(), calls_at_registration);
-        return;
-    }
-    assert!(
-        !original
-            .join(format!(".ai/work-items/archive/{id}.archive.json"))
-            .exists()
-    );
-    git(
-        &primary,
-        &["update-ref", "refs/remotes/upstream/develop", &landing],
-    );
-    git(&primary, &["merge", "--ff-only", &landing]);
-    link(&offline, "offline-work", &landing);
-    fs::remove_file(&response).unwrap();
-    let deferred = cli(
-        &offline,
-        &[
-            "start",
-            "--id",
-            "WI-HOSTED-HANDOFF-OFFLINE",
-            "--intent",
-            "synthetic unavailable host",
-            "--goal",
-            "persist unconfirmed merge",
-            "--scope",
-            "offline.txt",
-            "--authority",
-            "authorized",
-            "--prepare",
-        ],
-    );
-    assert_eq!(deferred["state"], "checkpointed", "{deferred:#}");
-    assert_eq!(
-        deferred["hostedHandoffRecheck"]["workItemId"], id,
-        "{deferred:#}"
-    );
-    assert_eq!(
-        deferred["hostedHandoffRecheck"]["observation"],
-        "observation_unconfirmed"
-    );
-    assert_eq!(deferred["hostedHandoffRecheck"]["recorded"], true);
-    let calls_file = response.with_extension("calls");
-    let calls_before = fs::read(&calls_file).unwrap();
-    let saved = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-    assert_eq!(
-        saved["hostedHandoff"]["observation"], "observation_unconfirmed",
-        "{saved:#}"
-    );
-    assert_eq!(fs::read(&calls_file).unwrap(), calls_before);
-    link(&later, "next-work", &landing);
-    provider_record(true);
-    let resumed = cli(
-        &later,
-        &[
-            "start",
-            "--id",
-            "WI-HOSTED-HANDOFF-NEXT",
-            "--intent",
-            "synthetic new process",
-            "--goal",
-            "discover prior hosted handoff",
-            "--scope",
-            "README.md",
-            "--authority",
-            "authorized",
-            "--prepare",
-        ],
-    );
-    assert_eq!(resumed["state"], "checkpointed", "{resumed:#}");
-    let found = &resumed["hostedHandoffRecheck"];
-    assert_eq!(found["workItemId"], id, "{resumed:#}");
-    assert_eq!(
-        found["observation"]["verified_landing"]["landingRevision"],
-        landing
-    );
-    assert!(
-        found["safeActions"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("archive_when_reviewed"))
-    );
-    assert!(
-        !original
-            .join(format!(".ai/work-items/archive/{id}.archive.json"))
-            .exists()
-    );
-    let offline_retry = fixture.path().join("offline-retry");
-    link(&offline_retry, "offline-retry", &landing);
-    fs::remove_file(&response).unwrap();
-    let offline_again = cli(
-        &offline_retry,
-        &[
-            "start",
-            "--id",
-            "WI-HOSTED-HANDOFF-OFFLINE-RETRY",
-            "--intent",
-            "synthetic interruption after a confirmed merge",
-            "--goal",
-            "preserve the previously verified landing without networking",
-            "--scope",
-            "README.md",
-            "--authority",
-            "authorized",
-            "--prepare",
-        ],
-    );
-    assert_eq!(offline_again["state"], "checkpointed", "{offline_again:#}");
-    let deferred_probe = &offline_again["hostedHandoffRecheck"];
-    assert_eq!(
-        deferred_probe["observation"]["verified_landing"]["landingRevision"], landing,
-        "{deferred_probe:#}"
-    );
-    assert_eq!(deferred_probe["latestProbe"], "unconfirmed");
-    assert_eq!(deferred_probe["landingEvidence"], found["landingEvidence"]);
-    let offline_status = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-    assert_eq!(
-        offline_status["hostedHandoff"]["observation"], deferred_probe["observation"],
-        "{offline_status:#}"
-    );
-    let calls_before_rewrite_status = fs::read(&calls_file).unwrap();
-    git(
-        &primary,
-        &["update-ref", "refs/remotes/upstream/develop", &base],
-    );
-    let status_after_rewrite = cli(&original, &["work-item", "status", "--id", id, "--json"]);
-    let previous = &status_after_rewrite["hostedHandoff"];
-    assert_eq!(
-        previous["observation"], "target_unconfirmed",
-        "{previous:#}"
-    );
-    assert!(
-        !previous["safeActions"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("archive_when_reviewed"))
-    );
-    assert_eq!(fs::read(&calls_file).unwrap(), calls_before_rewrite_status);
-
-    git(
-        &primary,
-        &["update-ref", "refs/remotes/upstream/develop", &landing],
-    );
-    provider_record(true);
-    let mut wrong: serde_json::Value =
-        serde_json::from_slice(&fs::read(&response).unwrap()).unwrap();
-    wrong["base"]["repo"]["full_name"] = json!("fixture/wrong-target");
-    fs::write(&response, serde_json::to_vec(&wrong).unwrap()).unwrap();
-    let wrong_target = fixture.path().join("wrong-target");
-    link(&wrong_target, "wrong-target", &landing);
-    let rejected = cli(
-        &wrong_target,
-        &[
-            "start",
-            "--id",
-            "WI-HOSTED-HANDOFF-WRONG-TARGET",
-            "--intent",
-            "synthetic mismatching provider target",
-            "--goal",
-            "reject previous landing when the current target does not match",
-            "--scope",
-            "README.md",
-            "--authority",
-            "authorized",
-            "--prepare",
-        ],
-    );
-    assert_eq!(rejected["state"], "checkpointed", "{rejected:#}");
-    let rejected_probe = &rejected["hostedHandoffRecheck"];
-    assert_eq!(rejected_probe["observation"], "observation_unconfirmed");
-    assert_eq!(rejected_probe["latestProbe"], "rejected");
-    assert!(rejected_probe["landingEvidence"].is_null());
-    assert_eq!(
-        cli(&original, &["work-item", "status", "--id", id, "--json"])["hostedHandoff"]["observation"],
-        "observation_unconfirmed"
-    );
 }

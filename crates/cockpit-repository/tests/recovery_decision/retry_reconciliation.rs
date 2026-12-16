@@ -583,7 +583,15 @@ fn source_and_runtime_change_require_retry_before_verification_execution() {
     git(directory.path(), &["add", "--", "src/lib.rs"]);
     git(
         directory.path(),
-        &["commit", "-qm", "Record changed source before refresh"],
+        &[
+            "-c",
+            "user.name=AI Cockpit test fixture",
+            "-c",
+            "user.email=ai-cockpit@example.invalid",
+            "commit",
+            "-qm",
+            "Record changed source before refresh",
+        ],
     );
     preflight_work_item_with_runtime(directory.path(), &contract_path, &candidate_runtime)
         .expect("current preflight");

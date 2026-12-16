@@ -3,6 +3,7 @@ use crate::action_runtime_policy::has_approved_action_pin;
 use std::{borrow::Cow, collections::BTreeMap};
 
 mod order;
+mod parallel_jobs;
 
 type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
@@ -44,7 +45,7 @@ pub fn validate_release_version_route(workflow: &str) -> Result<(), String> {
     if !order::release_version_route_ordered!(source, post) {
         return Err("release version route stages are out of order".into());
     }
-    Ok(())
+    parallel_jobs::validate(jobs)
 }
 
 fn field<'t, 's>(fields: &'t Fields<'s>, key: &str) -> Result<&'t Node<'s>, String> {

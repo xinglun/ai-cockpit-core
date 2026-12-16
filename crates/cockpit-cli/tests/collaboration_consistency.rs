@@ -87,6 +87,8 @@ fn start_fixture(binary: &str, repo: &Path, id: &str) {
         repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",
@@ -138,6 +140,8 @@ fn start_review_free_fixture(binary: &str, repo: &Path, id: &str) {
         repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             id,
             "--intent",

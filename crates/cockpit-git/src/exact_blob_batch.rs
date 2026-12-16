@@ -15,6 +15,24 @@ pub fn read_exact_blobs_bounded(
     expected: &[(&str, usize)],
     timeout: Duration,
 ) -> Result<Vec<Vec<u8>>, GitError> {
+    let mut command = with_read_only_observation(observation_command);
+    command
+        .args(["--no-replace-objects", "-C"])
+        .arg(repository)
+        .args(["cat-file", "--batch"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    read_exact_blobs_with_command(command, expected, timeout)
+}
+
+pub(super) fn read_exact_blobs_with_command(
+    command: std::process::Command,
+    expected: &[(&str, usize)],
+    timeout: Duration,
+) -> Result<Vec<Vec<u8>>, GitError> {
     let started = Instant::now();
     let max_output = frame_bytes_limit(expected)?;
     let remaining = || {
@@ -37,16 +55,6 @@ pub fn read_exact_blobs_bounded(
     }
     requests.rewind().map_err(temporary_input_error)?;
 
-    let mut command = with_read_only_observation(observation_command);
-    command
-        .args(["--no-replace-objects", "-C"])
-        .arg(repository)
-        .args(["cat-file", "--batch"]);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
     let output =
         bounded_process_output_with_input_file(command, requests, max_output, remaining()?)?;
     if !output.success {

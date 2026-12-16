@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+mod captured_result;
+mod registered_runner;
+pub(crate) use captured_result::run_shared_cargo_test_check_with_executable;
+
 #[derive(Parser)]
 #[command(name = "ai-cockpit __candidate-preflight")]
 struct Options {
@@ -208,21 +212,113 @@ pub(crate) fn run_check(
     args: Vec<OsString>,
     timeout: u64,
 ) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, executable, args, timeout, false, false)
+}
+
+pub(crate) fn run_cargo_test_check(
+    id: &str,
+    repo: &Path,
+    args: Vec<OsString>,
+    timeout: u64,
+) -> Result<(i32, String)> {
+    run_cargo_test_check_with_executable(id, repo, OsStr::new("cargo"), args, timeout)
+}
+
+pub(crate) fn run_cargo_test_check_with_executable(
+    id: &str,
+    repo: &Path,
+    executable: &OsStr,
+    args: Vec<OsString>,
+    timeout: u64,
+) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, executable, args, timeout, true, false)
+}
+
+fn run_check_with_evidence(
+    id: &str,
+    repo: &Path,
+    executable: &OsStr,
+    args: Vec<OsString>,
+    timeout: u64,
+    require_tests: bool,
+    shared_warning_policy: bool,
+) -> Result<(i32, String)> {
     let capture = tempfile::tempdir()?;
     let executable = executable
         .to_str()
         .context("candidate executable path is not UTF-8")?;
-    let args = args
+    let args: Vec<String> = args
         .into_iter()
         .map(|arg| {
             arg.into_string()
                 .map_err(|_| anyhow::anyhow!("candidate check argument is not UTF-8"))
         })
         .collect::<Result<_>>()?;
+    if require_tests
+        && registered_runner::run_specialized(id, repo, executable, &args, timeout)?.is_some()
+    {
+        return Ok((0, String::new()));
+    }
+    let contract = if require_tests {
+        ensure!(
+            args.first().map(String::as_str) == Some("test"),
+            "candidate regression {id} is not a Cargo test invocation"
+        );
+        for path in args
+            .windows(2)
+            .filter_map(|pair| (pair[0] == "--manifest-path").then_some(pair[1].as_str()))
+            .chain(
+                args.iter()
+                    .filter_map(|argument| argument.strip_prefix("--manifest-path=")),
+            )
+        {
+            let checkout = repo.canonicalize()?;
+            let requested = checkout.join(path);
+            ensure!(
+                std::fs::symlink_metadata(&requested)?.is_file()
+                    && requested.canonicalize()?.starts_with(&checkout),
+                "candidate regression {id} manifest must be a regular file inside the checkout"
+            );
+        }
+        Some(
+            std::iter::once("cargo".to_owned())
+                .chain(args.iter().cloned())
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
+    let args = if let Some(registered) = &contract
+        && let Some(command) =
+            crate::native_gate_execution::observer_gate::execution_command(repo, id, registered)?
+    {
+        command.into_iter().skip(1).collect()
+    } else {
+        args
+    };
+    let environment = contract.as_ref().map_or_else(
+        || {
+            if args == cockpit_verification::gate_plan::WORKSPACE_FORMAT_COMMAND[1..] {
+                crate::native_gate_execution::registered_test_environment::for_pinned_cargo_format(
+                    Path::new(executable),
+                )
+            } else {
+                Ok(Vec::new())
+            }
+        },
+        |argv| {
+            crate::native_gate_execution::registered_test_environment::for_cargo_tests_with_executable(
+                argv,
+                Path::new(executable),
+            )
+        },
+    )?;
+    let (executable, args) = registered_runner::warning_wrapped(id, executable, args)?;
     let command =
-        VerificationCommand::new(id, executable, args, VerificationReusePolicy::NeverReuse)
+        VerificationCommand::new(id, &executable, args, VerificationReusePolicy::NeverReuse)
             .with_current_dir(repo)
-            .with_timeout_seconds(timeout);
+            .with_timeout_seconds(timeout)
+            .with_environment(environment);
     let result = crate::native_gate_execution::run_supervised_command(command, capture.path())?;
     let [record] = result.execution_records.as_slice() else {
         bail!("candidate check {id} did not return one execution record");
@@ -240,21 +336,49 @@ pub(crate) fn run_check(
         "candidate check {id} process cleanup is uncertain"
     );
     ensure!(record.spawned, "could not start candidate check {id}");
-    let capture_record = record
-        .task_output_capture
-        .as_ref()
-        .filter(|value| value.complete)
-        .context("candidate check output capture is incomplete")?;
-    let (_, stderr) = task_output_capture_paths(capture.path(), id);
-    let bytes = crate::native_gate_execution::read_capture(
-        &stderr,
-        &capture_record.stderr,
-        capture_record.max_bytes,
-    )?;
-    Ok((
+    captured_result::finish(
+        id,
+        capture.path(),
+        record.task_output_capture.as_ref(),
         record.exit_code.unwrap_or(1),
-        String::from_utf8_lossy(&bytes).trim().to_owned(),
-    ))
+        contract,
+        shared_warning_policy,
+    )
+}
+
+fn failed_libtest_names(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... FAILED"))
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 256
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_:.-".contains(&byte))
+        })
+        .take(8)
+        .collect()
+}
+
+fn failure_summary(stderr: &[u8], tests: &[&str]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    if tests.is_empty() {
+        stderr.trim().to_owned()
+    } else {
+        format!(
+            "failed Cargo tests: {}\n{}",
+            tests.join(", "),
+            stderr.trim()
+        )
+    }
+}
+
+fn require_captured_cargo_tests(id: &str, command: &[String], stdout: &[u8]) -> Result<()> {
+    let content =
+        std::str::from_utf8(stdout).context("candidate Cargo test stdout is not UTF-8")?;
+    crate::cargo_test_evidence::require_execution(id, command, content)
+        .map_err(|reason| anyhow::anyhow!("{reason}"))
 }
 
 fn plan_path(
@@ -288,8 +412,6 @@ fn plan_path(
         "release".into(),
         "--risk".into(),
         "high".into(),
-        "--profile".into(),
-        "strict".into(),
         "--receipt".into(),
         receipt.clone().into(),
     ];
@@ -588,10 +710,10 @@ fn preflight(mut options: Options) -> Result<i32> {
                 .context("candidate gate inventory failed")?;
             let route = plan.route();
             report["route"] = json!({
-                "selectedProfile":route.selected_profile,
                 "receiptDigest":route.receipt_digest,
                 "requiredGates":route.required_gate_ids.len(),
             });
+            crate::local_repository_gates::project_legacy_quality_tier(&mut report["route"], route);
             let mut not_run = Vec::new();
             if let Some(path) = path
                 && (options.gate_bin.is_some() || options.gate_plan_bin.is_some())
@@ -672,10 +794,76 @@ fn preflight(mut options: Options) -> Result<i32> {
 
 #[cfg(test)]
 mod candidate_pr_base_tests {
+    #[test]
+    fn candidate_failure_identifies_failed_cases_without_echoing_stdout_payload() {
+        let stdout = "running 2 tests\n\ntest scope::passed ... ok\ntest scope::denied ... FAILED\npanic payload not for diagnostics\ntest disguised secret payload ... FAILED\n";
+        let colored = stdout.replace("FAILED", "\u{1b}[31mFAILED\u{1b}[0m");
+        assert_eq!(
+            failed_libtest_names(&crate::no_warnings::strip_ansi_csi(&colored)),
+            ["scope::denied"]
+        );
+        assert_eq!(failed_libtest_names(stdout), ["scope::denied"]);
+        let summary = failure_summary(b"cargo exit 101", &failed_libtest_names(stdout));
+        assert_eq!(summary, "failed Cargo tests: scope::denied\ncargo exit 101");
+    }
+
     use super::*;
+    use std::fs;
 
     fn fixture_git(repo: &Path, args: &[&str]) -> String {
         git(repo, args).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn managed_prepush_rejects_success_with_zero_exact_tests() {
+        let fixture = tempfile::tempdir().unwrap();
+        let repo = fixture.path().canonicalize().unwrap();
+        fs::create_dir(repo.join("src")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"prepush-receipt-fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n").unwrap();
+        fs::write(
+            repo.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname = \"prepush-receipt-fixture\"\nversion = \"0.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("src/lib.rs"), "#[test]\nfn a_real_test() {}\n").unwrap();
+        let invocation = |name| {
+            let mut args = [
+                OsString::from("test"),
+                OsString::from("--target-dir"),
+                repo.join("cargo-target").into_os_string(),
+                OsString::from("--config"),
+                OsString::from(format!(
+                    "build.build-dir={:?}",
+                    repo.join("cargo-build").display().to_string()
+                )),
+            ]
+            .to_vec();
+            args.extend(
+                ["--offline", "--locked", "--lib", "--", "--exact", name].map(OsString::from),
+            );
+            args
+        };
+        let check = |name| {
+            let args = invocation(name);
+            let output = std::process::Command::new("cargo")
+                .current_dir(&repo)
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let contract = std::iter::once("cargo".to_string())
+                .chain(args.into_iter().map(|arg| arg.into_string().unwrap()))
+                .collect::<Vec<_>>();
+            require_captured_cargo_tests("exact-regression", &contract, &output.stdout)
+        };
+        let missed = check("not_its_name").unwrap_err();
+        assert!(
+            missed
+                .to_string()
+                .contains("gate_test_execution_unconfirmed"),
+            "{missed:?}"
+        );
+        check("a_real_test").unwrap();
     }
 
     #[test]
@@ -742,3 +930,41 @@ mod candidate_pr_base_tests {
         assert!(candidate_pr_base(repo, &candidate, None, None).is_err());
     }
 }
+
+#[cfg(test)]
+mod observer_preflight_parity_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_observer_requires_its_registered_command_before_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = cockpit_verification::gate_plan::load_manifest(
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        )
+        .unwrap();
+        let gate = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_process_observer_test_runner")
+            .unwrap();
+        let mut changed: Vec<_> = gate.command.iter().skip(1).map(OsString::from).collect();
+        assert_eq!(changed.pop().unwrap(), "--test-threads=1");
+        let error = run_cargo_test_check_with_executable(
+            &gate.id,
+            root.path(),
+            OsStr::new("unregistered-cargo-must-not-launch"),
+            changed,
+            1,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("process observer gate requires its exact registered Cargo command"),
+            "{error:#}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod warning_parity_tests;

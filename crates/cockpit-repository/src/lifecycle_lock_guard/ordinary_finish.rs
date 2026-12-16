@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[path = "ordinary_finish_rule.rs"]
 mod rule;
 
+use super::batch_ledger_publication_rule::ordinary_finish_observation_mode;
+
 enum OldFinishWrite {
     Hold,
     RetireCommittedIntent,
@@ -434,7 +436,24 @@ pub(crate) fn observe(
     wi: &str,
     runtime: Option<&RuntimeContext>,
 ) -> Result<Observation, ObserverError> {
-    let Some(subject) = shared_subject(root, wi, ReadMode::Ordinary)? else {
+    observe_with_mode(root, wi, runtime, ordinary_finish_observation_mode!(false))
+}
+
+pub(crate) fn observe_for_status(
+    root: &Path,
+    wi: &str,
+    runtime: Option<&RuntimeContext>,
+) -> Result<Observation, ObserverError> {
+    observe_with_mode(root, wi, runtime, ordinary_finish_observation_mode!(true))
+}
+
+fn observe_with_mode(
+    root: &Path,
+    wi: &str,
+    runtime: Option<&RuntimeContext>,
+    mode: ReadMode,
+) -> Result<Observation, ObserverError> {
+    let Some(subject) = shared_subject(root, wi, mode)? else {
         require_no_finish_record_without_lock(root, wi)?;
         return Ok(Observation::Absent);
     };
@@ -869,4 +888,50 @@ std::thread_local! {
         std::cell::RefCell::new(None);
     pub(crate) static BEFORE_SUMMARY_AUTHORIZATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+#[test]
+fn finish_status_observes_real_writer_busy_without_wait_or_cross_item_blocking() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    const SUBJECT: &str = "WI-FINISH-STATUS-BUSY";
+    const OTHER: &str = "WI-FINISH-STATUS-INDEPENDENT";
+    let fixture = crate::tests::initialized_git_fixture();
+    let root = fixture.path().canonicalize().unwrap();
+    crate::attach(&root).unwrap();
+    let lock_dir = root.join(".ai/locks");
+    std::fs::create_dir_all(&lock_dir).unwrap();
+    let path = lock_dir.join(format!("{SUBJECT}.lifecycle.lock"));
+    assert!(!path.exists());
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let busy = super::observe_committed_status(&root, SUBJECT, |root| {
+            entered_tx.send(()).unwrap();
+            locked_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            observe_for_status(root, SUBJECT, None)
+        });
+        let independent = observe_for_status(&root, OTHER, None);
+        tx.send((busy, independent)).unwrap();
+    });
+    entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let writer = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    writer.try_lock().unwrap();
+    locked_tx.send(()).unwrap();
+    let result = rx.recv_timeout(Duration::from_secs(3));
+    drop(writer);
+    reader.join().unwrap();
+    let (busy, independent) = result.expect("read-only status waited for a held Finish writer");
+    assert!(
+        matches!(busy, Err(ObserverError::State { message,.. }) if message.contains("verification_publication_busy") && message.contains("do not resend"))
+    );
+    assert!(matches!(independent, Ok(Observation::Absent)));
+    assert_eq!(std::fs::read(&path).unwrap(), b"");
 }

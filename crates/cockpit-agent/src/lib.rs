@@ -20,7 +20,7 @@ mod outcome_dispatch_journal;
 mod outcome_host_io;
 pub use outcome_host_io::{
     BoundedProbeError, BoundedProbeFailureKind, DirectProbeChild, run_bounded_prepared_input,
-    run_bounded_probe,
+    run_bounded_prepared_input_until, run_bounded_probe, run_bounded_probe_until,
 };
 mod outcome_host_io_rule;
 mod outcome_receipt_route_rule;
@@ -1023,6 +1023,30 @@ pub fn load_agent_context(root: &Path) -> Result<AgentRepositoryContext, AgentEr
     })?;
     let manifest_path = canonical_manifest_path(&repository_root);
     reject_symlink(&repository_root.join(".ai"))?;
+    let migrations = repository_root.join(".ai/migrations");
+    match fs::symlink_metadata(&migrations) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let pending = migrations.join(cockpit_protocol::REPOSITORY_MIGRATION_PENDING_FILENAME);
+            match fs::symlink_metadata(&pending) {
+                Ok(_) => return Err(AgentError::State { path: pending, message: "repository migration is incomplete; keep the checkout quiescent and preserve the recorded intent".into() }),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+                Err(source) => return Err(AgentError::Read { path: pending, source }),
+            }
+        }
+        Ok(_) => {
+            return Err(AgentError::State {
+                path: migrations,
+                message: "repository migration custody cannot be observed".into(),
+            });
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(AgentError::Read {
+                path: migrations,
+                source,
+            });
+        }
+    }
     reject_symlink(&manifest_path)?;
     let manifest: AgentInterfaceManifest = read_bounded_json(&manifest_path)?;
     validate_protocol_version(manifest.protocol_version).map_err(|error| AgentError::State {
@@ -2180,6 +2204,7 @@ fn replace_file(temporary: &Path, destination: &Path) -> Result<(), AgentError> 
 
 pub mod superseded_review;
 
+pub mod github_rule_observation;
 pub mod hosted_review_api;
 
 #[cfg(test)]

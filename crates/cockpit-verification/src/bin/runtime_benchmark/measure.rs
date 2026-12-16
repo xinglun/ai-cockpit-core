@@ -32,18 +32,26 @@ impl Sampler<'_> {
         }
     }
 
-    fn invoke(&self, args: &[&str], repo: bool) -> std::result::Result<Vec<u8>, String> {
+    fn command(&self, args: &[&str], repo: bool) -> Command {
         let mut cmd = Command::new(self.runtime);
         cmd.args(args);
         if repo {
             cmd.arg("--repo").arg(self.repo);
         }
-        let o = host::capture(&mut cmd, Duration::from_secs(300))
-            .map_err(|e| host::exception(&e).to_owned())?;
-        if !o.status.success() {
-            return Err(format!("exit:{}", host::code(o.status)));
+        cmd
+    }
+
+    fn checked_stdout(out: std::process::Output) -> std::result::Result<Vec<u8>, String> {
+        if !out.status.success() {
+            return Err(format!("exit:{}", host::code(out.status)));
         }
-        Ok(o.stdout)
+        Ok(out.stdout)
+    }
+
+    fn invoke(&self, args: &[&str], repo: bool) -> std::result::Result<Vec<u8>, String> {
+        let out = host::capture(&mut self.command(args, repo), Duration::from_secs(300))
+            .map_err(|e| host::exception(&e).to_owned())?;
+        Self::checked_stdout(out)
     }
     pub fn probe(&mut self, args: &[&str], parse: bool) -> Result<(Value, f64)> {
         let t = Instant::now();
@@ -100,10 +108,17 @@ impl Sampler<'_> {
         } else {
             self.measured += 1;
         }
-        let ((out, elapsed), resources) = measure_serial_child_resources(|| {
+        let ((out, elapsed, peak), resources) = measure_serial_child_resources(|| {
             let t = Instant::now();
-            let out = self.invoke(args, true);
-            (out, host::rounded(host::ms(t.elapsed())))
+            let result = direct_child_memory::capture(
+                &mut self.command(args, true),
+                Duration::from_secs(300),
+            );
+            let elapsed = host::rounded(host::ms(t.elapsed()));
+            match result {
+                Ok((out, peak)) => (Self::checked_stdout(out), elapsed, peak),
+                Err(error) => (Err(host::exception(&error).into()), elapsed, None),
+            }
         });
         let data = out
             .and_then(|v| serde_json::from_slice::<Value>(&v).map_err(|_| "invalid_json".into()));
@@ -130,7 +145,8 @@ impl Sampler<'_> {
                  "runtimeInternal":host::unavailable("runtime_internal_counters_are_not_embedded_in_command_result"),
                  "executionNodes":counter("nodesExecuted","command_result_does_not_expose_execution_nodes"),"reusedNodes":counter("nodesReused","command_result_does_not_expose_reuse_nodes")},
             "kind":kind,"ordinal":i,"elapsedMs":elapsed,"processScope":if kind=="warmup"{"warmup"}else{"measured_command"},
-            "valid":data.is_ok(),"diagnosisBinding":binding,"childResourceUsage":resources});
+            "valid":data.is_ok(),"diagnosisBinding":binding,"childResourceUsage":resources,
+            "waitedChildPeakResidentBytes":direct_child_memory::sample(peak)});
         if let Err(e) = &data {
             record["invalidReason"] = json!(e);
         }

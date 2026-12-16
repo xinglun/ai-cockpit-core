@@ -92,6 +92,15 @@ fn main() {
     }
 
     fn run(&self, arguments: &[&Path], failing_binary: Option<&str>) -> Output {
+        self.run_from(&self.source, arguments, failing_binary)
+    }
+
+    fn run_from(
+        &self,
+        checkout: &Path,
+        arguments: &[&Path],
+        failing_binary: Option<&str>,
+    ) -> Output {
         let original_path = env::var_os("PATH").unwrap();
         let path = env::join_paths(
             std::iter::once(self.tools.clone()).chain(env::split_paths(&original_path)),
@@ -100,7 +109,7 @@ fn main() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_cockpit-repository-prechecks"));
         command
             .args(arguments)
-            .current_dir(&self.source)
+            .current_dir(checkout)
             .env("PATH", path)
             .env("PRECHECK_LOG", self.root.join("commands"));
         if let Some(binary) = failing_binary {
@@ -173,6 +182,58 @@ fn bootstraps_readers_in_tool_checkout_and_convergence_in_target_checkout() {
                 target = target.display()
             ),
         ]
+    );
+}
+
+#[test]
+fn registered_prerequisite_runs_all_other_checks_without_executing_convergence() {
+    let fixture = Fixture::new();
+    let mode = Path::new("registered-repository-prechecks");
+    let extra = fixture.run_from(
+        &fixture.target,
+        &[mode, Path::new("--repo"), &fixture.source],
+        None,
+    );
+    assert_eq!(extra.status.code(), Some(2), "{extra:?}");
+    assert!(!fixture.root.join("commands").exists());
+
+    let registered = fixture.run_from(&fixture.target, &[mode], None);
+    assert!(registered.status.success(), "{registered:?}");
+    let trace = String::from_utf8_lossy(&registered.stderr);
+    let phases = trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("repository-precheck start phase="))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        phases,
+        [
+            "source-validation",
+            "documentation-budget",
+            "crlf-regression",
+            "candidate-registration",
+            "action-runtime-policy",
+        ]
+    );
+    let registered_commands = fixture.commands();
+    assert_eq!(registered_commands.lines().count(), 4);
+    assert!(registered_commands.contains("|cockpit-documentation-reader|"));
+    assert!(registered_commands.contains("|resource_finalization_documents::tests::"));
+    assert!(registered_commands.contains("|gate_plan::tests::"));
+    assert!(registered_commands.contains("|cockpit-action-runtime-policy|"));
+    assert!(!registered_commands.contains("full-shared-convergence"));
+
+    fs::remove_file(fixture.root.join("commands")).unwrap();
+    let comprehensive = fixture.run_from(&fixture.target, &[], None);
+    assert!(comprehensive.status.success(), "{comprehensive:?}");
+    let direct = fixture.commands();
+    assert_eq!(direct.matches("|full-shared-convergence\n").count(), 1);
+    let other_direct = direct
+        .lines()
+        .filter(|line| !line.ends_with("|full-shared-convergence"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        registered_commands.lines().collect::<Vec<_>>(),
+        other_direct
     );
 }
 

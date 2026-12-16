@@ -135,30 +135,47 @@ fn scan_page<T>(ids: Vec<T>, mut visit: impl FnMut(T) -> PageVisit) -> bool {
     deferred
 }
 
-pub(super) fn after_prepared_start(
+pub(super) fn observe_local_cleanup_in_worker(
     root: &Path,
-    current_work_item: &str,
     runtime: &RuntimeContext,
-    caller: Option<&TaskAuthorizationCaller>,
-    state: &str,
 ) -> Option<CleanupRecheckReport> {
-    after_prepared_start_with(
+    const WORKER_OBSERVATION_BUDGET: Duration = Duration::from_secs(3);
+    scan_cleanup(
         root,
-        current_work_item,
+        "",
         runtime,
-        caller,
-        state,
-        |git, bound, budget| {
+        None,
+        cockpit_core::ActiveWorkItemSummaryState::Checkpointed.as_str(),
+        Instant::now() + WORKER_OBSERVATION_BUDGET,
+        None,
+    )
+}
+
+pub(super) fn observe_bound_provider_cleanup_in_worker(
+    root: &Path,
+    request: &cockpit_protocol::CleanupWorkerRequest,
+    runtime: &RuntimeContext,
+) -> Option<CleanupRecheckReport> {
+    const PROVIDER_WORKER_BUDGET: Duration = Duration::from_secs(5);
+    scan_cleanup(
+        root,
+        &request.current_work_item,
+        runtime,
+        request.caller.as_ref(),
+        cockpit_core::ActiveWorkItemSummaryState::Checkpointed.as_str(),
+        Instant::now() + PROVIDER_WORKER_BUDGET,
+        Some(&|git, bound, budget| {
             git.observe_bound_remote_branch_with_timeout(
                 &bound.remote,
                 &bound.fetch_url,
                 &bound.subject.full_ref,
                 budget,
             )
-        },
+        }),
     )
 }
 
+#[cfg(test)]
 pub(super) fn after_prepared_start_with(
     root: &Path,
     current_work_item: &str,
@@ -182,6 +199,7 @@ pub(super) fn after_prepared_start_with(
     )
 }
 
+#[cfg(test)]
 pub(super) fn after_prepared_start_before(
     root: &Path,
     current_work_item: &str,
@@ -195,6 +213,32 @@ pub(super) fn after_prepared_start_before(
         Duration,
     ) -> cockpit_git::RemoteBranchObservation,
 ) -> Option<CleanupRecheckReport> {
+    scan_cleanup(
+        root,
+        current_work_item,
+        runtime,
+        caller,
+        state,
+        deadline,
+        Some(&observe),
+    )
+}
+
+type RemoteObserver<'a> = &'a dyn Fn(
+    &cockpit_git::GitRepository,
+    &BoundCleanupObservation,
+    Duration,
+) -> cockpit_git::RemoteBranchObservation;
+
+fn scan_cleanup(
+    root: &Path,
+    current_work_item: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+    state: &str,
+    deadline: Instant,
+    observe: Option<RemoteObserver<'_>>,
+) -> Option<CleanupRecheckReport> {
     let scan = || {
         let Ok(layout) = super::status_projection::discover_worktree_layout(root) else {
             return Some(unavailable(deadline));
@@ -206,7 +250,17 @@ pub(super) fn after_prepared_start_before(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             _ => return Some(unavailable(deadline)),
         }
-        let _scan = match try_repo_scan_lock(primary) {
+        let Ok(git) = cockpit_git::GitRepository::discover(primary) else {
+            return Some(unavailable(deadline));
+        };
+        if !git.matches_worktree_root(primary) {
+            return Some(unavailable(deadline));
+        }
+        let Ok(common_dir) = cockpit_git::GitRepository::observe_worktree_common_dir(primary)
+        else {
+            return Some(unavailable(deadline));
+        };
+        let _scan = match try_common_scan_lock(&common_dir) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
                 return Some(CleanupRecheckReport {
@@ -219,19 +273,22 @@ pub(super) fn after_prepared_start_before(
             }
             Err(()) => return Some(unavailable(deadline)),
         };
-        let Ok(git) = cockpit_git::GitRepository::discover(primary) else {
+        let common_dir_still_current =
+            cockpit_git::GitRepository::observe_worktree_common_dir(primary)
+                .is_ok_and(|current| current == common_dir);
+        if !page_visit_rule::cleanup_scan_may_read_locked_namespace!(
+            common_dir_still_current,
+            Instant::now() < deadline
+        ) {
+            return Some(unavailable(deadline));
+        }
+        let Some(store) = pending::PendingStore::open(&common_dir) else {
             return Some(unavailable(deadline));
         };
-        let Ok(topology) = git.topology() else {
+        let Ok(live) = DiscoveryStore::open(&common_dir, Lane::Live) else {
             return Some(unavailable(deadline));
         };
-        let Some(store) = pending::PendingStore::open(&topology.common_dir) else {
-            return Some(unavailable(deadline));
-        };
-        let Ok(live) = DiscoveryStore::open(&topology.common_dir, Lane::Live) else {
-            return Some(unavailable(deadline));
-        };
-        let Ok(backfill) = DiscoveryStore::open(&topology.common_dir, Lane::Backfill) else {
+        let Ok(backfill) = DiscoveryStore::open(&common_dir, Lane::Backfill) else {
             return Some(unavailable(deadline));
         };
         let Ok(prefer_live) = store.rotate_discovery_lane() else {
@@ -369,9 +426,12 @@ pub(super) fn after_prepared_start_before(
                 });
                 return PageVisit::Continue;
             }
+            let Some(observe) = observe else {
+                return PageVisit::Continue;
+            };
             let (confirmation, attempted, local_observation_reason) = if Instant::now() < deadline {
                 let (observed, attempted, local_reason) =
-                    observe_pending(&context, &id, candidate, &store, deadline, &observe);
+                    observe_pending(&context, &id, candidate, &store, deadline, observe);
                 (Some(observed), attempted, local_reason)
             } else {
                 (None, false, None)
@@ -600,11 +660,7 @@ fn observe_pending(
     candidate: CleanupCandidate,
     store: &pending::PendingStore,
     deadline: Instant,
-    observe: &impl Fn(
-        &cockpit_git::GitRepository,
-        &BoundCleanupObservation,
-        Duration,
-    ) -> cockpit_git::RemoteBranchObservation,
+    observe: RemoteObserver<'_>,
 ) -> (pending::Confirmation, bool, Option<LocalObservationReason>) {
     use crate::resource_lifecycle::cleanup_observation::{
         bind_retained_cleanup_observation, cleanup_observation_binding_is_current,
@@ -732,16 +788,6 @@ impl Drop for ScanLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
-}
-
-fn try_repo_scan_lock(root: &Path) -> Result<Option<ScanLock>, ()> {
-    let root = root.canonicalize().map_err(|_| ())?;
-    let repository = cockpit_git::GitRepository::discover(&root).map_err(|_| ())?;
-    if !repository.matches_worktree_root(&root) {
-        return Err(());
-    }
-    let topology = repository.topology().map_err(|_| ())?;
-    try_common_scan_lock(&topology.common_dir)
 }
 
 fn try_common_scan_lock(common_dir: &Path) -> Result<Option<ScanLock>, ()> {
@@ -980,10 +1026,15 @@ mod tests {
                 "HEAD",
             ],
         );
-        let first = try_repo_scan_lock(&primary).unwrap().unwrap();
-        assert!(try_repo_scan_lock(&linked).unwrap().is_none());
+        let primary_common =
+            cockpit_git::GitRepository::observe_worktree_common_dir(&primary).unwrap();
+        let linked_common =
+            cockpit_git::GitRepository::observe_worktree_common_dir(&linked).unwrap();
+        assert_eq!(primary_common, linked_common);
+        let first = try_common_scan_lock(&primary_common).unwrap().unwrap();
+        assert!(try_common_scan_lock(&linked_common).unwrap().is_none());
         drop(first);
-        assert!(try_repo_scan_lock(&linked).unwrap().is_some());
+        assert!(try_common_scan_lock(&linked_common).unwrap().is_some());
     }
     #[test]
     fn cleanup_recheck_does_not_wait_for_a_work_item_writer() {

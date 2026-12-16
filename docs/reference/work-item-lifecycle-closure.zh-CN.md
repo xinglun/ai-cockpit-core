@@ -56,7 +56,7 @@ Runtime 执行 checkpoint 或 finish 时会检查活动 Summary 的当前状态�
 任务分支和 worktree 是否已移除，回执仅覆盖这两项本地观测。GitLab MR 的评审、合并和远端
 分支删除以团队的 GitLab 记录为准。
 
-准备式启动成功后，AI Cockpit 也可以记录普通本地清理中两个已不存在的资源。原已关闭的 WI 仍须允许记账，精确关闭记录须到达所选开发基线，Git 须确认绑定的分支和工作树都不存在。忙碌、未知或只缺一项时，不写成功回执，也不阻塞新 WI。这条观测不会删除资源。
+checkpoint 成功后，后台 Runtime 也可以记录普通本地清理中两个已不存在的资源。原已关闭的 WI 仍须允许记账，精确关闭记录须到达所选开发基线，Git 须确认绑定的分支和工作树都不存在。忙碌、未知或只缺一项时，不写成功回执，也不阻塞新 WI。这条观测不会删除资源。
 自动回执将来源标记为 `observed_already_absent`，不修改旧回执。
 
 ## 外部资源绑定流程
@@ -71,10 +71,14 @@ verify → finish → push → reviewed PR 与 hosted checks → merge
 → record finalize receipt → finalize-verify → close → clean closure/control context
 ```
 
-准备式启动结果中的 `cleanupRecheck.items[].localObservationReason` 为
-`awaiting_retained_receipt` 时，表示原 Work Item 还缺少首份与其准确绑定的 `Retained` 回执；
-为 `local_binding_blocked` 时，表示无法确认本地绑定。这两种情况都未查询该 Work Item 的远端，
-也不会自动关闭或删除。先查看原 Work Item 的状态，只使用当前提示的原生操作，且仍须满足该操作的授权条件。
+checkpoint 成功后，Runtime 可以安排后台复查旧 WI。草稿或被拒绝的启动不调度，
+新 WI 不等待旧任务清理。共享仓库的工作树使用非阻塞扫描锁；遇到锁占用、中断或无法确认，
+旧任务保持待确认，不视为清理完成，也不授予删除权限。
+
+准备式启动的后台任务可以只读观察已准确绑定的托管目标或远端 ref；CLI 显式 checkpoint
+只安排本地发现和观测。每次仍以原 WI 的当前权限、身份和目的地绑定为准，新 WI 不授予
+旧任务额外权限。凭据不足、远端未公布 ref 或无法确认都不是删除证据。结果看原 WI 的
+状态；读取状态不会访问远端，也不会重试清理。
 
 合并和必要验收后，由有权操作的人按已接受的计划执行精确 provider cleanup。Runtime 不删除
 branch/worktree：`finalize` 只记录观察到的绑定 identity receipt，`finalize-verify` 在 close 前校验结果。
@@ -98,7 +102,7 @@ closure/control context 和 readiness 检查。
 
 ### 收尾回执链
 
-资源收尾 evidence 使用 append-only 链。canonical `<id>.finalize.json` 是不可变链根；后续 provider 观察写入 `<id>.finalize.<digest>.json`，并绑定 predecessor digest 与 sequence。归档 Contract 会冻结其 `baseRevision`；provider PR receipt 保留 `pullRequest.baseRevision` 作为实际比较基线，没有 `contractBaseRevision` 的旧 receipt 仍必须等于 Contract base，新的 receipt 可以携带 `contractBaseRevision` 并将其绑定到该不可变值。归档前 rebase 必须刷新 active Contract 绑定并重新评审；归档后禁止 rebase，只能 fail closed 并走 recovery，不得改写任一记录。`finalize-verify` 和 `close` 要求唯一线性 head；stale predecessor、fork、malformed record、symlink、缺失或错误的 Contract-base binding 和 identity drift 都会 fail closed。pre-merge blocked 链根通过连续的 merge observation（`retained`）与 cleanup（`deleted`）transition 推进。如果提交 canonical 治理 receipt 导致 PR head 前移，只有第一次 unmerged-to-merged observation 可以声明 `governanceAppendRevision`：PR、branch 与 worktree 的 head 必须同步变化，Git 必须证明旧 head 是新 head 的祖先。该追加区间可以新增同一 Work Item 的普通 finalization receipt，以及完整的 Runtime 生成 post-finalize evidence bundle；后者仅允许精确路径 `.ai/evidence/<id>/quality-route-post-finalize.json` 与 `.ai/evidence/<id>/repository-gates-post-finalize.json`。每个被接受的路径都必须是 Git `A`-only 变更，tree entry 必须是 `100644` regular blob。两个 evidence 文件必须符合固定 schema，并绑定归档 Contract、PR base、有界 head、route receipt digest、manifest digest、selected profile 和全部通过的 required gates。它们只是绑定后的观察结果，本身不授予 authority；该区间仍必须包含 finalization receipt 新增。缺少任一 bundle 文件、其他 Work Item 或文件名、malformed/duplicate-key JSON、绑定不一致、删除、修改、重命名、symlink、无关变更、非 merge 或后续 head 漂移都会被拒绝。归档 bytes 绝不重写；cleanup 必须保持已接受的 head。
+资源收尾 evidence 使用 append-only 链。canonical `<id>.finalize.json` 是不可变链根；后续 provider 观察写入 `<id>.finalize.<digest>.json`，并绑定 predecessor digest 与 sequence。归档 Contract 会冻结其 `baseRevision`；provider PR receipt 保留 `pullRequest.baseRevision` 作为实际比较基线，没有 `contractBaseRevision` 的旧 receipt 仍必须等于 Contract base，新的 receipt 可以携带 `contractBaseRevision` 并将其绑定到该不可变值。归档前 rebase 必须刷新 active Contract 绑定并重新评审；归档后禁止 rebase，只能 fail closed 并走 recovery，不得改写任一记录。`finalize-verify` 和 `close` 要求唯一线性 head；stale predecessor、fork、malformed record、symlink、缺失或错误的 Contract-base binding 和 identity drift 都会 fail closed。pre-merge blocked 链根通过连续的 merge observation（`retained`）与 cleanup（`deleted`）transition 推进。如果提交 canonical 治理 receipt 导致 PR head 前移，只有第一次 unmerged-to-merged observation 可以声明 `governanceAppendRevision`：PR、branch 与 worktree 的 head 必须同步变化，Git 必须证明旧 head 是新 head 的祖先。该追加区间可以新增同一 Work Item 的普通 finalization receipt，也可以附带旧路由留下的整对 post-finalize evidence；旧证据只允许精确路径 `.ai/evidence/<id>/quality-route-post-finalize.json` 与 `.ai/evidence/<id>/repository-gates-post-finalize.json`。每个被接受的路径都必须是 Git `A`-only 变更，tree entry 必须是 `100644` regular blob。两个 evidence 文件必须符合固定 schema，并绑定归档 Contract、PR base、有界 head、route receipt digest、manifest digest、旧格式的 profile 字段和全部通过的必需门禁。现行路由不写这一对文件，现行回执保留在 [CI 证据路径](ci-release-evidence.zh-CN.md)。旧证据只是观察结果，不授予权限；该区间仍必须新增 finalization receipt。这对文件不完整、其他 Work Item 或文件名、malformed/duplicate-key JSON、绑定不一致、删除、修改、重命名、symlink、无关变更、非 merge 或后续 head 漂移都会被拒绝。归档 bytes 绝不重写；cleanup 必须保持已接受的 head。
 
 ### 会话重启后继续托管收尾
 

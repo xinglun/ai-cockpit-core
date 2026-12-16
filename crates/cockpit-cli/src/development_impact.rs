@@ -1,12 +1,15 @@
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES;
 use serde_json::{Value, json};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf, absolute};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::local_repository_gates::gate_stop_rule::gate_stop_unconfirmed;
 
 use crate::workspace_package_runner::development_json::{compact_bytes, report_bytes};
 use crate::workspace_package_runner::{DEVELOPMENT_PACKAGE_PLAN, development_subset_command};
@@ -24,7 +27,7 @@ struct Options {
     binary: PathBuf,
     #[arg(long)]
     expected_head: Option<String>,
-    #[arg(long, default_value = "300", value_parser = crate::native_gate_execution::parse_local_gate_timeout, help = "Per-gate timeout in seconds, up to 900")]
+    #[arg(long, default_value = "300", value_parser = crate::native_gate_execution::parse_local_gate_timeout, help = "Shared planning and per-gate timeout in seconds, up to 900")]
     gate_timeout_seconds: Duration,
     #[arg(long)]
     output_dir: PathBuf,
@@ -41,6 +44,7 @@ struct Route {
     gates: PathBuf,
     expected_head: Option<String>,
     timeout: Duration,
+    planning_deadline: Instant,
 }
 
 fn normalized_path(path: PathBuf) -> PathBuf {
@@ -96,93 +100,147 @@ fn resolve_links(path: &Path, depth: usize) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-fn invoke(command: &mut Command, location: &Path, input: Option<&[u8]>) -> std::io::Result<Output> {
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{phase}: {reason}; preserve existing receipts and check the original attempt before retrying"
+)]
+struct ObservationPending {
+    phase: &'static str,
+    reason: &'static str,
+}
+
+fn pending(phase: &'static str, reason: &'static str) -> anyhow::Error {
+    ObservationPending { phase, reason }.into()
+}
+
+fn invoke_planner(
+    mut command: Command,
+    location: &Path,
+    input: Option<&[u8]>,
+    deadline: Instant,
+) -> Result<Output> {
+    use cockpit_agent::{BoundedProbeFailureKind, DirectProbeChild};
+    use std::io::Seek;
+
     command.current_dir(location);
-    if let Some(input) = input {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        std::thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(input));
-            let output = child.wait_with_output()?;
-            if let Err(error) = writer.join().expect("write planner input")
-                && error.kind() != std::io::ErrorKind::BrokenPipe
-            {
-                return Err(error);
-            }
-            Ok(output)
+    let descriptor = input
+        .map(|bytes| -> Result<_> {
+            let mut file = tempfile::tempfile().context("create private planning input")?;
+            file.write_all(bytes)
+                .context("write private planning input")?;
+            file.rewind().context("rewind private planning input")?;
+            Ok(file)
         })
+        .transpose()?;
+    let maximum = MAX_TASK_OUTPUT_CAPTURE_BYTES as usize;
+    let response = if let Some(file) = descriptor {
+        cockpit_agent::run_bounded_prepared_input_until(command, file, deadline, maximum, maximum)
     } else {
-        command.output()
+        cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)
+    };
+    match response {
+        Ok(output) => Ok(output),
+        Err(error) if error.direct_child == DirectProbeChild::NotSpawned => {
+            Err(error).context("development planning did not start")
+        }
+        Err(error) => {
+            let reason = match error.kind {
+                BoundedProbeFailureKind::Deadline => {
+                    "planning deadline expired; descendant shutdown is unconfirmed"
+                }
+                BoundedProbeFailureKind::OutputLimit => {
+                    "planning output exceeded its bound; descendant shutdown is unconfirmed"
+                }
+                BoundedProbeFailureKind::Io => {
+                    "planning observation failed; descendant shutdown is unconfirmed"
+                }
+            };
+            Err(pending("planning", reason))
+        }
     }
 }
 
-#[cfg(unix)]
-fn invoke_gates(command: &mut Command, repository: &Path) -> Result<Output> {
-    use cockpit_verification::composition::OwnerInterruptionGuard;
-    use rustix::process::{Pid, Signal, kill_process};
+fn invoke_gates(command: &mut Command, repository: &Path) -> Result<(Output, bool)> {
     use std::io::{ErrorKind, Read, Seek};
-    use std::os::unix::process::CommandExt;
-
-    let interruption = OwnerInterruptionGuard::install()?;
-    let mut stdout = tempfile::tempfile()?;
-    let mut stderr = tempfile::tempfile()?;
-    let mut child = command
+    #[cfg(unix)]
+    let interruption = cockpit_verification::composition::OwnerInterruptionGuard::install()?;
+    #[cfg(windows)]
+    crate::local_repository_gates::install_interrupt_handler()?;
+    let stdout = tempfile::tempfile()?;
+    let stderr = tempfile::tempfile()?;
+    command
         .current_dir(repository)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout.try_clone()?))
-        .stderr(Stdio::from(stderr.try_clone()?))
-        .process_group(0)
-        .spawn()?;
-    let mut relayed = false;
+        .stderr(Stdio::from(stderr.try_clone()?));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn()?;
+    let mut cancellation_deadline = None;
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error).context("poll development gate owner");
-            }
-        }
-        if !relayed && interruption.signal().is_some() {
-            let pid = i32::try_from(child.id())
-                .ok()
-                .and_then(Pid::from_raw)
-                .context("resolve development gate owner PID")?;
-            match kill_process(pid, Signal::TERM) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => relayed = true,
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(error).context("relay cancellation to development gate owner");
+        #[cfg(unix)]
+        let cancelled = interruption.signal().is_some();
+        #[cfg(windows)]
+        let cancelled = crate::local_repository_gates::interruption_requested();
+        if cancelled && cancellation_deadline.is_none() {
+            cancellation_deadline = Some(Instant::now() + Duration::from_secs(5));
+            #[cfg(unix)]
+            {
+                use rustix::process::{Pid, Signal, kill_process};
+                let pid = i32::try_from(child.id())
+                    .ok()
+                    .and_then(Pid::from_raw)
+                    .ok_or_else(|| pending("gates", "cannot resolve cancellation target"))?;
+                match kill_process(pid, Signal::TERM) {
+                    Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                    Err(_) => return Err(pending("gates", "cannot relay cancellation")),
                 }
             }
         }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return Err(pending("gates", "cannot poll original gate owner")),
+        }
+        if cancellation_deadline.is_some_and(|cutoff| Instant::now() >= cutoff) {
+            return Err(pending("gates", "gate owner shutdown is unconfirmed"));
+        }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let mut captured_stdout = Vec::new();
-    let mut captured_stderr = Vec::new();
-    stdout.rewind()?;
-    stderr.rewind()?;
-    stdout.read_to_end(&mut captured_stdout)?;
-    stderr.read_to_end(&mut captured_stderr)?;
-    Ok(Output {
-        status,
-        stdout: captured_stdout,
-        stderr: captured_stderr,
-    })
-}
-
-#[cfg(not(unix))]
-fn invoke_gates(command: &mut Command, repository: &Path) -> Result<Output> {
-    #[cfg(windows)]
-    crate::local_repository_gates::install_interrupt_handler()?;
-    Ok(invoke(command, repository, None)?)
+    let read = |mut file: fs::File| -> Result<Vec<u8>> {
+        file.rewind()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_TASK_OUTPUT_CAPTURE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            (bytes.len() as u64) <= MAX_TASK_OUTPUT_CAPTURE_BYTES,
+            "development gate output exceeds capture budget"
+        );
+        Ok(bytes)
+    };
+    let output = read(stdout).and_then(|stdout| {
+        read(stderr).map(|stderr| Output {
+            status,
+            stdout,
+            stderr,
+        })
+    });
+    let cancelled = cancellation_deadline.is_some();
+    let output = if cancelled {
+        output.map_err(|_| {
+            pending(
+                "gates",
+                "terminal interruption output could not be confirmed",
+            )
+        })?
+    } else {
+        output?
+    };
+    Ok((output, cancelled))
 }
 
 fn stdout(output: &Output) -> String {
@@ -260,17 +318,36 @@ fn project_gate_summary(result: &mut Value, summary: &Value) {
     }
 }
 
+fn native_cleanup_unconfirmed(summary: &Value) -> bool {
+    summary.get("reportPublication").is_some()
+        || summary["failureRoots"].as_array().is_some_and(|roots| {
+            roots.iter().any(|root| {
+                root["code"] == "gate_cleanup_unconfirmed"
+                    || root["code"] == "report_publication_unconfirmed"
+            })
+        })
+}
+
+fn interruption_cleanup_confirmed(summary: &Value) -> bool {
+    !native_cleanup_unconfirmed(summary)
+        && summary["failureRoots"]
+            .as_array()
+            .is_some_and(|roots| roots.iter().any(|root| root["code"] == "gate_interrupted"))
+}
+
 fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
     value.get(field).with_context(|| format!("'{field}'"))
 }
 
 impl Route {
+    fn invoke(&self, command: Command, input: Option<&[u8]>) -> Result<Output> {
+        invoke_planner(command, &self.repository, input, self.planning_deadline)
+    }
+
     fn git(&self, args: &[&str]) -> Result<Output> {
-        Ok(invoke(
-            Command::new("git").args(args),
-            &self.repository,
-            None,
-        )?)
+        let mut command = Command::new("git");
+        command.args(args);
+        self.invoke(command, None)
     }
 
     fn plan(&self, base: &str, manifest: &Path, package: bool) -> Result<()> {
@@ -289,7 +366,7 @@ impl Route {
             .args(["--base", base, "--stage", "pre_ci", "--receipt"])
             .arg(&self.route);
         succeeded(
-            invoke(&mut route, &self.repository, None)?,
+            self.invoke(route, None)?,
             if package { "package route" } else { "route" },
         )?;
         let mut impact = runtime_args("impact-plan");
@@ -299,7 +376,7 @@ impl Route {
             .arg("--receipt")
             .arg(&self.impact);
         succeeded(
-            invoke(&mut impact, &self.repository, None)?,
+            self.invoke(impact, None)?,
             if package { "package impact" } else { "impact" },
         )?;
         Ok(())
@@ -309,11 +386,7 @@ impl Route {
         let mut planner = Command::new(&self.binary);
         planner.args(["__workspace-package-selection", "--development-plan"]);
         let output = succeeded(
-            invoke(
-                &mut planner,
-                &self.repository,
-                Some(&serde_json::to_vec(impact)?),
-            )?,
+            self.invoke(planner, Some(&serde_json::to_vec(impact)?))?,
             "package planning",
         )?;
         let choice: Value = serde_json::from_slice(&output.stdout)?;
@@ -446,7 +519,7 @@ impl Route {
             .arg(&self.impact)
             .arg("--report")
             .arg(self.gates.strip_prefix(&self.repository)?);
-        let mut output = invoke_gates(&mut gates, &self.repository)?;
+        let (mut output, cancelled) = invoke_gates(&mut gates, &self.repository)?;
         let mut current_summary = None;
         if let Ok(summary) = read_json(&gate_summary) {
             let summary_line = format!("{}\n", serde_json::to_string(&summary)?);
@@ -477,6 +550,29 @@ impl Route {
                     };
                 }
             }
+        }
+        if current_summary
+            .as_ref()
+            .is_some_and(native_cleanup_unconfirmed)
+        {
+            return Err(pending(
+                "gates",
+                "native gate cleanup or report publication is unconfirmed",
+            ));
+        }
+        if cancelled
+            && gate_stop_unconfirmed!(
+                output.status.code() == Some(130),
+                result["gateReportState"] == "interrupted"
+                    && current_summary
+                        .as_ref()
+                        .is_some_and(interruption_cleanup_confirmed)
+            )
+        {
+            return Err(pending(
+                "gates",
+                "no matching terminal interruption receipt with confirmed cleanup",
+            ));
         }
         succeeded(output, "gates")?;
         let summary = current_summary.context("current development gate summary is unavailable or no longer matches the executing batch; plan a new impact route before rerunning")?;
@@ -543,23 +639,32 @@ fn run(options: Options) -> Result<i32> {
         outputs,
         expected_head: options.expected_head,
         timeout: options.gate_timeout_seconds,
+        planning_deadline: Instant::now() + options.gate_timeout_seconds,
     };
-    let head = route.git(&["rev-parse", "HEAD"])?;
+    let head = route.git(&["rev-parse", "HEAD"]);
     let mut result = json!({
         "schemaVersion": 1,
         "coverage": "development_partial",
         "complete": false,
-        "headRevision": head.status.success().then(|| stdout(&head)),
+        "headRevision": head.as_ref().ok().filter(|head| head.status.success()).map(stdout),
         "passed": false,
         "gateReport": route.gates,
         "omittedScope": ["other platforms", "final pull request and main CI", "release validation"]
     });
-    let outcome = if !head.status.success() {
-        Err(anyhow::anyhow!("cannot resolve current HEAD"))
-    } else {
+    let outcome = head.and_then(|head| {
+        anyhow::ensure!(head.status.success(), "cannot resolve current HEAD");
         route.execute(&stdout(&head), &options.base, &manifest, &mut result)
-    };
+    });
     if let Err(error) = outcome {
+        if let Some(pending) = error.downcast_ref::<ObservationPending>() {
+            result["gateReportState"] = json!("pending");
+            result["coverageClaimed"] = json!(false);
+            result["failureRoots"] = json!([{
+                "code": "development_owner_observation_pending",
+                "phase": pending.phase,
+                "remediation": "preserve existing receipts; inspect the original attempt before retrying"
+            }]);
+        }
         result["diagnostic"] = json!(error.to_string());
     }
     fs::write(result_path, report_bytes(&result)?)?;
@@ -597,9 +702,61 @@ fn package_plan_summary(plan: &Value) -> Value {
     })
 }
 
+#[cfg(all(test, unix))]
+#[path = "../tests/support/native_fixture.rs"]
+mod development_native_fixture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn development_driver_does_not_claim_cleanup_from_a_terminal_status_alone() {
+        let clean = json!({"failureRoots":[{"code":"gate_interrupted"}]});
+        let unknown = json!({"failureRoots":[{"code":"gate_cleanup_unconfirmed"}]});
+        let pending = json!({"failureRoots":[{"code":"gate_interrupted"}],
+            "reportPublication":{"state":"pending"}});
+        for (child_terminal, observation, expected) in [
+            (true, clean.clone(), false),
+            (false, clean, true),
+            (true, unknown, true),
+            (true, pending, true),
+            (true, json!({}), true),
+            (false, json!({}), true),
+        ] {
+            assert_eq!(
+                gate_stop_unconfirmed!(
+                    child_terminal,
+                    interruption_cleanup_confirmed(&observation)
+                ),
+                expected
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planning_transport_preserves_non_utf8_argv_and_prepared_input() {
+        use std::os::unix::ffi::OsStringExt;
+        let cwd = tempfile::tempdir().unwrap();
+        let executable = development_native_fixture::compile(
+            cwd.path(),
+            "exact-planning-input",
+            include_str!("../tests/support/native_local_gate_process.rs"),
+        );
+        let mut command = Command::new(executable);
+        command.env("COCKPIT_DEV_TEST_MODE", "exact-input");
+        command.arg(OsString::from_vec(vec![0xff, b'X']));
+        let output = invoke_planner(
+            command,
+            cwd.path(),
+            Some(b"opaque input"),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"\xffXopaque input");
+    }
 
     #[test]
     fn package_plan_summary_distinguishes_selection_from_execution() {

@@ -3,9 +3,38 @@ use vstd::prelude::*;
 #[path = "../../src/cleanup_recheck/hosted_handoff_publication_rule.rs"]
 mod rule;
 
-use rule::may_publish_hosted_handoff;
+use rule::{may_attempt_hosted_scan_lock, may_publish_hosted_handoff, may_record_bound_background_observation};
 
 verus! {
+
+    fn only_current_background_binding_may_record(
+        time_left: bool, binding_current: bool,
+    ) -> (record: bool)
+        ensures record == (time_left && binding_current),
+    {
+        may_record_bound_background_observation!(time_left, binding_current)
+    }
+
+    fn hosted_scan_lock_never_retries_expired_or_permanent_errors(
+        time_left: bool, retryable: bool,
+    ) -> (attempt: bool)
+        ensures attempt == (time_left && retryable),
+    {
+        may_attempt_hosted_scan_lock!(time_left, retryable)
+    }
+
+    #[cfg(cockpit_verus_negative_background_observation)]
+    fn expired_or_stale_background_observation_can_record() {
+        let stale = only_current_background_binding_may_record(true, false);
+        let expired = only_current_background_binding_may_record(false, true);
+        let expired_lock = hosted_scan_lock_never_retries_expired_or_permanent_errors(false, true);
+        let broken_lock = hosted_scan_lock_never_retries_expired_or_permanent_errors(true, false);
+        proof {
+            assert(!expired_lock && !broken_lock);
+            assert(stale || expired);
+        }
+    }
+
     fn exact_open_review_and_unchanged_local_binding_admit_publication(
         exact_open_review: bool,
         binding_unchanged: bool,

@@ -143,6 +143,10 @@ fn check_source_quality_failure_receipt(quality: &str) -> Result<(), Fault> {
     );
     let required = [
         failure_condition.as_str(),
+        "        env:",
+        "          EXPECTED_RELEASE_SOURCE: ${{ needs.release_preflight.outputs.source_revision }}",
+        "          EXPECTED_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}",
+        "          SOURCE_QUALITY_OUTCOME: ${{ steps.source_quality_gates.outcome }}",
         "        working-directory: ${{ runner.temp }}",
         r#"        run: cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/release-source-stager/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/release-source-stager" --bin cockpit-ci-stage-release-source -- record-source-quality-failure"#,
     ];
@@ -199,7 +203,7 @@ fn check_predecessor_and_source(workflow: &str) -> Result<(), Fault> {
         ],
         "release source policy is missing fail-closed bindings: ",
     )?;
-    let plan = "name: Plan the strict release quality route";
+    let plan = "name: Plan the full release quality route";
     if first_index(preflight, "name: Build the shared Rust route tool once", 42)?
         > first_index(preflight, plan, 42)?
     {
@@ -701,6 +705,16 @@ pub(crate) fn run(repo: &Path) -> io::Result<ExitCode> {
             return Ok(rejected(&message));
         }
     }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_macos_release_strip_tooling(&source)
+    {
+        return Ok(rejected(&message));
+    }
+    if let Err(message) =
+        cockpit_verification::workflow_structure::validate_release_close_writer(&source)
+    {
+        return Ok(rejected(&message));
+    }
     println!("release gate policy passed");
     Ok(ExitCode::SUCCESS)
 }
@@ -742,12 +756,12 @@ const RULES: &[Rule] = &[
     Rule::RequireIn(
         Input::SourceRoute,
         r#""--stage", "release""#,
-        "release routing must use the release stage floor",
+        "release routing must use the explicit release stage",
     ),
     Rule::RequireIn(
-        Input::SourceRoute,
-        r#"["--profile", "strict"]"#,
-        "release routing must explicitly require the strict profile",
+        Input::PlanAdapter,
+        "validate_release_execution_receipt",
+        "release must bind execution to the complete registered gate inventory",
     ),
     Rule::Require(
         "target/release-quality-route.json",
@@ -1000,7 +1014,7 @@ const RULES: &[Rule] = &[
         "release must gate publication on staged adopter acceptance",
     ),
     Rule::Require(
-        "staged_adopter_upgrade_acceptance:",
+        "dispatch-staged upgrade seal",
         "release must gate publication on staged N-1 acceptance",
     ),
     Rule::StagedCandidateBinding,
@@ -1051,14 +1065,6 @@ const RULES: &[Rule] = &[
     Rule::Require(
         "if: always() && needs.post_release_version_consistency.result == 'success'",
         "close must download the version receipt only after a successful consistency job",
-    ),
-    Rule::Require(
-        "if: always() && needs.adopter_acceptance.result == 'success'",
-        "close must download the install receipt only after a successful acceptance job",
-    ),
-    Rule::Require(
-        "if: always() && needs.adopter_upgrade_acceptance.result == 'success'",
-        "close must download the upgrade receipt only after a successful acceptance job",
     ),
     Rule::Require(
         "Check the persisted release close evidence with Rust",
@@ -1241,11 +1247,11 @@ const RULES: &[Rule] = &[
         "version consistency must run without publish in post-release-only mode",
     ),
     Rule::Require(
-        "needs: [publish_handoff, build, post_release_helper, release_input_preflight]",
+        "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
         "install must use the mode-specific helper dependency",
     ),
     Rule::Require(
-        "needs: [publish, publish_handoff, build, post_release_helper, release_input_preflight]",
+        "needs: [public_acceptance_driver, publish_handoff, build, post_release_helper, release_input_preflight]",
         "upgrade must use the mode-specific helper dependency",
     ),
     Rule::Require(
@@ -1364,10 +1370,7 @@ mod tests {
 
     #[test]
     fn source_quality_failure_reporting_is_independent_and_cannot_hide_errors() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         let (_, rest) = workflow.split_once("  source_quality:\n").unwrap();
         let (quality, _) = rest.split_once("  aggregate:\n").unwrap();
         assert!(super::check_source_quality_failure_receipt(quality).is_ok());
@@ -1375,6 +1378,14 @@ mod tests {
             (
                 " && steps.release_source_stager.outputs.commit == github.workflow_sha",
                 "",
+            ),
+            (
+                "EXPECTED_RELEASE_PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}",
+                "EXPECTED_RELEASE_PLAN_DIGEST: unbound",
+            ),
+            (
+                "SOURCE_QUALITY_OUTCOME: ${{ steps.source_quality_gates.outcome }}",
+                "SOURCE_QUALITY_OUTCOME: failure",
             ),
             ("-- record-source-quality-failure", "-- prepare"),
             (
@@ -1391,6 +1402,14 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn release_source_policy_keeps_lf_and_crlf_workflows_equivalent() {
+        let lf = crate::workflow_version_policy::release_workflow_fixture();
+        let crlf = lf.replace('\n', "\r\n");
+        assert!(check_predecessor_and_source(lf).is_ok());
+        assert!(check_predecessor_and_source(&crlf).is_ok());
     }
 
     #[test]
@@ -1422,10 +1441,7 @@ mod preview_route_tests {
 
     #[test]
     fn committed_preview_route_rejects_source_skip_and_aggregate_leaks() {
-        let workflow = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.github/workflows/release.yml"
-        ));
+        let workflow = crate::workflow_version_policy::release_workflow_fixture();
         assert!(check_source_preview_route(workflow).is_ok());
         let exclusion =
             " && needs.release_input_preflight.outputs.plan_mode != 'source_only_preview'";

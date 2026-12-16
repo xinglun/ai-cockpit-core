@@ -31,6 +31,21 @@ pub(super) enum CommandKind {
         json: bool,
     },
     #[command(
+        about = "Check and submit the exact staged project rule for an ordinary Work Item to its exact configured local or canonical SSH Git destination"
+    )]
+    SubmitProjectRule {
+        #[arg(
+            long,
+            help = "Linked Work Item checkout containing only the staged project rule"
+        )]
+        repo: PathBuf,
+        #[arg(
+            long,
+            help = "Current Work Item with the project rule in its Contract scope"
+        )]
+        work_item: String,
+    },
+    #[command(
         about = "Evaluate a Contract against current repository facts and record its preflight decision"
     )]
     Preflight {
@@ -144,6 +159,11 @@ pub(super) enum CommandKind {
         #[arg(help = "Work Item identifier")]
         #[arg(long)]
         id: String,
+        #[arg(
+            help = "Typed deliverable: repository_work or project_operation:<operation-id>; required before managed start"
+        )]
+        #[arg(long)]
+        deliverable: Option<String>,
         #[arg(help = "Human-owned intent for the Work Item")]
         #[arg(long)]
         intent: String,
@@ -447,12 +467,6 @@ pub(super) enum CommandKind {
         #[arg(help = "Path to the Contract JSON file for this operation")]
         #[arg(long)]
         contract: Option<PathBuf>,
-        #[arg(
-            long,
-            help = "Requested gate profile",
-            value_parser = public_help::AdvertisedStringValues(&cockpit_verification::gate_plan::PROFILES)
-        )]
-        profile: Option<String>,
         #[arg(help = "Receipt JSON output path; read it instead when --validate-receipt is set")]
         #[arg(long)]
         receipt: PathBuf,
@@ -480,12 +494,6 @@ pub(super) enum CommandKind {
         stage: String,
         #[arg(long, default_value = "normal", help = "Declared risk classification")]
         risk: String,
-        #[arg(
-            long,
-            help = "Requested gate profile",
-            value_parser = public_help::AdvertisedStringValues(&cockpit_verification::gate_plan::PROFILES)
-        )]
-        profile: Option<String>,
         #[arg(long, help = "Contract JSON for a Contract-bound route")]
         contract: Option<PathBuf>,
         #[arg(long, help = "Existing route receipt to validate")]
@@ -750,7 +758,9 @@ pub(super) enum AuditCommand {
         #[arg(help = "Repository checkout to inspect or operate on")]
         #[arg(long)]
         repo: PathBuf,
-        #[arg(help = "Destination output file; stdout is used when this option is omitted")]
+        #[arg(
+            help = "File export is unavailable without a verified destination; omit for the existing console report"
+        )]
         #[arg(long)]
         output: Option<PathBuf>,
         #[command(flatten)]
@@ -2345,7 +2355,7 @@ pub(super) enum MigrateCommand {
         #[arg(long)]
         repo: PathBuf,
         #[arg(
-            help = "Apply only after the repository migration plan has been explicitly approved"
+            help = "Apply only after reviewing the plan and stopping old and new Runtime sessions; requires one checkout and no active or unknown Work Items"
         )]
         #[arg(long)]
         approved: bool,

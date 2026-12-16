@@ -48,6 +48,8 @@ fn independent_cli_requests_cleanup_from_real_owner() {
             "test owned child cleanup",
             "--goal",
             "reap own child",
+            "--deliverable",
+            "repository_work",
             "--scope",
             ".ai/**",
             "--authority",

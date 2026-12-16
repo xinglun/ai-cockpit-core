@@ -106,8 +106,9 @@ reads stdout does not lose the human report. Do not replace that body with
 “archived”, “see attachment”, or a new Agent summary.
 
 When the result of a newly completed archive includes
-`conversationHandoff.action: present_outcome_summary_now`, present the official
-Outcome summary in your **current conversation** immediately, without waiting for the user.
+`conversationHandoff.action: present_outcome_summary_now`, act on it immediately,
+without waiting for the user. Post the official summary as your reply in your current conversation.
+Do not open another conversation, use a notification tool, or wait for a host receipt.
 Use the inline official Outcome facts from the same archive without a new read.
 `inlineSummary` carries the native signal and reason, and `factsRef` identifies
 the frozen Outcome in the same response for changes, verification and evidence.
@@ -117,13 +118,17 @@ repository and Work Item. With MCP, use the connection bound to that repository.
 If the read cannot be tied to the same `archiveIdentity`, present it only as
 current Work Item status and say that the original archive could not be
 confirmed. Do not substitute the result of a later close, reopen or archive
-for the original archive. Reply in the conversation's language and preserve
-native terms and evidence references.
+for the original archive. Follow `conversationHandoff.replyLanguage`: use the
+user's explicitly requested language when given, otherwise the current conversation's
+language. Preserve the native signal, terms, evidence references, and uncertainty.
 
 Start the first line with the native 🟢/🟡/🔴 signal and its actual reason from
 the official summary, not a color inferred from test counts. Briefly cover
-status, key changes, verified checks and what remains or happens next. Keep
-known blockers, unknowns and evidence references visible. Do not infer missing
+status, key changes, verified checks and what remains or happens next. If the
+frozen Outcome has `probeSummary`, use its recorded counts and name the recorded updates and remaining items.
+Include the evidence references that explain those items. An absent summary is
+not evidence of zero findings; no recorded remaining item is not a guarantee
+that no issue remains. Keep known blockers and unknowns visible. Do not infer missing
 facts from command logs, paste the full report by default, or treat a green
 verification signal as closed, merged or published. If the official summary is
 unavailable or not for the current Work Item, report that instead of making
@@ -134,8 +139,10 @@ the Runtime does not post to a conversation or prove that anyone saw a reply.
 
 The boundaries are deliberately separate: Runtime-generated means the body was
 prepared; a CLI/MCP result means it was returned to the tool consumer; a host
-acceptance receipt means the host accepted the assistant message; and a host
-display confirmation is the only basis for saying it was displayed. The
+acceptance receipt means the optional host accepted the assistant message.
+Only that host's delivery confirmation can attest to display through its own
+transport. This does not change the running Agent's instruction to reply in
+its current conversation. The
 repository currently provides no general Codex or Claude send or
 display-confirmation API. CLI and MCP therefore use a return-only adapter:
 they hand the complete body and ordered segment count to the tool consumer and

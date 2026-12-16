@@ -376,6 +376,7 @@ pub use runner::*;
 #[path = "composition/recovery_policy.rs"]
 mod recovery_policy;
 pub use recovery_policy::*;
+pub use recovery_policy::{DeferredPredecessorProofError, DeferredRetryRefusal};
 
 #[cfg(test)]
 std::thread_local! {

@@ -16,7 +16,10 @@ static TEMPORARY_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 mod candidate;
 pub(crate) mod diagnostic;
 pub(crate) mod platform_requirement;
+pub(crate) mod rule_publication_receipt;
 use self::platform_requirement::NATIVE_HOSTED_SESSION_UNAVAILABLE;
+pub(crate) const UNIX_RULE_PUBLICATION_EVIDENCE_PENDING: &str =
+    "native_rule_publication_unix_evidence_pending";
 
 pub(crate) use self::candidate::finish as finish_candidate;
 
@@ -164,6 +167,22 @@ pub(crate) fn write_route_report(request: Value) -> Result<()> {
     persist_report(&serde_json::from_value(request)?)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn guarded_ordinary_final_report_bytes(request: Value) -> Result<Vec<u8>> {
+    let request: Request = serde_json::from_value(request)?;
+    let report = aggregate_report(&request)?;
+    anyhow::ensure!(
+        request.operation == "final"
+            && request.gate_receipt.is_none()
+            && report["state"] == "passed"
+            && report["schemaVersion"] == 2,
+        "ordinary owner can only prepare a completed live aggregate"
+    );
+    let mut bytes = serde_json::to_vec_pretty(&report)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
 fn persist_report(request: &Request) -> Result<()> {
     let report = aggregate_report(request)?;
     if let Some(event) = &request.gate_receipt {
@@ -230,9 +249,15 @@ fn aggregate_report(request: &Request) -> Result<Value> {
                 .iter()
                 .filter_map(|gate| {
                     (gate["state"] == "not_applicable"
-                        && gate["notApplicableReason"] == NATIVE_HOSTED_SESSION_UNAVAILABLE)
-                        .then(|| gate["id"].as_str())
-                        .flatten()
+                        && matches!(
+                            gate["notApplicableReason"].as_str(),
+                            Some(
+                                NATIVE_HOSTED_SESSION_UNAVAILABLE
+                                    | UNIX_RULE_PUBLICATION_EVIDENCE_PENDING
+                            )
+                        ))
+                    .then(|| gate["id"].as_str())
+                    .flatten()
                 })
                 .collect::<Vec<_>>();
             let state = if failed {
@@ -402,6 +427,7 @@ fn write_gate_receipt(
         "acceptanceEvidencePath",
         "acceptanceEvidenceDigest",
         "acceptanceEvidenceTruncated",
+        self::rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD,
     ] {
         if let Some(value) = result.get(key) {
             receipt.insert(key.into(), value.clone());

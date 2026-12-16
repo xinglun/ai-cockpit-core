@@ -59,7 +59,7 @@ finish の許可ではありません。
 ## 必要十分なプロセスを使う
 
 既存の lifecycle と verification capability を使います。レビューまたは audit value を保つ場合
-だけ field、gate、承認手順を追加します。repository に応じた Light/Standard/Strict profile を選び、
+だけ field、gate、承認手順を追加します。Work Item に必要な検査を選び、
 強い Verification Tier を強い Evidence Assurance と同一視しません。
 
 ## 実行可能な verification を記録する

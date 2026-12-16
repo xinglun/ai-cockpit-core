@@ -44,7 +44,13 @@ Migration plan 必须列出受影响路径、schema/version 过渡、备份位�
 手工修改生成的 evidence。Managed Agent adapter（包括 Cursor rule）必须显式在仓库内安装，并
 具有 ownership 与 detach 路径；Runtime 升级不会静默注入它们。
 
-存在 active Work Item、无法建立远程默认分支、受管理文件已经分叉、目标是 downgrade，或冲突报告缺失/格式错误时，在写入前停止。先解决冲突或提供明确的 base 证据，再重试。只有在有意进行并经过单独评审的恢复场景中，才使用 `--upgrade-with-active`。
+仓库迁移需要维护窗口：先结束当前 WI，停止本 checkout 的新旧 Runtime/CLI/MCP，并且先处理 linked worktree。活动或无法确认的工作一律在写入前拒绝。中断时出现 `MIGRATION_PENDING` 就保留迁移意图和相关文件，只读检查 `compatibility`，不要删除标记或手工改写记录。下次通过新 Runtime 执行 attach、start 或 migrate apply 时，系统会续作原来已批准且可验证的迁移，无需再次批准。外部改写、无法识别的计划或归属不明会保全并报告，不会被盲目覆盖。没有通用回滚。
+
+CLI 的 `status`、`observe` 和已连接 MCP 的对应工具只展示同一个待完成状态，不会续作。
+迁移待完成时不能对该 checkout 启动新的 MCP 服务。先用新 Runtime 的 `attach` 或
+`migrate apply` 续作原事务，再连接 MCP。`start` 只有在交付项通过准入之后，才能续作迁移。
+
+同 schema 更新不改仓库配置、规则或现有 WI。先让已运行的命令结束，再重启或重连长期运行的 MCP 会话；旧会话仍使用启动时的 Runtime 身份。写入前用 `compatibility` 核对新版本和二进制摘要；MCP 使用者也应核对重连后 `initialize` 响应里的 `serverInfo`。若 WI 状态显示验证证据过期，保留原回执，并按当前状态重新验证；仅版本号相同不能作为完成依据。绑定旧 Runtime 的未完成操作应走其受支持的恢复入口，不要直接在新 Runtime 上重放。
 
 ## Repository migration
 

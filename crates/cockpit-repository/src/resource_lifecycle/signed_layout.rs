@@ -2231,6 +2231,7 @@ fn validate_layout_finish_semantics_with_replay(
     let outcome = OutcomeV2 {
         schema_version: 2, repository_id: contract.repository_id.clone(), work_item_id: id.into(), state: OutcomeState::Verified,
         source_coverage: None,
+        probe_summary: None,
         decision_state: Some(DecisionState::Green), summary: "Verification evidence passed; human-visible benefit remains explicitly unknown unless declared by the Work Item owner.".into(),
         acceptance_results: contract.acceptance_criteria.clone(), unknowns: vec!["user_visible_benefit_not_declared".into()], evidence_refs: vec![evidence_path.clone()],
         human_benefit_report: HumanBenefitReport { state: OutcomeState::Unknown, user_visible_changes: vec![], affected_users: vec![], unknowns: vec!["user_visible_benefit_not_declared".into()], evidence_refs: vec![evidence_path.clone()] },
@@ -2505,7 +2506,9 @@ pub(super) fn require_configured_post_merge_target(
 ) -> Result<(), ObserverError> {
     use cockpit_protocol::superseded_review::HostedReview;
 
-    if !receipt.requires_configured_post_merge_base() {
+    if receipt.schema_version
+        != cockpit_protocol::RESOURCE_FINALIZATION_EVIDENCE_OBSERVATION_SCHEMA_VERSION
+    {
         return Ok(());
     }
     let mismatch = || {

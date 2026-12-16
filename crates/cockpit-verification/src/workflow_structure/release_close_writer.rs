@@ -262,7 +262,7 @@ if: >-
    needs.release_input_preflight.outputs.plan_mode == 'historical_tag_recovery' ||
    needs.release_input_preflight.outputs.plan_mode == 'post_release_acceptance' ||
    needs.release_input_preflight.outputs.plan_mode == 'close_only')
-needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, adopter_upgrade_acceptance, release_input_preflight]
+needs: [publish_handoff, post_release_version_consistency, adopter_acceptance, release_input_preflight]
 runs-on: ubuntu-24.04
 permissions:
   contents: read
@@ -363,13 +363,13 @@ steps:
       name: post-release-version-consistency-${{ github.run_id }}-${{ github.run_attempt }}
       path: close-inputs/version
   - uses: actions/download-artifact
-    if: always() && needs.adopter_acceptance.result == 'success'
+    if: always() && needs.adopter_acceptance.result != 'cancelled' && needs.adopter_acceptance.outputs.install == 'success'
     continue-on-error: true
     with:
       name: release-adopter-acceptance-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
       path: close-inputs/install
   - uses: actions/download-artifact
-    if: always() && needs.adopter_upgrade_acceptance.result == 'success'
+    if: always() && needs.adopter_acceptance.result != 'cancelled' && needs.adopter_acceptance.outputs.upgrade == 'success'
     continue-on-error: true
     with:
       name: release-adopter-upgrade-${{ github.event.inputs.to_tag || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -400,8 +400,8 @@ steps:
       COMMIT: ${{ github.sha }}
       HANDOFF: ${{ needs.publish_handoff.result }}
       VERSION_CONSISTENCY: ${{ needs.post_release_version_consistency.result }}
-      INSTALL: ${{ needs.adopter_acceptance.result }}
-      UPGRADE: ${{ needs.adopter_upgrade_acceptance.result }}
+      INSTALL: ${{ needs.adopter_acceptance.result == 'cancelled' && 'cancelled' || needs.adopter_acceptance.result == 'skipped' && 'skipped' || needs.adopter_acceptance.outputs.install || 'failure' }}
+      UPGRADE: ${{ needs.adopter_acceptance.result == 'cancelled' && 'cancelled' || needs.adopter_acceptance.result == 'skipped' && 'skipped' || needs.adopter_acceptance.outputs.upgrade || 'failure' }}
       INPUT_PREFLIGHT: ${{ needs.release_input_preflight.result }}
       PLAN_MODE: ${{ needs.release_input_preflight.outputs.plan_mode }}
       PLAN_DIGEST: ${{ needs.release_input_preflight.outputs.plan_digest }}

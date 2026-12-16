@@ -22,14 +22,16 @@ AI Cockpit 对一个有界变更使用一个 Work Item、一个专用分支/work
 
 ## 从开始到评审
 
-Agent 可以使用 `start --prepare --source <reference>` 一次完成来源追加和
+Agent 可以使用 `start --prepare --deliverable repository_work --source <reference>` 一次完成来源追加和
 preflight 持久化；只有不存在阻塞或人工确认边界时，才创建一次
 before-edit checkpoint。要求评审或被阻塞时必须在编辑前停止；黄色的
 verification-pending 不代表验证已通过。MCP `work_item_start` 采用相同语义。
 
+起项前先声明交付项。修改本仓库用 `--deliverable repository_work`；执行已声明的项目操作用 `--deliverable project_operation:<id>`。MCP 的 `deliverable` 使用同样的值。如果操作不受支持或无法确认，停止起项，不换成交付别的东西。来源资料只提供背景，不授予权限。 项目操作需要与当前仓库和源码快照匹配的能力映射。声明缺失或过期时只能记为未确认，不能当成批准。交付项准入不授权实际操作；执行时仍须核对该操作需要的权限和宿主支持。
+
 1. 使用 Runtime 认可的开发基线。优先使用已配置且能解析到本地确切跟踪提交的基线；解析失败不能回退到其他分支。没有配置时，使用能够唯一确定的基线。只有在既无远端也无远端跟踪 ref 时，才可使用主 worktree 中已有提交的具名本地分支。启动只检查本地 Git ref，不会执行 fetch。适用路径见[工作项生命周期收尾](work-item-lifecycle-closure.zh-CN.md)。
 2. 从该精确提交建立专用 linked worktree 与任务分支；符合原地作业条件的纯本地主 worktree 可以直接使用。
-3. 使用显式 scope、out-of-scope、authority、acceptance 和 required evidence 运行 `ai-cockpit start --repo <worktree> --id <id> --intent <text> --goal <text>`。
+3. 使用显式 scope、out-of-scope、authority、acceptance 和 required evidence 运行 `ai-cockpit start --repo <worktree> --deliverable repository_work --id <id> --intent <text> --goal <text>`。
 4. 运行 preflight 和 checkpoint。黄色或红色是可见的人工评审条件，不是编辑或完成的许可。
 5. 只修改声明范围，用同一个 `--repo` 和显式 argv 记录验证，然后运行 `finish` 与 `archive`。
 6. 交付路径需要托管评审时，按团队的 PR/MR 流程将变更交付到绑定的目标，并等待必需检查。不得以本地合并代替必需评审。

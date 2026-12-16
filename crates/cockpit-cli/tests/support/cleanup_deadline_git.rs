@@ -1,15 +1,13 @@
 use std::fs::{self, OpenOptions};
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 fn main() {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let Ok(git) = std::env::var("COCKPIT_FIXTURE_REAL_GIT") else {
-        return;
-    };
-    let repo = PathBuf::from(std::env::var_os("COCKPIT_FIXTURE_GIT_ROOT").unwrap());
-    let state = PathBuf::from(std::env::var_os("COCKPIT_FIXTURE_GIT_STATE").unwrap());
+    let executable = std::env::current_exe().unwrap();
+    let state = executable.parent().unwrap().to_path_buf();
+    let repo = state.parent().unwrap().join("repo");
+    let git = fs::read_to_string(state.join("real-git.txt")).unwrap();
     let checkpointed =
         fs::read_to_string(repo.join(".ai/work-items/active/WI-CLEANUP-DEADLINE.summary.json"))
             .is_ok_and(|summary| summary.contains("\"checkpointed\""));

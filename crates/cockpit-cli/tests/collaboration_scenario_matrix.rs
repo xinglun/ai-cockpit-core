@@ -93,13 +93,15 @@ fn repository() -> tempfile::TempDir {
 }
 
 fn run_git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git command");
     assert!(
-        Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .status()
-            .expect("git command")
-            .success()
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -763,6 +765,20 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
                     })
                     .collect::<std::collections::BTreeMap<_, _>>()
             };
+            let scope_custody = || {
+                fs::read_dir(store.root().join("composition-scopes").join("active"))
+                    .unwrap()
+                    .map(|entry| {
+                        let path = entry.unwrap().path();
+                        (path.clone(), fs::read(path).unwrap())
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before_custody = scope_custody();
+            assert!(
+                !before_custody.is_empty(),
+                "must observe the exact existing lease"
+            );
             let before_supervisors = supervisors();
             let report = if action == InterruptedCompositionAction::TrackDeferredCleanupMcp {
                 let response = mcp_composition(
@@ -776,7 +792,14 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             } else {
                 let refusal = command().output().unwrap();
                 assert!(!refusal.status.success(), "{refusal:?}");
-                serde_json::from_slice(&refusal.stdout).unwrap()
+                serde_json::from_slice(&refusal.stdout).unwrap_or_else(|error| {
+                    panic!(
+                        "expected structured composition scope hold: {error}; status={} stdout={} stderr={}",
+                        refusal.status,
+                        String::from_utf8_lossy(&refusal.stdout),
+                        String::from_utf8_lossy(&refusal.stderr)
+                    )
+                })
             };
             assert_eq!(
                 report["invocationStatus"]["state"],
@@ -785,6 +808,10 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
             assert_eq!(
                 report["invocationStatus"]["reason"],
                 "composition_scope_conflict"
+            );
+            assert_eq!(
+                report["invocationStatus"]["deferredRetryReason"],
+                "command_effects_outside_retry_allowlist"
             );
             assert_eq!(report["invocationStatus"]["workItemId"], id);
             assert_eq!(report["invocationStatus"]["owningWorkItemId"], id);
@@ -802,6 +829,11 @@ fn assert_interrupted_composition_route(action: InterruptedCompositionAction) {
                 supervisors(),
                 before_supervisors,
                 "must not register or launch another supervisor"
+            );
+            assert_eq!(
+                scope_custody(),
+                before_custody,
+                "read-only handoff must retain the existing claim and armed marker bytes"
             );
             assert_eq!(
                 fs::read_dir(&state)
@@ -1090,19 +1122,17 @@ fn mcp_stdio_response(
     language: &str,
     view: &str,
 ) -> serde_json::Value {
-    let request = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "work_item_outcome",
-            "arguments": {
-                "workItemId": id,
-                "language": language,
-                "view": view
-            }
-        }
-    });
+    mcp_stdio_responses(binary, repo, id, &[(language, view)])
+        .pop()
+        .expect("one MCP JSON-RPC response")
+}
+
+fn mcp_stdio_responses(
+    binary: &str,
+    repo: &Path,
+    id: &str,
+    requests: &[(&str, &str)],
+) -> Vec<serde_json::Value> {
     let mut child = Command::new(binary)
         .args(["mcp", "--repo"])
         .arg(repo)
@@ -1112,21 +1142,41 @@ fn mcp_stdio_response(
         .stderr(Stdio::piped())
         .spawn()
         .expect("MCP stdio server");
-    let mut request_bytes = serde_json::to_vec(&request).expect("MCP request JSON");
-    request_bytes.push(b'\n');
-    child
-        .stdin
-        .as_mut()
-        .expect("MCP stdin")
-        .write_all(&request_bytes)
-        .expect("MCP request");
-    let output = child.wait_with_output().expect("MCP response");
+    let mut stdin = child.stdin.take().expect("MCP stdin");
+    for (index, (language, view)) in requests.iter().enumerate() {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": index + 1,
+            "method": "tools/call",
+            "params": {
+                "name": "work_item_outcome",
+                "arguments": {
+                    "workItemId": id,
+                    "language": language,
+                    "view": view
+                }
+            }
+        });
+        serde_json::to_writer(&mut stdin, &request).expect("MCP request JSON");
+        stdin.write_all(b"\n").expect("MCP request delimiter");
+    }
+    drop(stdin);
+    let output = child.wait_with_output().expect("MCP responses");
     assert!(
         output.status.success(),
         "MCP stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).expect("MCP JSON-RPC response")
+    let responses = std::str::from_utf8(&output.stdout)
+        .expect("MCP response UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("MCP JSON-RPC response"))
+        .collect::<Vec<_>>();
+    assert_eq!(responses.len(), requests.len(), "MCP response count");
+    for (index, response) in responses.iter().enumerate() {
+        assert_eq!(response["id"], index + 1, "MCP response identity");
+    }
+    responses
 }
 
 fn expected_language(language: &str) -> &str {
@@ -1456,6 +1506,8 @@ fn collaboration_matrix_fixture_preserves_outcome_semantics_through_cli_and_mcp_
         repository.path(),
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             work_item_id,
             "--intent",
@@ -1771,8 +1823,82 @@ fn finalization_receipt(
     receipt
 }
 
+fn observe_finalization<T>(
+    case: FinalizationCase,
+    operation: &'static str,
+    run: impl FnOnce() -> T,
+) -> T {
+    #[cfg(target_os = "linux")]
+    let mark = |phase: &str| {
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(
+            stderr,
+            "COCKPIT_FINALIZATION:{}:{operation}:{phase}",
+            case.slug()
+        );
+        let _ = stderr.flush();
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mark = |_: &str| {
+        let _ = (case, operation);
+    };
+    mark("begin");
+    let result = run();
+    mark("end");
+    result
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn finalization_diagnostic_is_visible_before_libtest_operation_completes() {
+    use std::io::{BufRead, BufReader, Read};
+    const CHILD: &str = "COCKPIT_TEST_FINALIZATION_DIAGNOSTIC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        observe_finalization(FinalizationCase::Retained, "mcp_outcomes", || {
+            let mut release = [0];
+            std::io::stdin().read_exact(&mut release).unwrap();
+            assert_eq!(release, [1]);
+        });
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "finalization_diagnostic_is_visible_before_libtest_operation_completes",
+        ])
+        .env(CHILD, "1")
+        .env_remove("RUST_TEST_NOCAPTURE")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stream = child.stderr.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut stream = BufReader::new(stream);
+        let mut line = String::new();
+        let _ = stream.read_line(&mut line);
+        let _ = send.send(line);
+    });
+    let marker = receive.recv_timeout(std::time::Duration::from_secs(5));
+    let verified = marker.as_deref() == Ok("COCKPIT_FINALIZATION:RETAINED:mcp_outcomes:begin\n");
+    if verified {
+        child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    } else {
+        let _ = child.kill();
+    }
+    let result = child.wait().unwrap();
+    reader.join().unwrap();
+    assert!(
+        verified,
+        "diagnostic hidden until test completion: {marker:?}"
+    );
+    assert!(result.success());
+}
+
 fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFixture {
-    let repository = repository();
+    let repository = observe_finalization(case, "fixture_git", repository);
     let root = repository.path();
     let work_item_id = format!("WI-COLLAB-FINALIZATION-{}", case.slug());
     fs::write(
@@ -1784,12 +1910,16 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
     git_success(root, &["config", "user.name", "AI Cockpit Tests"]);
     git_success(root, &["add", "README.md"]);
     git_success(root, &["commit", "-q", "-m", "fixture base"]);
-    run_json(binary, root, &["attach"]);
-    run_json(
-        binary,
-        root,
+    let cli = |operation, args: &[&str]| {
+        observe_finalization(case, operation, || run_json(binary, root, args))
+    };
+    cli("attach", &["attach"]);
+    cli(
+        "start",
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             &work_item_id,
             "--intent",
@@ -1824,26 +1954,29 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
             "pullRequest": "https://github.com/example/ai-cockpit/pull/798"
         })
     };
-    plan_with_context(binary, root, &work_item_id, &context);
-    run_json(
-        binary,
-        root,
+    observe_finalization(case, "plan", || {
+        plan_with_context(binary, root, &work_item_id, &context)
+    });
+    cli(
+        "preflight",
         &[
             "preflight",
             "--contract",
             &format!(".ai/work-items/active/{work_item_id}.contract.json"),
         ],
     );
-    run_json(binary, root, &["checkpoint", "--id", &work_item_id]);
+    cli("checkpoint", &["checkpoint", "--id", &work_item_id]);
     run_json(
         binary,
         root,
         &["verify", "--work-item", &work_item_id, "--command", "true"],
     );
-    run_json(binary, root, &["finish", "--id", &work_item_id]);
-    run_json(binary, root, &["archive", "--id", &work_item_id]);
+    cli("finish", &["finish", "--id", &work_item_id]);
+    cli("archive", &["archive", "--id", &work_item_id]);
 
-    let receipt = finalization_receipt(binary, root, &work_item_id, &context, case);
+    let receipt = observe_finalization(case, "receipt", || {
+        finalization_receipt(binary, root, &work_item_id, &context, case)
+    });
     let receipt_path = root
         .join(".ai/decisions")
         .join(format!("{work_item_id}.finalize.json"));
@@ -1865,9 +1998,8 @@ fn finalization_fixture(binary: &str, case: FinalizationCase) -> FinalizationFix
             serde_json::to_vec_pretty(&receipt).expect("receipt JSON"),
         )
         .expect("write receipt fixture");
-        run_json(
-            binary,
-            root,
+        cli(
+            "finalize",
             &[
                 "work-item",
                 "finalize",
@@ -1989,16 +2121,18 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
             FinalizationCase::Retained | FinalizationCase::RetainedProtected
         )
         .then(|| {
-            let verified = run_json(
-                binary,
-                root,
-                &[
-                    "work-item",
-                    "finalize-verify",
-                    "--id",
-                    &fixture.work_item_id,
-                ],
-            );
+            let verified = observe_finalization(case, "finalize_verify", || {
+                run_json(
+                    binary,
+                    root,
+                    &[
+                        "work-item",
+                        "finalize-verify",
+                        "--id",
+                        &fixture.work_item_id,
+                    ],
+                )
+            });
             assert_eq!(verified["disposition"], "retained");
             assert_eq!(verified["receipt"]["after"]["pullRequest"], "merged");
             let expected_branch = if matches!(case, FinalizationCase::Retained) {
@@ -2016,63 +2150,69 @@ fn finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_loca
             )
         });
         let mut baseline: Option<serde_json::Value> = None;
-        for language in ["en", "zh-CN", "ja"] {
-            for view in ["summary", "full"] {
-                let cli_outcome =
-                    cli_machine_outcome(binary, root, &fixture.work_item_id, language, view);
-                assert_typed_finalization(
-                    &cli_outcome,
-                    &fixture.work_item_id,
-                    case,
-                    retained_reference.as_deref(),
-                );
-                if let Some(expected) = &baseline {
-                    assert_eq!(
-                        &cli_outcome["finalization"]["nextAction"],
-                        &expected["finalization"]["nextAction"],
-                        "CLI typed next_action changed for {case:?}, language={language}, view={view}"
-                    );
-                    assert_eq!(
-                        &cli_outcome["finalization"]["observationState"],
-                        &expected["finalization"]["observationState"],
-                        "CLI typed observation state changed for {case:?}, language={language}, view={view}"
-                    );
-                } else {
-                    baseline = Some(cli_outcome.clone());
-                }
-
-                let mcp_response =
-                    mcp_stdio_response(binary, root, &fixture.work_item_id, language, view);
-                assert_eq!(mcp_response["result"]["isError"], false);
-                let structured = &mcp_response["result"]["structuredContent"];
-                let mcp_outcome = &structured["outcome"];
-                assert_typed_finalization(
-                    mcp_outcome,
-                    &fixture.work_item_id,
-                    case,
-                    retained_reference.as_deref(),
-                );
+        let requests = ["en", "zh-CN", "ja"]
+            .into_iter()
+            .flat_map(|language| ["summary", "full"].map(|view| (language, view)))
+            .collect::<Vec<_>>();
+        let responses = observe_finalization(case, "mcp_outcomes", || {
+            mcp_stdio_responses(binary, root, &fixture.work_item_id, &requests)
+        });
+        for ((language, view), mcp_response) in requests.into_iter().zip(responses) {
+            let cli_outcome = observe_finalization(case, "cli_machine_outcome", || {
+                cli_machine_outcome(binary, root, &fixture.work_item_id, language, view)
+            });
+            assert_typed_finalization(
+                &cli_outcome,
+                &fixture.work_item_id,
+                case,
+                retained_reference.as_deref(),
+            );
+            if let Some(expected) = &baseline {
                 assert_eq!(
                     &cli_outcome["finalization"]["nextAction"],
-                    &mcp_outcome["finalization"]["nextAction"],
-                    "CLI/MCP typed next_action diverged for {case:?}, language={language}, view={view}"
+                    &expected["finalization"]["nextAction"],
+                    "CLI typed next_action changed for {case:?}, language={language}, view={view}"
                 );
                 assert_eq!(
                     &cli_outcome["finalization"]["observationState"],
-                    &mcp_outcome["finalization"]["observationState"],
-                    "CLI/MCP typed observation state diverged for {case:?}, language={language}, view={view}"
+                    &expected["finalization"]["observationState"],
+                    "CLI typed observation state changed for {case:?}, language={language}, view={view}"
                 );
-
-                let cli_handoff = cli_handoff(binary, root, &fixture.work_item_id, language, view);
-                let mcp_handoff = structured["humanHandoff"]
-                    .as_str()
-                    .expect("MCP human handoff");
-                assert_eq!(
-                    normalized_handoff(&cli_handoff),
-                    normalized_handoff(mcp_handoff),
-                    "CLI/MCP handoff diverged for {case:?}, language={language}, view={view}"
-                );
+            } else {
+                baseline = Some(cli_outcome.clone());
             }
+
+            assert_eq!(mcp_response["result"]["isError"], false);
+            let structured = &mcp_response["result"]["structuredContent"];
+            let mcp_outcome = &structured["outcome"];
+            assert_typed_finalization(
+                mcp_outcome,
+                &fixture.work_item_id,
+                case,
+                retained_reference.as_deref(),
+            );
+            assert_eq!(
+                &cli_outcome["finalization"]["nextAction"],
+                &mcp_outcome["finalization"]["nextAction"],
+                "CLI/MCP typed next_action diverged for {case:?}, language={language}, view={view}"
+            );
+            assert_eq!(
+                &cli_outcome["finalization"]["observationState"],
+                &mcp_outcome["finalization"]["observationState"],
+                "CLI/MCP typed observation state diverged for {case:?}, language={language}, view={view}"
+            );
+
+            let cli_handoff = observe_finalization(case, "cli_handoff", || {
+                cli_handoff(binary, root, &fixture.work_item_id, language, view)
+            });
+            let mcp_handoff = structured["humanHandoff"]
+                .as_str()
+                .expect("MCP human handoff");
+            assert_eq!(
+                normalized_handoff(&cli_handoff),
+                normalized_handoff(mcp_handoff),
+                "CLI/MCP handoff diverged for {case:?}, language={language}, view={view}"
+            );
         }
     }
 }

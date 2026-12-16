@@ -70,8 +70,7 @@ ai-cockpit verify --repo "$repo" --work-item WI-csharp-change \
   --command dotnet --args test
 ```
 
-其他检查可以作为独立 verification entry 声明。repository 的 `light`、`standard` 或 `strict` 比例 profile
-决定哪些检查必需；更强的 Verification Tier 不等于 Evidence Assurance。Hosted CI、provider attestation 和企业
+其他检查可以作为独立 verification entry 声明。必需检查由 Work Item 的声明和适用策略决定；更强的 Verification Tier 不等于 Evidence Assurance。Hosted CI、provider attestation 和企业
 控制仍是委托 evidence。
 
 源建议的 coverage（生产 `src/**`，测试 `tests/**` 或 `**/*Tests/**`）是 policy 思路，不是强制目录布局。

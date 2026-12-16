@@ -23,6 +23,54 @@ export TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 cargo run --locked --quiet -p cockpit-cli --bin ai-cockpit -- __source-repository-prechecks --repo "$PWD" --cold-budget
 ```
 
+The command above is a source smoke check, not ordinary CI handoff evidence.
+Before sending an ordinary Core candidate to CI, run the candidate-bound form
+from its clean checkout, with the agreed PR base and the exact local commit:
+
+```sh
+CANDIDATE_SHA="$(git rev-parse HEAD)"
+CARGO_BIN="$(rustup which cargo)"
+cargo run --locked --quiet -p cockpit-cli --bin ai-cockpit -- __source-repository-prechecks --repo "$PWD" --candidate-base "$BASE_SHA" --expected-head "$CANDIDATE_SHA" --candidate-cargo "$CARGO_BIN" &&
+  git push origin "$CANDIDATE_SHA:refs/heads/$PR_BRANCH"
+```
+
+Set BASE_SHA to the agreed PR base and PR_BRANCH to the authorized review
+branch before running the chain. The trusted host Cargo must match
+rust-toolchain.toml. Candidate preflight reads the trusted gate and pre-push
+regression registrations, matches committed changes to their inputs and
+executes required local checks. Its report names affected checks, matching
+files and the local execution host. Missing execution proof or an unmapped
+non-documentation input blocks this handoff; local runs do not attest hosted
+native checks; an explicitly different required OS stays pending and is never
+marked executed by this host. The push names the exact tested commit instead of a movable
+HEAD.
+Other affected gates still need evidence from the existing `local-gates`
+route and hosted CI. This is the controlled maintainer procedure, not a hook
+that intercepts direct Git commands. Release still runs its own full checks.
+
+Use `--plan-only` on the same source precheck command for a short check before
+the full run. It checks the candidate identity, manifest and source-to-test
+mapping. It can inspect selected native test names without running their
+bodies. Missing or ignored inspected selectors fail; uninspected selectors
+and other-host checks remain pending. Ordinary hosted quality states its
+verified tested-source impact or full fallback. Release describes the full
+route for its selected source. None of these plans is a test or handoff receipt.
+
+For a change to an allow, deny, or completion decision, record the executable
+Gate, the proof bound to the runtime rule, and the real entrypoint regression
+before closing the Work Item. The proof includes an intended counterexample;
+a tool error is not a rejected counterexample. Name the native test for facts
+outside the proof, such as Git, Cargo and OS behavior. An unregistered decision
+still requires review: the source inventory cannot infer the intended policy
+from a diff. Require full verification on the same final commit before the
+normal handoff; a plan cannot substitute for it.
+
+The Mac authority compiles the full native workspace and owns the scanner and
+portable target population. Mac workers compile only their exact role after
+checking the authority's toolchain, feature and linked-build configuration.
+An incompatible or unverified role fails before execution; it does not silently
+run a different binary. The native tests and Rustdoc receipts remain mandatory.
+
 Run the local historical applicability regression with Cargo. It exercises the
 reference inventory report and the runner’s binding of historical availability.
 

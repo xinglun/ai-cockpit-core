@@ -606,7 +606,7 @@ pub(super) fn read_cap_file_nofollow_bounded(
     Ok(bytes)
 }
 
-fn read_optional_cap_file_nofollow_bounded(
+pub(super) fn read_optional_cap_file_nofollow_bounded(
     parent: &Dir,
     name: &str,
     display_path: &Path,

@@ -37,6 +37,10 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) mod capacity_roster;
+mod registered_publication_batch;
+use registered_publication_batch::registered_publication_members;
+
 const TASK_AUTHORIZATION_BATCH_DIRECTORY: &str = "task-authorization-batches";
 const TASK_AUTHORIZATION_BATCH_MAX_BYTES: u64 = 1024 * 1024;
 const TASK_AUTHORIZATION_BATCH_MAX_EVENTS: usize = 4096;
@@ -58,9 +62,20 @@ pub fn prepare_task_authorization_batch_manifest(
         return Err(error(&root, "task_authorization_batch_repository_mismatch"));
     }
 
+    let registered = registered_publication_members(&root, request, runtime)?;
+    let capacity = if registered.is_some() {
+        capacity_roster::observe_active_capacity(&root)?
+    } else {
+        None
+    };
     let mut members = Vec::with_capacity(request.members.len());
     let mut repository_snapshot = None;
     for requested in &request.members {
+        let root = registered_publication_batch::registered_member_root(
+            &root,
+            registered.as_ref(),
+            &requested.work_item_id,
+        )?;
         super::validate_work_item_id(&requested.work_item_id)?;
         let relative = own_path(&root, &requested.work_item_id, "contract")?;
         if !relative.starts_with(".ai/work-items/active") {
@@ -73,6 +88,12 @@ pub fn prepare_task_authorization_batch_manifest(
             ));
         }
         let contract_value = native_json(&root, &relative)?;
+        if capacity
+            .as_ref()
+            .is_some_and(|capacity| contract_value["baseRevision"].as_str() != Some(capacity.tip()))
+        {
+            return Err(error(&root, "capacity_roster_member_not_on_effective_base"));
+        }
         if contract_value["repositoryId"] != repository_id
             || contract_value["workItemId"] != requested.work_item_id
         {
@@ -98,6 +119,12 @@ pub fn prepare_task_authorization_batch_manifest(
                     ),
                 )
             })?;
+        if capacity
+            .as_ref()
+            .is_some_and(|capacity| !capacity.matches_target(policy.public_target.as_ref()))
+        {
+            return Err(error(&root, "capacity_roster_member_target_mismatch"));
+        }
         policy.validate().map_err(|e| error(&root, e))?;
         let projection = assess(&root, &requested.work_item_id, &contract, &policy, runtime)?;
         if projection.state != "active" {
@@ -197,9 +224,10 @@ pub fn prepare_task_authorization_batch_manifest(
                 ),
             ));
         }
-        if repository_snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot != &status.snapshot_digest)
+        if registered.is_none()
+            && repository_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot != &status.snapshot_digest)
         {
             return Err(error(
                 &root,
@@ -234,6 +262,11 @@ pub fn prepare_task_authorization_batch_manifest(
         });
     }
 
+    if registered.is_some()
+        && registered_publication_members(&root, request, runtime)? != registered
+    {
+        return Err(error(&root, "registered_publication_batch_member_changed"));
+    }
     cockpit_protocol::TaskAuthorizationBatchManifest::new(repository_id, members)
         .map_err(|e| error(&root, e))
 }
@@ -259,12 +292,27 @@ pub fn record_task_authorization_batch_review(
     }
     let request = request_from_manifest(manifest);
 
+    let registrations = registered_publication_members(&root, &request, runtime)?;
+    let capacity = if registrations.is_some() {
+        capacity_roster::observe_active_capacity(&root)?
+    } else {
+        None
+    };
     let mut guards = Vec::with_capacity(manifest.members.len());
     for member in &manifest.members {
-        guards.push(acquire_lifecycle_lock(&root, &member.work_item_id)?);
+        let member_root = registered_publication_batch::registered_member_root(
+            &root,
+            registrations.as_ref(),
+            &member.work_item_id,
+        )?;
+        let guard = acquire_lifecycle_lock(&member_root, &member.work_item_id)?;
+        guard.require_subject(&member_root, &member.work_item_id)?;
+        guards.push((member_root, guard));
     }
     let current = prepare_task_authorization_batch_manifest(&root, &request, runtime)?;
-    if current != *manifest {
+    if current != *manifest
+        || registered_publication_members(&root, &request, runtime)? != registrations
+    {
         return Err(error(
             &root,
             "task_authorization_batch_manifest_stale_before_owner_decision",
@@ -299,6 +347,9 @@ pub fn record_task_authorization_batch_review(
         (true, _) => {}
         (false, Some(stored)) => {
             pinned.require_current()?;
+            if let Some(capacity) = &capacity {
+                capacity.retain_receipt(&root, &stored)?;
+            }
             return Ok(stored);
         }
         (false, None) => {
@@ -329,14 +380,17 @@ pub fn record_task_authorization_batch_review(
                 "task_authorization_batch_receipt_not_persisted",
             )
         })?;
-    for (guard, member) in guards.iter().zip(&manifest.members) {
-        guard.require_subject(&root, &member.work_item_id)?;
+    for ((member_root, guard), member) in guards.iter().zip(&manifest.members) {
+        guard.require_subject(member_root, &member.work_item_id)?;
     }
     if persisted != candidate {
         return Err(error(
             &receipt_path,
             "task_authorization_batch_receipt_readback_mismatch",
         ));
+    }
+    if let Some(capacity) = &capacity {
+        capacity.retain_receipt(&root, &persisted)?;
     }
     Ok(persisted)
 }
@@ -886,7 +940,7 @@ fn load_batch_member(
     Ok((receipt, member))
 }
 
-fn read_task_authorization_batch_receipt(
+pub(crate) fn read_task_authorization_batch_receipt(
     root: &Path,
     digest: &cockpit_core::Digest,
 ) -> Result<cockpit_protocol::TaskAuthorizationBatchReceipt, ObserverError> {

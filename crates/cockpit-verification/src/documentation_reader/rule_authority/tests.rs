@@ -192,6 +192,7 @@ fn declaration_in_an_unregistered_page_is_red_but_a_fenced_example_is_not_author
         page,
         "## Example\n\n```md\nRule ID: `rule-one`\n```\n",
         &[RULE],
+        &[],
         &mut findings,
     );
     assert!(findings.is_empty());
@@ -199,6 +200,7 @@ fn declaration_in_an_unregistered_page_is_red_but_a_fenced_example_is_not_author
         page,
         "## Second owner\n\nRule ID: `rule-one`\n",
         &[RULE],
+        &[],
         &mut findings,
     );
     assert!(findings[0].contains("outside its registered owner section"));
@@ -229,4 +231,75 @@ fn compatibility_page_cannot_restate_a_rule_or_claim_authority() {
     ] {
         assert!(!is_compatibility_navigation(&bad, from, owner), "{bad}");
     }
+}
+
+#[test]
+fn preview_requires_one_owner_per_locale_but_not_for_existing_sources() {
+    let preview = PreviewRule {
+        id: "sensitive-action-protection",
+        owners: [
+            "docs/capabilities.md",
+            "docs/capabilities.ja.md",
+            "docs/capabilities.zh-CN.md",
+        ],
+    };
+    let section = "## Protection\n\nRule ID: `sensitive-action-protection`\n\nDesign preview, not yet a verified capability.\n";
+    let mut pages = [
+        Ok("Existing page".to_owned()),
+        Ok(String::new()),
+        Ok(String::new()),
+    ];
+    let mut findings = Vec::new();
+    check_preview_pages(&preview, &pages, &mut findings);
+    assert!(findings.is_empty());
+
+    pages[0] = Ok(section.to_owned());
+    check_preview_pages(&preview, &pages, &mut findings);
+    assert_eq!(findings.len(), 2);
+
+    findings.clear();
+    let pages = [
+        Ok(section.to_owned()),
+        Ok(section.replace("Protection", "設計プレビュー")),
+        Ok(section.replace("Protection", "设计预览")),
+    ];
+    check_preview_pages(&preview, &pages, &mut findings);
+    assert!(findings.is_empty());
+
+    let duplicated = [
+        Ok(format!("{section}\n{section}")),
+        pages[1].clone(),
+        pages[2].clone(),
+    ];
+    check_preview_pages(&preview, &duplicated, &mut findings);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].contains("docs/capabilities.md"));
+}
+
+#[test]
+fn a_reader_intro_link_does_not_create_a_competing_owner() {
+    let preview = PreviewRule {
+        id: "sensitive-action-protection",
+        owners: [
+            "docs/capabilities.md",
+            "docs/capabilities.ja.md",
+            "docs/capabilities.zh-CN.md",
+        ],
+    };
+    let mut findings = Vec::new();
+    let readme = Path::new("README.md");
+    let content = "# Introduction\n\n[See design preview](docs/capabilities.md#protection)\n";
+    check_declared_rules(
+        readme,
+        content,
+        &[],
+        std::slice::from_ref(&preview),
+        &mut findings,
+    );
+    assert!(findings.is_empty());
+    let competitor =
+        format!("{content}\n## Another owner\n\nRule ID: `sensitive-action-protection`\n");
+    check_declared_rules(readme, &competitor, &[], &[preview], &mut findings);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].contains("outside its registered owner section"));
 }

@@ -75,9 +75,14 @@ pub struct VersionConsistencyReport {
     pub checked_document_count: usize,
 }
 
-pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, ReleaseError> {
-    let repository = fs::canonicalize(repository)?;
-    let metadata = cargo_metadata(&repository)?;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceVersion {
+    pub version: String,
+    pub package_count: usize,
+}
+
+pub fn validate_workspace_versions(repository: &Path) -> Result<WorkspaceVersion, ReleaseError> {
+    let metadata = cargo_metadata(repository)?;
     let workspace_packages = metadata
         .packages
         .iter()
@@ -94,6 +99,28 @@ pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, Re
         )));
     }
     let version = cockpit_cli[0].version.clone();
+    if let Some(package) = workspace_packages
+        .iter()
+        .find(|package| package.version != version)
+    {
+        return Err(invalid(format!(
+            "workspace package {} has version {}, expected {}",
+            package.name, package.version, version
+        )));
+    }
+
+    Ok(WorkspaceVersion {
+        version,
+        package_count: workspace_packages.len(),
+    })
+}
+
+pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, ReleaseError> {
+    let repository = fs::canonicalize(repository)?;
+    let WorkspaceVersion {
+        version,
+        package_count,
+    } = validate_workspace_versions(&repository)?;
     if is_plain_semantic_version(&version) {
         if repository.join("docs/release/candidate.json").exists() {
             return Err(invalid(
@@ -132,16 +159,6 @@ pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, Re
             "workspace version is neither a plain semantic version nor a strict release candidate: {version}"
         )));
     }
-    if let Some(package) = workspace_packages
-        .iter()
-        .find(|package| package.version != version)
-    {
-        return Err(invalid(format!(
-            "workspace package {} has version {}, expected {}",
-            package.name, package.version, version
-        )));
-    }
-
     let tag = format!("v{version}");
     let mut checked_document_count = 0;
     for (paths, required) in [
@@ -188,7 +205,7 @@ pub fn validate_source(repository: &Path) -> Result<VersionConsistencyReport, Re
         state: "passed",
         version,
         tag,
-        workspace_package_count: workspace_packages.len(),
+        workspace_package_count: package_count,
         checked_document_count,
     })
 }

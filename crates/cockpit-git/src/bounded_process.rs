@@ -1,5 +1,7 @@
 use super::*;
 
+mod terminal_pipe_deadline_rule;
+
 #[cfg(unix)]
 #[repr(C)]
 struct PollFd {
@@ -1271,6 +1273,7 @@ fn forward_pipe<R: BoundedPipeReader>(
     stream: BoundedStream,
     sender: SyncSender<BoundedReadMessage>,
     cancelled: Arc<AtomicBool>,
+    eof: Arc<std::sync::OnceLock<Instant>>,
 ) {
     #[cfg(unix)]
     let mut poll_fd = {
@@ -1307,7 +1310,10 @@ fn forward_pipe<R: BoundedPipeReader>(
             }
         }
         match reader.read(&mut buffer) {
-            Ok(0) => break,
+            Ok(0) => {
+                let _ = eof.set(Instant::now());
+                break;
+            }
             Ok(count) => {
                 if sender
                     .send(BoundedReadMessage::Chunk(stream, buffer[..count].to_vec()))
@@ -1384,6 +1390,32 @@ fn bounded_stream_name(stream: BoundedStream) -> &'static str {
     }
 }
 
+#[cfg(unix)]
+fn diagnostic_pipe_duplicate(pipe: &impl std::os::fd::AsFd) -> Option<std::os::fd::OwnedFd> {
+    pipe.as_fd().try_clone_to_owned().ok()
+}
+
+#[cfg(unix)]
+fn diagnostic_pipe_state(pipe: Option<&std::os::fd::OwnedFd>) -> &'static str {
+    let Some(pipe) = pipe else {
+        return "unavailable";
+    };
+    let mut fd = PollFd {
+        fd: pipe.as_raw_fd(),
+        events: 0x001,
+        revents: 0,
+    };
+    match unsafe { poll(&mut fd, 1, 0) } {
+        0 => "no_data_writer_open",
+        1 if fd.revents & 0x020 != 0 => "invalid",
+        1 if fd.revents & 0x008 != 0 => "error",
+        1 if fd.revents & 0x011 == 0x011 => "writer_closed_data_ready",
+        1 if fd.revents & 0x010 != 0 => "writer_closed",
+        1 if fd.revents & 0x001 != 0 => "data_ready",
+        _ => "unavailable",
+    }
+}
+
 fn bounded_process_output_inner_with_reader_spawner<F>(
     mut command: Command,
     max_output_bytes: usize,
@@ -1395,6 +1427,12 @@ where
     F: FnMut(BoundedStream, BoundedReaderTask) -> std::io::Result<thread::JoinHandle<()>>,
 {
     let started = Instant::now();
+    let trace = command.get_envs().any(|(key, value)| {
+        key == "COCKPIT_TEST_BOUNDED_PIPE_TRACE" && value.is_some_and(|v| v == "1")
+    });
+    if trace {
+        command.env_remove("COCKPIT_TEST_BOUNDED_PIPE_TRACE");
+    }
     command.env("GIT_NO_LAZY_FETCH", "1");
     command.stdin(input.map_or_else(Stdio::null, Stdio::from));
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1409,8 +1447,21 @@ where
         .stderr
         .take()
         .ok_or_else(|| GitError::Command("git stderr pipe was unavailable".into()))?;
+    #[cfg(unix)]
+    let trace_pipes = if trace {
+        (
+            diagnostic_pipe_duplicate(&stdout),
+            diagnostic_pipe_duplicate(&stderr),
+        )
+    } else {
+        (None, None)
+    };
     let (sender, receiver) = mpsc::sync_channel(4);
     let reader_cancelled = Arc::new(AtomicBool::new(false));
+    let stdout_eof = Arc::new(std::sync::OnceLock::new());
+    let stderr_eof = Arc::new(std::sync::OnceLock::new());
+    let stdout_reader_eof = Arc::clone(&stdout_eof);
+    let stderr_reader_eof = Arc::clone(&stderr_eof);
     let stdout_sender = sender.clone();
     let stdout_cancelled = Arc::clone(&reader_cancelled);
     let stderr_cancelled = Arc::clone(&reader_cancelled);
@@ -1422,6 +1473,7 @@ where
                 BoundedStream::Stdout,
                 stdout_sender,
                 stdout_cancelled,
+                stdout_reader_eof,
             )
         }),
     ) {
@@ -1439,7 +1491,15 @@ where
     };
     let stderr_reader = match spawn_reader(
         BoundedStream::Stderr,
-        Box::new(move || forward_pipe(stderr, BoundedStream::Stderr, sender, stderr_cancelled)),
+        Box::new(move || {
+            forward_pipe(
+                stderr,
+                BoundedStream::Stderr,
+                sender,
+                stderr_cancelled,
+                stderr_reader_eof,
+            )
+        }),
     ) {
         Ok(reader) => reader,
         Err(error) => {
@@ -1460,12 +1520,53 @@ where
     let mut timed_out = false;
     let mut read_error = None;
     let mut process_exit_observed = false;
+    let mut observed_exit_code = None;
+    let mut root_exit_ms = None;
+    let mut stdout_activity = None;
+    let mut stderr_activity = None;
     let mut pipes_disconnected = false;
     let mut termination_requested_at = None;
     loop {
-        if termination_requested_at.is_some_and(|requested_at: Instant| {
-            requested_at.elapsed() >= BOUNDED_PIPE_CLOSE_TIMEOUT
-        }) {
+        if let Some(deadline) = termination_requested_at
+            .map(|requested_at: Instant| requested_at + BOUNDED_PIPE_CLOSE_TIMEOUT)
+            .filter(|deadline| Instant::now() >= *deadline)
+        {
+            if completed_at_pipe_deadline(
+                process_exit_observed,
+                timed_out || overflow || read_error.is_some(),
+                || (stdout_eof.get().copied(), stderr_eof.get().copied()),
+                deadline,
+                &receiver,
+            ) {
+                break;
+            }
+            if trace {
+                use std::io::Write as _;
+                let reason = if overflow {
+                    "output_overflow"
+                } else if timed_out {
+                    "process_deadline"
+                } else if read_error.is_some() {
+                    "read_or_wait_error"
+                } else if process_exit_observed {
+                    "root_exit"
+                } else {
+                    "unknown"
+                };
+                #[cfg(unix)]
+                let (stdout_state, stderr_state) = (
+                    diagnostic_pipe_state(trace_pipes.0.as_ref()),
+                    diagnostic_pipe_state(trace_pipes.1.as_ref()),
+                );
+                #[cfg(not(unix))]
+                let (stdout_state, stderr_state) = ("unavailable", "unavailable");
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "bounded-pipe-trace pid={} reason={reason} elapsed_ms={} root_exit_ms={root_exit_ms:?} root_exit_observed={process_exit_observed} root_exit_code={observed_exit_code:?} stdout_last_chunk_ms={stdout_activity:?} stderr_last_chunk_ms={stderr_activity:?} stdout_state={stdout_state} stderr_state={stderr_state} readers_disconnected={pipes_disconnected}",
+                    child.child.id(),
+                    started.elapsed().as_millis()
+                );
+            }
             reader_cancelled.store(true, Ordering::Release);
             drop(receiver);
             #[cfg(unix)]
@@ -1493,6 +1594,13 @@ where
         });
         match receiver.recv_timeout(poll_timeout) {
             Ok(BoundedReadMessage::Chunk(stream, bytes)) => {
+                if trace {
+                    let activity = match stream {
+                        BoundedStream::Stdout => &mut stdout_activity,
+                        BoundedStream::Stderr => &mut stderr_activity,
+                    };
+                    *activity = Some(started.elapsed().as_millis());
+                }
                 let target = match stream {
                     BoundedStream::Stdout => &mut stdout_bytes,
                     BoundedStream::Stderr => &mut stderr_bytes,
@@ -1531,7 +1639,11 @@ where
 
         if !process_exit_observed {
             match child.try_wait() {
-                Ok(Some(_)) => {
+                Ok(Some(status)) => {
+                    if trace {
+                        observed_exit_code = status.code();
+                        root_exit_ms = Some(started.elapsed().as_millis());
+                    }
                     process_exit_observed = true;
                     #[cfg(windows)]
                     {
@@ -1552,6 +1664,16 @@ where
             }
         }
         if pipes_disconnected && process_exit_observed {
+            if trace {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "bounded-pipe-trace pid={} reason=settled elapsed_ms={} root_exit_ms={root_exit_ms:?} root_exit_code={observed_exit_code:?} stdout_last_chunk_ms={stdout_activity:?} stderr_last_chunk_ms={stderr_activity:?} process_timed_out={timed_out} overflow={overflow} read_error={}",
+                    child.child.id(),
+                    started.elapsed().as_millis(),
+                    read_error.is_some(),
+                );
+            }
             break;
         }
         if pipes_disconnected {
@@ -1584,6 +1706,17 @@ where
     if stdout_panicked || stderr_panicked {
         return Err(GitError::Command("git output reader failed".into()));
     }
+    if termination_requested_at.is_some_and(|requested_at| {
+        !streams_completed_by_deadline(
+            stdout_eof.get().copied(),
+            stderr_eof.get().copied(),
+            requested_at + BOUNDED_PIPE_CLOSE_TIMEOUT,
+        )
+    }) {
+        return Err(GitError::OutputPipeCloseTimeout {
+            timeout_ms: BOUNDED_PIPE_CLOSE_TIMEOUT.as_millis() as u64,
+        });
+    }
     Ok(BoundedGitOutput {
         success: status.success(),
         stdout: stdout_bytes,
@@ -1591,6 +1724,37 @@ where
         exit_code: status.code(),
     })
 }
+
+fn streams_completed_by_deadline(
+    stdout_eof: Option<Instant>,
+    stderr_eof: Option<Instant>,
+    deadline: Instant,
+) -> bool {
+    [stdout_eof, stderr_eof]
+        .into_iter()
+        .all(|eof| eof.is_some_and(|observed| observed <= deadline))
+}
+
+fn completed_at_pipe_deadline(
+    root_exit_observed: bool,
+    earlier_failure: bool,
+    observe_stream_eofs: impl FnOnce() -> (Option<Instant>, Option<Instant>),
+    deadline: Instant,
+    receiver: &mpsc::Receiver<BoundedReadMessage>,
+) -> bool {
+    terminal_pipe_deadline_rule::pipe_deadline_allows_completion!(
+        root_exit_observed,
+        earlier_failure,
+        matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+        {
+            let (stdout, stderr) = observe_stream_eofs();
+            streams_completed_by_deadline(stdout, stderr, deadline)
+        }
+    )
+}
+
+#[cfg(test)]
+mod terminal_pipe_deadline_tests;
 
 fn terminate_bounded_process_group(child: &mut BoundedProcess) {
     child.terminate();

@@ -20,7 +20,7 @@ CI 和 Release 记录属于委托证据。它们的权威来自托管 provider �
 ## CI 证据
 
 版本化的 `tests/ci/repository_gate_manifest.json` 与 CI 路由绑定仓库、Contract、base
-revision、head revision、选定 profile、有序 gate ID 以及路由/清单摘要。最终 gate 报告
+revision、head revision、有序 gate ID 以及路由/清单摘要。最终 gate 报告
 记录每个必需 gate 及其结果。托管 adapter 还应保留 provider workflow run、job 名称、job
 结论和准确的 head SHA。
 
@@ -28,10 +28,9 @@ revision、head revision、选定 profile、有序 gate ID 以及路由/清单�
 而省略。聚合结论必须与每个 job 结果和失败原因一致。PR 正文或人的描述不能替代 provider
 run，本地 fixture 也不能提升为托管 assurance。
 
-profile 由策略选择且是累积的：`light`、`standard`、`strict` 表示验证覆盖强度，不是
-assurance 等级。merge 或 release 阶段有 strict 下限。未知路径和发布所属文件会 fail
-closed 到 strict 路由。Rust Contract gate 是 repository-bound 决定的 authority；收敛期间
-现有脚本 runner 只是有界执行 shadow。
+开发 CI 根据实际验证的 Git 差异及其影响范围选择检查。影响无法确定时，保守扩大
+验证范围，不把未验证当成通过。Release 独立重跑全部已登记的检查，不复用开发 CI 的
+结果。选测不授予权限，仓库绑定的判断仍由 Rust Contract gate 负责。
 
 ## Release 证据
 

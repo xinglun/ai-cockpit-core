@@ -113,7 +113,7 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
         0
     );
     let start = Command::new(binary)
-        .args(["start", "--repo"])
+        .args(["start", "--deliverable", "repository_work", "--repo"])
         .arg(&directory)
         .args([
             "--id",
@@ -305,6 +305,8 @@ fn assert_cli_kickoff(prepare: bool) {
     fs::write(&index, "invalid but irrelevant").unwrap();
     let mut args = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         "WI-KNOWLEDGE-KICKOFF",
         "--intent",

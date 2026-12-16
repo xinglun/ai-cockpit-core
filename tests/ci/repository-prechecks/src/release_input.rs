@@ -34,6 +34,18 @@ fn semantic_tag(tag: &str) -> bool {
     }) && parts.next().is_none()
 }
 
+fn require_first_attempt(attempt: &str) -> Result<(), String> {
+    if attempt == "1" {
+        return Ok(());
+    }
+    Err("release_fresh_run_required: start a new Release workflow run; rerunning jobs cannot establish fresh release acceptance".into())
+}
+
+pub(super) fn validate_fresh_attempt() -> Result<(), String> {
+    let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_default();
+    require_first_attempt(&attempt)
+}
+
 pub(super) fn validate(root: &Path) -> Result<(), String> {
     git(
         root,
@@ -47,6 +59,9 @@ pub(super) fn validate(root: &Path) -> Result<(), String> {
     let stage_apple_silicon = env::var("STAGE_APPLE_SILICON_CANDIDATE").as_deref() == Ok("true");
     let publish_intel = input("PUBLISH_INTEL_CANDIDATE")? == "true";
     let publish_candidate = input("PUBLISH_CANDIDATE")?;
+    if publish_candidate == "true" {
+        validate_fresh_attempt()?;
+    }
     if input("PUBLISH_EXISTING_TAG")? != "false" {
         return Err("historical release recovery is retired".into());
     }
@@ -116,4 +131,22 @@ pub(super) fn validate(root: &Path) -> Result<(), String> {
         return Err("publication tag must match the remote immutable peeled commit".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_first_attempt;
+
+    #[test]
+    fn new_publication_needs_the_first_attempt_of_a_new_run() {
+        assert!(require_first_attempt("1").is_ok());
+        for stale in ["", "0", "2", "123", "01", "invalid"] {
+            assert!(
+                require_first_attempt(stale)
+                    .unwrap_err()
+                    .contains("release_fresh_run_required"),
+                "{stale:?}"
+            );
+        }
+    }
 }

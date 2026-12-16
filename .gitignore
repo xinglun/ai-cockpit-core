@@ -27,3 +27,6 @@ __pycache__/
 
 # Runtime lifecycle locks are OS-advisory files, not repository evidence.
 /.ai/locks/
+
+# Generated GitHub macOS revision binding receipt
+/ci-revision-binding-macos.json

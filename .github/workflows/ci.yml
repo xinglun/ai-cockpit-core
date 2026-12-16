@@ -167,7 +167,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      profile: ${{ steps.execute.outputs.profile }}
+      route_receipt_digest: ${{ steps.execute.outputs.route_receipt_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -236,31 +236,6 @@ jobs:
           ROUTE_HEAD_REVISION: ${{ steps.plan.outputs.head_revision }}
           ROUTE_SELECTOR_CONTROL: ${{ steps.route_selector.outputs.controller }}
         run: '"$ROUTE_SELECTOR_CONTROL" execute-route'
-      - name: Compile the trusted tested-impact binder
-        id: tested_impact_tool
-        if: steps.route_controller_source.outputs.commit == github.workflow_sha
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}
-        run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/route-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/ci-route-tools"
-      - name: Record the exact hosted tested-source impact
-        id: tested_impact
-        if: steps.tested_impact_tool.outcome == 'success'
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
-        run: '"$RUNNER_TEMP/ci-route-tools/debug/cockpit-ci-revision-binding" --record-tested-impact'
-      - name: Upload hosted tested-source impact
-        if: steps.tested_impact.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ci-tested-impact
-          path: target/ci-tested-impact.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Record the runtime shadow policy checksum
         run: target/release/ai-cockpit __ci-quality-route record-build-digests
       - name: Upload the shared Rust gate-plan tool
@@ -311,29 +286,37 @@ jobs:
       - name: Download exact platform route evidence
         id: platform_route
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        continue-on-error: true
         with:
           name: ci-gate-plan-tool
           path: target
           digest-mismatch: error
-      - name: Download same-run tested impact evidence
-        id: platform_receipt
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        continue-on-error: true
-        with:
-          name: ci-tested-impact
-          path: target
-          digest-mismatch: error
       - name: Compile trusted platform selection binder
         id: platform_binder
-        if: steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success' && steps.platform_receipt.outcome == 'success'
-        continue-on-error: true
+        if: steps.platform_controller.outputs.commit == github.workflow_sha && steps.platform_route.outcome == 'success'
         working-directory: ${{ runner.temp }}
         run: cargo build --quiet --locked --manifest-path "$GITHUB_WORKSPACE/target/platform-controller-source/tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-ci-revision-binding --target-dir "$RUNNER_TEMP/platform-tools"
+      - name: Record the exact hosted tested-source impact
+        id: platform_impact_record
+        if: steps.platform_binder.outcome == 'success'
+        working-directory: ${{ runner.temp }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
+        run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --record-tested-impact'
+      - name: Upload hosted tested-source impact
+        id: platform_impact_upload
+        if: steps.platform_impact_record.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-tested-impact-${{ github.run_attempt }}
+          path: target/ci-tested-impact.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify tested impact and select platform suites
         id: select
-        if: steps.platform_binder.outcome == 'success'
-        continue-on-error: true
+        if: steps.platform_impact_upload.outcome == 'success'
         working-directory: ${{ runner.temp }}
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -341,6 +324,9 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_QUALITY_EVENT_PATH: ${{ github.event_path }}
         run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --select-platform-impact'
+      - name: Reject missing platform selection evidence
+        if: "!cancelled() && steps.select.outcome != 'success'"
+        run: '"$RUNNER_TEMP/platform-tools/debug/cockpit-ci-revision-binding" --reject-missing-platform-impact'
       - name: Retain verified platform selection
         if: steps.select.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -393,7 +379,8 @@ jobs:
           retention-days: 7
 
   quality:
-    needs: route
+    name: quality
+    needs: [route, platform-impact]
     if: always() && !cancelled() && needs.route.result == 'success'
     runs-on: ubuntu-24.04
     env:
@@ -449,6 +436,11 @@ jobs:
           CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
         run: |
           exec "$CI_QUALITY_REVISION_BINDER" --quality
+      - name: Prefetch the ordinary workspace test revision binder
+        if: github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'ordinary'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
       - name: Upload quality revision binding
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -457,22 +449,22 @@ jobs:
           path: target/ci-revision-binding.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Verify the route plan is stable across jobs
+        shell: bash
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
+        run: target/release/ai-cockpit __ci-quality-route verify-shared-route
       - name: verify immutable Runtime shadow
-        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        if: steps.quality_route.outputs.contract_path != ''
         shell: bash
         run: target/release/cockpit-runtime-shadow-policy --execute "$GITHUB_WORKSPACE" target/ci-runtime-verify-shadow.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''
+        if: steps.quality_route.outputs.contract_path != ''
         with:
           name: ci-runtime-verify-shadow
           path: target/ci-runtime-verify-shadow.json
           if-no-files-found: error
           retention-days: 7
-      - name: Verify the route plan is stable across jobs
-        shell: bash
-        env:
-          ROUTE_PROFILE_FROM_PLAN: ${{ needs.route.outputs.profile }}
-        run: target/release/ai-cockpit __ci-quality-route verify-shared-profile
       - name: Block hosted Work Item verification pending trusted bootstrap
         id: hosted_task_authorization_bootstrap
         if: steps.quality_route.outputs.lane == 'active'
@@ -500,16 +492,17 @@ jobs:
           ROUTE_STAGE: ${{ steps.quality_route.outputs.stage }}
         run: target/release/ai-cockpit __ci-quality-route evaluate-contract
       - name: Record quality disk before gates
-        if: steps.quality_route.outputs.profile != 'light'
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: Download hosted tested-source impact
+        if: needs.platform-impact.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-tested-impact
+          name: ci-tested-impact-${{ github.run_attempt }}
           path: target
           digest-mismatch: error
       - name: run repository gates exactly once
+        id: quality_repository_gates
         timeout-minutes: 45
         shell: bash
         env:
@@ -525,7 +518,6 @@ jobs:
           CI_QUALITY_REVISION_BINDER: ${{ steps.quality_tools.outputs.revision_binder }}
           CI_TESTED_IMPACT_BINDER_SHA256: ${{ steps.quality_tools.outputs.tested_impact_binder_sha256 }}
           ROUTE_CONTRACT_PATH: ${{ steps.quality_route.outputs.contract_path }}
-          ROUTE_PROFILE: ${{ steps.quality_route.outputs.profile }}
           AI_COCKPIT_GOVERNANCE_TESTED_REVISION: ${{ ((github.event_name == 'pull_request' && steps.quality_route.outputs.lane == 'archived') || ((github.event_name == 'pull_request' || github.event_name == 'push') && steps.quality_route.outputs.lane == 'ordinary')) && steps.quality_route.outputs.tested_revision || '' }}
           AI_COCKPIT_VERIFICATION_RECEIPT: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-verification.json' || '' }}
           AI_COCKPIT_VERIFICATION_ORCHESTRATION: ${{ steps.quality_route.outputs.lane == 'active' && 'target/hosted-runtime-orchestration.json' || '' }}
@@ -534,6 +526,7 @@ jobs:
           AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256: ${{ steps.quality_tools.outputs.observer_runner_sha256 }}
         run: target/release/ai-cockpit __ci-quality-route run-hosted-gates
       - name: Verify HCI governance proof and native test coverage
+        id: quality_hci_proof
         timeout-minutes: 10
         uses: ./.github/actions/hci-formal
         with:
@@ -548,10 +541,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Record quality disk after gates
-        if: always() && steps.quality_native_tools.outcome == 'success' && steps.quality_route.outputs.profile != 'light'
+        if: always() && steps.quality_native_tools.outcome == 'success'
         run: '"$RUNNER_TEMP/ci-workflow-tools" disk-telemetry'
       - name: verify workspace package coverage receipt
-        if: steps.quality_route.outputs.profile != 'light'
+        id: workspace_coverage
+        env:
+          ROUTE_RECEIPT_DIGEST_FROM_PLAN: ${{ needs.route.outputs.route_receipt_digest }}
         run: target/release/ai-cockpit __ci-quality-route verify-workspace-coverage-receipt
       - name: Cleanup hosted Runtime verification worktree
         if: always() && steps.quality_route.outputs.lane == 'active'
@@ -598,7 +593,7 @@ jobs:
           retention-days: 7
       - name: upload workspace package coverage
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''
+        if: steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'
         with:
           name: workspace-package-coverage
           path: |
@@ -606,24 +601,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: upload workspace package coverage diagnostics
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure() && hashFiles('target/workspace-package-coverage.json') != ''
+        with:
+          name: workspace-package-coverage-diagnostics
+          path: target/workspace-package-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summarize observed ordinary Linux quality phases
+        if: always() && steps.quality_native_tools.outcome == 'success' && (steps.quality_route.outputs.lane == 'ordinary' || steps.quality_route.outcome != 'success')
+        env:
+          QUALITY_TESTED_REVISION: ${{ steps.quality_route.outputs.tested_revision }}
+          QUALITY_TOOLS_OUTCOME: ${{ steps.quality_tools.outcome }}
+          QUALITY_BINDING_OUTCOME: ${{ steps.quality_route.outcome }}
+          QUALITY_GATES_OUTCOME: ${{ steps.quality_repository_gates.outcome }}
+          QUALITY_PROOF_OUTCOME: ${{ steps.quality_hci_proof.outcome }}
+          QUALITY_COVERAGE_OUTCOME: ${{ steps.workspace_coverage.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" quality-summary'
+
   windows-runtime-suites:
     needs: [route, platform-impact]
     if: "!cancelled() && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.windows_any != 'false')"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        suite: ${{ fromJSON(needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library"]') }}
     runs-on: windows-2025
     permissions:
       contents: read
     timeout-minutes: 85
+    env:
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: windows-local-suite
+      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library-lifecycle","repository-library-remaining"]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: windows_runtime_workflow_source
         with:
           ref: ${{ github.workflow_sha }}
           path: target/windows-ci-source
@@ -631,8 +646,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-          components: clippy
+          components: clippy, rustfmt
       - name: Test the Windows revision binding before use
+        if: steps.windows_runtime_workflow_source.outputs.commit == github.workflow_sha
         working-directory: ${{ runner.temp }}
         run: cargo test --locked --manifest-path "$env:GITHUB_WORKSPACE/target/windows-ci-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --test revision_binding
       - name: Bind source and tested revisions
@@ -643,83 +659,62 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-revision-binding.exe"'
       - name: Build Rust warning runner
+        if: steps.windows_runtime_workflow_source.outputs.commit == github.workflow_sha
         working-directory: ${{ runner.temp }}
         run: cargo build --locked --manifest-path "$env:GITHUB_WORKSPACE/target/windows-ci-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --bin cockpit-ci-build-warning-runner --bin cockpit-windows-suite-aggregate
-      - name: verify Windows zero-warning workspace Clippy
-        timeout-minutes: 35
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo clippy --locked --workspace --all-targets --all-features -- -D warnings'
-      - name: verify Windows distribution archives
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-release --test archive'
-      - name: verify Windows agent adapter boundaries
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-agent --all-targets'
-      - name: verify Windows process and composition lifecycle boundaries
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1'
-      - name: verify Windows process cleanup cold read after direct child reap
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test verify -- --exact wi_local_cleanup_cold_reads_real_reap_without_touching_another_work_item --test-threads=1'
-      - name: verify Windows process cleanup keeps unowned child unknown
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test usage -- --exact process_cleanup_cold_restart_keeps_an_unowned_child_unknown_and_other_wi_unchanged --test-threads=1'
-      - name: verify Windows repository boundaries
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test receipt_store --test verification_context --test verification_service'
-      - name: verify Windows bounded task authorization
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-repository --test task_authorization -- --test-threads=1'
-      - name: verify Windows task caller CLI and MCP parity
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test contract_amendment_processes -- --exact explicit_task_caller_and_resumption_assessment_match_cli_and_mcp --test-threads=1'
-      - name: verify Windows complete staged MCP start
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact mcp_staged_start_preserves_the_complete_plan_without_checkpointing --test-threads=1'
-      - name: verify Windows repository lifecycle, Contract and archived reopen
-        id: repository_library_first
-        if: matrix.suite == 'repository-library'
+      - name: Run exact Windows suites using local runner slots
+        id: windows_native_suites
+        timeout-minutes: 75
         env:
-          GIT_CONFIG_NOSYSTEM: "1"
-          GIT_CONFIG_GLOBAL: NUL
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- cargo test --locked -p cockpit-repository --lib -- lifecycle:: contract_amendment:: archived_reopen::'
-        timeout-minutes: 35
-      - name: verify remaining Windows repository library behavior
-        id: repository_library_second
-        if: matrix.suite == 'repository-library'
-        env:
-          GIT_CONFIG_NOSYSTEM: "1"
-          GIT_CONFIG_GLOBAL: NUL
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command --require-test-result -- cargo test --locked -p cockpit-repository --lib -- --skip lifecycle:: --skip contract_amendment:: --skip archived_reopen::'
-        timeout-minutes: 35
-      - name: verify Windows preflight lifecycle-lock admission
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact runtime_preflight_waits_for_lifecycle_lock_and_rechecks_admission'
-      - name: verify Windows governance-controls lifecycle-lock admission
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-mcp --test rpc -- --exact runtime_controls_wait_for_lifecycle_lock_and_recheck_admission_before_receipt_write'
-      - name: verify Windows cognitive evaluator failure, writing and read-only behavior
-        if: matrix.suite == 'boundaries'
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-ci-build-warning-runner.exe" check-command -- cargo test --locked -p cockpit-cli --test cognitive_benefit -- --exact --test-threads=1 explicit_invalid_regular_binary_fails_without_fallback_or_artifact_writes evaluation_writes_generic_report_paths_and_configured_selectors check_mode_preserves_existing_evidence_for_synthetic_archive_selectors'
-      - name: Record successful Windows suite
-        if: success()
-        env:
-          SUITE: ${{ matrix.suite }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          WINDOWS_REPOSITORY_LIBRARY_FIRST: ${{ steps.repository_library_first.outcome }}
-          WINDOWS_REPOSITORY_LIBRARY_SECOND: ${{ steps.repository_library_second.outcome }}
-        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --record-success'
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --run-local-suites'
+      - name: Upload current Windows boundaries receipt
+        if: success() && contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'boundaries')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-windows-boundaries-${{ github.run_attempt }}
+          path: |
+            target/windows-local-role-receipts/boundaries/ci-revision-binding.json
+            target/windows-local-role-receipts/boundaries/windows-suite-result.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload current Windows repository-library-lifecycle receipt
+        if: success() && contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-lifecycle')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-windows-repository-library-lifecycle-${{ github.run_attempt }}
+          path: |
+            target/windows-local-role-receipts/repository-library-lifecycle/ci-revision-binding.json
+            target/windows-local-role-receipts/repository-library-lifecycle/windows-suite-result.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload current Windows repository-library-remaining receipt
+        if: success() && contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-remaining')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-revision-binding-windows-repository-library-remaining-${{ github.run_attempt }}
+          path: |
+            target/windows-local-role-receipts/repository-library-remaining/ci-revision-binding.json
+            target/windows-local-role-receipts/repository-library-remaining/windows-suite-result.json
+          if-no-files-found: error
+          retention-days: 7
       - name: upload Windows revision binding
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ci-revision-binding-windows-${{ matrix.suite }}
-          path: |
-            target/ci-revision-binding.json
-            target/windows-suite-result.json
+          name: ci-revision-binding-windows-local-${{ github.run_attempt }}
+          path: target/ci-revision-binding.json
           if-no-files-found: warn
+          retention-days: 7
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-windows-local-suite-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
           retention-days: 7
 
   windows-runtime:
@@ -727,7 +722,7 @@ jobs:
     if: always() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.base.ref != 'main')
     runs-on: ubuntu-24.04
     env:
-      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library"]' }}
+      WINDOWS_SELECTED_SUITES: ${{ needs.platform-impact.result == 'success' && needs.platform-impact.outputs.windows || '["boundaries","repository-library-lifecycle","repository-library-remaining"]' }}
     permissions:
       contents: read
     timeout-minutes: 20
@@ -743,6 +738,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Compile native Windows aggregate workflow tools
+        id: windows_aggregate_tools
         if: steps.windows_aggregate_workflow_source.outputs.commit == github.workflow_sha
         working-directory: ${{ runner.temp }}
         run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/windows-aggregate-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
@@ -754,19 +750,28 @@ jobs:
         if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'boundaries')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-revision-binding-windows-boundaries
+          name: ci-revision-binding-windows-boundaries-${{ github.run_attempt }}
           path: ${{ runner.temp }}/target/windows-results/boundaries
           skip-decompress: true
           digest-mismatch: error
-      - name: Download exact Windows repository-library receipts
-        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library')
+      - name: Download exact Windows repository-library-lifecycle receipts
+        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-lifecycle')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ci-revision-binding-windows-repository-library
-          path: ${{ runner.temp }}/target/windows-results/repository-library
+          name: ci-revision-binding-windows-repository-library-lifecycle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/target/windows-results/repository-library-lifecycle
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Download exact Windows repository-library-remaining receipts
+        if: contains(fromJSON(env.WINDOWS_SELECTED_SUITES), 'repository-library-remaining')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ci-revision-binding-windows-repository-library-remaining-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/target/windows-results/repository-library-remaining
           skip-decompress: true
           digest-mismatch: error
       - name: Verify complete same-run Windows suite receipts
+        id: windows_suite_receipts
         working-directory: ${{ runner.temp }}
         shell: bash
         env:
@@ -775,17 +780,27 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" windows-aggregate'
+      - name: Summarize observed Windows quality phases
+        if: always() && steps.windows_aggregate_tools.outcome == 'success'
+        env:
+          WINDOWS_SUMMARY_SUITES: ${{ needs.windows-runtime-suites.result }}
+          WINDOWS_SUMMARY_RECEIPTS: ${{ steps.windows_suite_receipts.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" windows-quality-summary'
 
   macos-workspace:
     needs: [route, platform-impact]
     if: "!cancelled() && github.event_name == 'pull_request' && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.mac_workspace != 'false')"
     runs-on: macos-15
-    env:
-      GIT_CONFIG_NOSYSTEM: "1"
-      GIT_CONFIG_GLOBAL: /dev/null
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
+      CI_FAILURE_DIAGNOSTIC_SCOPE: macos-workspace
+      CI_COMPARISON_DIAGNOSTIC_DIR: target/ci-comparison-observations
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -794,6 +809,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
+          components: rustfmt, clippy, llvm-tools-preview
       - name: Checkout immutable Mac workflow tools
         id: mac_workflow_source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -807,6 +823,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
       - name: Build Rust warning runner
+        timeout-minutes: 5
         working-directory: ${{ runner.temp }}
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
       - name: Bind Mac source and tested revisions
@@ -819,18 +836,61 @@ jobs:
         run: '"$CI_MAC_REVISION_BINDER" --mac-workspace'
       - name: Use canonical Mac test temp
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Fetch workspace dependencies for native Mac role
+        id: mac_summary_fetch
+        timeout-minutes: 5
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch'
       - name: Precompile Mac workspace tests
+        id: mac_summary_precompile
         timeout-minutes: 15
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
+      - name: Seal Mac logical workspace inventory
+        id: mac_summary_plan
+        timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-authority-plan'
       - name: Verify Mac Unix socket scanner fixture
-        timeout-minutes: 5
-        run: '"$CI_MAC_WARNING_RUNNER" check-macos-scanner "$RUNNER_TEMP/mac-workspace-build.jsonl"'
+        id: mac_summary_population
+        timeout-minutes: 3
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-serial-scanner'
       - name: Run exact Mac workspace suite
-        timeout-minutes: 45
-        run: '"$CI_MAC_WARNING_RUNNER" check-command -- cargo test --locked --workspace'
+        id: mac_summary_run
+        timeout-minutes: 75
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-run-local-roles'
       - name: Verify independent Mac CLI cleanup through a live owner
-        timeout-minutes: 5
+        id: mac_cleanup
+        timeout-minutes: 4
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: '"$RUNNER_TEMP/ci-workflow-tools" mac-cleanup'
+      - name: Reconcile exact Mac workspace coverage
+        id: mac_aggregate
+        timeout-minutes: 2
+        env:
+          MAC_MATRIX_RESULT: ${{ steps.mac_summary_run.outcome }}
+          MAC_CLEANUP_STEP_OUTCOME: ${{ steps.mac_cleanup.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-aggregate'
+      - name: Summarize observed Mac workspace role phases
+        if: always() && steps.mac_native_tools.outcome == 'success'
+        env:
+          MAC_SUMMARY_BINDING: ${{ steps.mac_revision_binding.outcome }}
+          MAC_SUMMARY_FETCH: ${{ steps.mac_summary_fetch.outcome }}
+          MAC_SUMMARY_PRECOMPILE: ${{ steps.mac_summary_precompile.outcome }}
+          MAC_SUMMARY_PLAN: ${{ steps.mac_summary_plan.outcome }}
+          MAC_SUMMARY_SCANNER: ${{ steps.mac_summary_population.outcome }}
+          MAC_SUMMARY_RUN: ${{ steps.mac_summary_run.outcome }}
+          MAC_SUMMARY_CLEANUP: ${{ steps.mac_cleanup.outcome }}
+          MAC_SUMMARY_AGGREGATE: ${{ steps.mac_aggregate.outcome }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-quality-summary'
       - name: Upload Mac revision binding
         if: always() && steps.mac_revision_binding.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -838,6 +898,36 @@ jobs:
           name: ci-revision-binding-macos-workspace
           path: ci-revision-binding-macos.json
           if-no-files-found: warn
+          retention-days: 7
+      - name: Upload Mac role receipts and sealed inventory
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mac-observation-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mac-authority
+            ${{ runner.temp }}/mac-role-libraries-docs
+            ${{ runner.temp }}/mac-role-harness-a
+            ${{ runner.temp }}/mac-role-harness-b
+            ${{ runner.temp }}/mac-role-work/*/mac-role-result
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload bounded native failure diagnostics
+        if: failure() && hashFiles('target/ci-failure-diagnostics/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-failure-macos-workspace-${{ github.run_attempt }}
+          path: target/ci-failure-diagnostics/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload native Mac comparison observations
+        continue-on-error: true
+        if: success() && hashFiles('target/ci-comparison-observations/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-comparison-macos-workspace-${{ github.run_attempt }}
+          path: target/ci-comparison-observations/*.json
+          if-no-files-found: error
           retention-days: 7
 
   v1-behavioral-oracle:

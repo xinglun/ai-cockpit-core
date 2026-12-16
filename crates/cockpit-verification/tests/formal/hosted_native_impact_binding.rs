@@ -15,6 +15,7 @@ verus! {
         is_selected: bool,
     ) -> (may_skip: bool)
         ensures may_skip <==> (quality_route && independently_verified && !is_selected),
+                is_selected ==> !may_skip,
     {
         may_accept_unchanged_native_gate!(quality_route, independently_verified, is_selected)
     }

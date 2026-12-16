@@ -83,7 +83,7 @@ Agent conversation は利用者の言語で handoff を表示し、原文 Contra
 
 ## 次に読むページ
 
-- [Governance Profile](governance-profiles.ja.md) — リスクに応じた quality routing。
+- [Governance Profile](governance-profiles.ja.md) — チェックポイント方針と、検証で与えられない権限。
 - [人間向け Outcome](outcome-report.ja.md) — handoff と machine boundary の定義。
 - [Command reference](commands.ja.md) — lifecycle command と明示的な binding。
 - [Troubleshooting と recovery](troubleshooting.ja.md) — 停止後の復旧。

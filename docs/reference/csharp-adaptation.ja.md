@@ -70,8 +70,7 @@ ai-cockpit verify --repo "$repo" --work-item WI-csharp-change \
   --command dotnet --args test
 ```
 
-追加の check は別々の verification entry として宣言できます。repository の proportional `light`、`standard`、`strict`
-profile が必須 check を決めます。強い Verification Tier は Evidence Assurance ではありません。Hosted CI、provider attestation、
+追加の check は別々の verification entry として宣言できます。必須検査は Work Item の宣言と適用ポリシーで決まります。強い Verification Tier は Evidence Assurance ではありません。Hosted CI、provider attestation、
 enterprise control は delegated evidence のままです。
 
 source の coverage 提案（production `src/**`、test `tests/**` または `**/*Tests/**`）は policy の考え方であり、必須 directory layout ではありません。

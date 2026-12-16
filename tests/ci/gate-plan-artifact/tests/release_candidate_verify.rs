@@ -182,3 +182,92 @@ fn staged_driver_checks_digest_before_every_operation_and_preserves_argv_status(
         }
     }
 }
+
+#[test]
+fn staged_pair_retains_both_roles_and_propagates_failure_or_typed_first_release() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path().canonicalize().unwrap();
+    let tools = root.join("tools");
+    fs::create_dir(&tools).unwrap();
+    let helper = tools.join("cockpit-release");
+    let source = root.join("staged_pair_fixture.rs");
+    fs::write(
+        &source,
+        r#"fn main() {
+            let args = std::env::args().collect::<Vec<_>>();
+            let option = |flag: &str| args.windows(2).find(|pair| pair[0] == flag).unwrap()[1].clone();
+            let stage = option("--stage");
+            let output = std::path::PathBuf::from(option("--output"));
+            let resume = std::env::var("RESUME_ACCEPTANCE").unwrap();
+            let from = std::env::var("FROM_TAG").unwrap_or_default();
+            let github = std::path::PathBuf::from(std::env::var_os("GITHUB_OUTPUT").unwrap());
+            let temp = std::path::PathBuf::from(std::env::var_os("TMPDIR").unwrap());
+            assert_eq!(github, temp.join("github-output"));
+            assert!(github.is_file());
+            assert_ne!(github, output);
+            std::fs::write(output, format!("{stage}|{resume}|{from}|{}", args[1..3].join(":"))).unwrap();
+            if stage == "staged_adopter_acceptance" && std::env::var_os("FIXTURE_INSTALL_RED").is_some() {
+                std::process::exit(29);
+            }
+        }"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .arg(source)
+            .arg("-o")
+            .arg(&helper)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let digest = hex::encode(Sha256::digest(fs::read(&helper).unwrap()));
+    fs::write(
+        tools.join("cockpit-release.sha256"),
+        format!("{digest}  cockpit-release\n"),
+    )
+    .unwrap();
+    for (name, predecessor, install_red) in
+        [("failure", "v1.9.0", true), ("first-release", "", false)]
+    {
+        let scratch = root.join(name);
+        fs::create_dir(&scratch).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cockpit-ci-verify-release-helper"));
+        command
+            .arg("run-staged-pair")
+            .env("GITHUB_WORKSPACE", &root)
+            .env("RUNNER_TEMP", &scratch)
+            .env("GITHUB_WORKFLOW_SHA", "a".repeat(40))
+            .env("RELEASE_VERIFY_WORKFLOW_CHECKOUT", "a".repeat(40))
+            .env("FROM_TAG", predecessor)
+            .env("TO_TAG", "v2.0.0")
+            .env("INSTALL_RESUME_ACCEPTANCE", "install-proof")
+            .env("UPGRADE_RESUME_ACCEPTANCE", "upgrade-proof");
+        if install_red {
+            command.env("FIXTURE_INSTALL_RED", "1");
+        } else {
+            command.env_remove("FIXTURE_INSTALL_RED");
+        }
+        let result = command.output().unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(i32::from(install_red)),
+            "{result:?}"
+        );
+        let install = fs::read_to_string(scratch.join("staged-adopter-acceptance")).unwrap();
+        assert_eq!(
+            install,
+            "staged_adopter_acceptance|install-proof||run-staged-acceptance:--stage"
+        );
+        let upgrade = fs::read_to_string(scratch.join("staged-adopter-upgrade")).unwrap();
+        let action = if predecessor.is_empty() {
+            "staged-attempt-artifact:record-not-applicable"
+        } else {
+            "run-staged-acceptance:--stage"
+        };
+        assert_eq!(
+            upgrade,
+            format!("staged_adopter_upgrade_acceptance|upgrade-proof|{predecessor}|{action}")
+        );
+    }
+}

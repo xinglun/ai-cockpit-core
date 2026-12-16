@@ -82,7 +82,7 @@ Agent 对话应使用用户语言呈现交接，同时保留 Contract 原文。
 
 ## 下一步参考
 
-- [治理配置级别](governance-profiles.zh-CN.md)说明与风险相称的质量路由。
+- [治理配置级别](governance-profiles.zh-CN.md)说明检查点策略，以及验证不能授予哪些权限。
 - [面向人的 Outcome](outcome-report.zh-CN.md)定义完整交接和机器边界。
 - [命令参考](commands.zh-CN.md)列出生命周期命令和显式绑定。
 - [排查与恢复](troubleshooting.zh-CN.md)说明停止后的恢复。

@@ -17,6 +17,15 @@ capabilityClaims:
 
 ## Maintainer procedures
 
+### Work and release branches
+
+Merge a work branch into `main` after its CI passes, then clean up that
+branch. Cut a separate Release branch from the updated baseline. Run fresh
+full Release verification there and fix any release-specific failures on that
+branch. After verifying the public version and downloads, merge Release fixes
+back into `main` and clean up the Release branch. Keep the PR, tag, and release
+records.
+
 ### Outcome presentation
 
 For the short summary and full audit view, see [Read a Work Item Outcome](../reference/outcome-report.md).
@@ -34,16 +43,7 @@ If the provider reports `immutable: false`, verify the tag, peeled commit, manif
 
 ### CI quality and Runtime shadow boundary
 
-CI uses versioned `repository_gate_manifest.json` as the canonical gate set. A
-typed receipt selects cumulative `light`, `standard`, or `strict` coverage from
-changed paths, Contract risk, and workflow stage. Unknown, release-owned,
-high-risk, merge, and release inputs fail closed to `strict`. The runner
-validates Git revisions, Contract and manifest digests, then executes only the
-receipt's ordered gate IDs; it cannot accept an arbitrary command instead.
-
-Release source quality always requests `strict`. Manifest-owned Cargo gates use
-deterministic package-by-package tests, while CI and release upload both route
-and gate receipts. `.gitattributes` excludes `.ai` and generated roots from the
+The registered gate manifest is authoritative. Development CI runs only the checks affected by the actual candidate diff, with a conservative fallback if impact is uncertain. Release runs its complete required plan anew and does not reuse CI results. Both routes bind their receipts to the tested source and ordered gate IDs. See [CI and Release evidence](../reference/ci-release-evidence.md). `.gitattributes` excludes `.ai` and generated roots from the
 source archive while retaining Cargo sources and lockfile.
 
 The `cockpit-runtime-shadow-policy --execute` receipt identifies the pinned
@@ -67,7 +67,7 @@ Every dispatch is resolved by the trusted workflow's Rust resolver into a typed 
 | Dispatch route | Evidence and boundary |
 | --- | --- |
 | Work Item-governed full release (`normal_release`) | Use `publish_candidate=true` with `work_item_id` or `contract_path`. The selected Work Item must provide the required `resourceContext`, Contract, and lifecycle handoff; the release plan binds their evidence. It builds and accepts all five platforms before publication. |
-| Clean-source preview (`source_only_preview`) | Set `source_only_preview=true`, `to_tag`, `source_only_pull_request`, and `source_only_ci_run`; leave publishing off. The workflow checks the exact merged PR and its successful standard CI, then builds and packages all five native targets with SBOMs. No new tag is needed; it does not aggregate a public bundle, publish, or close a Work Item. |
+| Clean-source preview (`source_only_preview`) | Set `source_only_preview=true`, `to_tag`, `source_only_pull_request`, and `source_only_ci_run`; leave publishing off. The workflow checks the exact merged PR and its successful standard CI, then builds and packages all five native targets with SBOMs and tests each archive on its native runner. No new tag is needed; it does not aggregate a public bundle, publish, or close a Work Item. |
 | Clean-source full release (`source_only_release`) | Use `publish_candidate=true`, the same exact merged PR and CI run, and an already-bound annotated `to_tag`; leave preview off. No Work Item, Contract, or close action is supplied. Full publication still requires candidate acceptance and public verification. |
 | Scoped macOS | `stage_intel_candidate=true` or `stage_apple_silicon_candidate=true` stages one target without publishing or closing. With applicable Work Item evidence, `publish_intel_candidate=true` is the only hosted single-target publication route. Do not combine these flags. |
 | Public verification and recovery | `post_release_acceptance` binds the prior publication handoff without rebuilding or republishing. `close_only` uses prior successful receipts. `independent_public_acceptance` checks a published pair and does not publish or close a Work Item. |
@@ -81,7 +81,7 @@ Use this route for the exact reviewed source, without a release Work Item. If yo
 The clean-source routes require an authorized initiator and provider-bound evidence for the exact tested source. Do not combine them with Work Item, Contract, recovery, reuse, or scoped-target inputs. Use the preceding stable public Release for `from_tag`; omit it only for a verified first full release and its preview. An old-history publication route is not offered by this workflow; historical evidence compatibility does not authorize publishing a tag.
 
 1. **Check the source before tagging.** Gather the exact source commit, merged PR, successful standard CI run and planned tag. The read-only preflight reports the version, targets, tag conflicts and typed plan. It does not build, tag, publish or grant authority.
-2. **Preview without a tag.** Use the clean-source preview row above. Check the five native packages uploaded as workflow artifacts. A preview is not a release.
+2. **Preview without a tag.** Use the clean-source preview row above. Check the five packages and their `ai-cockpit-preview-native-install-*` receipts. Each receipt binds the source, archive, SBOM and executable, and confirms install from the archive plus `attach` and `status` in a fresh Git repository. This does not verify a public download or Homebrew tap, and the formal Release reruns its full checks without reusing preview results.
 3. **Tag and release only after preview passes.** An authorized maintainer or administrator creates the immutable annotated tag and dispatches the full clean-source release from the default branch. The resolver rechecks the tag, requester role, CI and source. Strict quality, five native targets, SBOMs, checksums, installation and public acceptance still apply.
 
 #### Work Item-governed dispatch
@@ -112,7 +112,7 @@ An Intel-only public Release requires an annotated tag with no existing Release 
 The commands in this section are for a Work Item-governed candidate. For clean source, use the workflow preview described above.
 
 The tag freezes the release source: the workflow reads the tag's peeled commit and a failed tag is reserved
-permanently, so run the cheap tier of the strict release route against the candidate **before** `git tag -a`:
+permanently, so run candidate preflight **before** `git tag -a`:
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \
@@ -165,9 +165,9 @@ This check is after publication. External catalog acceptance is not a dependency
 
 Before publication, `staged_adopter_acceptance` binds the downloaded candidate
 archive, manifest, and checksums to source `HEAD`, runs the canonical adopter
-lifecycle and isolation checks, and proves cleanup. A separate
-`staged_adopter_upgrade_acceptance` runs the previous public Release against
-that staged target. Publication depends on both. Their receipts say
+lifecycle and isolation checks, and proves cleanup. On the same native Linux
+runner, a separate execution shard upgrades from the previous public Release
+to that staged target. Both roles must complete before publication. Their receipts say
 `stagedCandidate: true` and `releasePublished: false`; they do not rewrite
 provider Release truth.
 
@@ -265,10 +265,11 @@ separately from the adopter installation path.
 
 Use a Runtime that supports the receipt fields required by the migration harness.
 
-Before publication, the staged N-1 job uses a public N-1 archive and staged
+Before publication, the staged N-1 role uses a public N-1 archive and staged
 candidate archive without a source build or arbitrary verification command.
-After publication, the release workflow runs the public harness in a separate
-`adopter_upgrade_acceptance` job after publication and the publication handoff.
+After the publication handoff, `adopter_acceptance` runs public installation
+and upgrade on one Linux runner. The two roles run independently and retain
+separate evidence. Independent public acceptance runs only the upgrade role.
 For full publication, `from_tag` must match the immediately preceding stable
 public Release found through the provider API (excluding drafts and prereleases).
 Only a verified first public Release may omit it and record

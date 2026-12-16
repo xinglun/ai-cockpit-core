@@ -4,7 +4,13 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+mod manifest_order;
+use manifest_order::strictly_ordered_gate_ids;
+
 pub const GATE_PLAN_SCHEMA_VERSION: u32 = 1;
+pub use crate::gate_wire_schema::{
+    IMPACT_GATE_MANIFEST_SCHEMA_VERSION, IMPACT_GATE_PLAN_SCHEMA_VERSION,
+};
 pub const GATE_PLAN_FAILURE_EXIT_CODE: i32 = 2;
 pub const PROFILES: [&str; 3] = ["light", "standard", "strict"];
 pub const STAGES: [&str; 5] = ["task", "pre_ci", "pull_request", "merge", "release"];
@@ -107,11 +113,16 @@ pub struct GateManifest {
     pub gates: Vec<GateDefinition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pre_push_regressions: Vec<PrePushRegression>,
+    #[serde(default, skip_serializing_if = "ProfilePatterns::is_empty")]
     pub path_profiles: ProfilePatterns,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_owned_patterns: Vec<String>,
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_floors: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unknown_profile: String,
 }
 
@@ -120,33 +131,125 @@ pub struct GateManifest {
 pub struct PrePushRegression {
     pub id: String,
     pub package: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_platform: Option<NativeEvidencePlatform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_target: Option<NativeEvidenceTarget>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub test_target: String,
+    #[serde(default, skip_serializing_if = "PrePushTargetKind::is_integration")]
+    pub target_kind: PrePushTargetKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exact_tests: Vec<String>,
     pub reason: String,
     pub impact_inputs: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PrePushTargetKind {
+    #[default]
+    IntegrationTest,
+    Binary,
+    NativeGovernanceEventMetadata,
+    Library,
+}
+
+impl PrePushTargetKind {
+    const fn is_integration(&self) -> bool {
+        matches!(self, Self::IntegrationTest)
+    }
+
+    const fn flag(self) -> &'static str {
+        match self {
+            Self::IntegrationTest | Self::NativeGovernanceEventMetadata => "--test",
+            Self::Binary => "--bin",
+            Self::Library => "--lib",
+        }
+    }
+}
+
 impl PrePushRegression {
+    pub fn can_execute_on(&self, host: NativeExecutionHost) -> bool {
+        self.native_platform
+            .is_none_or(|platform| platform.as_os() == host.os())
+            && self
+                .native_target
+                .is_none_or(|target| host.target() == Some(target))
+    }
+
+    pub fn required_native_label(&self) -> Option<&'static str> {
+        self.native_target
+            .map(NativeEvidenceTarget::as_triple)
+            .or_else(|| self.native_platform.map(NativeEvidencePlatform::as_os))
+    }
+
+    pub fn matches_impact_input(&self, path: &str) -> bool {
+        self.impact_inputs
+            .iter()
+            .any(|input| wildcard_match(input, path))
+    }
+
+    pub fn named_test_target(&self) -> Option<&str> {
+        (self.target_kind != PrePushTargetKind::Library).then_some(self.test_target.as_str())
+    }
+
     pub fn arguments(&self) -> Vec<String> {
-        [
+        if self.target_kind == PrePushTargetKind::NativeGovernanceEventMetadata {
+            return [
+                "test",
+                "--locked",
+                "--offline",
+                "--quiet",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "governance_integrity_fixture_tool",
+                "--",
+                "--native-event-metadata-regression",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        }
+        let mut arguments = [
             "test",
             "--locked",
             "-p",
             &self.package,
-            "--test",
-            &self.test_target,
+            self.target_kind.flag(),
         ]
         .into_iter()
         .map(str::to_owned)
-        .collect()
+        .collect::<Vec<_>>();
+        if let Some(target) = self.named_test_target() {
+            arguments.push(target.into());
+        }
+        if let Some(path) = &self.manifest_path {
+            arguments.extend(["--manifest-path".into(), path.clone()]);
+        }
+        if !self.exact_tests.is_empty() {
+            arguments.extend(["--".into(), "--exact".into()]);
+            arguments.extend(self.exact_tests.iter().cloned());
+        }
+        arguments
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfilePatterns {
     pub light: Vec<String>,
     pub standard: Vec<String>,
     pub strict: Vec<String>,
+}
+
+impl ProfilePatterns {
+    fn is_empty(&self) -> bool {
+        self.light.is_empty() && self.standard.is_empty() && self.strict.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -159,14 +262,103 @@ pub struct GateDefinition {
     #[serde(default)]
     pub depends_on: Vec<String>,
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub minimum_profile: String,
     #[serde(default)]
     pub impact_inputs: Option<Vec<String>>,
     #[serde(default)]
     pub impact_always: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_evidence: Vec<NativeEvidenceRequirement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_preflight: Option<CandidatePreflightKind>,
 }
 
-pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidatePreflightKind {
+    Command,
+    Behavior,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeEvidencePlatform {
+    Linux,
+    Macos,
+    Windows,
+}
+
+impl NativeEvidencePlatform {
+    pub const fn as_os(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum NativeEvidenceTarget {
+    #[serde(rename = "x86_64-unknown-linux-gnu")]
+    LinuxX86_64Gnu,
+}
+
+impl NativeEvidenceTarget {
+    pub const fn as_triple(self) -> &'static str {
+        match self {
+            Self::LinuxX86_64Gnu => "x86_64-unknown-linux-gnu",
+        }
+    }
+
+    pub const fn platform(self) -> NativeEvidencePlatform {
+        match self {
+            Self::LinuxX86_64Gnu => NativeEvidencePlatform::Linux,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeExecutionHost {
+    os: &'static str,
+    target: Option<NativeEvidenceTarget>,
+}
+
+impl NativeExecutionHost {
+    pub fn current() -> Self {
+        Self::from_target_facts(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cfg!(target_env = "gnu"),
+        )
+    }
+
+    pub fn from_target_facts(os: &'static str, arch: &str, gnu: bool) -> Self {
+        Self {
+            os,
+            target: (os == "linux" && arch == "x86_64" && gnu)
+                .then_some(NativeEvidenceTarget::LinuxX86_64Gnu),
+        }
+    }
+
+    pub const fn os(self) -> &'static str {
+        self.os
+    }
+
+    pub const fn target(self) -> Option<NativeEvidenceTarget> {
+        self.target
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeEvidenceRequirement {
+    pub platform: NativeEvidencePlatform,
+    pub reason: String,
+}
+
+pub const REPOSITORY_PRECHECK_COMMAND: [&str; 9] = [
     "cargo",
     "run",
     "--locked",
@@ -174,7 +366,36 @@ pub const REPOSITORY_PRECHECK_COMMAND: [&str; 7] = [
     "--quiet",
     "--manifest-path",
     "tests/ci/repository-prechecks/Cargo.toml",
+    "--",
+    "registered-repository-prechecks",
 ];
+
+pub const WORKSPACE_CLIPPY_ID: &str = "workspace_clippy";
+const WORKSPACE_CLIPPY_COMMAND: [&str; 9] = [
+    "cargo",
+    "clippy",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--all-features",
+    "--",
+    "-D",
+    "warnings",
+];
+
+pub const SOURCE_GOVERNANCE_GATE_ID: &str = "docs_governance_integrity";
+pub const SOURCE_GOVERNANCE_RUNTIME_COMMAND: &str = "__governance-integrity-source-only";
+pub const SOURCE_GOVERNANCE_REPORT: &str = "target/governance-integrity-report.json";
+pub const SOURCE_GOVERNANCE_GATE_COMMAND: [&str; 6] = [
+    "ai-cockpit",
+    SOURCE_GOVERNANCE_RUNTIME_COMMAND,
+    "--repo",
+    ".",
+    "--report",
+    SOURCE_GOVERNANCE_REPORT,
+];
+
+pub const WORKSPACE_FORMAT_COMMAND: [&str; 5] = ["cargo", "fmt", "--all", "--", "--check"];
 
 pub const MANIFEST_REGRESSION_ID: &str = "ci_manifest_regression";
 pub const REGISTERED_REPOSITORY_GATE_MANIFEST: &[u8] =
@@ -363,6 +584,12 @@ const DOCUMENTATION_STATUS_REGRESSION_COMMAND: [&str; 14] = [
 ];
 
 impl GateDefinition {
+    pub fn matches_impact_input(&self, path: &str) -> bool {
+        self.impact_inputs
+            .as_ref()
+            .is_some_and(|inputs| inputs.iter().any(|input| wildcard_match(input, path)))
+    }
+
     pub fn candidate_deferral(&self) -> Option<&'static str> {
         let command = &self.command;
         if self.id == DOCUMENTATION_ACCEPTANCE_ID
@@ -378,6 +605,10 @@ impl GateDefinition {
                 .iter()
                 .map(String::as_str)
                 .eq(REPOSITORY_PRECHECK_COMMAND),
+            WORKSPACE_CLIPPY_ID => command
+                .iter()
+                .map(String::as_str)
+                .eq(WORKSPACE_CLIPPY_COMMAND),
             MANIFEST_REGRESSION_ID => is_registered_manifest_regression_command(command),
             DOCUMENTATION_STATUS_REGRESSION_ID => command
                 .iter()
@@ -533,7 +764,7 @@ pub struct PathDecision {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GatePlan {
     pub schema_version: u32,
@@ -548,13 +779,50 @@ pub struct GatePlan {
     pub changed_paths: Vec<String>,
     pub contract_path: Option<String>,
     pub contract_digest: Option<String>,
+    #[serde(default)]
     pub automatic_profile: String,
+    #[serde(default)]
     pub path_decisions: Vec<PathDecision>,
     pub reasons: Vec<String>,
     pub required_gate_ids: Vec<String>,
     pub execution_order: Vec<String>,
+    #[serde(default)]
     pub selected_profile: String,
     pub receipt_digest: String,
+}
+
+impl Serialize for GatePlan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let legacy = self.schema_version == GATE_PLAN_SCHEMA_VERSION;
+        let mut wire = serializer.serialize_struct("GatePlan", if legacy { 19 } else { 15 })?;
+        wire.serialize_field("schemaVersion", &self.schema_version)?;
+        wire.serialize_field("kind", &self.kind)?;
+        wire.serialize_field("baseRevision", &self.base_revision)?;
+        wire.serialize_field("headRevision", &self.head_revision)?;
+        wire.serialize_field("stage", &self.stage)?;
+        wire.serialize_field("risk", &self.risk)?;
+        wire.serialize_field("requestedRisk", &self.requested_risk)?;
+        if legacy {
+            wire.serialize_field("requestedProfile", &self.requested_profile)?;
+        }
+        wire.serialize_field("manifestDigest", &self.manifest_digest)?;
+        wire.serialize_field("changedPaths", &self.changed_paths)?;
+        wire.serialize_field("contractPath", &self.contract_path)?;
+        wire.serialize_field("contractDigest", &self.contract_digest)?;
+        if legacy {
+            wire.serialize_field("automaticProfile", &self.automatic_profile)?;
+            wire.serialize_field("pathDecisions", &self.path_decisions)?;
+        }
+        wire.serialize_field("reasons", &self.reasons)?;
+        wire.serialize_field("requiredGateIds", &self.required_gate_ids)?;
+        wire.serialize_field("executionOrder", &self.execution_order)?;
+        if legacy {
+            wire.serialize_field("selectedProfile", &self.selected_profile)?;
+        }
+        wire.serialize_field("receiptDigest", &self.receipt_digest)?;
+        wire.end()
+    }
 }
 
 impl GatePlan {
@@ -569,6 +837,14 @@ impl GatePlan {
     }
 
     pub fn validate_receipt_digest(&self) -> Result<(), GatePlanError> {
+        if self.schema_version == IMPACT_GATE_PLAN_SCHEMA_VERSION
+            && (self.requested_profile.is_some()
+                || !self.automatic_profile.is_empty()
+                || !self.path_decisions.is_empty()
+                || !self.selected_profile.is_empty())
+        {
+            return Err(GatePlanError::PlanMismatch);
+        }
         if self.receipt_digest != canonical_digest_without_receipt(self)? {
             return Err(GatePlanError::PlanMismatch);
         }
@@ -647,24 +923,72 @@ pub enum GatePlanError {
     PlanMismatch,
 }
 
+pub fn validate_manifest_wire_fields(source: &serde_json::Value) -> Result<(), GatePlanError> {
+    if source["schemaVersion"].as_u64() != Some(u64::from(IMPACT_GATE_MANIFEST_SCHEMA_VERSION)) {
+        return Ok(());
+    }
+    for field in [
+        "profileOrder",
+        "pathProfiles",
+        "releaseOwnedPatterns",
+        "stageFloors",
+        "unknownProfile",
+    ] {
+        if source.get(field).is_some() {
+            return Err(GatePlanError::Manifest(format!(
+                "current gate manifest must not contain retired field {field}"
+            )));
+        }
+    }
+    if let Some(gates) = source["gates"].as_array() {
+        for (index, gate) in gates.iter().enumerate() {
+            if gate.get("minimumProfile").is_some() {
+                return Err(GatePlanError::Manifest(format!(
+                    "gates[{index}] must not contain retired field minimumProfile"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn load_manifest(bytes: &[u8]) -> Result<GateManifest, GatePlanError> {
     let manifest: GateManifest = serde_json::from_slice(bytes)
         .map_err(|error| GatePlanError::ManifestJson(error.to_string()))?;
+    if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        let source = serde_json::from_slice(bytes)
+            .map_err(|error| GatePlanError::ManifestJson(error.to_string()))?;
+        validate_manifest_wire_fields(&source)?;
+    }
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
 
 pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
-    if manifest.schema_version != 2 {
-        return Err(GatePlanError::Manifest("schemaVersion must be 2".into()));
+    let historical = manifest.schema_version == 2;
+    if !historical && manifest.schema_version != IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        return Err(GatePlanError::Manifest(
+            "unsupported gate manifest schemaVersion".into(),
+        ));
     }
-    if manifest.profile_order != PROFILES {
+    if historical && manifest.profile_order != PROFILES {
         return Err(GatePlanError::Manifest(
             "profileOrder must be [light, standard, strict]".into(),
         ));
     }
-    if !PROFILES.contains(&manifest.unknown_profile.as_str()) {
+    if historical && !PROFILES.contains(&manifest.unknown_profile.as_str()) {
         return Err(GatePlanError::Manifest("unknownProfile is invalid".into()));
+    }
+    if !historical
+        && (!manifest.profile_order.is_empty()
+            || !manifest.path_profiles.is_empty()
+            || !manifest.release_owned_patterns.is_empty()
+            || !manifest.stage_floors.is_empty()
+            || !manifest.unknown_profile.is_empty())
+    {
+        return Err(GatePlanError::Manifest(
+            "current gate manifest must not declare verification tiers".into(),
+        ));
     }
     if manifest.gates.is_empty() {
         return Err(GatePlanError::Manifest("gates must not be empty".into()));
@@ -682,9 +1006,52 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
         if !identifier(&regression.id)
             || !pre_push_ids.insert(&regression.id)
             || !identifier(&regression.package)
-            || !identifier(&regression.test_target)
+            || match regression.target_kind {
+                PrePushTargetKind::Library => {
+                    !regression.test_target.is_empty() || regression.exact_tests.is_empty()
+                }
+                _ => !identifier(&regression.test_target),
+            }
+            || (regression.target_kind == PrePushTargetKind::NativeGovernanceEventMetadata
+                && !(regression.package == "cockpit-cli"
+                    && regression.test_target == "governance_integrity_fixture_tool"
+                    && regression.native_platform == Some(NativeEvidencePlatform::Linux)
+                    && regression.manifest_path.is_none()
+                    && regression.exact_tests.is_empty()
+                    && manifest.gates.iter().any(|gate| {
+                        gate.id == "ci_governance_integrity_native_event_metadata_regression"
+                            && gate
+                                .command
+                                .first()
+                                .is_some_and(|program| program == "cargo")
+                            && gate.command[1..] == regression.arguments()
+                    })))
+            || regression.native_target.is_some_and(|target| {
+                regression
+                    .native_platform
+                    .is_some_and(|platform| platform != target.platform())
+            })
+            || regression.manifest_path.as_ref().is_some_and(|path| {
+                !path.ends_with("/Cargo.toml")
+                    || path.split('/').any(|part| {
+                        part.is_empty()
+                            || part == "."
+                            || part == ".."
+                            || !part.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                            })
+                    })
+            })
             || regression.reason.trim().is_empty()
             || regression.impact_inputs.is_empty()
+            || regression
+                .exact_tests
+                .iter()
+                .any(|name| !name.split("::").all(identifier))
+            || !regression
+                .exact_tests
+                .windows(2)
+                .all(|names| names[0] < names[1])
             || normalize_paths(&regression.impact_inputs).is_err()
         {
             return Err(GatePlanError::Manifest(
@@ -694,6 +1061,58 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
     }
     let mut ids = BTreeSet::new();
     for gate in &manifest.gates {
+        if let Some(kind) = gate.candidate_preflight {
+            let command_kind = gate.command.get(1).map(String::as_str);
+            let format_check = gate.command == WORKSPACE_FORMAT_COMMAND;
+            let native_governance = gate.id == SOURCE_GOVERNANCE_GATE_ID
+                && gate.command == SOURCE_GOVERNANCE_GATE_COMMAND;
+            let admissible = match kind {
+                CandidatePreflightKind::Command => {
+                    native_governance
+                        || format_check
+                        || matches!(command_kind, Some("check" | "clippy" | "run"))
+                }
+                CandidatePreflightKind::Behavior => {
+                    command_kind == Some("test")
+                        && !gate
+                            .command
+                            .iter()
+                            .any(|argument| matches!(argument.as_str(), "--no-run" | "--list"))
+                }
+            };
+            if !admissible
+                || (!format_check
+                    && !native_governance
+                    && !gate.command.iter().any(|argument| argument == "--locked"))
+                || gate.impact_inputs.as_ref().is_none_or(Vec::is_empty)
+                || (!native_governance
+                    && gate
+                        .command
+                        .first()
+                        .is_none_or(|program| program != "cargo"))
+                || pre_push_ids.contains(&gate.id)
+            {
+                return Err(GatePlanError::Manifest(format!(
+                    "invalid candidate preflight registration for {}",
+                    gate.id
+                )));
+            }
+        }
+        if !gate
+            .native_evidence
+            .windows(2)
+            .all(|pair| pair[0].platform < pair[1].platform)
+            || gate.native_evidence.iter().any(|requirement| {
+                requirement.reason.trim().is_empty()
+                    || requirement.reason.len() > 240
+                    || requirement.reason.chars().any(char::is_control)
+            })
+        {
+            return Err(GatePlanError::Manifest(format!(
+                "invalid native evidence declaration for {}",
+                gate.id
+            )));
+        }
         if gate.id.trim().is_empty() || !ids.insert(gate.id.clone()) {
             return Err(GatePlanError::Manifest(
                 "gate IDs must be sorted and unique".into(),
@@ -705,7 +1124,9 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                 gate.id
             )));
         }
-        if !PROFILES.contains(&gate.minimum_profile.as_str()) {
+        if (historical && !PROFILES.contains(&gate.minimum_profile.as_str()))
+            || (!historical && !gate.minimum_profile.is_empty())
+        {
             return Err(GatePlanError::Manifest(format!(
                 "gate {} minimumProfile is invalid",
                 gate.id
@@ -735,11 +1156,7 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             }
         }
     }
-    if manifest
-        .gates
-        .windows(2)
-        .any(|window| window[0].id >= window[1].id)
-    {
+    if !strictly_ordered_gate_ids(manifest.gates.iter().map(|gate| gate.id.as_str())) {
         return Err(GatePlanError::Manifest(
             "gate IDs must be sorted and unique".into(),
         ));
@@ -801,6 +1218,9 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
             "gate dependencies must be acyclic".into(),
         ));
     }
+    if !historical {
+        return Ok(());
+    }
     for profile in [
         &manifest.path_profiles.light,
         &manifest.path_profiles.standard,
@@ -847,6 +1267,41 @@ pub fn plan_gate_route(
     }
     let changed_paths = normalize_paths(&input.changed_paths)?;
     let effective_risk = effective_route_risk(input, |risk| is_high_risk(risk.trim()));
+    if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        if input.requested_profile.is_some() {
+            return Err(GatePlanError::Profile(
+                "verification tiers are no longer supported".into(),
+            ));
+        }
+        let (required_gate_ids, execution_order) = full_gate_inventory(manifest)?;
+        let mut plan = GatePlan {
+            schema_version: IMPACT_GATE_PLAN_SCHEMA_VERSION,
+            kind: "repository_quality_route".into(),
+            base_revision: input.base_revision.clone(),
+            head_revision: input.head_revision.clone(),
+            stage: input.stage.clone(),
+            risk: effective_risk.0.to_owned(),
+            requested_risk: input.risk.clone(),
+            requested_profile: None,
+            manifest_digest: input.manifest_digest.clone(),
+            changed_paths,
+            contract_path: input.contract_path.clone(),
+            contract_digest: input.contract_digest.clone(),
+            automatic_profile: String::new(),
+            path_decisions: Vec::new(),
+            reasons: vec![if input.stage == "release" {
+                "formal release requires fresh full verification".into()
+            } else {
+                "registered inventory for verification at the execution boundary".into()
+            }],
+            required_gate_ids,
+            execution_order,
+            selected_profile: String::new(),
+            receipt_digest: String::new(),
+        };
+        plan.receipt_digest = canonical_digest_without_receipt(&plan)?;
+        return Ok(plan);
+    }
     let mut path_decisions = Vec::with_capacity(changed_paths.len());
     for path in &changed_paths {
         let (profile, reason) = classify_path(manifest, path, wildcard_match);
@@ -863,6 +1318,9 @@ pub fn plan_gate_route(
         effective_risk,
         path_decisions,
     )?;
+    if input.stage == "release" {
+        (plan.required_gate_ids, plan.execution_order) = full_gate_inventory(manifest)?;
+    }
     plan.receipt_digest = canonical_digest_without_receipt(&plan)?;
     Ok(plan)
 }
@@ -872,7 +1330,7 @@ pub fn plan_legacy_gate_route(
     input: &GatePlanInput,
 ) -> Result<Option<GatePlan>, GatePlanError> {
     validate_manifest(manifest)?;
-    if !STAGES.contains(&input.stage.as_str()) {
+    if manifest.schema_version != 2 || !STAGES.contains(&input.stage.as_str()) {
         return Ok(None);
     }
     match (
@@ -1110,6 +1568,41 @@ fn gates_for_profile(manifest: &GateManifest, selected: &str) -> Vec<String> {
         .filter(|gate| profile_rank(selected) >= profile_rank(&gate.minimum_profile))
         .map(|gate| gate.id.clone())
         .collect()
+}
+
+pub fn full_gate_inventory(
+    manifest: &GateManifest,
+) -> Result<(Vec<String>, Vec<String>), GatePlanError> {
+    validate_manifest(manifest)?;
+    let ids = manifest
+        .gates
+        .iter()
+        .map(|gate| gate.id.clone())
+        .collect::<Vec<_>>();
+    let order = canonical_execution_order(manifest, &ids);
+    Ok((ids, order))
+}
+
+pub fn validate_full_release_inventory(
+    manifest: &GateManifest,
+    plan: &GatePlan,
+) -> Result<(), GatePlanError> {
+    plan.validate_receipt_digest()?;
+    let correct_schema = if manifest.schema_version == IMPACT_GATE_MANIFEST_SCHEMA_VERSION {
+        plan.schema_version == IMPACT_GATE_PLAN_SCHEMA_VERSION
+    } else {
+        plan.schema_version == GATE_PLAN_SCHEMA_VERSION && plan.selected_profile == "strict"
+    };
+    let (ids, order) = full_gate_inventory(manifest)?;
+    if !correct_schema
+        || plan.kind != "repository_quality_route"
+        || plan.stage != "release"
+        || plan.required_gate_ids != ids
+        || plan.execution_order != order
+    {
+        return Err(GatePlanError::PlanMismatch);
+    }
+    Ok(())
 }
 
 pub fn list_gate_profile(
@@ -1536,6 +2029,8 @@ mod tests {
                     minimum_profile: "light".into(),
                     impact_inputs: None,
                     impact_always: false,
+                    native_evidence: Vec::new(),
+                    candidate_preflight: None,
                 },
                 GateDefinition {
                     category: "workspace".into(),
@@ -1546,6 +2041,8 @@ mod tests {
                     minimum_profile: "standard".into(),
                     impact_inputs: None,
                     impact_always: false,
+                    native_evidence: Vec::new(),
+                    candidate_preflight: None,
                 },
             ],
             pre_push_regressions: Vec::new(),
@@ -1563,6 +2060,143 @@ mod tests {
                 .collect(),
             unknown_profile: "strict".into(),
         }
+    }
+
+    #[test]
+    fn shipped_inventory_plans_without_tiers_and_release_requires_every_gate() {
+        let registry = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        assert_eq!(
+            registry.schema_version, IMPACT_GATE_MANIFEST_SCHEMA_VERSION,
+            "shipped inventory still uses verification tiers"
+        );
+        let mut facts = input(&["README.md"]);
+        let ordinary = plan_gate_route(&registry, &facts).unwrap();
+        assert_eq!(ordinary.schema_version, IMPACT_GATE_PLAN_SCHEMA_VERSION);
+        assert!(
+            serde_json::to_value(&ordinary)
+                .unwrap()
+                .get("selectedProfile")
+                .is_none()
+        );
+        facts.requested_profile = Some("strict".into());
+        assert!(matches!(
+            plan_gate_route(&registry, &facts),
+            Err(GatePlanError::Profile(_))
+        ));
+        facts.requested_profile = None;
+        facts.stage = "release".into();
+        let release = plan_gate_route(&registry, &facts).unwrap();
+        let inventory = full_gate_inventory(&registry).unwrap();
+        assert_eq!(
+            (release.required_gate_ids, release.execution_order),
+            inventory
+        );
+    }
+
+    #[test]
+    fn native_library_pre_push_regression_rejects_aliases_and_broad_selectors() {
+        let mut trusted: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let registrations = trusted["prePushRegressions"].as_array_mut().unwrap();
+        registrations.push(serde_json::json!({
+            "id": "native_library_fixture",
+            "package": "cockpit-verification",
+            "nativePlatform": "linux",
+            "targetKind": "library",
+            "exactTests": ["tests::owned_fixture"],
+            "reason": "Check the exact Linux library test.",
+            "impactInputs": ["crates/cockpit-verification/src/execution/tests.rs"],
+        }));
+        let serialized = serde_json::to_vec(&trusted).unwrap();
+        let decoded = load_manifest(&serialized).unwrap();
+        let library = decoded.pre_push_regressions.last().unwrap();
+        assert_eq!(
+            library.arguments(),
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-verification",
+                "--lib",
+                "--",
+                "--exact",
+                "tests::owned_fixture",
+            ],
+        );
+        assert!(
+            library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "linux", "x86_64", true
+            ))
+        );
+        assert!(
+            !library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "macos", "x86_64", false
+            ))
+        );
+        assert!(
+            !library.can_execute_on(NativeExecutionHost::from_target_facts(
+                "windows", "x86_64", false
+            ))
+        );
+        assert!(
+            serde_json::to_value(library)
+                .unwrap()
+                .get("testTarget")
+                .is_none()
+        );
+        for (key, replacement) in [
+            ("testTarget", serde_json::json!("other_lib")),
+            ("exactTests", serde_json::json!([])),
+        ] {
+            let mut invalid = trusted.clone();
+            invalid["prePushRegressions"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()[key] = replacement;
+            assert!(load_manifest(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn candidate_native_provider_fixture_keeps_exact_registered_mode_and_host() {
+        let fixture = serde_json::json!({
+            "id": "fixture_native_governance_provider",
+            "package": "cockpit-cli",
+            "testTarget": "governance_integrity_fixture_tool",
+            "targetKind": "native_governance_event_metadata",
+            "nativePlatform": "linux",
+            "reason": "Check the native provider event fixture.",
+            "impactInputs": ["crates/cockpit-cli/tests/governance_integrity_fixture_tool.rs"]
+        });
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let expected = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_governance_integrity_native_event_metadata_regression")
+            .unwrap();
+        let mut declaration = serde_json::from_value::<PrePushRegression>(fixture).unwrap();
+        assert!(
+            declaration.can_execute_on(NativeExecutionHost::from_target_facts(
+                "linux", "x86_64", true
+            ))
+        );
+        assert!(
+            !declaration.can_execute_on(NativeExecutionHost::from_target_facts(
+                "macos", "x86_64", false
+            ))
+        );
+        assert_eq!(declaration.arguments(), expected.command[1..]);
+        let mut candidate = manifest.clone();
+        candidate.pre_push_regressions.push(declaration.clone());
+        assert!(validate_manifest(&candidate).is_ok());
+        declaration.native_platform = None;
+        *candidate.pre_push_regressions.last_mut().unwrap() = declaration.clone();
+        assert!(validate_manifest(&candidate).is_err());
+        declaration.native_platform = Some(NativeEvidencePlatform::Linux);
+        declaration.exact_tests.push("unrelated".into());
+        *candidate.pre_push_regressions.last_mut().unwrap() = declaration;
+        assert!(validate_manifest(&candidate).is_err());
     }
 
     #[test]
@@ -1600,6 +2234,7 @@ mod tests {
             MANIFEST_REGRESSION_ID,
             CANDIDATE_PREFLIGHT_REGRESSION_ID,
             "ci_repository_prechecks",
+            WORKSPACE_CLIPPY_ID,
             DOCUMENTATION_STATUS_REGRESSION_ID,
             PROMOTION_REGRESSION_ID,
             REPOSITORY_PRECHECKS_REGRESSION_ID,
@@ -1623,7 +2258,11 @@ mod tests {
                 gate.command.push("different-argument".into());
                 assert_eq!(
                     gate.candidate_deferral(),
-                    Some("runs Cargo build or test"),
+                    Some(if id == WORKSPACE_CLIPPY_ID {
+                        "needs a built Runtime or a long-running build"
+                    } else {
+                        "runs Cargo build or test"
+                    }),
                     "{id}"
                 );
             }
@@ -1806,6 +2445,67 @@ mod tests {
         let error = plan_gate_route(&manifest(), &input(&["../outside.txt"]))
             .expect_err("path must be rejected");
         assert!(matches!(error, GatePlanError::UnsafePath(_)));
+    }
+
+    #[test]
+    fn impact_registry_and_receipt_omit_retired_tiers() {
+        let manifest_bytes = br#"{
+            "schemaVersion":3,
+            "gates":[{"id":"gate","category":"ci","command":["git","--version"],"impactInputs":["docs/**"]}]
+        }"#;
+        let manifest = load_manifest(manifest_bytes).unwrap();
+        let mut input = input(&["docs/readme.md"]);
+        let gate_plan = plan_gate_route(&manifest, &input).unwrap();
+        assert_eq!(gate_plan.schema_version, IMPACT_GATE_PLAN_SCHEMA_VERSION);
+        let report = serde_json::to_value(&gate_plan).unwrap();
+        for field in [
+            "requestedProfile",
+            "automaticProfile",
+            "selectedProfile",
+            "pathDecisions",
+        ] {
+            assert!(report.get(field).is_none(), "{report}");
+        }
+        validate_gate_plan(
+            &manifest,
+            &input,
+            &serde_json::from_value(report.clone()).unwrap(),
+        )
+        .unwrap();
+        let mut injected = report;
+        injected["selectedProfile"] = Value::String("strict".into());
+        let injected: GatePlan = serde_json::from_value(injected).unwrap();
+        assert_eq!(
+            injected.validate_receipt_digest(),
+            Err(GatePlanError::PlanMismatch)
+        );
+        input.requested_profile = Some("strict".into());
+        assert!(matches!(
+            plan_gate_route(&manifest, &input),
+            Err(GatePlanError::Profile(_))
+        ));
+        let mut legacy_config = manifest;
+        legacy_config
+            .stage_floors
+            .insert("release".into(), "light".into());
+        assert!(matches!(
+            validate_manifest(&legacy_config),
+            Err(GatePlanError::Manifest(_))
+        ));
+    }
+
+    #[test]
+    fn release_selection_does_not_depend_on_development_tiers() {
+        let mut manifest = manifest();
+        manifest
+            .stage_floors
+            .insert("release".into(), "light".into());
+        let mut input = input(&["docs/readme.md"]);
+        input.stage = "release".into();
+        let plan = plan_gate_route(&manifest, &input).unwrap();
+        let (registered, order) = full_gate_inventory(&manifest).unwrap();
+        assert_eq!(plan.required_gate_ids, registered);
+        assert_eq!(plan.execution_order, order);
     }
 
     #[test]

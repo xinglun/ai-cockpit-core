@@ -13,6 +13,8 @@ mod detected_verification_policy_rule;
 use detected_verification_policy_rule::detected_requests_profile_reuse;
 
 mod delegated_reopen;
+mod hosted_object_tool;
+pub use hosted_object_tool::{HostedObjectTool, serve_with_hosted_object_tool};
 mod tool_schema;
 mod wire;
 
@@ -208,6 +210,7 @@ tools! {
     EvidenceBundlePlan => ("evidence_bundle_plan", "Inspect portable execution evidence without execution, writes, or network; unverified source claims remain visible.", Boundary::OBSERVED),
     DelegatedEvidenceList => ("delegated_evidence_list", "List repository-bound provider evidence receipts.", Boundary::OBSERVED),
     RepositoryObserve => ("repository_observe", "Observe repository facts and profile evolution without governance writes.", Boundary::OBSERVED),
+    ProjectRuleSubmit => ("project_rule_submit", "Check and submit the exact staged rule for an ordinary Work Item to its exact configured local or canonical SSH Git destination. This writes Git state; requires apply=true.", Boundary::covered(Effect::Execution, "ordinary exact rule submission", "ci_hci_declared_rule_review_execution", "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs")),
     GitlabMergeObserve => (OBSERVE_TOOL, OBSERVE_ABOUT, Boundary::OBSERVED),
     CapabilityShow => ("capability_show", "Show Runtime- and repository-bound capability truth, or a deterministic read-only interface description.", Boundary::OBSERVED),
     Preflight => ("preflight", "Evaluate and explicitly persist preflight for a repository-relative Contract; repeated identical input is idempotent and the response lists changedPaths.", Boundary::covered(Effect::Governance, "committed preflight checklist", "ci_hci_execution_checklist_preparation", "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs")),
@@ -583,7 +586,7 @@ pub fn handle_request_for_repo_with_gitlab(
         runtime,
         gitlab_host,
         None,
-        &|_| {},
+        &|_, _, _| {},
     )
 }
 
@@ -599,7 +602,7 @@ pub fn handle_request_for_repo_with_reopen_observer(
         runtime,
         None,
         reopen_observer,
-        &|_| {},
+        &|_, _, _| {},
     )
 }
 
@@ -609,7 +612,7 @@ fn handle_request_for_repo_with_cleanup_discovery(
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
-    schedule_discovery: &dyn Fn(&Path),
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> Value {
     if request.get("method").and_then(Value::as_str) != Some("tools/call") {
         return handle_request(request, runtime);
@@ -635,10 +638,17 @@ fn handle_request_for_repo_with_cleanup_discovery(
     }
     let mut activation_recovery_prompt = None;
     let result: Result<Value, String> = match decoded.call {
-        ToolCall::Status => cockpit_repository::status(repo)
-            .map_err(|error| error.to_string())
-            .and_then(|value| serde_json::to_value(value).map_err(|error| error.to_string())),
-        ToolCall::RepositoryObserve => repository_observe(repo),
+        ToolCall::Status => pending_migration_projection(repo, runtime, || {
+            cockpit_repository::status(repo)
+                .map_err(|error| error.to_string())
+                .and_then(|value| serde_json::to_value(value).map_err(|error| error.to_string()))
+        }),
+        ToolCall::RepositoryObserve => pending_migration_projection(repo, runtime, || repository_observe(repo)),
+        ToolCall::ProjectRuleSubmit(work_item) => require_compatible(repo, runtime).map(|_| {
+            cockpit_repository::governance::rule_publication::qualified_local::submit_configured_ordinary_project_rule_report(
+                repo, work_item, runtime, false,
+            )
+        }),
         ToolCall::GitlabMergeObserve(iid) => {
             require_compatible(repo, runtime).map(|_| observe_host_merge(repo, iid, gitlab_host))
         }
@@ -737,15 +747,9 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 .map_err(|error| error.to_string())?;
                 serde_json::to_value(receipt).map_err(|error| error.to_string())
             }),
-        ToolCall::WorkItemStart(input) => require_compatible(repo, runtime).and_then(|_| {
-            work_item_start(
-                repo,
-                input,
-                decoded.caller.as_ref(),
-                runtime,
-                schedule_discovery,
-            )
-        }),
+        ToolCall::WorkItemStart(input) => work_item_start(
+            repo, input, decoded.caller.as_ref(), runtime, schedule_discovery,
+        ),
         ToolCall::WorkItemOutcome(input) => {
             require_compatible(repo, runtime).and_then(|_| work_item_outcome(repo, input, runtime))
         }
@@ -1055,6 +1059,13 @@ fn handle_request_for_repo_with_cleanup_discovery(
                     value["invocationStatus"]["guidance"][requested_language(None)].as_str()
             {
                 guidance.to_owned()
+            } else if name == "verify" && value.get("implementerNotices").is_some() {
+                let mut display = value.clone();
+                display
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("implementerNotices");
+                serde_json::to_string(&display).unwrap_or_default()
             } else {
                 serde_json::to_string(&value).unwrap_or_default()
             };
@@ -1062,8 +1073,8 @@ fn handle_request_for_repo_with_cleanup_discovery(
             if let Some(prompt) = activation_recovery_prompt {
                 content.push(json!({"type":"text","text":prompt}));
             }
-            let is_error = (name == "work_item_ordinary_cleanup"
-                && value["result"]["state"] != "verified")
+            let is_error = (name == "project_rule_submit" && value["state"] != "published")
+                || (name == "work_item_ordinary_cleanup" && value["result"]["state"] != "verified")
                 || (name == "work_item_composition"
                     && cockpit_repository::composition_invocation_refused(&value));
             json!({"jsonrpc":"2.0","id":id,"result":{"content":content,"structuredContent":value,"isError":is_error}})
@@ -1171,10 +1182,11 @@ fn work_item_start(
     input: WorkItemStartInput<'_>,
     caller: Option<&cockpit_protocol::TaskAuthorizationCaller>,
     runtime: &cockpit_protocol::RuntimeContext,
-    schedule_discovery: &dyn Fn(&Path),
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
 ) -> Result<Value, String> {
     validate_id(input.work_item_id)?;
     let options = cockpit_repository::WorkItemStartOptions {
+        deliverable: input.deliverable,
         task_authorization: input.task_authorization?,
         out_of_scope: input.out_of_scope,
         risk: input.risk.to_owned(),
@@ -1198,8 +1210,8 @@ fn work_item_start(
         },
         runtime,
         caller,
-        schedule_discovery,
-        Some(&cockpit_agent::hosted_review_api::observe_registered_hosted_handoff),
+        &|scheduled_repo| schedule_discovery(scheduled_repo, input.work_item_id, caller),
+        None,
     )
     .map_err(|error| error.to_string())
 }
@@ -1340,11 +1352,20 @@ fn verify_for_repo(
             node_id,
         } => {
             validate_id(work_item_id)?;
-            return cockpit_repository::try_plan_current_declared_local_node(
+            let recipient = cockpit_repository::LinkedImplementerRecipient::capture(
+                &root,
+                work_item_id,
+                caller,
+            );
+            let mut plan = cockpit_repository::try_plan_current_declared_local_node(
                 &root, work_item_id, node_id, runtime, caller,
             )
             .map_err(|error| error.to_string())?
-            .ok_or_else(|| "nodeId requires exactly one typed local Contract verification check without workspace expansion".into());
+            .ok_or("nodeId requires exactly one typed local Contract verification check without workspace expansion")?;
+            if let Some(recipient) = recipient {
+                recipient.annotate(runtime, caller, &mut plan);
+            }
+            return Ok(plan);
         }
         VerifyInput::Command {
             work_item_id,
@@ -1357,6 +1378,13 @@ fn verify_for_repo(
     if let Some(work_item_id) = work_item_id {
         validate_id(work_item_id)?;
     }
+    let implementer = if plan_only {
+        work_item_id.and_then(|id| {
+            cockpit_repository::LinkedImplementerRecipient::capture(&root, id, caller)
+        })
+    } else {
+        None
+    };
     let initial_snapshot = if work_item_id.is_some() || plan_only {
         Some(
             cockpit_repository::verification_input_snapshot(&root, work_item_id)
@@ -1429,6 +1457,11 @@ fn verify_for_repo(
     if let (Some(work_item_id), Some(snapshot)) = (work_item_id, initial_snapshot.as_ref())
         && let Err(rejection) = cockpit_repository::check_declared_verification_preconditions(
             cockpit_repository::DeclaredVerificationPreflightInput {
+                purpose: if plan_only {
+                    cockpit_repository::DeclaredVerificationPurpose::PlanOnly
+                } else {
+                    cockpit_repository::DeclaredVerificationPurpose::Execute
+                },
                 root: &root,
                 work_item_id,
                 runtime,
@@ -1498,7 +1531,7 @@ fn verify_for_repo(
         };
         let reused = planned["action"] == "reuse";
         let timeout_seconds = planned["timeoutSeconds"].clone();
-        return Ok(::serde_json::json!({
+        let mut plan = ::serde_json::json!({
             "state": "planned",
             "workItemId": work_item_id,
             "repositoryId": cockpit_repository::repository_id(&root).to_string(),
@@ -1519,7 +1552,11 @@ fn verify_for_repo(
                 "timeoutSeconds": timeout_seconds,
             }],
             "plannedNodes": [planned],
-        }));
+        });
+        if let Some(recipient) = implementer {
+            recipient.annotate(runtime, caller, &mut plan);
+        }
+        return Ok(plan);
     }
     #[cfg(target_os = "macos")]
     let execution_mode = {
@@ -1657,18 +1694,31 @@ fn verify_for_repo(
     Ok(output)
 }
 
+fn pending_migration_projection(
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    ready: impl FnOnce() -> Result<Value, String>,
+) -> Result<Value, String> {
+    match cockpit_repository::pending_repository_migration(repo, runtime)
+        .map_err(|error| error.to_string())?
+    {
+        Some(compatibility) => Ok(json!({"compatibility": compatibility})),
+        None => ready(),
+    }
+}
+
 fn require_compatible(
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
 ) -> Result<(), String> {
-    if !["cockpit.toml", "project.json", "agent-interface.json"]
-        .iter()
-        .all(|name| repo.join(".ai").join(name).is_file())
-    {
+    let Some(report) = cockpit_repository::compatibility_report_for_managed_entry(repo, runtime)
+        .map_err(|error| error.to_string())?
+    else {
         return Ok(());
+    };
+    if report.state == "MIGRATION_PENDING" {
+        return Err(report.safe_actions.join("; "));
     }
-    let report = cockpit_repository::compatibility_report(repo, runtime)
-        .map_err(|error| error.to_string())?;
     if report.state != "COMPATIBLE" {
         return Err(format!(
             "repository compatibility is {}; run ai-cockpit migrate plan --repo <repository> and apply the reviewed migration before continuing",
@@ -1707,6 +1757,7 @@ fn repository_observe(repo: &Path) -> Result<Value, String> {
         "observation": observation,
         "evolution": evolution,
         "profileUpdateProposal": profile_update_proposal,
+        "governanceAssurance": cockpit_repository::governance::assurance_projection::observed_governance_assurance(),
     }))
 }
 
@@ -1913,20 +1964,17 @@ fn requested_language(request: Option<&str>) -> &'static str {
 }
 
 fn evidence_get(repo: &Path, requested: &str) -> Result<Value, String> {
-    let path = if requested.contains('/') || requested.ends_with(".json") {
-        repository_path(repo, requested)?
-    } else {
-        repository_path(repo, &format!(".ai/evidence/{requested}.json"))?
-    };
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let (path, bytes) =
+        cockpit_repository::governance::evidence_observation::read_repository_evidence_record(
+            repo, requested,
+        )
+        .map_err(str::to_owned)?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let digest = format!("sha256:{}", hex::encode(hasher.finalize()));
     let content = serde_json::from_slice(&bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-    Ok(
-        json!({"path": path.strip_prefix(fs::canonicalize(repo).map_err(|error| error.to_string())?).unwrap_or(&path), "digest": digest, "content": content}),
-    )
+    Ok(json!({"path": path, "digest": digest, "content": content}))
 }
 
 fn repository_path(repo: &Path, requested: &str) -> Result<PathBuf, String> {
@@ -2064,13 +2112,72 @@ pub fn serve_with_repo_gitlab_and_cleanup_discovery<R: BufRead, W: Write>(
 }
 
 pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     repo: &Path,
     runtime: &cockpit_protocol::RuntimeContext,
     gitlab_host: Option<&GitlabObservationHost<'_>>,
     reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
     schedule_discovery: impl Fn(&Path),
+) -> io::Result<()> {
+    serve_with_repo_and_cleanup_worker(
+        reader,
+        writer,
+        repo,
+        runtime,
+        gitlab_host,
+        reopen_observer,
+        |root, _, _| schedule_discovery(root),
+    )
+}
+
+pub fn serve_with_repo_and_cleanup_worker<R: BufRead, W: Write>(
+    reader: R,
+    writer: W,
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    gitlab_host: Option<&GitlabObservationHost<'_>>,
+    reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
+    schedule_discovery: impl Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
+) -> io::Result<()> {
+    serve_repo_requests(reader, writer, |request, raw| {
+        handle_repo_stdio_request(
+            request,
+            raw,
+            repo,
+            runtime,
+            gitlab_host,
+            reopen_observer,
+            &schedule_discovery,
+        )
+    })
+}
+
+fn handle_repo_stdio_request(
+    request: &Value,
+    raw: &str,
+    repo: &Path,
+    runtime: &cockpit_protocol::RuntimeContext,
+    gitlab_host: Option<&GitlabObservationHost<'_>>,
+    reopen_observer: Option<&dyn cockpit_repository::DelegatedReopenObservationPort>,
+    schedule_discovery: &dyn Fn(&Path, &str, Option<&cockpit_protocol::TaskAuthorizationCaller>),
+) -> Value {
+    legacy_wire_error(request, raw).unwrap_or_else(|| {
+        handle_request_for_repo_with_cleanup_discovery(
+            request,
+            repo,
+            runtime,
+            gitlab_host,
+            reopen_observer,
+            schedule_discovery,
+        )
+    })
+}
+
+fn serve_repo_requests<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    mut handle: impl FnMut(&Value, &str) -> Value,
 ) -> io::Result<()> {
     while let Some(line) = read_rpc_line(&mut reader)? {
         if line.trim().is_empty() {
@@ -2078,16 +2185,7 @@ pub fn serve_with_repo_and_observers<R: BufRead, W: Write>(
         }
         let request: Value = serde_json::from_str(&line)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let response = legacy_wire_error(&request, &line).unwrap_or_else(|| {
-            handle_request_for_repo_with_cleanup_discovery(
-                &request,
-                repo,
-                runtime,
-                gitlab_host,
-                reopen_observer,
-                &schedule_discovery,
-            )
-        });
+        let response = handle(&request, &line);
         if !response.is_null() {
             writeln!(writer, "{}", response)?;
             writer.flush()?;
@@ -2192,10 +2290,10 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_discovery_follows_unprepared_start_or_committed_prepared_checkpoint() {
+    fn cleanup_discovery_requires_committed_checkpoint() {
         for (prepare, scope, expected_state, expected_calls) in [
             (true, vec!["README.md"], Some("checkpointed"), 1),
-            (false, vec!["README.md"], Some("implementation_active"), 1),
+            (false, vec!["README.md"], Some("implementation_active"), 0),
             (true, Vec::new(), None, 0),
         ] {
             let directory = tempfile::tempdir().unwrap();
@@ -2232,7 +2330,7 @@ mod tests {
             let request = ::serde_json::json!({
                 "jsonrpc":"2.0", "id":1, "method":"tools/call",
                 "params":{"name":"work_item_start","arguments":{
-                    "workItemId":"WI-DISCOVERY-HOST", "intent":"check the cleanup host port",
+                    "workItemId":"WI-DISCOVERY-HOST", "deliverable":"repository_work", "intent":"check the cleanup host port",
                     "goal":"schedule only after the durable start boundary", "scope":scope,
                     "authority":"authorized", "prepare":prepare
                 }}
@@ -2240,13 +2338,15 @@ mod tests {
             let input = format!("{request}\n");
             let mut output = Vec::new();
             let calls = std::cell::Cell::new(0_u8);
-            super::serve_with_repo_gitlab_and_cleanup_discovery(
+            super::serve_with_repo_and_cleanup_worker(
                 std::io::Cursor::new(input),
                 &mut output,
                 root,
                 &runtime,
                 None,
-                |scheduled_root| {
+                None,
+                |scheduled_root, scheduled_work_item, _| {
+                    assert_eq!(scheduled_work_item, "WI-DISCOVERY-HOST");
                     assert_eq!(scheduled_root, root);
                     let written_summary: ::serde_json::Value = ::serde_json::from_slice(
                         &std::fs::read(
@@ -2363,7 +2463,7 @@ mod exact_public_shape_tests {
                 cockpit_interface::mcp_input::NON_BLANK_PATTERN
             );
         }
-        let mut input = json!({"workItemId":"WI-SYNTHETIC","intent":"fixture","goal":"fixture","scope":["\u{00a0}\u{2000}"]});
+        let mut input = json!({"workItemId":"WI-SYNTHETIC","deliverable":"repository_work","intent":"fixture","goal":"fixture","scope":["\u{00a0}\u{2000}"]});
         assert_eq!(validate_tool_arguments("work_item_start", &input),
             Err("invalid arguments for work_item_start: scope must contain at least 1 non-empty strings".into()));
         input["scope"] = json!(["\u{00a0}README.md"]);

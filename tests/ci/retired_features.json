@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "features": [
+    {
+      "id": "ci-verification-tiers",
+      "replacement": "現在の Git 差分と門禁登録から検証対象を算出する。Release は登録された門禁をすべて再実行する。",
+      "regressionGateIds": ["ci_quality_route_regression"],
+      "surfaces": [
+        {"path": ".github/workflows/**", "matching": "token_sequence", "retiredText": "steps.quality_route.outputs.profile"},
+        {"path": ".github/workflows/**", "matching": "token_sequence", "retiredText": "ROUTE_PROFILE:"},
+        {"path": "crates/cockpit-cli/src/dispatch/gate_routing.rs", "matching": "token_sequence", "retiredText": "requested_profile: route.requested_profile.clone()"},
+        {"path": "crates/cockpit-cli/src/local_repository_gates.rs", "matching": "token_sequence", "retiredText": "arguments.extend([\"--profile\".into(), profile.into()]);"},
+        {"path": "crates/cockpit-cli/src/local_repository_gates.rs", "matching": "token_sequence", "retiredText": "\"selectedProfile\": route.selected_profile"},
+        {"path": "crates/cockpit-cli/src/local_repository_gates/hosted.rs", "matching": "token_sequence", "retiredText": "\"selectedProfile\": route.selected_profile"},
+        {"path": "crates/cockpit-cli/src/repository_gate_inventory/preflight.rs", "matching": "token_sequence", "retiredText": "\"selectedProfile\":route.selected_profile"},
+        {"path": "tests/ci/repository_gate_manifest.json", "matching": "token_sequence", "retiredText": "\"profileOrder\":"}
+      ],
+      "history": []
+    },
+    {
+      "id": "python-ci-gate-route",
+      "replacement": "正式登録された Rust の門禁計画・実行入口を使用する。",
+      "regressionGateIds": ["ci_repository_prechecks", "ci_quality_route_regression"],
+      "surfaces": [
+        {"path": ".github/workflows/**", "retiredText": "tests/ci/quality_route.py"},
+        {"path": ".github/workflows/**", "retiredText": "tests/ci/execute_repository_gates.py"}
+      ],
+      "history": []
+    }
+  ]
+}

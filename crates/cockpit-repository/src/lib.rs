@@ -92,6 +92,7 @@ mod coordination_store;
 mod documentation_status;
 mod evidence_store;
 mod execution_context;
+mod final_effect_authority;
 mod governance_controls;
 mod historical_compatibility;
 mod knowledge_projection;
@@ -114,6 +115,7 @@ pub use material_candidate_freeze::{
     preserve_local_material_recovery,
 };
 mod historical_material_finalization_rule;
+pub mod managed_git_effect_audit;
 mod material_review;
 mod material_source_inventory;
 mod observation_ledger;
@@ -124,6 +126,10 @@ mod resource_claim_rule;
 mod resource_lifecycle;
 mod retirement_archive;
 mod review_ledger;
+pub mod rule_runtime_attempt_journal;
+pub mod rule_supervisor_grants;
+pub mod rule_supervisor_peer;
+pub mod rule_supervisor_transport;
 mod rust_material;
 mod rust_source_comments;
 mod scope_observation;
@@ -147,6 +153,39 @@ pub fn local_cleanup_discovery_needs_refresh(root: &std::path::Path) -> bool {
 
 pub fn refresh_local_cleanup_discovery(root: &std::path::Path) -> Result<(), ObserverError> {
     cleanup_recheck::refresh_cleanup_discovery(root)
+}
+
+pub fn recheck_hosted_cleanup_in_worker(
+    root: &std::path::Path,
+    request: &cockpit_protocol::CleanupWorkerRequest,
+    runtime: &RuntimeContext,
+    observer: &HostedHandoffObserver<'_>,
+) -> Result<serde_json::Value, ObserverError> {
+    validate_work_item_id(&request.current_work_item)?;
+    let provider =
+        cleanup_recheck::observe_bound_provider_cleanup_in_worker(root, request, runtime);
+    let hosted = cleanup_recheck::hosted_handoff::recheck_after_start(
+        root,
+        &request.current_work_item,
+        runtime,
+        request.caller.as_ref(),
+        observer,
+    );
+    Ok(serde_json::json!({"providerCleanup": provider, "hostedHandoff": hosted}))
+}
+
+pub fn reconcile_local_cleanup_in_worker(
+    root: &std::path::Path,
+    runtime: &RuntimeContext,
+) -> Result<serde_json::Value, ObserverError> {
+    refresh_local_cleanup_discovery(root)?;
+    serde_json::to_value(cleanup_recheck::observe_local_cleanup_in_worker(
+        root, runtime,
+    ))
+    .map_err(|source| ObserverError::State {
+        path: root.into(),
+        message: format!("encode cleanup observation: {source}"),
+    })
 }
 mod status_projection;
 mod task_authorization;
@@ -179,19 +218,22 @@ pub(crate) fn bound_linux_timeout_wait(
 }
 
 pub use repository_file_size::assess_repository_file_sizes;
+mod linked_implementer_delivery;
 mod verification_use_case;
+pub use linked_implementer_delivery::LinkedImplementerRecipient;
 #[cfg(windows)]
 mod windows_unc_checkout;
 pub use verification_use_case::{
     DeclaredVerificationCommandSet, DeclaredVerificationHandoffError,
     DeclaredVerificationHandoffInput, DeclaredVerificationPreflightInput,
-    LocalVerificationRequestSchedule, ResolvedDeclaredVerificationCommand,
-    VerificationAttemptOutcome, VerificationCommandExecutionInput,
-    VerificationCommandExecutionMode, VerificationRouteResolutionInput,
-    check_declared_verification_preconditions, detect_default_verification_commands,
-    execute_verification_command, record_declared_verification_handoff,
-    resolve_declared_verification_commands, resolve_verification_route_for_execution,
-    schedule_local_verification_request, try_plan_current_declared_local_node,
+    DeclaredVerificationPurpose, LocalVerificationRequestSchedule,
+    ResolvedDeclaredVerificationCommand, VerificationAttemptOutcome,
+    VerificationCommandExecutionInput, VerificationCommandExecutionMode,
+    VerificationRouteResolutionInput, check_declared_verification_preconditions,
+    detect_default_verification_commands, execute_verification_command,
+    record_declared_verification_handoff, resolve_declared_verification_commands,
+    resolve_verification_route_for_execution, schedule_local_verification_request,
+    try_plan_current_declared_local_node,
 };
 #[cfg(windows)]
 pub use windows_unc_checkout::{
@@ -238,7 +280,8 @@ pub use collaboration::{
     track_unknown_composition,
 };
 pub use contract_amendment::{
-    ContractAmendmentChangedValue, ContractAmendmentReceipt, plan_activation_recovery,
+    ContractAmendmentChangedValue, ContractAmendmentReceipt,
+    apply_work_item_contract_amendment_with_synced_scope, plan_activation_recovery,
     read_work_item_contract_amendments, record_activation_recovery,
     record_activation_recovery_from_input, render_activation_recovery_prompt,
 };
@@ -1117,6 +1160,7 @@ pub struct WorkItemStartObligation {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkItemStartOptions {
+    pub deliverable: Option<cockpit_protocol::WorkItemDeliverable>,
     pub task_authorization: Option<cockpit_protocol::TaskAuthorizationPolicy>,
     pub development_review: Option<cockpit_protocol::DevelopmentReviewPolicy>,
     pub scenario_coverage: Vec<cockpit_protocol::ScenarioCoverageEntry>,
@@ -1294,6 +1338,8 @@ pub enum VerificationCheckpointFailureScope {
 
 #[derive(Debug, Error)]
 pub enum ObserverError {
+    #[error("rule maintenance at {path} is controlled by AI Cockpit, not object-project rules")]
+    ReservedProjectRuleMaintenance { path: PathBuf },
     #[error("failed to read repository entry {path}: {source}")]
     Read {
         path: PathBuf,
@@ -1309,6 +1355,16 @@ pub enum ObserverError {
     SnapshotRootMismatch,
     #[error("repository protocol state error at {path}: {message}")]
     State { path: PathBuf, message: String },
+    #[error(
+        "the Work Item removes the declared critical path {reference:?}; update {declaration} in this submission"
+    )]
+    LinkedDeclarationStale {
+        declaration: &'static str,
+        reference: String,
+        project_policy_digest: Option<Digest>,
+        source_snapshot_digest: Digest,
+        contract_digest: Digest,
+    },
     #[error(
         "historical material digest recipe is unsupported at {path}; preserve the original evidence; do not retry this Work Item, delete resources, or close it"
     )]
@@ -1397,13 +1453,16 @@ pub use verification_execution::{
 mod repository_attachment;
 pub(crate) use repository_attachment::*;
 pub use repository_attachment::{
-    attach, attach_with_development_base, attachment_requires_base_choice,
+    AttachedCheckoutIdentity, attach, attach_with_development_base,
+    attachment_requires_base_choice, observe_attached_checkout_identity,
+    provide_initial_project_rule_template,
 };
 
 #[path = "repository_facade/repository_migration.rs"]
 mod repository_migration;
 pub use repository_migration::{
-    apply_migration, compatibility_report, migration_plan, migration_plan_with_runtime,
+    apply_migration, compatibility_report, compatibility_report_for_managed_entry, migration_plan,
+    migration_plan_with_runtime, pending_repository_migration, resume_pending_migration,
 };
 
 #[path = "repository_facade/start_admission.rs"]
@@ -1651,12 +1710,8 @@ fn knowledge_source_digest(archive: &Path) -> Result<String, ObserverError> {
     )
 }
 
-fn validate_work_item_id(id: &str) -> Result<(), ObserverError> {
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    {
+pub fn validate_work_item_id(id: &str) -> Result<(), ObserverError> {
+    if !cockpit_core::is_canonical_work_item_id(id) {
         return Err(ObserverError::State {
             path: PathBuf::from(id),
             message: "invalid work item id".into(),
@@ -1908,3 +1963,10 @@ fn finish_preparation_preserves_native_report_and_event_identity() {
 
 mod core_source_coverage;
 pub use core_source_coverage::observe_after_verification as observe_core_source_coverage;
+
+pub mod governance;
+pub use final_effect_authority::FinalEffectAuthorityRefusal;
+
+#[path = "repository_facade/work_item_intake.rs"]
+mod work_item_intake;
+pub use work_item_intake::require_managed_work_item_deliverable;

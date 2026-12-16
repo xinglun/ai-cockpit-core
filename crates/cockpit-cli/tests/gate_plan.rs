@@ -235,6 +235,10 @@ fn gate_plan_cli_prioritizes_gate_id_order_over_command_collisions() {
         "../../../tests/ci/repository_gate_manifest.json"
     ))
     .expect("source manifest");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("prePushRegressions");
     let manifest_path = root.join("manifest.json");
     let receipt_path = root.join("must-not-exist.json");
 
@@ -250,7 +254,7 @@ fn gate_plan_cli_prioritizes_gate_id_order_over_command_collisions() {
         (["fixture_a", "fixture_z"], "gate commands must be unique"),
     ] {
         manifest["gates"] = serde_json::json!(ids.map(|id| serde_json::json!({
-            "category": "fixture", "command": ["true"], "id": id, "minimumProfile": "light",
+            "category": "fixture", "command": ["true"], "id": id,
         })));
         fs::write(&manifest_path, manifest.to_string()).expect("write isolated invalid manifest");
         let args = [
@@ -612,6 +616,8 @@ fn hosted_receipt_fixture(
     let contract = ".ai/work-items/active/WI-ROUTE-FIXTURE.contract.json";
     let mut start = vec![
         "start",
+        "--deliverable",
+        "repository_work",
         "--id",
         id,
         "--intent",
@@ -1145,7 +1151,7 @@ fn candidate_preflight_records_bound_format_result_and_deferrals() {
         let report: Value =
             serde_json::from_slice(&fs::read(root.join("report.json")).expect("report")).unwrap();
         assert_eq!(report["route"]["receiptDigest"], route["receiptDigest"]);
-        assert_eq!(report["route"]["selectedProfile"], "strict");
+        assert!(report["route"].get("selectedProfile").is_none());
         assert_eq!(
             report["route"]["requiredGates"],
             if expected == "failed" { 3 } else { 2 }
@@ -1165,7 +1171,7 @@ fn candidate_preflight_records_bound_format_result_and_deferrals() {
                 })
         );
         assert_eq!(report["notRun"][0]["id"], "contract_aware_gate");
-        assert_eq!(report["notRun"][1]["id"], "workspace_clippy");
+        assert_eq!(report["notRun"][1]["id"], "workspace_package_tests");
         assert_eq!(report["gates"][0]["id"], "workspace_format");
         assert_eq!(report["gates"][0]["result"], expected);
         if expected == "failed" {
@@ -1261,6 +1267,10 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
         "../../../tests/ci/repository_gate_manifest.json"
     ))
     .expect("source manifest");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("prePushRegressions");
     let gates = manifest["gates"].as_array_mut().expect("source gates");
     gates.retain(|gate| {
         if shadow {
@@ -1268,7 +1278,7 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
         }
         matches!(
             gate["id"].as_str(),
-            Some("workspace_format" | "workspace_clippy")
+            Some("workspace_format" | "workspace_package_tests")
         ) || (dependent && gate["id"] == "release_action_runtime")
     });
     for gate in gates {
@@ -1332,8 +1342,6 @@ fn candidate_gate_fixture(source: &str, dependent: bool, shadow: bool) -> tempfi
             "HEAD",
             "--stage",
             "release",
-            "--profile",
-            "strict",
             "--receipt",
         ])
         .arg(root.join("route.json"))
@@ -1355,7 +1363,7 @@ fn ci_route_verifies_work_item_counterparts_in_the_source_checkout() {
 }
 
 #[test]
-fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
+fn ci_route_uses_the_planned_head_and_binds_the_exact_shared_receipt() {
     let fixture = candidate_format_fixture("pub fn healthy() {}\n", false);
     let checkout = fixture.path().join("checkout");
     let head = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
@@ -1373,6 +1381,7 @@ fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
         .arg("__ci-quality-route")
         .env("GITHUB_WORKSPACE", &checkout)
         .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_SHA", &head)
         .env("ROUTE_BASE_REVISION", "")
         .env("ROUTE_HEAD_REVISION", &head)
         .env("GITHUB_OUTPUT", &output)
@@ -1386,27 +1395,39 @@ fn ci_route_uses_the_planned_head_and_emits_the_effective_profile() {
     assert_eq!(route["baseRevision"], base);
     assert_eq!(
         fs::read_to_string(output).unwrap(),
-        format!("profile={}\n", route["selectedProfile"].as_str().unwrap())
+        format!(
+            "route_receipt_digest={}\n",
+            route["receiptDigest"].as_str().unwrap()
+        )
     );
 
-    let verify_profile = |profile: &str| {
+    let verify_route = |digest: &str| {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
-            .args(["__ci-quality-route", "verify-shared-profile"])
+            .args(["__ci-quality-route", "verify-shared-route"])
             .env("GITHUB_WORKSPACE", &checkout)
-            .env("ROUTE_PROFILE_FROM_PLAN", profile)
+            .env("ROUTE_RECEIPT_DIGEST_FROM_PLAN", digest)
             .output()
             .unwrap()
     };
-    let selected_profile = route["selectedProfile"].as_str().unwrap();
-    let result = verify_profile(selected_profile);
+    let digest = route["receiptDigest"].as_str().unwrap();
+    let result = verify_route(digest);
     assert!(result.status.success(), "{result:?}");
-    let result = verify_profile(if selected_profile == "light" {
-        "strict"
-    } else {
-        "light"
-    });
+    let result = verify_route(&format!("sha256:{}", "0".repeat(64)));
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("quality profile changed"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("quality route receipt changed"));
+
+    let mut altered = route.clone();
+    altered["executionOrder"] = serde_json::json!(["different-action"]);
+    fs::write(
+        target.join("quality-route.json"),
+        serde_json::to_vec(&altered).unwrap(),
+    )
+    .unwrap();
+    let result = verify_route(digest);
+    assert!(
+        !result.status.success(),
+        "altered route accepted: {result:?}"
+    );
 
     let docs = checkout.join("docs/work-items");
     let verify_counterparts = || {
@@ -1605,7 +1626,7 @@ fn isolated_candidate_batch(
     assert_eq!(
         report["notRun"][1],
         serde_json::json!({
-            "id": "workspace_clippy",
+            "id": "workspace_package_tests",
             "reason": "needs a built Runtime or a long-running build",
         })
     );
@@ -1787,8 +1808,6 @@ impl CandidateIdentityFixture {
                 "HEAD",
                 "--stage",
                 "release",
-                "--profile",
-                "strict",
                 "--risk",
                 "high",
                 "--receipt",
@@ -1817,7 +1836,7 @@ impl CandidateIdentityFixture {
         assert_eq!(report["candidate"], route["headRevision"]);
         assert_eq!(report["route"]["receiptDigest"], route["receiptDigest"]);
         assert_eq!(report["route"]["requiredGates"], required);
-        assert_eq!(report["route"]["selectedProfile"], "strict");
+        assert!(report["route"].get("selectedProfile").is_none());
         assert_eq!(report["verdict"], if status == 0 { "pass" } else { "fail" });
         assert_eq!(
             report["launchedGateIds"],
@@ -1848,12 +1867,12 @@ impl CandidateIdentityFixture {
             .iter()
             .map(|gate| gate["id"].as_str().unwrap())
             .collect();
-        assert_eq!(deferred, ["contract_aware_gate", "workspace_clippy"]);
+        assert_eq!(deferred, ["contract_aware_gate", "workspace_package_tests"]);
         assert!(
             report["scope"]
                 .as_str()
                 .unwrap()
-                .contains("cheap tier only")
+                .contains("local preflight only")
         );
         (output, report)
     }
@@ -1867,6 +1886,10 @@ impl CandidateIdentityFixture {
             serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
         assert_eq!(manifest["gates"][0]["id"], "workspace_format");
         manifest["gates"][0]["command"] = serde_json::json!(["git", "init", "-q", marker]);
+        manifest["gates"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("candidatePreflight");
         fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         self.commit("change the registered command in the isolated fixture");
         marker
@@ -2472,31 +2495,61 @@ fn candidate_contract_requires_active_record_and_nonprovisional_context() {
 #[test]
 fn quality_route_docs_preserve_boundary_facts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let route_facts = [
-        "light",
-        "standard",
-        "strict",
+    let shared = [
         "SHA-256",
         "verify --command git --args version",
-        "deferred",
+        "deferred_until_synchronized_main",
     ];
-    let release_facts = ["Makefile", ".gitattributes", "staged_adopter_acceptance"];
+    let release = ["Makefile", ".gitattributes", "staged_adopter_acceptance"];
     let missing_fact = |text: &str, facts: &[&'static str]| {
         facts.iter().copied().find(|fact| !text.contains(fact))
     };
-    for (document, extra_facts) in [
-        ("docs/reference/ci-runtime-shadow", &[][..]),
+    for (document, policies, extra_facts) in [
+        (
+            "docs/reference/ci-runtime-shadow",
+            [
+                [
+                    "",
+                    "when it cannot establish the impact",
+                    "every registered check afresh",
+                ],
+                [
+                    ".zh-CN",
+                    "无法确定影响时会扩大检查范围",
+                    "不复用开发 CI 的结果",
+                ],
+                [
+                    ".ja",
+                    "影響範囲を確定できない場合",
+                    "全チェックを改めて実行",
+                ],
+            ],
+            &[][..],
+        ),
         (
             "docs/release/maintainer-publication",
-            release_facts.as_slice(),
+            [
+                [
+                    "",
+                    "affected by the actual candidate diff",
+                    "does not reuse CI results",
+                ],
+                [".zh-CN", "按候选的真实差异运行受影响检查", "不复用 CI 结果"],
+                [
+                    ".ja",
+                    "候補の実差分から影響を受ける検査",
+                    "CI 結果を再利用しません",
+                ],
+            ],
+            release.as_slice(),
         ),
     ] {
-        let facts = route_facts
-            .iter()
-            .chain(extra_facts)
-            .copied()
-            .collect::<Vec<_>>();
-        for suffix in ["", ".zh-CN", ".ja"] {
+        for [suffix, impact_fact, release_fact] in policies {
+            let facts = shared
+                .into_iter()
+                .chain([impact_fact, release_fact])
+                .chain(extra_facts.iter().copied())
+                .collect::<Vec<_>>();
             let relative = format!("{document}{suffix}.md");
             let text = fs::read_to_string(root.join(&relative))
                 .unwrap_or_else(|error| panic!("read {relative}: {error}"));
@@ -2520,4 +2573,103 @@ fn registered_quality_route_regression() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     quality_route_docs_preserve_boundary_facts();
     quality_route_compat::run(&root);
+}
+
+#[test]
+fn shared_ci_receipt_requires_passing_policy_on_exact_tested_pr_merge() {
+    let fixture = candidate_format_fixture("pub fn healthy() {}\n", false);
+    let checkout = fixture.path().join("checkout");
+    let base = git(&checkout, &["rev-parse", "HEAD^"]).trim().to_owned();
+    for rel in [
+        "crates/cockpit-cli/Cargo.toml",
+        "crates/cockpit-verification/Cargo.toml",
+    ] {
+        let file = checkout.join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    git(&checkout, &["add", "crates"]);
+    git(&checkout, &["commit", "-qm", "synthetic PR head"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
+    let target = checkout.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        target.join("quality-selection.json"),
+        br#"{"contractPath":null}"#,
+    )
+    .unwrap();
+    let receipt = target.join("quality-route.json");
+    let output = fixture.path().join("github-output");
+    let merged = |tree: &str| {
+        git(
+            &checkout,
+            &[
+                "commit-tree",
+                tree,
+                "-p",
+                &base,
+                "-p",
+                &head,
+                "-m",
+                "tested merge",
+            ],
+        )
+        .trim()
+        .to_owned()
+    };
+    let tree = git(&checkout, &["rev-parse", "HEAD^{tree}"]);
+    let positive = merged(tree.trim());
+    let run = |tested: &str, expected_base: &str, expected_head: &str| {
+        fs::write(&output, "").unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .arg("__ci-quality-route")
+            .env("GITHUB_WORKSPACE", &checkout)
+            .env("GITHUB_EVENT_NAME", "pull_request")
+            .env("GITHUB_SHA", tested)
+            .env("ROUTE_BASE_REVISION", expected_base)
+            .env("ROUTE_HEAD_REVISION", expected_head)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap()
+    };
+    git(&checkout, &["checkout", "--detach", &positive]);
+    let success = run(&positive, &base, &head);
+    assert!(success.status.success(), "{success:?}");
+    assert!(
+        String::from_utf8_lossy(&success.stdout)
+            .contains("CI shared committed source policy passed")
+    );
+    assert!(receipt.is_file());
+    assert!(
+        fs::read_to_string(&output)
+            .unwrap()
+            .starts_with("route_receipt_digest=")
+    );
+    fs::remove_file(&receipt).unwrap();
+    for (bound_tested, bound_base, bound_head) in [(&head, &base, &head), (&positive, &head, &base)]
+    {
+        let rejected = run(bound_tested, bound_base, bound_head);
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("source policy"));
+        assert!(!receipt.exists());
+        assert!(fs::read_to_string(&output).unwrap().is_empty());
+    }
+    fs::write(
+        checkout.join("src/lib.rs"),
+        r#"pub fn inert() { let _ = std::process::Command::new("sh").status(); }"#,
+    )
+    .unwrap();
+    git(&checkout, &["add", "src/lib.rs"]);
+    let tainted_tree = git(&checkout, &["write-tree"]);
+    let tainted = merged(tainted_tree.trim());
+    git(&checkout, &["checkout", "--detach", "--force", &tainted]);
+    let rejected = run(&tainted, &base, &head);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        diagnostic.contains("first-party interpreter launch detected"),
+        "{rejected:?}"
+    );
+    assert!(!receipt.exists());
+    assert!(fs::read_to_string(&output).unwrap().is_empty());
 }

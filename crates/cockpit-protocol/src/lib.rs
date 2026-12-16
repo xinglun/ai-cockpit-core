@@ -252,10 +252,10 @@ pub const WORK_ITEM_USAGE_RECORD_REQUEST_DESCRIPTION: &str =
     "Strict UsageRecordRequest object; sourceKind is a caller label, not verified provenance.";
 
 pub fn normalize_work_item_outcome_language(value: &str) -> &'static str {
-    let normalized = value.trim().to_ascii_lowercase();
-    if normalized.starts_with("zh") {
+    let primary = value.trim().split(['-', '_', '.', '@', ':']).next();
+    if primary.is_some_and(|tag| tag.eq_ignore_ascii_case("zh")) {
         "zh"
-    } else if normalized.starts_with("ja") {
+    } else if primary.is_some_and(|tag| tag.eq_ignore_ascii_case("ja")) {
         "ja"
     } else {
         "en"
@@ -276,6 +276,7 @@ pub use usage::{
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const AGENT_INTERFACE_VERSION: u32 = 1;
 pub const REPOSITORY_SCHEMA_VERSION: u32 = 2;
+pub const REPOSITORY_MIGRATION_PENDING_FILENAME: &str = ".pending.json";
 pub const DELEGATED_DEVELOPMENT_REVIEW_CAPABILITY: &str = "delegated-development-review";
 
 pub const MATERIAL_INSPECTION_REVIEW_CAPABILITY: &str = "material-inspection-review";
@@ -1013,6 +1014,7 @@ fn is_environment_assignment(token: &str) -> bool {
 pub const RESERVE_PARALLEL_SLOT_ACTION: &str = "reserve_parallel_slot";
 pub const RECORD_RECOVERY_DECISION_ACTION: &str = "record_recovery_decision";
 pub const REOPEN_ARCHIVED_WORK_ITEM_ACTION: &str = "reopen_archived_work_item";
+pub const PUBLISH_CONFIGURED_PROJECT_RULES_ACTION: &str = "publish_configured_project_rules";
 pub const FREEZE_LOCAL_CANDIDATE_ACTION: &str = "freeze_local_candidate";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1136,6 +1138,11 @@ const TASK_AUTHORIZATION_ACTION_CATALOG: &[TaskAuthorizationActionSpec] = &[
         HostBoundary,
         PUBLIC_DESTINATION,
         DELIVERY_CONTINUATION
+    ),
+    task_action_spec!(
+        PUBLISH_CONFIGURED_PROJECT_RULES_ACTION,
+        HostBoundary,
+        PUBLIC_DESTINATION
     ),
     task_action_spec!(
         "create_pull_request",
@@ -1301,6 +1308,15 @@ pub struct TaskAuthorizationCaller {
     pub authority_source: String,
     pub assurance: AssuranceLevel,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupWorkerRequest {
+    pub current_work_item: String,
+    pub caller: Option<TaskAuthorizationCaller>,
+}
+
+pub const CLEANUP_WORKER_REQUEST_LIMIT: u64 = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2910,6 +2926,8 @@ pub struct OutcomeV2 {
     pub finalization: Option<OutcomeFinalizationProjection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_coverage: Option<Box<source_coverage::SourceCoverageAdvisory>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_summary: Option<Box<probe_outcome::ProbeOutcomeSummary>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2986,6 +3004,20 @@ pub struct WorkItemActionIssue {
     pub kind: WorkItemActionIssueKind,
     pub code: String,
     pub message: String,
+}
+
+pub const PREPARED_START_RETRY_HOLD_BLOCKER: &str = "prepared_start_retry_held";
+
+pub fn prepared_start_retry_is_held(status: &serde_json::Value, work_item: &str) -> bool {
+    status.get("workItemId").and_then(serde_json::Value::as_str) == Some(work_item)
+        && status
+            .get("blockers")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|blockers| {
+                blockers
+                    .iter()
+                    .any(|item| item.as_str() == Some(PREPARED_START_RETRY_HOLD_BLOCKER))
+            })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -3471,7 +3503,13 @@ mod evidence_class_stage_tests {
     }
 }
 
+pub mod probe_outcome;
 pub mod source_coverage;
 
 mod repository_file_size_report;
 pub use repository_file_size_report::{RepositoryFileSizeFinding, RepositoryFileSizeReport};
+
+mod work_item_deliverable;
+pub use work_item_deliverable::{
+    WORK_ITEM_DELIVERABLE_MAX_LENGTH, WORK_ITEM_DELIVERABLE_PATTERN, WorkItemDeliverable,
+};

@@ -12,35 +12,8 @@ verificationGate: docs_acceptance
 
 [English](lightweight-verification-and-soft-gates.md) · [简体中文](lightweight-verification-and-soft-gates.zh-CN.md)
 
-AI Cockpit はリポジトリの事実、Work Item Contract、段階、適用ポリシーから
-検証ルートを選びます。`light`、`standard`、`strict` は検証強度であり、
-assurance のレベルでも権限でもありません。
+開発 CI が検査を省略できるのは、候補の影響範囲を確認できた場合だけです。未実行は合格ではありません。検証済みの差分で影響を特定できなければ、保守的なフォールバックを使います。詳細は [CI と Release の証拠](ci-release-evidence.ja.md) を参照してください。
 
-## ルール
+警告は読者に注意点と次の行動を示します。必須検査の代わりにも作業の承認にもなりません。必須検査の失敗には、修正またはその境界で明示的に認められた判断が必要です。開発 CI が通っていても、Release は必須検査を全件再実行します。
 
-- ルートはチェックを追加できます。キャッシュを再利用できるのは、内容、
-  diff、環境、Runtime、ポリシー、リポジトリ、Work Item、段階の全バインドが
-  一致する場合だけです。
-- 依存関係の計画は決定的です。循環、壊れたノード、未知の依存関係を完了と
-  みなさず、`partial` または `unknown` のまま影響範囲をエスカレーションします。
-- エスカレーションは単調です。`light → standard → strict` は必要な作業を
-  増やせますが、コスト、再利用、provider のヒントで要件を下げません。
-- soft、skip、advisory の観測は証拠に残します。欠落、stale、矛盾、保護対象の
-  証拠を緑に変えることはありません。
-
-標準ゲートは明示的なリポジトリコンテキストで評価します。
-
-```sh
-ai-cockpit gate --repo /path/to/repository --contract .ai/work-items/active/WI.contract.json
-```
-
-ゲートの receipt はルーティングの説明であり、実行トークンではありません。
-Hosted CI、release、provider、enterprise assurance は別の委譲境界です。
-[Governance profiles](governance-profiles.ja.md) と[Verification semantics](verification-semantics.ja.md)も参照してください。
-
-## オブジェクトプロジェクトへの継承
-
-すべての adopter は同じ共有 Runtime と明示的な `--repo` バインドを使います。
-ルートと証拠は各リポジトリに分離され、グローバルな current project や Work
-Item はありません。軽量ルートは比例した検証強度であり、Contract、人手レビュー、
-スコープ、証拠完全性を省略する許可ではありません。
+対象リポジトリごとに、その Work Item、Contract、リポジトリの文脈を使います。別リポジトリの結果を証拠として流用できません。結果の読み方は [検証の意味](verification-semantics.ja.md) を参照してください。

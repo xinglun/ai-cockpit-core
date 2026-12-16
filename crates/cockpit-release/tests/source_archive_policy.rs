@@ -311,7 +311,7 @@ fn shared_gate_manifest_routes_source_archive_to_rust_test() {
         gate["dependsOn"],
         serde_json::json!(["ci_repository_prechecks"])
     );
-    assert_eq!(gate["minimumProfile"], "strict");
+    assert!(gate.get("minimumProfile").is_none());
     assert_eq!(gate["impactInputs"], serde_json::json!(["**"]));
 }
 

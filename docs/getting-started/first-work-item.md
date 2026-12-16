@@ -29,7 +29,7 @@ If you need to store a draft while deciding, use `ai-cockpit work-item new --rep
 The shell variables below stand for your agreed values. In particular, `project_check` is the full command the project owner approved, including its arguments. `authority` records the actual authorization state; setting it does not grant permission.
 
 ```bash
-ai-cockpit start --prepare --repo "$repo" --id "$id" \
+ai-cockpit start --prepare --repo "$repo" --id "$id" --deliverable repository_work \
   --intent "$intent" --goal "$goal" --scope "$allowed_paths" \
   --out-of-scope "$excluded_paths" --risk "$risk" --authority "$authority" \
   --acceptance "$acceptance" --verification "$project_check" \

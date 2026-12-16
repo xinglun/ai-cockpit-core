@@ -12,6 +12,10 @@ const NATIVE: &str = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/nat
 const PREFIX: &str = "cli-workflow-shape|";
 const REVIEWED_BASELINE: &str = "5e24f56b027c8ec32c71c60e7d440e6981248d6ccbff6ec7ced5a46a911fd616";
 
+#[path = "formal_registration.rs"]
+pub(super) mod formal_registration;
+use formal_registration::FormalRegistrations;
+
 #[path = "cli_workflow_shape_rule.rs"]
 mod rule;
 use crate::{
@@ -172,38 +176,6 @@ fn const_expr<'a>(file: &'a syn::File, id: &str) -> Option<&'a Expr> {
     })
 }
 
-pub(super) fn proof_registered(file: &syn::File, proof: &str) -> bool {
-    const_expr(file, "PROOF_IMPACT")
-        .and_then(array)
-        .is_some_and(|rows| {
-            rows.elems.iter().any(|row| {
-                let Expr::Tuple(row) = row else { return false };
-                let Some(Expr::Path(reference)) = row.elems.iter().nth(1).map(unreference) else {
-                    return false;
-                };
-                let Some(symbol) = reference.path.get_ident() else {
-                    return false;
-                };
-                let Some(Expr::Struct(proof_spec)) = const_expr(file, &symbol.to_string()) else {
-                    return false;
-                };
-                let field = |name: &str| {
-                    proof_spec
-                        .fields
-                        .iter()
-                        .find_map(|field| match &field.member {
-                            syn::Member::Named(member) if member == name => text(&field.expr),
-                            _ => None,
-                        })
-                };
-                field("path").as_deref() == Some(proof)
-                    && ["positive", "negative", "assertion"]
-                        .iter()
-                        .all(|name| field(name).is_some_and(|value| !value.is_empty()))
-            })
-        })
-}
-
 fn target_name(value: &str) -> bool {
     value
         .as_bytes()
@@ -304,7 +276,7 @@ type Enrollments = BTreeMap<String, Enrollment>;
 fn gate_enrollments(
     manifest: &Value,
     native: &syn::File,
-    proofs: &syn::File,
+    proofs: &FormalRegistrations,
 ) -> Result<Enrollments> {
     let mut patterns = Enrollments::new();
     for row in manifest["gates"]
@@ -333,7 +305,7 @@ fn gate_enrollments(
                 "{id}: invalid CLI shape digest"
             );
             let native_exact = exact_native_registered(native, id, selector, &row["command"]);
-            let formal_registered = proof_registered(proofs, proof);
+            let formal_registered = proofs.contains(proof);
             let exact_evidence = cli_workflow_exact_evidence!(native_exact, formal_registered);
             ensure!(
                 exact_evidence,
@@ -428,8 +400,7 @@ pub(super) fn check(repo: &Path, manifest: &Value) -> Result<()> {
     );
     let native =
         syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
-    let proofs =
-        syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
+    let proofs = FormalRegistrations::read(repo, PROOFS)?;
     check_shapes(
         &shape_inventory(&source)?,
         &baseline(&reviewed)?,
@@ -441,8 +412,7 @@ pub(super) fn check(repo: &Path, manifest: &Value) -> Result<()> {
 pub(super) fn check_historical_artifact_handoff(repo: &Path, manifest: &Value) -> Result<()> {
     let native =
         syn::parse_file(&read(repo, NATIVE)?).context("parse exact native gate registrations")?;
-    let proofs =
-        syn::parse_file(&read(repo, PROOFS)?).context("parse formal proof impact registrations")?;
+    let proofs = FormalRegistrations::read(repo, PROOFS)?;
     super::historical_artifact_handoff::check(repo, manifest, &native, &proofs)
 }
 
@@ -471,29 +441,63 @@ mod tests {
         let repo = fixture.path();
         write(repo, SCHEMA, ACTUAL_SCHEMA);
         write(repo, BASELINE, ACTUAL_BASELINE);
+        let runtime_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let native = read(&runtime_source, NATIVE).unwrap();
+        let native_declaration = "const GATES: &[(&str, &[&str])] = &[";
+        assert!(native.contains(native_declaration));
         write(
             repo,
             NATIVE,
-            r#"
-            const GATES: &[(&str, &[&str])] = &[
-                ("ci_hci_synthetic_cli_shape", &["native_test", "read_only_control"]),
-            ];
-        "#,
+            &native.replacen(
+                native_declaration,
+                &format!(
+                    r#"{native_declaration}
+                    ("ci_hci_synthetic_cli_shape", &["native_test", "read_only_control"]),"#
+                ),
+                1,
+            ),
         );
         let proof = "crates/cockpit-repository/tests/formal/fixture.rs";
+        let proof_impact = "const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[";
+        let registered_proofs = read(&runtime_source, PROOFS).unwrap();
+        assert!(registered_proofs.contains(proof_impact));
         let proof_registration = format!(
-            r#"
+            r#"{}
             const FIXTURE: ProofRegistration = ProofRegistration {{
                 path: "{proof}", positive: "fixture::covered",
                 negative: "fixture::wrong", assertion: "assert(allowed)",
             }};
-            const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] =
-                &[("fixture", &FIXTURE, &["{SCHEMA}"])];
-        "#
+        "#,
+            registered_proofs.replacen(
+                proof_impact,
+                &format!(r#"{proof_impact}("fixture", &FIXTURE, &["{SCHEMA}"]),"#),
+                1,
+            ),
         );
         write(repo, PROOFS, &proof_registration);
-        let no_enrollment = json!({"gates": []});
-        check(repo, &no_enrollment).unwrap();
+        let proof_directory = Path::new(PROOFS).parent().unwrap();
+        for module in std::fs::read_dir(runtime_source.join(proof_directory)).unwrap() {
+            let module = module.unwrap();
+            if module.file_type().unwrap().is_file()
+                && module.path().extension().is_some_and(|part| part == "rs")
+            {
+                let relative = proof_directory.join(module.file_name());
+                let relative = relative.to_str().unwrap();
+                if !matches!(relative, PROOFS | NATIVE) {
+                    write(repo, relative, &read(&runtime_source, relative).unwrap());
+                }
+            }
+        }
+        let current_enrollment: Value = serde_json::from_str(
+            &read(&runtime_source, "tests/ci/repository_gate_manifest.json").unwrap(),
+        )
+        .unwrap();
+        let with_gate = |gate| {
+            let mut manifest = current_enrollment.clone();
+            manifest["gates"].as_array_mut().unwrap().push(gate);
+            manifest
+        };
+        check(repo, &current_enrollment).unwrap();
         let read_only_help = ACTUAL_SCHEMA.replacen(
             "Inspect repository identity, integration and Runtime capabilities without modifying them",
             "Read-only report about repository identity",
@@ -501,7 +505,7 @@ mod tests {
         );
         assert_ne!(read_only_help, ACTUAL_SCHEMA);
         write(repo, SCHEMA, &read_only_help);
-        check(repo, &no_enrollment).unwrap();
+        check(repo, &current_enrollment).unwrap();
 
         let added = ACTUAL_SCHEMA.replacen(
             "enum CommandKind {",
@@ -519,29 +523,30 @@ mod tests {
         ] {
             assert_ne!(changed, ACTUAL_SCHEMA);
             write(repo, SCHEMA, &changed);
-            reject(repo, &no_enrollment, key);
+            reject(repo, &current_enrollment, key);
             let hash = shape_inventory(&changed).unwrap().remove(key).unwrap();
-            let mut enrolled = json!({"gates": [{
+            let mut enrolled = with_gate(json!({
                 "id": "ci_hci_synthetic_cli_shape",
                 "covers": [format!("{PREFIX}{key}|{hash}|native_test|{proof}")],
                 "command": ["cargo", "test", "--locked", "-p", "cockpit-cli", "--lib", "--",
                     "native_test", "read_only_control", "--exact"],
                 "impactInputs": [SCHEMA, proof]
-            }]});
+            }));
+            let synthetic_index = enrolled["gates"].as_array().unwrap().len() - 1;
             check(repo, &enrolled).unwrap();
 
-            enrolled["gates"][0]["command"]
+            enrolled["gates"][synthetic_index]["command"]
                 .as_array_mut()
                 .unwrap()
                 .insert(3, json!("--no-run"));
             reject(repo, &enrolled, "requires an exact native selector");
-            enrolled["gates"][0]["command"]
+            enrolled["gates"][synthetic_index]["command"]
                 .as_array_mut()
                 .unwrap()
                 .remove(3);
-            enrolled["gates"][0]["command"][8] = json!("unregistered_other_selector");
+            enrolled["gates"][synthetic_index]["command"][8] = json!("unregistered_other_selector");
             reject(repo, &enrolled, "requires an exact native selector");
-            enrolled["gates"][0]["command"][8] = json!("read_only_control");
+            enrolled["gates"][synthetic_index]["command"][8] = json!("read_only_control");
             write(
                 repo,
                 PROOFS,
@@ -553,7 +558,7 @@ mod tests {
                 "requires a registered positive/negative Verus proof",
             );
             write(repo, PROOFS, &proof_registration);
-            enrolled["gates"][0]["impactInputs"] = json!([proof]);
+            enrolled["gates"][synthetic_index]["impactInputs"] = json!([proof]);
             reject(
                 repo,
                 &enrolled,
@@ -563,7 +568,7 @@ mod tests {
             write(repo, BASELINE, &format!("{ACTUAL_BASELINE}{key}\t{hash}\n"));
             reject(
                 repo,
-                &no_enrollment,
+                &current_enrollment,
                 "reviewed legacy CLI workflow shapes changed",
             );
             write(repo, BASELINE, ACTUAL_BASELINE);
@@ -585,18 +590,18 @@ mod tests {
         write(repo, SCHEMA, &removed.mac.tokens.to_string());
         reject(
             repo,
-            &no_enrollment,
+            &current_enrollment,
             "restore it or register exact retired shape evidence",
         );
         let known_hash = baseline(ACTUAL_BASELINE).unwrap().remove(key).unwrap();
         let retired = |key: &str, hash: &str| {
-            json!({"gates": [{
+            with_gate(json!({
                 "id": "ci_hci_synthetic_cli_shape",
                 "covers": [format!("{PREFIX}{key}|retired:{hash}|native_test|{proof}")],
                 "command": ["cargo", "test", "--locked", "-p", "cockpit-cli", "--lib", "--",
                     "native_test", "read_only_control", "--exact"],
                 "impactInputs": [SCHEMA, proof]
-            }]})
+            }))
         };
         check(repo, &retired(key, &known_hash)).unwrap();
         reject(

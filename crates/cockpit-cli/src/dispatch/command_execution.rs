@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "../audit_file_export_rule.rs"]
+mod audit_file_export_rule;
+use audit_file_export_rule::audit_report_may_use_stdout;
+
 pub(super) fn run_with_hosts(
     gitlab_host: Option<&cockpit_agent::gitlab_observation::GitlabObservationHost<'_>>,
     finalization: Option<&dyn cockpit_protocol::gitlab_finalization::GitlabFinalizationObserver>,
@@ -34,6 +38,22 @@ pub(super) fn run_with_hosts(
         return Ok(());
     }
     let cli = Cli::parse();
+    if let CommandKind::Audit {
+        command: AuditCommand::Export { output, .. },
+    } = &cli.command
+        && !audit_report_may_use_stdout!(output.is_some())
+    {
+        let message = match super::output_language(None) {
+            "ja" => {
+                "監査ファイルは出力していません。検証済みの出力先がありません。閲覧だけなら audit query を使用してください。"
+            }
+            "zh" => "未写入审计文件：没有可验证的接收位置。仅查看时请用 audit query。",
+            _ => {
+                "No audit file was written: no verified file destination is available. Use audit query for read-only inspection."
+            }
+        };
+        anyhow::bail!("enforcement_unavailable: {message}");
+    }
     let task_caller: Option<cockpit_protocol::TaskAuthorizationCaller> = cli
         .task_caller
         .as_ref()
@@ -73,7 +93,6 @@ pub(super) fn run_with_hosts(
         stage,
         risk,
         contract,
-        profile,
         receipt,
         validate_receipt,
         hosted_verification_repository,
@@ -89,7 +108,6 @@ pub(super) fn run_with_hosts(
             stage,
             risk,
             contract: contract.as_ref(),
-            profile: profile.as_deref(),
             receipt,
             validate_receipt: *validate_receipt,
             hosted_verification_repository: hosted_verification_repository.as_deref(),
@@ -122,7 +140,6 @@ pub(super) fn run_with_hosts(
         base,
         stage,
         risk,
-        profile,
         contract,
         route_receipt,
         impact_receipt,
@@ -148,7 +165,6 @@ pub(super) fn run_with_hosts(
             base: base.clone(),
             stage: stage.clone(),
             risk: risk.clone(),
-            profile: profile.clone(),
             contract: contract.clone(),
             route_receipt: route_receipt.clone(),
             impact_receipt: impact_receipt.clone(),
@@ -217,7 +233,27 @@ pub(super) fn run_with_hosts(
             }
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
+        CommandKind::SubmitProjectRule { repo, work_item } => {
+            project_rule_submission::submit(
+                &repo,
+                &work_item,
+                &runtime_context,
+                task_caller.is_some(),
+            )?;
+        }
         CommandKind::Observe { repo } => {
+            if let Some(compatibility) =
+                cockpit_repository::pending_repository_migration(&repo, &runtime_context)
+                    .context("read repository migration state")?
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"compatibility": compatibility})
+                    )?
+                );
+                return Ok(());
+            }
             let (root, observation, changed_paths) =
                 cockpit_repository::observe_project_profile(&repo)
                     .context("observe repository profile inventory")?;
@@ -245,6 +281,10 @@ pub(super) fn run_with_hosts(
             let mut output = serde_json::to_value(observation)?;
             output["evolution"] = serde_json::to_value(evolution)?;
             output["profileUpdateProposal"] = serde_json::to_value(profile_update_proposal)?;
+            output["governanceAssurance"] = serde_json::to_value(
+                cockpit_repository::governance::assurance_projection::observed_governance_assurance(
+                ),
+            )?;
             println!("{}", serde_json::to_string_pretty(&output)?);
         }
         CommandKind::IsolationManifest { .. } => {
@@ -268,6 +308,10 @@ pub(super) fn run_with_hosts(
             list_development_bases,
             non_interactive,
         } => {
+            if !list_development_bases {
+                cockpit_repository::resume_pending_migration(&repo, &runtime_context)
+                    .context("prepare repository attachment")?;
+            }
             repository_setup::attach(
                 &repo,
                 development_base.as_deref(),
@@ -276,6 +320,18 @@ pub(super) fn run_with_hosts(
             )?;
         }
         CommandKind::Status { repo, json: _ } => {
+            if let Some(compatibility) =
+                cockpit_repository::pending_repository_migration(&repo, &runtime_context)
+                    .context("read repository migration state")?
+            {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"compatibility": compatibility})
+                    )?
+                );
+                return Ok(());
+            }
             let repository_status =
                 cockpit_repository::status_with_runtime(&repo, Some(&runtime_context))
                     .context("read repository status")?;
@@ -298,19 +354,21 @@ pub(super) fn run_with_hosts(
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             }
             MigrateCommand::Apply { repo, approved } => {
-                if !approved {
-                    anyhow::bail!(
-                        "migration changes repository state; rerun with --approved after reviewing migrate plan"
-                    )
-                }
-                let receipt = cockpit_repository::apply_migration(&repo, &runtime_context)
-                    .context("apply repository migration")?;
+                let receipt = if approved {
+                    cockpit_repository::apply_migration(&repo, &runtime_context)
+                        .context("apply repository migration")?
+                } else {
+                    cockpit_repository::resume_pending_migration(&repo, &runtime_context)
+                        .context("reconcile recorded repository migration")?
+                        .ok_or_else(|| anyhow::anyhow!("migration changes repository state; rerun with --approved after reviewing migrate plan"))?
+                };
                 println!("{}", serde_json::to_string_pretty(&receipt)?);
             }
         },
         CommandKind::Start {
             repo,
             id,
+            deliverable,
             intent,
             goal,
             scope,
@@ -326,8 +384,13 @@ pub(super) fn run_with_hosts(
             prepare,
             source,
         } => {
-            require_compatible(&repo, &runtime_context)?;
+            let deliverable = deliverable
+                .as_deref()
+                .map(str::parse::<cockpit_protocol::WorkItemDeliverable>)
+                .transpose()
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
             let options = WorkItemStartOptions {
+                deliverable,
                 task_authorization: task_authorization
                     .map(|path| -> anyhow::Result<_> {
                         Ok(serde_json::from_slice(&fs::read(&path)?)?)
@@ -372,8 +435,8 @@ pub(super) fn run_with_hosts(
                 },
                 &runtime_context,
                 task_caller.as_ref(),
-                &schedule_local_cleanup_discovery,
-                Some(&cockpit_agent::hosted_review_api::observe_registered_hosted_handoff),
+                &|repo| schedule_prepared_cleanup(repo, &id, task_caller.as_ref()),
+                None,
             )
             .context("start work item with complete declaration")?;
             let mut output = if prepare {
@@ -769,7 +832,7 @@ pub(super) fn run_with_hosts(
             }
             AuditCommand::Export {
                 repo,
-                output,
+                output: _,
                 filters,
             } => {
                 require_compatible(&repo, &runtime_context)?;
@@ -789,43 +852,6 @@ pub(super) fn run_with_hosts(
                         .context("export filtered audit events")?,
                     )?
                 };
-                if let Some(output) = output {
-                    if let Some(parent) = output.parent() {
-                        std::fs::create_dir_all(parent).context("create audit export parent")?;
-                    }
-                    match std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&output)
-                    {
-                        Ok(mut file) => {
-                            use std::io::Write;
-                            file.write_all(&bytes).context("write audit export")?;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            let existing =
-                                std::fs::read(&output).context("read existing audit export")?;
-                            let same_page = serde_json::from_slice::<
-                                cockpit_protocol::AuditQueryPage,
-                            >(&existing)
-                            .ok()
-                            .zip(
-                                serde_json::from_slice::<cockpit_protocol::AuditQueryPage>(&bytes)
-                                    .ok(),
-                            )
-                            .is_some_and(|(mut old, current)| {
-                                old.as_of = current.as_of.clone();
-                                old == current
-                            });
-                            if existing != bytes && !same_page {
-                                anyhow::bail!(
-                                    "audit export target already exists with different bytes"
-                                )
-                            }
-                        }
-                        Err(error) => return Err(error).context("create audit export"),
-                    }
-                }
                 println!("{}", String::from_utf8(bytes)?);
             }
         },
@@ -2190,14 +2216,14 @@ pub(super) fn run_with_hosts(
             require_compatible(&repo, &runtime_context)?;
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
-            cockpit_mcp::serve_with_repo_and_observers(
+            cockpit_mcp::serve_with_repo_and_cleanup_worker(
                 std::io::BufReader::new(stdin.lock()),
                 stdout.lock(),
                 &repo,
                 &runtime_context,
                 gitlab_host,
                 reopen_observer,
-                schedule_local_cleanup_discovery,
+                schedule_prepared_cleanup,
             )
             .context("serve MCP")?;
         }

@@ -13,19 +13,7 @@ verificationGate: docs_acceptance
 
 # CI Contract-aware quality gates
 
-AI Cockpit uses a resource-aware quality route. The route is dynamic, not a
-promise that every change always runs the most expensive profile:
-
-- `light` is the focused route for documentation-only changes;
-- `standard` adds source/test and workspace checks;
-- `strict` is required for governance, workflow, release-owned, high-risk, and
-  unknown surfaces.
-
-The stage floor and risk escalation can raise a profile. A requested profile
-can only raise the automatic result; it can never lower it. The canonical
-manifest remains the list of commands, while the route receipt binds the
-manifest, Git base/head, changed paths, Contract path/digest, and ordered gate
-IDs.
+Development CI selects checks from the actual Git diff and the dependencies declared in the gate manifest. The route receipt binds the manifest, Git base/head, changed paths, Contract path/digest, and ordered gate IDs. If impact cannot be established, CI expands coverage conservatively rather than reporting a skip. Release independently runs its full required set anew. See [CI and Release evidence](ci-release-evidence.md).
 
 Before enabling this workflow for pull requests, ensure the trusted base
 commit already contains the Rust `__resolve-work-item` command. CI builds
@@ -34,7 +22,7 @@ the resolver used to check itself.
 
 ## Native Rust routing and gates
 
-For a standard or strict pull request with an active Contract, CI runs the
+For a pull request with an active Contract with an active Contract, CI runs the
 read-only Rust gate before repository commands:
 
 ```text
@@ -89,10 +77,7 @@ failures while the pull-request event remains the review authority.
 Pull Request runs share a workflow/PR concurrency group and set
 `cancel-in-progress` only for the Pull Request event. A newer commit therefore
 supersedes an older PR run, while `main` pushes and the immutable release
-workflow are not cancelled by this policy. The dynamic route is planned in a
-small first job; documentation-only (`light`) routes skip the Windows and V1
-oracle jobs, while `standard` and `strict` routes retain them. This is a cost
-selection, not a reduction of the required checks for a selected profile.
+workflow are not cancelled by this policy. The initial job computes the route. The verified platform selection skips Windows and V1 oracle jobs only when they are unaffected; a failed selection keeps the fallback and does not count as a pass.
 
 Before selecting gates, the route inspects an active Work Item Summary when it
 exists. A checkpointed or finish-ready item must have exactly one checkpoint,
@@ -113,6 +98,14 @@ Each ordinary gate command and Cargo package group has a bounded budget. The
 Linux gate step and its enclosing job have separate deadlines in the
 [quality workflow](../../.github/workflows/ci.yml). A timed-out gate fails with
 its ID and diagnostic; dependent gates cannot pass on missing evidence.
+
+On an ordinary pull request, when the exact tested-source plan requires the
+whole workspace because package ownership cannot be proven, Linux repository
+gates and workspace tests run on separate runners. The required check is still
+named `quality`: it publishes complete evidence only after both jobs pass and
+their receipts match the same source, route, workflow run and attempt. Narrow
+package selections and Work Item routes keep their existing checks. Splitting
+the Linux runners does not change independent full Release verification.
 
 If workspace package tests fail, the package receipt records the failed package,
 exit code, and a bounded diagnostic tail, and the gate receipt carries those
@@ -171,16 +164,7 @@ gate depends transitively on that barrier. Failure means blocked dependent
 commands, never passed coverage. Source, manifest, route and command bindings
 remain required; a stale or foreign passed report is not an implicit reuse.
 
-`windows-runtime-suites` has two isolated siblings, `boundaries` and
-`repository-library`, with `max-parallel: 2` and `fail-fast: false`. All thirteen
-original Rust commands execute exactly once, including the complete repository
-library and strict workspace Clippy; no test subset replaces full coverage.
-Each success-only marker binds its suite, repository, run/attempt and original
-source/tested revision receipt. Diagnostic revision uploads still run on failure.
-The stable `windows-runtime` check succeeds only when the entire matrix succeeds
-and both exact same-run artifacts and success markers agree. Missing, failed,
-cancelled or foreign records fail closed; a light route skips the Windows work.
-No test-result cache or new action/credential is introduced.
+`windows-runtime-suites` acquires one Windows runner. It runs the affected `boundaries`, `repository-library-lifecycle`, and `repository-library-remaining` roles in isolated local shards; a second slot is admitted only with measured CPU and memory headroom. With one slot, it still runs every selected role. If platform impact is unavailable, all three roles run. `windows-runtime` requires a current receipt for every selected role and rejects missing, failed, cancelled, or foreign evidence.
 
 Measure benefit only after equivalent real CI runs: compare the same route,
 full command set, runner/toolchain and source/native lane, recording route,
@@ -189,6 +173,21 @@ runner time. Compilation may repeat across isolated suites. Structural
 parallelism is implemented; actual speedup and cost remain unmeasured until
 comparable authorized hosted evidence exists. An active implementation run and
 a documentation-only closeout run are not interchangeable baselines.
+
+## Reading ordinary hosted CI diagnostics
+
+Ordinary Linux quality, Mac workspace roles, and the Windows suite aggregate
+summarize the phases they observed when their native summary tool is
+available. A failure identifies the first **confirmed** failed tracked phase
+in that summary. A skipped, cancelled, or unobserved phase is not a pass.
+When the tested revision is unconfirmed, do not substitute the workflow
+candidate. These summaries guide diagnosis; they neither replace the job receipts nor certify the release.
+
+The committed source gate checks both the Rust setup input and decoded YAML
+`RUSTUP_TOOLCHAIN` overrides at workflow, job, and step scope. An explicit YAML
+override must equal the committed `rust-toolchain.toml` channel; omitting the
+override is valid. This does not restrict the paired Cargo/Rustc selection made
+by the native Mac helper after it verifies its toolchain.
 
 ## Hosted Work Item bootstrap
 

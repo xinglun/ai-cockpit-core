@@ -30,6 +30,11 @@ const CLOSEOUT_RULES: &[&str] = &["closeout_rules"];
 const CLOSEOUT_USE_CASE: &[&str] = &["closeout_use_case"];
 const CLOSEOUT_STORAGE: &[&str] = &["closeout_storage"];
 
+const GOVERNANCE_DOMAIN: &[&str] = &["governance", "domain"];
+const GOVERNANCE_APPLICATION: &[&str] = &["governance", "application"];
+const GOVERNANCE_RUNTIME: &[&str] = &["governance", "runtime"];
+const GOVERNANCE_RUNTIME_TEST: &[&str] = &["governance", "runtime_test"];
+
 fn hardened_boundary(boundary: &[&str]) -> bool {
     matches!(
         boundary,
@@ -38,6 +43,10 @@ fn hardened_boundary(boundary: &[&str]) -> bool {
             | CLOSEOUT_RULES
             | CLOSEOUT_USE_CASE
             | CLOSEOUT_STORAGE
+            | GOVERNANCE_DOMAIN
+            | GOVERNANCE_APPLICATION
+            | GOVERNANCE_RUNTIME
+            | GOVERNANCE_RUNTIME_TEST
     )
 }
 
@@ -69,6 +78,23 @@ fn forbidden_hardened_path(boundary: &[&str], path: &[String]) -> bool {
             concrete_effect || concrete_storage || host_adapter || outer_service || parent_glob
         }
         CLOSEOUT_STORAGE => concrete_effect || host_adapter || has("cockpit_agent"),
+        GOVERNANCE_RUNTIME => outer_service || host_adapter || parent_glob || concrete_effect,
+        GOVERNANCE_RUNTIME_TEST => outer_service || host_adapter,
+        GOVERNANCE_DOMAIN | GOVERNANCE_APPLICATION => {
+            let root = path.first().map(String::as_str);
+            let next = path.get(1).map(String::as_str);
+            match root {
+                Some("std" | "core") => !matches!(next, Some("collections" | "str" | "num")),
+                Some("crate") => !matches!(next, Some("Digest" | "governance")),
+                Some("cockpit_core") if boundary == GOVERNANCE_APPLICATION => !matches!(
+                    next,
+                    Some("Digest" | "governance" | "is_canonical_work_item_id")
+                ),
+                Some(name) if name.starts_with("cockpit_") => true,
+                Some("cap_std" | "libc" | "rustix" | "git2" | "gix" | "tokio" | "reqwest") => true,
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -149,7 +175,115 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
         &[],
         None,
     )?;
-    validate_hardened(repo)
+    validate_hardened(repo)?;
+    validate_governance(repo)
+}
+
+const GOVERNANCE_OWNERS: &[(&str, &[&str], &[&str])] = &[
+    (
+        "cockpit-core",
+        GOVERNANCE_DOMAIN,
+        &[
+            "git_effect_authority",
+            "governance_assurance",
+            "governance_rule_change",
+            "project_rule_draft",
+        ],
+    ),
+    (
+        "cockpit-repository",
+        GOVERNANCE_APPLICATION,
+        &[
+            "audit",
+            "managed_git_effect",
+            "project_rule_draft",
+            "rule_publication",
+        ],
+    ),
+];
+
+fn module_declarations(source: &str) -> Result<Vec<ItemMod>, String> {
+    Ok(syn::parse_file(source)
+        .map_err(|error| format!("parse Rust module: {error}"))?
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) => Some(module),
+            _ => None,
+        })
+        .collect())
+}
+
+fn require_local_governance_module(parent: &[ItemMod], name: &str) -> Result<(), String> {
+    let check = |module: &&ItemMod| module.ident == name;
+    let mut found = parent.iter().filter(check);
+    if found
+        .next()
+        .is_some_and(|module| module.content.is_none() && module.attrs.is_empty())
+        && found.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} must be declared once as an unconditional local governance module"
+        ))
+    }
+}
+
+fn reject_duplicate_governance_owner(
+    root: &Path,
+    declared: &[ItemMod],
+    name: &str,
+) -> Result<(), String> {
+    if declared.iter().any(|module| module.ident == name) {
+        return Err(format!(
+            "{}: {name} must not be declared outside its governance owner",
+            root.display()
+        ));
+    }
+    for leaf in [name.to_owned(), format!("{name}.rs")] {
+        match fs::symlink_metadata(root.join(&leaf)) {
+            Ok(_) => {
+                return Err(format!(
+                    "{}/{leaf}: duplicate governance source; keep only the canonical owner",
+                    root.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}/{leaf}: {error}", root.display())),
+        }
+    }
+    Ok(())
+}
+
+fn validate_governance(repo: &Path) -> Result<(), String> {
+    let read = |path: &Path| {
+        fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    for &(krate, boundary, names) in GOVERNANCE_OWNERS {
+        let root = repo.join("crates").join(krate).join("src");
+        let root_modules = module_declarations(&read(&root.join("lib.rs"))?)?;
+        require_local_governance_module(&root_modules, "governance")?;
+        let context = root.join("governance.rs");
+        let declared = module_declarations(&read(&context)?)?;
+        for name in names {
+            require_local_governance_module(&declared, name)?;
+            reject_duplicate_governance_owner(&root, &root_modules, name)?;
+        }
+        check_file(&context, boundary, &["governance"], Some(repo))?;
+        check_directory(
+            &root.join("governance"),
+            boundary,
+            &["governance"],
+            Some(repo),
+        )?;
+    }
+    let root = repo.join("crates/cockpit-protocol/src");
+    reject_duplicate_governance_owner(
+        &root,
+        &module_declarations(&read(&root.join("lib.rs"))?)?,
+        "governance_rule_change",
+    )
 }
 
 fn check_directory(
@@ -177,7 +311,15 @@ fn check_directory(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| format!("invalid module directory {}", entry.display()))?;
-            check_directory(&entry, boundary, &[module, &[name]].concat(), repo)?;
+            let scope = [module, &[name]].concat();
+            let boundary = if boundary == GOVERNANCE_APPLICATION
+                && scope.as_slice() == ["governance", "runtime"]
+            {
+                GOVERNANCE_RUNTIME
+            } else {
+                boundary
+            };
+            check_directory(&entry, boundary, &scope, repo)?;
         } else if entry.extension().is_some_and(|extension| extension == "rs") {
             let name = entry
                 .file_stem()
@@ -187,10 +329,37 @@ fn check_directory(
             if name != "mod" {
                 scope.push(name);
             }
+            let boundary = if boundary == GOVERNANCE_APPLICATION
+                && scope.as_slice() == ["governance", "runtime"]
+            {
+                GOVERNANCE_RUNTIME
+            } else {
+                boundary
+            };
             check_file(&entry, boundary, &scope, repo)?;
         }
     }
     Ok(())
+}
+
+fn require_runtime_test_attachment(source: &str) -> Result<(), String> {
+    let owners = module_declarations(source)?;
+    let declared = owners
+        .iter()
+        .filter(|module| module.ident == "capacity_native_tests")
+        .collect::<Vec<_>>();
+    if matches!(declared.as_slice(), [module]
+        if module.content.is_none()
+            && matches!(module.attrs.as_slice(), [attr]
+                if attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|name| name == "test")))
+    {
+        Ok(())
+    } else {
+        Err(
+            "governance runtime capacity fixture must remain a single local #[cfg(test)] module"
+                .into(),
+        )
+    }
 }
 
 fn check_file(
@@ -216,6 +385,23 @@ fn check_file(
     }
     let source =
         fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let boundary = if boundary == GOVERNANCE_RUNTIME
+        && relative.as_deref()
+            == Some(
+                "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
+            ) {
+        let parent = path
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("missing runtime test owner")?
+            .join("qualified_local.rs");
+        let declaration = fs::read_to_string(&parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+        require_runtime_test_attachment(&declaration)?;
+        GOVERNANCE_RUNTIME_TEST
+    } else {
+        boundary
+    };
     let referenced = check_source_at(&source, boundary, module, relative.as_deref())
         .map_err(|error| format!("{}: {error}", path.display()))?;
     for (file, name) in referenced {
@@ -313,7 +499,9 @@ impl Check<'_> {
             return;
         }
         if hardened_boundary(self.boundary) {
-            if forbidden_hardened_path(self.boundary, path) {
+            let upward = matches!(self.boundary, GOVERNANCE_DOMAIN | GOVERNANCE_APPLICATION)
+                && path.iter().take_while(|part| *part == "super").count() >= self.module.len();
+            if upward || forbidden_hardened_path(self.boundary, path) {
                 self.violations.insert(path.join("::"));
             }
             return;
@@ -856,6 +1044,54 @@ mod hardened_tests {
     }
 
     #[test]
+    fn governance_runtime_owns_repository_io_but_not_host_execution() {
+        let scope = ["governance", "runtime", "effect"];
+        let source = "use cockpit_git::GitRepository; use std::fs::File;";
+        assert!(check_source(source, GOVERNANCE_RUNTIME, &scope).is_ok());
+        assert!(check_source(source, GOVERNANCE_APPLICATION, &scope).is_err());
+        for outside in [
+            "use std::process::Command;",
+            "use std::net::TcpStream;",
+            "use cockpit_mcp::dispatch;",
+            "use cockpit_cli::dispatch;",
+        ] {
+            assert!(
+                check_source(outside, GOVERNANCE_RUNTIME, &scope).is_err(),
+                "{outside}"
+            );
+        }
+        assert!(require_runtime_test_attachment("#[cfg(test)] mod capacity_native_tests;").is_ok());
+        assert!(require_runtime_test_attachment("mod capacity_native_tests;").is_err());
+        assert!(
+            require_runtime_test_attachment(
+                r#"#[cfg(test)] #[path = "other.rs"] mod capacity_native_tests;"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn exported_intake_admits_only_the_exact_reviewed_module_and_attributes() {
+        let scope = ["governance", "work_item_intake_rule"];
+        let relative = "crates/cockpit-core/src/governance/work_item_intake_rule.rs";
+        let source =
+            include_str!("../../../../cockpit-core/src/governance/work_item_intake_rule.rs");
+        let check = |source: &str, relative: &str| {
+            check_source_at(source, GOVERNANCE_DOMAIN, &scope, Some(relative))
+        };
+        assert!(check(source, relative).is_ok());
+        for replacement in [
+            "#[macro_export(local_inner_macros)]",
+            "#[macro_export]\n#[allow(dead_code)]",
+        ] {
+            let altered = source.replace("#[macro_export]", replacement);
+            assert!(check(&altered, relative).is_err());
+        }
+        assert!(check(&source.replace("0u8", "1u8"), relative).is_err());
+        assert!(check(source, "crates/cockpit-core/src/governance/foreign_rule.rs").is_err());
+    }
+
+    #[test]
     fn composition_scope_admits_only_the_exact_reviewed_pure_rules() {
         let scope = ["collaboration", "composition_scope_rule"];
         let path = "crates/cockpit-repository/src/collaboration/composition_scope_rule.rs";
@@ -869,7 +1105,28 @@ mod hardened_tests {
         let formatted = actual.replace("$common_participant ||", "$common_participant   ||");
         assert!(check(&formatted, &scope, path).is_ok());
         for modified in [
+            actual.replace("$exact_current_claim && $armed && $stable_claim", "$armed"),
+            actual.replace(
+                "$exact_current_claim && $armed && $stable_claim",
+                "$exact_current_claim && $armed && $stable_claim && include!(external_path)",
+            ),
+            actual.replace(
+                "$exact_current_claim && $armed && $stable_claim",
+                "$exact_current_claim && $armed && $stable_claim && std::fs::exists(file!())",
+            ),
             actual.replace("(!$may_have_released || $exact_stop_proof)", "true"),
+            actual.replace(
+                "$parent_absent && $armed && $exact_predecessor",
+                "$parent_absent && $armed",
+            ),
+            actual.replace(
+                "$retained_predecessor && $successor_terminal",
+                "$retained_predecessor",
+            ),
+            actual.replace(
+                "$retained_predecessor && $successor_terminal",
+                "std::process::abort()",
+            ),
             actual.replace(
                 "$common_participant || $conflicting_resource",
                 "$common_participant",
@@ -1166,6 +1423,76 @@ mod hardened_tests {
     }
 
     #[test]
+    fn governance_domain_has_one_owner_in_the_actual_source() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        validate_governance(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_host_or_work_item_authority_and_accepts_value_inputs() {
+        let domain_scope = &["governance", "rule"];
+        let app_scope = &["governance", "managed_git_effect"];
+        for (boundary, scope, source, reason) in [
+            (
+                GOVERNANCE_DOMAIN,
+                domain_scope,
+                "use std::{fs as storage, collections::BTreeSet};",
+                "std::fs",
+            ),
+            (
+                GOVERNANCE_DOMAIN,
+                domain_scope,
+                "use crate::work_item_contract::Contract;",
+                "crate::work_item_contract",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "use cockpit_agent::github_rule_observation as host;",
+                "cockpit_agent::github_rule_observation",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "fn f() { crate::managed_git_effect_audit::open(); }",
+                "crate::managed_git_effect_audit",
+            ),
+            (
+                GOVERNANCE_APPLICATION,
+                app_scope,
+                "fn f() { super::super::workflow(); }",
+                "super::super::workflow",
+            ),
+        ] {
+            let error = check_source(source, boundary, scope).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(
+            check_source(
+                "use crate::Digest; use super::assurance::Evidence;",
+                GOVERNANCE_DOMAIN,
+                domain_scope
+            )
+            .is_ok()
+        );
+        assert!(
+            check_source(
+                "use cockpit_core::governance::Policy; use super::audit::Port;",
+                GOVERNANCE_APPLICATION,
+                app_scope
+            )
+            .is_ok()
+        );
+        assert!(
+            require_local_governance_module(
+                &module_declarations("#[path = \"other.rs\"] mod governance;").unwrap(),
+                "governance"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn gate_selection_includes_every_protected_module() {
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../tests/ci/repository_gate_manifest.json"
@@ -1185,6 +1512,17 @@ mod hardened_tests {
             "crates/cockpit-cli/src/candidate_version.rs",
             "crates/cockpit-cli/src/candidate_version/**",
             "crates/cockpit-release/src/**",
+        ] {
+            assert!(impact.iter().any(|value| value == path), "{path}");
+        }
+        for path in [
+            "crates/cockpit-core/src/lib.rs",
+            "crates/cockpit-core/src/governance.rs",
+            "crates/cockpit-core/src/governance/**",
+            "crates/cockpit-repository/src/lib.rs",
+            "crates/cockpit-repository/src/governance.rs",
+            "crates/cockpit-repository/src/governance/**",
+            "crates/cockpit-protocol/src/lib.rs",
         ] {
             assert!(impact.iter().any(|value| value == path), "{path}");
         }

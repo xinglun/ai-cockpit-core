@@ -178,6 +178,12 @@ pub(super) fn retain_uncertain_cleanup(attempt: &mut CompositionAttempt, reason:
     });
     attempt.cleanup_disposition = CompositionCleanupDisposition::Retained;
     attempt.owned_tree_termination_unknown = true;
+    attempt.execution_outcome = crate::composition_outcome_rule::composition_outcome_after_owned_custody_loss!(
+        attempt.execution_outcome
+    );
+    if attempt.execution_outcome == CompositionExecutionOutcome::Unknown {
+        attempt.execution_evidence_complete = false;
+    }
 }
 
 pub(super) fn set_execution_outcome(attempt: &mut CompositionAttempt) {
@@ -658,11 +664,112 @@ pub(super) fn validate_deferred_cleanup_retry(
     current_receipt: Option<&CompositionSupervisorReceipt>,
     observe_worktree_process: &dyn Fn(&Path) -> Result<Option<u32>, String>,
 ) -> Result<(), String> {
+    let current_receipt = current_receipt
+        .ok_or_else(|| "current formal supervisor receipt is missing".to_string())?;
+    let receipt = previous
+        .supervisor_receipt
+        .as_ref()
+        .ok_or_else(|| "deferred attempt has no supervisor receipt".to_string())?;
+    let current_boot_id = composition_linux_boot_id()
+        .map_err(|error| format!("cannot verify current Linux boot identity: {error}"))?;
+    let target_snapshot_digest = composition_target_snapshot_digest(input)
+        .ok_or_else(|| "current target tree snapshot cannot be observed".to_string())?;
+    if current_receipt.schema_version != 1
+        || current_receipt.backend != CompositionSupervisorBackend::LinuxSubreaper
+        || current_receipt.attempt_id.is_empty()
+        || current_receipt.run_nonce.is_empty()
+        || current_receipt.generation == 0
+        || current_receipt.owner.process_id == 0
+        || current_receipt.owner.start_time_ticks.is_none()
+        || current_receipt.supervisor.process_id == 0
+        || current_receipt.supervisor.start_time_ticks.is_none()
+        || current_receipt.supervisor.process_group_id.is_none()
+        || current_receipt.supervisor.session_id.is_none()
+        || current_composition_process_identity().ok().as_ref() != Some(&current_receipt.supervisor)
+        || current_receipt.linux_boot_id != current_boot_id
+        || current_receipt.runtime_version != input.binding.verifier.runtime_version
+        || current_receipt.runtime_digest != input.binding.verifier.runtime_digest
+        || current_receipt.repository_id != input.binding.repository_id
+        || current_receipt.target_sha != input.binding.target_sha
+        || current_receipt.snapshot_digest != target_snapshot_digest
+        || current_receipt.command_plan_digest != composition_commands_digest(&input.commands)
+        || current_receipt.input_environment_digest != composition_input_environment_digest(input)
+        || current_receipt.execution_records_digest != execution_records_digest(&[])
+        || current_receipt.descendants_reaped_to_echild
+    {
+        return Err("current supervisor receipt does not bind a fresh exact attempt".into());
+    }
+    if receipt.attempt_id == current_receipt.attempt_id
+        || receipt.run_nonce == current_receipt.run_nonce
+    {
+        return Err("current supervisor aliases the deferred predecessor".into());
+    }
+    let (_, worktree) = validate_stopped_deferred_predecessor(
+        previous,
+        input,
+        current_receipt.generation,
+        current_receipt.registered_scope.as_ref(),
+        &current_receipt.environment_digest,
+    )
+    .map_err(|error| error.to_string())?;
+    match observe_worktree_process(&worktree) {
+        Ok(None) => {}
+        Ok(Some(process_id)) => {
+            return Err(format!(
+                "process {process_id} still uses the deferred worktree"
+            ));
+        }
+        Err(_) => {}
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
+pub enum DeferredRetryRefusal {
+    #[error("command effects are outside the safe retry allowlist")]
+    CommandEffectsOutsideAllowlist,
+}
+
+impl DeferredRetryRefusal {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::CommandEffectsOutsideAllowlist => "command_effects_outside_retry_allowlist",
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum DeferredPredecessorProofError {
+    #[error(transparent)]
+    Refused(#[from] DeferredRetryRefusal),
+    #[error("{0}")]
+    Unverified(String),
+}
+
+impl From<String> for DeferredPredecessorProofError {
+    fn from(error: String) -> Self {
+        Self::Unverified(error)
+    }
+}
+
+impl From<&str> for DeferredPredecessorProofError {
+    fn from(error: &str) -> Self {
+        Self::Unverified(error.to_owned())
+    }
+}
+
+pub(super) fn validate_stopped_deferred_predecessor<'a>(
+    previous: &'a CompositionAttempt,
+    input: &CompositionInput,
+    generation: u64,
+    registered_scope: Option<&CompositionRegisteredScope>,
+    environment: &Digest,
+) -> Result<(&'a CompositionSupervisorReceipt, PathBuf), DeferredPredecessorProofError> {
     if !cfg!(target_os = "linux") {
         return Err("reliable deferred-tree retry proof is Linux-only".into());
     }
     if !has_concrete_safe_deferred_retry_effects(input) {
-        return Err("command effects are outside the safe retry allowlist".into());
+        return Err(DeferredRetryRefusal::CommandEffectsOutsideAllowlist.into());
     }
     if previous.schema_version != COMPOSITION_SCHEMA_VERSION
         || previous.binding != input.binding
@@ -700,8 +807,6 @@ pub(super) fn validate_deferred_cleanup_retry(
         return Err("deferred attempt cleanup evidence is incomplete".into());
     }
 
-    let current_receipt = current_receipt
-        .ok_or_else(|| "current formal supervisor receipt is missing".to_string())?;
     let receipt = previous
         .supervisor_receipt
         .as_ref()
@@ -710,39 +815,12 @@ pub(super) fn validate_deferred_cleanup_retry(
         .map_err(|error| format!("cannot verify current Linux boot identity: {error}"))?;
     let target_snapshot_digest = composition_target_snapshot_digest(input)
         .ok_or_else(|| "current target tree snapshot cannot be observed".to_string())?;
-    if current_receipt.schema_version != 1
-        || current_receipt.backend != CompositionSupervisorBackend::LinuxSubreaper
-        || current_receipt.attempt_id.is_empty()
-        || current_receipt.run_nonce.is_empty()
-        || current_receipt.generation == 0
-        || current_receipt.owner.process_id == 0
-        || current_receipt.owner.start_time_ticks.is_none()
-        || current_receipt.supervisor.process_id == 0
-        || current_receipt.supervisor.start_time_ticks.is_none()
-        || current_receipt.supervisor.process_group_id.is_none()
-        || current_receipt.supervisor.session_id.is_none()
-        || current_composition_process_identity().ok().as_ref() != Some(&current_receipt.supervisor)
-        || current_receipt.linux_boot_id != current_boot_id
-        || current_receipt.runtime_version != input.binding.verifier.runtime_version
-        || current_receipt.runtime_digest != input.binding.verifier.runtime_digest
-        || current_receipt.repository_id != input.binding.repository_id
-        || current_receipt.target_sha != input.binding.target_sha
-        || current_receipt.snapshot_digest != target_snapshot_digest
-        || current_receipt.command_plan_digest != composition_commands_digest(&input.commands)
-        || current_receipt.input_environment_digest != composition_input_environment_digest(input)
-        || current_receipt.execution_records_digest != execution_records_digest(&[])
-        || current_receipt.descendants_reaped_to_echild
-    {
-        return Err("current supervisor receipt does not bind a fresh exact attempt".into());
-    }
     if receipt.schema_version != 1
         || receipt.backend != CompositionSupervisorBackend::LinuxSubreaper
         || receipt.attempt_id != previous.attempt_id
         || receipt.run_nonce.is_empty()
-        || receipt.attempt_id == current_receipt.attempt_id
-        || receipt.run_nonce == current_receipt.run_nonce
-        || receipt.generation != current_receipt.generation
-        || receipt.registered_scope != current_receipt.registered_scope
+        || receipt.generation != generation
+        || receipt.registered_scope.as_ref() != registered_scope
         || receipt.owner.process_id == 0
         || receipt.owner.start_time_ticks.is_none()
         || receipt.supervisor.process_id == 0
@@ -760,7 +838,7 @@ pub(super) fn validate_deferred_cleanup_retry(
         || receipt.command_plan_digest != composition_commands_digest(&input.commands)
         || receipt.command_plan_digest != previous.identity.command_digest
         || receipt.input_environment_digest != composition_input_environment_digest(input)
-        || receipt.environment_digest != current_receipt.environment_digest
+        || &receipt.environment_digest != environment
         || receipt.execution_records_digest != execution_records_digest(&previous.execution_records)
         || !receipt.descendants_reaped_to_echild
     {
@@ -809,16 +887,7 @@ pub(super) fn validate_deferred_cleanup_retry(
         return Err("deferred worktree is not registered to the repository".into());
     }
     linux_prior_supervisor_termination_proven(receipt)?;
-    match observe_worktree_process(&worktree) {
-        Ok(None) => {}
-        Ok(Some(process_id)) => {
-            return Err(format!(
-                "process {process_id} still uses the deferred worktree"
-            ));
-        }
-        Err(_) => {}
-    }
-    Ok(())
+    Ok((receipt, worktree))
 }
 
 pub(super) fn has_concrete_safe_deferred_retry_effects(input: &CompositionInput) -> bool {

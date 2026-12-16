@@ -1,7 +1,9 @@
 use crate::{
     CoordinationError, CoordinationStore,
     collaboration::composition_scope_rule::{
-        may_reconcile_composition_scope, scope_custody_needs_review, scopes_require_isolation,
+        can_project_deferred_scope_conflict, may_prepare_deferred_scope_successor,
+        may_reconcile_composition_scope, may_retire_deferred_scope_predecessor,
+        scope_custody_needs_review, scopes_require_isolation,
     },
     composition_egress::CompositionCustodyHandoff,
     evidence_store::{
@@ -203,12 +205,12 @@ impl ScopeStorage {
         }
     }
 
-    fn attempt_lock(&self, attempt: &str) -> Result<Option<File>, CoordinationError> {
+    fn attempt_lock(&self, attempt: &str) -> Result<Option<ScopeAttemptLock>, CoordinationError> {
         let name = format!("{}.lock", key(attempt));
         let file = open_or_create_cap_nofollow(&self.locks, &name, &self.display.join(&name))
             .map_err(observation_error)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(ScopeAttemptLock(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(source)) => {
                 Err(io_error(&self.display.join(&name), source))
@@ -292,12 +294,18 @@ impl ScopeStorage {
     }
 }
 
-pub(crate) fn observe_custody_handoff(
+struct OwnedScopeObservation {
+    storage: ScopeStorage,
+    name: String,
+    original: Vec<u8>,
+    claim: CompositionScopeClaim,
+}
+
+fn observe_owned_scope_claim(
     store: &CoordinationStore,
     owner: &str,
     attempt: &str,
-    exact_stop_proof: impl FnOnce(&CompositionScopeClaim) -> bool,
-) -> Result<Option<CompositionCustodyHandoff>, CoordinationError> {
+) -> Result<Option<OwnedScopeObservation>, CoordinationError> {
     let name = claim_name(attempt);
     let Some(storage) = ScopeStorage::open_existing(store, &name)? else {
         return Ok(None);
@@ -313,6 +321,73 @@ pub(crate) fn observe_custody_handoff(
     if claim.owner_work_item_id != owner {
         return Ok(None);
     }
+    Ok(Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }))
+}
+
+pub(crate) fn observe_deferred_scope_conflict(
+    store: &CoordinationStore,
+    owner: &str,
+    generation: u64,
+    binding: &CompositionBinding,
+    refusal: cockpit_verification::composition::DeferredRetryRefusal,
+    receipt: &CompositionSupervisorReceipt,
+) -> Result<Option<CoordinationError>, CoordinationError> {
+    let Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }) = observe_owned_scope_claim(store, owner, &receipt.attempt_id)?
+    else {
+        return Ok(None);
+    };
+    let current = CompositionScopeClaim::footprint(
+        store,
+        owner,
+        generation,
+        receipt.attempt_id.clone(),
+        receipt.run_nonce.clone(),
+        binding.clone(),
+    )?;
+    let exact = claim == current && claim.matches_receipt(receipt);
+    if !exact {
+        return Ok(None);
+    }
+    let parent_absent = storage.existing_owner_lock_is_available(&claim.attempt_id)?;
+    let armed = storage.may_have_released(&claim)?;
+    if !can_project_deferred_scope_conflict!(exact, armed, storage.read(&name)? == original) {
+        return Ok(None);
+    }
+    Ok(Some(CoordinationError::CompositionScopeConflict {
+        subject: format!("participant {owner}"),
+        owning_work_item_id: claim.owner_work_item_id,
+        owning_attempt_id: claim.attempt_id,
+        owning_worktree: claim.owner_worktree,
+        deferred_retry_refusal: Some(refusal),
+        human_action_required: scope_custody_needs_review!(parent_absent, armed, false),
+    }))
+}
+
+pub(crate) fn observe_custody_handoff(
+    store: &CoordinationStore,
+    owner: &str,
+    attempt: &str,
+    exact_stop_proof: impl FnOnce(&CompositionScopeClaim) -> bool,
+) -> Result<Option<CompositionCustodyHandoff>, CoordinationError> {
+    let Some(OwnedScopeObservation {
+        storage,
+        name,
+        original,
+        claim,
+    }) = observe_owned_scope_claim(store, owner, attempt)?
+    else {
+        return Ok(None);
+    };
     let parent_absent = storage.existing_owner_lock_is_available(attempt)?;
     let armed = storage.may_have_released(&claim)?;
     if storage.read(&name)? != original {
@@ -331,12 +406,21 @@ pub(crate) fn observe_custody_handoff(
     )))
 }
 
+struct ScopeAttemptLock(File);
+
+impl Drop for ScopeAttemptLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub(crate) struct CompositionScopeLease<'a> {
     store: &'a CoordinationStore,
     storage: ScopeStorage,
     claim: CompositionScopeClaim,
-    _attempt_lock: File,
+    _attempt_lock: ScopeAttemptLock,
     _compatibility_lock: File,
+    deferred_predecessor: Option<(CompositionScopeClaim, ScopeAttemptLock)>,
 }
 
 impl<'a> CompositionScopeLease<'a> {
@@ -349,12 +433,37 @@ impl<'a> CompositionScopeLease<'a> {
         binding: CompositionBinding,
         exact_stop_proof: impl Fn(&CompositionScopeClaim) -> bool,
     ) -> Result<Self, CoordinationError> {
+        Self::begin_with_deferred_predecessor(
+            store,
+            owner,
+            generation,
+            attempt_id,
+            run_nonce,
+            binding,
+            (exact_stop_proof, None),
+        )
+    }
+
+    pub(crate) fn begin_with_deferred_predecessor(
+        store: &'a CoordinationStore,
+        owner: &str,
+        generation: u64,
+        attempt_id: String,
+        run_nonce: String,
+        binding: CompositionBinding,
+        proofs: (
+            impl Fn(&CompositionScopeClaim) -> bool,
+            Option<&CompositionSupervisorReceipt>,
+        ),
+    ) -> Result<Self, CoordinationError> {
+        let (exact_stop_proof, deferred_successor) = proofs;
         let compatibility = store.try_begin_composition_compatibility()?;
         store.with_lock(|| {
             let storage = ScopeStorage::open(store)?;
             let claim = CompositionScopeClaim::footprint(
                 store, owner, generation, attempt_id, run_nonce, binding,
             )?;
+            let mut deferred_predecessor = None;
             for occupied in storage.claims()? {
                 let Some(conflict) = claim.conflict(&occupied) else {
                     continue;
@@ -362,6 +471,17 @@ impl<'a> CompositionScopeLease<'a> {
                 let attempt_lock = storage.attempt_lock(&occupied.attempt_id)?;
                 let armed = storage.may_have_released(&occupied)?;
                 let parent_absent = attempt_lock.is_some();
+                let exact_predecessor = deferred_successor
+                    .is_some_and(|receipt| occupied.matches_receipt(receipt))
+                    && occupied.owner_work_item_id == owner
+                    && occupied.binding == claim.binding
+                    && deferred_predecessor.is_none();
+                if may_prepare_deferred_scope_successor!(parent_absent, armed, exact_predecessor)
+                    && let Some(lock) = attempt_lock
+                {
+                    deferred_predecessor = Some((occupied, lock));
+                    continue;
+                }
                 let exact_stop = parent_absent && armed && exact_stop_proof(&occupied);
                 if may_reconcile_composition_scope!(parent_absent, armed, exact_stop) {
                     storage.remove(&occupied)?;
@@ -371,6 +491,7 @@ impl<'a> CompositionScopeLease<'a> {
                         owning_work_item_id: occupied.owner_work_item_id,
                         owning_attempt_id: occupied.attempt_id,
                         owning_worktree: occupied.owner_worktree,
+                        deferred_retry_refusal: None,
                         human_action_required: scope_custody_needs_review!(
                             parent_absent,
                             armed,
@@ -389,6 +510,7 @@ impl<'a> CompositionScopeLease<'a> {
                 claim,
                 _attempt_lock: attempt_lock,
                 _compatibility_lock: compatibility,
+                deferred_predecessor,
             })
         })
     }
@@ -428,7 +550,23 @@ impl<'a> CompositionScopeLease<'a> {
     }
 
     pub(crate) fn finish(self) -> Result<(), CoordinationError> {
-        self.store.with_lock(|| self.storage.remove(&self.claim))
+        self.finish_successor(false)
+    }
+
+    pub(crate) fn finish_successor(
+        self,
+        retire_predecessor: bool,
+    ) -> Result<(), CoordinationError> {
+        self.store.with_lock(|| {
+            if may_retire_deferred_scope_predecessor!(
+                self.deferred_predecessor.is_some(),
+                retire_predecessor
+            ) && let Some((predecessor, _lock)) = &self.deferred_predecessor
+            {
+                self.storage.remove(predecessor)?;
+            }
+            self.storage.remove(&self.claim)
+        })
     }
 }
 

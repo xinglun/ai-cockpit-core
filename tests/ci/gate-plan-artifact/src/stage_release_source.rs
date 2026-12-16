@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     ffi::OsStr,
-    io::{self, Read, Seek},
+    io::{self, Read, Seek, Write},
     path::Path,
     process::Command,
 };
@@ -18,10 +18,8 @@ const RUNTIME: &str = "ai-cockpit";
 const SHADOW: &str = "cockpit-runtime-shadow-policy";
 const OBSERVER: &str = "cockpit-process-observer-test-runner";
 const FAILURE_RECEIPT: &str = "release-source-quality-failure.json";
-const SOURCE_QUALITY_FAILURE: &str = concat!(
-    r#"{"schemaVersion":1,"kind":"release_source_quality_failure","state":"failed","failureCode":"source_quality_failed"}"#,
-    "\n"
-);
+#[path = "release_source_failure_diagnostics.rs"]
+mod release_source_failure_diagnostics;
 
 fn main() {
     if let Err(error) = run() {
@@ -50,21 +48,46 @@ fn run() -> Result<()> {
 fn record_source_quality_failure(root: &Path) -> Result<()> {
     let workspace = Dir::open_ambient_dir(root, ambient_authority())?;
     let output = directory(&directory(&workspace, "release-source")?, "target")?;
-    let receipt = SOURCE_QUALITY_FAILURE.as_bytes();
+    let mut receipt = serde_json::to_vec(&release_source_failure_diagnostics::observe(
+        &workspace, &output,
+    ))?;
+    receipt.push(b'\n');
+    store_failure_receipt(&output, &receipt)
+}
+
+fn store_failure_receipt(output: &Dir, receipt: &[u8]) -> Result<()> {
+    let check_existing = || {
+        ensure!(
+            release_source_failure_diagnostics::bounded(
+                output,
+                FAILURE_RECEIPT,
+                receipt.len() as u64,
+            )
+            .as_deref()
+                == Some(receipt),
+            "source quality failure receipt conflicts with existing evidence"
+        );
+        Ok(())
+    };
     match output.symlink_metadata(FAILURE_RECEIPT) {
-        Ok(_) => {
-            let mut existing = Vec::new();
-            regular(&output, FAILURE_RECEIPT)?
-                .take((receipt.len() + 1) as u64)
-                .read_to_end(&mut existing)?;
-            ensure!(
-                existing == receipt,
-                "source quality failure receipt conflicts with existing evidence"
-            );
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            publish(&mut &*receipt, &output, FAILURE_RECEIPT, false)
+        Ok(_) => return check_existing(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let temporary = format!(".{FAILURE_RECEIPT}.{}.pending", std::process::id());
+    let mut file = output.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
+    let staged = (|| {
+        file.write_all(receipt)?;
+        file.sync_all()?;
+        output.hard_link(&temporary, output, FAILURE_RECEIPT)
+    })();
+    drop(file);
+    let cleaned = output.remove_file(&temporary);
+    match staged {
+        Ok(()) => Ok(cleaned?),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            cleaned?;
+            check_existing()
         }
         Err(error) => Err(error.into()),
     }

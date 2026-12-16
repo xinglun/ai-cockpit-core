@@ -351,6 +351,8 @@ fn cli_direct_merge_plan_round_trips_through_recovery_and_finalize() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",
@@ -581,6 +583,8 @@ fn exercise_post_merge_sync_closeout(combined: bool, schema_version: u32) {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",
@@ -1316,6 +1320,8 @@ fn runtime_close_requires_explicit_resource_finalization_receipt() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 "WI-FINALIZATION",
                 "--intent",
@@ -1574,6 +1580,8 @@ fn runtime_accepts_explicitly_abandoned_unmerged_cleanup() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",
@@ -1778,6 +1786,8 @@ fn cli_appends_governance_bound_merge_observation_and_cleanup() {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--id",
                 id,
                 "--intent",

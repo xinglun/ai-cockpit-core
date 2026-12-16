@@ -12,6 +12,31 @@ fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn missing_platform_impact_fails_without_publishing_a_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cockpit-ci-revision-binding"))
+        .current_dir(root.path())
+        .env("GITHUB_WORKSPACE", root.path())
+        .env("GITHUB_OUTPUT", root.path().join("workflow-output"))
+        .arg("--reject-missing-platform-impact")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Platform selection was not verified"),
+        "{output:?}"
+    );
+    assert!(
+        !root
+            .path()
+            .join("target/ci-platform-selection.json")
+            .exists()
+    );
+    assert!(!root.path().join("workflow-output").exists());
+}
+
+#[test]
 fn revision_binding_keeps_the_pr_and_push_lineage_checks() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
@@ -22,6 +47,12 @@ fn revision_binding_keeps_the_pr_and_push_lineage_checks() {
         &repo,
         &["config", "user.email", "revision-fixture@example.invalid"],
     );
+    fs::write(
+        repo.join(".gitignore"),
+        include_str!("../../../../.gitignore"),
+    )
+    .unwrap();
+    git(&repo, &["add", ".gitignore"]);
     git(&repo, &["commit", "--allow-empty", "-qm", "base"]);
     let base = git(&repo, &["rev-parse", "HEAD"]);
     let tree = git(&repo, &["rev-parse", "HEAD^{tree}"]);
@@ -75,6 +106,15 @@ fn revision_binding_keeps_the_pr_and_push_lineage_checks() {
             "ci-revision-binding-macos.json"
         });
         let receipt = receipt.is_file().then(|| {
+            if mode == ["--mac-workspace"] {
+                assert_eq!(git(&repo, &["status", "--porcelain=v1"]), "");
+                fs::write(repo.join("unrelated.json"), "{}").unwrap();
+                assert_eq!(
+                    git(&repo, &["status", "--porcelain=v1"]),
+                    "?? unrelated.json"
+                );
+                fs::remove_file(repo.join("unrelated.json")).unwrap();
+            }
             let bytes = fs::read(&receipt).unwrap();
             fs::remove_file(&receipt).unwrap();
             serde_json::from_slice::<Value>(&bytes).unwrap()
@@ -295,7 +335,7 @@ fn shared_tested_impact_receipt_binds_the_exact_run_and_distinguishes_unknown() 
     fs::create_dir(repo.join("target")).unwrap();
     let route = json!({
         "headRevision": after, "baseRevision": before, "stage": "merge",
-        "selectedProfile": "strict", "contractPath": null, "manifestDigest": manifest_digest,
+        "contractPath": null, "manifestDigest": manifest_digest,
     });
     let route_path = repo.join("target/quality-route.json");
     fs::write(&route_path, serde_json::to_vec(&route).unwrap()).unwrap();
@@ -334,6 +374,15 @@ fn shared_tested_impact_receipt_binds_the_exact_run_and_distinguishes_unknown() 
             .output()
             .unwrap()
     };
+    let bound = run("--quality", "1");
+    assert!(bound.status.success(), "{bound:?}");
+    assert_eq!(
+        fs::read_to_string(&output).unwrap(),
+        format!(
+            "base_revision={before}\nhead_revision={after}\ntested_revision={after}\nstage=merge\ncontract_path=\nlane=ordinary\n"
+        )
+    );
+    fs::write(&output, "").unwrap();
     let emitted = run("--record-tested-impact", "1");
     assert!(emitted.status.success(), "{emitted:?}");
     let file = repo.join("target/ci-tested-impact.json");
@@ -695,10 +744,15 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         let after = git(&repo, &["rev-parse", "HEAD"]);
         fs::write(&event, json!({"before":base,"after":after}).to_string()).unwrap();
         fs::write(&outputs, "").unwrap();
-        fs::write(repo.join("target/quality-route.json"), json!({
-            "headRevision":after,"baseRevision":base,"stage":"merge","selectedProfile":"standard",
-            "risk":"low","contractPath":null,"manifestDigest":digest
-        }).to_string()).unwrap();
+        fs::write(
+            repo.join("target/quality-route.json"),
+            json!({
+                "headRevision":after,"baseRevision":base,"stage":"merge",
+                "risk":"low","contractPath":null,"manifestDigest":digest
+            })
+            .to_string(),
+        )
+        .unwrap();
         let output = invoke("--record-tested-impact", &after, "1");
         assert!(output.status.success(), "{output:?}");
         let stale = invoke("--select-platform-impact", &after, "2");
@@ -711,12 +765,24 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         let measured: Value = serde_json::from_slice(&fs::read(&impact).unwrap()).unwrap();
         assert_eq!(measured["observation"]["state"], "confirmed");
         assert_eq!(measured["observation"]["baseRevision"], base);
-        assert_eq!(measured["observation"]["changes"].as_array().unwrap().len(), changed_paths);
+        assert_eq!(
+            measured["observation"]["changes"].as_array().unwrap().len(),
+            changed_paths
+        );
         assert_eq!(value["testedImpactDigest"], measured["receiptDigest"]);
         assert_eq!(value["testedRevision"], after);
         assert_eq!(value["testedTree"], measured["testedTree"]);
         assert_eq!(value["runAttempt"], "1");
         assert_eq!(value["selection"]["full"], expect_full);
+        if expect_full {
+            assert!(
+                value["fallbackReason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+        } else {
+            assert!(value["fallbackReason"].is_null());
+        }
         assert_eq!(value["selection"]["windowsBoundaries"], expect_full);
         assert_eq!(
             value["selection"]["macWorkspace"], false,
@@ -724,7 +790,7 @@ fn verified_platform_selection_requires_current_run_and_unchanged_protected_poli
         );
         let written = fs::read_to_string(&outputs).unwrap();
         let suites = if expect_full {
-            r#"windows=["boundaries","repository-library"]"#
+            r#"windows=["boundaries","repository-library-lifecycle","repository-library-remaining"]"#
         } else {
             "windows=[]"
         };

@@ -1,9 +1,18 @@
+#[cfg(test)]
+#[path = "scheduler_admission_tests.rs"]
+mod scheduler_admission_tests;
+
 use super::*;
 
 #[path = "fresh_reuse_receipt_rule.rs"]
 mod fresh_reuse_receipt_rule;
 
 use fresh_reuse_receipt_rule::fresh_reuse_receipt_observation_admissible;
+
+#[path = "full_budget_admission_rule.rs"]
+mod full_budget_admission_rule;
+
+use full_budget_admission_rule::full_budget_admission;
 
 pub fn execute_bounded(
     commands: Vec<VerificationCommand>,
@@ -95,6 +104,8 @@ pub struct VerificationSupervisorLaunch {
     pub(super) arguments: Vec<String>,
     pub(super) cleanup_context: Option<SupervisorCleanupContext>,
     pub(super) task_output_capture: Option<TaskOutputCaptureConfig>,
+    pub(super) owner_deadline: Option<Instant>,
+    order_full_budget_reservations: bool,
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) extra_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
 }
@@ -106,6 +117,8 @@ impl VerificationSupervisorLaunch {
             arguments,
             cleanup_context: None,
             task_output_capture: None,
+            owner_deadline: None,
+            order_full_budget_reservations: false,
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
             extra_environment: Vec::new(),
         }
@@ -117,6 +130,17 @@ impl VerificationSupervisorLaunch {
         #[cfg(not(target_os = "linux"))]
         let executable = std::env::current_exe()?;
         Ok(Self::new(executable, arguments))
+    }
+
+    #[cfg(unix)]
+    pub fn with_owner_deadline(mut self, deadline: Instant) -> Self {
+        self.owner_deadline = Some(deadline);
+        self
+    }
+
+    pub fn with_ordered_full_budget_reservations(mut self) -> Self {
+        self.order_full_budget_reservations = true;
+        self
     }
 
     pub fn with_process_cleanup_context(
@@ -396,10 +420,11 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
     }
     let has_execution = !commands.is_empty();
     let worker_count = max_workers.min(commands.len().max(1));
-    let scheduler = Arc::new((
-        Mutex::new(SchedulerState::new(commands, max_resource_units)),
-        Condvar::new(),
-    ));
+    let mut state = SchedulerState::new(commands, max_resource_units);
+    state.order_full_budget_reservations = process_supervisor
+        .as_ref()
+        .is_some_and(|launch| launch.order_full_budget_reservations);
+    let scheduler = Arc::new((Mutex::new(state), Condvar::new()));
     let mut workers = Vec::with_capacity(worker_count);
     for _ in 0..worker_count {
         let scheduler = Arc::clone(&scheduler);
@@ -570,6 +595,7 @@ pub(super) struct SchedulerState {
     pub(super) total: usize,
     pub(super) resource_budget: usize,
     pub(super) reserved_resources: usize,
+    order_full_budget_reservations: bool,
     pub(super) cleanup_uncertain: bool,
     pub(super) metrics: RuntimeMetrics,
 }
@@ -614,6 +640,7 @@ impl SchedulerState {
             total,
             resource_budget,
             reserved_resources: 0,
+            order_full_budget_reservations: false,
             cleanup_uncertain: false,
             metrics: RuntimeMetrics::new(),
         }
@@ -623,13 +650,27 @@ impl SchedulerState {
         if self.cleanup_uncertain {
             return None;
         }
-        let position = self.ready.iter().position(|id| {
-            self.commands.get(id).is_some_and(|command| {
-                self.reserved_resources
-                    .saturating_add(command.resource_weight)
-                    <= self.resource_budget
-            })
-        })?;
+        let available = self.resource_budget.saturating_sub(self.reserved_resources);
+        let mut position = None;
+        for (index, id) in self.ready.iter().enumerate() {
+            let Some(command) = self.commands.get(id) else {
+                continue;
+            };
+            let (reserve, drain) = full_budget_admission!(
+                self.order_full_budget_reservations,
+                command.resource_weight,
+                available,
+                self.resource_budget
+            );
+            if reserve {
+                position = Some(index);
+                break;
+            }
+            if drain {
+                return None;
+            }
+        }
+        let position = position?;
         let id = self.ready.remove(position)?;
         let command = self.commands.remove(&id)?;
         self.reserved_resources = self

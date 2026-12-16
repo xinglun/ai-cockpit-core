@@ -512,7 +512,7 @@ fn post_merge_layout_fixture_for_base(
             "https://github.com/example/ai-cockpit-fixture/pull/9002",
         )
     };
-    if (base_remote, base_branch) != ("origin", "main") {
+    if schema_version == 4 || (base_remote, base_branch) != ("origin", "main") {
         let fetch_url = source_pr_url
             .split_once(if gitlab {
                 "/-/merge_requests/"
@@ -1052,13 +1052,19 @@ fn post_merge_layout_fixture_for_base(
 
 #[test]
 fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
+    for (remote, branch) in [("origin", "main"), ("upstream", "develop")] {
+        github_v4_configured_target(remote, branch);
+    }
+}
+
+fn github_v4_configured_target(remote: &str, branch: &str) {
     let (fixture, root, _, receipt, runtime) =
-        post_merge_layout_fixture_for_base(4, false, false, false, true, ("upstream", "develop"));
+        post_merge_layout_fixture_for_base(4, false, false, false, true, (remote, branch));
     let id = &receipt.work_item_id;
     let context = receipt.resource_context.as_ref().unwrap();
     assert_eq!(
         (&*context.base_remote, &*context.base_branch),
-        ("upstream", "develop")
+        (remote, branch)
     );
 
     let input = fixture.path().join("configured-v4-resource-input.json");
@@ -1081,23 +1087,38 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "remote",
             "set-url",
-            "upstream",
+            remote,
             "https://github.com/example/other-project",
         ],
     );
     refused();
-    git(&root, &["remote", "set-url", "upstream", good]);
-    git(&root, &["config", "--add", "remote.upstream.url", good]);
+    git(&root, &["remote", "set-url", remote, good]);
+    git(
+        &root,
+        &["config", "--add", &format!("remote.{remote}.url"), good],
+    );
     refused();
     git(
         &root,
-        &["config", "--replace-all", "remote.upstream.url", good],
+        &[
+            "config",
+            "--replace-all",
+            &format!("remote.{remote}.url"),
+            good,
+        ],
     );
 
-    let target = "refs/remotes/upstream/develop";
+    let target = &format!("refs/remotes/{remote}/{branch}");
     let tip = git(&root, &["rev-parse", target]);
     git(&root, &["update-ref", "-d", target]);
-    git(&root, &["update-ref", "refs/remotes/origin/develop", &tip]);
+    git(
+        &root,
+        &[
+            "update-ref",
+            &format!("refs/remotes/foreign/{branch}"),
+            &tip,
+        ],
+    );
     refused();
     git(
         &root,
@@ -1111,8 +1132,8 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "config",
             "--replace-all",
-            "remote.upstream.fetch",
-            "+refs/heads/other:refs/remotes/upstream/develop",
+            &format!("remote.{remote}.fetch"),
+            &format!("+refs/heads/other:{target}"),
         ],
     );
     refused();
@@ -1121,8 +1142,8 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "config",
             "--replace-all",
-            "remote.upstream.fetch",
-            "+refs/heads/develop:refs/remotes/upstream/develop",
+            &format!("remote.{remote}.fetch"),
+            &format!("+refs/heads/{branch}:{target}"),
         ],
     );
     assert_eq!(
@@ -1136,7 +1157,7 @@ fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
         &[
             "remote",
             "set-url",
-            "upstream",
+            remote,
             "https://github.com/example/other-project",
         ],
     );
@@ -2972,70 +2993,98 @@ fn post_merge_layout_historical_checkout_pins_byte_preserving_git_configuration(
     }
 }
 
+fn long_spaced_checkout_path(parent: &Path) -> PathBuf {
+    let mut directory = parent.canonicalize().unwrap();
+    let leaf = "local repository with spaces";
+    while directory.join(leaf).as_os_str().len() <= 260 {
+        directory.push("long local path with spaces repeated in fixture");
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    let checkout = directory.canonicalize().unwrap().join(leaf);
+    assert!(checkout.as_os_str().len() > 260);
+    checkout
+}
+
 #[test]
 fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     let fixture = post_merge_history_fixture();
     let root = fixture.path();
     let revision = git(root, &["rev-parse", "HEAD"]);
+    let expected_tree = git(root, &["rev-parse", "HEAD^{tree}"]);
     let first = super::materialize_git_revision(root, &revision).unwrap();
+    assert!(root.canonicalize().unwrap().as_os_str().len() <= 200);
+    let first_alternate = first.repository.join(".git/objects/info/alternates");
+    assert!(
+        first_alternate.is_file(),
+        "short sources retain their existing shared checkout"
+    );
+    git(&first.repository, &["repack", "-a", "-d"]);
+    std::fs::remove_file(first_alternate).unwrap();
+    assert_eq!(git(&first.repository, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(
+        git(&first.repository, &["rev-parse", "HEAD^{tree}"]),
+        expected_tree
+    );
+    let head_bytes = std::fs::read(first.repository.join(".git/HEAD")).unwrap();
+    let original_bytes = std::fs::read(first.repository.join("source.txt")).unwrap();
     let checkout_parent = first.repository.parent().expect("checkout parent");
-    let long_parent = checkout_parent
-        .join("long local path ".repeat(6).trim_end())
-        .join("nested path ".repeat(8).trim_end());
-    std::fs::create_dir_all(&long_parent).unwrap();
-    let spaced = long_parent.join("local repository with spaces");
+    let spaced = long_spaced_checkout_path(checkout_parent);
     std::fs::rename(&first.repository, &spaced).unwrap();
     let canonical = std::fs::canonicalize(&spaced).unwrap();
     assert!(canonical.as_os_str().len() > 260);
+    assert!(!canonical.join(".git/objects/info/alternates").exists());
+    #[cfg(not(windows))]
     let (cwd, source_argument) = super::historical_clone_location(&canonical).unwrap();
-    assert!(source_argument.is_relative());
-    assert_eq!(
-        std::fs::canonicalize(cwd.join(&source_argument)).unwrap(),
-        canonical
-    );
-    #[cfg(windows)]
-    assert!(cwd.as_os_str().len() <= 200);
-    let nested = super::materialize_git_revision(&canonical, &revision);
-    #[cfg(windows)]
-    if nested.is_err() {
-        diagnose_long_local_clone(
-            &cwd,
-            &source_argument,
-            &canonical,
-            checkout_parent,
-            &revision,
+    #[cfg(not(windows))]
+    {
+        assert!(source_argument.is_relative());
+        assert_eq!(
+            std::fs::canonicalize(cwd.join(&source_argument)).unwrap(),
+            canonical
         );
     }
-    let nested = nested.unwrap();
-    assert_eq!(git(&nested.repository, &["rev-parse", "HEAD"]), revision);
-    #[cfg(windows)]
-    let source_identity = String::from_utf8(
-        super::windows_metadata_output(
-            &canonical,
-            &[
-                std::ffi::OsStr::new("rev-parse"),
-                std::ffi::OsStr::new("HEAD"),
-                std::ffi::OsStr::new("HEAD^{tree}"),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    #[cfg(not(windows))]
-    let source_identity = format!(
-        "{}\n{}",
-        git(&cwd, &["rev-parse", "HEAD"]),
-        git(&cwd, &["rev-parse", "HEAD^{tree}"])
-    );
-    let mut source_lines = source_identity.lines();
-    assert_eq!(source_lines.next(), Some(revision.as_str()));
     assert_eq!(
-        Some(git(&nested.repository, &["rev-parse", "HEAD^{tree}"])).as_deref(),
-        source_lines.next()
+        std::fs::read(canonical.join(".git/HEAD")).unwrap(),
+        head_bytes
+    );
+    assert_eq!(
+        std::fs::read(canonical.join("source.txt")).unwrap(),
+        original_bytes
+    );
+    let imported_path = fixture.path().join(".git");
+    let removed = fixture.path().join("original-git-unavailable");
+    std::fs::rename(imported_path, removed).unwrap();
+    let nested = super::materialize_git_revision(&canonical, &revision)
+        .expect("materialize historical HEAD from the exact physical long path");
+    assert!(
+        !nested
+            .repository
+            .join(".git/objects/info/alternates")
+            .exists()
+    );
+    let invalid = match super::materialize_git_revision(&canonical, "HEAD") {
+        Ok(_) => panic!("historical transport accepted a mutable revision"),
+        Err(error) => error,
+    };
+    assert!(invalid.to_string().contains("exact object ID"));
+    let missing = "1".repeat(revision.len());
+    let missing = match super::materialize_git_revision(&canonical, &missing) {
+        Ok(_) => panic!("historical transport accepted a missing object"),
+        Err(error) => error,
+    };
+    assert!(missing.to_string().contains("export exact objects"));
+    assert_eq!(git(&nested.repository, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(
+        git(&nested.repository, &["rev-parse", "HEAD^{tree}"]),
+        expected_tree
     );
     assert_eq!(
         std::fs::read(nested.repository.join("source.txt")).unwrap(),
-        std::fs::read(canonical.join("source.txt")).unwrap()
+        original_bytes
+    );
+    assert_eq!(
+        std::fs::read(canonical.join(".git/HEAD")).unwrap(),
+        head_bytes
     );
     assert!(
         super::materialize_git_revision(
@@ -3047,263 +3096,54 @@ fn post_merge_layout_nested_checkout_uses_local_paths_with_spaces() {
     );
 }
 
-#[cfg(windows)]
-fn diagnose_long_local_clone(
-    cwd: &Path,
-    native: &Path,
-    source: &Path,
-    directory: &Path,
-    revision: &str,
-) {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    let units: Vec<u16> = native
-        .as_os_str()
-        .encode_wide()
-        .map(|unit| {
-            if unit == u16::from(b'\\') {
-                u16::from(b'/')
-            } else {
-                unit
-            }
-        })
-        .collect();
-    let slashes = PathBuf::from(std::ffi::OsString::from_wide(&units));
-    assert_eq!(std::fs::canonicalize(cwd.join(&slashes)).unwrap(), source);
-    eprintln!(
-        "long clone diagnostic: cwd_units={} source_units={} relative_units={} git_head_read={:?}",
-        cwd.as_os_str().encode_wide().count(),
-        source.as_os_str().encode_wide().count(),
-        native.as_os_str().encode_wide().count(),
-        std::fs::read(source.join(".git/HEAD")).map(|bytes| bytes.len())
+#[test]
+fn post_merge_layout_preserves_existing_short_linked_source() {
+    let source = post_merge_history_fixture();
+    let linked = source.path().join("linked");
+    let revision = git(source.path(), &["rev-parse", "HEAD"]);
+    git(
+        source.path(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            &revision,
+        ],
     );
-    let report_from = |label: &str, mut command: Command, process_cwd: &Path| {
-        let started = std::time::Instant::now();
-        command
-            .current_dir(process_cwd)
-            .stdin(std::process::Stdio::null())
-            .env("GIT_TRACE", "1");
-        match command.output() {
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                eprintln!(
-                    "long clone probe {label}: elapsed_ms={} exit_code={:?} stdout_bytes={} stderr_bytes={} upload_pack_seen={} enter_repo_rejected={} path_too_long={} permission_denied={}",
-                    started.elapsed().as_millis(),
-                    output.status.code(),
-                    output.stdout.len(),
-                    output.stderr.len(),
-                    stderr.contains("git-upload-pack") || stderr.contains("git upload-pack"),
-                    stderr.contains("does not appear to be a git repository"),
-                    stderr.contains("Filename too long") || stderr.contains("File name too long"),
-                    stderr.contains("Permission denied")
-                );
-                if let Some(fatal) = stderr.lines().find(|line| line.starts_with("fatal:")) {
-                    let redacted = fatal
-                        .split(char::from(39))
-                        .enumerate()
-                        .map(|(index, part)| if index % 2 == 0 { part } else { "<path>" })
-                        .collect::<Vec<_>>()
-                        .join("'");
-                    eprintln!("long clone probe {label}: fatal_template={redacted}");
-                }
-                drop(stderr);
-                Some(output)
-            }
-            Err(error) => {
-                eprintln!(
-                    "long clone probe {label}: elapsed_ms={} spawn_error={error:?}",
-                    started.elapsed().as_millis()
-                );
-                None
-            }
-        }
-    };
-    let report = |label: &str, command: Command| {
-        let _ = report_from(label, command, cwd);
-    };
-    for (label, argument) in [("native", native), ("forward-slash", slashes.as_path())] {
-        let mut discover = Command::new("git");
-        discover
-            .args(["-c", "core.longpaths=true", "-C"])
-            .arg(argument)
-            .args(["rev-parse", "--absolute-git-dir", "HEAD"]);
-        report(&format!("discover-{label}"), discover);
-        let mut clone = Command::new("git");
-        clone
-            .args([
-                "-c",
-                "core.longpaths=true",
-                "clone",
-                "--quiet",
-                "--shared",
-                "--local",
-                "--no-checkout",
-                "--config",
-                "core.autocrlf=false",
-                "--config",
-                "core.longpaths=true",
-                "--",
-            ])
-            .arg(argument)
-            .arg(directory.join(format!("diagnostic-{label}")));
-        report(&format!("clone-{label}"), clone);
-    }
-    for strict in [false, true] {
-        let mut upload = Command::new("git");
-        upload.args([
-            "-c",
-            "core.longpaths=true",
-            "upload-pack",
-            "--stateless-rpc",
-            "--advertise-refs",
-        ]);
-        if strict {
-            upload.arg("--strict");
-        }
-        upload.arg(source.join(".git"));
-        report(
-            if strict {
-                "upload-pack-strict"
-            } else {
-                "upload-pack-default"
-            },
-            upload,
-        );
-    }
-    let safe_cwd = source
-        .ancestors()
-        .find(|path| path.as_os_str().len() <= 200)
-        .unwrap();
-    let git_dir = cwd.join(native).join(".git");
+    assert!(linked.canonicalize().unwrap().as_os_str().len() <= 200);
+    assert!(linked.join(".git").is_file());
+    let materialized = super::materialize_git_revision(&linked, &revision).unwrap();
     assert_eq!(
-        std::fs::canonicalize(&git_dir).unwrap(),
-        source.join(".git")
+        git(&materialized.repository, &["rev-parse", "HEAD"]),
+        revision
     );
-    eprintln!(
-        "long clone bundle geometry: safe_cwd_units={} git_dir_units={}",
-        safe_cwd.as_os_str().encode_wide().count(),
-        git_dir.as_os_str().encode_wide().count()
-    );
-    let mut dos_units: Vec<u16> = git_dir.as_os_str().encode_wide().collect();
-    if dos_units.starts_with(&[92, 92, 63, 92]) && dos_units.get(5) == Some(&58) {
-        dos_units.drain(..4);
-    }
-    for unit in &mut dos_units {
-        if *unit == 92 {
-            *unit = 47;
-        }
-    }
-    let dos_git_dir = PathBuf::from(std::ffi::OsString::from_wide(&dos_units));
-    assert_eq!(
-        std::fs::canonicalize(&dos_git_dir).unwrap(),
-        source.join(".git")
-    );
-    let mut selected_dir = git_dir.clone();
-    let mut selected_bare = false;
-    let mut source_output = None;
-    for (form, locator) in [
-        ("verbatim", git_dir.as_path()),
-        ("dos", dos_git_dir.as_path()),
-    ] {
-        for bare in [false, true] {
-            let mut metadata = Command::new("git");
-            metadata.args(["-c", "core.longpaths=true"]);
-            if bare {
-                metadata.arg("--bare");
-            }
-            metadata
-                .arg("--git-dir")
-                .arg(locator)
-                .args(["rev-parse", "HEAD", "HEAD^{tree}"]);
-            let output = report_from(
-                &format!("explicit-metadata-{form}-bare-{bare}"),
-                metadata,
-                safe_cwd,
-            );
-            if source_output.is_none() && output.as_ref().is_some_and(|o| o.status.success()) {
-                source_output = output;
-                selected_dir = locator.to_path_buf();
-                selected_bare = bare;
-            }
-        }
-    }
-    let expected_tree = source_output
-        .as_ref()
-        .filter(|o| o.status.success())
-        .and_then(|o| std::str::from_utf8(&o.stdout).ok())
-        .and_then(|s| s.lines().nth(1));
-    let source_head_match = source_output
-        .as_ref()
-        .filter(|o| o.status.success())
-        .and_then(|o| std::str::from_utf8(&o.stdout).ok())
-        .and_then(|s| s.lines().next())
-        == Some(revision);
-    eprintln!(
-        "long clone bundle source: head_match={source_head_match} tree_read={}",
-        expected_tree.is_some()
-    );
-    let bundle = directory.join("diagnostic-source.bundle");
-    let mut create = Command::new("git");
-    create.args(["-c", "core.longpaths=true"]);
-    if selected_bare {
-        create.arg("--bare");
-    }
-    create
-        .arg("--git-dir")
-        .arg(&selected_dir)
-        .args(["bundle", "create"])
-        .arg(&bundle)
-        .arg("--all")
-        .arg(revision);
-    let created = report_from("bundle-create", create, safe_cwd);
-    if created.is_some_and(|o| o.status.success()) {
-        let target = directory.join("diagnostic-bundle-clone");
-        let mut clone = Command::new("git");
-        clone
-            .args([
-                "-c",
-                "core.longpaths=true",
-                "clone",
-                "--quiet",
-                "--no-checkout",
-                "--config",
-                "core.autocrlf=false",
-                "--config",
-                "core.longpaths=true",
-                "--",
-            ])
-            .arg(&bundle)
-            .arg(&target);
-        let cloned = report_from("bundle-clone", clone, safe_cwd);
-        if cloned.is_some_and(|o| o.status.success()) {
-            let mut checkout = Command::new("git");
-            checkout
-                .arg("-C")
-                .arg(&target)
-                .args(["checkout", "--quiet", "--detach"])
-                .arg(revision);
-            let checked = report_from("bundle-checkout", checkout, safe_cwd);
-            let mut identity = Command::new("git");
-            identity
-                .arg("-C")
-                .arg(&target)
-                .args(["rev-parse", "HEAD", "HEAD^{tree}"]);
-            let identity = report_from("bundle-identity", identity, safe_cwd);
-            let lines = identity
-                .as_ref()
-                .filter(|o| o.status.success())
-                .and_then(|o| std::str::from_utf8(&o.stdout).ok());
-            let bytes_match = std::fs::read(target.join("source.txt"))
-                .ok()
-                .zip(std::fs::read(source.join("source.txt")).ok())
-                .is_some_and(|(a, b)| a == b);
-            eprintln!(
-                "long clone bundle proof: checkout_ok={} head_match={} tree_match={} bytes_match={bytes_match}",
-                checked.is_some_and(|o| o.status.success()),
-                lines.and_then(|s| s.lines().next()) == Some(revision),
-                expected_tree.is_some() && lines.and_then(|s| s.lines().nth(1)) == expected_tree
-            );
-        }
-    }
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), revision);
+}
+
+#[test]
+fn post_merge_layout_refuses_unbound_historical_object_alternate() {
+    let source = post_merge_history_fixture();
+    let external = post_merge_history_fixture();
+    let revision = git(source.path(), &["rev-parse", "HEAD"]);
+    let nested = long_spaced_checkout_path(source.path());
+    std::fs::create_dir(&nested).unwrap();
+    let nested = nested.canonicalize().unwrap();
+    assert!(nested.as_os_str().len() > 260);
+    std::fs::rename(source.path().join(".git"), nested.join(".git")).unwrap();
+    let alternates = nested.join(".git/objects/info/alternates");
+    std::fs::write(
+        &alternates,
+        format!("{}\n", external.path().join(".git/objects").display()),
+    )
+    .unwrap();
+    let before = std::fs::read(&alternates).unwrap();
+    let result = super::materialize_git_revision(&nested, &revision);
+    assert!(matches!(
+        result,
+        Err(error) if error.to_string().contains("unbound historical object alternate")
+    ));
+    assert_eq!(std::fs::read(alternates).unwrap(), before);
 }
 
 #[test]

@@ -241,6 +241,13 @@ fn external_default_feature_consumer_cannot_compile_test_support_seam() {
         ),
     )
     .expect("write external Cargo manifest");
+    let workspace_lock = dependency_path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("verification crate belongs to the workspace")
+        .join("Cargo.lock");
+    fs::copy(workspace_lock, project.path().join("Cargo.lock"))
+        .expect("seed the external probe with the prefetched workspace dependency versions");
     fs::write(
         source_dir.join("main.rs"),
         "use cockpit_verification::{TestCompletedWorktreeObservation, run_composition_with_test_completed_worktree_observation};\nfn main() {}\n",
@@ -1349,15 +1356,45 @@ fn process_start_gate_rejection_is_persisted_without_running_the_node() {
 
 #[test]
 fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt() {
+    #[cfg(target_os = "macos")]
+    {
+        const CHILD: &str = "AI_COCKPIT_TEST_SCOPE_TRANSITION_REDUCED_PATH";
+        if std::env::var_os(CHILD).is_none() {
+            let inherited = std::env::var_os("PATH").expect("fixture toolchain PATH");
+            let restricted = std::env::join_paths(
+                std::env::split_paths(&inherited).filter(|entry| !entry.join("lsof").exists()),
+            )
+            .expect("restricted fixture toolchain PATH");
+            let result = Command::new(std::env::current_exe().expect("test executable"))
+                .args(["--exact", "generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt", "--nocapture"])
+                .env(CHILD, "1")
+                .env("PATH", restricted)
+                .output()
+                .expect("run real scope transition with the reduced PATH");
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"),
+                "reduced PATH scope transition failed:\n{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        assert!(
+            !std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .any(|entry| entry.join("lsof").exists())
+        );
+    }
+
     use cockpit_verification::CompositionRegisteredScope;
     use std::collections::BTreeMap;
 
-    let root = repository();
+    let root = repository_with_native_process_fixture();
     let base = run(root.path(), &["rev-parse", "HEAD"]);
     for replace_generation in [false, true] {
         let state = tempdir("scope-between-nodes");
-        let first = command("first-node", "git", &["rev-parse", "--verify", "HEAD"]);
-        let mut second = command("second-node", "git", &["rev-parse", "--show-toplevel"]);
+        let first = native_process_command("first-node", &["read-file", "README.md"]);
+        let mut second = native_process_command("second-node", &["read-file", "README.md"]);
         second.depends_on.push(first.node_id.clone());
         let binding = binding(&base, vec![base.clone(), base.clone()]);
         let recorded = CompositionRegisteredScope {
@@ -1429,10 +1466,13 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
         let admission: ProcessAdmissionCheck = Arc::new(|_, accept| accept());
         let attempt = run_composition_with_process_gates(input, admission, gate)
             .expect("the attempt must retain its execution evidence");
-        let observed =
-            observed_first.lock().unwrap().clone().expect(
-                "the next node must reach the start gate after the first attempt checkpoint",
+        let observed = observed_first.lock().unwrap().clone().unwrap_or_else(|| {
+            let reason = attempt.failure.as_deref().and_then(|detail| detail.split(':').next());
+            panic!(
+                "the next node must reach the start gate after the first attempt checkpoint: {}; reason={reason:?}",
+                redacted_attempt_state(&attempt)
             );
+        });
         let durable: CompositionAttempt = serde_json::from_slice(
             &fs::read(attempt_record_path(state.path(), &attempt.attempt_id)).unwrap(),
         )
@@ -1455,7 +1495,26 @@ fn generation_replacement_between_nodes_denies_next_start_and_preserves_first_re
                     .contains("composition_registered_scope_changed")
             );
         } else {
-            assert!(durable.passed);
+            let failure_class = durable.failure.as_deref().and_then(|reason| {
+                reason.split(':').next().filter(|class| {
+                    class
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+                })
+            });
+            let observer_unknown = durable
+                .cleanup
+                .as_ref()
+                .and_then(|cleanup| cleanup.error.as_deref())
+                .is_some_and(|error| error.starts_with("verifier_process_state_unknown:"));
+            assert!(
+                durable.passed,
+                "unchanged scope must complete: {}; failure_class={failure_class:?} second_spawned={} second_passed={} second_exit={:?} observer_unknown={observer_unknown}",
+                redacted_attempt_state(&durable),
+                second.spawned,
+                second.passed,
+                second.exit_code
+            );
             assert_eq!(durable.processes_spawned, 2);
             assert!(second.spawned && second.passed && !second.reused);
         }

@@ -28,6 +28,7 @@ Generated from the current Clap command tree, including inherited global argumen
 | --- | --- | --- |
 | `ai-cockpit` | `--task-caller`, `-V / --version`, `-h / --help` |  |
 | `ai-cockpit inspect` | `--json`, `--repo`, `--task-caller`, `-h / --help` |  |
+| `ai-cockpit submit-project-rule` | `--repo`, `--task-caller`, `--work-item`, `-h / --help` |  |
 | `ai-cockpit preflight` | `--contract`, `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit observe` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit isolation-manifest` | `--check-containment-of`, `--mask-ancestors-of`, `--output`, `--paths-file`, `--root`, `--source-checkout-output`, `--task-caller`, `-h / --help` |  |
@@ -37,7 +38,7 @@ Generated from the current Clap command tree, including inherited global argumen
 | `ai-cockpit migrate` | `--task-caller`, `-h / --help` |  |
 | `ai-cockpit migrate plan` | `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit migrate apply` | `--approved`, `--repo`, `--task-caller`, `-h / --help` |  |
-| `ai-cockpit start` | `--acceptance`, `--authority`, `--development-review`, `--goal`, `--id`, `--intent`, `--out-of-scope`, `--prepare`, `--repo`, `--required-evidence`, `--risk`, `--scenario-coverage`, `--scope`, `--source`, `--task-authorization`, `--task-caller`, `--verification`, `-h / --help` |  |
+| `ai-cockpit start` | `--acceptance`, `--authority`, `--deliverable`, `--development-review`, `--goal`, `--id`, `--intent`, `--out-of-scope`, `--prepare`, `--repo`, `--required-evidence`, `--risk`, `--scenario-coverage`, `--scope`, `--source`, `--task-authorization`, `--task-caller`, `--verification`, `-h / --help` |  |
 | `ai-cockpit checkpoint` | `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit finish` | `--id`, `--json`, `--language`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit archive` | `--id`, `--json`, `--language`, `--repo`, `--task-caller`, `-h / --help` |  |
@@ -46,8 +47,8 @@ Generated from the current Clap command tree, including inherited global argumen
 | `ai-cockpit verify` | `--archived-recovery`, `--args`, `--base-revision`, `--command`, `--fresh`, `--node`, `--plan-only`, `--record-existing-attempt`, `--repo`, `--stage`, `--task-caller`, `--timeout-seconds`, `--work-item`, `--workers`, `-h / --help` |  |
 | `ai-cockpit gate` | `--base-revision`, `--contract`, `--repo`, `--report`, `--runner`, `--stage`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit gate-report` | `--repo`, `--report`, `--route-receipt`, `--task-caller`, `-h / --help` |  |
-| `ai-cockpit gate-plan` | `--base`, `--contract`, `--head`, `--hosted-verification-orchestration`, `--hosted-verification-repository`, `--manifest`, `--profile`, `--receipt`, `--repo`, `--risk`, `--stage`, `--task-caller`, `--validate-receipt`, `-h / --help` |  |
-| `ai-cockpit local-gates` | `--base`, `--contract-gate-report`, `--contract`, `--expected-head`, `--final-candidate`, `--impact-receipt`, `--manifest`, `--profile`, `--repo`, `--report`, `--result`, `--risk`, `--route-receipt`, `--stage`, `--task-caller`, `--timeout-seconds`, `-h / --help` |  |
+| `ai-cockpit gate-plan` | `--base`, `--contract`, `--head`, `--hosted-verification-orchestration`, `--hosted-verification-repository`, `--manifest`, `--receipt`, `--repo`, `--risk`, `--stage`, `--task-caller`, `--validate-receipt`, `-h / --help` |  |
+| `ai-cockpit local-gates` | `--base`, `--contract-gate-report`, `--contract`, `--expected-head`, `--final-candidate`, `--impact-receipt`, `--manifest`, `--repo`, `--report`, `--result`, `--risk`, `--route-receipt`, `--stage`, `--task-caller`, `--timeout-seconds`, `-h / --help` |  |
 | `ai-cockpit impact-plan` | `--final-candidate`, `--manifest`, `--receipt`, `--repo`, `--route-receipt`, `--task-caller`, `--validate-receipt`, `-h / --help` |  |
 | `ai-cockpit release-plan` | `--input`, `--output`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit evidence` | `--task-caller`, `-h / --help` |  |
@@ -690,6 +691,7 @@ before any repository operation runs.
 | Tool | Arguments | Typical call |
 | --- | --- | --- |
 | `status`, `work_item_list`, `repository_observe`, `capability_show` | `{}`; `capability_show` also accepts optional `surface`, `format`, and `language` for a read-only interface description. | Read repository facts or the capability registry. |
+| `project_rule_submit` | `workItemId`, `apply: true` | Review and apply the exact staged rule for an ordinary Work Item to its configured local or canonical SSH Git destination. This writes Git state. |
 | `gitlab_merge_observe` | `mergeRequestIid` (positive integer) | Read the host-bound GitLab merge observation. An unconfigured host returns `unknown`. After both bound MRs and their landing history are verified, the host can report the synchronization source ref as present or absent at the time of observation. Absence requires complete visibility of the exact ref under the same authenticated identity and does not establish deletion or grant finalization. |
 | `work_item_get`, `work_item_validate` | Exactly one `workItemId` (or legacy `id`). | `{"workItemId":"WI-990003-example"}` |
 | `work_item_outcome` | Exactly one `workItemId` (or legacy `id`). The generated `work-item-outcome` facts list the options for language, view, and lifecycle timezone. For immutable archive delivery, set `delivery: true` without `displayTimezone`. Supplied `deliveryProgress` does not authorize sending. Use the full local handoff if host acceptance is unknown; do not resend. | `{"workItemId":"WI-990003-example","view":"full","displayTimezone":"Asia/Tokyo"}` |
@@ -1010,7 +1012,7 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   terminal state; matching blocked retries remain fail-closed recovery.
 - `work-item reopen --repo <path> --id <id> --input <decision.json>` returns an archived Work Item that has not reached the default branch and has no provider Release to a correctable `checkpointed` state, then applies the audited `retry` recovery. The human decision binds the archive manifest digest, failure evidence (https URL or repository file), a `releaseTag`. The Runtime itself queries GitHub read-only (`gh api`) for the real default branch and its commit (which must equal the local `origin/<default>`), the Release for that tag (only HTTP 404 counts as absent) and the remote tag; the tag must peel to this Work Item's finish commit locally and on GitHub. A network, permission or any other query failure is unknown and stops the reopen, actor, authority, reason, resume condition and the executing Runtime. The archived bytes are copied verbatim to `.ai/work-items/archive-history/<id>/<sequence>/` and never overwritten; a receipt `.ai/decisions/<id>.reopen.<digest>.json` is added. Closed, retired, finalized, superseded or default-branch-merged archives are refused, no tag is touched, and prior verification stays stale until re-run. The trigger `required_runtime_repair` covers a newly found requirement or Runtime defect that must be repaired before the unreleased candidate ships: it needs a repository evidence file under `.ai/evidence/<id>` (at least 80 bytes) stating the requirement and its source, a URL alone is refused, and no delegation ever covers it.
 - `work-item reopen-delegate --repo <path> --id <id> --input <delegation.json>` records one human delegation (actor, authority, reason, decidedAt, `releaseTag`, `triggers: [hosted_ci_failure]`, `maxReopens` 1-5, `expiresAt` within 14 days) as an immutable `<id>.reopen-delegation.<digest>.json`. It never covers scope amendments, tags, a Release or authority changes. `work-item reopen --repo <path> --id <id> --delegated` then decides under it without a hand-written file. The Runtime requires exactly one valid, unexpired delegation with an unused count, hosted CI executions for the HEAD commit that are all completed with at least one failure (a missing, unknown, in-progress or only-passing answer stops it), the archive committed at HEAD, and the same GitHub observations as a human decision. The receipt records the actor `runtime:delegated-reopen`, the delegation path and digest, the human delegator and the failing CI addresses. Without a valid delegation a human decision is still required.
-- With a trusted read-only CI observer, call `work-item reopen --repo <path> --id <id> --task-caller <caller.json> --prepare-delegated <prepare.json>` with `targetIntent`. The approved target binds the provider instance and project, base branch, exact release tag, and required CI selector. Submit the returned `approvalPlan` through existing controls. Then call `--resume-prepared <resume.json>` with the same `targetIntent` and the exact UTF-8 `decisionBytes` returned by prepare. The same unchanged plan can be retried; an approval withdrawal or changed evidence blocks migration. An unconfigured or temporarily unavailable observer is not a CI failure. Neither case falls back to GitHub.
+- Only in a trusted host embedding a read-only CI observer (not the stock binary), call `work-item reopen --repo <path> --id <id> --task-caller <caller.json> --prepare-delegated <prepare.json>` with `targetIntent`. The approved target binds the provider instance and project, base branch, exact release tag, and required CI selector. Submit the returned `approvalPlan` through existing controls. Then call `--resume-prepared <resume.json>` with the same `targetIntent` and the exact UTF-8 `decisionBytes` returned by prepare. The same unchanged plan can be retried; an approval withdrawal or changed evidence blocks migration. An unconfigured or temporarily unavailable observer is not a CI failure. Neither case falls back to GitHub.
 - `work-item scope-review --repo <path> --id <id>` records the plan review for an ordinary, additive scope amendment under the standing delegation, so the review no longer needs a hand-filled file. The delegation (`work-item reopen-delegate`) may carry a `scopeReview` grant: `allowedScopePatterns` (1-20 patterns; never `**`, `.ai/**`, `.github/**` or unsafe paths), `maxPathsPerAmendment` (1-20) and `maxReviews` (1-10); `triggers` may then be empty. The Runtime reviews only an amendment whose every change adds concrete paths inside the granted patterns (plus the capability declarations the Runtime itself adds), with a current non-red preflight and an unused count. Any other field, a glob, a path outside the grant or an out-of-scope overlap stays with a human. The review is recorded with the origin `runtime:delegated-scope-review`, the delegation path and digest and the human delegator; it is a review of the plan, never evidence that a check passed.
 - `work-item revalidate-archived --repo <path> --id <predecessor> --successor <id>
   --reason <text> --actor <id> --authority-source <source>
@@ -1074,11 +1076,7 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   output; `no_persistence` fails closed when completion evidence would otherwise
   be written. `evidence purge-plan --repo <path>` emits a stable plan and never
   deletes evidence by itself.
-- `audit export --repo <path> [--output <file>]` emits stable `AuditEvent` records
-  with event IDs, subject digests, repository/Work Item identity, and Runtime
-  identity. The manifest sets `externalRetentionRequired: true`; an output file
-  is idempotent and is only a handoff to SIEM, WORM, S3 Object Lock, or another
-  external retention owner.
+- `audit export --repo <path>`: Displays the existing audit manifest or filtered page on stdout. This is not a managed transfer.
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` emits a
@@ -1088,10 +1086,8 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   `capability show --surface audit-query` describes the CLI/MCP parameters.
 - Adding any query filter to `audit export` selects the same typed page and
   pagination behavior; no-filter export retains its schema-v1 manifest.
-  Explicit `--output` accepts identical legacy bytes or the same filtered
-  source snapshot and page without replacing the existing file; a different
-  result is rejected. `capability show --surface audit-export` describes its CLI
-  parameters.
+  Legacy `--output` requests are refused before reading audit data or writing a file because no verified destination is available. They never fall back to stdout.
+  `capability show --surface audit-export`
 - `audit cognitive-benefit --repo <path> [--binary <path>] [--check]` runs the
   fixed seven-case evaluation in Rust. `--check` is read-only with respect to
   evaluation artifacts; without it, the command writes the JSON report under

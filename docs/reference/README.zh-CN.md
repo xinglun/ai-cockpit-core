@@ -21,7 +21,7 @@ capabilityClaims:
 
 - [命令参考](commands.zh-CN.md)——命令分组、必需绑定和输出行为。
 - [配置参考](configuration.zh-CN.md)——`.ai/cockpit.toml`、profile 和生成记录。
-- [治理配置级别](governance-profiles.zh-CN.md)——与风险相称的 Light/Standard/Strict 路由及 assurance 边界。
+- [治理配置级别](governance-profiles.zh-CN.md)——Work Item 检查点策略与授权的边界。
 - [Work Item 编写指南](work-item-style-guide.zh-CN.md)——由人拥有的 intent、scope、验收和可执行验证指导。
 - [Agent 工作流与评审边界](agent-workflow.zh-CN.md)——Work Item、Outcome、发布与安全规则的本工程适配。
 

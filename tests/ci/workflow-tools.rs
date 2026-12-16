@@ -1,3 +1,14 @@
+#[path = "workflow-tools/local_role_batch.rs"]
+mod local_role_batch;
+#[path = "workflow-tools/mac_parallel.rs"]
+mod mac_parallel;
+#[path = "workflow-tools/mac_rust_tools.rs"]
+mod mac_rust_tools;
+#[path = "workflow-tools/quality_summary.rs"]
+mod quality_summary;
+#[path = "workflow-tools/release_failure.rs"]
+mod release_failure;
+
 use std::{
     env, fs,
     io::{self, Write},
@@ -9,13 +20,24 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const TRUSTED_INPUTS: &[&str] = &[
+    "rust-toolchain.toml",
     "tests/ci/workflow-tools.rs",
+    "tests/ci/workflow-tools",
     "tests/ci/gate-plan-artifact",
+    "tests/ci/release-close-deadline",
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/no_warnings.rs",
+    "crates/cockpit-cli/src/ci_failure_record.rs",
 ];
 const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
+
+fn workflow_summary(platform: quality_summary::Platform) -> Result<i32> {
+    if quality_summary::run(platform).is_err() {
+        eprintln!("Quality summary unavailable; inspect the job timeline and published evidence.");
+    }
+    Ok(0)
+}
 
 fn path(key: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(
@@ -124,27 +146,48 @@ impl Tools {
             Self::Mac => &[
                 "cockpit-ci-build-warning-runner",
                 "cockpit-ci-revision-binding",
+                "cockpit-macos-cargo-child-observer",
+                "cockpit-macos-cargo-observation-plan",
+                "cockpit-macos-rustdoc-population",
             ],
             Self::Oracle => &["cockpit-ci-build-warning-runner"],
         }
     }
 }
 
-fn build_tools(tools: Tools, workspace: &Path, runner: &Path) -> Result<(i32, PathBuf)> {
+fn build_tools(
+    tools: Tools,
+    workspace: &Path,
+    runner: &Path,
+    mac_rust: Option<&mac_rust_tools::Tools>,
+) -> Result<(i32, PathBuf)> {
     let source = workspace.join(tools.checkout());
     verify_source(&source, &env::var("GITHUB_WORKFLOW_SHA")?)?;
     let target = runner.join(tools.target_name());
-    let mut build = Command::new("cargo");
+    let mut build = match mac_rust {
+        Some(rust) => rust.cargo_command(),
+        None => Command::new("cargo"),
+    };
     build
         .current_dir(runner)
         .args(["build", "--quiet", "--locked", "--manifest-path"])
         .arg(source.join(ARTIFACT_MANIFEST))
         .arg("--target-dir")
         .arg(&target);
+    if matches!(tools, Tools::Mac) {
+        build.arg("--release");
+    }
     for bin in tools.bins() {
         build.args(["--bin", bin]);
     }
-    Ok((status(&mut build)?, target.join("debug")))
+    Ok((
+        status(&mut build)?,
+        target.join(if matches!(tools, Tools::Mac) {
+            "release"
+        } else {
+            "debug"
+        }),
+    ))
 }
 
 fn suite_success() -> Result<()> {
@@ -165,7 +208,10 @@ fn execute_tools(tools: Tools) -> Result<i32> {
     }
     let workspace = path("GITHUB_WORKSPACE")?;
     let runner = path("RUNNER_TEMP")?;
-    let (code, bin) = build_tools(tools, &workspace, &runner)?;
+    let mac_rust = matches!(tools, Tools::Mac)
+        .then(mac_rust_tools::Tools::resolve)
+        .transpose()?;
+    let (code, bin) = build_tools(tools, &workspace, &runner, mac_rust.as_ref())?;
     if code != 0 {
         return Ok(code);
     }
@@ -193,6 +239,8 @@ fn execute_tools(tools: Tools) -> Result<i32> {
             status(Command::new(bin.join("cockpit-windows-suite-aggregate")).current_dir(&runner))
         }
         Tools::Mac => {
+            let rust = mac_rust.ok_or("missing installed Mac Rust toolchain")?;
+            rust.export()?;
             append_path(
                 "GITHUB_ENV",
                 "CI_MAC_WARNING_RUNNER",
@@ -205,6 +253,16 @@ fn execute_tools(tools: Tools) -> Result<i32> {
                 &bin.join("cockpit-ci-revision-binding"),
                 "",
             )?;
+            for (name, executable) in [
+                (
+                    "CI_MAC_CHILD_OBSERVER",
+                    "cockpit-macos-cargo-child-observer",
+                ),
+                ("CI_MAC_PLAN", "cockpit-macos-cargo-observation-plan"),
+                ("CI_MAC_POPULATION", "cockpit-macos-rustdoc-population"),
+            ] {
+                append_path("GITHUB_ENV", name, &bin.join(executable), "")?;
+            }
             Ok(0)
         }
         Tools::Oracle => {
@@ -254,7 +312,7 @@ fn mac_temp() -> Result<()> {
 
 fn mac_precompile() -> Result<i32> {
     let output = fs::File::create(path("RUNNER_TEMP")?.join("mac-workspace-build.jsonl"))?;
-    status(
+    let code = status(
         Command::new(path("CI_MAC_WARNING_RUNNER")?)
             .args([
                 "check-command",
@@ -267,22 +325,16 @@ fn mac_precompile() -> Result<i32> {
                 "--message-format=json-render-diagnostics",
             ])
             .stdout(output),
-    )
+    )?;
+    if code != 0 {
+        return Ok(code);
+    }
+    mac_parallel::prepare_cleanup()
 }
 
 fn mac_cleanup() -> Result<i32> {
     let program = path("CI_MAC_WARNING_RUNNER")?;
-    let code = status(Command::new(&program).args([
-        "check-command",
-        "--",
-        "cargo",
-        "build",
-        "--locked",
-        "-p",
-        "cockpit-cli",
-        "--bin",
-        "ai-cockpit",
-    ]))?;
+    let code = status(Command::new(&program).arg("verify-macos-cleanup-cli"))?;
     if code != 0 {
         return Ok(code);
     }
@@ -301,6 +353,7 @@ fn mac_cleanup() -> Result<i32> {
                 "-p",
                 "cockpit-verification",
                 "--lib",
+                "--",
                 "retained_owner_cleanup_tests::independent_cli_requests_cleanup_from_real_owner",
                 "--ignored",
                 "--exact",
@@ -328,16 +381,30 @@ fn hosted_verification() -> Result<i32> {
 
 fn run() -> Result<i32> {
     let mode = env::args().skip(1).collect::<Vec<_>>();
+    if mode
+        .first()
+        .is_some_and(|argument| argument == "release-failure")
+    {
+        if release_failure::retain_outcomes(&mode[1..]).is_err() {
+            eprintln!("Release failure diagnostics unavailable; inspect the job timeline.");
+        }
+        return Ok(0);
+    }
+
     match mode
         .as_slice()
         .first()
         .map(String::as_str)
         .filter(|_| mode.len() == 1)
     {
+        Some("quality-summary") => workflow_summary(quality_summary::Platform::Linux),
+        Some("mac-quality-summary") => workflow_summary(quality_summary::Platform::Mac),
+        Some("windows-quality-summary") => workflow_summary(quality_summary::Platform::Windows),
         Some("quality-tools") => execute_tools(Tools::Quality),
         Some("windows-aggregate") => execute_tools(Tools::WindowsAggregate),
         Some("windows-check-result") => suite_success().map(|()| 0),
         Some("mac-tools") => execute_tools(Tools::Mac),
+        Some("mac-strip") => mac_rust_tools::Tools::resolve().map(|_| 0),
         Some("oracle-tools") => execute_tools(Tools::Oracle),
         Some("disk-telemetry") => {
             disk_telemetry();
@@ -345,6 +412,12 @@ fn run() -> Result<i32> {
         }
         Some("mac-temp") => mac_temp().map(|()| 0),
         Some("mac-precompile") => mac_precompile(),
+        Some("mac-authority-plan") => mac_parallel::authority(),
+        Some("mac-worker-fetch") => mac_parallel::fetch(),
+        Some("mac-serial-scanner") => mac_parallel::scanner(),
+        Some("mac-run-role") => mac_parallel::role(),
+        Some("mac-run-local-roles") => mac_parallel::local_roles(),
+        Some("mac-aggregate") => mac_parallel::aggregate(),
         Some("mac-cleanup") => mac_cleanup(),
         Some("hosted-verification") => hosted_verification(),
         _ => Err(io::Error::new(

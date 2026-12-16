@@ -22,13 +22,12 @@ fn historical_gate_applicability_reports_real_absence_and_rejects_incomplete_cor
     let root = fixture("", "", "Cargo.toml");
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
-    let mut definition: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    let source_manifest: Value = serde_json::from_slice(
+    let production: Value = serde_json::from_slice(
         &fs::read(source.join("tests/ci/repository_gate_manifest.json")).unwrap(),
     )
     .unwrap();
     let id = "conformance_reference_file_inventory";
-    let mut gate = source_manifest["gates"]
+    let mut gate = production["gates"]
         .as_array()
         .unwrap()
         .iter()
@@ -37,7 +36,7 @@ fn historical_gate_applicability_reports_real_absence_and_rejects_incomplete_cor
         .clone();
     gate["dependsOn"] = json!([]);
     gate["impactInputs"] = json!(["**"]);
-    definition["gates"] = json!([gate]);
+    let definition = json!({"schemaVersion": production["schemaVersion"], "gates": [gate]});
     fs::write(&manifest, serde_json::to_vec(&definition).unwrap()).unwrap();
     git(
         root.path(),
@@ -816,21 +815,47 @@ fn native_local_subsecond_timeout_blocks_dependents_and_cleans_up() {
     );
     let tools = local_gate_tool_path(&root, &[]);
     let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let route = root.path().join("target/subsecond-route.json");
+    let impact = root.path().join("target/subsecond-impact.json");
+    let planned = Command::new(binary)
+        .args(["gate-plan", "--repo"])
+        .arg(root.path())
+        .arg("--manifest")
+        .arg(&manifest)
+        .args(["--base", "HEAD~1", "--stage", "pre_ci", "--receipt"])
+        .arg(&route)
+        .output()
+        .unwrap();
+    assert!(planned.status.success(), "{planned:?}");
+    let selected = Command::new(binary)
+        .args(["impact-plan", "--repo"])
+        .arg(root.path())
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("--route-receipt")
+        .arg(&route)
+        .arg("--receipt")
+        .arg(&impact)
+        .output()
+        .unwrap();
+    assert!(selected.status.success(), "{selected:?}");
     for (label, seconds, expected) in [
         ("short", "0.25", 1),
         ("long", "2", 0),
         ("out-of-range", "901", 2),
     ] {
         let report_path = format!("target/{label}/gates.json");
-        let binary = env!("CARGO_BIN_EXE_ai-cockpit");
         let output = Command::new(binary)
-            .args(["__development-impact", "--repo"])
+            .args(["local-gates", "--repo"])
             .arg(root.path())
-            .args(["--manifest"])
+            .arg("--manifest")
             .arg(&manifest)
-            .args(["--base", "HEAD~1", "--binary", binary])
-            .args(["--gate-timeout-seconds", seconds])
-            .args(["--output-dir", &format!("target/{label}")])
+            .arg("--route-receipt")
+            .arg(&route)
+            .arg("--impact-receipt")
+            .arg(&impact)
+            .args(["--timeout-seconds", seconds, "--report", &report_path])
             .args(["--result", &format!("target/{label}-result.json")])
             .env("PATH", &tools)
             .env_remove("GITHUB_ACTIONS")
@@ -843,8 +868,9 @@ fn native_local_subsecond_timeout_blocks_dependents_and_cleans_up() {
             assert!(!root.path().join(&report_path).exists());
             continue;
         }
-        let report: Value =
-            serde_json::from_slice(&fs::read(root.path().join(report_path)).unwrap()).unwrap();
+        let report = fs::read(root.path().join(&report_path))
+            .unwrap_or_else(|error| panic!("missing {label} gate report: {error}; {output:?}"));
+        let report: Value = serde_json::from_slice(&report).unwrap();
         assert_eq!(report["executionOrder"], json!(["gate_a", "gate_b"]));
         if expected == 1 {
             assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
@@ -1224,7 +1250,7 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
         ("blocked", 1),
         ("all", 0),
         ("all-failed", 1),
-        ("empty-selection", 1),
+        ("old-tier-ignored", 0),
         ("empty", 1),
     ] {
         let root = incremental_fixture("exit 99", "exit 99");
@@ -1247,7 +1273,7 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
                 "impactInputs": ["other/**"]
             }));
         }
-        if scenario == "empty-selection" {
+        if scenario == "old-tier-ignored" {
             for gate in manifest["gates"].as_array_mut().unwrap() {
                 gate["minimumProfile"] = json!("strict");
             }
@@ -1277,7 +1303,13 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             Some(30),
             Some(tools.as_path()),
         );
-        assert_eq!(native.status.code(), Some(expected), "{native:?} {result}");
+        if native.status.code() != Some(expected) {
+            let diagnostic = report["gates"][0]["diagnosticPath"]
+                .as_str()
+                .and_then(|relative| fs::read_to_string(root.path().join(relative)).ok())
+                .unwrap_or_default();
+            panic!("{scenario}: {native:?} {result}; gate diagnostic: {diagnostic}");
+        }
         if scenario == "empty" {
             assert!(report.is_null());
             assert!(
@@ -1307,15 +1339,6 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             Some(expected),
             "{replayed:?} {replayed_report}"
         );
-        if scenario == "empty-selection" {
-            let plan: Value = serde_json::from_slice(&fs::read(&impact_path).unwrap()).unwrap();
-            assert_eq!(plan["selectedGateIds"], json!([]));
-            assert_eq!(report["failurePhase"], "preflight");
-            assert_eq!(report["launchedGateIds"], json!([]));
-            assert_eq!(report, replayed_report);
-            continue;
-        }
-
         assert_eq!(report["route"]["impactMode"], "incremental");
         assert_eq!(report["executionOrder"], json!(["gate_a", "gate_b"]));
         assert_eq!(gate_facts(&report), gate_facts(&replayed_report));
@@ -1338,10 +1361,17 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             report["route"]["requiredGateIds"],
             impact["selectedGateIds"]
         );
-        assert_eq!(
-            report["route"]["fullRequiredGateIds"],
-            route["requiredGateIds"]
-        );
+        let registered = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|gate| gate["id"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(report["route"]["fullRequiredGateIds"], json!(registered));
+        if scenario == "old-tier-ignored" {
+            assert_eq!(route["requiredGateIds"], json!([]));
+            assert_eq!(report["launchedGateIds"], json!(["gate_a", "gate_b"]));
+        }
         assert_eq!(
             report["state"],
             if expected == 0 { "partial" } else { "failed" }
@@ -1399,11 +1429,13 @@ fn development_incremental_dispatch_keeps_selection_boundaries() {
             );
             assert_eq!(direct.status.code(), Some(1), "{direct:?} {rejected}");
             assert_eq!(rejected["launchedGateIds"], json!([]));
+            assert_eq!(rejected["failurePhase"], "preflight");
+            assert_eq!(rejected["gates"], json!([]));
             assert!(
                 rejected["failureRoots"][0]["detail"]
                     .as_str()
                     .unwrap()
-                    .contains("validate impact selection"),
+                    .contains("validate development impact failed: impact receipt does not match current repository facts"),
                 "{rejected}"
             );
         }
@@ -1715,8 +1747,6 @@ fn rust_local_entry_escalates_profile_for_failed_prerequisite() {
             "HEAD~1",
             "--stage",
             "pre_ci",
-            "--profile",
-            "standard",
             "--report",
             "target/escalation/gates.json",
             "--timeout-seconds",
@@ -1866,8 +1896,8 @@ fn rust_local_entry_bounds_diagnostics_and_deduplicates_shared_failure_roots() {
         ),
     )
     .expect("bounded diagnostic text");
-    assert!(first_log.ends_with("\n[diagnostic truncated]\n"));
-    assert!(!first_log.contains("end-of-alpha"));
+    assert!(first_log.contains("\n[diagnostic truncated]\n"));
+    assert!(first_log.contains("end-of-alpha"));
     assert_ne!(first["diagnosticPath"], second["diagnosticPath"]);
     assert_ne!(first["diagnosticDigest"], second["diagnosticDigest"]);
     let roots = report["failureRoots"].as_array().expect("failure roots");
@@ -2246,11 +2276,48 @@ fn assert_local_gate_interruption(signal: &str) {
     assert_eq!(report["state"], "interrupted");
     assert_eq!(report["gates"][0]["state"], "interrupted");
     assert_eq!(report["gates"][0]["exitCode"], 130);
-    assert_eq!(report["gates"][0]["failureCode"], "gate_interrupted");
+    let diagnostic = report["gates"][0]["diagnosticPath"]
+        .as_str()
+        .and_then(|path| fs::read_to_string(root.path().join(path)).ok())
+        .unwrap_or_default();
+    if report["gates"][0]["failureCode"] != "gate_interrupted" {
+        let result = fs::read_dir(root.path().join("target/repository-gate-captures"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| read_interruption_fixture_tail(&entry.path().join("native-result.json")))
+            .collect::<Vec<_>>();
+        let executor = diagnostic
+            .lines()
+            .find_map(|line| line.strip_prefix("Retained executor log: "))
+            .map(std::path::Path::new)
+            .filter(|path| {
+                path.starts_with(root.path())
+                    || path.starts_with(root.path().canonicalize().unwrap())
+            })
+            .map(read_interruption_fixture_tail);
+        panic!(
+            "{signal}: {report}; {diagnostic}; native results: {result:?}; executor: {executor:?}"
+        );
+    }
     assert_eq!(report["launchedGateIds"], json!(["gate_a"]));
     assert_native_capture_storage(&root, true);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!root.path().join("target/gate-too-late").exists());
+}
+
+fn read_interruption_fixture_tail(path: &std::path::Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || -> std::io::Result<String> {
+        let mut file = fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(8192)))?;
+        let mut bytes = Vec::new();
+        file.take(8192).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    read().unwrap_or_else(|error| format!("{}: {error}", path.display()))
 }
 
 #[test]
@@ -3218,6 +3285,8 @@ fn source_merge_refuses_a_checkout_with_runtime_archived_work() {
     run(
         "start",
         &[
+            "--deliverable",
+            "repository_work",
             "--id",
             item,
             "--intent",
@@ -3432,4 +3501,136 @@ fn main() {
     );
     assert_eq!(report["route"]["selectedProfile"], "light");
     assert_eq!(report["gates"][0]["state"], "passed");
+}
+
+#[test]
+fn unconfirmed_development_driver_cancellation_preserves_original_receipt() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::time::{Duration, Instant};
+
+    let root = fixture_with_gate_commands(json!(["true"]), json!(["false"]), "Cargo.toml", false);
+    let output = root.path().join("target/development-pending");
+    fs::create_dir_all(&output).unwrap();
+    let (_tools, delegate) = native_dispatch_executable();
+    let old = output.join("gates.json");
+    fs::write(&old, b"original receipt").unwrap();
+    let binary = env!("CARGO_BIN_EXE_ai-cockpit");
+    let result = output.join("result.json");
+    let mut child = Command::new(binary)
+        .current_dir(root.path())
+        .env("COCKPIT_DEV_TEST_RUNTIME", binary)
+        .env("COCKPIT_DEV_TEST_MODE", "unconfirmed-driver")
+        .args(["__development-impact", "--repo"])
+        .arg(root.path())
+        .args(["--base", "HEAD~1", "--manifest"])
+        .arg(root.path().join("tests/ci/repository_gate_manifest.json"))
+        .arg("--binary")
+        .arg(&delegate)
+        .arg("--output-dir")
+        .arg(&output)
+        .arg("--result")
+        .arg(&result)
+        .args(["--gate-timeout-seconds", "30"])
+        .spawn()
+        .unwrap();
+    let launch_deadline = Instant::now() + Duration::from_secs(15);
+    while !output.join("driver-started").exists() {
+        assert!(child.try_wait().unwrap().is_none(), "driver did not start");
+        assert!(
+            Instant::now() < launch_deadline,
+            "driver did not start before fixture cutoff"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let cancelled = Instant::now();
+    let owner = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+    kill_process(owner, Signal::INT).unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            cancelled.elapsed() < Duration::from_secs(7),
+            "owner cancellation did not return within grace"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1));
+    let result: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+    assert_eq!(result["gateReportState"], "pending");
+    assert_eq!(result["coverageClaimed"], false);
+    assert_eq!(result["passed"], false);
+    assert_eq!(
+        result["failureRoots"][0]["code"],
+        "development_owner_observation_pending"
+    );
+    assert_eq!(fs::read(old).unwrap(), b"original receipt");
+    while !output.join("driver-settled").exists() {
+        assert!(
+            cancelled.elapsed() < Duration::from_secs(15),
+            "fixture driver did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn development_planning_stall_is_bounded_without_replacing_gate_receipts() {
+    use std::time::{Duration, Instant};
+
+    let checkout = tempfile::tempdir().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    git(
+        &root,
+        &["config", "user.name", "Isolated Development Fixture"],
+    );
+    git(
+        &root,
+        &[
+            "config",
+            "user.email",
+            "development-fixture@example.invalid",
+        ],
+    );
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    fs::write(root.join("manifest.json"), "{}").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "first"]);
+    let output_dir = root.join("target/development");
+    fs::create_dir_all(&output_dir).unwrap();
+    let report = output_dir.join("gates.json");
+    fs::write(&report, b"original gate receipt").unwrap();
+    let (_tools, stalled) = native_dispatch_executable();
+
+    let result = output_dir.join("result.json");
+    let started = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .env("COCKPIT_DEV_TEST_MODE", "stalled-planning")
+        .args(["__development-impact", "--repo"])
+        .arg(&root)
+        .args(["--base", "HEAD", "--manifest"])
+        .arg(root.join("manifest.json"))
+        .arg("--binary")
+        .arg(&stalled)
+        .arg("--output-dir")
+        .arg(&output_dir)
+        .arg("--result")
+        .arg(&result)
+        .args(["--gate-timeout-seconds", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(output_dir.join("planner-started").exists());
+    assert!(!output_dir.join("impact.json").exists());
+    assert_eq!(fs::read(report).unwrap(), b"original gate receipt");
+    let report: Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+    assert_eq!(report["passed"], false);
+    assert_ne!(report["coverageClaimed"], true);
+    assert!(
+        report["diagnostic"].as_str().unwrap().contains("planning"),
+        "{report}"
+    );
 }

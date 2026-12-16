@@ -1,3 +1,4 @@
+mod capability_claims;
 #[path = "current_release_documentation.rs"]
 mod current_release_documentation;
 #[path = "documentation_test_references.rs"]
@@ -590,6 +591,9 @@ fn read_scoped_frontmatter(
         }
     }
     if core_document {
+        if let Some(issue) = capability_claims::sensitive_action_claim_issue(head) {
+            diagnostic(missing, path.display(), issue);
+        }
         if let Some(issue) = verification_gate_issue(head, mode) {
             diagnostic(missing, path.display(), issue);
         }
@@ -734,6 +738,7 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
         let full = root.join(path);
         let text = read(&full)?;
         read_frontmatter(Path::new(path), &text, &mut missing, mode);
+        publication_rules::check_declared_rules(Path::new(path), &text, &mut missing);
         check_core_editorial_values(Path::new(path), &text, &mut missing, mode);
         for target in missing_markdown_links(root, &text) {
             diagnostic(&mut missing, path, target);

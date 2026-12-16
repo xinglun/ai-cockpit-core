@@ -6,6 +6,9 @@ mod hosted_target_mapping;
 mod package_selection;
 #[cfg(test)]
 mod probe_tests;
+pub(crate) mod progress;
+#[cfg(target_os = "linux")]
+pub(crate) use progress::publish_owned_snapshot;
 mod target_plan;
 mod timeout_policy;
 
@@ -52,6 +55,77 @@ pub(crate) const WORKSPACE_PACKAGE_GATE_COMMAND: [&str; 15] = [
     "--report",
     "target/workspace-package-coverage.json",
 ];
+
+pub(crate) const WORKSPACE_PACKAGE_GATE_ID: &str = "workspace_package_tests";
+const COVERAGE_PATH: &str = "target/workspace-package-coverage.json";
+
+pub(crate) fn passed_workspace_coverage_digest(repo: &Path) -> anyhow::Result<String> {
+    passed_workspace_coverage_digest_at(repo, Path::new(COVERAGE_PATH), false)
+}
+
+pub(crate) struct CapturedWorkspaceCoverage {
+    pub(crate) digest: String,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl CapturedWorkspaceCoverage {
+    pub(crate) fn matches_digest(&self, digest: &str) -> bool {
+        self.digest == digest
+            && cockpit_core::Digest::sha256_bytes(&self.bytes).to_string() == digest
+    }
+}
+
+pub(crate) fn passed_workspace_coverage_digest_at(
+    repo: &Path,
+    path: &Path,
+    require_complete: bool,
+) -> anyhow::Result<String> {
+    Ok(read_workspace_coverage_at(repo, path, require_complete)?.digest)
+}
+
+pub(crate) fn read_workspace_coverage_at(
+    repo: &Path,
+    path: &Path,
+    require_complete: bool,
+) -> anyhow::Result<CapturedWorkspaceCoverage> {
+    let path = crate::local_repository_gates::resolve_repo_file(
+        repo,
+        path,
+        "workspace package coverage receipt",
+    )?;
+    let bytes = crate::read_bounded_regular(repo, &path)?;
+    let report: serde_json::Value =
+        serde_json::from_slice(&bytes).context("read workspace package coverage receipt")?;
+    anyhow::ensure!(
+        report["schemaVersion"] == 1
+            && report["state"] == "passed"
+            && report["complete"].as_bool().is_some_and(|complete| {
+                (!require_complete || complete)
+                    && report["coverage"]
+                        == if complete {
+                            "workspace_complete"
+                        } else {
+                            "development_partial"
+                        }
+            })
+            && report["planned"].as_array().is_some_and(|planned| {
+                !planned.is_empty()
+                    && planned
+                        .iter()
+                        .all(|package| package.as_str().is_some_and(|value| !value.is_empty()))
+            })
+            && report["executed"] == report["planned"]
+            && report["omitted"].as_array().is_some_and(Vec::is_empty),
+        "workspace package coverage receipt does not establish successful execution"
+    );
+    Ok(CapturedWorkspaceCoverage {
+        digest: cockpit_core::Digest::sha256_bytes(&bytes).to_string(),
+        #[cfg(any(target_os = "linux", test))]
+        bytes,
+    })
+}
 
 pub(crate) const DEVELOPMENT_PACKAGE_PLAN: &str = "package-plan.json";
 pub(crate) const DEVELOPMENT_PACKAGE_REPORT: &str = "package-report.json";
@@ -262,6 +336,13 @@ struct ExecutionContext<'a> {
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    let arguments = arguments.into_iter();
+    #[cfg(target_os = "linux")]
+    let mut arguments = arguments.peekable();
+    #[cfg(target_os = "linux")]
+    if arguments.peek().is_none() {
+        return crate::local_repository_gates::ordinary_workspace_lane::run_stdio();
+    }
     let input = std::iter::once(OsString::from("__workspace-package-tests")).chain(arguments);
     let parsed = match Arguments::try_parse_from(input) {
         Ok(arguments) => arguments,
@@ -299,6 +380,115 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
             write_report(&report_path, &report, exit_code)
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GroupFailureReason {
+    Launch,
+    CleanupUnconfirmed,
+    Timeout,
+    WarningDetected,
+    CaptureUnavailable,
+    CommandFailed,
+    CommandSignaled,
+    EvidenceUnconfirmed,
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod owned_failure;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn run_owned_complete_workspace(
+    repository: &Path,
+    report_path: &Path,
+    tested_revision: &str,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>> {
+    use owned_failure::OwnedWorkspaceFailure as Failure;
+    let failure = |otherwise| {
+        if Instant::now() < deadline {
+            otherwise
+        } else {
+            Failure::Deadline
+        }
+    };
+    let guard = OwnerInterruptionGuard::install().context(Failure::Runner)?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
+    let cargo = PathBuf::from("cargo");
+    let (metadata, bytes) = current_workspace_metadata_until(&cargo, repository, Some(deadline))
+        .with_context(|| failure(Failure::Metadata))?;
+    let expected = plan_targets(repository, &metadata, &metadata, &bytes)
+        .with_context(|| failure(Failure::Inventory))?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
+    anyhow::ensure!(expected.complete, Failure::Inventory);
+    let report = execute_inner_until(
+        Arguments {
+            repo: repository.to_path_buf(),
+            metadata: None,
+            impact: None,
+            plan: None,
+            report: report_path.to_path_buf(),
+            cargo,
+            workers: None,
+            test_threads: None,
+            timeout_seconds: None,
+        },
+        None,
+        Some((deadline, tested_revision)),
+    )
+    .with_context(|| failure(Failure::Runner))?;
+    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
+    if let Some(failures) = owned_failure::failed_groups(&report, &expected.groups) {
+        for group in &failures.groups {
+            eprintln!(
+                "Linux workspace red group: {}",
+                serde_json::to_string(group)?
+            );
+        }
+        if failures.truncated {
+            eprintln!("Linux workspace red group list truncated");
+        }
+        let first = failures.groups[0].clone();
+        return Err(anyhow::Error::new(first).context(failures));
+    }
+    let groups = report["groups"]
+        .as_array()
+        .context(Failure::EvidenceUnavailable)?;
+    let packages = json!(expected.packages);
+    anyhow::ensure!(
+        report["schemaVersion"] == 1
+            && report["state"] == "passed"
+            && report["complete"] == true
+            && report["coverage"] == "workspace_complete"
+            && report["planned"] == packages
+            && report["executed"] == packages
+            && report["executedByCoverageRunner"] == packages
+            && report["executedByHostedRuntime"] == json!([])
+            && report["omitted"] == json!([])
+            && report["verificationReceiptState"] == "not_provided"
+            && report["metadataDigest"] == expected.metadata_digest
+            && report["groupMetadataDigest"] == expected.metadata_digest
+            && report["targetInventory"] == json!(expected.inventory)
+            && report["processesSpawned"].as_u64() == Some(expected.groups.len() as u64)
+            && groups.len() == expected.groups.len()
+            && groups.iter().zip(&expected.groups).all(|(result, group)| {
+                result["id"] == group.id
+                    && result["package"] == group.package
+                    && result["kind"] == group.kind
+                    && result["name"] == group.name
+                    && result["args"] == json!(group.args)
+                    && result["state"] == "passed"
+                    && result["exitCode"] == 0
+                    && result["timedOut"] == false
+            })
+            && guard.signal().is_none(),
+        Failure::EvidenceUnavailable
+    );
+    let bytes = serde_json::to_vec(&report)?;
+    anyhow::ensure!(bytes.len() <= 2 * 1024 * 1024, Failure::EvidenceUnavailable);
+    anyhow::ensure!(Instant::now() < deadline, Failure::Deadline);
+    Ok(bytes)
 }
 
 fn apply_owner_interruption(report: &mut Value, signal: Option<i32>) -> i32 {
@@ -430,6 +620,15 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
+    execute_inner_until(arguments, coverage, None)
+}
+
+fn execute_inner_until(
+    arguments: Arguments,
+    coverage: Option<AuthenticatedCoverage>,
+    ownership: Option<(Instant, &str)>,
+) -> Result<Value> {
+    let owner_deadline = ownership.map(|(deadline, _)| deadline);
     let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
@@ -446,7 +645,7 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
     let schedule = TestGroupSchedule::configured()?;
     let (current_metadata, current_metadata_bytes) =
-        current_workspace_metadata(&arguments.cargo, &repository)?;
+        current_workspace_metadata_until(&arguments.cargo, &repository, owner_deadline)?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
         Some(path) => {
             let bytes = read_regular_file(path, "package metadata")?;
@@ -534,10 +733,17 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         .map(|group| group.id.as_str())
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule);
+    let ids = commands.iter().map(|command| command.id.clone());
+    let progress = if let Some((_, tested_revision)) = ownership {
+        progress::Progress::for_owned(&repository, tested_revision, ids)
+    } else {
+        progress::Progress::for_hosted(&repository, &arguments.report, ids)
+    };
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
     );
     let task_output_directory = TaskOutputDirectory::create()?;
+    let diagnostic_capture = task_output_directory.path.clone();
     let supervisor = VerificationSupervisorLaunch::new(
         std::env::current_exe().context("resolve package runner executable")?,
         vec!["__verification-supervisor".into()],
@@ -546,12 +752,34 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         task_output_directory.path.clone(),
         MAX_TASK_OUTPUT_CAPTURE_BYTES,
     );
+    #[cfg(target_os = "linux")]
+    let supervisor = supervisor.with_ordered_full_budget_reservations();
+    #[cfg(unix)]
+    let supervisor = if let Some(deadline) = owner_deadline {
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "owned workspace deadline expired before groups start"
+        );
+        supervisor.with_owner_deadline(deadline)
+    } else {
+        supervisor
+    };
+    #[cfg(not(unix))]
+    anyhow::ensure!(
+        owner_deadline.is_none(),
+        "owned workspace deadlines require Unix supervision"
+    );
     let planning_elapsed_ms = planning_started.elapsed().as_millis();
     let execution_started = Instant::now();
     let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
         commands,
         workers,
-        |_id, _process_id, _started| Ok(()),
+        move |id, _process_id, started| {
+            if let Some(progress) = &progress {
+                progress.observe(id, started, &diagnostic_capture);
+            }
+            Ok(())
+        },
         start_gate,
         supervisor,
     )
@@ -581,6 +809,8 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         let mut exit_code = None;
         let mut timed_out = false;
         let mut diagnostic = None;
+        let mut failure_reason = None;
+        use GroupFailureReason as Reason;
         if let Some(record) = record {
             executed_groups.insert(group.id.clone());
             if record.spawned {
@@ -593,24 +823,35 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
             timed_out = record.timed_out;
             let warning_result = warning_diagnostics(record, &task_output_directory.path);
             if !record.spawned {
+                failure_reason = Some(Reason::Launch);
                 state = "failed";
                 diagnostic = Some("Cargo test process did not start".to_string());
             } else if record.cleanup_uncertainty.is_some() {
+                failure_reason = Some(Reason::CleanupUnconfirmed);
                 state = "failed";
                 diagnostic = Some("Cargo test process cleanup is uncertain".to_string());
             } else if record.timed_out {
+                failure_reason = Some(Reason::Timeout);
                 state = "failed";
                 diagnostic = Some(format!(
                     "Cargo test group exceeded its timeout: {}",
                     command_output_tail(record, &task_output_directory.path)
                 ));
-            } else if let Err(reason) = warning_result {
+            } else if let Err((kind, reason)) = warning_result {
+                failure_reason = Some(kind);
                 state = "failed";
                 exit_code = Some(1);
                 diagnostic = Some(format!("{reason:#}"));
             } else if record.passed && result.is_some_and(|result| result.passed) {
                 state = "passed";
             } else {
+                failure_reason = Some(if record.termination_signal.is_some() {
+                    Reason::CommandSignaled
+                } else if record.exit_code.is_some_and(|code| code != 0) {
+                    Reason::CommandFailed
+                } else {
+                    Reason::EvidenceUnconfirmed
+                });
                 state = "failed";
                 diagnostic = Some(format!(
                     "Cargo test group failed: {}",
@@ -627,6 +868,17 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
         } else if result.is_some_and(|result| !result.passed) {
             state = "blocked";
         }
+        let failed_observation = if ownership.is_some() && state == "failed" {
+            record.and_then(|record| {
+                let (stdout, stderr) =
+                    read_task_output_capture(record, &task_output_directory.path).ok()?;
+                let stdout = std::str::from_utf8(&stdout).ok()?;
+                let stderr = std::str::from_utf8(&stderr).ok()?;
+                Some(progress::failure_observation(stdout, stderr))
+            })
+        } else {
+            None
+        };
         group_reports.push(json!({
             "id": group.id,
             "package": group.package,
@@ -636,6 +888,10 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
             "state": state,
             "exitCode": exit_code,
             "timedOut": timed_out,
+            "failureReason": failure_reason,
+            "failedObservation": failed_observation,
+            "processExitCode": record.and_then(|record| record.exit_code),
+            "terminationSignal": record.and_then(|record| record.termination_signal),
             "diagnostic": diagnostic,
         }));
     }
@@ -777,6 +1033,14 @@ fn read_regular_file(path: &Path, label: &str) -> Result<Vec<u8>> {
 }
 
 fn current_workspace_metadata(cargo: &Path, repository: &Path) -> Result<(Value, Vec<u8>)> {
+    current_workspace_metadata_until(cargo, repository, None)
+}
+
+fn current_workspace_metadata_until(
+    cargo: &Path,
+    repository: &Path,
+    owner_deadline: Option<Instant>,
+) -> Result<(Value, Vec<u8>)> {
     const METADATA_LIMIT: usize = 8 * 1024 * 1024;
     const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
     const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -784,8 +1048,15 @@ fn current_workspace_metadata(cargo: &Path, repository: &Path) -> Result<(Value,
     command
         .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
         .current_dir(repository);
+    let timeout = owner_deadline.map_or(PROBE_TIMEOUT, |deadline| {
+        PROBE_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()))
+    });
+    anyhow::ensure!(
+        !timeout.is_zero(),
+        "owned workspace metadata deadline expired"
+    );
     let output =
-        cockpit_agent::run_bounded_probe(command, PROBE_TIMEOUT, METADATA_LIMIT, DIAGNOSTIC_LIMIT)
+        cockpit_agent::run_bounded_probe(command, timeout, METADATA_LIMIT, DIAGNOSTIC_LIMIT)
             .map_err(|error| anyhow::anyhow!("workspace_metadata: {error}"))?;
     if !output.status.success() {
         bail!(
@@ -1341,6 +1612,11 @@ fn execution_commands(
             )
             .with_current_dir(context.repository)
             .with_timeout_seconds(context.timeout_seconds);
+            #[cfg(target_os = "linux")]
+            if crate::process_observer_test_runner::requires_exclusive_process_observer(&group.name)
+            {
+                command = command.with_resource_weight(context.workers);
+            }
             if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
             }
@@ -1405,29 +1681,45 @@ impl Drop for TaskOutputDirectory {
 fn warning_diagnostics(
     record: &VerificationExecutionRecord,
     capture_directory: &Path,
-) -> Result<()> {
-    let (stdout, stderr) = if record.task_output_capture.is_some() {
-        let (stdout, stderr) = read_task_output_capture(record, capture_directory)?;
-        (stdout, stderr)
-    } else {
-        if record.stdout_truncated || record.stderr_truncated {
-            bail!("complete Cargo test log is required; captured output was truncated")
-        }
-        (
-            decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
-            decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
-        )
+) -> std::result::Result<(), (GroupFailureReason, anyhow::Error)> {
+    let read = || -> Result<(String, String)> {
+        let (stdout, stderr) = if record.task_output_capture.is_some() {
+            read_task_output_capture(record, capture_directory)?
+        } else {
+            if record.stdout_truncated || record.stderr_truncated {
+                bail!("complete Cargo test log is required; captured output was truncated")
+            }
+            (
+                decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
+                decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
+            )
+        };
+        Ok((
+            String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?,
+            String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?,
+        ))
     };
-    let stdout = String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?;
-    let stderr = String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?;
+    let (stdout, stderr) =
+        read().map_err(|error| (GroupFailureReason::CaptureUnavailable, error))?;
     let diagnostics = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
-    if !diagnostics.is_empty() {
-        bail!(
+    if diagnostics.is_empty() {
+        return Ok(());
+    }
+    let kind = if diagnostics
+        .iter()
+        .any(|line| crate::no_warnings::is_incomplete(line))
+    {
+        GroupFailureReason::CaptureUnavailable
+    } else {
+        GroupFailureReason::WarningDetected
+    };
+    Err((
+        kind,
+        anyhow::anyhow!(
             "Cargo test emitted a warning or incomplete diagnostic capture: {}",
             diagnostics.join("\n")
-        )
-    }
-    Ok(())
+        ),
+    ))
 }
 
 fn read_task_output_capture(
@@ -2157,6 +2449,10 @@ fn run_development(mut arguments: Arguments) -> i32 {
         write_report(&report_path, &report, code)
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "workspace_package_runner/observer_admission_tests.rs"]
+mod observer_admission_tests;
 
 #[cfg(test)]
 mod hosted_package_coverage_tests {

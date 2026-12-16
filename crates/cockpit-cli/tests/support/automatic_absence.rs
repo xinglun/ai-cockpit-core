@@ -27,6 +27,8 @@ fn prepared_start(binary: &str, repo: &Path, id: &str, use_mcp: bool) -> Value {
             binary,
             &[
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 id,
@@ -44,7 +46,7 @@ fn prepared_start(binary: &str, repo: &Path, id: &str, use_mcp: bool) -> Value {
     }
     let request = json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
-        "params": {"name":"work_item_start","arguments":{
+        "params": {"name":"work_item_start","arguments":{"deliverable":"repository_work",
             "workItemId":id, "intent":"observe older cleanup during regular start",
             "goal":"keep independent WI going", "scope":["README.md"],
             "authority":"authorized", "prepare":true
@@ -121,6 +123,23 @@ pub(super) fn exercise(
         );
         std::thread::sleep(Duration::from_millis(30));
     }
+    let reconcile = || {
+        for _ in 0..20 {
+            let output = Command::new(binary)
+                .args(["__refresh-local-cleanup-discovery"])
+                .arg(repository)
+                .arg("--observe")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            if report["state"] != "already_checking" {
+                return json!({ "cleanupRecheck": report });
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("cleanup worker did not release its repository lock");
+    };
     let reason = |report: &Value, expected: &str| {
         let item = report["cleanupRecheck"]["items"]
             .as_array()
@@ -143,7 +162,7 @@ pub(super) fn exercise(
     };
     let observe = |first_step: u8, expected: &str| {
         for step in first_step..first_step + 3 {
-            let result = next(step);
+            let result = reconcile();
             let exhausted = result["cleanupRecheck"]["reason"]
                 == "cleanup_observation_budget_exhausted"
                 || result["cleanupRecheck"]["items"]
@@ -162,6 +181,11 @@ pub(super) fn exercise(
             }
         }
     };
+    let unrelated_start = next(9);
+    assert!(
+        unrelated_start.get("cleanupRecheck").is_none(),
+        "prepared start returned synchronous cleanup evidence for an unrelated Work Item: {unrelated_start:#}"
+    );
     observe(10, "ordinary_cleanup_resources_still_present");
     let old_branch = git(repository, &["rev-parse", "refs/heads/task/ordinary"]);
     assert!(old_branch.len() >= 40);
@@ -182,12 +206,12 @@ pub(super) fn exercise(
         .open(&lock_file)
         .unwrap();
     lock.lock().unwrap();
-    let mut contended = next(40);
-    for step in [41, 42] {
+    let mut contended = reconcile();
+    for _ in [41, 42] {
         if contended["cleanupRecheck"]["reason"] != "cleanup_observation_budget_exhausted" {
             break;
         }
-        contended = next(step);
+        contended = reconcile();
     }
     let candidate_lock_busy =
         contended["cleanupRecheck"]["items"]
@@ -237,16 +261,20 @@ pub(super) fn exercise(
     for draft in &drafts {
         fs::write(draft, b"interrupted before receipt publication").unwrap();
     }
-    let complete = next(6);
-    let item = complete["cleanupRecheck"]["items"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["workItemId"] == OLD_WI));
-    assert_eq!(
-        item.map(|item| &item["confirmation"]),
-        Some(&json!("observed_already_absent")),
-        "{complete:#}"
-    );
-    let evidence = receipts(repository);
+    let started = next(6);
+    assert!(started.get("cleanupRecheck").is_none(), "{started:#}");
+    let worker_deadline = Instant::now() + Duration::from_secs(30);
+    let evidence = loop {
+        let evidence = receipts(repository);
+        if !evidence.is_empty() {
+            break evidence;
+        }
+        assert!(
+            Instant::now() < worker_deadline,
+            "checkpoint returned but its scheduled cleanup worker never published a receipt"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    };
     assert_eq!(evidence.len(), 1);
     let receipt: Value = serde_json::from_slice(&evidence[0]).unwrap();
     assert_eq!(receipt["result"]["state"], "verified");

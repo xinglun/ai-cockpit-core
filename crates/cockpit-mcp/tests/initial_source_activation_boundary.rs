@@ -75,7 +75,7 @@ fn mcp_unprepared_start_activates_initial_sources_without_amending_existing_decl
         let call = |sources| {
             cockpit_mcp::handle_request_for_repo(
                 &json!({"jsonrpc":"2.0","id":910,"method":"tools/call","params":{
-                    "name":"work_item_start","arguments":{
+                    "name":"work_item_start","arguments":{"deliverable":"repository_work",
                         "workItemId":id,"intent":"activate original scaffold","goal":"preserve source declaration",
                         "scope":["README.md"],"authority":"authorized","prepare":false,"sources":sources
                     }

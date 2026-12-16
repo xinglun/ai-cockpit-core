@@ -65,7 +65,7 @@ Runtime は push、マージ、削除を実行せず、追跡 ref がないだ�
 削除状況を記録できます。レシートの対象はこのローカル観測に限られます。GitLab MR のレビュー、
 マージ、remote ブランチの削除はチームの GitLab 記録で確認してください。
 
-準備付き起票の成功時に、通常のローカルブランチと worktree がすでに存在しない事実も記録できます。元のクローズ済み WI に記録権限があり、同一のクローズ記録が開発基準へ到達し、両方の対象が存在しないことを Git で確認できる場合に限ります。ロック中・不明・片方のみ不在の場合は成功を記録せず、新しい WI の進行も妨げません。この観測で対象を削除することはありません。
+チェックポイントの確定後、バックグラウンドの Runtime は、通常のローカルブランチと worktree がすでに存在しない事実も記録できます。元のクローズ済み WI に記録権限があり、同一のクローズ記録が開発基準へ到達し、両方の対象が存在しないことを Git で確認できる場合に限ります。ロック中・不明・片方のみ不在の場合は成功を記録せず、新しい WI の進行も妨げません。この観測で対象を削除することはありません。
 自動記録の出所は `observed_already_absent` とし、従来のレシートは変更しません。
 
 ## 外部リソースに紐づく手順
@@ -80,11 +80,16 @@ verify → finish → push → reviewed PR と hosted checks → merge
 → record finalize receipt → finalize-verify → close → clean closure/control context
 ```
 
-準備付きの起票で `cleanupRecheck.items[].localObservationReason` が
-`awaiting_retained_receipt` の場合は、元の Work Item に紐づく最初の `Retained`
-レシートが未記録です。`local_binding_blocked` の場合は、ローカルで紐づけを確認できません。
-いずれも対象 Work Item のリモートには問い合わせておらず、自動 close や削除も行いません。
-元の Work Item のステータスを確認し、現時点で提示されたネイティブ操作だけを、操作ごとの権限確認に従って実行します。
+チェックポイントが確定すると、古い Work Item のクリーンアップ再確認を
+バックグラウンドへ予約できます。ドラフトや拒否された起票では予約せず、新しい
+Work Item の開始は再確認を待ちません。リンクされた worktree は待機しないスキャン
+ロックを共有します。ロック中・中断・確認不能の場合は保留のままで、削除は認可されません。
+
+準備付き起票のワーカーは、正確に紐づけられたプロバイダーや remote ref を読み取り専用で
+確認できます。CLI の明示的なチェックポイントではローカルの探索と観測だけを予約します。
+元の Work Item の権限・同一性・宛先を確認し、新しい起票から権限を引き継ぐことはありません。
+認証情報の不足や remote ref が通知されないことは、削除の証明になりません。結果は元の
+Work Item のステータスで確認できます。ステータスの読み取りは remote 接続や再試行を行いません。
 
 merge と必要な acceptance の後、authorized operator が accepted plan に従って exact cleanup を実行します。
 Runtime は branch/worktree を削除しません。`finalize` は観測済み identity-bound receipt を記録し、
@@ -108,7 +113,7 @@ provider の auto-delete でこの証明を迂回してはいけません。Cont
 
 ### Finalization receipt の履歴
 
-Finalization evidence は append-only chain です。canonical `<id>.finalize.json` は不変の chain root であり、後続の provider observation は predecessor digest と sequence を束縛した `<id>.finalize.<digest>.json` に保存されます。archived Contract は `baseRevision` を凍結します。provider PR receipt の `pullRequest.baseRevision` は実際の比較基準を保持し、`contractBaseRevision` のない旧 receipt は Contract base と完全一致しなければなりません。新しい receipt は `contractBaseRevision` を持てますが、その値は不変な Contract base に束縛されます。archive 前の rebase では active Contract の binding と review を更新し、archive 後の rebase は禁止して record を書き換えず fail-closed recovery を行います。`finalize-verify` と `close` は一意な線形 head を要求し、stale predecessor、fork、malformed record、symlink、Contract-base binding の欠落または不一致、identity drift は fail closed になります。pre-merge blocked root は連続する merge observation（`retained`）と cleanup（`deleted`）transition で進みます。canonical governance receipt の commit により PR head が進む場合、最初の unmerged-to-merged observation だけが `governanceAppendRevision` を宣言できます。PR、branch、worktree の各 head は同時に変わり、Git は旧 head が新 head の ancestor であることを証明します。この append 区間には、同一 Work Item の通常 finalization receipt と、Runtime が生成した完全な post-finalize evidence bundle だけを追加できます。bundle の path は `.ai/evidence/<id>/quality-route-post-finalize.json` と `.ai/evidence/<id>/repository-gates-post-finalize.json` に限定されます。受理される各 path は Git の `A`-only change で、tree entry は `100644` regular blob でなければなりません。両 evidence file は固定 schema に従い、archived Contract、PR base、bounded head、route receipt digest、manifest digest、selected profile、および passed required gates を束縛しなければなりません。これらは束縛済み observation であって、それ自体が authority ではなく、区間には引き続き finalization receipt の追加が必要です。bundle の欠落、別 Work Item または filename、malformed/duplicate-key JSON、binding mismatch、削除、変更、rename、symlink、無関係な変更、非 merge または後続の head drift は拒否されます。archive bytes は書き換えません。cleanup は受理済み head を保持します。
+Finalization evidence は append-only chain です。canonical `<id>.finalize.json` は不変の chain root であり、後続の provider observation は predecessor digest と sequence を束縛した `<id>.finalize.<digest>.json` に保存されます。archived Contract は `baseRevision` を凍結します。provider PR receipt の `pullRequest.baseRevision` は実際の比較基準を保持し、`contractBaseRevision` のない旧 receipt は Contract base と完全一致しなければなりません。新しい receipt は `contractBaseRevision` を持てますが、その値は不変な Contract base に束縛されます。archive 前の rebase では active Contract の binding と review を更新し、archive 後の rebase は禁止して record を書き換えず fail-closed recovery を行います。`finalize-verify` と `close` は一意な線形 head を要求し、stale predecessor、fork、malformed record、symlink、Contract-base binding の欠落または不一致、identity drift は fail closed になります。pre-merge blocked root は連続する merge observation（`retained`）と cleanup（`deleted`）transition で進みます。canonical governance receipt の commit により PR head が進む場合、最初の unmerged-to-merged observation だけが `governanceAppendRevision` を宣言できます。PR、branch、worktree の各 head は同時に変わり、Git は旧 head が新 head の ancestor であることを証明します。この append 区間には、同一 Work Item の通常 finalization receipt を追加できます。旧形式の post-finalize evidence は、任意の二点セットとしてのみ受理します。bundle の path は `.ai/evidence/<id>/quality-route-post-finalize.json` と `.ai/evidence/<id>/repository-gates-post-finalize.json` に限定されます。受理される各 path は Git の `A`-only change で、tree entry は `100644` regular blob でなければなりません。両 evidence file は固定 schema に従い、archived Contract、PR base、bounded head、route receipt digest、manifest digest、旧形式の profile、および成功した必須ゲートを束縛しなければなりません。現行ルートはこのセットを出力せず、現行の CI 証拠は [CI 証拠の経路](ci-release-evidence.ja.md) に残ります。旧形式のセットは観測結果であり権限を与えません。この区間には finalization receipt の追加が引き続き必要です。セットの一部欠落、別 Work Item または filename、malformed/duplicate-key JSON、binding mismatch、削除、変更、rename、symlink、無関係な変更、非 merge または後続の head drift は拒否されます。archive bytes は書き換えません。cleanup は受理済み head を保持します。
 
 ### セッション再開時にホスト統合の引継ぎを確認する
 

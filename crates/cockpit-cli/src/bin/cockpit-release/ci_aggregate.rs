@@ -103,6 +103,29 @@ impl BuildSourceReceipt {
     }
 }
 
+pub(super) fn verify_preview_build_source(
+    target: ArchiveTarget,
+    archive_sha: &str,
+    sbom_sha: &str,
+) -> Result<(String, String)> {
+    let source = BuildSource::from_environment()?;
+    source.verify_checkout()?;
+    let dist = Path::new("dist");
+    ensure!(
+        fs::symlink_metadata(BuildSourceReceipt::path(dist, target))?
+            .file_type()
+            .is_file(),
+        "preview source receipt must be a regular file"
+    );
+    BuildSourceReceipt::read(dist, target)?.verify(
+        &source,
+        target.rust_target,
+        archive_sha,
+        sbom_sha,
+    )?;
+    Ok((source.revision, source.tree))
+}
+
 pub(crate) fn verify_build_source(
     target: Option<&str>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {

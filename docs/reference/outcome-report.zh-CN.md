@@ -61,6 +61,16 @@ CLI 和 MCP 默认返回完整交接正文。没有配置宿主适配器时标�
 独立 assistant 消息输出，不必重新读取仓库或概括正文。这些事件只证明已准备的交接载荷，不能把
 `full_handoff_only` 或 `unknown` 提升为宿主已展示确认。
 
+### 在当前对话中回复
+
+新的 CLI 归档完成且有经过验证的冻结 Outcome 时，可能返回
+`conversationHandoff.action: present_outcome_summary_now`。用同一响应里的摘要及其指向
+的冻结事实。如果响应没有摘要，最多按提示读取一次；无法绑定原归档时，只能说明当前
+状态，不能代替原归档。优先用用户指定的语言，否则用当前对话的语言，保留原始信号和
+证据引用。有 `probeReply` 时，报告已观察、已更新和剩余的记录数，并列出更新项、剩余项
+和对应证据。剩余列表为空不代表没有问题。这是给 Agent 的回复指引，不是 Runtime 已
+发送或宿主已展示的证明。
+
 ## Successor 交付连续性
 
 当 Runtime 验证 predecessor/successor recovery chain 与前任 archive 后，活动 successor handoff

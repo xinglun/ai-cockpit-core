@@ -45,15 +45,13 @@ fn portable_native_manifest_timeout_bounds_child_and_reports_failure() {
         {
             "category": "fixture",
             "id": TIMED_GATE,
-            "minimumProfile": "light",
-            "impactInputs": ["**"],
+                "impactInputs": ["**"],
             "command": [binary, "--exact", "manifest_native_timeout::write_after_delay", "--ignored"]
         },
         {
             "category": "fixture",
             "id": DEPENDENT_GATE,
-            "minimumProfile": "light",
-            "impactInputs": ["**"],
+                "impactInputs": ["**"],
             "dependsOn": [TIMED_GATE],
             "command": [binary, "--exact", "manifest_native_timeout::write_dependent_marker", "--ignored"]
         }

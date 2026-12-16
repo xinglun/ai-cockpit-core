@@ -105,8 +105,8 @@ current repository、Work Item、project profile はありません。Contract �
 
 Hosted quality boundary は動的で収束します。同じ Pull Request の実行は concurrency group に束ね、
 superseded run は cancel しますが、`main` と release truth はこの PR policy で cancel しません。
-最初の route-planning job が changed paths、stage、risk から `light`、`standard`、`strict` を選びます。
-ドキュメントのみを変更する `light` route では Windows workspace job を省略し、選択された profile の必須検査は実行します。repository gate の前に、malformed/stale な active Summary、
+最初の job は候補の影響範囲から検査を選びます。影響なしと検証できたプラットフォーム検査だけを省略します。
+repository gate の前に、malformed/stale な active Summary、
 不正な checkpoint 数、または green preflight のない `finish_ready` を route が拒否します。失敗は
 一つの安定した root code と remediation で示され、fixture の意図的な negative output は複数の独立
 failure として数えられません。adopter project は自身の Repository Context で同じ境界を継承し、

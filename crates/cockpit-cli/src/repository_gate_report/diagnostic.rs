@@ -39,14 +39,21 @@ fn persist(
     output: &str,
     mark_truncation: bool,
 ) -> Result<DiagnosticMetadata> {
-    let mut bounded = output
-        .chars()
-        .take(MAX_DIAGNOSTIC_CHARS)
-        .collect::<String>();
     let truncated = output.chars().count() > MAX_DIAGNOSTIC_CHARS;
-    if truncated && mark_truncation {
-        bounded.push_str("\n[diagnostic truncated]\n");
-    }
+    let bounded = if truncated && mark_truncation {
+        let head_chars = MAX_DIAGNOSTIC_CHARS / 2;
+        let tail_chars = MAX_DIAGNOSTIC_CHARS - head_chars;
+        let head = output.chars().take(head_chars).collect::<String>();
+        let tail_start = output
+            .char_indices()
+            .rev()
+            .nth(tail_chars - 1)
+            .expect("truncated diagnostic contains the full suffix")
+            .0;
+        format!("{head}\n[diagnostic truncated]\n{}", &output[tail_start..])
+    } else {
+        output.chars().take(MAX_DIAGNOSTIC_CHARS).collect()
+    };
     let path = artifact_root
         .join("repository-gate-diagnostics")
         .join(format!("{gate_id}.log"));
@@ -86,8 +93,14 @@ mod tests {
     fn diagnostic_and_evidence_keep_their_distinct_truncation_bytes() {
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path().join("target");
-        let retained = "界".repeat(MAX_DIAGNOSTIC_CHARS);
-        let output = format!("{retained}終");
+        let head = "界".repeat(MAX_DIAGNOSTIC_CHARS / 2);
+        let middle = "中".repeat(MAX_DIAGNOSTIC_CHARS / 2);
+        let failure = "失敗: expected fixture assertion\n";
+        let tail = format!(
+            "{}{failure}",
+            "後".repeat(MAX_DIAGNOSTIC_CHARS / 2 - failure.chars().count())
+        );
+        let output = format!("{head}{middle}{tail}");
         let diagnostic = persist_gate_diagnostic(repo.path(), &root, "failure", &output).unwrap();
         let evidence = persist_gate_evidence(repo.path(), &root, "evidence", &output).unwrap();
 
@@ -95,9 +108,9 @@ mod tests {
             (
                 diagnostic,
                 "failure",
-                format!("{retained}\n[diagnostic truncated]\n"),
+                format!("{head}\n[diagnostic truncated]\n{tail}"),
             ),
-            (evidence, "evidence", retained),
+            (evidence, "evidence", format!("{head}{middle}")),
         ] {
             assert_eq!(
                 metadata.path,

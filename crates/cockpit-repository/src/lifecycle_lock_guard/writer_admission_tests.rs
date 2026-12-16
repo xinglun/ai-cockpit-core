@@ -517,7 +517,7 @@ fn writer_measurement_distinguishes_held_lock_from_uncontended_acquisition() {
     assert!(!waits[0].acquired);
     assert!(!waits[1].contended);
     assert!(waits[1].acquired);
-    println!(
+    eprintln!(
         "{}",
         serde_json::json!({
             "kind": "core_live_writer_lock_evidence",

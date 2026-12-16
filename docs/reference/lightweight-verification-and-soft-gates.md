@@ -12,39 +12,8 @@ verificationGate: docs_acceptance
 
 [简体中文](lightweight-verification-and-soft-gates.zh-CN.md) · [日本語](lightweight-verification-and-soft-gates.ja.md)
 
-AI Cockpit selects a verification route from repository facts, Work Item
-Contract, stage, and applicable policy. `light`, `standard`, and `strict` are
-verification intensity choices; they are not assurance levels and never grant
-authority.
+Development CI can omit checks only after the candidate's impact has been determined. A skipped check is not a pass. If the verified diff cannot establish what is affected, CI selects a conservative fallback. See [CI and Release evidence](ci-release-evidence.md).
 
-## Rules
+An advisory result gives the reader a warning and a suggested action. It cannot stand in for a mandatory check or authorize work. A failed required check still needs a fix or the explicitly authorized decision for that boundary. Release runs all its required checks anew, even if development CI already passed.
 
-- A route may add checks, but a cache hit may be reused only when every
-  content, diff, environment, Runtime, policy, repository, Work Item, and
-  stage binding still matches.
-- Dependency planning is deterministic. A cycle, malformed node, or unknown
-  dependency is not silently complete; it remains `partial` or `unknown` and
-  escalates the affected checks.
-- Escalation is monotonic: light → standard → strict can add required work,
-  but cost, reuse, or a provider hint cannot lower a required route.
-- Soft, skipped, or advisory observations are visible in evidence and cannot
-  turn missing, stale, contradictory, or protected evidence green.
-
-The canonical gate is evaluated with explicit repository context:
-
-```sh
-ai-cockpit gate --repo /path/to/repository --contract .ai/work-items/active/WI.contract.json
-```
-
-The gate receipt describes routing and is not an execution token. Hosted CI,
-release, provider, and enterprise assurance remain separate delegated
-boundaries. See [Governance profiles](governance-profiles.md) and
-[Verification semantics](verification-semantics.md).
-
-## Object-project inheritance
-
-Every adopter uses the same shared Runtime and explicit `--repo` binding. The
-selected route and evidence are repository-local; there is no global current
-project or global Work Item. A lighter route is a proportional verification
-choice, not permission to omit a Contract, human review, scope, or evidence
-integrity control.
+For a target repository, use its own Work Item, Contract, and repository context. A result in another repository is not evidence for this one. See [Verification semantics](verification-semantics.md) for how to read results.

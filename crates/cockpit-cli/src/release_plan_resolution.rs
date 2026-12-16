@@ -172,38 +172,10 @@ pub(crate) fn run_source_quality_preflight(
     );
     match arguments.as_slice() {
         [operation] if operation == "workspace-versions" => {
-            let output = Command::new("cargo")
-                .args(["metadata", "--locked", "--format-version", "1"])
-                .current_dir(&source)
-                .output()
-                .context("read the release workspace metadata")?;
-            ensure!(
-                output.status.success(),
-                "release workspace metadata failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let metadata: Value = serde_json::from_slice(&output.stdout)?;
-            let packages = metadata["packages"]
-                .as_array()
-                .context("release workspace has no packages")?;
-            let mut cli = packages
-                .iter()
-                .filter(|package| package["name"] == "cockpit-cli");
-            let version = cli
-                .next()
-                .and_then(|package| package["version"].as_str())
-                .context("release workspace has no cockpit-cli version")?;
-            ensure!(
-                cli.next().is_none(),
-                "release workspace has multiple cockpit-cli packages"
-            );
-            ensure!(
-                packages
-                    .iter()
-                    .filter(|package| package["source"].is_null())
-                    .all(|package| package["version"].as_str() == Some(version)),
-                "release source workspace packages do not share the version {version}"
-            );
+            require_clean_workspace_version_inputs(&source)?;
+            cockpit_release::version_consistency::validate_workspace_versions(&source)
+                .context("validate selected release workspace version and Cargo.lock")?;
+            require_clean_workspace_version_inputs(&source)?;
             Ok(0)
         }
         #[cfg(unix)]
@@ -229,12 +201,12 @@ pub(crate) fn run_source_quality_preflight(
                 route.stage == "release" && route.head_revision == expected,
                 "release quality receipt is bound to another source or stage"
             );
+            crate::repository_gate_inventory::validate_release_execution_receipt(
+                &source, &route, &expected,
+            )?;
             let Some(contract) = route.contract_path.filter(|path| !path.is_empty()) else {
                 return Ok(0);
             };
-            if route.selected_profile == "light" {
-                return Ok(0);
-            }
             let contract = crate::local_repository_gates::resolve_repo_file(
                 &source,
                 Path::new(&contract),
@@ -402,8 +374,7 @@ fn dispatch_source_quality(workflow: &Path, source: &Path, revision: &str) -> an
             "--runtime-shadow-policy-sha256",
             digest.trim_end_matches('\n'),
         ]);
-    if route.selected_profile != "light" && route.contract_path.is_some_and(|path| !path.is_empty())
-    {
+    if route.contract_path.is_some_and(|path| !path.is_empty()) {
         command
             .arg("--contract-gate-report")
             .arg(source.join("target/rust-contract-quality-gate.json"));
@@ -461,6 +432,8 @@ fn dispatch_current_source(workflow: &Path, source: &Path, revision: &str) -> an
         "release quality receipt is bound to another source or stage"
     );
 
+    crate::repository_gate_inventory::validate_release_execution_receipt(source, &route, revision)?;
+
     let plan = crate::local_repository_gates::resolve_target_output(
         source,
         Path::new("target/release-input-preflight.json"),
@@ -497,8 +470,7 @@ fn dispatch_current_source(workflow: &Path, source: &Path, revision: &str) -> an
         ])
         .arg("--release-plan")
         .arg(plan);
-    if route.selected_profile != "light" && route.contract_path.is_some_and(|path| !path.is_empty())
-    {
+    if route.contract_path.is_some() {
         command
             .arg("--contract-gate-report")
             .arg(source.join("target/rust-contract-quality-gate.json"));
@@ -772,7 +744,9 @@ fn validate_historical_source(
 ) -> anyhow::Result<cockpit_verification::gate_plan::GatePlan> {
     use anyhow::{Context, ensure};
     use cockpit_protocol::ReleaseMode;
-    use cockpit_verification::gate_plan::GatePlan;
+    use cockpit_verification::gate_plan::{
+        GatePlan, load_manifest, validate_full_release_inventory,
+    };
 
     envelope.verify().context("verify historical ReleasePlan")?;
     let request = &envelope.plan.request;
@@ -834,7 +808,6 @@ fn validate_historical_source(
         .or(request.contract_digest.as_ref());
     ensure!(
         route.stage == "release"
-            && route.selected_profile == "strict"
             && route.head_revision == source_revision
             && route.base_revision == request.base_revision
             && route.contract_path.as_ref() == contract_path
@@ -883,6 +856,13 @@ fn validate_historical_source(
         route.manifest_digest == Digest::sha256_bytes(&manifest).as_str(),
         "historical route manifest digest does not match the selected source"
     );
+    let manifest = load_manifest(&manifest)
+        .map_err(|error| anyhow::anyhow!("selected source gate manifest is invalid: {error:?}"))?;
+    validate_full_release_inventory(&manifest, &route).map_err(|error| {
+        anyhow::anyhow!(
+            "historical release route must include the complete gate inventory: {error:?}"
+        )
+    })?;
     ensure!(
         source_blob("tests/ci/run_repository_gates.py")?.is_none(),
         "selected source requires a retired Python gate runner; use a Rust-only source with its own validated release plan"
@@ -890,6 +870,36 @@ fn validate_historical_source(
     source_blob("Cargo.toml")?.context("historical source has no Cargo manifest")?;
     source_blob("Cargo.lock")?.context("historical source has no Cargo lockfile")?;
     Ok(route)
+}
+
+fn require_clean_workspace_version_inputs(source: &Path) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    let mut command = cockpit_git::observation_command();
+    command
+        .arg("--no-replace-objects")
+        .args([
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            "Cargo.toml",
+            "Cargo.lock",
+            ":(glob)**/Cargo.toml",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+        ])
+        .current_dir(source);
+    let status = cockpit_git::with_observation_deadline(
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        || cockpit_git::observation_output(command),
+    )
+    .context("observe selected release version inputs")?;
+    ensure!(
+        status.success && status.stdout.is_empty(),
+        "release workspace versions require unchanged Cargo manifests and Cargo.lock"
+    );
+    Ok(())
 }
 
 fn git(root: &Path, arguments: &[&str]) -> Option<Output> {

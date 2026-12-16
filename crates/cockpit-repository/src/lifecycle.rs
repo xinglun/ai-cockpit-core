@@ -194,6 +194,7 @@ mod amendment;
 mod archived_verification_admission;
 mod archived_verification_publication;
 mod checkpoint;
+pub(crate) use checkpoint::prepared_retry_hold;
 mod cross_checkout_closeout;
 mod finish;
 mod legacy_successor;
@@ -289,7 +290,8 @@ pub(super) use preflight::current_preflight_supports_knowledge_advice;
 pub use preflight::{
     preflight_activation_recovery_with_caller, preflight_work_item, preflight_work_item_report,
     preflight_work_item_with_caller, preflight_work_item_with_runtime,
-    preflight_work_item_with_runtime_report, preflight_work_item_with_task_authorization,
+    preflight_work_item_with_runtime_report, preflight_work_item_with_synced_scope,
+    preflight_work_item_with_task_authorization,
 };
 #[cfg(test)]
 use preflight::{raw_preflight_decision, update_preflight_summary};
@@ -338,7 +340,8 @@ pub use start::{
     start_work_item_with_options_and_runtime, start_work_item_with_preparation,
     start_work_item_with_preparation_and_caller,
     start_work_item_with_preparation_and_cleanup_discovery,
-    start_work_item_with_preparation_and_hosted_handoff, work_item_start_advisory,
+    start_work_item_with_preparation_and_hosted_handoff, start_work_item_with_synced_scope,
+    work_item_start_advisory,
 };
 #[cfg(all(test, target_os = "linux"))]
 use successor::EXIT_AT_RETRY_WRITE;

@@ -1,6 +1,78 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+#[path = "../../src/ci_quality_route/dispatch.rs"]
+mod native_dispatch;
+
+fn native_hosted_bindings() {
+    use native_dispatch::{
+        contract_gate_command, hosted_gate_command, hosted_verification_repository,
+    };
+
+    let repo = Path::new("fixture-repo");
+    let runtime = repo.join("target/release/ai-cockpit");
+    let checker = repo.join("target/release/cockpit-runtime-shadow-policy");
+    let contract = repo.join(".ai/work-items/active/example.json");
+    let resolve = |_: &Path, _: &Path| panic!("not an admitted active route");
+    assert!(hosted_verification_repository(repo, "ordinary", true, resolve).is_err());
+    let ordinary = hosted_verification_repository(repo, "ordinary", false, resolve).unwrap();
+    let args = |command: &Command| {
+        command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let command = hosted_gate_command(repo, &runtime, &ordinary, &checker, "digest", false);
+    let ordinary_args = args(&command);
+    assert_eq!(command.get_program(), runtime.as_os_str());
+    assert_eq!(command.get_current_dir(), Some(repo));
+    assert_eq!(
+        &ordinary_args[..3],
+        ["__repository-gate-execute", "--hosted-session", "--repo"]
+    );
+    for (option, value) in [
+        ("--manifest", "tests/ci/repository_gate_manifest.json"),
+        ("--route-receipt", "target/quality-route.json"),
+        ("--report", "target/repository-gates.json"),
+    ] {
+        assert!(ordinary_args.windows(2).any(|pair| pair == [option, value]));
+    }
+    assert!(
+        !ordinary_args
+            .iter()
+            .any(|arg| arg == "--contract-gate-report")
+    );
+    let attached = hosted_gate_command(repo, &runtime, &ordinary, &checker, "digest", true);
+    let mut expected = ordinary_args;
+    expected.extend(
+        [
+            "--contract-gate-report",
+            "target/rust-contract-quality-gate.json",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(args(&attached), expected);
+
+    let typed_gate = contract_gate_command(&runtime, repo, &contract, "pull_request", "base");
+    let typed_args = args(&typed_gate);
+    assert_eq!(typed_gate.get_program(), runtime.as_os_str());
+    assert_eq!(typed_args[0], "gate");
+    assert!(
+        typed_args
+            .windows(2)
+            .any(|pair| pair == ["--runner", "hosted"])
+    );
+    assert!(
+        typed_args.ends_with(&[
+            "--report".to_owned(),
+            repo.join("target/rust-contract-quality-gate.json")
+                .to_str()
+                .unwrap()
+                .to_owned()
+        ])
+    );
+}
+
 fn workflow_sources(root: &Path) {
     let ci_workflow = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
     let release_workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
@@ -24,8 +96,7 @@ fn workflow_sources(root: &Path) {
     let dispatch =
         fs::read_to_string(root.join("crates/cockpit-cli/src/ci_quality_route/dispatch.rs"))
             .unwrap();
-    assert!(ci_route.contains("Err(contract_gate_command("));
-    assert!(ci_route.contains("Err(hosted_gate_command("));
+    native_hosted_bindings();
     assert!(dispatch.contains("--route-receipt"));
     assert!(ci_workflow.contains("tests/ci/repository_gate_manifest.json"));
     assert!(!ci_workflow.contains("--command"));
@@ -55,7 +126,7 @@ fn workflow_sources(root: &Path) {
     )
     .unwrap();
     assert!(release_route.contains(r#""--stage", "release""#));
-    assert!(release_route.contains(r#"["--profile", "strict"]"#));
+    assert!(!release_route.contains(r#""--profile""#));
     assert!(ci_workflow.contains("target/quality-route.json"));
     assert!(ci_workflow.contains("gate"));
     assert!(ci_workflow.contains("__ci-quality-route evaluate-contract"));
@@ -112,8 +183,8 @@ fn workflow_sources(root: &Path) {
     assert!(ci_workflow.contains(
         "name: Bind source and tested revisions; validate the shared typed quality route"
     ));
-    assert!(ci_workflow.contains("if: steps.quality_route.outputs.profile != 'light'"));
-    assert!(ci_workflow.contains("if: steps.quality_route.outputs.profile != 'light' && steps.quality_route.outputs.contract_path != ''"));
+    assert!(!ci_workflow.contains("steps.quality_route.outputs.profile"));
+    assert!(!ci_workflow.contains("ROUTE_PROFILE:"));
     assert!(ci_workflow.contains("if: steps.quality_route.outputs.contract_path != ''"));
     assert!(
         ci_workflow.contains("if: always() && steps.quality_route.outputs.contract_path != ''")
@@ -132,10 +203,16 @@ fn workflow_sources(root: &Path) {
     assert!(!ci_workflow.contains("name: Finalize the typed repository quality route"));
     assert!(!ci_workflow.contains("target/quality-route-initial.json"));
     assert!(ci_workflow.contains("name: verify workspace package coverage receipt"));
-    assert!(ci_workflow.contains("if: always() && steps.quality_route.outputs.profile != 'light' && hashFiles('target/workspace-package-coverage.json') != ''"));
+    assert!(
+        ci_workflow
+            .contains("if: steps.workspace_coverage.outputs.workspace_coverage_verified == 'true'")
+    );
     let bound_route = ci_workflow
         .find("name: Bind source and tested revisions; validate the shared typed quality route")
         .expect("name: Bind source and tested revisions; validate the shared typed quality route");
+    let digest_verification = ci_workflow
+        .find("name: Verify the route plan is stable across jobs")
+        .expect("name: Verify the route plan is stable across jobs");
     let runtime_shadow = ci_workflow
         .find("name: verify immutable Runtime shadow")
         .expect("name: verify immutable Runtime shadow");
@@ -146,7 +223,10 @@ fn workflow_sources(root: &Path) {
         .find("name: run repository gates exactly once")
         .expect("name: run repository gates exactly once");
     assert!(
-        bound_route < runtime_shadow && runtime_shadow < rust_gate && rust_gate < gate_execution
+        bound_route < digest_verification
+            && digest_verification < runtime_shadow
+            && runtime_shadow < rust_gate
+            && rust_gate < gate_execution
     );
     assert!(ci_workflow.contains("target/release/ai-cockpit"));
     assert!(!ci_workflow.contains("--rust-bin target/ai-cockpit"));
@@ -180,7 +260,7 @@ fn workflow_sources(root: &Path) {
     assert!(ci_route.contains("target/release/cockpit-runtime-shadow-policy.sha256"));
     assert!(dispatch.contains(".arg(\"--runtime-shadow-policy-bin\")"));
     let planning_step = release_workflow
-        .split_once("name: Plan the strict release quality route")
+        .split_once("name: Plan the full release quality route")
         .unwrap()
         .1
         .split_once("\n      - ")
@@ -212,12 +292,55 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
 
     let manifest_bytes = fs::read(manifest_path).unwrap();
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
-    let current_manifest = load_manifest(&manifest_bytes).unwrap();
-    assert_eq!(manifest["schemaVersion"], 2);
+    let loaded = load_manifest(&manifest_bytes).unwrap();
+    let pre_push = loaded
+        .pre_push_regressions
+        .iter()
+        .find(|check| check.id == "ci_registered_quality_route_pre_push")
+        .expect("hosted routing must also have a pre-push regression");
     assert_eq!(
-        manifest["profileOrder"],
-        json!(["light", "standard", "strict"])
+        pre_push.arguments(),
+        [
+            "test",
+            "--locked",
+            "-p",
+            "cockpit-cli",
+            "--test",
+            "gate_plan",
+            "--",
+            "--exact",
+            "registered_quality_route_regression",
+        ]
     );
+    assert!(
+        pre_push
+            .impact_inputs
+            .iter()
+            .any(|input| input == "crates/cockpit-cli/src/ci_quality_route/**")
+    );
+    assert!(pre_push.impact_inputs.iter().all(|input| input != "**"));
+    let selected = |path| {
+        pre_push.impact_inputs.iter().any(|input| {
+            cockpit_core::authorized_scope::path_membership(input, path).proven() != Some(false)
+        })
+    };
+    for path in [
+        "rust-toolchain.toml",
+        "tests/ci/workflow-tools.rs",
+        "tests/ci/workflow-tools/mac_parallel.rs",
+        "tests/ci/workflow-tools/mac_rust_tools.rs",
+    ] {
+        assert!(selected(path), "unselected: {path}");
+    }
+    for path in [
+        "rust-toolchain.toml.example",
+        "tests/ci/workflow-tools-other/unrelated.rs",
+        "docs/reference/platform-installation.md",
+    ] {
+        assert!(!selected(path), "unexpected: {path}");
+    }
+    assert_eq!(manifest["schemaVersion"], 3);
+    assert!(manifest.get("profileOrder").is_none());
     let malformed = workspace.join("invalid-manifest.json");
     for (change, expected) in [
         ("covers", "non-empty list"),
@@ -231,8 +354,7 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
             "covers" => gates[0]["covers"] = json!([]),
             "order" => gates.swap(0, 1),
             "duplicate" => {
-                let mut duplicate = gates[0].clone();
-                duplicate["command"] = json!(["true"]);
+                let duplicate = gates[0].clone();
                 gates.insert(1, duplicate);
             }
             "cycle" => {
@@ -254,13 +376,31 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
             );
         }
     }
+    let historical_manifest = json!({
+        "schemaVersion": 2,
+        "profileOrder": ["light", "standard", "strict"],
+        "unknownProfile": "strict",
+        "pathProfiles": {
+            "light": ["docs/**", "README*", "LICENSE"],
+            "standard": ["crates/**", "examples/**", "tests/**"],
+            "strict": [".ai/**", ".gitattributes", ".github/**", ".gitignore", "AGENTS.md", "Cargo.lock", "Cargo.toml", "tests/ci/**", "tests/release/**"]
+        },
+        "stageFloors": {"merge": "strict", "pre_ci": "light", "pull_request": "light", "release": "strict", "task": "light"},
+        "releaseOwnedPatterns": [".gitattributes", ".github/workflows/release.yml", "Cargo.lock", "tests/release/**"],
+        "gates": [
+            {"category": "fixture", "id": "legacy_docs", "command": ["git", "--version"], "minimumProfile": "light"},
+            {"category": "fixture", "id": "legacy_release", "command": ["git", "status"], "minimumProfile": "strict"}
+        ]
+    });
+    let historical_bytes = serde_json::to_vec(&historical_manifest).unwrap();
+    let historical_manifest = load_manifest(&historical_bytes).unwrap();
     let input = |paths: &[&str], risk: &str, stage: &str| GatePlanInput {
         base_revision: "a".repeat(40),
         head_revision: "b".repeat(40),
         stage: stage.into(),
         risk: risk.into(),
         changed_paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-        manifest_digest: cockpit_core::Digest::sha256_bytes(&manifest_bytes).to_string(),
+        manifest_digest: cockpit_core::Digest::sha256_bytes(&historical_bytes).to_string(),
         ..GatePlanInput::default()
     };
     for (paths, risk, stage, expected) in [
@@ -336,14 +476,14 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
     ] {
         let input = input(paths, risk, stage);
         assert_eq!(
-            plan_gate_route(&current_manifest, &input)
+            plan_gate_route(&historical_manifest, &input)
                 .unwrap()
                 .selected_profile,
             expected,
             "{paths:?}"
         );
         if risk == "normal" {
-            let historical = plan_legacy_gate_route(&current_manifest, &input)
+            let historical = plan_legacy_gate_route(&historical_manifest, &input)
                 .unwrap()
                 .unwrap();
             assert_eq!(historical.selected_profile, expected, "{paths:?}");
@@ -356,7 +496,7 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
         ".ai/decisions/observer-snapshot.json",
     ];
     let input = input(&generated, "normal", "pull_request");
-    let legacy = plan_legacy_gate_route(&current_manifest, &input)
+    let legacy = plan_legacy_gate_route(&historical_manifest, &input)
         .unwrap()
         .unwrap();
     assert_eq!(legacy.selected_profile, "light");
@@ -366,8 +506,8 @@ fn manifest_and_classification(manifest_path: &Path, workspace: &Path) {
             .iter()
             .all(|row| row.profile == "light")
     );
-    let current = plan_gate_route(&current_manifest, &input).unwrap();
-    let (_, gates, order) = list_gate_profile(&current_manifest, "strict").unwrap();
+    let current = plan_gate_route(&historical_manifest, &input).unwrap();
+    let (_, gates, order) = list_gate_profile(&historical_manifest, "strict").unwrap();
     assert_eq!(current.selected_profile, "strict");
     assert_eq!(current.required_gate_ids, gates);
     assert_eq!(current.execution_order, order);
@@ -413,7 +553,9 @@ fn current_receipts(manifest_path: &Path, repository: &Path) {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     let ordinary = native_route(false);
-    assert_eq!(ordinary["selectedProfile"], "light");
+    assert_eq!(ordinary["schemaVersion"], 2);
+    assert!(ordinary.get("selectedProfile").is_none());
+    assert!(ordinary.get("requestedProfile").is_none());
     assert_eq!(ordinary["changedPaths"], json!(["docs/readme.md"]));
     let manifest_digest = cockpit_core::Digest::sha256_bytes(&fs::read(&native_manifest).unwrap());
     assert_eq!(ordinary["manifestDigest"], manifest_digest.to_string());
@@ -421,7 +563,9 @@ fn current_receipts(manifest_path: &Path, repository: &Path) {
     fs::create_dir_all(repository.join(".ai/evidence/reuse")).unwrap();
     fs::write(repository.join(".ai/evidence/reuse/index.json"), "{}\n").unwrap();
     let refreshed = native_route(false);
-    assert_eq!(refreshed["selectedProfile"], "strict");
+    assert_eq!(refreshed["schemaVersion"], 2);
+    assert!(refreshed.get("selectedProfile").is_none());
+    assert_ne!(refreshed["receiptDigest"], ordinary["receiptDigest"]);
     assert!(
         refreshed["changedPaths"]
             .as_array()

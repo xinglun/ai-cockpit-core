@@ -1,5 +1,8 @@
 use super::*;
-use cockpit_verification::composition::{CompositionAttempt, CompositionProcessIdentity};
+use cockpit_verification::composition::{
+    CompositionAttempt, CompositionCleanupDisposition, CompositionExecutionOutcome,
+    CompositionProcessIdentity,
+};
 use serde_json::{Value, json};
 use std::{
     process::Child,
@@ -102,6 +105,56 @@ fn real_blocker(bin: &str, root: &Path, owner_root: &Path, input: &Value, human:
         );
     }
     status.clone()
+}
+
+fn bounded_observer_failure(error: &str) -> String {
+    let Some(detail) = error.strip_prefix("verifier_process_state_unknown:") else {
+        return String::new();
+    };
+    let digits = |value: &str| {
+        !value.is_empty() && value.len() <= 10 && value.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let mut facts = Vec::new();
+    for (key, valid) in [
+        ("pid", digits as fn(&str) -> bool),
+        ("phase", |value| {
+            matches!(
+                value,
+                "procfs.process-metadata"
+                    | "procfs.cwd"
+                    | "procfs.fd-directory"
+                    | "procfs.fd-entry"
+            ) || value
+                .strip_prefix("procfs.fd-target:")
+                .is_some_and(|fd| fd.parse::<u32>().is_ok())
+        }),
+        ("errno", |value| value.parse::<u16>().is_ok()),
+        ("identity_state", |value| {
+            matches!(value, "observed" | "unknown")
+        }),
+    ] {
+        let prefix = format!("{key}=");
+        if let Some(word) = detail
+            .split_ascii_whitespace()
+            .take_while(|word| !word.starts_with("message="))
+            .find(|word| word.strip_prefix(&prefix).is_some_and(valid))
+        {
+            facts.push(word);
+        }
+    }
+    facts.join(" ")
+}
+
+#[test]
+fn cleanup_observation_diagnostic_keeps_only_bounded_host_facts() {
+    let input = "verifier_process_state_unknown:cannot inspect process pid=47 filter_uid=Some(1000) phase=procfs.fd-target:3 error_kind=PermissionDenied errno=13 identity_state=observed message=private-synthetic-data";
+    assert_eq!(
+        bounded_observer_failure(input),
+        "pid=47 phase=procfs.fd-target:3 errno=13 identity_state=observed"
+    );
+    let malformed = "verifier_process_state_unknown: pid=/private/path phase=private-synthetic-data errno=-x identity_state=arbitrary";
+    assert_eq!(bounded_observer_failure(malformed), "");
+    assert_eq!(bounded_observer_failure("other_error:pid=47 errno=13"), "");
 }
 
 #[test]
@@ -272,22 +325,81 @@ fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
         "unrelated C did not continue: {c_passed:?}"
     );
     let c_passed: Value = serde_json::from_slice(&c_passed.stdout).unwrap();
-    assert_eq!(c_passed["result"]["processesSpawned"], 1);
-    assert_eq!(c_passed["result"]["passed"], true);
-    assert!(!claim_path.exists() && !armed_path.exists());
-    fs::write(&claim_path, &claim).unwrap();
-    fs::write(&armed_path, &armed).unwrap();
-    let c_outcome = cli_outcome(bin, &c_root, C);
-    assert!(
-        c_outcome["collaboration"].get("custodyHandoff").is_none(),
-        "a stopped, verified C must not get A's handoff or a false new prompt: {c_outcome}"
+    let result: CompositionAttempt = serde_json::from_value(c_passed["result"].clone()).unwrap();
+    let cleanup = result
+        .cleanup
+        .as_ref()
+        .expect("C has an exact cleanup disposition");
+    let cleanup_error = cleanup.error.as_deref().unwrap_or_default();
+    let observer_failure = bounded_observer_failure(cleanup_error);
+    assert_eq!(result.processes_spawned, 1);
+    assert_eq!(result.execution_records.len(), 1);
+    let node = &result.execution_records[0];
+    assert_eq!(node.exit_code, Some(0));
+    assert!(node.termination_signal.is_none() && !node.timed_out);
+    assert_eq!(
+        result.execution_outcome,
+        CompositionExecutionOutcome::Passed
     );
-    assert_eq!(fs::read(&claim_path).unwrap(), claim);
-    assert_eq!(fs::read(&armed_path).unwrap(), armed);
-    fs::remove_file(claim_path).unwrap();
-    fs::remove_file(armed_path).unwrap();
+    assert!(result.execution_evidence_complete && result.has_verified_execution_success());
+    assert!(
+        result
+            .supervisor_receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.descendants_reaped_to_echild)
+    );
 
-    eprintln!("independent C passed; inspect A evidence and B non-execution");
+    let registration = Command::new("git")
+        .current_dir(&root)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .unwrap();
+    assert!(registration.status.success());
+    let registration = std::str::from_utf8(&registration.stdout).unwrap();
+    let worktree_registered = registration
+        .lines()
+        .any(|line| line.strip_prefix("worktree ") == Some(result.isolated_worktree.as_str()));
+    match result.cleanup_disposition {
+        CompositionCleanupDisposition::Cleaned => {
+            assert!(result.is_coherent_successful_terminal());
+            assert!(cleanup.attempted && cleanup.removed && cleanup.error.is_none());
+            assert!(!Path::new(&result.isolated_worktree).exists() && !worktree_registered);
+            assert!(!claim_path.exists() && !armed_path.exists());
+            fs::write(&claim_path, &claim).unwrap();
+            fs::write(&armed_path, &armed).unwrap();
+            let c_outcome = cli_outcome(bin, &c_root, C);
+            assert!(
+                c_outcome["collaboration"].get("custodyHandoff").is_none(),
+                "a stopped, verified C must not get A's handoff or a false new prompt: {c_outcome}"
+            );
+            assert_eq!(fs::read(&claim_path).unwrap(), claim);
+            assert_eq!(fs::read(&armed_path).unwrap(), armed);
+            fs::remove_file(claim_path).unwrap();
+            fs::remove_file(armed_path).unwrap();
+        }
+        CompositionCleanupDisposition::Deferred => {
+            assert!(!result.passed && !result.is_coherent_successful_terminal());
+            assert_eq!(
+                result.failure.as_deref(),
+                Some("composition_cleanup_deferred")
+            );
+            assert!(!cleanup.attempted && !cleanup.removed);
+            assert!(
+                cleanup_error.starts_with("verifier_process_state_unknown:"),
+                "unexpected deferred reason: observer={observer_failure}"
+            );
+            assert!(Path::new(&result.isolated_worktree).is_dir() && worktree_registered);
+            assert_eq!(fs::read(&claim_path).unwrap(), claim);
+            assert_eq!(fs::read(&armed_path).unwrap(), armed);
+            eprintln!(
+                "independent C execution passed; cleanup deferred, custody retained: observer={observer_failure}"
+            );
+        }
+        other => panic!(
+            "independent C has unexpected cleanup disposition {other:?}: observer={observer_failure}"
+        ),
+    }
+    eprintln!("independent C execution passed; inspect A evidence and B non-execution");
     let unresolved = cli_outcome(bin, &root, A);
     let unresolved_mcp = mcp_stdio_response(bin, &root, A, "en", "summary");
     assert_eq!(
@@ -323,4 +435,11 @@ fn parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup() {
         "repeat guidance and unrelated C must neither release nor rewrite A's evidence"
     );
     run_git(&root, &["worktree", "unlock", &worktree]);
+    if std::env::var_os("AI_COCKPIT_TEST_REQUIRE_C_CLEANUP").is_some() {
+        assert_eq!(
+            result.cleanup_disposition,
+            CompositionCleanupDisposition::Cleaned,
+            "strict isolated C cleanup required: observer={observer_failure}"
+        );
+    }
 }

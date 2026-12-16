@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{Seek, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
 };
@@ -101,7 +101,6 @@ pub(super) fn plan_route(workflow: &Path) -> Result<i32> {
         &request.source_revision,
         contract,
     )?
-    .args(["--profile", "strict"])
     .status()?;
     if !status.success() {
         let code = status_code(status);
@@ -120,11 +119,23 @@ pub(super) fn plan_route(workflow: &Path) -> Result<i32> {
     }
     let selected_receipt = resolve_repo_file(&source, Path::new(ROUTE), "selected release route")?;
     let workflow_receipt = resolve_target_output(workflow, Path::new(ROUTE))?;
-    let temporary = tempfile::NamedTempFile::new_in(workflow.join("target"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(workflow.join("target"))?;
     std::io::copy(
         &mut fs::File::open(selected_receipt)?,
-        &mut temporary.as_file(),
+        temporary.as_file_mut(),
     )?;
+    temporary.as_file_mut().rewind()?;
+    let route: GatePlan = serde_json::from_reader(temporary.as_file())?;
+    route
+        .validate_receipt_digest()
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    ensure!(
+        route.stage == "release"
+            && route.head_revision == request.source_revision
+            && route.base_revision == request.base_revision
+            && !route.execution_order.is_empty(),
+        "Release gate plan lost its selected source binding"
+    );
     temporary.persist(workflow_receipt)?;
     write_receipt(
         workflow,
@@ -150,6 +161,16 @@ pub(super) fn plan_route(workflow: &Path) -> Result<i32> {
             },
         }),
     )?;
+    println!(
+        "release pre-CI plan (not evidence): {}",
+        json!({
+            "selection": "full",
+            "testedRevision": route.head_revision,
+            "selectedGateIds": route.execution_order,
+            "selectorValidation": "pending_native",
+            "coverageClaimed": false
+        })
+    );
     Ok(0)
 }
 
@@ -235,7 +256,7 @@ pub(super) fn enforce_policy(workflow: &Path) -> Result<i32> {
         head,
         route.contract_path.as_deref(),
     )?
-    .args(["--validate-receipt", "--profile", "strict"])
+    .arg("--validate-receipt")
     .stdout(Stdio::null())
     .status()?;
     if !validation.success() {

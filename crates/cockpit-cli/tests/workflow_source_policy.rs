@@ -162,25 +162,25 @@ fn forbidden_lines_keep_original_bytes_and_one_based_locations() {
 }
 
 #[test]
-fn action_pinning_keeps_scalar_and_sequence_diagnostics_distinct() {
+fn action_pinning_requires_one_policy_for_ordinary_and_named_steps() {
     let fixture = SourcePolicyFixture::new();
     let baseline = fs::read_to_string(&fixture.workflow).unwrap();
     let original = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
-    let invalid = "uses: actions/checkout@short";
-    fixture.change(|text| text.replacen(original, invalid, 1));
-    assert_eq!(
-        fixture.failure(),
-        "policy failure: action reference is not a full lowercase commit SHA: short\n",
-    );
-
-    fs::write(&fixture.workflow, baseline).unwrap();
-    let original = format!("        {original}");
-    let invalid = "        uses: actions/checkout@v4";
-    fixture.change(|text| text.replacen(&original, invalid, 1));
-    let changed = fs::read_to_string(&fixture.workflow).unwrap();
-    let index = changed.lines().position(|line| line == invalid).unwrap() + 1;
-    assert_eq!(
-        fixture.failure(),
-        format!("policy failure: actions must be pinned to full commit SHAs\n{index}:{invalid}\n"),
-    );
+    for (original, invalid) in [
+        (original.to_owned(), "uses: actions/checkout@short"),
+        (
+            format!("        {original}"),
+            "        uses: 'actions/checkout@version-channel'",
+        ),
+    ] {
+        fs::write(&fixture.workflow, &baseline).unwrap();
+        fixture.change(|text| text.replacen(&original, invalid, 1));
+        let failure = fixture.failure();
+        assert!(
+            failure.contains(
+                "pin the external action or reusable workflow to a full lowercase commit SHA"
+            ),
+            "{failure}"
+        );
+    }
 }

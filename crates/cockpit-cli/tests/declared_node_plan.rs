@@ -131,6 +131,8 @@ fn cli_and_mcp_share_a_read_only_plan_and_unauthorized_execution_only_records_re
         &repo,
         &[
             "start",
+            "--deliverable",
+            "repository_work",
             "--id",
             ITEM,
             "--intent",

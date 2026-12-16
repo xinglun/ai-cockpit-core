@@ -1,0 +1,51 @@
+---
+author: Ray
+title: プロジェクトルールの下書き
+description: リポジトリの管理者が追加制限を下書きするための手引き。
+audience: [maintainer]
+status: current
+authority: translation
+canonical: docs/reference/project-rule-draft.md
+verificationGate: docs_acceptance
+---
+
+# プロジェクトルールの下書き
+
+**現在のソースでの境界。** ルールの提出と保護された実行は別です。この手順は現在のソースに基づき、インストール済みの版や接続済みのツールで使えることを保証しません。
+
+このページは、リポジトリに追加の制限が必要なときだけ参照してください。対応する管理対象の経路の基本保護に、任意のプロジェクトルールは不要です。AI Cockpit Core が強制できる範囲と、検出にとどまる範囲は[機能と保証](../capabilities.ja.md)を参照してください。
+
+主チェックアウトの初回セットアップで、`attach` は空の任意テンプレート `.ai/rules.template.toml` を用意します。テンプレートはプロジェクトルールとして読み込まれず、ルールも有効になりません。追加制限が不要ならそのままで構いません。利用する場合は、変更を `.ai/governance/rules.toml` に用意し、必要な受入ケースを追加してから申請してください。
+
+## 下書きを用意する
+
+下書きは通常の[リポジトリ設定](../protocol/v1/specification.ja.md)とは別です。下書きの配置先は `.ai/governance/rules.toml` です。次は Core のパーサーが受理する記述例です。識別子は例示であり、実在するデータや宛先を示していません。パス、URL、コマンド、秘密情報は書き込まないでください。 以下の schema 1 の例はルール構文の説明用であり、そのまま公開できる候補ではありません。
+
+```toml
+schema_version = 1
+
+[[rules]]
+id = "export-1"
+effect = "export"
+target = "source-data"
+destination = "partner"
+restriction = "require_review"
+
+[[rules]]
+id = "write-1"
+effect = "write"
+target = "source-data"
+restriction = "deny"
+```
+
+この下書きは、指定したデータを指定先へ持ち出す前に追加審査を求め、同じデータへの書き込みを禁止します。どちらの操作も許可しません。操作種別は `read_protected`、`write`、`export`、`publish`、`delete` のいずれかです。`destination` は `export` と `publish` に必須で、それ以外では指定できません。制限は `deny` または `require_review` です。ID・対象・宛先は、半角の英小文字・数字・ハイフンで 1〜64 文字、先頭と末尾は英小文字か数字です。ルール ID や「操作種別・対象・宛先」の組み合わせは重複できません。空の下書きは `schema_version = 1` と `rules = []` で記述できます。
+
+たとえば `require_review` を `allow` に変更すると、パーサーは受理しません。追加ルールは許可を与えられないためです。
+
+## いつ有効になるか
+
+対応する提出経路には schema 2 とルールごとの明示的な受入ケースを使います。[ネイティブテストの例](../../crates/cockpit-cli/tests/rule_review_execution.rs)には、一致する操作、別の操作、権限がない場合が含まれます。これはインストール用のルールではありません。
+
+リンクされた Work Item の checkout で、対象のルールファイルだけを stage します。通常の経路では `--task-caller` を付けずに `ai-cockpit submit-project-rule --repo <checkout> --work-item <id>` を実行します。ルールファイルは Work Item の Contract 範囲内でなければなりません。AI Cockpit は stage 済みの正確なバイト、現在の認可、審査と受入ケース、設定済みのローカルまたは正規 SSH Git 宛先を検証します。結果が未確認なら書き込みを繰り返さないでください。
+
+保存、stage、ローカルコミットではルールは有効になりません。公開は設定された Git 宛先を更新しますが、ホストの同期を証明しません。対応する管理対象の実行は、最後に正常同期したルールを使い、ローカルの正確なバイトを含む紐付けを確認します。不一致や観測不可は許可ではありません。[保護されたホスト連携](hosted-object-effect.ja.md)を参照してください。ルールは制限を追加できるだけで、操作を許可したり Core のルールを上書きしたりはできません。

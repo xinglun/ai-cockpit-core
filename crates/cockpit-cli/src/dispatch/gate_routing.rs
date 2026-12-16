@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "legacy_tier_replay_rule.rs"]
+mod legacy_tier_replay_rule;
+use legacy_tier_replay_rule::allows_legacy_tier_replay;
+
 pub(super) struct GatePlanOptions<'a> {
     pub(super) repo: &'a Path,
     pub(super) manifest: &'a Path,
@@ -8,7 +12,6 @@ pub(super) struct GatePlanOptions<'a> {
     pub(super) stage: &'a Option<String>,
     pub(super) risk: &'a Option<String>,
     pub(super) contract: Option<&'a PathBuf>,
-    pub(super) profile: Option<&'a str>,
     pub(super) receipt: &'a Path,
     pub(super) validate_receipt: bool,
     pub(super) hosted_verification_repository: Option<&'a Path>,
@@ -25,7 +28,6 @@ pub(super) fn run_gate_plan(options: GatePlanOptions<'_>) -> Result<()> {
         stage,
         risk,
         contract,
-        profile,
         receipt,
         validate_receipt,
         hosted_verification_repository,
@@ -77,11 +79,19 @@ pub(super) fn run_gate_plan(options: GatePlanOptions<'_>) -> Result<()> {
         .clone()
         .or_else(|| existing.as_ref().map(|plan| plan.requested_risk.clone()))
         .unwrap_or_else(|| "normal".into());
-    let requested_profile = profile.map(str::to_owned).or_else(|| {
-        existing
-            .as_ref()
-            .and_then(|plan| plan.requested_profile.clone())
-    });
+    let requested_profile = if let Some(plan) = existing.as_ref()
+        && let Some(requested) = plan.requested_profile.as_ref()
+    {
+        if !allows_legacy_tier_replay!(
+            manifest_value.schema_version == 2,
+            plan.schema_version == cockpit_verification::gate_plan::GATE_PLAN_SCHEMA_VERSION
+        ) {
+            anyhow::bail!("retired tier data is only valid in historical gate-plan receipts");
+        }
+        Some(requested.clone())
+    } else {
+        None
+    };
     let contract_path = contract.cloned().or_else(|| {
         existing
             .as_ref()
@@ -356,7 +366,11 @@ pub(super) fn run_impact_plan(
         head_revision: head_revision.clone(),
         stage: route.stage.clone(),
         risk: route.requested_risk.clone(),
-        requested_profile: route.requested_profile.clone(),
+        requested_profile: if manifest_value.schema_version == 2 {
+            route.requested_profile.clone()
+        } else {
+            None
+        },
         changed_paths: changed_paths.clone(),
         manifest_digest: format!("sha256:{}", hex::encode(sha256_bytes(&manifest_bytes))),
         contract_path: contract.as_ref().map(|fact| fact.relative_path.clone()),

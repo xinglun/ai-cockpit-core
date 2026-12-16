@@ -17,6 +17,10 @@ capabilityClaims:
 
 ## 维护者流程
 
+### 工作分支和发布分支
+
+工作分支的普通 CI 通过后合并到 `main`，再清理已合并的分支。从更新后的基线切出独立发布分支，全量新跑 Release 验证；发布特有的问题在该分支修复并重验。确认公开版本与下载后，把修复合回 `main`，清理发布分支。保留 PR、标签和发布记录。
+
 ### Outcome 展示
 
 如何阅读结果摘要或查看完整审计记录，见[Outcome 报告](../reference/outcome-report.zh-CN.md)。
@@ -29,14 +33,9 @@ capabilityClaims:
 
 ### CI 质量门与 Runtime shadow 边界
 
-CI 以版本化 `repository_gate_manifest.json` 作为规范 gate 集。类型化 receipt 根据
-changed paths、Contract risk 与 workflow stage 选择累加的 `light`、`standard` 或
-`strict`。未知、release-owned、高风险、merge 与 release 输入都 fail closed 到
-`strict`。runner 校验 Git revisions、Contract 与 manifest digest，再只执行 receipt 中
-有序的 gate ID；不能用任意命令替代。
+以已登记的门禁清单为准。开发 CI 按候选的真实差异运行受影响检查；影响无法确认时保守扩大。Release 重新执行所有必需检查，不复用 CI 结果。两条路径的回执都绑定被测源码和有序的门禁 ID。详见 [CI 与 Release 证据](../reference/ci-release-evidence.zh-CN.md)。
 
-release source quality 始终请求 `strict`。manifest 管理的 Cargo gates 使用逐 package
-确定性测试，CI 与 release 都上传 route 和 gate receipts。`.gitattributes` 从 source
+`.gitattributes` 从 source
 archive 排除 `.ai` 与生成目录，同时保留 Cargo 源码和 lockfile。
 
 `cockpit-runtime-shadow-policy --execute` 的回执标明同一次路线作业已验证的 Runtime 及
@@ -56,7 +55,7 @@ Rust 源码包不复制参考项目的 `Makefile.ai`。发布使用 `.gitattribu
 | Dispatch 路线 | 证据和执行边界 |
 | --- | --- |
 | 工作项治理下的全平台发布（`normal_release`） | 使用 `publish_candidate=true`，指定 `work_item_id` 或 `contract_path`。选定工作项必须有 `resourceContext`、Contract 和生命周期交接证据。构建五个平台，候选验收完成后才可发布。 |
-| 干净源码预演（`source_only_preview`） | 指定 `source_only_preview=true`、`to_tag`、`source_only_pull_request` 和 `source_only_ci_run`，不打开发布。核对准确的已合并 PR 和成功的常规 CI，为五个平台原生构建、打包并绑定 SBOM。不要求创建 tag，不聚合公开发布包、不发布、不关闭工作项。 |
+| 干净源码预演（`source_only_preview`） | 指定 `source_only_preview=true`、`to_tag`、`source_only_pull_request` 和 `source_only_ci_run`，不打开发布。核对准确的已合并 PR 和成功的常规 CI，为五个平台原生构建、打包并绑定 SBOM，再分别实测归档安装。不要求创建 tag，不聚合公开发布包、不发布、不关闭工作项。 |
 | 干净源码全平台发布（`source_only_release`） | 使用 `publish_candidate=true`、同一份准确的已合并 PR 和 CI，以及已绑定到该源码的 annotated `to_tag`，不打开预演。不传工作项或 Contract，不执行工作项关闭；仍需候选验收和发布后公开验证。 |
 | macOS 单目标 | `stage_intel_candidate=true` 或 `stage_apple_silicon_candidate=true` 只产生对应架构的候选，不发布、不关闭。满足适用工作项证据后，`publish_intel_candidate=true` 是唯一由该工作流提供的单目标发布入口。不可组合这些开关。 |
 | 公开资产验收与恢复 | `post_release_acceptance` 绑定此前发布的交接记录，不重建、不重新发布；`close_only` 使用先前成功的回执。`independent_public_acceptance` 核对已公开的版本对，不发布、不关闭工作项。 |
@@ -70,7 +69,7 @@ Rule ID: `release.clean-source`
 干净源码路线需要有权限的发起者，以及与实际经过验证的源码精确绑定的托管平台证据；不能混用工作项、Contract、恢复、复用 run 或单目标输入。`from_tag` 使用上一个稳定公开版。只有已确认的首次全平台发行及其预演可省略。本工作流没有基于旧历史的发布入口；兼容旧证据不等于授权发布 tag。
 
 1. **先核对源码，不打标签。** 准备准确的源码提交、已合并的 PR、已通过的常规 CI 记录和拟用标签。只读预检报告版本、目标平台、标签冲突和执行计划，不构建、不打标签、不发布、不授予权限。
-2. **不打标签，先做预演。** 按上表的干净源码预演路线执行。检查工作流上传的五平台原生包。预演不是公开发布。
+2. **不打标签，先做预演。** 按上表的干净源码预演路线执行。检查五个平台的原生包与 `ai-cockpit-preview-native-install-*` 回执。回执绑定源码、归档、SBOM 和可执行文件，并确认从归档安装后能在新 Git 仓库执行 `attach` 和 `status`。这不验证公开下载或 Homebrew tap；正式 Release 独立全量执行，不复用预演结果。
 3. **预演通过后，才由有权的人打标签并正式发布。** 维护者或管理员创建不可变的附注标签，再从默认分支运行正式的干净源码发布。解析器会复核标签、发起者权限、CI 和源码。严格质量门禁、五平台原生验证、SBOM、哈希、安装和公开验收都不能省略。
 
 #### Work Item 受管派发
@@ -101,7 +100,7 @@ Intel 单目标发行要求没有既有 Release 的 annotated tag，以及带 In
 本节命令用于由工作项治理的候选。干净源码候选使用上面的工作流预演。
 
 tag 会冻结发布源码：workflow 读取 tag 的 peeled commit，失败的 tag 永久保留。因此在执行 `git tag -a` **之前**，先对候选
-提交运行严格发布路由中的轻量层：
+提交运行发布候选预检：
 
 ```bash
 cargo run --locked -p cockpit-cli --bin ai-cockpit -- __candidate-preflight --repo . --candidate <finish commit> \
@@ -148,8 +147,8 @@ adopter acceptance。
 
 发布前，`staged_adopter_acceptance` 把下载的 candidate archive、manifest 与 checksums
 绑定到 source `HEAD`，执行规范 adopter lifecycle、isolation checks 与 cleanup proof。
-独立的 `staged_adopter_upgrade_acceptance` 使用上一公开 Release 升级到该 staged target。
-publish 依赖这两个 job。其 receipt 记录 `stagedCandidate: true` 和
+同一台 Linux runner 上，另一个分片验证从上一公开 Release 升级到该 staged target。
+两路均须完成才能发布。其 receipt 记录 `stagedCandidate: true` 和
 `releasePublished: false`，不会改写 provider Release truth。
 
 持久化 adopter acceptance 基线：`aarch64-apple-darwin`。每个公开版本均须以持久化在仓库中的公开二进制验收回执建立该基线。
@@ -217,9 +216,10 @@ Release truth。迁移验收 artifact 与 adopter 安装路径分开维护。
 
 所选 Runtime 必须支持迁移 harness 所需的回执字段。
 
-发布前 staged N-1 job 使用公开 N-1 archive 与 staged candidate archive，不使用源码构建
-或任意 verification command。发布后，release workflow 会在 publication handoff 之后用独立的
-`adopter_upgrade_acceptance` job 执行。正式全量发布的 `from_tag` 必须与 provider API 查得的紧邻稳定公开版
+发布前 staged N-1 分片 使用公开 N-1 archive 与 staged candidate archive，不使用源码构建
+或任意 verification command。发布交接后，`adopter_acceptance` 在同一台 Linux runner 上
+独立运行公开版安装与升级，并各自保留证据。独立公开版验收只执行升级。
+正式全量发布的 `from_tag` 必须与 provider API 查得的紧邻稳定公开版
 一致，排除草稿和预发布。只有确认是首次发布时才可省略，并记为 `adopterAcceptance: not_applicable`。
 独立测试更早的版本对只使用已公开的制品，不计作正式 N−1，也不发布或关闭 WI。验收失败也会上传 `acceptance.json`、各步骤 JSON/stderr、两个 Runtime
 identity 记录和 `SHA256SUMS`。

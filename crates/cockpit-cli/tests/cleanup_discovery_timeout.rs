@@ -67,16 +67,13 @@ fn fixture(root: &Path, use_mcp: bool) -> Value {
     run(compile);
     let mut path = vec![bin.clone()];
     path.extend(env::split_paths(&env::var_os("PATH").unwrap()));
+    fs::write(bin.join("real-git.txt"), git.to_str().unwrap()).unwrap();
     let mut command = Command::new(binary);
-    command
-        .env("PATH", env::join_paths(path).unwrap())
-        .env("COCKPIT_FIXTURE_REAL_GIT", &git)
-        .env("COCKPIT_FIXTURE_GIT_ROOT", &repo)
-        .env("COCKPIT_FIXTURE_GIT_STATE", &bin);
+    command.env("PATH", env::join_paths(path).unwrap());
     let result = if use_mcp {
         let request = json!({
             "jsonrpc":"2.0", "id":1, "method":"tools/call",
-            "params":{"name":"work_item_start","arguments":{
+            "params":{"name":"work_item_start","arguments":{"deliverable":"repository_work",
                 "workItemId":ID, "intent":"start independently",
                 "goal":"checkpoint even if optional cleanup discovery stalls",
                 "scope":["README.md"],"authority":"authorized","prepare":true
@@ -104,6 +101,8 @@ fn fixture(root: &Path, use_mcp: bool) -> Value {
         command
             .args([
                 "start",
+                "--deliverable",
+                "repository_work",
                 "--prepare",
                 "--id",
                 ID,
@@ -120,14 +119,15 @@ fn fixture(root: &Path, use_mcp: bool) -> Value {
             .arg(&repo);
         serde_json::from_slice(&run(command)).unwrap()
     };
-    assert!(
-        bin.join("entered").is_file(),
-        "the real discovery command hit the injected Git delay"
-    );
-    assert!(
-        !bin.join("completed").exists(),
-        "startup waited for the stalled Git command to finish"
-    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !bin.join("entered").is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the asynchronously scheduled cleanup did not reach the fixture Git delay"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!bin.join("completed").exists(), "startup waited for Git");
     assert_eq!(fs::read(untouched).unwrap(), b"preserve this fixture");
     result
 }
@@ -138,23 +138,9 @@ fn stalled_cleanup_discovery_does_not_block_cli_or_mcp_checkpoint() {
         let root = tempfile::tempdir().unwrap();
         let result = fixture(root.path(), use_mcp);
         assert_eq!(result["state"], "checkpointed", "{result:#}");
-        assert_eq!(
-            result["cleanupRecheck"]["state"], "local_scan_unavailable",
-            "{result:#}"
-        );
-        assert_eq!(
-            result["cleanupRecheck"]["networkObservation"], "not_attempted",
-            "{result:#}"
-        );
-        assert_eq!(
-            result["cleanupRecheck"]["reason"], "cleanup_observation_budget_exhausted",
-            "{result:#}"
-        );
         assert!(
-            result["cleanupRecheck"]["reasonText"]["zh"]
-                .as_str()
-                .is_some_and(|text| text.contains("当前工作项可以继续")),
-            "{result:#}"
+            result.get("cleanupRecheck").is_none(),
+            "startup returned a synchronous cleanup scan result: {result:#}"
         );
     }
 }

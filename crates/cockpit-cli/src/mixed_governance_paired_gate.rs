@@ -1,4 +1,4 @@
-use super::{read_capture, run_supervised_command};
+use super::{read_capture, run_supervised_command_until};
 use anyhow::{Context, Result, bail, ensure};
 use cockpit_verification::{
     VerificationCommand, VerificationReceipt, VerificationReusePolicy, task_output_capture_paths,
@@ -72,7 +72,32 @@ pub(crate) fn run(
     capture: &Path,
     timeout: Duration,
 ) -> Result<VerificationReceipt> {
+    run_until(profile, repository, capture, timeout, None)
+}
+
+pub(crate) fn run_until(
+    profile: Profile,
+    repository: &Path,
+    capture: &Path,
+    timeout: Duration,
+    deadline: Option<Instant>,
+) -> Result<VerificationReceipt> {
+    run_until_with_cargo(profile, repository, capture, timeout, deadline, "cargo")
+}
+
+pub(crate) fn run_until_with_cargo(
+    profile: Profile,
+    repository: &Path,
+    capture: &Path,
+    timeout: Duration,
+    deadline: Option<Instant>,
+    cargo: &str,
+) -> Result<VerificationReceipt> {
     let started = Instant::now();
+    let timeout = deadline.map_or(timeout, |deadline| {
+        timeout.min(deadline.saturating_duration_since(started))
+    });
+    remaining(started, timeout)?;
     let target = crate::local_repository_gates::resolve_target_output(
         repository,
         &repository.join("target/.cockpit-native-paired"),
@@ -89,7 +114,7 @@ pub(crate) fn run(
         .tempdir_in(capture)?;
     let compile = VerificationCommand::new(
         COMPILE_NODE,
-        "cargo",
+        cargo,
         [
             "test",
             "--locked",
@@ -114,7 +139,15 @@ pub(crate) fn run(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?;
-    let compile_capture = run_supervised_command(compile, pin.path())?;
+    let test_environment = super::registered_test_environment::for_cargo_tests_with_executable(
+        &profile.command().map(str::to_owned).collect::<Vec<_>>(),
+        Path::new(cargo),
+    )?;
+    let compile_capture = run_supervised_command_until(
+        compile.with_environment(test_environment.clone()),
+        pin.path(),
+        deadline,
+    )?;
     if let Some(stop) = stopped(&compile_capture, COMPILE_NODE) {
         if stop.cleanup_uncertain {
             let _retained_capture = pin.keep();
@@ -153,8 +186,8 @@ pub(crate) fn run(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?
-    .with_environment(environment);
-    let receipt = run_supervised_command(run, capture)?;
+    .with_environment(test_environment.into_iter().chain(environment).collect());
+    let receipt = run_supervised_command_until(run, capture, deadline)?;
     if let Some(stop) = stopped(&receipt, profile.id()) {
         if stop.cleanup_uncertain {
             let _retained_capture = pin.keep();

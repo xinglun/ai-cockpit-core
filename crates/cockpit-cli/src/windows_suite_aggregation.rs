@@ -15,13 +15,18 @@ mod windows_suite_receipt_rule;
 
 use windows_suite_receipt_rule::may_record_windows_suite;
 
-const SUITES: [&str; 2] = ["boundaries", "repository-library"];
+const SUITES: [&str; 3] = [
+    "boundaries",
+    "repository-library-lifecycle",
+    "repository-library-remaining",
+];
 const MEMBERS: [&str; 2] = ["ci-revision-binding.json", "windows-suite-result.json"];
 const MEMBER_LIMIT: u64 = 16_384;
-const SUCCESS: &str = "both Windows suites passed for this exact run, source and tested revision";
+const SUCCESS: &str =
+    "all selected Windows suites passed for this exact run, source and tested revision";
 
 #[derive(Debug)]
-struct AggregationFailure(String);
+pub(super) struct AggregationFailure(String);
 
 impl std::fmt::Display for AggregationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -245,7 +250,7 @@ impl RevisionContext {
     }
 }
 
-fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
+pub(super) fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
     let Some(raw) = env::var_os("WINDOWS_SELECTED_SUITES") else {
         return Ok(SUITES.into_iter().map(str::to_owned).collect());
     };
@@ -260,6 +265,11 @@ fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
     require(
         ordered.eq(suites.iter().map(String::as_str)),
         "invalid selected Windows suites",
+    )?;
+    require(
+        suites.iter().any(|suite| suite == SUITES[1])
+            == suites.iter().any(|suite| suite == SUITES[2]),
+        "Windows repository-library selection must include both native shards",
     )?;
     Ok(suites)
 }
@@ -282,7 +292,8 @@ fn aggregate() -> Result<usize, AggregationFailure> {
     let root = env::current_dir()
         .map_err(|_| AggregationFailure("cannot inspect Windows suite artifacts".to_owned()))?;
     let mut previous_binding: Option<Value> = None;
-    for suite in SUITES {
+    let mut observed = [false; SUITES.len()];
+    for (index, suite) in SUITES.into_iter().enumerate() {
         let directory = root.join("target/windows-results").join(suite);
         if !selected.iter().any(|selected| selected == suite) {
             require(
@@ -318,15 +329,22 @@ fn aggregate() -> Result<usize, AggregationFailure> {
             "Windows suites tested different revisions",
         )?;
         previous_binding = Some(binding);
+        observed[index] = true;
     }
+    require(
+        may_record_windows_suite!(
+            selected.len() == observed.iter().filter(|&&seen| seen).count(),
+            selected.iter().any(|suite| suite == SUITES[1]),
+            observed[1],
+            observed[2]
+        ),
+        "Windows repository-library shards did not both complete successfully",
+    )?;
     Ok(selected.len())
 }
 
-fn record_success() -> Result<(), AggregationFailure> {
+pub(super) fn current_local_binding(target: &Path) -> Result<Value, AggregationFailure> {
     let fail = |error: &dyn std::fmt::Display| AggregationFailure(error.to_string());
-    let suite = required_environment("SUITE")?;
-    require(SUITES.contains(&suite.as_str()), "unknown Windows suite")?;
-    let target = Path::new("target");
     let input = target.join(MEMBERS[0]);
     require(
         fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir())
@@ -345,19 +363,39 @@ fn record_success() -> Result<(), AggregationFailure> {
     )?;
     let binding = serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .map_err(|error| fail(&error))?;
-    let revision = RevisionContext::read()?.validate(&binding);
-    let repo_shards = suite == "repository-library";
-    let admitted = may_record_windows_suite!(
-        revision.is_ok(),
-        repo_shards,
-        env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST").as_deref() == Ok("success"),
-        env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND").as_deref() == Ok("success")
-    );
-    revision?;
+    RevisionContext::read()?.validate(&binding)?;
+    Ok(binding)
+}
+
+fn record_success() -> Result<(), AggregationFailure> {
+    let suite = required_environment("SUITE")?;
+    require(SUITES.contains(&suite.as_str()), "unknown Windows suite")?;
+    let target = Path::new("target");
+    let binding = current_local_binding(target)?;
+    let first = env::var("WINDOWS_REPOSITORY_LIBRARY_FIRST");
+    let second = env::var("WINDOWS_REPOSITORY_LIBRARY_SECOND");
+    let outcomes = (first.as_deref(), second.as_deref());
     require(
-        admitted,
-        "Windows repository-library shards did not both complete successfully",
+        match suite.as_str() {
+            "boundaries" => matches!(outcomes, (Ok("skipped"), Ok("skipped"))),
+            "repository-library-lifecycle" => matches!(outcomes, (Ok("success"), Ok("skipped"))),
+            "repository-library-remaining" => matches!(outcomes, (Ok("skipped"), Ok("success"))),
+            _ => false,
+        },
+        "Windows suite did not execute exactly its assigned native repository-library shard",
     )?;
+    let receipt = bound_suite_receipt(&suite, &binding)?;
+    let fail = |error: &dyn std::fmt::Display| AggregationFailure(error.to_string());
+    let mut output = File::create_new(target.join(MEMBERS[1])).map_err(|error| fail(&error))?;
+    serde_json::to_writer_pretty(&mut output, &receipt).map_err(|error| fail(&error))?;
+    writeln!(output).map_err(|error| fail(&error))?;
+    Ok(())
+}
+
+pub(super) fn bound_suite_receipt(
+    suite: &str,
+    binding: &Value,
+) -> Result<Value, AggregationFailure> {
     let receipt = json!({
         "schemaVersion": 1,
         "state": "passed",
@@ -367,10 +405,7 @@ fn record_success() -> Result<(), AggregationFailure> {
         "runAttempt": required_environment("GITHUB_RUN_ATTEMPT")?,
         "binding": binding,
     });
-    let mut output = File::create_new(target.join(MEMBERS[1])).map_err(|error| fail(&error))?;
-    serde_json::to_writer_pretty(&mut output, &receipt).map_err(|error| fail(&error))?;
-    writeln!(output).map_err(|error| fail(&error))?;
-    Ok(())
+    Ok(receipt)
 }
 
 pub fn run(arguments: impl Iterator<Item = OsString>) -> i32 {

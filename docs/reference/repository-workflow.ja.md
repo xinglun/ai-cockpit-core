@@ -22,15 +22,17 @@ AI Cockpit は、限定された変更ごとに 1 Work Item、1 専用 branch/wo
 
 ## 開始からレビューまで
 
-Agent は `start --prepare --source <reference>` により、source の追記と
+Agent は `start --prepare --deliverable repository_work --source <reference>` により、source の追記と
 preflight の保存を一度に行えます。blocker または人の確認境界がない場合に限り、
 before-edit checkpoint を 1 回だけ作成します。review-required または blocked
 なら編集前に停止します。yellow の verification-pending は検証合格を意味しません。
 MCP `work_item_start` も同じ動作です。
 
+起項前に成果物を指定します。このリポジトリ内の変更には `--deliverable repository_work`、宣言済みのプロジェクト操作には `--deliverable project_operation:<id>` を使います。MCP の `deliverable` にも同じ値を渡します。操作が未対応または確認できない場合は Work Item を作らず、別の成果物に置き換えません。参照資料は判断材料であり、権限を与えるものではありません。 プロジェクト操作には、対象リポジトリと現在のソースに対応する能力の割り当てが必要です。宣言がない、または古い場合は未確認であり、承認ではありません。成果物の受付は操作権限を付与しません。実行時は、その操作に必要な権限とホストの対応を別に確認します。
+
 1. Runtime が認める開発基点を使います。設定済みの基点を優先し、ローカルの正確な追跡コミットに解決できない場合は別のブランチに切り替えません。未設定なら一意に特定できる基点を使います。remote も追跡 ref も存在しない場合に限り、主 worktree のコミット済みの名前付きブランチを基点にできます。開始時に fetch は行いません。詳しくは[作業項目のライフサイクル完了](work-item-lifecycle-closure.ja.md)を参照してください。
 2. そのリビジョンから専用の linked worktree と作業ブランチを作成します。ローカル専用の主 worktree で作業できる条件を満たす場合は、そのまま作業できます。
-3. 明示的な scope、out-of-scope、authority、acceptance、required evidence を指定して `ai-cockpit start --repo <worktree> --id <id> --intent <text> --goal <text>` を実行します。
+3. 明示的な scope、out-of-scope、authority、acceptance、required evidence を指定して `ai-cockpit start --repo <worktree> --deliverable repository_work --id <id> --intent <text> --goal <text>` を実行します。
 4. preflight と checkpoint を実行します。yellow/red は人のレビュー条件であり、編集・完了の許可ではありません。
 5. 宣言した scope だけを変更し、同じ `--repo` と明示的な argv で verify を記録してから `finish`、`archive` を実行します。
 6. ホスト上のレビューを使う場合は、紐づけた統合先に対してチームの PR/MR 手順に従い、必須チェックを待ちます。必要なレビューをローカルマージで代用しません。

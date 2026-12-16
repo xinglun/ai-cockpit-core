@@ -1,5 +1,6 @@
 use super::prepared_idle_rule::{
-    prepared_checkpoint_idle_transition, unchanged_checkpoint_failure_limit,
+    prepared_checkpoint_idle_transition, prepared_retry_status_holds,
+    unchanged_checkpoint_failure_limit,
 };
 use super::*;
 use crate::LifecycleLockGuard;
@@ -68,16 +69,7 @@ pub(in crate::lifecycle) fn observe_blocker(
             message: "prepared retry observation is not bound to this Work Item".into(),
         });
     }
-    let fingerprint = cockpit_protocol::digest_json(&serde_json::json!({
-        "repositoryId": repo,
-        "workItemId": work_item_id,
-        "step": step.code(),
-        "blockingReason": step.reason(),
-    }))
-    .map_err(|source| ObserverError::State {
-        path: PathBuf::from(".ai/locks"),
-        message: source.to_string(),
-    })?;
+    let fingerprint = retry_fingerprint(&repo, work_item_id, step)?;
     let (directory, area) =
         guard
             .private_publication_intents(true)?
@@ -174,4 +166,79 @@ pub(super) fn clear_committed_markers(guard: &LifecycleLockGuard, root: &Path, w
             let _ = directory.remove_file(step.record_name(work_item_id));
         }
     }
+}
+
+fn retry_fingerprint(
+    repository_id: &str,
+    work_item_id: &str,
+    step: PreparedRetryStep,
+) -> Result<Digest, ObserverError> {
+    cockpit_protocol::digest_json(&serde_json::json!({
+        "repositoryId": repository_id,
+        "workItemId": work_item_id,
+        "step": step.code(),
+        "blockingReason": step.reason(),
+    }))
+    .map_err(|source| ObserverError::State {
+        path: PathBuf::from(".ai/locks"),
+        message: source.to_string(),
+    })
+}
+
+pub(crate) fn prepared_retry_hold(
+    root: &Path,
+    work_item_id: &str,
+    repository_id: &str,
+) -> Result<Option<&'static str>, ObserverError> {
+    let pinned = crate::legacy_closeout_source::PinnedRoot::open(root)?;
+    let mut directory = pinned.directory()?;
+    let mut display = root.to_path_buf();
+    for part in [".ai", "locks", ".cockpit-transactions"] {
+        display.push(part);
+        let Some(next) = crate::evidence_store::open_optional_cap_directory_nofollow(
+            &directory, part, &display,
+        )?
+        else {
+            return Ok(None);
+        };
+        directory = next;
+    }
+    for step in [PreparedRetryStep::Preflight, PreparedRetryStep::Checkpoint] {
+        let name = step.record_name(work_item_id);
+        let path = display.join(&name);
+        let bytes = match crate::legacy_closeout_source::read_regular_cap_bounded(
+            &directory,
+            &name,
+            &path,
+            RECORD_LIMIT,
+        ) {
+            Ok(bytes) => bytes,
+            Err(ObserverError::Read { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let record: IdleRecord =
+            serde_json::from_slice(&bytes).map_err(|source| ObserverError::State {
+                path: path.clone(),
+                message: source.to_string(),
+            })?;
+        if record.schema_version != 1
+            || record.fingerprint != retry_fingerprint(repository_id, work_item_id, step)?
+            || !(1..=unchanged_checkpoint_failure_limit!()).contains(&record.unchanged_failures)
+        {
+            return Err(ObserverError::State {
+                path,
+                message: "invalid prepared retry advisory binding".into(),
+            });
+        }
+        if prepared_retry_status_holds!(record.unchanged_failures) {
+            pinned.require_current()?;
+            return Ok(Some(step.reason()));
+        }
+    }
+    pinned.require_current()?;
+    Ok(None)
 }

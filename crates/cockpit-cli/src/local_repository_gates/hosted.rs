@@ -7,7 +7,7 @@ use crate::native_governance_integrity;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cockpit_verification::gate_plan::{
-    GateDefinition, GatePlan, RUNTIME_SHADOW_GATE_ID, list_gate_profile,
+    GateDefinition, GatePlan, RUNTIME_SHADOW_GATE_ID, full_gate_inventory,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,8 +18,18 @@ use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod ordinary_main;
+#[cfg(target_os = "linux")]
+mod ordinary_offline_inputs;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_owner;
+#[cfg(target_os = "linux")]
+mod ordinary_parent;
+#[cfg(target_os = "linux")]
+pub(crate) mod ordinary_step_clock;
 #[cfg(target_os = "linux")]
 mod session;
 #[cfg(windows)]
@@ -122,6 +132,14 @@ impl HostedVerification {
 }
 
 pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    #[cfg(target_os = "linux")]
+    let arguments = {
+        let mut arguments = arguments.into_iter().peekable();
+        if arguments.peek().is_none() {
+            return ordinary_main::run_stdio();
+        }
+        arguments
+    };
     let arguments = std::iter::once(OsString::from("__repository-gate-execute")).chain(arguments);
     match Options::try_parse_from(arguments)
         .map_err(anyhow::Error::from)
@@ -142,6 +160,13 @@ fn run_route(options: Options) -> Result<i32> {
         .canonicalize()
         .context("resolve hosted repository")?;
     ensure!(repository.is_dir(), "hosted repository is not a directory");
+    #[cfg(target_os = "linux")]
+    let original_ordinary_cutoff =
+        if options.contract_gate_report.is_none() && options.release_plan.is_none() {
+            ordinary_step_clock::receive(&repository)?
+        } else {
+            None
+        };
     let report = resolve_target_output(&repository, &options.report)?;
     #[cfg(windows)]
     let _output_directories = super::pin_windows_hosted_output(&repository, &report)?;
@@ -159,6 +184,23 @@ fn run_route(options: Options) -> Result<i32> {
     if let Some(code) = check_source_policy(&prepared)? {
         return Ok(code);
     }
+    #[cfg(target_os = "linux")]
+    let mut prepared = prepared;
+    #[cfg(target_os = "linux")]
+    if let Err(error) = plan_ordinary_preflight(&mut prepared, original_ordinary_cutoff) {
+        return preflight_failure(
+            &report,
+            &prepared.route_binding,
+            "gate_runner_preflight_failed",
+            &error,
+        );
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(cutoff) = original_ordinary_cutoff
+        && let Some(result) = ordinary_parent::stage_and_run_admitted(&prepared, cutoff)?
+    {
+        return Ok(if result["state"] == "passed" { 0 } else { 1 });
+    }
     let (result, interrupted) = execute(&prepared)?;
     Ok(if interrupted {
         130
@@ -167,6 +209,74 @@ fn run_route(options: Options) -> Result<i32> {
     } else {
         1
     })
+}
+
+#[cfg(target_os = "linux")]
+fn plan_ordinary_preflight(prepared: &mut Prepared, deadline: Option<Instant>) -> Result<()> {
+    if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+        &prepared.route.stage,
+    ) || prepared.route.contract_path.is_some()
+        || prepared.route.contract_digest.is_some()
+    {
+        return Ok(());
+    }
+    let provider_checkout = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && std::env::var_os("GITHUB_WORKSPACE").is_some_and(|workspace| {
+            super::hosted_optional_impact::workspace_matches(
+                &prepared.repository,
+                Path::new(&workspace),
+            )
+        });
+    if !super::impact_handoff_rule::requires_bound_hosted_candidate_plan!(
+        deadline.is_some(),
+        provider_checkout
+    ) {
+        return Ok(());
+    }
+    let observed = verified_hosted_impact_until(prepared, deadline);
+    let plan = || -> Result<()> {
+        if let Ok(impact) = &observed
+            && impact["observation"]["state"] == "confirmed"
+        {
+            let base = impact["observation"]["baseRevision"]
+                .as_str()
+                .context("confirmed tested-source impact has no exact base")?;
+            let tested = impact["testedRevision"]
+                .as_str()
+                .context("confirmed tested-source impact has no tested revision")?;
+            ensure!(
+                crate::repository_precheck::hosted_candidate_static_plan(
+                    &prepared.repository,
+                    base,
+                    tested
+                )? == 0,
+                "ordinary tested-source static plan did not complete"
+            );
+        } else {
+            crate::repository_precheck::validate_static_plan_root(&prepared.repository)?;
+            println!(
+                "ordinary pre-CI plan (not evidence): {}",
+                json!({
+                    "selection": "full_fallback",
+                    "reason": "tested_impact_unconfirmed",
+                    "selectorValidation": "pending_native",
+                    "coverageClaimed": false
+                })
+            );
+        }
+        Ok(())
+    };
+    if let Some(deadline) = deadline {
+        cockpit_git::with_observation_deadline(deadline, plan)?;
+        ensure!(
+            Instant::now() < deadline,
+            "ordinary static plan exhausted inherited step cutoff"
+        );
+    } else {
+        plan()?;
+    }
+    prepared.initial_hosted_impact = Some(observed);
+    Ok(())
 }
 
 fn source_policy_head(repository: &Path, route: &GatePlan) -> Result<String> {
@@ -245,6 +355,15 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
 }
 
 fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepared> {
+    prepare_until(repository, report, options, None)
+}
+
+fn prepare_until(
+    repository: &Path,
+    report: &Path,
+    options: Options,
+    deadline: Option<Instant>,
+) -> Result<Prepared> {
     let manifest_path = resolve_repo_file(repository, &options.manifest, "gate manifest")?;
     ensure!(
         manifest_path == repository.join(MANIFEST),
@@ -255,10 +374,16 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
     crate::first_party_script_policy::reject_retired_gate_entries(&manifest)?;
     #[cfg(windows)]
     crate::repository_gate_inventory::validate_hosted_registration(&manifest)?;
-    let _ = list_gate_profile(&manifest, "strict")?;
+    let (registered_ids, registered_order) = full_gate_inventory(&manifest)?;
     let route_path = resolve_repo_file(repository, &options.route_receipt, "gate route receipt")?;
     let route: GatePlan = super::read_json_regular(&route_path, "gate route receipt")?;
     validate_route_scope(&route, options.contract_gate_report.as_deref())?;
+    if route.stage == "release" {
+        ensure!(
+            route.required_gate_ids == registered_ids && route.execution_order == registered_order,
+            "hosted release must execute every registered gate in canonical order"
+        );
+    }
     ensure!(
         options.release_plan.is_none() || route.stage == "release",
         "selected release plan requires a hosted release route"
@@ -270,18 +395,25 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
         .transpose()?;
     let verification = HostedVerification::configured(repository, &route)?;
     let binary = std::env::current_exe().context("resolve hosted gate Runtime")?;
-    let (output, stop) = session::capture(
-        gate_plan_command(
-            &binary,
-            repository,
-            &manifest_path,
-            &route_path,
-            verification.as_ref(),
-        )
-        .current_dir(repository)
-        .stdin(Stdio::null()),
+    let mut route_command = gate_plan_command(
+        &binary,
+        repository,
+        &manifest_path,
+        &route_path,
+        verification.as_ref(),
+    );
+    route_command.current_dir(repository).stdin(Stdio::null());
+    #[cfg(target_os = "linux")]
+    let (output, stop) = session::capture_until(
+        &mut route_command,
         Some(VERIFICATION_NODE_TIMEOUT),
+        deadline,
     )?;
+    #[cfg(windows)]
+    let (output, stop) = {
+        let _ = deadline;
+        session::capture(&mut route_command, Some(VERIFICATION_NODE_TIMEOUT))?
+    };
     require_completed_capture(stop, "hosted route validation")?;
     if !output.status.success() {
         return Err(command_error(&output, "hosted route validation failed"));
@@ -301,13 +433,15 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
     {
         require_hosted_runtime(&binary)?;
     }
-    let mut route_binding = json!({
-        "manifestDigest": route.manifest_digest,
-        "receiptDigest": route.receipt_digest,
-        "requiredGateIds": route.required_gate_ids,
-        "executionOrder": route.execution_order,
-        "selectedProfile": route.selected_profile
-    });
+    let mut route_binding = super::base_route_binding(&route);
+    #[cfg(unix)]
+    if let Some(binding) = release_plan
+        .as_deref()
+        .and_then(|path| release_report_diagnostics::bind(path, &route))
+    {
+        route_binding["releaseDiagnosticBinding"] = binding;
+    }
+
     if let Some(path) = options.contract_gate_report.as_deref() {
         let (state, digest) = validate_contract_report(&binary, repository, &route_path, path)?;
         ensure!(
@@ -333,6 +467,8 @@ fn prepare(repository: &Path, report: &Path, options: Options) -> Result<Prepare
             .context("hosted report has no parent")?
             .to_path_buf(),
         binary,
+        #[cfg(target_os = "linux")]
+        initial_hosted_impact: None,
         execution: Execution::Hosted(HostedExecution {
             shadow: options.shadow,
             verification,
@@ -396,13 +532,7 @@ fn validate_route_scope(route: &GatePlan, contract_report: Option<&Path>) -> Res
         "hosted route has incomplete Contract identity"
     );
     match route.stage.as_str() {
-        "pull_request" | "merge" => {}
-        "release" => {
-            ensure!(
-                route.selected_profile == "strict",
-                "hosted release requires the strict route"
-            );
-        }
+        "pull_request" | "merge" | "release" => {}
         _ => anyhow::bail!("unsupported hosted repository gate route stage"),
     }
     ensure!(
@@ -466,7 +596,43 @@ pub(super) fn execute_gate(
     execution: &HostedExecution,
 ) -> Result<GateExecution> {
     super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution, None)
+        execute_registered_gate(prepared, gate, execution, None, None, None)
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn execute_admitted_gate(
+    prepared: &Prepared,
+    gate: &GateDefinition,
+    execution: &HostedExecution,
+    deadline: Instant,
+    phase_report: Option<&Path>,
+) -> Result<GateExecution> {
+    ensure!(
+        execution.release_plan.is_none()
+            && execution.verification.is_none()
+            && execution.contract_report.is_none()
+            && prepared.route.contract_path.is_none()
+            && cockpit_verification::incremental_impact::supports_hosted_impact_stage(
+                &prepared.route.stage
+            ),
+        "admitted deadline requires ordinary hosted execution"
+    );
+    ensure!(
+        phase_report.is_some()
+            == (gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
+                && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND),
+        "admitted workspace coverage requires private output custody"
+    );
+    super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
+        execute_registered_gate(
+            prepared,
+            gate,
+            execution,
+            None,
+            Some(deadline),
+            phase_report,
+        )
     })
 }
 
@@ -489,13 +655,33 @@ fn require_completed_capture(stop: Option<session::Stop>, label: &str) -> Result
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
+#[derive(Debug, PartialEq)]
+pub(super) struct VerifiedHostedImpact(Value);
+
+#[cfg(target_os = "linux")]
+impl std::ops::Deref for VerifiedHostedImpact {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<VerifiedHostedImpact> {
+    verified_hosted_impact_until(prepared, None)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verified_hosted_impact_until(
+    prepared: &Prepared,
+    deadline: Option<Instant>,
+) -> Result<VerifiedHostedImpact> {
     use super::hosted_optional_impact::{copy_verified_image, route_matches, workspace_matches};
 
     if !cockpit_verification::incremental_impact::supports_hosted_impact_stage(
         &prepared.route.stage,
     ) || prepared.route.contract_path.is_some()
-        || (prepared.route.stage != "merge" && prepared.route.selected_profile == "strict")
     {
         anyhow::bail!("hosted route requires full impact verification");
     }
@@ -551,7 +737,7 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("LD_AUDIT")
         .stdin(Stdio::null());
-    let captured = session::capture(&mut command, Some(VERIFICATION_NODE_TIMEOUT));
+    let captured = session::capture_until(&mut command, Some(VERIFICATION_NODE_TIMEOUT), deadline);
     drop(image);
     let (output, stop) = captured?;
     require_completed_capture(stop, "verify hosted tested-source impact")?;
@@ -565,14 +751,14 @@ pub(super) fn verified_hosted_impact(prepared: &Prepared) -> Result<Value> {
             && route_matches(&prepared.route, &receipt),
         "tested-source impact does not match the executing checkout and route"
     );
-    Ok(receipt)
+    Ok(VerifiedHostedImpact(receipt))
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn optional_impact(
     prepared: &Prepared,
     gate: &GateDefinition,
-    verified: Option<&Result<Value>>,
+    verified: Option<&Result<VerifiedHostedImpact>>,
     hci: Option<&cockpit_verification::incremental_impact::HostedHciImpact>,
 ) -> Option<Value> {
     use super::hosted_optional_impact::{confirmed_unaffected_cognitive, optional_cognitive_gate};
@@ -638,7 +824,14 @@ pub(super) fn execute_workspace_subset(
     let mut inventory = tempfile::NamedTempFile::new()?;
     inventory.write_all(metadata)?;
     let result = super::with_hosted_gate_timing(&gate.id, stderr_gate_timing, || {
-        execute_registered_gate(prepared, gate, execution, Some(inventory.path()))
+        execute_registered_gate(
+            prepared,
+            gate,
+            execution,
+            Some(inventory.path()),
+            None,
+            None,
+        )
     })?;
     if result.exit_code == Some(0)
         && !result.timed_out
@@ -674,6 +867,8 @@ fn execute_registered_gate(
     gate: &GateDefinition,
     execution: &HostedExecution,
     workspace_metadata: Option<&Path>,
+    deadline: Option<Instant>,
+    phase_report: Option<&Path>,
 ) -> Result<GateExecution> {
     use crate::native_gate_execution::mixed_governance_paired_gate as paired;
     if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
@@ -686,11 +881,12 @@ fn execute_registered_gate(
         let capture = tempfile::Builder::new()
             .prefix(".native-paired-hosted-")
             .tempdir_in(capture_root)?;
-        let receipt = match paired::run(
+        let receipt = match paired::run_until(
             profile,
             &prepared.repository,
             capture.path(),
             VERIFICATION_NODE_TIMEOUT,
+            deadline,
         ) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -721,6 +917,22 @@ fn execute_registered_gate(
         });
     }
     let capture_gate = |mut command: Command| {
+        command.envs(
+            crate::native_gate_execution::registered_test_environment::for_cargo_tests(
+                &gate.command,
+            )?,
+        );
+        if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+            ensure!(
+                gate.command.iter().map(String::as_str).eq(
+                    cockpit_verification::retirement_policy::GATE_COMMAND
+                        .iter()
+                        .copied()
+                ),
+                "retirement gate command differs from its registered authority"
+            );
+            command.arg("--base").arg(&prepared.route.base_revision);
+        }
         let workspace_gate = crate::workspace_package_runner::scope_hosted_gate_schedule(
             &mut command,
             &gate.id,
@@ -733,22 +945,23 @@ fn execute_registered_gate(
             );
         }
         let timeout = (!workspace_gate).then_some(VERIFICATION_NODE_TIMEOUT);
-        session::capture(
-            command
-                .current_dir(&prepared.repository)
-                .env("AI_COCKPIT_GATE_ID", &gate.id)
-                .env(
-                    "AI_COCKPIT_GATE_MANIFEST_DIGEST",
-                    &prepared.route.manifest_digest,
-                )
-                .env(
-                    "AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST",
-                    &prepared.route.receipt_digest,
-                )
-                .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
-                .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary),
-            timeout,
-        )
+        let command = command
+            .current_dir(&prepared.repository)
+            .env("AI_COCKPIT_GATE_ID", &gate.id)
+            .env(
+                "AI_COCKPIT_GATE_MANIFEST_DIGEST",
+                &prepared.route.manifest_digest,
+            )
+            .env(
+                "AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST",
+                &prepared.route.receipt_digest,
+            )
+            .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
+            .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary);
+        #[cfg(target_os = "linux")]
+        return session::capture_until(command, timeout, deadline);
+        #[cfg(windows)]
+        session::capture(command, timeout)
     };
     let github_event = std::env::var("GITHUB_EVENT_NAME");
     let registered_github_route = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
@@ -784,7 +997,7 @@ fn execute_registered_gate(
         }
         capture_gate(native)
     } else {
-        let mut command = registered_command(prepared, gate, execution)?;
+        let mut command = registered_command(prepared, gate, execution, phase_report)?;
         if let Some(metadata) = workspace_metadata {
             command.arg("--metadata").arg(metadata);
         }
@@ -810,11 +1023,18 @@ fn execute_registered_gate(
     let (stdout, stderr) = if interrupted {
         (String::new(), String::new())
     } else if timed_out {
-        let headline = format!(
-            "hosted gate {} exceeded {} seconds",
-            gate.id,
-            VERIFICATION_NODE_TIMEOUT.as_secs()
-        );
+        let headline = if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            format!(
+                "hosted gate {} exceeded the admitted phase deadline",
+                gate.id
+            )
+        } else {
+            format!(
+                "hosted gate {} exceeded {} seconds",
+                gate.id,
+                VERIFICATION_NODE_TIMEOUT.as_secs()
+            )
+        };
         stderr_gate_timing(&headline);
         (
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -845,6 +1065,7 @@ fn registered_command(
     prepared: &Prepared,
     gate: &GateDefinition,
     execution: &HostedExecution,
+    phase_report: Option<&Path>,
 ) -> Result<Command> {
     let shadow = &execution.shadow;
     let (program, args) = gate
@@ -893,7 +1114,11 @@ fn registered_command(
                 .arg("__workspace-package-tests")
                 .arg("--repo")
                 .arg(&prepared.repository)
-                .args(["--report", "target/workspace-package-coverage.json"]);
+                .arg("--report")
+                .arg(
+                    phase_report
+                        .unwrap_or_else(|| Path::new("target/workspace-package-coverage.json")),
+                );
             Ok(runtime)
         }
         "docs_parity_regression"
@@ -919,6 +1144,9 @@ fn registered_command(
         _ => {
             let mut command = Command::new(program);
             command.args(args);
+            if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
+                command.env_remove("RUST_TEST_NOCAPTURE");
+            }
             Ok(command)
         }
     }
@@ -1069,10 +1297,14 @@ mod tests {
         git(&["commit", "-qm", "source change"]);
         let source = git(&["rev-parse", "HEAD"]);
         assert!(
-            crate::first_party_script_policy::reject_new_scripts(repo.path(), &base, &source)
-                .unwrap_err()
-                .to_string()
-                .contains("ancestor")
+            crate::first_party_script_policy::enforce_committed_source_policy(
+                repo.path(),
+                &base,
+                &source
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("ancestor")
         );
         git(&["switch", "main"]);
         git(&["merge", "--no-ff", "source", "-m", "tested merge"]);
@@ -1081,7 +1313,7 @@ mod tests {
         route.base_revision = base;
         route.head_revision = source;
         assert_eq!(source_policy_head(repo.path(), &route).unwrap(), tested);
-        let rejection = crate::first_party_script_policy::reject_new_scripts(
+        let rejection = crate::first_party_script_policy::enforce_committed_source_policy(
             repo.path(),
             &route.base_revision,
             &tested,
@@ -1237,3 +1469,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(unix)]
+mod release_report_diagnostics;

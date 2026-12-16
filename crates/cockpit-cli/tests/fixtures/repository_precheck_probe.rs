@@ -92,9 +92,14 @@ fn main() -> ExitCode {
         (
             "cargo",
             [
-                "test", "--locked", "-p", "cockpit-verification", "--lib",
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-verification",
+                "--lib",
                 "gate_plan::tests::canonical_candidate_checks_keep_their_local_coverage",
-                "--", "--exact",
+                "--",
+                "--exact",
             ],
         ) if cwd == repo => "candidate",
         (
@@ -119,9 +124,9 @@ fn main() -> ExitCode {
                 "cockpit-cli",
                 "--test",
                 "impact_plan",
-                "workflow_convergence_exercises_native_local_gate_reports",
                 "--",
                 "--exact",
+                "workflow_convergence_exercises_native_local_gate_reports",
                 "--test-threads=1",
             ],
         ) if cwd == repo => "impact",

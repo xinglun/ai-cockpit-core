@@ -54,6 +54,20 @@ impl Pipes {
         }
     }
     pub fn wait(&mut self, child: &mut Child, limit: Duration) -> io::Result<Output> {
+        self.wait_with_status(child, limit, |child| {
+            child
+                .try_wait()
+                .map(|status| status.map(|status| (status, ())))
+        })
+        .map(|(output, ())| output)
+    }
+
+    pub fn wait_with_status<T>(
+        &mut self,
+        child: &mut Child,
+        limit: Duration,
+        mut wait_status: impl FnMut(&mut Child) -> io::Result<Option<(ExitStatus, T)>>,
+    ) -> io::Result<(Output, T)> {
         let deadline = Instant::now() + limit;
         while self.stdout.is_none() || self.stderr.is_none() {
             let (out, data) = self
@@ -70,12 +84,15 @@ impl Pipes {
             } = Some(data?);
         }
         loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok(Output {
-                    status,
-                    stdout: self.stdout.take().unwrap_or_default(),
-                    stderr: self.stderr.take().unwrap_or_default(),
-                });
+            if let Some((status, evidence)) = wait_status(child)? {
+                return Ok((
+                    Output {
+                        status,
+                        stdout: self.stdout.take().unwrap_or_default(),
+                        stderr: self.stderr.take().unwrap_or_default(),
+                    },
+                    evidence,
+                ));
             }
             if Instant::now() >= deadline {
                 return Err(io::ErrorKind::TimedOut.into());
