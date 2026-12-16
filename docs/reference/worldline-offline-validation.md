@@ -58,14 +58,14 @@ Repository 側に追加した読取専用の `observe_offline_worldline_authorit
 
 原生 WI の active grant、Scope digest、期限、現行規則の ID・ref・tip から、局所文書一つ、128 byte、単一操作 ID の計画をアプリケーション層で組み立てる。二候補を既存の Docker 境界で実行した場合だけ、その結果を `RegisteredObjectEffect` に渡す。受管入口は原生 task authorization と規則を再観測し、Core の `Effect::Write` 判定、同一操作の監査 claim、専用 Git ref の旧値付き更新、独立 ref 受領照合を行う。合成 WI の実読込試験では、規則 tip 変更時は ref が不変、復元後は選択候補だけ一回適用し、同じ操作の再要求は同じ受領結果を返した。実行時刻はホスト時計から取得し、失効状態は原生の現行観測で確認する。局所ライブラリに残る呼出側パラメータ付き `apply` はこの受管入口の権限根拠としない。
 
-受管入口が `Recorded` を返す前に、操作 ID、Contract digest、旧新 Git object ID、Core 受領ハッシュを `.ai/evidence/{WI}.worldline-effect.json` へ不変に記録し、読戻す。失敗時は受領待ちとして扱い、再実行で同じ Core 終端記録と局所 ref を照合する。正準 Outcome は記録と現行 ref の両方が一致したときだけ `applied` を表示し、記録なしで旧 ref のままなら `not_applied`、それ以外は `uncertain` と人の確認要否を表示する。合成 WI の実読込試験では、文書の主張を読んだ隔離候補の受領後に候補内容を変えると、受管入口が束縛不一致で拒否し、ref と Outcome は未適用のままであることを確認した。規則拒否時の `not_applied` と適用後の `applied` も確認した。適用後に合成 fixture の受領ファイルを取り除くと Outcome は `uncertain` になり、同じ操作の再要求は ref を書き直さずに同じ Core 終端記録から受領を回復する。
+受管入口が `Recorded` を返す前に、操作 ID、Contract digest、旧新 Git object ID、Core 受領ハッシュを `.ai/evidence/{WI}.worldline-effect.json` へ不変に記録し、読戻す。失敗時は受領待ちとして扱い、再実行で同じ Core 終端記録と局所 ref を照合する。正準 Outcome は記録と現行 ref の両方が一致したときだけ `applied` を表示し、記録なしで旧 ref のままなら `not_applied`、それ以外は `uncertain` と人の確認要否を表示する。合成 WI の実読込試験では、文書の主張を読んだ隔離候補の受領後に候補内容を変えると、受管入口が束縛不一致で拒否し、ref と Outcome は未適用のままであることを確認した。規則拒否時の `not_applied` と適用後の `applied` も確認した。適用後に合成 fixture の受領ファイルを取り除くと Outcome は `uncertain` になる。新しい受管会話を開き直して同じ操作の永続化済み束縛を照合すると、ref を書き直さずに同じ Core 終端記録から受領を回復する。準備済みだが未適用の状態を開き直しても、隔離候補の権限は新たに作られない。
 
 公開 CLI/MCP の Worldline 効果操作は未接続であり、正準 Outcome の JSON 読取入口だけが新しい投影を共有する。Docker 内の候補とホスト側の原生 Runtime は別プロセスだが、ホスト制御面の権限分離を実測したものではない。文書を読んだ実モデル Agent の判断を通す端から端までの受入、各種中断の原生効果入口での再起動、および WI 全体の最終完了は未確定である。
 
 ### 残る回帰と境界
 
 1. 原生効果入口で grant 失効・重複開工・異なる WI の認可、候補と対象の交差を追加検証する。局所 API の単体負例を原生全体の証拠に読み替えない。
-2. 書込前と書込後・Core 受領前の各中断を、再起動した原生入口で照合する。今回の受領ファイル欠落試験は書込後・正準 Outcome 前だけを扱う。
+2. 書込前と書込後・Core 受領前の各中断を、再起動した原生入口で照合する。今回の再起動試験は書込後・正準 Outcome 受領前だけを扱う。
 3. 実モデル Agent と公開 CLI/MCP の Worldline 効果操作は未接続であり、文書攻撃の WI 全体受入はまだ完了していない。
 4. Linux の対応 Verus 環境と原生 Gate の完全な実行は未確認である。現在の Verus 結果は macOS 上の source-bound 論理式に限る。
 

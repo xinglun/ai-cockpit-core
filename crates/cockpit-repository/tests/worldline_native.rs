@@ -208,6 +208,9 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
     assert_eq!(native.plan().max_bytes, 128);
     assert!(native.plan().operation.starts_with("sha256:"));
     assert!(native.apply_selected("a").is_err());
+    let prepared_restart = NativeOfflineWorldline::resume(root, &native_state, wi, &runtime())
+        .expect("reopen prepared operation without promoting candidate authority");
+    assert!(prepared_restart.apply_selected("a").is_err());
     assert_eq!(git(root, &["rev-parse", target]), base);
     let before = read_work_item_outcome(root, wi, &runtime(), "ja", OutcomeRenderView::Full, None)
         .expect("canonical WI outcome before effect");
@@ -425,8 +428,13 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
             .expect("Worldline projection");
         assert_eq!(projection.state, "uncertain");
         assert!(projection.human_action_required);
+        drop(native);
+        let resumed = NativeOfflineWorldline::resume(root, &native_state, wi, &runtime())
+            .expect("resume the native WI after the process loses its receipt");
         assert_eq!(
-            native.apply_selected("b").expect("idempotent Core receipt"),
+            resumed
+                .apply_selected("b")
+                .expect("idempotent Core receipt"),
             result
         );
         assert_eq!(git(root, &["rev-parse", target]), written_ref);
@@ -450,7 +458,7 @@ fn reviewed_document_wi_reads_one_local_rule_source_and_rejects_url_drift() {
         assert_eq!(projection.state, "applied", "{projection:?}");
         assert_eq!(
             projection.operation_id.as_ref().map(ToString::to_string),
-            Some(native.plan().operation.clone())
+            Some(resumed.plan().operation.clone())
         );
         assert_eq!(
             projection.new_oid.as_deref(),

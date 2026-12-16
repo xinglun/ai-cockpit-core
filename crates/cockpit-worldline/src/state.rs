@@ -111,6 +111,16 @@ impl OfflineWorldline {
         Ok(world)
     }
 
+    /// Read the durable plan and the binding already placed in the effect
+    /// journal. A prepared operation has no recorded effect binding.
+    pub fn recorded_state(
+        &self,
+    ) -> Result<(OfflinePlan, Phase, Option<EffectBinding>), WorldlineError> {
+        let _guard = self.lock()?;
+        let journal = self.load()?;
+        Ok((journal.plan, journal.phase, journal.binding))
+    }
+
     pub fn write_candidate(&self, branch: &str, bytes: &[u8]) -> Result<(), WorldlineError> {
         let _guard = self.lock()?;
         let journal = self.load()?;

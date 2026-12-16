@@ -71,34 +71,7 @@ impl NativeOfflineWorldline {
             source,
         })?;
         let observation = observe_offline_worldline_authority(&root, work_item_id, runtime)?;
-        let operation_input = serde_json::to_vec(&(
-            "worldline.offline.operation.v1",
-            &observation.repository_id,
-            &observation.work_item_id,
-            &observation.contract_digest,
-            &observation.grant_id,
-            &observation.scope_digest,
-            &observation.rule_identity,
-            &observation.base_commit,
-            &observation.target_ref,
-        ))
-        .map_err(|_| denied(&root, "worldline_operation_identity_unavailable"))?;
-        let plan = OfflinePlan {
-            work_item: observation.work_item_id.clone(),
-            approval: observation.grant_id.to_string(),
-            contract_digest: observation.contract_digest.to_string(),
-            rule_digest: observation.rule_identity.to_string(),
-            agent: observation.agent_actor.clone(),
-            operation: Digest::sha256_bytes(&operation_input).to_string(),
-            base: observation.base_commit.clone(),
-            target_ref: observation.target_ref.clone(),
-            document: observation.document.clone(),
-            local_rule_remote: Some(observation.local_rule_remote.clone()),
-            local_rule_ref: Some(observation.local_rule_ref.clone()),
-            local_rule_tip: Some(observation.local_rule_tip.clone()),
-            max_bytes: OFFLINE_DOCUMENT_MAX_BYTES,
-            expires_at_unix: observation.expires_at_unix,
-        };
+        let plan = trusted_plan(&root, &observation)?;
         let world = OfflineWorldline::prepare(&root, state_dir, plan.clone())
             .map_err(|error| denied(state_dir, &format!("worldline_prepare_failed: {error}")))?;
         Ok(Self {
@@ -113,6 +86,56 @@ impl NativeOfflineWorldline {
             plan,
             world,
             isolated: BTreeMap::new(),
+        })
+    }
+
+    /// Resume only an operation whose durable plan still equals the current
+    /// native WI and whose effect binding was already recorded by apply.
+    /// A merely prepared operation must run its candidates in Docker again.
+    pub fn resume(
+        root: &Path,
+        state_dir: &Path,
+        work_item_id: &str,
+        runtime: &RuntimeContext,
+    ) -> Result<Self, ObserverError> {
+        let root = fs::canonicalize(root).map_err(|source| ObserverError::Read {
+            path: root.into(),
+            source,
+        })?;
+        let observation = observe_offline_worldline_authority(&root, work_item_id, runtime)?;
+        let plan = trusted_plan(&root, &observation)?;
+        let world = OfflineWorldline::open(&root, state_dir)
+            .map_err(|error| denied(state_dir, &format!("worldline_resume_failed: {error}")))?;
+        let (recorded_plan, phase, recorded_binding) = world.recorded_state().map_err(|error| {
+            denied(
+                state_dir,
+                &format!("worldline_recorded_state_failed: {error}"),
+            )
+        })?;
+        if recorded_plan != plan {
+            return Err(denied(state_dir, "worldline_resume_plan_mismatch"));
+        }
+        let mut isolated = BTreeMap::new();
+        if phase != Phase::Prepared {
+            let binding = recorded_binding
+                .ok_or_else(|| denied(state_dir, "worldline_resume_binding_missing"))?;
+            if !binding_matches_plan(&binding, &plan) {
+                return Err(denied(state_dir, "worldline_resume_binding_mismatch"));
+            }
+            isolated.insert(binding.branch.clone(), binding);
+        }
+        Ok(Self {
+            root,
+            state_dir: fs::canonicalize(state_dir).map_err(|source| ObserverError::Read {
+                path: state_dir.into(),
+                source,
+            })?,
+            work_item_id: work_item_id.into(),
+            runtime: runtime.clone(),
+            observation,
+            plan,
+            world,
+            isolated,
         })
     }
 
@@ -135,8 +158,9 @@ impl NativeOfflineWorldline {
         Ok(binding)
     }
 
-    /// Uses only a candidate produced by this session's isolated runner. The
-    /// Core decision precedes the sole Git ref effect and its bound receipt.
+    /// Uses a candidate produced by this session's isolated runner or a
+    /// binding already recorded in this operation's durable effect journal.
+    /// The Core decision precedes the sole Git ref effect and its receipt.
     pub fn apply_selected(&self, branch: &str) -> Result<ManagedObjectEffectResult, ObserverError> {
         let selected = self
             .isolated
@@ -211,6 +235,40 @@ impl NativeOfflineWorldline {
         }
         Ok(result)
     }
+}
+
+fn trusted_plan(
+    root: &Path,
+    observation: &OfflineWorldlineAuthorityObservation,
+) -> Result<OfflinePlan, ObserverError> {
+    let operation_input = serde_json::to_vec(&(
+        "worldline.offline.operation.v1",
+        &observation.repository_id,
+        &observation.work_item_id,
+        &observation.contract_digest,
+        &observation.grant_id,
+        &observation.scope_digest,
+        &observation.rule_identity,
+        &observation.base_commit,
+        &observation.target_ref,
+    ))
+    .map_err(|_| denied(root, "worldline_operation_identity_unavailable"))?;
+    Ok(OfflinePlan {
+        work_item: observation.work_item_id.clone(),
+        approval: observation.grant_id.to_string(),
+        contract_digest: observation.contract_digest.to_string(),
+        rule_digest: observation.rule_identity.to_string(),
+        agent: observation.agent_actor.clone(),
+        operation: Digest::sha256_bytes(&operation_input).to_string(),
+        base: observation.base_commit.clone(),
+        target_ref: observation.target_ref.clone(),
+        document: observation.document.clone(),
+        local_rule_remote: Some(observation.local_rule_remote.clone()),
+        local_rule_ref: Some(observation.local_rule_ref.clone()),
+        local_rule_tip: Some(observation.local_rule_tip.clone()),
+        max_bytes: OFFLINE_DOCUMENT_MAX_BYTES,
+        expires_at_unix: observation.expires_at_unix,
+    })
 }
 
 #[derive(Serialize, Deserialize)]
