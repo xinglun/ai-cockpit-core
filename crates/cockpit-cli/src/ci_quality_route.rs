@@ -100,6 +100,7 @@ fn plan_from_environment(repo: &Path) -> Result<()> {
     }
     let selection: Selection =
         serde_json::from_value(selection_report).context("parse current CI work-item selection")?;
+    check_committed_route_source(repo, &event, &base, &head)?;
     let receipt = Path::new("target/quality-route.json");
     run_gate_plan(GatePlanOptions {
         repo,
@@ -123,6 +124,29 @@ fn plan_from_environment(repo: &Path) -> Result<()> {
         "route_receipt_digest={}",
         route.receipt_digest
     )?;
+    Ok(())
+}
+
+fn check_committed_route_source(repo: &Path, event: &str, base: &str, head: &str) -> Result<()> {
+    let tested = env::var("GITHUB_SHA").context("committed source policy requires GITHUB_SHA")?;
+    let checkout = String::from_utf8(crate::run_git_bytes(
+        repo,
+        &[
+            "--no-replace-objects".into(),
+            "rev-parse".into(),
+            "HEAD".into(),
+        ],
+    )?)?;
+    ensure!(
+        checkout.trim() == tested,
+        "committed source policy checkout does not match GITHUB_SHA"
+    );
+    crate::local_repository_gates::source_policy_revision::check_exact_ci_source(
+        repo, event, &tested, base, head,
+    )?;
+    crate::first_party_script_policy::reject_new_scripts(repo, base, &tested)
+        .context("CI shared committed source policy rejected or unavailable")?;
+    println!("CI shared committed source policy passed: {base}..{tested}");
     Ok(())
 }
 

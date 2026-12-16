@@ -1381,6 +1381,7 @@ fn ci_route_uses_the_planned_head_and_binds_the_exact_shared_receipt() {
         .arg("__ci-quality-route")
         .env("GITHUB_WORKSPACE", &checkout)
         .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_SHA", &head)
         .env("ROUTE_BASE_REVISION", "")
         .env("ROUTE_HEAD_REVISION", &head)
         .env("GITHUB_OUTPUT", &output)
@@ -2572,4 +2573,103 @@ fn registered_quality_route_regression() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     quality_route_docs_preserve_boundary_facts();
     quality_route_compat::run(&root);
+}
+
+#[test]
+fn shared_ci_receipt_requires_passing_policy_on_exact_tested_pr_merge() {
+    let fixture = candidate_format_fixture("pub fn healthy() {}\n", false);
+    let checkout = fixture.path().join("checkout");
+    let base = git(&checkout, &["rev-parse", "HEAD^"]).trim().to_owned();
+    for rel in [
+        "crates/cockpit-cli/Cargo.toml",
+        "crates/cockpit-verification/Cargo.toml",
+    ] {
+        let file = checkout.join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    git(&checkout, &["add", "crates"]);
+    git(&checkout, &["commit", "-qm", "synthetic PR head"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]).trim().to_owned();
+    let target = checkout.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        target.join("quality-selection.json"),
+        br#"{"contractPath":null}"#,
+    )
+    .unwrap();
+    let receipt = target.join("quality-route.json");
+    let output = fixture.path().join("github-output");
+    let merged = |tree: &str| {
+        git(
+            &checkout,
+            &[
+                "commit-tree",
+                tree,
+                "-p",
+                &base,
+                "-p",
+                &head,
+                "-m",
+                "tested merge",
+            ],
+        )
+        .trim()
+        .to_owned()
+    };
+    let tree = git(&checkout, &["rev-parse", "HEAD^{tree}"]);
+    let positive = merged(tree.trim());
+    let run = |tested: &str, expected_base: &str, expected_head: &str| {
+        fs::write(&output, "").unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .arg("__ci-quality-route")
+            .env("GITHUB_WORKSPACE", &checkout)
+            .env("GITHUB_EVENT_NAME", "pull_request")
+            .env("GITHUB_SHA", tested)
+            .env("ROUTE_BASE_REVISION", expected_base)
+            .env("ROUTE_HEAD_REVISION", expected_head)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap()
+    };
+    git(&checkout, &["checkout", "--detach", &positive]);
+    let success = run(&positive, &base, &head);
+    assert!(success.status.success(), "{success:?}");
+    assert!(
+        String::from_utf8_lossy(&success.stdout)
+            .contains("CI shared committed source policy passed")
+    );
+    assert!(receipt.is_file());
+    assert!(
+        fs::read_to_string(&output)
+            .unwrap()
+            .starts_with("route_receipt_digest=")
+    );
+    fs::remove_file(&receipt).unwrap();
+    for (bound_tested, bound_base, bound_head) in [(&head, &base, &head), (&positive, &head, &base)]
+    {
+        let rejected = run(bound_tested, bound_base, bound_head);
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("source policy"));
+        assert!(!receipt.exists());
+        assert!(fs::read_to_string(&output).unwrap().is_empty());
+    }
+    fs::write(
+        checkout.join("src/lib.rs"),
+        r#"pub fn inert() { let _ = std::process::Command::new("sh").status(); }"#,
+    )
+    .unwrap();
+    git(&checkout, &["add", "src/lib.rs"]);
+    let tainted_tree = git(&checkout, &["write-tree"]);
+    let tainted = merged(tainted_tree.trim());
+    git(&checkout, &["checkout", "--detach", "--force", &tainted]);
+    let rejected = run(&tainted, &base, &head);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        diagnostic.contains("first-party interpreter launch detected"),
+        "{rejected:?}"
+    );
+    assert!(!receipt.exists());
+    assert!(fs::read_to_string(&output).unwrap().is_empty());
 }

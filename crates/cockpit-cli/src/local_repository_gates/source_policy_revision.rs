@@ -4,6 +4,8 @@ use std::path::Path;
 
 const GIT_OUTPUT_LIMIT: usize = 64 * 1024;
 
+#[cfg(any(test, target_os = "linux", windows))]
+
 pub(super) fn verify_tested_merge(
     repository: &Path,
     tested: &str,
@@ -23,6 +25,35 @@ pub(super) fn verify_tested_merge(
         git.is_ancestor_bounded(route_base, tested_base, GIT_OUTPUT_LIMIT)?,
         "hosted source policy pull request route base is not an ancestor of the tested base"
     );
+    Ok(())
+}
+
+pub(crate) fn check_exact_ci_source(
+    repository: &Path,
+    event: &str,
+    tested: &str,
+    expected_base: &str,
+    expected_source: &str,
+) -> Result<()> {
+    match event {
+        "pull_request" => {
+            let git = GitRepository::discover(repository)?;
+            let actual = git.commit_parent_oids_bounded(tested, GIT_OUTPUT_LIMIT)?;
+            ensure!(
+                super::impact_handoff_rule::exact_shared_ci_pr_source!(
+                    actual.len() == 2,
+                    actual.first().is_some_and(|base| base == expected_base),
+                    actual.get(1).is_some_and(|head| head == expected_source)
+                ),
+                "CI shared source policy requires the exact pull request base and source parents"
+            );
+        }
+        "push" => ensure!(
+            tested == expected_source,
+            "CI shared source policy push checkout must match the route head"
+        ),
+        _ => bail!("unsupported CI source policy event"),
+    }
     Ok(())
 }
 

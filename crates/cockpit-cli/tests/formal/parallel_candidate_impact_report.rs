@@ -14,7 +14,24 @@ mod retirement_admission;
 #[path = "../../../../tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs"]
 mod mac_cleanup;
 
+use rule::exact_shared_ci_pr_source;
+
 verus! {
+
+    fn exact_shared_ci_pr_source_requires_both_ordered_parents(
+        two_parents: bool, base_matches: bool, source_matches: bool,
+    ) -> (admitted: bool)
+        ensures admitted <==> two_parents && base_matches && source_matches,
+    {
+        exact_shared_ci_pr_source!(two_parents, base_matches, source_matches)
+    }
+
+    #[cfg(cockpit_verus_shared_ci_source_identity_negative)]
+    fn matching_pr_source_alone_cannot_authorize_a_shared_scan() {
+        let admitted = exact_shared_ci_pr_source_requires_both_ordered_parents(true, false, true);
+        proof { assert(admitted); }
+    }
+
     fn hosted_candidate_plan_requires_a_bound_route(
         bound_step: bool,
         provider_checkout: bool,

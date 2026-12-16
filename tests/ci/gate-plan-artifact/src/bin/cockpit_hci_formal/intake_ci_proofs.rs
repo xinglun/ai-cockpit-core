@@ -114,6 +114,13 @@ pub(super) const SHORT_CANDIDATE_PREFLIGHT: ProofRegistration = ProofRegistratio
     assertion: "assert(ready)",
 };
 
+pub(super) const SHARED_CI_SOURCE_IDENTITY: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::exact_shared_ci_pr_source_requires_both_ordered_parents",
+    negative: "parallel_candidate_impact_report::matching_pr_source_alone_cannot_authorize_a_shared_scan",
+    assertion: "assert(admitted)",
+};
+
 pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
@@ -136,6 +143,8 @@ pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistratio
 };
 
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/ci_quality_route.rs",
+    "crates/cockpit-cli/src/local_repository_gates/source_policy_revision.rs",
     "crates/cockpit-cli/src/first_party_script_policy.rs",
     "crates/cockpit-cli/src/first_party_script_policy/native_interpreter.rs",
     "crates/cockpit-cli/tests/repository_prechecks_regression/candidate_evidence_precheck.rs",

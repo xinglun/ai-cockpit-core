@@ -99,3 +99,11 @@ macro_rules! requires_bound_hosted_candidate_plan {
 
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 pub(crate) use requires_bound_hosted_candidate_plan;
+
+macro_rules! exact_shared_ci_pr_source {
+    ($two_parents:expr, $base_matches:expr, $source_matches:expr) => {
+        $two_parents && $base_matches && $source_matches
+    };
+}
+
+pub(crate) use exact_shared_ci_pr_source;

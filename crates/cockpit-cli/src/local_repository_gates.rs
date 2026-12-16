@@ -58,8 +58,7 @@ const REPLAN_IMPACT: &str =
 mod report_publication;
 use gate_stop_rule::gate_stop_unconfirmed;
 use report_publication::{PublicationFailure, publish_report};
-#[cfg(any(test, target_os = "linux", windows))]
-mod source_policy_revision;
+pub(crate) mod source_policy_revision;
 
 #[derive(Clone)]
 pub struct Options {
