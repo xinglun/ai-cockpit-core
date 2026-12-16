@@ -136,6 +136,9 @@ pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistratio
 };
 
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/first_party_script_policy.rs",
+    "crates/cockpit-cli/src/first_party_script_policy/native_interpreter.rs",
+    "crates/cockpit-cli/tests/repository_prechecks_regression/candidate_evidence_precheck.rs",
     "tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs",
     "tests/ci/gate-plan-artifact/src/mac_cleanup_cli.rs",
     "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",

@@ -47,21 +47,26 @@ verus! {
     fn candidate_preflight_requires_full_execution_and_exact_complete_evidence(
         full_execution: bool,
         exact_source: bool,
+        committed_policy_passed: bool,
         all_executed: bool,
         native_complete: bool,
     ) -> (ready: bool)
         ensures
-            ready <==> full_execution && exact_source && all_executed && native_complete,
-            !full_execution || !exact_source || !all_executed || !native_complete ==> !ready,
+            ready <==> full_execution && exact_source && committed_policy_passed && all_executed && native_complete,
+            !full_execution || !exact_source || !committed_policy_passed || !all_executed || !native_complete ==> !ready,
     {
-        may_report_verified_candidate_evidence!(full_execution, exact_source, all_executed, native_complete)
+        may_report_verified_candidate_evidence!(full_execution, exact_source, committed_policy_passed, all_executed, native_complete)
     }
 
     #[cfg(cockpit_verus_short_candidate_preflight_negative)]
     fn a_descriptive_plan_cannot_authorize_even_with_no_pending_checks() {
-        let ready = candidate_preflight_requires_full_execution_and_exact_complete_evidence(
-            false, true, true, true
+        let descriptive = candidate_preflight_requires_full_execution_and_exact_complete_evidence(
+            false, true, true, true, true
         );
+        let without_source_policy = candidate_preflight_requires_full_execution_and_exact_complete_evidence(
+            true, true, false, true, true
+        );
+        let ready = descriptive || without_source_policy;
         proof { assert(ready); }
     }
 

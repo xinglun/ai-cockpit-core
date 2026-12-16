@@ -872,6 +872,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/resource_lifecycle/signed_layout/archived_authority.rs",
     "crates/cockpit-repository/tests/formal/historical_archive_authority.rs",
     "crates/cockpit-cli/src/first_party_script_policy.rs",
+    "crates/cockpit-cli/tests/repository_prechecks_regression/candidate_evidence_precheck.rs",
+    "crates/cockpit-cli/src/first_party_script_policy/native_interpreter.rs",
     "crates/cockpit-cli/tests/first_party_source_policy.rs",
     "rust-toolchain.toml",
     "crates/cockpit-verification/tests/formal/workflow_rustup_selector.rs",

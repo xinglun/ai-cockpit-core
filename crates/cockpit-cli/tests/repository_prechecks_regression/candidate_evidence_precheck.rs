@@ -143,7 +143,7 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     let cargo_manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        format!("{cargo_manifest}\n# selected through the real Cargo input\n"),
+        format!("{cargo_manifest}\n[package.metadata]\nselected = true\n"),
     )
     .unwrap();
     git(&root, &["add", WORKFLOW, "Cargo.toml"]);
@@ -452,7 +452,7 @@ fn unregistered_behavior_input_blocks_real_candidate_handoff_before_running_carg
             MANIFEST,
             cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
         ),
-        (WORKFLOW, b"name: Fixture\n".as_slice()),
+        (WORKFLOW, b"name: Fixture\njobs: {}\n".as_slice()),
         ("crates/cockpit-cli/Cargo.toml", b"".as_slice()),
         ("crates/cockpit-verification/Cargo.toml", b"".as_slice()),
     ] {
@@ -528,4 +528,90 @@ fn unregistered_behavior_input_blocks_real_candidate_handoff_before_running_carg
         report["unmappedBehaviorInputs"],
         serde_json::json!(["Makefile"])
     );
+}
+
+#[test]
+fn committed_source_policy_runs_before_candidate_selection_and_cargo() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    repository(&root);
+    for (path, bytes) in [
+        (
+            WORKFLOW,
+            b"name: source policy fixture\njobs: {}\n".as_slice(),
+        ),
+        (MANIFEST, b"{\"gates\":[],\"schemaVersion\":0}\n".as_slice()),
+        ("crates/cockpit-cli/Cargo.toml", b"".as_slice()),
+        ("crates/cockpit-verification/Cargo.toml", b"".as_slice()),
+        ("src/policy_probe.rs", b"pub fn accepted() {}\n".as_slice()),
+    ] {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    let commit = |message| {
+        git(&root, &["add", "."]);
+        git(
+            &root,
+            &["-c", "commit.gpgsign=false", "commit", "-qm", message],
+        );
+        head(&root)
+    };
+    let base = commit("source policy fixture");
+    let invoke = |candidate: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+            .current_dir(&root)
+            .args(["__source-repository-prechecks", "--repo"])
+            .arg(&root)
+            .args(["--candidate-base", &base, "--expected-head", candidate])
+            .arg("--candidate-cargo")
+            .arg(root.join("cargo-must-not-start"))
+            .env("RUSTFLAGS", "-D warnings")
+            .env("RUSTDOCFLAGS", "-D warnings")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+            .output()
+            .unwrap()
+    };
+    let positive = invoke(&base);
+    let positive_out = String::from_utf8(positive.stdout).unwrap();
+    let positive_err = String::from_utf8(positive.stderr).unwrap();
+    assert_eq!(positive.status.code(), Some(1), "{positive_err}");
+    assert!(
+        positive_out.contains(&format!(
+            "candidate committed source policy passed: {base}..{base}"
+        )),
+        "{positive_out} {positive_err}"
+    );
+    assert!(!positive_out.contains("candidate pre-CI verified evidence:"));
+    assert!(
+        positive_err.contains("unsupported gate manifest schemaVersion"),
+        "{positive_err}"
+    );
+    assert!(!positive_err.contains("resolve selected host Cargo"));
+
+    let blocked_path = "src/policy_probe.rs";
+    fs::write(
+        root.join(blocked_path),
+        concat!(
+            "pub fn marker() { let _ = std::process::Command",
+            "::new(\"bash\").status(); }\n"
+        ),
+    )
+    .unwrap();
+    let blocked_head = commit("committed interpreter marker");
+    let blocked = invoke(&blocked_head);
+    let blocked_out = String::from_utf8(blocked.stdout).unwrap();
+    let blocked_err = String::from_utf8(blocked.stderr).unwrap();
+    assert_eq!(blocked.status.code(), Some(1), "{blocked_err}");
+    assert!(
+        blocked_err.contains("committed first-party source policy rejected or unavailable")
+            && blocked_err.contains("first-party interpreter launch detected")
+            && blocked_err.contains(blocked_path),
+        "{blocked_out} {blocked_err}"
+    );
+    assert!(!blocked_err.contains("resolve selected host Cargo"));
+    assert!(!blocked_out.contains("candidate committed source policy passed"));
+    assert!(!blocked_out.contains("candidate pre-CI selected evidence"));
+    assert!(!blocked_out.contains("candidate gate passed"));
 }

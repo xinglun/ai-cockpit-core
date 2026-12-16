@@ -78,8 +78,13 @@ macro_rules! permits_authoritative_completion {
 pub(crate) use permits_authoritative_completion;
 
 macro_rules! may_report_verified_candidate_evidence {
-    ($full_execution:expr, $exact_source:expr, $all_executed:expr, $native_complete:expr) => {
-        $full_execution && $exact_source && $all_executed && $native_complete
+    ($full_execution:expr, $exact_source:expr, $committed_policy_passed:expr,
+        $all_executed:expr, $native_complete:expr) => {
+        $full_execution
+            && $exact_source
+            && $committed_policy_passed
+            && $all_executed
+            && $native_complete
     };
 }
 

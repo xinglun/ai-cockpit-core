@@ -334,6 +334,10 @@ const PLAN_FORMAL_DECISION: crate::repository_gate_inventory::FormalDecisionCove
     crate::repository_gate_inventory::FormalDecisionCoverage {
         gates: &[
             (
+                "candidate_behavior_evidence",
+                "candidate_evidence_precheck::committed_source_policy_runs_before_candidate_selection_and_cargo",
+            ),
+            (
                 "candidate_preflight_registration_growth",
                 "repository_precheck::candidate_effects::tests::candidate_completion_distinguishes_local_from_pending_native_evidence",
             ),
@@ -430,6 +434,20 @@ pub(super) fn verify(
     {
         return Ok(code);
     }
+
+    let committed_policy_observation = if probe_plan.is_none() {
+        crate::first_party_script_policy::reject_new_scripts(&root, &before.base, &before.head)
+            .context("committed first-party source policy rejected or unavailable")?;
+        println!(
+            "candidate committed source policy passed: {}..{}",
+            before.base, before.head
+        );
+        Some((&before.base, &before.head))
+    } else {
+        None
+    };
+    let committed_policy_passed =
+        committed_policy_observation == Some((&before.base, &before.head));
 
     let expected = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)?;
     let candidate = load_manifest(&fs::read(root.join(MANIFEST))?)?;
@@ -533,6 +551,7 @@ pub(super) fn verify(
         report["authorizesHandoff"] = serde_json::json!(may_report_verified_candidate_evidence!(
             full_execution_route,
             exact_source,
+            committed_policy_passed,
             behavior.ready(&verified_behavior) && command_checks_executed(&verified_gates),
             native_complete
         ));
@@ -608,6 +627,7 @@ pub(super) fn verify(
     let required_pending = !may_report_verified_candidate_evidence!(
         full_execution_route,
         exact_source,
+        committed_policy_passed,
         behavior.ready(&verified_behavior) && command_checks_executed(&verified_gates),
         native_complete
     );
@@ -649,15 +669,16 @@ mod tests {
     use cockpit_verification::gate_plan::WORKSPACE_CLIPPY_ID;
     #[test]
     fn candidate_completion_distinguishes_local_from_pending_native_evidence() {
-        for (full, exact, executed, native, ready) in [
-            (false, true, true, true, false),
-            (true, false, true, true, false),
-            (true, true, false, true, false),
-            (true, true, true, false, false),
-            (true, true, true, true, true),
+        for (full, exact, policy, executed, native, ready) in [
+            (false, true, true, true, true, false),
+            (true, false, true, true, true, false),
+            (true, true, false, true, true, false),
+            (true, true, true, false, true, false),
+            (true, true, true, true, false, false),
+            (true, true, true, true, true, true),
         ] {
             assert_eq!(
-                may_report_verified_candidate_evidence!(full, exact, executed, native),
+                may_report_verified_candidate_evidence!(full, exact, policy, executed, native),
                 ready
             );
         }
