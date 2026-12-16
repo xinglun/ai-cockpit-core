@@ -349,7 +349,7 @@ fn prepare(repository: &Path, report_path: &Path, options: &Options) -> Result<P
             bail!("route Contract does not match the requested Contract")
         }
     }
-    crate::first_party_script_policy::reject_new_scripts(
+    crate::first_party_script_policy::enforce_committed_source_policy(
         repository,
         &route.base_revision,
         &route.head_revision,

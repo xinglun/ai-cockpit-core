@@ -436,8 +436,12 @@ pub(super) fn verify(
     }
 
     let committed_policy_observation = if probe_plan.is_none() {
-        crate::first_party_script_policy::reject_new_scripts(&root, &before.base, &before.head)
-            .context("committed first-party source policy rejected or unavailable")?;
+        crate::first_party_script_policy::enforce_committed_source_policy(
+            &root,
+            &before.base,
+            &before.head,
+        )
+        .context("committed first-party source policy rejected or unavailable")?;
         println!(
             "candidate committed source policy passed: {}..{}",
             before.base, before.head

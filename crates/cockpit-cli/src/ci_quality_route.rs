@@ -144,7 +144,7 @@ fn check_committed_route_source(repo: &Path, event: &str, base: &str, head: &str
     crate::local_repository_gates::source_policy_revision::check_exact_ci_source(
         repo, event, &tested, base, head,
     )?;
-    crate::first_party_script_policy::reject_new_scripts(repo, base, &tested)
+    crate::first_party_script_policy::enforce_committed_source_policy(repo, base, &tested)
         .context("CI shared committed source policy rejected or unavailable")?;
     println!("CI shared committed source policy passed: {base}..{tested}");
     Ok(())

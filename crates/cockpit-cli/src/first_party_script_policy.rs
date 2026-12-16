@@ -91,7 +91,7 @@ pub(crate) fn reject_retired_gate_entries(
     Ok(())
 }
 
-pub fn reject_new_scripts(repository: &Path, base: &str, head: &str) -> Result<()> {
+pub fn enforce_committed_source_policy(repository: &Path, base: &str, head: &str) -> Result<()> {
     check_source_policy(repository, base, head, false)
 }
 
@@ -913,7 +913,7 @@ fn run_git(repository: &Path, arguments: &[&str]) -> Result<Output> {
 
 #[cfg(test)]
 mod tests {
-    use super::reject_new_scripts;
+    use super::enforce_committed_source_policy;
     use std::fs;
     use std::path::Path;
     use std::process::{Command, Output};
@@ -1013,7 +1013,7 @@ mod tests {
             let root = repository();
             let base = head(root.path());
             add_and_commit(root.path(), path, body);
-            let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+            let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
                 .expect_err("new script must be rejected");
             assert!(format!("{error:#}").contains(path));
         }
@@ -1035,7 +1035,7 @@ mod tests {
             add_and_commit(root.path(), path, bytes);
         }
         let data_head = head(root.path());
-        assert!(reject_new_scripts(root.path(), &base, &data_head).is_ok());
+        assert!(enforce_committed_source_policy(root.path(), &base, &data_head).is_ok());
 
         for (path, _) in fixtures {
             git(root.path(), &["update-index", "--chmod=+x", "--", path]);
@@ -1054,7 +1054,7 @@ mod tests {
             assert_eq!(executable.mode, "100755", "{path}");
             assert_eq!(data.object_id, executable.object_id, "{path}");
         }
-        let error = reject_new_scripts(root.path(), &data_head, &executable_head)
+        let error = enforce_committed_source_policy(root.path(), &data_head, &executable_head)
             .expect_err("the source gate must reject executable interpreter program fixtures");
         let message = format!("{error:#}");
         for (path, _) in fixtures {
@@ -1096,12 +1096,12 @@ mod tests {
             "src/new.rs",
             b"#![allow(dead_code)]\nconst EXAMPLE: &str = \"#!/bin/sh\";\n",
         );
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("unchanged first-party helpers must be rejected");
         assert!(format!("{error:#}").contains("tests/ci/legacy_helper.sh"));
         git(root.path(), &["rm", "tests/ci/legacy_helper.sh"]);
         git(root.path(), &["commit", "-qm", "retire synthetic helper"]);
-        assert!(reject_new_scripts(root.path(), &base, &head(root.path())).is_ok());
+        assert!(enforce_committed_source_policy(root.path(), &base, &head(root.path())).is_ok());
     }
 
     #[test]
@@ -1123,7 +1123,7 @@ mod tests {
             add_and_commit(root.path(), path, content);
         }
         let rust_head = head(root.path());
-        assert!(reject_new_scripts(root.path(), &base, &rust_head).is_ok());
+        assert!(enforce_committed_source_policy(root.path(), &base, &rust_head).is_ok());
 
         for (path, content) in [
             (
@@ -1138,7 +1138,7 @@ mod tests {
         ] {
             add_and_commit(root.path(), path, content);
         }
-        let error = reject_new_scripts(root.path(), &rust_head, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &rust_head, &head(root.path()))
             .expect_err("new interpreter sources must be rejected");
         assert!(
             error
@@ -1165,7 +1165,7 @@ mod tests {
         .expect("modify renamed script");
         git(root.path(), &["add", "tools/check.txt"]);
         git(root.path(), &["commit", "-qm", "rename synthetic script"]);
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("renamed script must be rejected");
         assert!(format!("{error:#}").contains("tools/check.txt"));
     }
@@ -1181,10 +1181,10 @@ mod tests {
         );
         git(root.path(), &["update-index", "--chmod=+x", "tools/check"]);
         git(root.path(), &["commit", "--amend", "--no-edit"]);
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("interpreter script must be rejected");
         assert!(format!("{error:#}").contains("tools/check"));
-        let error = reject_new_scripts(root.path(), "missing-base", "HEAD")
+        let error = enforce_committed_source_policy(root.path(), "missing-base", "HEAD")
             .expect_err("missing baseline must fail closed");
         assert!(format!("{error:#}").contains("resolve"));
     }
@@ -1211,13 +1211,14 @@ mod tests {
             b"[toolchain]\nchannel = \"fixture#tag\"\n",
         );
         let base = head(root.path());
-        reject_new_scripts(root.path(), &base, &base).expect("comment-free Core fixture");
+        enforce_committed_source_policy(root.path(), &base, &base)
+            .expect("comment-free Core fixture");
         add_and_commit(
             root.path(),
             ".cargo/audit-fixture.toml",
             b"[toolchain]\nchannel = \"fixture#tag\" # authored config comment\n",
         );
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("authored TOML comment");
         assert!(
             format!("{error:#}")
@@ -1237,7 +1238,7 @@ mod tests {
         add_and_commit(root.path(), "docs/oversized.md", &vec![b'x'; 32 * 1024 + 1]);
         let base = head(root.path());
         add_and_commit(root.path(), "src/current.rs", b"pub fn current() {}\n");
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("unchanged oversized file must fail on the real source route");
         let message = format!("{error:#}");
         assert!(message.contains("🔴 source file budget"), "{message}");
@@ -1250,7 +1251,7 @@ mod tests {
         );
         git(root.path(), &["rm", "crates/cockpit-cli/Cargo.toml"]);
         git(root.path(), &["commit", "-qm", "remove identity marker"]);
-        let removed = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let removed = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("a Core baseline stays governed after a candidate removes a marker");
         assert!(format!("{removed:#}").contains("source file budget"));
         add_and_commit(root.path(), "docs/oversized.md", &vec![b'x'; 32 * 1024]);
@@ -1280,7 +1281,7 @@ mod tests {
         );
         let base = head(root.path());
         add_and_commit(root.path(), "src/current.rs", b"pub fn current() {}\n");
-        let error = reject_new_scripts(root.path(), &base, &head(root.path()))
+        let error = enforce_committed_source_policy(root.path(), &base, &head(root.path()))
             .expect_err("the candidate tree cannot inherit a first-party script");
         assert!(format!("{error:#}").contains("tools/inherited.sh"));
     }
@@ -1328,18 +1329,22 @@ mod tests {
             b"Release instructions\n",
         );
         add_and_commit(source.path(), "tests/fixtures/release-input.json", b"{}\n");
-        assert!(reject_new_scripts(source.path(), &policy_baseline, &head(source.path())).is_ok());
+        assert!(
+            enforce_committed_source_policy(source.path(), &policy_baseline, &head(source.path()))
+                .is_ok()
+        );
 
         add_and_commit(
             source.path(),
             "tests/release/version_consistency.sh",
             b"#!/bin/sh\nprintf restored\n",
         );
-        let error = reject_new_scripts(source.path(), &policy_baseline, &head(source.path()))
-            .expect_err("selected release source must not restore a retired script");
+        let error =
+            enforce_committed_source_policy(source.path(), &policy_baseline, &head(source.path()))
+                .expect_err("selected release source must not restore a retired script");
         assert!(format!("{error:#}").contains("tests/release/version_consistency.sh"));
 
-        let error = reject_new_scripts(source.path(), &policy_baseline, &legacy_base)
+        let error = enforce_committed_source_policy(source.path(), &policy_baseline, &legacy_base)
             .expect_err("release sources older than policy baseline must fail closed");
         assert!(format!("{error:#}").contains("ancestor"));
     }

@@ -1297,10 +1297,14 @@ mod tests {
         git(&["commit", "-qm", "source change"]);
         let source = git(&["rev-parse", "HEAD"]);
         assert!(
-            crate::first_party_script_policy::reject_new_scripts(repo.path(), &base, &source)
-                .unwrap_err()
-                .to_string()
-                .contains("ancestor")
+            crate::first_party_script_policy::enforce_committed_source_policy(
+                repo.path(),
+                &base,
+                &source
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("ancestor")
         );
         git(&["switch", "main"]);
         git(&["merge", "--no-ff", "source", "-m", "tested merge"]);
@@ -1309,7 +1313,7 @@ mod tests {
         route.base_revision = base;
         route.head_revision = source;
         assert_eq!(source_policy_head(repo.path(), &route).unwrap(), tested);
-        let rejection = crate::first_party_script_policy::reject_new_scripts(
+        let rejection = crate::first_party_script_policy::enforce_committed_source_policy(
             repo.path(),
             &route.base_revision,
             &tested,
