@@ -46,6 +46,22 @@ verus! {
         cleanup_observation_page_visit!(exhausted, attempted)
     }
 
+    fn cleanup_scan_respects_locked_namespace(same_common_dir: bool, unexpired: bool) -> (may_read: bool)
+        ensures
+            may_read == (same_common_dir && unexpired),
+    {
+        page_visit_rule::cleanup_scan_may_read_locked_namespace!(same_common_dir, unexpired)
+    }
+
+    #[cfg(cockpit_verus_cleanup_locked_namespace_negative)]
+    fn stale_or_expired_namespace_can_be_read() {
+        let changed = cleanup_scan_respects_locked_namespace(false, true);
+        let expired = cleanup_scan_respects_locked_namespace(true, false);
+        proof {
+            assert(changed || expired);
+        }
+    }
+
     #[cfg(cockpit_verus_cleanup_budget_negative)]
     fn expired_observation_can_spawn() {
         let can_spawn = expired_observation_cannot_spawn(false);

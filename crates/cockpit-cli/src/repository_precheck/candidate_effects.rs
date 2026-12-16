@@ -844,6 +844,20 @@ mod tests {
     }
 
     #[test]
+    fn candidate_cleanup_budget_uses_the_exact_registered_test() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let id = "ci_hci_ordinary_cleanup_git_budget";
+        let gate = registered(&manifest, id).unwrap();
+        for input in gate.impact_inputs.as_ref().unwrap() {
+            let paths = std::slice::from_ref(input);
+            let gates = selected(&manifest, &manifest, paths).unwrap();
+            let plan = behavior_evidence::Plan::discover(&manifest, &gates, paths, MANIFEST);
+            let commands: Vec<_> = plan.commands().filter(|(check, _)| *check == id).collect();
+            assert_eq!(commands, [(id, gate.command[1..].to_vec())], "{input}");
+        }
+    }
+
+    #[test]
     fn candidate_dependency_direction_uses_the_registered_gate_and_stops_handoff() {
         let canonical = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let definition = registered(&canonical, DEPENDENCY_DIRECTION).unwrap();

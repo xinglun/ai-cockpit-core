@@ -182,6 +182,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &START_CLEANUP_BUDGET_NEGATIVE,
     ),
     (
+        "cockpit_verus_cleanup_locked_namespace_negative",
+        "negativeCleanupLockedNamespace",
+        &START_CLEANUP_LOCKED_NAMESPACE_NEGATIVE,
+    ),
+    (
         "cockpit_verus_negative_handoff_subject",
         "historicalArtifactHandoffSubject",
         &HISTORICAL_ARTIFACT_HANDOFF_SUBJECT,

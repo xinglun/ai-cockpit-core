@@ -1152,6 +1152,13 @@ const START_CLEANUP_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
     assertion: "assert(can_spawn)",
 };
 
+const START_CLEANUP_LOCKED_NAMESPACE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: START_CLEANUP.path,
+    positive: "start_cleanup_discovery::cleanup_scan_respects_locked_namespace",
+    negative: "start_cleanup_discovery::stale_or_expired_namespace_can_be_read",
+    assertion: "assert(changed || expired)",
+};
+
 const ORDINARY_CLEANUP_ABSENCE_NEGATIVE: ProofRegistration = ProofRegistration {
     path: ORDINARY_CLEANUP_APPLY_BINDING.path,
     positive: "ordinary_cleanup_apply_binding::only_exact_proven_absence_may_produce_the_observation_receipt",
