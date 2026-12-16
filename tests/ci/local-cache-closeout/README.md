@@ -1,3 +1,13 @@
+---
+author: Ray
+title: "Managed local preflight cache"
+description: "Preserve reusable macOS preflight build outputs and safely retire unused managed caches."
+audience: [contributor, maintainer, reviewer]
+status: current
+authority: canonical
+verificationGate: docs_acceptance
+---
+
 # Managed local preflight cache (macOS)
 
 This opt-in local tool has no hosted-CI or Release execution path. Other systems
