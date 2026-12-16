@@ -13,14 +13,17 @@ verificationGate: docs_acceptance
 This opt-in local tool has no hosted-CI or Release execution path. Other systems
 reject real operations explicitly. Build once with Rust into a private,
 owner-controlled directory **outside the candidate checkout**. Retain that
-directory to keep a warm cache. Pass only a trusted shell wrapper outside the
-repository. It receives the generated target as its first argument; use Bash's
-normal exit status to preserve the preflight result.
+directory to keep a warm cache. Pass a trusted native Rust executable outside all
+Git checkouts. The executable must be a thin macOS Mach-O matching this tool's
+architecture. Scripts are rejected before launch; no interpreter fallback is
+used. The executable receives the generated target as its first argument and
+in `CARGO_TARGET_DIR`. Its exit code becomes the preflight exit code; a signal
+leaves the managed cache indeterminate.
 
 ```sh
-cache-closeout run -- "$trusted_wrapper" "$source" "$sha" "$base" "$receipt_dir"
+cache-closeout run -- "$trusted_native" "$source" "$sha" "$base" "$receipt_dir"
 cache-closeout summary
-cache-closeout reuse "$managed_id" -- "$trusted_wrapper" "$source" "$sha" "$base" "$receipt_dir"
+cache-closeout reuse "$managed_id" -- "$trusted_native" "$source" "$sha" "$base" "$receipt_dir"
 ```
 
 The first launch creates a private managed target and prints its ID. Never adopt

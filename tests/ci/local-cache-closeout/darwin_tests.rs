@@ -22,10 +22,31 @@ impl Fixture {
     fn root(&self) -> std::path::PathBuf {
         self.0.join("managed")
     }
-    fn wrapper(&self) -> std::path::PathBuf {
-        let p = self.0.join("wrapper.sh");
-        fs::write(&p, "set -eu\n[[ \"$1\" == \"$CARGO_TARGET_DIR\" ]]\nprintf '%s' \"$2\" >> \"$1/product\"\n").unwrap();
-        p
+    fn native_child(&self) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        static IMAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = IMAGE.get_or_init(|| {
+            let source = self.0.join("native_fixture.rs");
+            fs::write(&source, include_str!("native_fixture.rs")).unwrap();
+            let output = self.0.join("fixture-build");
+            let result = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+                .args(["--edition", "2024"])
+                .arg(source)
+                .arg("-o")
+                .arg(&output)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            fs::read(output).unwrap()
+        });
+        let out = self.0.join("native-child");
+        fs::write(&out, bytes).unwrap();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o700)).unwrap();
+        out
     }
     fn id(&self) -> String {
         fs::read_dir(self.root())
@@ -51,7 +72,7 @@ fn age(path: &Path, t: SystemTime) {
 fn same_owned_target_reuses_and_live_lease_excludes() {
     let f = Fixture::new();
     let root = f.root();
-    let wrapper = f.wrapper();
+    let wrapper = f.native_child();
     assert_eq!(run(&root, None, &wrapper, &["cold".to_owned()]).unwrap(), 0);
     let id = f.id();
     assert_eq!(
@@ -66,8 +87,11 @@ fn same_owned_target_reuses_and_live_lease_excludes() {
     assert!(run(&root, Some(&id), &wrapper, &["forbidden".to_owned()]).is_err());
     assert!(clean(&root, &id, true).is_err());
     drop(_lock);
-    fs::write(&wrapper, "kill -KILL $$\n").unwrap();
-    assert!(run(&root, Some(&id), &wrapper, &[]).is_err());
+    assert_eq!(
+        run(&root, Some(&id), &wrapper, &["ordinary-failure".into()]).unwrap(),
+        37
+    );
+    assert!(run(&root, Some(&id), &wrapper, &["terminated".into()]).is_err());
     assert!(retire(&root, &id).is_err());
     assert!(run(&root, Some(&id), &wrapper, &[]).is_err());
 }
@@ -76,7 +100,7 @@ fn same_owned_target_reuses_and_live_lease_excludes() {
 fn foreign_unretired_and_freshly_retired_are_held() {
     let f = Fixture::new();
     let root = f.root();
-    let wrapper = f.wrapper();
+    let wrapper = f.native_child();
     assert_eq!(run(&root, None, &wrapper, &["test".to_owned()]).unwrap(), 0);
     let id = f.id();
     assert!(clean(&root, &id, true).is_err());
@@ -97,7 +121,7 @@ fn foreign_unretired_and_freshly_retired_are_held() {
 fn old_confirmed_target_dry_run_and_link_refusal_before_synthetic_cleanup() {
     let f = Fixture::new();
     let root = f.root();
-    let wrapper = f.wrapper();
+    let wrapper = f.native_child();
     assert_eq!(run(&root, None, &wrapper, &["test".to_owned()]).unwrap(), 0);
     let id = f.id();
     let target = root.join(&id);
@@ -123,4 +147,45 @@ fn old_confirmed_target_dry_run_and_link_refusal_before_synthetic_cleanup() {
     clean(&root, &id, true).unwrap();
     assert!(!target.exists());
     assert_eq!(fs::read_to_string(outside).unwrap(), "git/logs/receipts");
+}
+
+#[test]
+fn owned_shebang_script_is_refused_before_any_child_effect() {
+    let f = Fixture::new();
+    let root = f.root();
+    let candidate = f.0.join("local-executable");
+    let marker = f.0.join("interpreter-ran");
+    fs::write(&candidate, "#!/bin/bash\n: > \"$2\"\n").unwrap();
+    fs::set_permissions(
+        &candidate,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+    )
+    .unwrap();
+    let outcome = run(
+        &root,
+        None,
+        &candidate,
+        &[marker.to_str().unwrap().to_owned()],
+    );
+    assert!(
+        !marker.exists(),
+        "an interpreter executed the supposedly refused child: {outcome:?}"
+    );
+    assert!(
+        outcome.is_err(),
+        "owned and executable is not equivalent to native"
+    );
+}
+
+#[test]
+fn mismatched_architecture_and_changed_native_image_are_held() {
+    let f = Fixture::new();
+    let exe = f.native_child();
+    let admitted = NativeChild::admit(&exe).unwrap();
+    let mut wrong = fs::read(&exe).unwrap();
+    wrong[4..8].copy_from_slice(&0u32.to_le_bytes());
+    fs::write(&exe, wrong).unwrap();
+    assert!(admitted.recheck().is_err());
+    assert!(run(&f.root(), None, &exe, &["must-not-run".to_owned()]).is_err());
+    assert!(!f.root().exists());
 }

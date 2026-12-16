@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "native_child.rs"]
+mod native_child;
+use native_child::NativeChild;
 const AGE: u64 = 86_400;
 const LIMIT: Duration = Duration::from_secs(20);
 const O_NOFOLLOW_DARWIN: i32 = 0x0100;
@@ -148,23 +151,7 @@ fn reject_checkout(path: &Path) -> io::Result<()> {
 }
 
 fn run(root: &Path, existing: Option<&str>, wrapper: &Path, args: &[String]) -> io::Result<u8> {
-    if wrapper.canonicalize()? != wrapper {
-        return Err(fail("use the canonical trusted wrapper path"));
-    }
-    owned_dir(
-        wrapper
-            .parent()
-            .ok_or(fail("wrapper has no trusted parent"))?,
-    )?;
-    reject_checkout(
-        wrapper
-            .parent()
-            .ok_or(fail("wrapper has no trusted parent"))?,
-    )?;
-    let m = fs::symlink_metadata(wrapper)?;
-    if !m.is_file() || !owned(&m) || m.mode() & 0o022 != 0 {
-        return Err(fail("wrapper must be an owned and protected regular file"));
-    }
+    let native = NativeChild::admit(wrapper)?;
     init_root(root)?;
     let mut random = [0u8; 16];
     let id = match existing {
@@ -197,12 +184,12 @@ fn run(root: &Path, existing: Option<&str>, wrapper: &Path, args: &[String]) -> 
     record.state = State::Incomplete;
     record.write(&mut lock)?;
     println!("managed target: {id}");
-    let result = Command::new("/bin/bash")
-        .arg(wrapper)
+    let result = Command::new(native.recheck()?)
         .arg(&dir)
         .args(args)
         .env("CARGO_TARGET_DIR", &dir)
         .status()?;
+    native.recheck()?;
     let code = result
         .code()
         .and_then(|n| u8::try_from(n).ok())
@@ -349,7 +336,7 @@ pub fn handle() -> io::Result<u8> {
             Ok(0)
         }
         _ => Err(fail(
-            "use run -- WRAPPER SOURCE SHA BASE DEST, reuse ID -- WRAPPER SOURCE SHA BASE DEST, retire ID --cleanup-confirmed, summary, check ID or apply ID",
+            "use run -- NATIVE_EXECUTABLE SOURCE SHA BASE DEST, reuse ID -- NATIVE_EXECUTABLE SOURCE SHA BASE DEST, retire ID --cleanup-confirmed, summary, check ID or apply ID",
         )),
     }
 }
