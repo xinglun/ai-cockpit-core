@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+mod captured_result;
 mod registered_runner;
+pub(crate) use captured_result::run_shared_cargo_test_check_with_executable;
 
 #[derive(Parser)]
 #[command(name = "ai-cockpit __candidate-preflight")]
@@ -210,7 +212,7 @@ pub(crate) fn run_check(
     args: Vec<OsString>,
     timeout: u64,
 ) -> Result<(i32, String)> {
-    run_check_with_evidence(id, repo, executable, args, timeout, false)
+    run_check_with_evidence(id, repo, executable, args, timeout, false, false)
 }
 
 pub(crate) fn run_cargo_test_check(
@@ -229,7 +231,7 @@ pub(crate) fn run_cargo_test_check_with_executable(
     args: Vec<OsString>,
     timeout: u64,
 ) -> Result<(i32, String)> {
-    run_check_with_evidence(id, repo, executable, args, timeout, true)
+    run_check_with_evidence(id, repo, executable, args, timeout, true, false)
 }
 
 fn run_check_with_evidence(
@@ -239,6 +241,7 @@ fn run_check_with_evidence(
     args: Vec<OsString>,
     timeout: u64,
     require_tests: bool,
+    shared_warning_policy: bool,
 ) -> Result<(i32, String)> {
     let capture = tempfile::tempdir()?;
     let executable = executable
@@ -333,41 +336,14 @@ fn run_check_with_evidence(
         "candidate check {id} process cleanup is uncertain"
     );
     ensure!(record.spawned, "could not start candidate check {id}");
-    let capture_record = record
-        .task_output_capture
-        .as_ref()
-        .filter(|value| value.complete)
-        .context("candidate check output capture is incomplete")?;
-    let (stdout, stderr) = task_output_capture_paths(capture.path(), id);
-    let code = record.exit_code.unwrap_or(1);
-    let captured_tests = if let Some(contract) = contract {
-        let content = crate::native_gate_execution::read_capture(
-            &stdout,
-            &capture_record.stdout,
-            capture_record.max_bytes,
-        )?;
-        if code == 0
-            && let Err(reason) = require_captured_cargo_tests(id, &contract, &content)
-        {
-            return Ok((1, reason.to_string()));
-        }
-        (code != 0).then_some(content)
-    } else {
-        None
-    };
-    let failed_stdout = captured_tests
-        .as_deref()
-        .and_then(|content| std::str::from_utf8(content).ok())
-        .map(crate::no_warnings::strip_ansi_csi);
-    let failed_tests = failed_stdout
-        .as_deref()
-        .map_or_else(Vec::new, failed_libtest_names);
-    let bytes = crate::native_gate_execution::read_capture(
-        &stderr,
-        &capture_record.stderr,
-        capture_record.max_bytes,
-    )?;
-    Ok((code, failure_summary(&bytes, &failed_tests)))
+    captured_result::finish(
+        id,
+        capture.path(),
+        record.task_output_capture.as_ref(),
+        record.exit_code.unwrap_or(1),
+        contract,
+        shared_warning_policy,
+    )
 }
 
 fn failed_libtest_names(stdout: &str) -> Vec<&str> {
@@ -989,3 +965,6 @@ mod observer_preflight_parity_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod warning_parity_tests;

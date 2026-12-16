@@ -162,6 +162,12 @@ impl<'a> Plan<'a> {
             .map(|item| (item.check.id(), item.check.arguments()))
     }
 
+    pub(super) fn is_shared_gate(&self, id: &str) -> bool {
+        self.obligations
+            .iter()
+            .any(|item| matches!(item.check, Check::Gate(gate) if gate.id == id))
+    }
+
     pub(super) fn reconcile_execution(
         &self,
         verified: &mut BTreeSet<String>,
@@ -303,6 +309,15 @@ mod tests {
             "crates/cockpit-repository/tests/lifecycle_entry.rs".into(),
         ];
         let plan = Plan::discover(&manifest, &[], &paths, MANIFEST);
+        assert!(!plan.is_shared_gate("release_dispatch_root_cause"));
+        let shared = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_release_source_quality_failure_receipt")
+            .unwrap();
+        let shared_plan = Plan::discover(&manifest, &[shared], &paths, MANIFEST);
+        assert!(shared_plan.is_shared_gate(&shared.id));
+        assert!(!shared_plan.is_shared_gate("release_dispatch_root_cause"));
         let commands = plan.commands().collect::<Vec<_>>();
         assert!(commands.iter().any(|(id, args)| {
             *id == "release_dispatch_root_cause"

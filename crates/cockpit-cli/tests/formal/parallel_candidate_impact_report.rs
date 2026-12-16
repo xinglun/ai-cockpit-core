@@ -14,7 +14,7 @@ mod retirement_admission;
 #[path = "../../../../tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs"]
 mod mac_cleanup;
 
-use rule::exact_shared_ci_pr_source;
+use rule::{exact_shared_ci_pr_source, shared_behavior_capture_allows_success};
 
 verus! {
 
@@ -85,6 +85,22 @@ verus! {
         );
         let ready = descriptive || without_source_policy;
         proof { assert(ready); }
+    }
+
+    fn shared_behavior_needs_complete_clean_capture(
+        complete: bool, stdout_clean: bool, stderr_clean: bool,
+    ) -> (admitted: bool)
+        ensures admitted <==> complete && stdout_clean && stderr_clean
+    {
+        shared_behavior_capture_allows_success!(complete, stdout_clean, stderr_clean)
+    }
+
+    #[cfg(cockpit_verus_shared_behavior_warning_negative)]
+    fn dirty_or_incomplete_capture_cannot_pass_shared_behavior() {
+        let missing = shared_behavior_needs_complete_clean_capture(false, true, true);
+        let stdout_warning = shared_behavior_needs_complete_clean_capture(true, false, true);
+        let stderr_warning = shared_behavior_needs_complete_clean_capture(true, true, false);
+        proof { assert(missing || stdout_warning || stderr_warning); }
     }
 
     fn mac_cleanup_requires_current_exact_executable(regular: bool, scope: bool, bytes: bool) -> (reuse: bool)

@@ -268,20 +268,28 @@ fn candidate_command_arguments(
     Ok(arguments)
 }
 
+#[derive(Clone, Copy)]
+enum CandidateCheckKind {
+    Command,
+    SharedBehavior,
+    LocalRegression,
+}
+
 fn run_candidate_check(
     root: &Path,
     before: &Source,
     cargo: Option<&CargoIdentity>,
     id: &str,
     args: Vec<OsString>,
-    behavior: bool,
+    kind: CandidateCheckKind,
     diagnostic_mode: bool,
 ) -> Result<()> {
     ensure!(
         source(root, &before.base, &before.head)? == *before,
         "candidate impact changed before execution of {id}"
     );
-    let governance = !behavior && id == cockpit_verification::gate_plan::SOURCE_GOVERNANCE_GATE_ID;
+    let governance = matches!(kind, CandidateCheckKind::Command)
+        && id == cockpit_verification::gate_plan::SOURCE_GOVERNANCE_GATE_ID;
     let cargo = if governance {
         None
     } else {
@@ -292,7 +300,12 @@ fn run_candidate_check(
     let (executable, args) = match cargo {
         Some(cargo) => (
             cargo.path.as_os_str().to_owned(),
-            candidate_command_arguments(id, args, behavior, &before.base)?,
+            candidate_command_arguments(
+                id,
+                args,
+                !matches!(kind, CandidateCheckKind::Command),
+                &before.base,
+            )?,
         ),
         None => {
             let scope = crate::native_governance_integrity::local_scope(root)?;
@@ -303,10 +316,13 @@ fn run_candidate_check(
             (std::env::current_exe()?.into_os_string(), args)
         }
     };
-    let runner = if behavior {
-        crate::repository_gate_inventory::preflight::run_cargo_test_check_with_executable
-    } else {
-        crate::repository_gate_inventory::preflight::run_check
+    use crate::repository_gate_inventory::preflight;
+    let runner = match kind {
+        CandidateCheckKind::SharedBehavior => {
+            preflight::run_shared_cargo_test_check_with_executable
+        }
+        CandidateCheckKind::LocalRegression => preflight::run_cargo_test_check_with_executable,
+        CandidateCheckKind::Command => preflight::run_check,
     };
     let (code, diagnostic) = runner(
         id,
@@ -379,6 +395,21 @@ pub(crate) fn validate_static_plan_root(root: &Path) -> Result<()> {
     validate_plan_requirements(root, &trusted, &candidate)
 }
 
+const SHARED_BEHAVIOR_WARNING_DECISION: crate::repository_gate_inventory::FormalDecisionCoverage =
+    crate::repository_gate_inventory::FormalDecisionCoverage {
+        gates: &[(
+            "candidate_preflight_registration_growth",
+            "repository_gate_inventory::preflight::warning_parity_tests::shared_behavior_rejects_warning_output_after_successful_cargo_tests",
+        )],
+        negative: "negativeSharedBehaviorWarningCapture",
+        cfg: "cockpit_verus_shared_behavior_warning_negative",
+        negative_spec: ("intake_ci_proofs", "SHARED_BEHAVIOR_WARNING_CAPTURE"),
+        assertion: "assert(missing || stdout_warning || stderr_warning)",
+        positive_fn: "parallel_candidate_impact_report::shared_behavior_needs_complete_clean_capture",
+        negative_fn: "parallel_candidate_impact_report::dirty_or_incomplete_capture_cannot_pass_shared_behavior",
+        ..PLAN_FORMAL_DECISION
+    };
+
 fn validate_plan_requirements(
     root: &Path,
     trusted: &GateManifest,
@@ -393,6 +424,11 @@ fn validate_plan_requirements(
         root,
         candidate,
         &HOSTED_PLAN_SCOPE_FORMAL_DECISION,
+    )?;
+    crate::repository_gate_inventory::validate_formal_decision_coverage(
+        root,
+        candidate,
+        &SHARED_BEHAVIOR_WARNING_DECISION,
     )?;
     ensure!(
         candidate == trusted,
@@ -581,7 +617,13 @@ pub(super) fn verify(
             cargo.as_ref(),
             id,
             args.clone(),
-            is_behavior,
+            if !is_behavior {
+                CandidateCheckKind::Command
+            } else if behavior.is_shared_gate(id) {
+                CandidateCheckKind::SharedBehavior
+            } else {
+                CandidateCheckKind::LocalRegression
+            },
             diagnose_from.is_some(),
         )?;
         if is_behavior {

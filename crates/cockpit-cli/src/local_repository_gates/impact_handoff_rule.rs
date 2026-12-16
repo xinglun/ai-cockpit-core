@@ -107,3 +107,10 @@ macro_rules! exact_shared_ci_pr_source {
 }
 
 pub(crate) use exact_shared_ci_pr_source;
+
+macro_rules! shared_behavior_capture_allows_success {
+    ($complete:expr, $stdout_clean:expr, $stderr_clean:expr) => {
+        $complete && $stdout_clean && $stderr_clean
+    };
+}
+pub(crate) use shared_behavior_capture_allows_success;

@@ -114,6 +114,13 @@ pub(super) const SHORT_CANDIDATE_PREFLIGHT: ProofRegistration = ProofRegistratio
     assertion: "assert(ready)",
 };
 
+pub(super) const SHARED_BEHAVIOR_WARNING_CAPTURE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::shared_behavior_needs_complete_clean_capture",
+    negative: "parallel_candidate_impact_report::dirty_or_incomplete_capture_cannot_pass_shared_behavior",
+    assertion: "assert(missing || stdout_warning || stderr_warning)",
+};
+
 pub(super) const SHARED_CI_SOURCE_IDENTITY: ProofRegistration = ProofRegistration {
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::exact_shared_ci_pr_source_requires_both_ordered_parents",
@@ -143,6 +150,9 @@ pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistratio
 };
 
 pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
+    "crates/cockpit-cli/src/repository_gate_inventory/preflight.rs",
+    "crates/cockpit-cli/src/repository_gate_inventory/preflight/captured_result.rs",
+    "crates/cockpit-cli/src/repository_gate_inventory/preflight/warning_parity_tests.rs",
     "crates/cockpit-cli/src/ci_quality_route.rs",
     "crates/cockpit-cli/src/local_repository_gates/source_policy_revision.rs",
     "crates/cockpit-cli/src/first_party_script_policy.rs",

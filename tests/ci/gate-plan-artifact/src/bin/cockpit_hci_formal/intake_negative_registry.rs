@@ -237,6 +237,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &intake_ci_proofs::SHORT_CANDIDATE_PREFLIGHT,
     ),
     (
+        "cockpit_verus_shared_behavior_warning_negative",
+        "negativeSharedBehaviorWarningCapture",
+        &intake_ci_proofs::SHARED_BEHAVIOR_WARNING_CAPTURE,
+    ),
+    (
         "cockpit_verus_shared_ci_source_identity_negative",
         "negativeSharedCiSourceWrongBase",
         &intake_ci_proofs::SHARED_CI_SOURCE_IDENTITY,
