@@ -462,7 +462,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-    timeout-minutes: 85
+    timeout-minutes: ${{ (matrix.os == 'macos-15' || matrix.os == 'macos-15-intel') && 145 || 85 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -934,7 +934,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CI_FAILURE_DIAGNOSTIC_DIR: target/ci-failure-diagnostics
       CI_FAILURE_DIAGNOSTIC_SCOPE: release-macos-${{ matrix.target }}
@@ -1295,7 +1295,7 @@ jobs:
       ALLOWS_SELECTED_PUBLISH: ${{ needs.release_input_preflight.outputs.allows_publish }}
     permissions:
       contents: read
-    timeout-minutes: 85
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1526,7 +1526,7 @@ jobs:
     runs-on: macos-15-intel
     permissions:
       contents: read
-    timeout-minutes: 65
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

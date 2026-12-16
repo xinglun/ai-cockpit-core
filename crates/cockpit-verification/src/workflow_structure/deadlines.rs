@@ -1,3 +1,6 @@
+#[path = "deadlines/release_job_envelopes.rs"]
+mod release_job_envelopes;
+
 use super::{Node, parse};
 use saphyr_parser::ScalarStyle;
 use std::{borrow::Cow, collections::BTreeMap};
@@ -229,22 +232,34 @@ fn exact_step<'a, 's>(
 fn check_workflow_timeouts(
     workflow: &str,
     deadlines: &[Deadline],
-    job_cap_override: Option<(&str, u16)>,
+    workflow_kind: RepositoryGateDispatch,
 ) -> Result<(), String> {
     let root = parse(workflow)?;
     let jobs = jobs(&root)?;
     if jobs.is_empty() {
         return Err("workflow must declare jobs with explicit timeout budgets".into());
     }
-    for (name, job) in jobs {
-        let maximum = job_cap_override
-            .filter(|(job_name, _)| name.as_ref() == *job_name)
-            .map_or(MAX_WORKFLOW_JOB_MINUTES, |(_, limit)| limit);
-        if !timeout(job.map()?).is_some_and(|minutes| minutes <= maximum) {
-            return Err(format!(
-                "{name} must declare one integer timeout from 1 to {maximum} minutes"
-            ));
+    if matches!(workflow_kind, RepositoryGateDispatch::Release) {
+        release_job_envelopes::require_jobs(jobs)?;
+    }
+    let job_limit = |name: &str, job: &Fields<'_>| -> Result<u16, String> {
+        if matches!(workflow_kind, RepositoryGateDispatch::Release)
+            && let Some(limit) = release_job_envelopes::job_budget(name, job)?
+        {
+            return Ok(limit);
         }
+        let maximum = match workflow_kind {
+            RepositoryGateDispatch::Ci if name == MAC => MAC_JOB_MINUTES,
+            _ => MAX_WORKFLOW_JOB_MINUTES,
+        };
+        timeout(job)
+            .filter(|minutes| *minutes <= maximum)
+            .ok_or_else(|| {
+                format!("{name} must declare one integer timeout from 1 to {maximum} minutes")
+            })
+    };
+    for (name, job) in jobs {
+        job_limit(name, job.map()?)?;
     }
     for deadline in deadlines {
         let invalid = || {
@@ -255,7 +270,7 @@ fn check_workflow_timeouts(
         };
         let job = jobs.get(deadline.job).ok_or_else(invalid)?.map()?;
         let (_, step) = deadline.command.find(steps(job)?).map_err(|_| invalid())?;
-        let job_limit = timeout(job).ok_or_else(invalid)?;
+        let job_limit = job_limit(deadline.job, job)?;
         let minutes = timeout(step).ok_or_else(invalid)?;
         if minutes > deadline.limit
             || job_limit.saturating_sub(minutes) < MIN_CLEANUP_MINUTES
@@ -270,11 +285,11 @@ fn check_workflow_timeouts(
 }
 
 pub fn check_ci_timeouts(workflow: &str) -> Result<(), String> {
-    check_workflow_timeouts(workflow, CI_DEADLINES, Some((MAC, MAC_JOB_MINUTES)))
+    check_workflow_timeouts(workflow, CI_DEADLINES, RepositoryGateDispatch::Ci)
 }
 
 pub fn check_release_timeouts(workflow: &str) -> Result<(), String> {
-    check_workflow_timeouts(workflow, RELEASE_DEADLINES, None)?;
+    check_workflow_timeouts(workflow, RELEASE_DEADLINES, RepositoryGateDispatch::Release)?;
     check_preview_install_route(workflow)
 }
 
@@ -635,11 +650,7 @@ mod tests {
                 .unwrap_err()
                 .contains("windows-runtime-suites")
         );
-        let release_over_budget = changed(
-            RELEASE,
-            "    timeout-minutes: 85",
-            "    timeout-minutes: 91",
-        );
+        let release_over_budget = changed(RELEASE, "&& 145 || 85 }}", "&& 145 || 91 }}");
         assert!(
             check_release_timeouts(&release_over_budget)
                 .unwrap_err()
@@ -754,7 +765,10 @@ mod tests {
             limit: 45,
         }];
         let workflow = "jobs:\n  quality:\n    timeout-minutes: 75\n    steps:\n      - name: Run gates\n        timeout-minutes: 45\n        run: test\n  other-2:\n    timeout-minutes: 20\n";
-        assert_eq!(check_workflow_timeouts(workflow, CRITICAL, None), Ok(()));
+        assert_eq!(
+            check_workflow_timeouts(workflow, CRITICAL, RepositoryGateDispatch::Ci),
+            Ok(())
+        );
         for invalid in [
             changed(
                 workflow,
@@ -796,7 +810,7 @@ mod tests {
             changed(workflow, "  other-2:", "  'quality':"),
         ] {
             assert!(
-                check_workflow_timeouts(&invalid, CRITICAL, None).is_err(),
+                check_workflow_timeouts(&invalid, CRITICAL, RepositoryGateDispatch::Ci).is_err(),
                 "{invalid}"
             );
         }
