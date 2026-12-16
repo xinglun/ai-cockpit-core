@@ -81,7 +81,17 @@ pub(super) fn run() -> Result<()> {
             GATES,
             PROOF_IMPACT,
             BOUND_FILES,
-        )
+        )?;
+        let findings = PROOF_IMPACT
+            .iter()
+            .filter_map(|(_, proof, _)| {
+                super::negative_coverage::validate_bound_root(&source, &files, proof)
+                    .err()
+                    .map(|error| format!("{}: {error:#}", proof.path))
+            })
+            .collect::<Vec<_>>();
+        ensure!(findings.is_empty(), "formal negative coverage:\n{}", findings.join("\n"));
+        Ok(())
     })?;
     let native_impact = match (route, quality.as_ref()) {
         (Route::Quality, Some(quality)) =>

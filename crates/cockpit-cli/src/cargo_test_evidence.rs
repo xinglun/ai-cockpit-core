@@ -1,5 +1,5 @@
 use crate::gate_root_diagnostic::{GateRootDiagnostic, RootCause};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 #[path = "governance_rule_publication_gate_contract.rs"]
 mod governance_rule_publication_gate_contract;
 pub(crate) use governance_rule_publication_gate_contract::RULE_PUBLICATION_NATIVE;
@@ -170,10 +170,13 @@ pub(crate) fn require_execution(
         }
     }
     if harness.iter().any(|arg| arg == "--exact") {
-        let observed = stdout
+        let mut observed = BTreeMap::<&str, usize>::new();
+        for name in stdout
             .lines()
             .filter_map(|line| line.strip_prefix("test ")?.strip_suffix(" ... ok"))
-            .collect::<BTreeSet<_>>();
+        {
+            *observed.entry(name).or_default() += 1;
+        }
         let selectors = match crate::no_warnings::exact_harness_selectors(harness) {
             Ok(Some(selectors)) => selectors,
             Ok(None) => unreachable!("exact test mode was selected"),
@@ -182,8 +185,23 @@ pub(crate) fn require_execution(
         let missing = selectors
             .iter()
             .map(String::as_str)
-            .filter(|name| !observed.contains(name))
+            .filter(|name| !observed.contains_key(name))
             .collect::<Vec<_>>();
+        let duplicates = selectors
+            .iter()
+            .map(String::as_str)
+            .filter(|name| observed.get(name).is_some_and(|count| *count > 1))
+            .collect::<Vec<_>>();
+        if !duplicates.is_empty() {
+            return Err(failure(
+                format!(
+                    "ambiguous successful execution for exact Cargo selector(s): {}",
+                    duplicates.join(", ")
+                ),
+                None,
+                false,
+            ));
+        }
         if !missing.is_empty() {
             if harness.iter().any(|arg| arg == "--nocapture")
                 && missing.iter().any(|name| {
@@ -320,6 +338,9 @@ mod tests {
         let executed =
             "test a ... ok\ntest b ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored";
         assert!(require_execution("gate_a", &exact, executed).is_ok());
+        let duplicated = format!("test a ... ok\n{executed}");
+        assert!(require_execution("gate_a", &exact, &duplicated).is_err());
+
         assert!(
             require_execution("gate_a", &argv(&["cargo", "test", "--no-run"]), executed).is_err()
         );

@@ -26,6 +26,8 @@ pub const GATE_COMMAND: &[&str] = &[
     ".",
 ];
 
+pub(crate) mod admission;
+
 const POLICY: &str = "tests/ci/retired_features.json";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 
@@ -34,6 +36,24 @@ const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 struct Policy {
     schema_version: u32,
     features: Vec<Feature>,
+    #[serde(default)]
+    prepared_obligation_retirements: Vec<PreparedObligationRetirement>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ObligationKind {
+    Gate,
+    PrePush,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreparedObligationRetirement {
+    kind: ObligationKind,
+    retired_id: String,
+    feature_id: String,
+    successor_gate_id: String,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +117,139 @@ pub struct Finding {
     pub path: String,
     pub line: usize,
     pub replacement: String,
+}
+
+pub fn prepared_retirement_checks(
+    repository: &Path,
+    base: &str,
+    head: &crate::gate_plan::GateManifest,
+    removed: &BTreeSet<crate::incremental_impact::ObligationId>,
+) -> Result<BTreeSet<crate::incremental_impact::ObligationId>, String> {
+    if removed.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let policy =
+        baseline_policy(repository, base)?.ok_or("trusted base has no retirement registry")?;
+    let declarations = prepared_retirement_declarations(&policy, removed)?;
+    let mut checks = BTreeSet::new();
+    for row in declarations {
+        check_approved_retirement_successor(
+            repository,
+            base,
+            head,
+            &row.feature_id,
+            &row.successor_gate_id,
+        )?;
+        checks.insert(crate::incremental_impact::ObligationId::Gate(
+            row.successor_gate_id.clone(),
+        ));
+    }
+    Ok(checks)
+}
+
+fn prepared_retirement_declarations<'a>(
+    trusted: &'a Policy,
+    removed: &BTreeSet<crate::incremental_impact::ObligationId>,
+) -> Result<Vec<&'a PreparedObligationRetirement>, String> {
+    use crate::incremental_impact::ObligationId;
+    let mut declarations = Vec::new();
+    for old in removed {
+        let matching = trusted
+            .prepared_obligation_retirements
+            .iter()
+            .filter(|item| match (&item.kind, old) {
+                (ObligationKind::Gate, ObligationId::Gate(id))
+                | (ObligationKind::PrePush, ObligationId::PrePush(id)) => id == &item.retired_id,
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        let [approval] = matching.as_slice() else {
+            return Err(format!(
+                "{old:?}: retirement needs one matching declaration in trusted base"
+            ));
+        };
+        let baseline_feature_owns_successor = trusted.features.iter().any(|feature| {
+            feature.id == approval.feature_id
+                && feature
+                    .regression_gate_ids
+                    .contains(&approval.successor_gate_id)
+        });
+        if !admission::prepared_retirement_may_admit!(
+            matching.len(),
+            baseline_feature_owns_successor
+        ) {
+            return Err(format!(
+                "{old:?}: successor is not a retirement regression in trusted base"
+            ));
+        }
+        declarations.push(*approval);
+    }
+    Ok(declarations)
+}
+
+pub fn check_approved_retirement_successor(
+    repository: &Path,
+    base: &str,
+    head: &crate::gate_plan::GateManifest,
+    approved_feature: &str,
+    successor: &str,
+) -> Result<(), String> {
+    let current: Policy = read_json(repository, POLICY)?;
+    let feature = current
+        .features
+        .iter()
+        .find(|row| row.id == approved_feature)
+        .ok_or_else(|| format!("unknown approved retirement feature {approved_feature}"))?;
+    if !feature.regression_gate_ids.iter().any(|id| id == successor) {
+        return Err(format!(
+            "{successor}: not a regression of retired feature {approved_feature}"
+        ));
+    }
+    let gate = head
+        .gates
+        .iter()
+        .find(|row| row.id == successor)
+        .ok_or_else(|| format!("{successor}: retirement regression absent from candidate"))?;
+    let exact = gate
+        .command
+        .iter()
+        .position(|arg| arg == "--")
+        .is_some_and(|index| {
+            let harness = &gate.command[index + 1..];
+            let mut names = BTreeSet::new();
+            harness
+                .iter()
+                .filter(|arg| arg.as_str() == "--exact")
+                .count()
+                == 1
+                && harness
+                    .iter()
+                    .filter(|arg| arg.as_str() != "--exact")
+                    .all(|arg| {
+                        !arg.is_empty()
+                            && arg
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b":_".contains(&byte))
+                            && names.insert(arg)
+                    })
+                && !names.is_empty()
+        });
+    if gate.candidate_preflight != Some(crate::gate_plan::CandidatePreflightKind::Behavior)
+        || !gate.command.first().is_some_and(|arg| arg == "cargo")
+        || !gate.command.get(1).is_some_and(|arg| arg == "test")
+        || !exact
+    {
+        return Err(format!(
+            "{successor}: retirement requires an exact executable local regression"
+        ));
+    }
+    let result = audit(repository, Some(base))?;
+    if !result.findings.is_empty() {
+        return Err(format!(
+            "{approved_feature}: retirement policy still reports live findings"
+        ));
+    }
+    Ok(())
 }
 
 pub fn audit(repository: &Path, base: Option<&str>) -> Result<Audit, String> {
@@ -451,4 +604,41 @@ fn read_regular(root: &Path, relative: &str) -> Result<Vec<u8>, String> {
     }
     let file = fs::File::open(path).map_err(|error| format!("{relative}: {error}"))?;
     read_bounded_gate_evidence(file).map_err(|error| format!("{relative}: {error}"))
+}
+
+#[cfg(test)]
+mod prepared_retirement_tests {
+    use super::*;
+    use crate::incremental_impact::ObligationId;
+
+    #[test]
+    fn retirement_requires_unique_baseline_binding_and_typed_id() {
+        let mut trusted: Policy = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 1,
+            "features": [{
+                "id": "old-feature", "replacement": "new-feature",
+                "regressionGateIds": ["reject-old"], "surfaces": [], "history": []
+            }]
+        }))
+        .unwrap();
+        let removed = BTreeSet::from([ObligationId::PrePush("old-check".into())]);
+        let approval = || PreparedObligationRetirement {
+            kind: ObligationKind::PrePush,
+            retired_id: "old-check".into(),
+            feature_id: "old-feature".into(),
+            successor_gate_id: "reject-old".into(),
+        };
+        assert!(prepared_retirement_declarations(&trusted, &removed).is_err());
+        trusted.prepared_obligation_retirements.push(approval());
+        assert_eq!(
+            prepared_retirement_declarations(&trusted, &removed)
+                .unwrap()
+                .len(),
+            1
+        );
+        let wrong_type = BTreeSet::from([ObligationId::Gate("old-check".into())]);
+        assert!(prepared_retirement_declarations(&trusted, &wrong_type).is_err());
+        trusted.prepared_obligation_retirements.push(approval());
+        assert!(prepared_retirement_declarations(&trusted, &removed).is_err());
+    }
 }

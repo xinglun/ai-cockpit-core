@@ -66,7 +66,7 @@ verus! {
         classify_preflight_correction!(correction)
     }
 
-    #[cfg(cockpit_verus_extra_negative)]
+    #[cfg(cockpit_verus_negative_inheritance_scope)]
     fn mismatched_scope_can_inherit() {
         let result = batch_admission(true, false, true, true, false, false);
         proof {
@@ -82,7 +82,7 @@ verus! {
         }
     }
 
-    #[cfg(cockpit_verus_extra_negative)]
+    #[cfg(cockpit_verus_negative_inheritance_member_expired)]
     fn expired_member_can_inherit() {
         let result = batch_admission(true, true, true, true, true, false);
         proof {
@@ -90,7 +90,7 @@ verus! {
         }
     }
 
-    #[cfg(cockpit_verus_extra_negative)]
+    #[cfg(cockpit_verus_negative_inheritance_parent_expired)]
     fn expired_parent_can_inherit() {
         let result = batch_admission(true, true, true, true, false, true);
         proof {
@@ -98,7 +98,7 @@ verus! {
         }
     }
 
-    #[cfg(cockpit_verus_extra_negative)]
+    #[cfg(cockpit_verus_negative_inheritance_corrected_review)]
     fn corrected_review_can_remain_valid() {
         let result = preflight_correction(Ok(true));
         proof {

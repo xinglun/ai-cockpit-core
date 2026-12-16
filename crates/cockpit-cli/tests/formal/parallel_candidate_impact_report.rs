@@ -8,6 +8,9 @@ use rule::{local_behavior_observation, may_accept_prelaunch_refusal, may_report_
 #[path = "../../../cockpit-verification/src/workflow_structure/execution_inventory/admission.rs"]
 mod workflow_inventory;
 
+#[path = "../../../cockpit-verification/src/retirement_policy/admission.rs"]
+mod retirement_admission;
+
 #[path = "../../../../tests/ci/gate-plan-artifact/src/mac_cleanup_admission.rs"]
 mod mac_cleanup;
 
@@ -92,12 +95,39 @@ verus! {
         workflow_inventory::native_test_has_candidate_route!(native, test, behavior)
     }
 
+    fn workflow_inventory_requires_zero_findings(findings: usize) -> (ready: bool)
+        ensures
+            ready <==> findings == 0,
+    {
+        workflow_inventory::workflow_inventory_has_no_findings!(findings)
+    }
+
     #[cfg(cockpit_verus_workflow_inventory_negative)]
     fn workflow_inventory_cannot_assign_missing_or_changed_step() {
         let missing = workflow_inventory_requires_current_registration(false, true);
         let changed = workflow_inventory_requires_current_registration(true, false);
         let missing_native_route = native_test_registration_preserves_candidate_route(true, true, false);
-        proof { assert(missing || changed || missing_native_route); }
+        let accepts_findings = workflow_inventory_requires_zero_findings(3);
+        proof { assert(missing || changed || missing_native_route || accepts_findings); }
+    }
+
+    fn retirement_requires_baseline_scope_and_exact_current_evidence(
+        declarations: usize, baseline_scope: bool, exact_receipts: usize,
+    ) -> (ready: bool)
+        ensures
+            ready <==> declarations == 1 && baseline_scope && exact_receipts == 1,
+    {
+        retirement_admission::prepared_retirement_may_admit!(declarations, baseline_scope)
+            && retirement_admission::retirement_receipt_is_complete!(exact_receipts)
+    }
+
+    #[cfg(cockpit_verus_candidate_retirement_negative)]
+    fn missing_ambiguous_or_self_approved_retirement_can_pass() {
+        let missing = retirement_requires_baseline_scope_and_exact_current_evidence(0, true, 1);
+        let self_approved = retirement_requires_baseline_scope_and_exact_current_evidence(1, false, 1);
+        let stale = retirement_requires_baseline_scope_and_exact_current_evidence(1, true, 0);
+        let duplicate = retirement_requires_baseline_scope_and_exact_current_evidence(1, true, 2);
+        proof { assert(missing || self_approved || stale || duplicate); }
     }
 
     fn omission_requires_current_unselected_impact(current: bool, incremental: bool, selected: bool) -> (omitted: bool)

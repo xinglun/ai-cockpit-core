@@ -9,6 +9,13 @@ use cockpit_verification::{
     CompositionParentIdentity, CompositionParentObservation,
 };
 
+fn native_catalog_fixture_root() -> tempfile::TempDir {
+    let parent = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical native catalog fixture parent");
+    tempfile::tempdir_in(parent).expect("native catalog fixture root")
+}
+
 fn digest(text: &str) -> Digest {
     Digest::sha256_bytes(text.as_bytes())
 }
@@ -317,7 +324,7 @@ fn admitted_parent_identity_keeps_the_original_spawn_and_full_event_budget() {
 
 #[test]
 fn oversized_diagnostics_are_explicit_publication_failures_without_truncation() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");
@@ -399,7 +406,7 @@ fn assert_child_published_after_listing(coarse_timestamps: bool) {
                 .with(|token| token.replace(Some(DirectoryChangeToken([0; 4])))),
         )
     });
-    let root = tempfile::tempdir().unwrap();
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .unwrap()
         .unwrap();
@@ -427,7 +434,7 @@ fn assert_child_published_after_listing(coarse_timestamps: bool) {
 
 #[test]
 fn outcome_catalog_does_not_discard_malformed_committed_child() {
-    let root = tempfile::tempdir().unwrap();
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .unwrap()
         .unwrap();
@@ -560,7 +567,7 @@ fn unknown_composition_without_supervisor_receipt_does_not_offer_tracking() {
 #[test]
 fn durable_parent_fault_distinguishes_no_dispatch_from_unknown_execution() {
     for release_may_have_been_delivered in [false, true] {
-        let root = tempfile::tempdir().expect("native store root");
+        let root = native_catalog_fixture_root();
         let store = NativeCompositionParentStore::open(root.path(), true)
             .expect("open")
             .expect("store");
@@ -606,7 +613,7 @@ fn saved_success_then_each_parent_failure_stays_unknown_in_both_consumers() {
         "missing_attempt",
         "ownership_mismatch",
     ] {
-        let root = tempfile::tempdir().expect("native store root");
+        let root = native_catalog_fixture_root();
         let store = NativeCompositionParentStore::open(root.path(), true)
             .expect("open")
             .expect("store");
@@ -652,7 +659,7 @@ fn saved_success_then_each_parent_failure_stays_unknown_in_both_consumers() {
 
 #[test]
 fn late_child_write_cannot_erase_parent_failure_or_fall_back_to_older_success() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");
@@ -687,7 +694,7 @@ fn late_child_write_cannot_erase_parent_failure_or_fall_back_to_older_success() 
 
 #[test]
 fn exact_observation_is_idempotent_and_new_nonce_supersedes_without_rewriting_old() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");
@@ -713,7 +720,7 @@ fn exact_observation_is_idempotent_and_new_nonce_supersedes_without_rewriting_ol
 
 #[test]
 fn corrupt_conflicting_or_nonregular_observations_never_fall_back_to_success() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");
@@ -798,7 +805,7 @@ fn failed_parent_ancestor_also_blocks_a_reused_descendant_view() {
 #[cfg(unix)]
 #[test]
 fn publication_failure_retains_in_memory_facts_and_never_claims_durable_unknown() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("store")
         .expect("present");
@@ -890,7 +897,7 @@ fn publication_failure_retains_in_memory_facts_and_never_claims_durable_unknown(
 #[test]
 fn fifo_observation_is_rejected_without_waiting_for_a_peer() {
     use std::os::unix::ffi::OsStrExt;
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");
@@ -905,7 +912,7 @@ fn fifo_observation_is_rejected_without_waiting_for_a_peer() {
 #[cfg(unix)]
 #[test]
 fn observation_directory_replacement_is_not_a_successful_publication() {
-    let root = tempfile::tempdir().expect("root");
+    let root = native_catalog_fixture_root();
     let store = NativeCompositionParentStore::open(root.path(), true)
         .expect("open")
         .expect("store");

@@ -13,3 +13,11 @@ macro_rules! native_test_has_candidate_route {
 }
 
 pub(crate) use native_test_has_candidate_route;
+
+macro_rules! workflow_inventory_has_no_findings {
+    ($finding_count:expr) => {
+        $finding_count == 0
+    };
+}
+
+pub(crate) use workflow_inventory_has_no_findings;

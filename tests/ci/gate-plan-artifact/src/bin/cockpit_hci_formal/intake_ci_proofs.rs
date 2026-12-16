@@ -118,7 +118,14 @@ pub(super) const WORKFLOW_INVENTORY_ADMISSION: ProofRegistration = ProofRegistra
     path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
     positive: "parallel_candidate_impact_report::workflow_inventory_requires_current_registration",
     negative: "parallel_candidate_impact_report::workflow_inventory_cannot_assign_missing_or_changed_step",
-    assertion: "assert(missing || changed || missing_native_route)",
+    assertion: "assert(missing || changed || missing_native_route || accepts_findings)",
+};
+
+pub(super) const CANDIDATE_RETIREMENT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: PARALLEL_CANDIDATE_IMPACT_REPORT.path,
+    positive: "parallel_candidate_impact_report::retirement_requires_baseline_scope_and_exact_current_evidence",
+    negative: "parallel_candidate_impact_report::missing_ambiguous_or_self_approved_retirement_can_pass",
+    assertion: "assert(missing || self_approved || stale || duplicate)",
 };
 
 pub(super) const MAC_CLEANUP_CLI_ADMISSION: ProofRegistration = ProofRegistration {
@@ -146,6 +153,10 @@ pub(super) const PARALLEL_CANDIDATE_IMPACT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/development_impact.rs",
     "crates/cockpit-cli/src/dispatch/gate_routing.rs",
     "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects/obligation_transition.rs",
+    "crates/cockpit-verification/src/incremental_impact/two_tree.rs",
+    "crates/cockpit-verification/src/retirement_policy.rs",
+    "crates/cockpit-verification/src/retirement_policy/admission.rs",
     "crates/cockpit-verification/src/workflow_structure/execution_inventory/admission.rs",
     "crates/cockpit-verification/src/incremental_impact.rs",
     "crates/cockpit-cli/tests/parallel_wi_impact.rs",

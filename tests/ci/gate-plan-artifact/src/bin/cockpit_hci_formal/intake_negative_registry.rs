@@ -2,6 +2,126 @@ use super::*;
 
 pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     (
+        "cockpit_verus_wrong_publication_destination",
+        "wrong_destination_cannot_acquire_a_product_floor",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/git_effect_authority.rs",
+            positive: "git_effect_authority::configured_floor_requires_exact_source_destination_ref_and_current_authority",
+            negative: "git_effect_authority::wrong_destination_cannot_acquire_a_product_floor",
+            assertion: "assert(matched)",
+        },
+    ),
+    (
+        "cockpit_verus_stale_publication_authority",
+        "stale_authority_cannot_acquire_a_product_floor",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/git_effect_authority.rs",
+            positive: "git_effect_authority::configured_floor_requires_exact_source_destination_ref_and_current_authority",
+            negative: "git_effect_authority::stale_authority_cannot_acquire_a_product_floor",
+            assertion: "assert(matched)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_budget_origin",
+        "old_origin_cannot_be_erased_into_ordinary_path",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+            positive: "governance_rule_change::optional_budget_is_not_an_authority_source",
+            negative: "governance_rule_change::old_origin_cannot_be_erased_into_ordinary_path",
+            assertion: "assert(decision == ConfiguredPublicationBudgetReview::Unenrolled)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_parent_restart",
+        "prior_debit_must_not_reinvoke_on_restart",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+            positive: "authorization_inheritance::parent_debit_route",
+            negative: "authorization_inheritance::prior_debit_must_not_reinvoke_on_restart",
+            assertion: "assert(route is InvokeOnce)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inheritance_scope",
+        "mismatched_scope_can_inherit",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+            positive: "authorization_inheritance::batch_admission",
+            negative: "authorization_inheritance::mismatched_scope_can_inherit",
+            assertion: "assert(result is Active)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inheritance_member_expired",
+        "expired_member_can_inherit",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+            positive: "authorization_inheritance::batch_admission",
+            negative: "authorization_inheritance::expired_member_can_inherit",
+            assertion: "assert(result is Active)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inheritance_parent_expired",
+        "expired_parent_can_inherit",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+            positive: "authorization_inheritance::batch_admission",
+            negative: "authorization_inheritance::expired_parent_can_inherit",
+            assertion: "assert(result is Active)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inheritance_corrected_review",
+        "corrected_review_can_remain_valid",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+            positive: "authorization_inheritance::preflight_correction",
+            negative: "authorization_inheritance::corrected_review_can_remain_valid",
+            assertion: "assert(result is Valid)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_receipt",
+        "receipt_write_outage_cannot_report_confirmed",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+            positive: "managed_rule_confirmed_readback::report_retained_receipt",
+            negative: "managed_rule_confirmed_readback::receipt_write_outage_cannot_report_confirmed",
+            assertion: "assert(reported == LocalOrdinaryGitSend::Confirmed)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_shared_slot_holder",
+        "replacement_worktree_cannot_release_original_lease",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+            positive: "shared_parallel_slot_store::shared_release_requires_exact_original_holder",
+            negative: "shared_parallel_slot_store::replacement_worktree_cannot_release_original_lease",
+            assertion: "assert(released)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_registered_publication",
+        "missing_registered_member_cannot_use_primary",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+            positive: "batch_manifest_review::registered_roots_cannot_fall_back",
+            negative: "batch_manifest_review::missing_registered_member_cannot_use_primary",
+            assertion: "assert(selected == Some(7))",
+        },
+    ),
+    (
+        "cockpit_verus_negative_capacity_alias",
+        "changed_target_does_not_reauthorize_existing_origin",
+        &ProofRegistration {
+            path: "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+            positive: "batch_manifest_review::exact_capacity",
+            negative: "batch_manifest_review::changed_target_does_not_reauthorize_existing_origin",
+            assertion: "assert(matched)",
+        },
+    ),
+    (
         "cockpit_verus_negative_main_terminal",
         "negativeForeignOrdinaryMainTerminal",
         &intake_ci_proofs::ORDINARY_MAIN_TERMINAL_NEGATIVE,
@@ -125,6 +245,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         "cockpit_verus_workflow_inventory_negative",
         "negativeMissingOrChangedWorkflowRegistration",
         &intake_ci_proofs::WORKFLOW_INVENTORY_ADMISSION,
+    ),
+    (
+        "cockpit_verus_candidate_retirement_negative",
+        "negativeCandidateRetirement",
+        &intake_ci_proofs::CANDIDATE_RETIREMENT_NEGATIVE,
     ),
     (
         "cockpit_verus_candidate_preflight_complete_negative",

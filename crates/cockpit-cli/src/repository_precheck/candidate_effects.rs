@@ -10,6 +10,7 @@ use cockpit_verification::incremental_impact::{ChangeKind, ChangedPath};
 mod behavior_evidence;
 mod diagnostic;
 mod native_evidence;
+mod obligation_transition;
 mod plan_only;
 
 use std::collections::BTreeSet;
@@ -239,6 +240,34 @@ fn candidate_report(
     })?)
 }
 
+fn candidate_command_arguments(
+    id: &str,
+    mut arguments: Vec<OsString>,
+    behavior: bool,
+    base: &str,
+) -> Result<Vec<OsString>> {
+    use cockpit_verification::{gate_plan::REPOSITORY_PRECHECK_COMMAND, retirement_policy};
+    if behavior {
+        return Ok(arguments);
+    }
+    let exact = match id {
+        "ci_repository_prechecks" => &REPOSITORY_PRECHECK_COMMAND[..],
+        retirement_policy::GATE_ID => retirement_policy::GATE_COMMAND,
+        _ => return Ok(arguments),
+    };
+    ensure!(
+        arguments
+            .iter()
+            .map(OsString::as_os_str)
+            .eq(exact[1..].iter().map(std::ffi::OsStr::new)),
+        "candidate command {id} differs from its registered authority"
+    );
+    if id == retirement_policy::GATE_ID {
+        arguments.extend([OsString::from("--base"), OsString::from(base)]);
+    }
+    Ok(arguments)
+}
+
 fn run_candidate_check(
     root: &Path,
     before: &Source,
@@ -261,7 +290,10 @@ fn run_candidate_check(
         Some(cargo)
     };
     let (executable, args) = match cargo {
-        Some(cargo) => (cargo.path.as_os_str().to_owned(), args),
+        Some(cargo) => (
+            cargo.path.as_os_str().to_owned(),
+            candidate_command_arguments(id, args, behavior, &before.base)?,
+        ),
         None => {
             let scope = crate::native_governance_integrity::local_scope(root)?;
             let args = crate::native_governance_integrity::registered_arguments(scope)
@@ -414,6 +446,13 @@ pub(super) fn verify(
         candidate == expected,
         "candidate evidence inventory differs from its trusted registration"
     );
+    let mut transition = obligation_transition::Transition::discover(
+        &root,
+        base,
+        head,
+        &candidate,
+        &before.changes,
+    )?;
     let gaps = native_evidence::discover(&expected, &before.changes, before.base == before.head);
     let behavior = behavior_evidence::Plan::discover(&expected, &gates, &changed_paths, MANIFEST);
     let mut verified_behavior = BTreeSet::new();
@@ -469,6 +508,16 @@ pub(super) fn verify(
                 .map(|(id, args)| (id, args.into_iter().map(OsString::from).collect(), true)),
         )
         .collect::<Vec<_>>();
+    transition.require_assigned(
+        checks
+            .iter()
+            .filter(|(_, _, is_behavior)| !is_behavior)
+            .map(|(id, _, _)| {
+                cockpit_verification::incremental_impact::ObligationId::Gate((*id).into())
+            })
+            .chain(behavior.assigned_obligations()),
+    )?;
+    transition.require_selected(behavior.commands().map(|(id, _)| id))?;
     if let Some(probe) = probe_plan {
         ensure!(
             !probe || !checks.is_empty() || behavior.awaiting_native_host(),
@@ -487,6 +536,7 @@ pub(super) fn verify(
             behavior.ready(&verified_behavior) && command_checks_executed(&verified_gates),
             native_complete
         ));
+        report["twoTreeObligationDelta"] = transition.planned();
         report["selectorInventory"] = serde_json::to_value(inventory)?;
         println!("candidate pre-CI plan (not evidence): {report}");
         return Ok(0);
@@ -501,23 +551,37 @@ pub(super) fn verify(
     let cargo = requires_cargo
         .then(|| CargoIdentity::from_host_toolchain(cargo_path, &root))
         .transpose()?;
-    execute(checks.into_iter().skip(start), |(id, args, behavior)| {
+    let execution = execute(checks.into_iter().skip(start), |(id, args, is_behavior)| {
         run_candidate_check(
             &root,
             &before,
             cargo.as_ref(),
             id,
-            args,
-            behavior,
+            args.clone(),
+            is_behavior,
             diagnose_from.is_some(),
         )?;
-        if behavior {
-            verified_behavior.insert(id.to_owned());
+        if is_behavior {
+            behavior.reconcile_execution(&mut verified_behavior, id, &args)?;
+            transition.record_success(head, id);
         } else {
             verified_gates.insert(id);
         }
         Ok(())
-    })?;
+    });
+    if let Err(error) = execution {
+        let completed = verified_gates
+            .iter()
+            .copied()
+            .chain(verified_behavior.iter().map(String::as_str))
+            .collect::<Vec<_>>();
+        let report = candidate_report(
+            gaps.bind_local(base, head, &completed),
+            behavior.report(&verified_behavior),
+        )?;
+        println!("candidate pre-CI interrupted evidence (not handoff): {report}");
+        return Err(error);
+    }
     if !crate::local_repository_gates::impact_handoff_rule::permits_authoritative_completion!(
         diagnose_from.is_none(),
         start == 0
@@ -529,6 +593,7 @@ pub(super) fn verify(
         println!("candidate diagnostic suffix completed; full preflight pending; not push-ready");
         return Ok(2);
     }
+    transition.require_complete(&candidate, head)?;
     let code = run_prechecks();
     if code != 0 {
         return Ok(code);
@@ -782,7 +847,14 @@ mod tests {
             governance.candidate_preflight,
             Some(CandidatePreflightKind::Command)
         );
-        assert_eq!(docs, vec![governance]);
+        assert_eq!(
+            docs,
+            vec![
+                registered(&expected, "ci_repository_prechecks").unwrap(),
+                registered(&expected, "ci_retired_feature_policy").unwrap(),
+                governance,
+            ]
+        );
         let mut altered: serde_json::Value =
             serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let row = altered["gates"]
@@ -858,6 +930,39 @@ mod tests {
     }
 
     #[test]
+    fn source_checks_use_exact_local_command_and_bound_retirement_base() {
+        use cockpit_verification::{gate_plan::REPOSITORY_PRECHECK_COMMAND, retirement_policy};
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let base = "1234567890abcdef1234567890abcdef12345678";
+        let docs = selected(&manifest, &manifest, &["docs/README.md".into()]).unwrap();
+        for (id, exact) in [
+            ("ci_repository_prechecks", &REPOSITORY_PRECHECK_COMMAND[..]),
+            (retirement_policy::GATE_ID, retirement_policy::GATE_COMMAND),
+        ] {
+            let gate = registered(&manifest, id).unwrap();
+            assert!(docs.contains(&gate));
+            assert_eq!(
+                gate.candidate_preflight,
+                Some(CandidatePreflightKind::Command)
+            );
+            let args = exact[1..].iter().map(OsString::from).collect::<Vec<_>>();
+            let actual = candidate_command_arguments(id, args.clone(), false, base).unwrap();
+            assert!(actual.starts_with(&args));
+            if id == retirement_policy::GATE_ID {
+                assert_eq!(
+                    &actual[args.len()..],
+                    [OsString::from("--base"), OsString::from(base)]
+                );
+            } else {
+                assert_eq!(actual, args);
+            }
+            let mut drifted = args;
+            drifted.push(OsString::from("wrong-argument"));
+            assert!(candidate_command_arguments(id, drifted, false, base).is_err());
+        }
+    }
+
+    #[test]
     fn candidate_dependency_direction_uses_the_registered_gate_and_stops_handoff() {
         let canonical = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let definition = registered(&canonical, DEPENDENCY_DIRECTION).unwrap();
@@ -879,7 +984,12 @@ mod tests {
             selected(&canonical, &canonical, &["docs/README.md".into()])
                 .unwrap()
                 .into_iter()
-                .all(|gate| gate.id == "docs_governance_integrity")
+                .all(|gate| matches!(
+                    gate.id.as_str(),
+                    "docs_governance_integrity"
+                        | "ci_repository_prechecks"
+                        | "ci_retired_feature_policy"
+                ))
         );
         assert!(selected(&canonical, &canonical, &[]).unwrap().is_empty());
     }
@@ -910,7 +1020,12 @@ mod tests {
             selected(&canonical, &canonical, &["docs/README.md".into()])
                 .unwrap()
                 .into_iter()
-                .all(|gate| gate.id == "docs_governance_integrity")
+                .all(|gate| matches!(
+                    gate.id.as_str(),
+                    "docs_governance_integrity"
+                        | "ci_repository_prechecks"
+                        | "ci_retired_feature_policy"
+                ))
         );
         let mut omitted = canonical.clone();
         omitted

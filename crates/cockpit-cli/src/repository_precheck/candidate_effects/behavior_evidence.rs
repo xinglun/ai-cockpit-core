@@ -30,6 +30,7 @@ pub(super) struct Plan<'a> {
 pub(super) struct Report<'a> {
     required_behavior_evidence: Vec<Row<'a>>,
     unmapped_behavior_inputs: Vec<&'a str>,
+    missing_local_behavior_check_ids: Vec<&'a str>,
     behavior_evidence_state: State,
     behavior_execution_host: &'static str,
     behavior_execution_target: Option<NativeEvidenceTarget>,
@@ -43,6 +44,7 @@ struct Row<'a> {
     package: Option<&'a str>,
     test_target: Option<&'a str>,
     exact_tests: &'a [String],
+    planned_cargo_arguments: Vec<String>,
     required_native_host: Option<NativeEvidencePlatform>,
     required_native_target: Option<NativeEvidenceTarget>,
     matched_inputs: &'a [&'a str],
@@ -160,6 +162,49 @@ impl<'a> Plan<'a> {
             .map(|item| (item.check.id(), item.check.arguments()))
     }
 
+    pub(super) fn reconcile_execution(
+        &self,
+        verified: &mut BTreeSet<String>,
+        id: &str,
+        arguments: &[std::ffi::OsString],
+    ) -> anyhow::Result<()> {
+        let mut matching = self.obligations.iter().filter(|item| item.check.id() == id);
+        let item = matching
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("unassigned candidate behavior execution: {id}"))?;
+        anyhow::ensure!(
+            matching.next().is_none(),
+            "ambiguous candidate behavior registration: {id}"
+        );
+        anyhow::ensure!(
+            item.check.runnable(self.host),
+            "candidate behavior execution has wrong host: {id}"
+        );
+        anyhow::ensure!(
+            arguments.iter().map(std::ffi::OsString::as_os_str).eq(item
+                .check
+                .arguments()
+                .iter()
+                .map(|arg| std::ffi::OsStr::new(arg))),
+            "candidate behavior execution has a different command: {id}"
+        );
+        anyhow::ensure!(
+            verified.insert(id.to_owned()),
+            "duplicate candidate behavior execution: {id}"
+        );
+        Ok(())
+    }
+
+    pub(super) fn assigned_obligations(
+        &self,
+    ) -> impl Iterator<Item = cockpit_verification::incremental_impact::ObligationId> + '_ {
+        use cockpit_verification::incremental_impact::ObligationId;
+        self.obligations.iter().map(|item| match item.check {
+            Check::Gate(gate) => ObligationId::Gate(gate.id.clone()),
+            Check::Regression(regression) => ObligationId::PrePush(regression.id.clone()),
+        })
+    }
+
     pub(super) fn unmapped(&self) -> &[&str] {
         &self.unmapped
     }
@@ -209,6 +254,7 @@ impl<'a> Plan<'a> {
                     package,
                     test_target,
                     exact_tests,
+                    planned_cargo_arguments: item.check.arguments(),
                     required_native_host: item.check.required_host(),
                     required_native_target: item.check.required_target(),
                     matched_inputs: &item.matched,
@@ -221,6 +267,10 @@ impl<'a> Plan<'a> {
             behavior_execution_host: self.host.os(),
             behavior_execution_target: self.host.target(),
             unmapped_behavior_inputs: self.unmapped.clone(),
+            missing_local_behavior_check_ids: self
+                .commands()
+                .filter_map(|(id, _)| (!verified.contains(id)).then_some(id))
+                .collect(),
             behavior_evidence_state: if pending {
                 State::Pending
             } else if self.obligations.is_empty() {
@@ -276,8 +326,40 @@ mod tests {
                     row["checkId"] == "projection_lifecycle" && row["state"] == "pending_execution"
                 })
         );
+        let expected_missing: BTreeSet<_> = commands
+            .iter()
+            .filter_map(|(id, _)| (!partial.contains(*id)).then_some(*id))
+            .collect();
+        let reported_missing: BTreeSet<_> = report["missingLocalBehaviorCheckIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(reported_missing, expected_missing);
+        for (id, args) in &commands {
+            let row = report["requiredBehaviorEvidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["checkId"] == *id)
+                .unwrap();
+            assert_eq!(row["plannedCargoArguments"], serde_json::json!(args));
+        }
         let complete = commands.iter().map(|(id, _)| (*id).to_owned()).collect();
         assert!(plan.ready(&complete));
+        let mut reconciled = BTreeSet::new();
+        for (id, args) in &commands {
+            let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
+            assert!(plan.reconcile_execution(&mut reconciled, id, &[]).is_err());
+            plan.reconcile_execution(&mut reconciled, id, &args)
+                .unwrap();
+            assert!(
+                plan.reconcile_execution(&mut reconciled, id, &args)
+                    .is_err()
+            );
+        }
+        assert_eq!(reconciled, complete);
     }
 
     #[test]

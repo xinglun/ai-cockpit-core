@@ -35,6 +35,7 @@ pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
     "ci_hci_scenario_coverage_completion",
     "ci_hci_existing_final_effect_authority",
     "ci_hci_hosted_quality_summary",
+    "ci_hci_hosted_scan_lock_recovery",
     "ci_hci_committed_workflow_toolchain_authority",
     "ci_hci_managed_summary_write",
     "ci_hci_work_item_intake_admission",
@@ -134,6 +135,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "collaboration::composition_supervision::composition_parent_observation_tests::outcome_catalog_continuous_writes_stay_unknown_with_recheck",
             "collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target",
             "collaboration::composition_supervision::composition_parent_observation_tests::supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name",
+            "collaboration::composition_supervision::composition_parent_observation_tests::durable_parent_fault_distinguishes_no_dispatch_from_unknown_execution",
+            "collaboration::composition_supervision::composition_parent_observation_tests::saved_success_then_each_parent_failure_stays_unknown_in_both_consumers",
         ],
     ),
     (
@@ -335,6 +338,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "native_start_activates_an_empty_scaffold_with_initial_sources_not_an_amendment",
         "native_start_preserves_exact_existing_activation_sources_and_refuses_an_append",
     ]),
+    ("ci_hci_hosted_scan_lock_recovery", &["cleanup_recheck::hosted_handoff::hosted_scan_lock::tests::hosted_scan_lock_recovers_after_real_contention", "cleanup_recheck::hosted_handoff::hosted_scan_lock::tests::hosted_scan_lock_skips_expired_and_stops_on_error"]),
     ("ci_hci_hosted_handoff_lifecycle", &["hosted_handoff_registration_is_visible_without_observation_or_writes", "hosted_handoff_resume_finds_original_work_after_a_squash_in_a_new_cli_process"]),
     ("ci_hci_hosted_native_impact_binding", &["shared_hosted_hci_selection_rejects_missing_or_final_scope", "native_human_takeover_gates_follow_owned_inputs_and_release_runs_all"]),
     (

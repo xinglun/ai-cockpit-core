@@ -1283,6 +1283,9 @@ fn isolated_rust(command: &mut Command, root: &Path) {
         .env_remove("RUSTUP_DIST_ROOT");
 }
 
+#[path = "cockpit_hci_formal/negative_coverage.rs"]
+mod negative_coverage;
+
 const STANDARD_PROOF_PHASES: [Option<&str>; 2] = [None, Some("cockpit_verus_negative")];
 
 fn verify_proof(

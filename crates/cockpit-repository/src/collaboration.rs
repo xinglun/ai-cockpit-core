@@ -1683,6 +1683,7 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 "environment_drift_capability_unsupported:{work_item_id}"
             ));
         }
+        let mut environment_refresh_attempted = false;
         for dependency in &registration.declaration.consumed_outcomes {
             let key = provider_outcome_key(dependency);
             if !selected_outcomes.is_empty() && !selected_outcomes.contains(&key) {
@@ -1707,6 +1708,7 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 work_item_id: provider.work_item_id.clone(),
                 expected_generation: provider.generation,
             };
+            environment_refresh_attempted = true;
             if let Err(error) = locked.record_environment_drift(&request) {
                 environment_unknowns.push(format!(
                     "environment_refresh:{}:{error}",
@@ -1714,7 +1716,9 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 ));
             }
         }
-        projection = refresh_dependency_state(store, work_item_id, generation)?;
+        if environment_refresh_attempted {
+            projection = refresh_dependency_state(store, work_item_id, generation)?;
+        }
     }
     environment_unknowns.extend(environment_refresh_unknowns(
         store,
@@ -2082,11 +2086,15 @@ fn verify_composition_identity(
         Some(_) => {}
     }
     let execution_git = GitRepository::discover(&input.repository_root).map_err(|error| {
-        CoordinationError::RecoveryRequired(format!("composition_repository_unknown: {error}"))
+        CoordinationError::RecoveryRequired(format!(
+            "composition_repository_unknown: discover worktree: {error}"
+        ))
     })?;
     let actual_common =
         GitRepository::observe_worktree_common_dir(execution_git.root()).map_err(|error| {
-            CoordinationError::RecoveryRequired(format!("composition_repository_unknown: {error}"))
+            CoordinationError::RecoveryRequired(format!(
+                "composition_repository_unknown: observe common directory: {error}"
+            ))
         })?;
     if actual_common != store.git_common_dir() {
         blockers.push("composition_repository_common_directory_mismatch".into());

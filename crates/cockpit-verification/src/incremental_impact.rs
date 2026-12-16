@@ -141,3 +141,10 @@ pub fn select_manifest_development_gates(
     }
     select_development_gates(&all, changes, final_candidate)
 }
+
+#[path = "incremental_impact/two_tree.rs"]
+mod two_tree;
+pub use two_tree::{
+    ObligationDelta, ObligationId, RetirementReceipt, obligation_registration_digest,
+    pending_retirement_receipts, reconcile_obligations,
+};

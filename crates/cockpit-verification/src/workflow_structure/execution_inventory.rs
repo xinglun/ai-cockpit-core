@@ -181,6 +181,7 @@ fn compare(
     manifest: &GateManifest,
 ) -> Result<(), String> {
     let mut registrations = BTreeMap::new();
+    let mut findings = std::collections::BTreeSet::new();
     for item in serde_json::from_str::<Vec<Registration>>(ledger).map_err(|e| e.to_string())? {
         let invalid_registration =
             matches!(item.lane, Lane::Local | Lane::ManifestDispatch) == item.local_ids.is_empty();
@@ -196,14 +197,14 @@ fn compare(
                         .any(|check| check.id == *id)
             })
         {
-            return Err(format!(
+            findings.insert(format!(
                 "workflow execution entry has missing or invalid local evidence: {}",
                 item.entry
             ));
         }
         let entry = item.entry.clone();
         if registrations.insert(entry.clone(), item).is_some() {
-            return Err(format!(
+            findings.insert(format!(
                 "duplicate workflow execution registration: {entry}"
             ));
         }
@@ -212,7 +213,7 @@ fn compare(
         let expected = registrations.remove(entry);
         let matches = expected.as_ref().is_some_and(|item| item.digest == *actual);
         if !admission::workflow_step_is_assigned!(expected.is_some(), matches) {
-            return Err(if expected.is_none() {
+            findings.insert(if expected.is_none() {
                 format!(
                     "unassigned workflow execution: {entry}; record where it runs before preflight"
                 )
@@ -223,8 +224,8 @@ fn compare(
             });
         }
     }
-    if let Some(entry) = registrations.keys().next() {
-        return Err(format!("stale workflow execution registration: {entry}"));
+    for entry in registrations.keys() {
+        findings.insert(format!("stale workflow execution registration: {entry}"));
     }
     for gate in &manifest.gates {
         let cargo_test = gate.command.first().is_some_and(|arg| arg == "cargo")
@@ -234,7 +235,7 @@ fn compare(
             cargo_test,
             gate.candidate_preflight == Some(CandidatePreflightKind::Behavior)
         ) {
-            return Err(format!(
+            findings.insert(format!(
                 "native behavior Gate {} is missing from candidate preflight",
                 gate.id
             ));
@@ -245,13 +246,17 @@ fn compare(
                 .get(1)
                 .is_some_and(|arg| matches!(arg.as_str(), "fmt" | "clippy" | "check"));
         if portable && gate.candidate_preflight != Some(CandidatePreflightKind::Command) {
-            return Err(format!(
+            findings.insert(format!(
                 "portable Gate {} is missing from candidate preflight",
                 gate.id
             ));
         }
     }
-    Ok(())
+    if admission::workflow_inventory_has_no_findings!(findings.len()) {
+        Ok(())
+    } else {
+        Err(findings.into_iter().collect::<Vec<_>>().join("\n"))
+    }
 }
 
 #[cfg(test)]
@@ -290,6 +295,41 @@ mod tests {
             failure.contains("invalid local evidence") || failure.contains("workspace_format"),
             "{failure}"
         );
+    }
+
+    #[test]
+    fn execution_inventory_reports_independent_omissions_in_one_pass() {
+        let mut manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let native = manifest
+            .gates
+            .iter_mut()
+            .find(|gate| {
+                !gate.native_evidence.is_empty()
+                    && gate.candidate_preflight == Some(CandidatePreflightKind::Behavior)
+            })
+            .unwrap();
+        native.candidate_preflight = None;
+        let native_id = native.id.clone();
+        let actual = BTreeMap::from([
+            ("ci.yml:quality:1".to_owned(), "actual-a".to_owned()),
+            ("release.yml:verify:1".to_owned(), "changed-b".to_owned()),
+        ]);
+        let ledger = json!([
+            {"entry":"release.yml:verify:1", "digest":"original-b", "lane":"release"},
+            {"entry":"release.yml:old:1", "digest":"stale-c", "lane":"release"},
+            {"entry":"ci.yml:quality:1", "digest":"actual-a", "lane":"local",
+                "localIds":["missing_candidate_gate"]}
+        ])
+        .to_string();
+        let error = compare(&actual, &ledger, &manifest).unwrap_err();
+        for finding in [
+            "invalid local evidence: ci.yml:quality:1",
+            "workflow execution changed: release.yml:verify:1",
+            "stale workflow execution registration: release.yml:old:1",
+            native_id.as_str(),
+        ] {
+            assert!(error.contains(finding), "missing {finding}: {error}");
+        }
     }
 
     #[test]

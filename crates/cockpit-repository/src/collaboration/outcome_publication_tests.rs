@@ -310,6 +310,13 @@ fn stalled_composition_target_git_is_bounded_and_releases_shared_phase() {
     fs::write(
         &wrapper,
         r#"#!/bin/sh
+if [ -f "$COCKPIT_TEST_HOME/count" ]; then
+    for arg in "$@"; do
+        if [ "$arg" = "--git-dir" ]; then
+            printf 'topology\n' >> "$COCKPIT_TEST_HOME/topology-observations"
+        fi
+    done
+fi
 if [ -f "$COCKPIT_TEST_HOME/arm" ]; then
     for arg in "$@"; do
         case "$arg" in
@@ -452,6 +459,7 @@ fn stalled_composition_target_git_fixture() {
         )
         .unwrap()
     );
+    fs::write(home.join("count"), b"enabled").unwrap();
     assert!(
         with_admitted_composition_operation(
             &store,
@@ -462,5 +470,10 @@ fn stalled_composition_target_git_fixture() {
             || Ok(true),
         )
         .unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("topology-observations")).unwrap(),
+        "topology\ntopology\ntopology\ntopology\n",
+        "admission and independent identity each observe both registered worktrees once"
     );
 }
