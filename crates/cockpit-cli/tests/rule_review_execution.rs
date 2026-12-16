@@ -90,6 +90,7 @@ fn run_without_fixture_git_config() -> bool {
     let mut child = Command::new(std::env::current_exe().unwrap());
     child
         .args(["--exact", test, "--nocapture"])
+        .env("COCKPIT_TEST_BOUNDED_PIPE_TRACE", "1")
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .env("XDG_CONFIG_HOME", home.path())
