@@ -5,7 +5,7 @@ mod rule;
 use rule::{
     ordinary_cleanup_apply_binding_matches, ordinary_cleanup_archive_matches,
     ordinary_cleanup_custody_matches, ordinary_cleanup_effect_admitted,
-    ordinary_cleanup_may_record_observed_absence,
+    ordinary_cleanup_may_record_observed_absence, ordinary_cleanup_may_parallel_observe,
     ordinary_cleanup_receipt_is_unpublished_draft,
 };
 
@@ -37,6 +37,14 @@ verus! {
         ordinary_cleanup_custody_matches!(copy_read_back, exact_source, exact_revision)
     }
 
+    fn parallel_worktree_reads_require_the_current_shared_deadline(
+        read_only: bool, shared: bool, unexpired: bool, several: bool,
+    ) -> (allowed: bool)
+        ensures allowed == (read_only && shared && unexpired && several),
+    {
+        ordinary_cleanup_may_parallel_observe!(read_only, shared, unexpired, several)
+    }
+
     fn only_exact_proven_absence_may_produce_the_observation_receipt(
         writer_ready: bool, authorized: bool, landed: bool, branch_absent: bool, worktree_absent: bool,
     ) -> (allowed: bool)
@@ -66,7 +74,10 @@ verus! {
         let partial = only_exact_proven_absence_may_produce_the_observation_receipt(true, true, true, false, true);
         let unbound = only_exact_proven_absence_may_produce_the_observation_receipt(true, false, true, true, true);
         let writer_busy = only_exact_proven_absence_may_produce_the_observation_receipt(false, true, true, true, true);
+        let unshared = parallel_worktree_reads_require_the_current_shared_deadline(true, false, true, true);
+        let expired = parallel_worktree_reads_require_the_current_shared_deadline(true, true, false, true);
         proof {
+            assert(!unshared && !expired);
             assert(partial || unbound || writer_busy);
         }
     }

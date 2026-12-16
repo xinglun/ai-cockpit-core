@@ -484,6 +484,10 @@ pub fn with_observation_deadline<T>(deadline: Instant, operation: impl FnOnce() 
     with_read_only_observation(operation)
 }
 
+pub fn inherited_observation_deadline() -> Option<Instant> {
+    OBSERVATION_DEADLINE.get()
+}
+
 pub fn observation_output(mut command: Command) -> Result<BoundedGitOutput, GitError> {
     const SCOPED_MAX_OUTPUT: usize = 16 * 1024 * 1024;
     if let Some(deadline) = OBSERVATION_DEADLINE.get() {

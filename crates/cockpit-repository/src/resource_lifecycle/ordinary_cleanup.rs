@@ -601,10 +601,85 @@ impl OrdinaryCleanupHead {
     }
 }
 
+type LocatedOrdinaryWorktree = (GitWorktreeRecord, Option<PathBuf>, Option<PathBuf>, bool);
+
+fn locate_ordinary_worktree(record: GitWorktreeRecord) -> LocatedOrdinaryWorktree {
+    let mut unknown = false;
+    let Some(path) = record.path.as_ref() else {
+        unknown = true;
+        return (record, None, None, unknown);
+    };
+    let canonical_path = match fs::canonicalize(path) {
+        Ok(path) => Some(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => {
+            unknown = true;
+            None
+        }
+    };
+    let canonical_git_dir = if canonical_path.is_some() {
+        match cleanup_git_text(path, &["rev-parse", "--absolute-git-dir"]) {
+            Some(git_dir) => match fs::canonicalize(git_dir) {
+                Ok(path) => Some(path),
+                Err(_) => {
+                    unknown = true;
+                    None
+                }
+            },
+            None => {
+                unknown = true;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    (record, canonical_path, canonical_git_dir, unknown)
+}
+
+fn observe_ordinary_worktree_locations(
+    root: &Path,
+    mut records: Vec<GitWorktreeRecord>,
+    parallel_local_observation: bool,
+) -> Result<Vec<LocatedOrdinaryWorktree>, ObserverError> {
+    let inherited = cockpit_git::inherited_observation_deadline();
+    let parallel_deadline = inherited.filter(|deadline| {
+        binding_rule::ordinary_cleanup_may_parallel_observe!(
+            parallel_local_observation,
+            true,
+            std::time::Instant::now() < *deadline,
+            records.len() >= 2
+        )
+    });
+    let Some(deadline) = parallel_deadline else {
+        return Ok(records.into_iter().map(locate_ordinary_worktree).collect());
+    };
+    let second = records.split_off(records.len().div_ceil(2));
+    let locations = |records: Vec<GitWorktreeRecord>| {
+        cockpit_git::with_observation_deadline(deadline, || {
+            records
+                .into_iter()
+                .map(locate_ordinary_worktree)
+                .collect::<Vec<_>>()
+        })
+    };
+    std::thread::scope(|scope| {
+        let peer = scope.spawn(|| locations(second));
+        let mut results = locations(records);
+        let second = peer.join().map_err(|_| ObserverError::State {
+            path: root.into(),
+            message: "ordinary cleanup worktree observation did not complete".into(),
+        })?;
+        results.extend(second);
+        Ok(results)
+    })
+}
+
 fn observe_bound_ordinary_resources(
     root: &Path,
     binding: &OrdinaryCleanupBinding,
     selected: Option<&OrdinaryCleanupHead>,
+    parallel_local_observation: bool,
 ) -> Result<(OrdinaryCleanupObservation, OrdinaryCleanupHead), ObserverError> {
     let mut command = Command::new("git");
     command.arg("-C").arg(root).args([
@@ -655,36 +730,11 @@ fn observe_bound_ordinary_resources(
 
     let mut associated = Vec::new();
     let mut observation_unknown = false;
-    for record in git_worktree_records(root)? {
-        let Some(path) = record.path.as_ref() else {
-            observation_unknown = true;
-            continue;
-        };
-        let canonical_path = match fs::canonicalize(path) {
-            Ok(path) => Some(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => {
-                observation_unknown = true;
-                None
-            }
-        };
-        let canonical_git_dir = if canonical_path.is_some() {
-            match cleanup_git_text(path, &["rev-parse", "--absolute-git-dir"]) {
-                Some(git_dir) => match fs::canonicalize(git_dir) {
-                    Ok(path) => Some(path),
-                    Err(_) => {
-                        observation_unknown = true;
-                        None
-                    }
-                },
-                None => {
-                    observation_unknown = true;
-                    None
-                }
-            }
-        } else {
-            None
-        };
+    let records = git_worktree_records(root)?;
+    for (record, canonical_path, canonical_git_dir, unknown) in
+        observe_ordinary_worktree_locations(root, records, parallel_local_observation)?
+    {
+        observation_unknown |= unknown;
         if canonical_path
             .as_ref()
             .is_some_and(|path| path == Path::new(&binding.worktree_path))
@@ -1048,7 +1098,7 @@ fn execute_bound_local_cleanup(
     require_current_authority: &impl Fn() -> Result<(), ObserverError>,
 ) -> Result<OrdinaryCleanupExecution, ObserverError> {
     require_landed_local_closeout(root, binding)?;
-    let (initial, selected) = observe_bound_ordinary_resources(root, binding, None)?;
+    let (initial, selected) = observe_bound_ordinary_resources(root, binding, None, false)?;
     let mut step = next_local_cleanup(&initial);
     if step == LocalCleanupStep::Complete {
         return Ok(OrdinaryCleanupExecution::Verified(initial));
@@ -1065,7 +1115,7 @@ fn execute_bound_local_cleanup(
             require_durable_local_cleanup(root, binding, &selected)?;
         }
         let ready = next_local_cleanup(
-            &observe_bound_ordinary_resources(root, binding, Some(&selected))?.0,
+            &observe_bound_ordinary_resources(root, binding, Some(&selected), false)?.0,
         ) == LocalCleanupStep::RemoveWorktree
             && ordinary_worktree_cleanup_ready(root, binding, Some(cleanup_binding_digest))
                 == Some(true);
@@ -1077,7 +1127,7 @@ fn execute_bound_local_cleanup(
             || git_bytes(root, &["worktree", "remove", "--", &binding.worktree_path]).is_some(),
         )?;
         step = next_local_cleanup(
-            &observe_bound_ordinary_resources(root, binding, Some(&selected))?.0,
+            &observe_bound_ordinary_resources(root, binding, Some(&selected), false)?.0,
         );
     }
     if step == LocalCleanupStep::RemoveBranch {
@@ -1109,7 +1159,7 @@ fn execute_bound_local_cleanup(
             "cleanup held because the exact resource identities changed or could not be observed",
         ));
     }
-    let actual = observe_bound_ordinary_resources(root, binding, Some(&selected))?.0;
+    let actual = observe_bound_ordinary_resources(root, binding, Some(&selected), false)?.0;
     if next_local_cleanup(&actual) != LocalCleanupStep::Complete {
         return Err(cleanup_hold(
             root,
@@ -1189,7 +1239,7 @@ fn ordinary_cleanup_continuation(
         if require_landed_local_closeout(&root, &binding).is_err() {
             return Ok(Some(AwaitingLandedCloseout));
         }
-        let (state, selected) = observe_bound_ordinary_resources(&root, &binding, None)?;
+        let (state, selected) = observe_bound_ordinary_resources(&root, &binding, None, false)?;
         let step = next_local_cleanup(&state);
         if step != LocalCleanupStep::Complete
             && require_durable_local_cleanup(&root, &binding, &selected).is_err()
@@ -1401,7 +1451,7 @@ fn ordinary_cleanup_within_budget(
                 "ordinary_cleanup_original_authority_unavailable",
             ));
         }
-        let observed = observe_bound_ordinary_resources(&root, &binding, None)
+        let observed = observe_bound_ordinary_resources(&root, &binding, None, true)
             .map_err(|_| optional_absence_hold(&root, "ordinary_cleanup_identity_unconfirmed"))?
             .0;
         let branch_absent = observed.branch == "removed";
@@ -1468,7 +1518,7 @@ fn ordinary_cleanup_within_budget(
         }
     } else {
         (
-            observe_bound_ordinary_resources(&root, &binding, None)?.0,
+            observe_bound_ordinary_resources(&root, &binding, None, false)?.0,
             None,
         )
     };
@@ -1814,6 +1864,42 @@ mod effect_boundary_tests {
             expired,
             Err(cockpit_git::GitError::CommandTimeout { timeout_ms: 0 })
         ));
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        assert!(git_bytes(root, &["init", "-q"]).is_some());
+        let rows = || {
+            (0..2)
+                .map(|_| GitWorktreeRecord {
+                    path: Some(root.to_owned()),
+                    head: None,
+                    branch_ref: None,
+                })
+                .collect()
+        };
+        let snapshot = |parallel| {
+            cockpit_git::with_observation_deadline(
+                std::time::Instant::now() + std::time::Duration::from_secs(5),
+                || observe_ordinary_worktree_locations(root, rows(), parallel).unwrap(),
+            )
+            .into_iter()
+            .map(|(_, path, git_dir, unknown)| (path, git_dir, unknown))
+            .collect::<Vec<_>>()
+        };
+        let serial = snapshot(false);
+        assert!(
+            serial
+                .iter()
+                .all(|(_, git_dir, unknown)| git_dir.is_some() && !unknown)
+        );
+        assert_eq!(snapshot(true), serial);
+        let expired = cockpit_git::with_observation_deadline(started, || {
+            observe_ordinary_worktree_locations(root, rows(), true).unwrap()
+        });
+        assert!(
+            expired
+                .iter()
+                .all(|(_, _, git_dir, unknown)| git_dir.is_none() && *unknown)
+        );
         let mut normal = Command::new(current);
         normal.arg("--list");
         assert!(cleanup_git_output(normal).unwrap().success);

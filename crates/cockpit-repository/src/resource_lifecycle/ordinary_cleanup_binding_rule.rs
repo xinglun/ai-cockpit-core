@@ -44,3 +44,10 @@ macro_rules! ordinary_cleanup_effect_admitted {
 }
 
 pub(super) use ordinary_cleanup_effect_admitted;
+
+macro_rules! ordinary_cleanup_may_parallel_observe {
+    ($read_only:expr, $shared_deadline:expr, $unexpired:expr, $several:expr) => {
+        $read_only && $shared_deadline && $unexpired && $several
+    };
+}
+pub(crate) use ordinary_cleanup_may_parallel_observe;
