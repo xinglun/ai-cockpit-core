@@ -1,4 +1,14 @@
 mod mac_phase_status;
+#[cfg(windows)]
+#[path = "windows_target_catalog.rs"]
+mod windows_target_catalog;
+#[cfg(all(windows, test))]
+pub(in crate::native_gate_execution::release_test_only) use windows_target_catalog::assert_catalog_scope;
+#[cfg(windows)]
+pub(super) use windows_target_catalog::{
+    UnconfirmedCatalogCleanup, read_windows_target_catalog, windows_catalog_inputs_match,
+    windows_catalog_output,
+};
 
 use super::LocalNativeRequest;
 use anyhow::{Context, Result, ensure};
@@ -29,6 +39,7 @@ pub(super) fn execute(
     lane: NativeReleaseTestLane,
     scratch: &Path,
     owner: Option<Instant>,
+    #[cfg(windows)] publish_windows_catalog: impl FnOnce(Instant) -> bool,
 ) -> Result<serde_json::Value> {
     let mac = lane.os() == "macos";
     let names = match lane.os() {
@@ -205,7 +216,7 @@ pub(super) fn execute(
             use std::io::Write as _;
             let phase = match context.phase() {
                 Some(Phase::Compile) => "cargo_compile_failure_marker_observed",
-                Some(Phase::Test) => "failed_test_suite_terminal_observed",
+                Some(Phase::Test | Phase::TestTarget(_)) => "failed_test_suite_terminal_observed",
                 None => "unknown",
             };
             let _ = writeln!(
@@ -215,6 +226,21 @@ pub(super) fn execute(
                 context.cargo_jobs(),
                 context.rustflags_present(),
             );
+            #[cfg(windows)]
+            if let Some(Phase::TestTarget(ordinal)) = context.phase()
+                && request.windows_target_catalog
+                && Instant::now() < deadline
+                && verify().is_ok()
+                && publish_windows_catalog(deadline)
+                && Instant::now() < deadline
+            {
+                let digest = windows_target_catalog::C6_CATALOG_DIGEST;
+                let _ = writeln!(
+                    std::io::stderr().lock(),
+                    "release_tests_windows_cargo_target_v1 role=boundaries check=2 cargo_reported_target_ordinal={} catalog_sha256={digest}",
+                    ordinal.get(),
+                );
+            }
         }
     }
     ensure!(

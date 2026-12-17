@@ -460,11 +460,28 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(super) const ARM_REPORTER_GROUP: &str = "cockpit-cli/bin/ai-cockpit";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ArmReporterStatus {
+    CargoLaunchAbsent,
+    CargoLaunchAmbiguous,
+    StreamBoundsOrFraming,
+    OuterFrame,
+    EnrollmentUnavailable,
+    UnregisteredFirst,
+    Parsed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct FailedTestObservation {
     pub(crate) cargo_finished_ms: Option<u64>,
     pub(crate) libtest_finished_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) arm_reporter_status: Option<ArmReporterStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reported_failed_case: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,6 +502,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
     FailedTestObservation {
         cargo_finished_ms: phases.cargo_finished_ms,
         libtest_finished_ms: phases.libtest_finished_ms,
+        arm_reporter_status: None,
         fork_join_stage: reported_failed_case.as_deref().and_then(|case| {
             libtest::fork_join_stage(stdout, case).map(|(stage, ms)| (stage.to_owned(), ms))
         }),

@@ -1,6 +1,7 @@
 use super::{
     AGENT_ADAPTER_BOUNDARIES_ARGV, AGENT_ADAPTER_BOUNDARIES_NAME, WindowsRole,
-    agent_adapter_phase::Phase, selected_local_windows_checks,
+    agent_adapter_phase::{Phase, TargetOrdinal},
+    selected_local_windows_checks,
 };
 
 const PREFIX: u32 = 0x5700_0000;
@@ -211,12 +212,17 @@ impl AgentAdapterContext {
             None => AGENT_ADAPTER_PREFIX,
             Some(Phase::Compile) => 0x5400_0000,
             Some(Phase::Test) => 0x5500_0000,
+            Some(Phase::TestTarget(_)) => 0x5200_0000,
         };
         prefix
             | (i32::from(self.rustflags_present()) << 23)
             | (i32::from(self.slot_count() - 1) << 22)
             | (i32::from(self.cargo_jobs() - 1) << 16)
             | i32::from(self.exit)
+            | self.phase().map_or(0, |phase| match phase {
+                Phase::TestTarget(ordinal) => i32::from(ordinal.get()) << 8,
+                _ => 0,
+            })
     }
 
     pub fn decode(status: i32) -> Option<Self> {
@@ -224,13 +230,21 @@ impl AgentAdapterContext {
             AGENT_ADAPTER_PREFIX => None,
             0x5400_0000 => Some(Phase::Compile),
             0x5500_0000 => Some(Phase::Test),
+            0x5200_0000 => Some(Phase::TestTarget(TargetOrdinal::new(
+                u8::try_from((status >> 8) & 0xff).ok()?,
+            )?)),
             _ => return None,
         };
-        if status < 0 || (phase.is_some() && status & 0xffff != 101) {
+        let raw = if matches!(phase, Some(Phase::TestTarget(_))) {
+            status & 0xff
+        } else {
+            status & 0xffff
+        };
+        if status < 0 || (phase.is_some() && raw != 101) {
             return None;
         }
         Self::for_failure(
-            Failure::Check(AGENT_ADAPTER_CHECK, Reason::Exit(Some(status & 0xffff))),
+            Failure::Check(AGENT_ADAPTER_CHECK, Reason::Exit(Some(raw))),
             usize::try_from((status >> 22) & 1).ok()? + 1,
             usize::try_from((status >> 16) & 0x3f).ok()? + 1,
             (status & (1 << 23)) != 0,
@@ -289,7 +303,11 @@ mod tests {
         assert_eq!(AgentAdapterContext::decode(enhanced), Some(selected));
         assert_eq!(Failure::decode(enhanced), None);
         assert_eq!(AgentAdapterContext::prefer_for(old, enhanced), enhanced);
-        for phase in [Phase::Compile, Phase::Test] {
+        for phase in [
+            Phase::Compile,
+            Phase::Test,
+            Phase::TestTarget(TargetOrdinal::new(10).unwrap()),
+        ] {
             let phased = selected.with_phase(Some(phase));
             assert_eq!(AgentAdapterContext::decode(phased.encode()), Some(phased));
             assert_eq!(Failure::decode(phased.encode()), None);
@@ -307,6 +325,9 @@ mod tests {
             0x5600_0000,
             0x56ff_0000,
             0x5500_0066,
+            0x5200_0065,
+            0x5200_0b65,
+            0x5200_0166,
             0x5700_0065,
         ] {
             assert_eq!(AgentAdapterContext::decode(code), None, "{code:#x}");

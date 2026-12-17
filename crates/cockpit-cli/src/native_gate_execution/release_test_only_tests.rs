@@ -139,6 +139,8 @@ fn multi_group_runner_needs_owned_terminal_and_every_actual_named_assertion() {
 #[test]
 fn native_terminal_failure_reports_bounded_bound_fields_only() {
     local_entry::assert_mac_phase_diagnostics_require_bound_direct_failure_status();
+    #[cfg(windows)]
+    local_entry::assert_catalog_scope();
     let gate = "native_fixture";
     let target = "aarch64-unknown-linux-gnu";
     let accepted = terminal_fixture();

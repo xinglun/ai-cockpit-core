@@ -1,3 +1,4 @@
+use super::ArmReporterStatus;
 use cockpit_verification::gate_plan::{
     NativeExecutionHost, PrePushTargetKind, REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest,
 };
@@ -20,50 +21,71 @@ const MAX_FAILURES: usize = 8;
 pub(in crate::workspace_package_runner) fn observe<'a>(
     stdout: &'a str,
     stderr: &str,
-) -> Option<(&'a str, u64)> {
-    if !cargo_harness_started(stderr) {
-        return None;
-    }
-    let (case, elapsed_ms) = first_reported_failure(stdout)?;
-    enrolled_case(case).then_some((case, elapsed_ms))
+) -> Result<(&'a str, u64), ArmReporterStatus> {
+    observe_manifest(stdout, stderr, REGISTERED_REPOSITORY_GATE_MANIFEST)
 }
 
-fn cargo_harness_started(stderr: &str) -> bool {
-    if stderr.len() > STDOUT_LIMIT || !stderr.ends_with('\n') || stderr.contains('\r') {
-        return false;
+fn observe_manifest<'a>(
+    stdout: &'a str,
+    stderr: &str,
+    manifest: &[u8],
+) -> Result<(&'a str, u64), ArmReporterStatus> {
+    use ArmReporterStatus as Status;
+    cargo_harness_scope(stderr)?;
+    if !valid_stream(stdout) {
+        return Err(Status::StreamBoundsOrFraming);
     }
-    let mut starts = 0;
+    let (case, elapsed_ms) = first_reported_failure(stdout).ok_or(Status::OuterFrame)?;
+    if !enrolled_case(case, manifest)? {
+        return Err(Status::UnregisteredFirst);
+    }
+    Ok((case, elapsed_ms))
+}
+
+fn valid_stream(text: &str) -> bool {
+    text.len() <= STDOUT_LIMIT && text.ends_with('\n') && !text.contains('\r')
+}
+
+fn cargo_harness_scope(stderr: &str) -> Result<(), ArmReporterStatus> {
+    use ArmReporterStatus as Status;
+    if stderr.is_empty() {
+        return Err(Status::CargoLaunchAbsent);
+    }
+    if !valid_stream(stderr) {
+        return Err(Status::StreamBoundsOrFraming);
+    }
+    let mut started = false;
+    let mut ambiguous = false;
+    let mut compile_failed = false;
     for line in stderr.lines() {
         if line.len() > 4096 {
-            return false;
+            return Err(Status::StreamBoundsOrFraming);
         }
         let line = crate::no_warnings::strip_ansi_csi(line);
         let line = line.trim_start();
-        if line.starts_with("error: could not compile ") {
-            return false;
-        }
+        compile_failed |= line.starts_with("error: could not compile ");
         if line.starts_with("Running ") {
-            let Some(path) = line
+            let exact = line
                 .strip_prefix("Running unittests src/main.rs (")
                 .and_then(|name| name.strip_suffix(')'))
-            else {
-                return false;
-            };
-            if path.is_empty() || starts != 0 {
-                return false;
-            }
-            starts = 1;
+                .is_some_and(|path| !path.is_empty());
+            ambiguous |= !exact || started;
+            started = true;
         }
     }
-    starts == 1
+    if ambiguous || (started && compile_failed) {
+        return Err(Status::CargoLaunchAmbiguous);
+    }
+    if !started {
+        return Err(Status::CargoLaunchAbsent);
+    }
+    Ok(())
 }
 
-fn enrolled_case(case: &str) -> bool {
-    let Ok(manifest) = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST) else {
-        return false;
-    };
+fn enrolled_case(case: &str, manifest: &[u8]) -> Result<bool, ArmReporterStatus> {
+    let manifest = load_manifest(manifest).map_err(|_| ArmReporterStatus::EnrollmentUnavailable)?;
     let host = NativeExecutionHost::from_target_facts("linux", "aarch64", true);
-    manifest.gates.iter().any(|gate| {
+    Ok(manifest.gates.iter().any(|gate| {
         let Some(separator) = gate.command.iter().position(|arg| arg == "--") else {
             return false;
         };
@@ -87,13 +109,10 @@ fn enrolled_case(case: &str) -> bool {
             && entry.test_target == "ai-cockpit"
             && entry.manifest_path.is_none()
             && entry.exact_tests.iter().any(|name| name == case)
-    })
+    }))
 }
 
 fn first_reported_failure(stdout: &str) -> Option<(&str, u64)> {
-    if stdout.len() > STDOUT_LIMIT || !stdout.ends_with('\n') || stdout.contains('\r') {
-        return None;
-    }
     let mut prefix = stdout.trim_start_matches('\n');
     let (count, label) = next_line(&mut prefix)?
         .strip_prefix("running ")?
@@ -241,36 +260,36 @@ mod tests {
         let nested = "running 1 test\ntest not::enrolled ... FAILED\n\nfailures:\n    not::enrolled\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
         const CARGO: &str = "   Running unittests src/main.rs (private synthetic path)\nerror: test failed, to rerun pass `--bin ai-cockpit`\n";
         let valid = framed(FIRST, SECOND, nested);
-        assert_eq!(observe(&valid, CARGO), Some((FIRST, 1230)));
+        assert_eq!(observe(&valid, CARGO), Ok((FIRST, 1230)));
         let silent = format!(
             "\nrunning 1 test\ntest {FIRST} ... FAILED\n\nfailures:\n\nfailures:\n    {FIRST}\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s\n\n"
         );
-        assert_eq!(observe(&silent, CARGO), Some((FIRST, 1230)));
+        assert_eq!(observe(&silent, CARGO), Ok((FIRST, 1230)));
         let mixed = valid.replace(&format!("---- {FIRST} stdout ----\n{nested}\n\n"), "");
-        assert_eq!(observe(&mixed, CARGO), Some((FIRST, 1230)));
-        assert!(observe(&valid, "").is_none());
-        assert!(observe(&valid, &format!("{CARGO}{CARGO}")).is_none());
+        assert_eq!(observe(&mixed, CARGO), Ok((FIRST, 1230)));
+        assert!(observe(&valid, "").is_err());
+        assert!(observe(&valid, &format!("{CARGO}{CARGO}")).is_err());
         for foreign in [
             "Running unittests src/lib.rs (other)\n",
             "Running tests/other.rs (other)\n",
             "Running unittests src/main.rs ()\n",
         ] {
-            assert!(observe(&valid, &format!("{foreign}{CARGO}")).is_none());
-            assert!(observe(&valid, &format!("{CARGO}{foreign}")).is_none());
+            assert!(observe(&valid, &format!("{foreign}{CARGO}")).is_err());
+            assert!(observe(&valid, &format!("{CARGO}{foreign}")).is_err());
         }
         assert!(
             observe(
                 &valid,
                 &format!("{CARGO}error: could not compile private\n")
             )
-            .is_none()
+            .is_err()
         );
         let unknown = framed("an_unregistered_fixture", SECOND, nested);
         assert_eq!(
             first_reported_failure(&unknown),
             Some(("an_unregistered_fixture", 1230))
         );
-        assert!(observe(&unknown, CARGO).is_none());
+        assert!(observe(&unknown, CARGO).is_err());
         for malformed in [
             framed(SECOND, SECOND, nested),
             valid.replace("running 3 tests", "running 2 tests"),
@@ -300,8 +319,63 @@ mod tests {
             format!("{valid}ambiguous trailer\n"),
             valid.trim_end_matches('\n').to_string(),
         ] {
-            assert!(observe(&malformed, CARGO).is_none());
+            assert!(observe(&malformed, CARGO).is_err());
         }
-        assert!(observe(&framed(FIRST, SECOND, &"x".repeat(STDOUT_LIMIT)), CARGO).is_none());
+        use ArmReporterStatus as Status;
+        assert_eq!(observe(&valid, ""), Err(Status::CargoLaunchAbsent));
+        assert_eq!(
+            observe(&valid, "   Finished test profile in 2.00s\n"),
+            Err(Status::CargoLaunchAbsent)
+        );
+        assert_eq!(
+            observe(&valid, &format!("{CARGO}{CARGO}")),
+            Err(Status::CargoLaunchAmbiguous)
+        );
+        assert_eq!(
+            observe(&framed(FIRST, SECOND, &"x".repeat(STDOUT_LIMIT)), CARGO),
+            Err(Status::StreamBoundsOrFraming)
+        );
+        assert_eq!(
+            observe(&valid, &format!("{CARGO}{}\n", "x".repeat(4097))),
+            Err(Status::StreamBoundsOrFraming)
+        );
+        assert_eq!(
+            observe(valid.trim_end_matches('\n'), CARGO),
+            Err(Status::StreamBoundsOrFraming)
+        );
+        assert_eq!(
+            observe(&valid.replace('\n', "\r\n"), CARGO),
+            Err(Status::StreamBoundsOrFraming)
+        );
+        assert_eq!(
+            observe(
+                &valid.replace("2 failed; 1 ignored", "1 failed; 1 ignored"),
+                CARGO
+            ),
+            Err(Status::OuterFrame)
+        );
+        assert_eq!(observe(&unknown, CARGO), Err(Status::UnregisteredFirst));
+        assert_eq!(
+            observe_manifest(&valid, CARGO, b"{"),
+            Err(Status::EnrollmentUnavailable)
+        );
+        assert_eq!(
+            observe(
+                &valid,
+                &format!("error: could not compile private\n{CARGO}")
+            ),
+            Err(Status::CargoLaunchAmbiguous)
+        );
+        assert_eq!(
+            observe(&valid, "error: could not compile private\n"),
+            Err(Status::CargoLaunchAbsent)
+        );
+        assert_eq!(
+            observe(
+                &valid,
+                &format!("error: could not compile private\n{}\n", "x".repeat(4097))
+            ),
+            Err(Status::StreamBoundsOrFraming)
+        );
     }
 }

@@ -1,5 +1,37 @@
-use super::windows_agent_adapter_failure_phase::Phase;
+use super::windows_agent_adapter_failure_phase::{
+    C6_ROSTER, COMPILE_INNER_CODE, Phase, TARGET_INNER_CODE_BASE, TARGET_ORDINAL_SHIFT,
+    TEST_INNER_CODE, TargetOrdinal,
+};
 use std::collections::{BTreeMap, BTreeSet};
+
+impl TargetOrdinal {
+    fn observed_cargo_hint(value: &str) -> Option<Self> {
+        let index = if value == "--lib" {
+            C6_ROSTER
+                .iter()
+                .position(|(key, _)| *key == "lib:cockpit_agent")
+        } else {
+            C6_ROSTER.iter().position(|(key, _)| {
+                value.strip_prefix("--test ") == key.strip_prefix("test:")
+                    && key.starts_with("test:")
+            })
+        }?;
+        Self::new(u8::try_from(index + 1).ok()?)
+    }
+}
+
+impl Phase {
+    pub(super) fn encode_inner(self, child_rc: i32) -> Option<i32> {
+        let code = match self {
+            Self::Compile => COMPILE_INNER_CODE,
+            Self::Test => TEST_INNER_CODE,
+            Self::TestTarget(ordinal) => {
+                TARGET_INNER_CODE_BASE | (i32::from(ordinal.get()) << TARGET_ORDINAL_SHIFT)
+            }
+        };
+        (child_rc == 101).then_some(code)
+    }
+}
 
 const MAX_SUITE_CASES: usize = 512;
 
@@ -31,6 +63,7 @@ pub(super) struct Markers {
     suite: Option<Suite>,
     tests: u8,
     cargo_tests: u8,
+    target: Option<TargetOrdinal>,
     cargo_build: u8,
     invalid: bool,
 }
@@ -53,6 +86,7 @@ impl Markers {
                 self.invalid = true;
             } else {
                 self.cargo_tests = self.cargo_tests.saturating_add(1);
+                self.target = exact.and_then(TargetOrdinal::observed_cargo_hint);
             }
         } else if let Some(body) = line.strip_prefix("error: could not compile ") {
             if stdout || !cargo_compile(body) {
@@ -103,7 +137,7 @@ impl Markers {
             return None;
         }
         match (stdout.tests, stderr.cargo_tests, stderr.cargo_build) {
-            (1, 1, 0) => Some(Phase::Test),
+            (1, 1, 0) => Some(stderr.target.map_or(Phase::Test, Phase::TestTarget)),
             (0, 0, 1) => Some(Phase::Compile),
             _ => None,
         }
@@ -304,7 +338,21 @@ mod tests {
                 format!("{complete_pass}{full}").replace('\n', "\r\n"),
                 cargo_test.into()
             ),
-            Some(Phase::Test),
+            TargetOrdinal::new(10).map(Phase::TestTarget),
+        );
+        assert_eq!(
+            observe(
+                full.clone(),
+                cargo_test.replace("--test outcome_host_command", "--lib")
+            ),
+            TargetOrdinal::new(1).map(Phase::TestTarget)
+        );
+        assert_eq!(
+            observe(
+                full.clone(),
+                cargo_test.replace("--test outcome_host_command", "--test unknown")
+            ),
+            Some(Phase::Test)
         );
         assert_eq!(observe(String::new(), compile.into()), Some(Phase::Compile));
         for (out, err) in [
@@ -347,5 +395,8 @@ mod tests {
             );
         }
         assert_eq!(Phase::decode_inner(0x5903_0065), None);
+        assert_eq!(Phase::decode_inner(0x5a00_0065), None);
+        assert_eq!(Phase::decode_inner(0x5a0b_0065), None);
+        assert_eq!(Phase::decode_inner(0x5a01_0066), None);
     }
 }

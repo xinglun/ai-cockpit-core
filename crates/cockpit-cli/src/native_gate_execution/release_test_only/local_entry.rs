@@ -18,6 +18,8 @@ use std::{
 mod native_ledger;
 #[path = "platform_suite.rs"]
 mod platform_suite;
+#[cfg(all(windows, test))]
+pub(super) use platform_suite::assert_catalog_scope;
 #[cfg(test)]
 pub(super) use platform_suite::assert_mac_phase_diagnostics_require_bound_direct_failure_status;
 #[cfg(windows)]
@@ -58,6 +60,9 @@ struct LocalNativeRequest {
     gate: Option<String>,
     #[arg(long, conflicts_with = "gate")]
     native_suite: bool,
+    #[cfg(windows)]
+    #[arg(long, requires = "native_all")]
+    windows_target_catalog: bool,
     #[arg(long, conflicts_with_all = ["gate", "native_suite"])]
     native_index: bool,
     #[arg(long, conflicts_with_all = ["gate", "native_suite", "native_index"])]
@@ -106,6 +111,19 @@ fn capture_native_inputs(
     request: &LocalNativeRequest,
     deadline: std::time::Instant,
 ) -> Result<(Vec<u8>, String, Option<Digest>)> {
+    capture_native_inputs_inner(
+        request,
+        deadline,
+        #[cfg(windows)]
+        false,
+    )
+}
+
+fn capture_native_inputs_inner(
+    request: &LocalNativeRequest,
+    deadline: std::time::Instant,
+    #[cfg(windows)] catalog_job: bool,
+) -> Result<(Vec<u8>, String, Option<Digest>)> {
     use cockpit_verification::committed_gate_manifest::{
         CommittedGateManifestEntry, REGISTERED_GATE_PATH,
     };
@@ -133,6 +151,10 @@ fn capture_native_inputs(
         #[cfg(windows)]
         if let Some(system) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", system);
+        }
+        #[cfg(windows)]
+        if catalog_job {
+            return platform_suite::windows_catalog_output(command, deadline, bytes, 1024);
         }
         cockpit_agent::run_bounded_probe_until(command, deadline, bytes, 1024)
             .map_err(anyhow::Error::from)
@@ -172,7 +194,20 @@ fn capture_native_inputs(
             )?
             .is_empty()
             && observed(
-                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                &{
+                    let args = [
+                        "status",
+                        "--porcelain=v1",
+                        "-z",
+                        "--untracked-files=all",
+                        "--ignored=matching",
+                    ];
+                    #[cfg(windows)]
+                    let strict = catalog_job;
+                    #[cfg(not(windows))]
+                    let strict = false;
+                    args[..if strict { 5 } else { 4 }].to_vec()
+                },
                 65536
             )?
             .is_empty(),
@@ -396,7 +431,74 @@ fn run_local_native(
     };
     audit(request.native_suite)?;
     let result = if request.native_suite {
-        let mut terminal = platform_suite::execute(request, lane, phase_root.path(), owner)?;
+        #[cfg(windows)]
+        let retain_catalog_scratch = std::cell::Cell::new(false);
+        #[cfg(windows)]
+        let catalog_observation = |proof: Result<bool>| {
+            if proof.as_ref().is_err_and(|error| {
+                error
+                    .downcast_ref::<platform_suite::UnconfirmedCatalogCleanup>()
+                    .is_some()
+            }) {
+                retain_catalog_scratch.set(true);
+            }
+            proof
+        };
+        #[cfg(windows)]
+        let catalog = if request.windows_target_catalog {
+            let proof = (|| {
+                let deadline = phase_deadline(Duration::from_secs(60), owner)?;
+                if before != capture_native_inputs_inner(request, deadline, true)? {
+                    return Ok(false);
+                }
+                let observed = platform_suite::read_windows_target_catalog(
+                    request,
+                    phase_root.path(),
+                    deadline,
+                )?;
+                Ok(observed
+                    && tool_pins_match()?
+                    && before == capture_native_inputs_inner(request, deadline, true)?)
+            })();
+            match catalog_observation(proof) {
+                Ok(observed) => observed,
+                Err(error) => {
+                    if retain_catalog_scratch.get() {
+                        let _retained = phase_root.keep();
+                        eprintln!("Windows catalog cleanup unknown; diagnostic scratch retained");
+                    }
+                    return Err(error);
+                }
+            }
+        } else {
+            false
+        };
+        let suite_result = platform_suite::execute(
+            request,
+            lane,
+            phase_root.path(),
+            owner,
+            #[cfg(windows)]
+            |deadline| {
+                if !catalog {
+                    return false;
+                }
+                let proof = (|| {
+                    Ok(tool_pins_match()?
+                        && before == capture_native_inputs_inner(request, deadline, true)?
+                        && platform_suite::windows_catalog_inputs_match(request, deadline)?)
+                })();
+                matches!(catalog_observation(proof), Ok(true))
+            },
+        );
+        #[cfg(windows)]
+        if retain_catalog_scratch.get() {
+            let _retained = phase_root.keep();
+            eprintln!("Windows catalog cleanup unknown; diagnostic scratch retained");
+            return suite_result
+                .and_then(|_| Err(platform_suite::UnconfirmedCatalogCleanup.into()));
+        }
+        let mut terminal = suite_result?;
         if lane.os() == "macos" {
             terminal["registeredPrecompileGate"] = serde_json::json!(
                 super::registered_mac_workspace_precompile(&roles).then_some("workspace_clippy")

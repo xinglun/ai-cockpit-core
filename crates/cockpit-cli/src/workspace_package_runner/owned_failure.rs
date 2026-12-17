@@ -1,4 +1,7 @@
-use super::progress::{FailedTestObservation, valid_failed_case, valid_fork_join_observation};
+use super::progress::{
+    ARM_REPORTER_GROUP, ArmReporterStatus, FailedTestObservation, valid_failed_case,
+    valid_fork_join_observation,
+};
 use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,6 +111,14 @@ impl OwnedWorkspaceFailure {
                     && test_observation
                         .as_ref()
                         .is_none_or(valid_fork_join_observation)
+                    && valid_arm_reporter(
+                        id,
+                        *timed_out,
+                        *reason,
+                        *exit_code,
+                        *signal,
+                        test_observation.as_ref(),
+                    )
                     && valid_cross_wi_refusal(
                         id,
                         *timed_out,
@@ -120,6 +131,37 @@ impl OwnedWorkspaceFailure {
             _ => true,
         }
     }
+}
+
+fn valid_arm_reporter(
+    id: &str,
+    timed_out: bool,
+    reason: GroupFailureReason,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: Option<&FailedTestObservation>,
+) -> bool {
+    let Some((observation, status)) = observation.and_then(|observation| {
+        observation
+            .arm_reporter_status
+            .map(|status| (observation, status))
+    }) else {
+        return true;
+    };
+    id == ARM_REPORTER_GROUP
+        && !timed_out
+        && reason == GroupFailureReason::CommandFailed
+        && exit_code == Some(101)
+        && signal.is_none()
+        && observation.fork_join_stage.is_none()
+        && if status == ArmReporterStatus::Parsed {
+            observation.reported_failed_case.is_some()
+                && observation
+                    .libtest_finished_ms
+                    .is_some_and(|ms| ms <= 900_000)
+        } else {
+            observation.reported_failed_case.is_none() && observation.libtest_finished_ms.is_none()
+        }
 }
 
 fn valid_cross_wi_refusal(
@@ -213,6 +255,18 @@ pub(super) fn failed_groups(
         {
             observation.cross_wi_refusal = None;
         }
+        if (!valid_arm_reporter(
+            &known.id,
+            timed_out,
+            reason,
+            exit_code,
+            signal,
+            test_observation.as_ref(),
+        ) || !group["terminationSignal"].is_null())
+            && let Some(observation) = &mut test_observation
+        {
+            observation.arm_reporter_status = None;
+        }
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
             timed_out,
@@ -246,6 +300,7 @@ mod tests {
             test_observation: Some(FailedTestObservation {
                 cargo_finished_ms: Some(u64::MAX),
                 libtest_finished_ms: Some(u64::MAX),
+                arm_reporter_status: None,
                 reported_failed_case: Some(CASE.into()),
                 fork_join_stage: None,
                 git_identity_missing: false,
@@ -279,6 +334,41 @@ mod tests {
         let mut malformed = value;
         malformed["test_observation"]["crossWiRefusal"]["kind"] = json!("private detail");
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
+
+        let arm_row = json!({
+            "phase":"group", "id":ARM_REPORTER_GROUP, "timed_out":false,
+            "reason":"command_failed", "exit_code":101, "signal":null,
+            "test_observation":{"cargoFinishedMs":null,"libtestFinishedMs":null,"armReporterStatus":"unregistered_first"},
+        });
+        let wire = format!("{MARKER}{arm_row}");
+        assert!(wire.len() - MARKER.len() <= MAX_DETAIL_BYTES);
+        let accepted = OwnedWorkspaceFailure::parse(&wire).unwrap();
+        assert_eq!(serde_json::to_value(accepted).unwrap(), arm_row);
+        assert!(!wire.contains("reportedFailedCase"));
+        for (key, foreign) in [
+            ("id", json!("cockpit-cli/bin/foreign")),
+            ("timed_out", json!(true)),
+            ("reason", json!("timeout")),
+            ("signal", json!(9)),
+            ("exit_code", json!(0)),
+        ] {
+            let mut rejected = arm_row.clone();
+            rejected[key] = foreign;
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_none());
+        }
+        for state in ["parsed", "arbitrary child detail"] {
+            let mut rejected = arm_row.clone();
+            rejected["test_observation"]["armReporterStatus"] = json!(state);
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_none());
+        }
+        let mut rejected = arm_row;
+        rejected["test_observation"]["reportedFailedCase"] = json!(
+            "workspace_package_runner::progress::arm_failure::tests::arm_owned_reporter_validates_serial_first_enrolled_case"
+        );
+        rejected["test_observation"]["libtestFinishedMs"] = json!(1200);
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_none());
+        rejected["test_observation"]["armReporterStatus"] = json!("parsed");
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_some());
     }
 
     #[test]

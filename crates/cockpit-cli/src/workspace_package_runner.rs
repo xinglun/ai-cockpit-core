@@ -877,7 +877,7 @@ fn execute_inner_until(
                 let mut observation = progress::failure_observation(stdout, stderr);
                 #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
                 if host == "aarch64-unknown-linux-gnu"
-                    && group.id == "cockpit-cli/bin/ai-cockpit"
+                    && group.id == progress::ARM_REPORTER_GROUP
                     && group.package == "cockpit-cli"
                     && group.kind == "bin"
                     && group.name == "ai-cockpit"
@@ -897,11 +897,16 @@ fn execute_inner_until(
                         && !timed_out
                         && record.exit_code == Some(101)
                         && record.termination_signal.is_none()
-                        && let Some((reported, elapsed_ms)) =
-                            progress::arm_failure::observe(stdout, stderr)
                     {
-                        observation.reported_failed_case = Some(reported.to_owned());
-                        observation.libtest_finished_ms = Some(elapsed_ms);
+                        let status = match progress::arm_failure::observe(stdout, stderr) {
+                            Ok((reported, elapsed_ms)) => {
+                                observation.reported_failed_case = Some(reported.to_owned());
+                                observation.libtest_finished_ms = Some(elapsed_ms);
+                                progress::ArmReporterStatus::Parsed
+                            }
+                            Err(status) => status,
+                        };
+                        observation.arm_reporter_status = Some(status);
                     }
                 }
                 observation.attach_cross_wi_refusal(progress::CompletedFailureCapture {

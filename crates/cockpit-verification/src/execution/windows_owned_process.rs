@@ -230,6 +230,20 @@ pub fn output_windows_command_until(
     deadline: Instant,
     max_bytes_per_stream: NonZeroUsize,
 ) -> io::Result<Output> {
+    output_windows_command_until_with_limits(
+        command,
+        deadline,
+        max_bytes_per_stream,
+        max_bytes_per_stream,
+    )
+}
+
+pub fn output_windows_command_until_with_limits(
+    command: &mut Command,
+    deadline: Instant,
+    stdout_limit: NonZeroUsize,
+    stderr_limit: NonZeroUsize,
+) -> io::Result<Output> {
     let mut child = DeadlineChild::spawn(
         command
             .stdin(Stdio::null())
@@ -243,7 +257,7 @@ pub fn output_windows_command_until(
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("missing owned Windows stdout"))?,
-        max_bytes_per_stream,
+        stdout_limit,
     )?;
     let stderr = bounded_drain(
         child
@@ -251,7 +265,7 @@ pub fn output_windows_command_until(
             .stderr
             .take()
             .ok_or_else(|| io::Error::other("missing owned Windows stderr"))?,
-        max_bytes_per_stream,
+        stderr_limit,
     )?;
     let status = child.wait(deadline)?;
     Ok(Output {

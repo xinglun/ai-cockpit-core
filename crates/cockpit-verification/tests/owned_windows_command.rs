@@ -31,6 +31,7 @@ fn owned_command_fixture() {
             std::thread::sleep(Duration::from_secs(60));
         }
         Ok("success") => println!("owned command completed"),
+        Ok("stderr") => eprintln!("owned diagnostic stderr exceeds the fixture ceiling"),
         _ => {}
     }
 }
@@ -110,4 +111,22 @@ fn native_git_probe_style_capture_refuses_a_truncated_stream() {
         std::num::NonZeroUsize::MIN,
     );
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+    use cockpit_verification::windows_owned_process::output_windows_command_until_with_limits;
+    let cap = std::num::NonZeroUsize::new(4096).unwrap();
+    let stdout_only = output_windows_command_until_with_limits(
+        &mut fixture_command("success"),
+        Instant::now() + Duration::from_secs(10),
+        cap,
+        std::num::NonZeroUsize::MIN,
+    )
+    .unwrap();
+    assert!(stdout_only.status.success() && stdout_only.stderr.is_empty());
+    let over_stderr = output_windows_command_until_with_limits(
+        &mut fixture_command("stderr"),
+        Instant::now() + Duration::from_secs(10),
+        cap,
+        std::num::NonZeroUsize::MIN,
+    );
+    assert_eq!(over_stderr.unwrap_err().kind(), io::ErrorKind::InvalidData);
 }

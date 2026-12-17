@@ -36,6 +36,9 @@ const TRUSTED_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs",
     "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
     "crates/cockpit-verification/src/workflow_structure/windows_native_failure.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/local_entry.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/platform_suite.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/windows_target_catalog.rs",
     "crates/cockpit-cli/src/ci_failure_record.rs",
     "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs",
     "crates/cockpit-verification/src/execution/windows_owned_process.rs",
@@ -539,6 +542,10 @@ mod tests {
             "crates/cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs",
             "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
             "crates/cockpit-verification/src/workflow_structure/windows_native_failure.rs",
+            "crates/cockpit-verification/src/execution/windows_owned_process.rs",
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/local_entry.rs",
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/platform_suite.rs",
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/windows_target_catalog.rs",
         ] {
             let input = root.0.join(path);
             fs::create_dir_all(input.parent().unwrap()).unwrap();

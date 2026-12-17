@@ -614,6 +614,7 @@ mod tests {
                 crate::workspace_package_runner::progress::FailedTestObservation {
                     cargo_finished_ms: Some(18),
                     libtest_finished_ms: Some(23),
+                    arm_reporter_status: None,
                     reported_failed_case: Some(CASE.into()),
                     fork_join_stage: None,
                     git_identity_missing: false,
