@@ -2,6 +2,8 @@
 mod local_role_batch;
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
+#[path = "../../crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs"]
+mod mac_phase_status;
 #[path = "workflow-tools/mac_rust_tools.rs"]
 mod mac_rust_tools;
 #[path = "workflow-tools/quality_summary.rs"]
@@ -30,7 +32,12 @@ const TRUSTED_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/zip_directory.rs",
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/no_warnings.rs",
+    "crates/cockpit-cli/src/no_warnings/windows_agent_phase.rs",
+    "crates/cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs",
+    "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
+    "crates/cockpit-verification/src/workflow_structure/windows_native_failure.rs",
     "crates/cockpit-cli/src/ci_failure_record.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs",
     "crates/cockpit-verification/src/execution/windows_owned_process.rs",
 ];
 const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
@@ -510,6 +517,11 @@ mod tests {
         fs::write(root.0.join(".gitignore"), "ignored-build.rs\n").unwrap();
         let input = tools.join("Cargo.toml");
         fs::write(&input, "immutable input\n").unwrap();
+        let shared_status = root.0.join(
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs",
+        );
+        fs::create_dir_all(shared_status.parent().unwrap()).unwrap();
+        fs::write(&shared_status, "immutable phase input\n").unwrap();
         git(&["init", "-q"]);
         git(&["add", "."]);
         git(&[
@@ -522,6 +534,29 @@ mod tests {
             "workflow",
         ]);
         let expected = git(&["rev-parse", "HEAD"]);
+        for path in [
+            "crates/cockpit-cli/src/no_warnings/windows_agent_phase.rs",
+            "crates/cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs",
+            "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
+            "crates/cockpit-verification/src/workflow_structure/windows_native_failure.rs",
+        ] {
+            let input = root.0.join(path);
+            fs::create_dir_all(input.parent().unwrap()).unwrap();
+            fs::write(
+                &input,
+                "unexpected synthetic Windows dependency
+",
+            )
+            .unwrap();
+            assert!(
+                verify_source(&root.0, &expected)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not clean"),
+                "{path}",
+            );
+            fs::remove_file(input).unwrap();
+        }
         fs::write(root.0.join("candidate-source"), "outside trusted paths").unwrap();
         assert!(verify_source(&root.0, &expected).is_ok());
         assert!(
@@ -538,6 +573,17 @@ mod tests {
                 .contains("not clean")
         );
         git(&["restore", "tests/ci/gate-plan-artifact/Cargo.toml"]);
+        fs::write(&shared_status, "changed shared phase input\n").unwrap();
+        assert!(
+            verify_source(&root.0, &expected)
+                .unwrap_err()
+                .to_string()
+                .contains("not clean")
+        );
+        git(&[
+            "restore",
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs",
+        ]);
         fs::write(tools.join("ignored-build.rs"), "unexpected build input").unwrap();
         assert!(
             verify_source(&root.0, &expected)

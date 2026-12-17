@@ -1,7 +1,10 @@
+mod mac_phase_status;
+
 use super::LocalNativeRequest;
 use anyhow::{Context, Result, ensure};
 use cockpit_core::Digest;
 use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
+use mac_phase_status::{MacPhaseFailure, decode_mac_phase_status};
 use std::{
     env,
     path::Path,
@@ -172,14 +175,44 @@ pub(super) fn execute(
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
-    if !mac
-        && !output.status.success()
-        && let Some(record) = output.status.code().and_then(
-            cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Failure::decode,
-        )
-        && let Some(line) = record.line()
+    if !output.status.success()
+        && let Some(line) = mac_phase_failure_line(mac, output.status.code())
+        && Instant::now() < deadline
+        && verify().is_ok()
+        && Instant::now() < deadline
     {
         eprintln!("{line}");
+    }
+    if !mac
+        && !output.status.success()
+        && let Some(code) = output.status.code()
+    {
+        use cockpit_verification::workflow_structure::windows_native_checks::suite_failure::{
+            AgentAdapterContext, Failure,
+        };
+        let context = AgentAdapterContext::decode(code);
+        if let Some(line) = Failure::decode(code)
+            .or_else(|| context.map(AgentAdapterContext::failure))
+            .and_then(Failure::line)
+        {
+            eprintln!("{line}");
+        }
+        if let Some(context) = context {
+            use cockpit_verification::workflow_structure::windows_native_checks::agent_adapter_phase::Phase;
+            use std::io::Write as _;
+            let phase = match context.phase() {
+                Some(Phase::Compile) => "cargo_compile_failure_marker_observed",
+                Some(Phase::Test) => "failed_test_suite_terminal_observed",
+                None => "unknown",
+            };
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "release_tests_windows_check_context_v1 role=boundaries check=2 slots={} cargo_jobs={} rustflags_present={} test_phase={phase}",
+                context.slot_count(),
+                context.cargo_jobs(),
+                context.rustflags_present(),
+            );
+        }
     }
     ensure!(
         output.status.success(),
@@ -237,6 +270,21 @@ pub(super) fn execute(
     }))
 }
 
+fn mac_phase_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
+    if !mac {
+        return None;
+    }
+    let (phase, kind) = decode_mac_phase_status(status)?;
+    let kind = match kind {
+        MacPhaseFailure::ReturnedNonzero => "phase_returned_nonzero",
+        MacPhaseFailure::PhaseError => "phase_error",
+    };
+    Some(format!(
+        "mac_native_test_only phase={} outcome={kind}",
+        phase.name()
+    ))
+}
+
 pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsString> {
     let mut paths = vec![
         request
@@ -285,4 +333,37 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+#[cfg(test)]
+pub(in super::super) fn assert_mac_phase_diagnostics_require_bound_direct_failure_status() {
+    let expected = [
+        "precompile",
+        "plan",
+        "scanner",
+        "roles",
+        "cleanup",
+        "aggregate",
+    ];
+    for (index, phase) in expected.into_iter().enumerate() {
+        for (offset, kind) in [(0, "phase_returned_nonzero"), (1, "phase_error")] {
+            let code = Some(160 + index as i32 * 2 + offset);
+            assert_eq!(
+                mac_phase_failure_line(true, code).as_deref(),
+                Some(format!("mac_native_test_only phase={phase} outcome={kind}").as_str())
+            );
+            assert_eq!(mac_phase_failure_line(false, code), None);
+        }
+    }
+    for code in [
+        None,
+        Some(0),
+        Some(1),
+        Some(159),
+        Some(172),
+        Some(255),
+        Some(i32::MIN),
+    ] {
+        assert_eq!(mac_phase_failure_line(true, code), None);
+    }
 }

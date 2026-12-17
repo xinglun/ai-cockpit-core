@@ -1,6 +1,9 @@
 #[path = "windows_native_failure.rs"]
 pub mod suite_failure;
 
+#[path = "windows_agent_adapter_failure_phase.rs"]
+pub mod agent_adapter_phase;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowsRole {
     Boundaries,
@@ -18,6 +21,9 @@ pub struct WindowsCheck {
 
 pub const MAX_WINDOWS_NATIVE_SUITE_MINUTES: u16 = 75;
 
+const AGENT_ADAPTER_BOUNDARIES_NAME: &str = "verify Windows agent adapter boundaries";
+use agent_adapter_phase::ARGV as AGENT_ADAPTER_BOUNDARIES_ARGV;
+
 pub const CHECKS: &[WindowsCheck] = &[
     WindowsCheck {
         name: "verify Windows zero-warning workspace Clippy",
@@ -34,9 +40,9 @@ pub const CHECKS: &[WindowsCheck] = &[
         require_test_result: false,
     },
     WindowsCheck {
-        name: "verify Windows agent adapter boundaries",
+        name: AGENT_ADAPTER_BOUNDARIES_NAME,
         role: WindowsRole::Boundaries,
-        arguments: "test --locked -p cockpit-agent --all-targets",
+        arguments: AGENT_ADAPTER_BOUNDARIES_ARGV,
         isolate_git: false,
         require_test_result: false,
     },

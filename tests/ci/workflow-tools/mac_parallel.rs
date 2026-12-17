@@ -1,8 +1,14 @@
-use super::*;
+use super::{
+    mac_phase_status::{
+        MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacPhase, MacPhaseFailure, decode_mac_phase_status,
+    },
+    *,
+};
 
 #[cfg(test)]
 #[test]
 fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it() {
+    use std::cell::RefCell;
     let expected = [
         "precompile",
         "plan",
@@ -11,25 +17,89 @@ fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it(
         "cleanup",
         "aggregate",
     ];
-    for failed in 0..expected.len() {
-        let mut visited = Vec::new();
-        let result = run_test_only_mac_sequence(|phase| {
-            visited.push(phase);
-            Ok(if phase == expected[failed] { 9 } else { 0 })
-        });
-        assert_eq!(result.unwrap(), 9);
-        assert_eq!(visited, expected[..=failed]);
+    for (index, expected_phase) in expected.into_iter().enumerate() {
+        for (kind, nested) in [
+            (MacPhaseFailure::ReturnedNonzero, Ok(160 + index as i32)),
+            (MacPhaseFailure::PhaseError, Err("synthetic phase error")),
+        ] {
+            let visited = RefCell::new(Vec::new());
+            let code = run_test_only_mac_sequence(
+                || Ok(()),
+                |phase| {
+                    visited.borrow_mut().push(phase.name());
+                    if phase.name() != expected_phase {
+                        return Ok(0);
+                    }
+                    nested.map_err(Into::into)
+                },
+                || {
+                    visited.borrow_mut().push("final");
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                decode_mac_phase_status(Some(code)),
+                Some((MAC_PHASES[index], kind))
+            );
+            let mut expected_visited = expected[..=index].to_vec();
+            if kind == MacPhaseFailure::ReturnedNonzero {
+                expected_visited.push("final");
+            }
+            assert_eq!(*visited.borrow(), expected_visited);
+            assert_eq!(
+                mac_test_only_success_line(code, "candidate", "tree", "host"),
+                None
+            );
+        }
     }
-    let mut visited = Vec::new();
+    let visited = RefCell::new(Vec::new());
     assert_eq!(
-        run_test_only_mac_sequence(|phase| {
-            visited.push(phase);
-            Ok(0)
-        })
+        run_test_only_mac_sequence(
+            || Ok(()),
+            |phase| {
+                visited.borrow_mut().push(phase.name());
+                Ok(0)
+            },
+            || {
+                visited.borrow_mut().push("final");
+                Ok(())
+            },
+        )
         .unwrap(),
         0
     );
-    assert_eq!(visited, expected);
+    assert_eq!(
+        *visited.borrow(),
+        [expected.as_slice(), &["final"]].concat()
+    );
+
+    assert_eq!(
+        mac_test_only_success_line(0, "candidate", "tree", "host").as_deref(),
+        Some(
+            "mac_native_test_only class=local_phase_observation candidate=candidate tree=tree target=host phases=6 formal_receipt=false"
+        )
+    );
+    for fail_pre in [false, true] {
+        let result = run_test_only_mac_sequence(
+            || {
+                if fail_pre {
+                    Err("pre fence".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                assert!(!fail_pre);
+                Ok(0)
+            },
+            || Err("final fence".into()),
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            if fail_pre { "pre fence" } else { "final fence" }
+        );
+    }
 }
 
 #[cfg(test)]
@@ -58,20 +128,33 @@ fn test_only_cleanup_passes_candidate_argument_without_minting_provider_or_outco
     }
 }
 
-fn run_test_only_mac_sequence(mut phase: impl FnMut(&'static str) -> Result<i32>) -> Result<i32> {
-    for name in [
-        "precompile",
-        "plan",
-        "scanner",
-        "roles",
-        "cleanup",
-        "aggregate",
-    ] {
-        let code = phase(name)?;
-        if code != 0 {
-            return Ok(code);
+fn mac_phase_failure_status(phase: MacPhase, failure: MacPhaseFailure) -> Result<i32> {
+    let mut statuses = MAC_PHASE_FAILURE_STATUSES;
+    statuses
+        .find(|status| decode_mac_phase_status(Some(*status)) == Some((phase, failure)))
+        .ok_or_else(|| "unmapped native Mac phase failure".into())
+}
+
+fn run_test_only_mac_sequence(
+    mut before_phase: impl FnMut() -> Result<()>,
+    mut phase: impl FnMut(MacPhase) -> Result<i32>,
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<i32> {
+    for name in MAC_PHASES {
+        before_phase()?;
+        match phase(name) {
+            Ok(0) => {}
+            Ok(_) => {
+                finish()?;
+                return mac_phase_failure_status(name, MacPhaseFailure::ReturnedNonzero);
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return mac_phase_failure_status(name, MacPhaseFailure::PhaseError);
+            }
         }
     }
+    finish()?;
     Ok(0)
 }
 
@@ -159,27 +242,37 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
         Ok(())
     };
     verify()?;
-    let code = run_test_only_mac_sequence(|phase| {
-        verify()?;
-        let code = match phase {
-            "precompile" => mac_precompile_inner(Some(candidate)),
-            "plan" => authority_inner(Some(candidate)),
-            "scanner" => scanner(),
-            "roles" => local_roles(),
-            "cleanup" => mac_cleanup_inner(Some(candidate)),
-            "aggregate" => aggregate_inner(Some(candidate)),
-            _ => Err("unknown Mac tests-only phase".into()),
-        }?;
-        println!("mac_native_test_only phase={phase} exit={code}");
-        Ok(code)
-    })?;
-    verify()?;
-    if code == 0 {
-        println!(
-            "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
-        );
+    let code = run_test_only_mac_sequence(
+        &verify,
+        |phase| {
+            let code = match phase {
+                MacPhase::Precompile => mac_precompile_inner(Some(candidate)),
+                MacPhase::Plan => authority_inner(Some(candidate)),
+                MacPhase::Scanner => scanner(),
+                MacPhase::Roles => local_roles(),
+                MacPhase::Cleanup => mac_cleanup_inner(Some(candidate)),
+                MacPhase::Aggregate => aggregate_inner(Some(candidate)),
+            }?;
+            println!("mac_native_test_only phase={} exit={code}", phase.name());
+            Ok(code)
+        },
+        &verify,
+    )?;
+    if let Some(line) = mac_test_only_success_line(code, candidate, tree, target) {
+        println!("{line}");
     }
     Ok(code)
+}
+
+fn mac_test_only_success_line(
+    code: i32,
+    candidate: &str,
+    tree: &str,
+    target: &str,
+) -> Option<String> {
+    (code == 0).then(|| format!(
+        "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
+    ))
 }
 
 fn require_success(command: &mut Command) -> Result<()> {

@@ -6,6 +6,7 @@ use std::process::Command;
 
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 const WORKFLOW: &str = ".github/workflows/ci.yml";
+const RELEASE_VERIFICATION_WORKFLOW: &str = ".github/workflows/release-verification.yml";
 
 fn head(root: &std::path::Path) -> String {
     let result = Command::new("git")
@@ -42,6 +43,10 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         (
             ".github/workflows/verification-ci.yml",
             include_bytes!("../../../../.github/workflows/verification-ci.yml").as_slice(),
+        ),
+        (
+            RELEASE_VERIFICATION_WORKFLOW,
+            include_bytes!("../../../../.github/workflows/release-verification.yml").as_slice(),
         ),
         (
             ".github/actions/dependency-audit/action.yml",
@@ -206,6 +211,12 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
     const NEGATIVE_FN: &str = "fn a_descriptive_plan_cannot_authorize_even_with_no_pending_checks(";
     for (path, removed, replacement, diagnostic) in [
         (
+            RELEASE_VERIFICATION_WORKFLOW,
+            "",
+            "",
+            "stale workflow execution registration: .github/workflows/release-verification.yml:",
+        ),
+        (
             MANIFEST,
             "\"repository_precheck::candidate_effects::tests::candidate_completion_distinguishes_local_from_pending_native_evidence\",",
             "",
@@ -288,6 +299,17 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             !stdout.contains("plan (not evidence)") && !stdout.contains("gate passed:"),
             "{stdout}"
         );
+        if path == RELEASE_VERIFICATION_WORKFLOW {
+            let source_lane = format!("{diagnostic}release_verification_tests:");
+            for position in 1..=6 {
+                assert!(
+                    stderr
+                        .lines()
+                        .any(|line| line.ends_with(&format!("{source_lane}{position}"))),
+                    "{stderr}"
+                );
+            }
+        }
         git(&root, &["reset", "--hard", &candidate]);
     }
 

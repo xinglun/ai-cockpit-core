@@ -51,6 +51,14 @@ fn main() {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    if args
+        .peek()
+        .is_some_and(|arg| arg == no_warnings::windows_agent_adapter_failure_phase::WARNING_MODE)
+    {
+        std::process::exit(no_warnings::run_scoped(args, true));
+    }
+
     if args
         .peek()
         .is_some_and(|argument| argument == "check-command")

@@ -53,7 +53,7 @@ fn main() {
             );
             std::process::exit(2);
         };
-        let marker = std::sync::atomic::AtomicI32::new(i32::MAX);
+        let marker = windows_native_runner::OwnerFailure::new();
         match windows_native_runner::observe_test_only(
             std::path::Path::new(repository),
             std::path::Path::new(scratch),
@@ -65,16 +65,7 @@ fn main() {
             Ok(()) => std::process::exit(0),
             Err(error) => {
                 eprintln!("{error:#}");
-                let observed = marker.load(std::sync::atomic::Ordering::Relaxed);
-                let code = if windows_native_checks::suite_failure::Failure::decode(observed)
-                    .and_then(windows_native_checks::suite_failure::Failure::line)
-                    .is_some()
-                {
-                    observed
-                } else {
-                    1
-                };
-                std::process::exit(code);
+                std::process::exit(marker.exit_code());
             }
         }
     }

@@ -8,6 +8,11 @@ use std::{
     time::Instant,
 };
 
+#[cfg(any(
+    all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+    test
+))]
+pub(super) mod arm_failure;
 mod libtest;
 
 const PATH: &str = "target/repository-gate-diagnostics/workspace-package-progress.log";
