@@ -1,7 +1,9 @@
 use cockpit_verification::{
     cargo_suite_evidence,
     verification_case_catalog::{VERIFICATION_CASES, VerificationPlatform},
-    workflow_structure::validate_verification_dispatch_workflow,
+    workflow_structure::{
+        WorkflowFile, validate_verification_dispatch_workflow, validate_workflow_structure,
+    },
 };
 use std::{fs, path::Path, process::Command};
 
@@ -9,7 +11,21 @@ const WORKFLOW: &str = include_str!("../../../.github/workflows/verification-ci.
 
 #[test]
 fn verification_workflow_refuses_drift_in_triggers_authority_commands_and_artifacts() {
+    let source_policy =
+        |source: &str| validate_workflow_structure(source, WorkflowFile::Workflow, Some("1.100.1"));
+    source_policy(WORKFLOW).unwrap();
     validate_verification_dispatch_workflow(WORKFLOW).unwrap();
+    let multiline = WORKFLOW.replacen(
+        "run: cargo fetch --locked",
+        "run: |\n          cargo fetch --locked\n          cargo build --locked",
+        1,
+    );
+    assert_ne!(WORKFLOW, multiline);
+    assert!(
+        source_policy(&multiline)
+            .unwrap_err()
+            .contains("workflow run must contain exactly one native command")
+    );
     let manifest = cockpit_verification::gate_plan::load_manifest(
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
     )
@@ -52,8 +68,18 @@ fn verification_workflow_refuses_drift_in_triggers_authority_commands_and_artifa
         ),
         ("          - linux-cross-wi", "          - unknown"),
         (
-            "run: '\"$DISPATCHER\" execute'",
-            "run: 'cargo test --workspace'",
+            "working-directory: controller",
+            "working-directory: candidate",
+        ),
+        ("-- admit", "-- execute"),
+        ("-- execute", "-- admit"),
+        (
+            "${{ runner.temp }}/verification-controller",
+            "${{ runner.temp }}/candidate-target",
+        ),
+        (
+            "run: cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- execute",
+            "run: cargo test --locked --workspace",
         ),
         (
             "          REQUEST_SOURCE_SHA:",

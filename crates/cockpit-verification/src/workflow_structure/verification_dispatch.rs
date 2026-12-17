@@ -30,25 +30,26 @@ fn action(step: &Node<'_>, name: &str, action: &str, args: &[(&str, &str)]) -> R
 
 fn dispatch(step: &Node<'_>, execute: bool) -> Result<(), String> {
     let step = step.map()?;
-    let mut exact = vec![("shell", "bash")];
+    let mut exact = vec![("working-directory", "controller")];
     if execute {
         exact.extend([
             ("name", "Execute only the selected diagnostic case"),
             ("id", "diagnostic"),
-            ("run", "\"$DISPATCHER\" execute"),
+            ("run", "cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- execute"),
         ]);
     } else {
         exact.extend([
             ("name", "Admit exact diagnostic request"),
-            ("run", "\"$DISPATCHER\" admit"),
+            ("run", "cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- admit"),
         ]);
     }
     shape(step, &exact, &["env"])?;
     let mut env = vec![
         (
-            "DISPATCHER",
-            "${{ runner.temp }}/verification-controller/debug/${{ runner.os == 'Windows' && 'cockpit-verification-dispatch.exe' || 'cockpit-verification-dispatch' }}",
+            "CARGO_TARGET_DIR",
+            "${{ runner.temp }}/verification-controller",
         ),
+        ("RUSTFLAGS", "-D warnings"),
         ("CONTROLLER_ROOT", "${{ github.workspace }}/controller"),
         ("EXPECTED_WORKFLOW_SHA", "${{ github.workflow_sha }}"),
         ("REQUEST_SOURCE_SHA", "${{ inputs.source_sha }}"),
@@ -119,7 +120,7 @@ pub fn validate_verification_dispatch_workflow(source: &str) -> Result<(), Strin
         ],
         &["steps"],
     )?;
-    let [control, rust, build, admit, candidate, execute, upload] =
+    let [control, rust, fetch, admit, candidate, execute, upload] =
         field(verify, "steps")?.seq()?
     else {
         return Err("verification workflow must have its seven bound ordered steps".into());
@@ -143,28 +144,12 @@ pub fn validate_verification_dispatch_workflow(source: &str) -> Result<(), Strin
         "dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772",
         &[("toolchain", "1.100.1")],
     )?;
-    let build = build.map()?;
     shape(
-        build,
+        fetch.map()?,
         &[
-            ("name", "Build trusted verification dispatcher"),
-            ("shell", "bash"),
+            ("name", "Fetch locked controller dependencies"),
             ("working-directory", "controller"),
-            (
-                "run",
-                "cargo fetch --locked\ncargo build --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch\n",
-            ),
-        ],
-        &["env"],
-    )?;
-    shape(
-        field(build, "env")?.map()?,
-        &[
-            (
-                "CARGO_TARGET_DIR",
-                "${{ runner.temp }}/verification-controller",
-            ),
-            ("RUSTFLAGS", "-D warnings"),
+            ("run", "cargo fetch --locked"),
         ],
         &[],
     )?;

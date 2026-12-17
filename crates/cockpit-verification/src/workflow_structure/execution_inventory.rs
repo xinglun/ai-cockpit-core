@@ -355,7 +355,7 @@ mod tests {
         );
 
         let (before, build_and_rest) = source
-            .split_once("      - name: Build trusted verification dispatcher")
+            .split_once("      - name: Fetch locked controller dependencies")
             .unwrap();
         let (build_body, admit_and_rest) = build_and_rest
             .split_once("      - name: Admit exact diagnostic request")
@@ -364,7 +364,7 @@ mod tests {
             .split_once("      - name: Checkout exact same-repository candidate")
             .unwrap();
         let reordered = format!(
-            "{before}      - name: Admit exact diagnostic request{admit_body}      - name: Build trusted verification dispatcher{build_body}      - name: Checkout exact same-repository candidate{after}"
+            "{before}      - name: Admit exact diagnostic request{admit_body}      - name: Fetch locked controller dependencies{build_body}      - name: Checkout exact same-repository candidate{after}"
         );
         let error = check(&observed(&reordered), &declared).unwrap_err();
         for index in [3, 4] {
