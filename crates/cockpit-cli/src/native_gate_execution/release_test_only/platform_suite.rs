@@ -4,7 +4,7 @@ use super::LocalNativeRequest;
 use anyhow::{Context, Result, ensure};
 use cockpit_core::Digest;
 use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
-use mac_phase_status::{MacPhaseFailure, decode_mac_phase_status};
+use mac_phase_status::{MacPhase, MacPhaseFailure, MacRoleFailure, decode_mac_phase_status};
 use std::{
     env,
     path::Path,
@@ -182,6 +182,9 @@ pub(super) fn execute(
         && Instant::now() < deadline
     {
         eprintln!("{line}");
+        if let Some(context) = mac_role_failure_line(mac, output.status.code()) {
+            eprintln!("{context}");
+        }
     }
     if !mac
         && !output.status.success()
@@ -274,7 +277,9 @@ fn mac_phase_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
     if !mac {
         return None;
     }
-    let (phase, kind) = decode_mac_phase_status(status)?;
+    let (phase, kind) = decode_mac_phase_status(status).or_else(|| {
+        MacRoleFailure::decode(status).map(|_| (MacPhase::Roles, MacPhaseFailure::PhaseError))
+    })?;
     let kind = match kind {
         MacPhaseFailure::ReturnedNonzero => "phase_returned_nonzero",
         MacPhaseFailure::PhaseError => "phase_error",
@@ -282,6 +287,16 @@ fn mac_phase_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
     Some(format!(
         "mac_native_test_only phase={} outcome={kind}",
         phase.name()
+    ))
+}
+
+fn mac_role_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
+    if !mac {
+        return None;
+    }
+    let (_, role, branch) = MacRoleFailure::decode(status)?.wire();
+    Some(format!(
+        "mac_native_test_only_role_failure role={role} branch={branch} lane=unknown nested_cause=unknown"
     ))
 }
 
@@ -355,15 +370,36 @@ pub(in super::super) fn assert_mac_phase_diagnostics_require_bound_direct_failur
             assert_eq!(mac_phase_failure_line(false, code), None);
         }
     }
+    for (code, role, branch) in [
+        (172, "none", "roles_scratch_prepare"),
+        (173, "none", "roles_scratch_cleanup"),
+        (174, "libraries-docs", "role_work_prepare"),
+        (179, "harness-a", "role_dispatch_io"),
+        (180, "harness-a", "role_child_nonzero"),
+        (185, "harness-b", "role_result_promote"),
+    ] {
+        let status = Some(code);
+        assert_eq!(
+            mac_phase_failure_line(true, status).as_deref(),
+            Some("mac_native_test_only phase=roles outcome=phase_error"),
+        );
+        assert_eq!(
+            mac_role_failure_line(true, status).as_deref(),
+            Some(format!("mac_native_test_only_role_failure role={role} branch={branch} lane=unknown nested_cause=unknown").as_str()),
+        );
+        assert_eq!(mac_phase_failure_line(false, status), None);
+        assert_eq!(mac_role_failure_line(false, status), None);
+    }
     for code in [
         None,
         Some(0),
         Some(1),
         Some(159),
-        Some(172),
+        Some(186),
         Some(255),
         Some(i32::MIN),
     ] {
         assert_eq!(mac_phase_failure_line(true, code), None);
+        assert_eq!(mac_role_failure_line(true, code), None);
     }
 }

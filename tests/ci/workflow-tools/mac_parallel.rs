@@ -1,9 +1,68 @@
 use super::{
     mac_phase_status::{
-        MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacPhase, MacPhaseFailure, decode_mac_phase_status,
+        MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacPhase, MacPhaseFailure, MacRole, MacRoleFailure,
+        MacRoleStep, decode_mac_phase_status,
     },
     *,
 };
+
+#[cfg(test)]
+#[test]
+fn test_only_mac_roles_metadata_uses_only_locally_owned_branches() {
+    let dispatch =
+        role_dispatch_outcome(Err("synthetic missing role process".into()), false).unwrap_err();
+    assert_eq!(dispatch.0, Some(MacRoleStep::Dispatch));
+    for code in [1, 101, 172, 185] {
+        let rejected = role_dispatch_outcome(Ok(code), true).unwrap_err();
+        assert_eq!(rejected.0, Some(MacRoleStep::ChildNonzero));
+        assert_eq!(
+            rejected.1.to_string(),
+            format!("Mac workflow-owned phase failed: {code}")
+        );
+    }
+    assert!(role_dispatch_outcome(Ok(0), true).is_ok());
+    assert_eq!(role_dispatch_outcome(Ok(143), false).unwrap_err().0, None);
+    for (scope, phase) in [
+        (Some(MacRoleFailure::Setup), MacPhase::Roles),
+        (Some(MacRoleFailure::Cleanup), MacPhase::Roles),
+        (
+            Some(MacRoleFailure::Role(
+                MacRole::HarnessA,
+                MacRoleStep::ChildNonzero,
+            )),
+            MacPhase::Roles,
+        ),
+        (
+            Some(MacRoleFailure::Role(
+                MacRole::HarnessB,
+                MacRoleStep::Promote,
+            )),
+            MacPhase::Scanner,
+        ),
+        (None, MacPhase::Roles),
+    ] {
+        for diagnostic in [false, true] {
+            let visited = std::cell::RefCell::new(Vec::new());
+            let code = run_test_only_mac_sequence(
+                || Ok(()),
+                |seen| {
+                    visited.borrow_mut().push(seen);
+                    if seen == phase {
+                        return Err(roles_error(diagnostic, scope, "synthetic failure".into()));
+                    }
+                    Ok(0)
+                },
+                || panic!("typed local roles error must not enter finish"),
+            )
+            .unwrap();
+            assert_eq!(visited.borrow().last(), Some(&phase));
+            assert_eq!(
+                MacRoleFailure::decode(Some(code)),
+                scope.filter(|_| diagnostic && phase == MacPhase::Roles),
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 #[test]
@@ -150,7 +209,15 @@ fn run_test_only_mac_sequence(
             }
             Err(error) => {
                 eprintln!("{error}");
-                return mac_phase_failure_status(name, MacPhaseFailure::PhaseError);
+                return match (name, error.downcast_ref::<RolesFailure>()) {
+                    (MacPhase::Roles, Some(owned))
+                        if MacRoleFailure::decode(Some(owned.context.wire().0))
+                            == Some(owned.context) =>
+                    {
+                        Ok(owned.context.wire().0)
+                    }
+                    _ => mac_phase_failure_status(name, MacPhaseFailure::PhaseError),
+                };
             }
         }
     }
@@ -249,7 +316,7 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
                 MacPhase::Precompile => mac_precompile_inner(Some(candidate)),
                 MacPhase::Plan => authority_inner(Some(candidate)),
                 MacPhase::Scanner => scanner(),
-                MacPhase::Roles => local_roles(),
+                MacPhase::Roles => local_roles_inner(true),
                 MacPhase::Cleanup => mac_cleanup_inner(Some(candidate)),
                 MacPhase::Aggregate => aggregate_inner(Some(candidate)),
             }?;
@@ -456,7 +523,53 @@ fn role_command(
     command
 }
 
+#[derive(Debug)]
+struct RolesFailure {
+    context: MacRoleFailure,
+    message: String,
+}
+
+impl std::fmt::Display for RolesFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RolesFailure {}
+
+fn roles_error(
+    diagnostic: bool,
+    context: Option<MacRoleFailure>,
+    error: Box<dyn std::error::Error>,
+) -> Box<dyn std::error::Error> {
+    match (diagnostic, context) {
+        (true, Some(context)) => Box::new(RolesFailure {
+            context,
+            message: error.to_string(),
+        }),
+        _ => error,
+    }
+}
+
+fn role_dispatch_outcome(
+    result: Result<i32>,
+    direct_code_known: bool,
+) -> std::result::Result<(), (Option<MacRoleStep>, Box<dyn std::error::Error>)> {
+    match result {
+        Ok(0) => Ok(()),
+        Ok(code) => Err((
+            direct_code_known.then_some(MacRoleStep::ChildNonzero),
+            format!("Mac workflow-owned phase failed: {code}").into(),
+        )),
+        Err(error) => Err((Some(MacRoleStep::Dispatch), error)),
+    }
+}
+
 pub(super) fn local_roles() -> Result<i32> {
+    local_roles_inner(false)
+}
+
+fn local_roles_inner(diagnostic: bool) -> Result<i32> {
     use std::{num::NonZeroUsize, thread, time::Instant};
 
     let root = path("RUNNER_TEMP")?.canonicalize()?;
@@ -477,42 +590,65 @@ pub(super) fn local_roles() -> Result<i32> {
         "Mac local acceptance slots={slots} threads_per_role={threads} plans=sealed_same_runner"
     );
     let scratch = root.join("mac-role-work");
-    let short_root = create_short_root(Path::new("/tmp"))?;
-    fs::create_dir(&scratch)?;
-    let run_role = |role: &&str| -> Option<String> {
-        let run = || -> Result<()> {
-            let work = scratch.join(role);
-            fs::create_dir(&work)?;
-            let tmp = short_root.join(role);
-            fs::create_dir(&tmp)?;
-            require_success(&mut role_command(
-                &workflow, &work, &tmp, &sealed, role, &jobs,
-            ))?;
-            fs::rename(
-                work.join("mac-role-result"),
-                root.join(format!("mac-role-{role}")),
-            )?;
-            Ok(())
-        };
+    let setup_error = |error| roles_error(diagnostic, Some(MacRoleFailure::Setup), error);
+    let short_root = create_short_root(Path::new("/tmp")).map_err(setup_error)?;
+    fs::create_dir(&scratch).map_err(|error| setup_error(error.into()))?;
+    let run_role = |role: &&str| {
+        let run =
+            || -> std::result::Result<(), (Option<MacRoleStep>, Box<dyn std::error::Error>)> {
+                let work = scratch.join(role);
+                fs::create_dir(&work)
+                    .map_err(|error| (Some(MacRoleStep::Prepare), error.into()))?;
+                let tmp = short_root.join(role);
+                fs::create_dir(&tmp).map_err(|error| (Some(MacRoleStep::Prepare), error.into()))?;
+                let status = role_command(&workflow, &work, &tmp, &sealed, role, &jobs).status();
+                let direct_code_known = status
+                    .as_ref()
+                    .is_ok_and(|terminal| terminal.code().is_some());
+                role_dispatch_outcome(
+                    status.map(exit_code).map_err(Into::into),
+                    direct_code_known,
+                )?;
+                fs::rename(
+                    work.join("mac-role-result"),
+                    root.join(format!("mac-role-{role}")),
+                )
+                .map_err(|error| (Some(MacRoleStep::Promote), error.into()))?;
+                Ok(())
+            };
         let started = Instant::now();
         println!("Mac local role {role} started");
-        let result = run().map_err(|error| error.to_string());
+        let result = run();
         println!(
             "Mac local role {role} finished: elapsed_ms={} passed={}",
             started.elapsed().as_millis(),
             result.is_ok()
         );
-        result.err().map(|error| format!("{role}: {error}"))
+        result.err().map(|(step, error)| {
+            (
+                MacRole::ALL
+                    .into_iter()
+                    .find(|entry| entry.name() == *role)
+                    .and_then(|role| step.map(|step| MacRoleFailure::Role(role, step))),
+                format!("{role}: {error}"),
+            )
+        })
     };
     let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    fs::remove_dir_all(&short_root)?;
+    fs::remove_dir_all(&short_root)
+        .map_err(|error| roles_error(diagnostic, Some(MacRoleFailure::Cleanup), error.into()))?;
     if failed.is_empty() {
         Ok(0)
     } else {
-        Err(failed.join("; ").into())
+        let first = failed[0].0;
+        let details = failed
+            .into_iter()
+            .map(|(_, error)| error)
+            .collect::<Vec<_>>();
+        Err(roles_error(diagnostic, first, details.join("; ").into()))
     }
 }
 
