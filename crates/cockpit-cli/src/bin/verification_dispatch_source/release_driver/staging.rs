@@ -263,7 +263,7 @@ mod tests {
             ),
             ["cockpit-hci-formal"]
         );
-        let inspect = |manifest| {
+        let inspect = |manifest: &cockpit_verification::gate_plan::GateManifest| {
             registered_full_release_native_gates(
                 manifest,
                 &plan_gate_route(manifest, &input).unwrap(),

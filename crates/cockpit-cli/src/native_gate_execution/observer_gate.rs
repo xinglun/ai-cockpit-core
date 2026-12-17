@@ -26,6 +26,27 @@ pub(crate) fn execution_command(
     })
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn execution_command_until(
+    repository: &Path,
+    id: &str,
+    command: &[String],
+    cargo: &Path,
+    cargo_home: &Path,
+    deadline: std::time::Instant,
+) -> Result<Option<Vec<String>>> {
+    build(id, command, || {
+        let rustc = cargo.with_file_name("rustc");
+        ensure!(
+            rustc.is_absolute() && rustc.canonicalize()? == rustc && rustc.is_file(),
+            "scoped process observer requires the pinned Cargo sibling compiler"
+        );
+        crate::workspace_package_runner::native_observer_cargo_config_until(
+            repository, &rustc, cargo_home, deadline,
+        )
+    })
+}
+
 fn build(
     id: &str,
     command: &[String],

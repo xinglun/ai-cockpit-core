@@ -1080,7 +1080,49 @@ fn current_workspace_metadata_until(
 }
 
 pub(crate) fn native_observer_cargo_config(repository: &Path) -> Result<(String, String)> {
-    let host = rustc_host_target()?;
+    observer_cargo_config(repository, rustc_host_target()?, None)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn native_observer_cargo_config_until(
+    repository: &Path,
+    rustc: &Path,
+    cargo_home: &Path,
+    owner_deadline: Instant,
+) -> Result<(String, String)> {
+    let now = Instant::now();
+    anyhow::ensure!(
+        now < owner_deadline,
+        "native observer prerequisite cutoff expired before launch"
+    );
+    let deadline = owner_deadline.min(now + Duration::from_secs(15));
+    let output = observer_rustc_probe(rustc, &["-vV"], deadline)?;
+    let host = parse_rustc_host_target(output)?;
+    let configuration =
+        observer_cargo_config(repository, host, Some((rustc, cargo_home, deadline)))?;
+    anyhow::ensure!(
+        Instant::now() < deadline,
+        "native observer prerequisite cutoff expired"
+    );
+    Ok(configuration)
+}
+
+fn observer_rustc_probe(
+    rustc: &Path,
+    args: &[&str],
+    deadline: Instant,
+) -> Result<std::process::Output> {
+    let mut command = Command::new(rustc);
+    command.args(args);
+    cockpit_agent::run_bounded_probe_until(command, deadline, 64 * 1024, 64 * 1024)
+        .map_err(anyhow::Error::from)
+}
+
+fn observer_cargo_config(
+    repository: &Path,
+    host: String,
+    scoped: Option<(&Path, &Path, Instant)>,
+) -> Result<(String, String)> {
     let runner_variable = format!(
         "CARGO_TARGET_{}_RUNNER",
         host.replace('-', "_").to_ascii_uppercase()
@@ -1092,7 +1134,7 @@ pub(crate) fn native_observer_cargo_config(repository: &Path) -> Result<(String,
     };
     let fixed_observer = repository.join("target/release").join(observer_name);
     let exact_runner_is_string =
-        validate_cargo_runner_configuration(repository, &host, &fixed_observer)?;
+        validate_cargo_runner_configuration(repository, &host, &fixed_observer, scoped)?;
     const DIGEST_VARIABLE: &str = "AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256";
     let configured = std::env::var_os(&runner_variable);
     let (process_observer, subcommand) = match std::env::var_os(DIGEST_VARIABLE) {
@@ -1203,6 +1245,10 @@ fn rustc_host_target() -> Result<String> {
     let output =
         cockpit_agent::run_bounded_probe(command, Duration::from_secs(15), 64 * 1024, 64 * 1024)
             .map_err(|error| anyhow::anyhow!("rustc_host_target: {error}"))?;
+    parse_rustc_host_target(output)
+}
+
+fn parse_rustc_host_target(output: std::process::Output) -> Result<String> {
     if !output.status.success() {
         bail!(
             "rustc host query failed: {}",
@@ -1242,15 +1288,21 @@ fn validate_cargo_runner_configuration(
     repository: &Path,
     host: &str,
     expected_runner: &Path,
+    scoped: Option<(&Path, &Path, Instant)>,
 ) -> Result<bool> {
     let runner = expected_runner
         .to_str()
         .context("process observer runner path must be valid UTF-8")?;
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
-    let output = Command::new(rustc)
-        .args(["--print", "cfg", "--target", host])
-        .output()
-        .context("start rustc target configuration query")?;
+    let args = ["--print", "cfg", "--target", host];
+    let output = if let Some((rustc, _, deadline)) = scoped {
+        observer_rustc_probe(rustc, &args, deadline)?
+    } else {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+        Command::new(rustc)
+            .args(args)
+            .output()
+            .context("start rustc target configuration query")?
+    };
     if !output.status.success() {
         bail!(
             "rustc target configuration query failed: {}",
@@ -1264,15 +1316,19 @@ fn validate_cargo_runner_configuration(
         config_directories.push(path.join(".cargo"));
         directory = path.parent();
     }
-    let cargo_home = std::env::var_os("CARGO_HOME")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|path| !path.is_empty())
-                .map(|home| PathBuf::from(home).join(".cargo"))
-        })
-        .context("resolve Cargo home for runner configuration")?;
+    let cargo_home = if let Some((_, cargo_home, _)) = scoped {
+        cargo_home.to_owned()
+    } else {
+        std::env::var_os("CARGO_HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|path| !path.is_empty())
+                    .map(|home| PathBuf::from(home).join(".cargo"))
+            })
+            .context("resolve Cargo home for runner configuration")?
+    };
     config_directories.push(cargo_home);
     let mut state = CargoRunnerConfigurationState::default();
     for directory in config_directories {

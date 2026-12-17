@@ -321,6 +321,12 @@ fn execute_registered_windows_suites(
     Ok(())
 }
 
+fn accepts_native_suite_budget_seconds(seconds: u64) -> bool {
+    let approved_maximum =
+        u64::from(super::windows_native_checks::MAX_WINDOWS_NATIVE_SUITE_MINUTES) * 60;
+    (1..=approved_maximum).contains(&seconds)
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn observe_test_only(
     repo: &Path,
@@ -338,10 +344,8 @@ pub(super) fn observe_test_only(
         )),
         "Windows test-only suites require native x64 MSVC"
     );
-    let approved_maximum =
-        u64::from(super::windows_native_checks::MAX_WINDOWS_NATIVE_SUITE_MINUTES) * 60;
     ensure!(
-        (1..=approved_maximum).contains(&suite_budget_seconds),
+        accepts_native_suite_budget_seconds(suite_budget_seconds),
         "missing or out-of-policy reviewed Windows native suite budget"
     );
     let deadline = Instant::now()
@@ -469,6 +473,12 @@ mod tests {
     }
     #[test]
     fn windows_deadline_fixtures_are_exact_and_stay_in_the_existing_test_only_boundary_role() {
+        let maximum =
+            u64::from(super::super::windows_native_checks::MAX_WINDOWS_NATIVE_SUITE_MINUTES) * 60;
+        assert!(!accepts_native_suite_budget_seconds(0));
+        assert!(accepts_native_suite_budget_seconds(1));
+        assert!(accepts_native_suite_budget_seconds(maximum));
+        assert!(!accepts_native_suite_budget_seconds(maximum + 1));
         let ordinary = selected_local_windows_checks(false).collect::<Vec<_>>();
         let diagnostic = selected_local_windows_checks(true).collect::<Vec<_>>();
         assert!(

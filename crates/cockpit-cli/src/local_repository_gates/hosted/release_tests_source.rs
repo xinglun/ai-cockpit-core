@@ -7,6 +7,7 @@ use clap::Parser;
 use cockpit_core::Digest;
 use cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND;
 use serde_json::{Value, json};
+use std::os::unix::process::ExitStatusExt;
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -225,6 +226,14 @@ fn captured_child(
     stage: &str,
     deadline: Instant,
 ) -> Result<super::GateExecution> {
+    captured_child_with_signal(command, stage, deadline).map(|(execution, _)| execution)
+}
+
+fn captured_child_with_signal(
+    command: &mut Command,
+    stage: &str,
+    deadline: Instant,
+) -> Result<(super::GateExecution, Option<i32>)> {
     let limit = NonZeroUsize::new(usize::try_from(
         cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES,
     )?)
@@ -232,7 +241,12 @@ fn captured_child(
     let (work_item_timeout, owner_deadline) = source_child_limits(deadline);
     let output =
         session::capture_bounded_until(command, Some(work_item_timeout), owner_deadline, limit);
+    let signal = output
+        .as_ref()
+        .ok()
+        .and_then(|(output, _)| output.status.signal());
     observe_registered_child_terminal(stage, output, Some(deadline))
+        .map(|terminal| (terminal, signal))
 }
 
 fn bounded_child(
@@ -508,6 +522,92 @@ fn require_retirement_observation(stdout: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("registered source Gate stopped at {phase}")]
+struct SourceGateFailure {
+    phase: &'static str,
+    exit_code: Option<i32>,
+    timed_out: Option<bool>,
+    cleanup_uncertain: Option<bool>,
+    interrupted: Option<bool>,
+    signal: Option<i32>,
+}
+
+impl SourceGateFailure {
+    fn unconfirmed(phase: &'static str) -> Self {
+        Self {
+            phase,
+            exit_code: None,
+            timed_out: None,
+            cleanup_uncertain: None,
+            interrupted: None,
+            signal: None,
+        }
+    }
+
+    fn from_owned_output(
+        phase: &'static str,
+        output: &super::GateExecution,
+        signal: Option<i32>,
+    ) -> Self {
+        Self {
+            phase,
+            exit_code: if signal.is_some() {
+                None
+            } else {
+                output.exit_code
+            },
+            signal,
+            timed_out: Some(output.timed_out),
+            cleanup_uncertain: Some(output.cleanup_uncertain),
+            interrupted: Some(output.interrupted),
+        }
+    }
+
+    fn diagnostic(&self) -> Value {
+        json!({
+            "failurePhase":self.phase,"exitCode":self.exit_code,"timedOut":self.timed_out,
+            "cleanupUncertain":self.cleanup_uncertain,"interrupted":self.interrupted,
+            "signal":self.signal,
+        })
+    }
+}
+
+fn checked_registered_source_output(
+    output: super::GateExecution,
+    signal: Option<i32>,
+) -> Result<super::GateExecution> {
+    let failure = if output.cleanup_uncertain {
+        Some("cleanup_uncertain")
+    } else if output.interrupted {
+        Some("interrupted")
+    } else if output.timed_out {
+        Some("child_timeout")
+    } else if signal.is_some() {
+        Some("child_signal")
+    } else {
+        match output.exit_code {
+            Some(0) => None,
+            Some(_) => Some("child_nonzero"),
+            None => Some("child_terminal_unknown"),
+        }
+    };
+    if let Some(phase) = failure {
+        return Err(SourceGateFailure::from_owned_output(phase, &output, signal).into());
+    }
+    Ok(output)
+}
+
+fn source_execution_argv(
+    gate: &GateDefinition,
+    bind_observer: impl FnOnce(&str, &[String]) -> Result<Option<Vec<String>>>,
+) -> Result<Vec<String>> {
+    match bind_observer(&gate.id, &gate.command) {
+        Ok(command) => Ok(command.unwrap_or_else(|| gate.command.clone())),
+        Err(_) => Err(SourceGateFailure::unconfirmed("observer_route").into()),
+    }
+}
+
 fn observe_registered(
     request: &ParentBinding,
     gate: &GateDefinition,
@@ -528,9 +628,20 @@ fn observe_registered(
                 .is_some_and(|program| program == "cargo"),
         "registered source Gate cannot use this worker"
     );
-    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)?;
+    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)
+        .map_err(|_| SourceGateFailure::unconfirmed("pre_dispatch_configuration"))?;
+    let argv = source_execution_argv(gate, |id, canonical| {
+        crate::native_gate_execution::observer_gate::execution_command_until(
+            &request.repo,
+            id,
+            canonical,
+            &request.cargo,
+            &request.cargo_home,
+            deadline,
+        )
+    })?;
     let mut command = Command::new(&request.cargo);
-    command.args(&gate.command[1..]);
+    command.args(&argv[1..]);
     isolated_environment(&mut command, request, path, scratch);
     configure_registered_test_environment(&mut command, gate)?;
     if metadata.is_some() {
@@ -582,40 +693,55 @@ fn observe_registered(
         );
     }
     let mut output = if let Some(metadata) = metadata {
-        let child = captured_child(&mut command, &gate.id, deadline)
+        let (child, signal) = captured_child_with_signal(&mut command, &gate.id, deadline)
             .context(paired_coordination::UnconfirmedSpecializedCleanup)?;
         if child.cleanup_uncertain {
             return Err(paired_coordination::UnconfirmedSpecializedCleanup.into());
         }
-        ensure!(
-            child.exit_code == Some(0) && !child.timed_out && !child.interrupted,
-            "event metadata fixture did not complete under the exact owned Linux terminal"
-        );
-        metadata.confirm(&gate.command, &child.stdout)?;
+        let child = checked_registered_source_output(child, signal)?;
+        metadata
+            .confirm(&gate.command, &child.stdout)
+            .map_err(|_| SourceGateFailure::from_owned_output("event_metadata", &child, None))?;
         child
     } else {
-        bounded_child(&mut command, &gate.id, deadline)?
+        let (child, signal) = captured_child_with_signal(&mut command, &gate.id, deadline)
+            .map_err(|_| SourceGateFailure::unconfirmed("owned_capture_unknown"))?;
+        checked_registered_source_output(child, signal)?
     };
     if gate.id == cockpit_verification::retirement_policy::GATE_ID {
         require_retirement_observation(&output.stdout)?;
     }
-    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)?;
+    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command).map_err(
+        |_| SourceGateFailure::from_owned_output("post_dispatch_configuration", &output, None),
+    )?;
+    let mut warnings = false;
     let result = review_zero_exit_streams(
         &output.stdout,
         &mut output.stderr,
         false,
         |stdout| crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, stdout),
         |_| -> Result<()> { Ok(()) },
-        |combined| !crate::no_warnings::warning_diagnostics(combined).is_empty(),
+        |combined| {
+            warnings = !crate::no_warnings::warning_diagnostics(combined).is_empty();
+            warnings
+        },
     )?;
-    ensure!(
-        result == 0
-            && source_check.map_or_else(
-                || !output.stdout.trim().is_empty() || !output.stderr.trim().is_empty(),
-                |check| check.accepts_stdout(&output.stdout),
-            ),
-        "source diagnostic rejected the registered complete captured streams"
-    );
+    if result != 0 {
+        let phase = if warnings {
+            "warning_stream"
+        } else {
+            "test_execution_unconfirmed"
+        };
+        return Err(SourceGateFailure::from_owned_output(phase, &output, None).into());
+    }
+    if !source_check.map_or_else(
+        || !output.stdout.trim().is_empty() || !output.stderr.trim().is_empty(),
+        |check| check.accepts_stdout(&output.stdout),
+    ) {
+        return Err(
+            SourceGateFailure::from_owned_output("required_output_missing", &output, None).into(),
+        );
+    }
     Ok(json!({
         "id": gate.id, "state": "observed", "exitCode": 0,
         "stdoutDigest": Digest::sha256_bytes(output.stdout.as_bytes()).as_str(),
@@ -633,10 +759,106 @@ fn specialized_source_terminal(gate_id: &str, terminal: Result<Value>) -> Result
         {
             Err(error)
         }
-        Err(_) => Ok(json!({
-            "id":gate_id,"state":"failed","reason":"registered owned terminal refused"
+        Err(error) => Ok(json!({
+            "id":gate_id,"state":"failed","reason":"registered owned terminal refused",
+            "terminalDiagnostic":error.downcast_ref::<SourceGateFailure>()
+                .map_or_else(|| SourceGateFailure::unconfirmed("unknown").diagnostic(), SourceGateFailure::diagnostic),
         })),
     }
+}
+
+#[test]
+fn source_common_reuses_owned_observer_route_and_reports_only_bounded_terminal_facts() {
+    let registry = crate::repository_gate_inventory::parse_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let gate = registry
+        .gates
+        .iter()
+        .find(|gate| gate.id == "ci_process_observer_test_runner")
+        .unwrap();
+    assert_eq!(
+        source_execution_argv(gate, |id, argv| {
+            assert_eq!(id, gate.id);
+            assert_eq!(argv, gate.command);
+            let mut exact = argv.to_vec();
+            exact.splice(
+                2..2,
+                [
+                    "--config".into(),
+                    "bound-observer".into(),
+                    "--target".into(),
+                    "native-host".into(),
+                ],
+            );
+            Ok(Some(exact))
+        })
+        .unwrap()[2..6],
+        ["--config", "bound-observer", "--target", "native-host"]
+    );
+    assert_eq!(
+        source_execution_argv(gate, |_, _| Ok(None)).unwrap(),
+        gate.command
+    );
+    let rejected =
+        source_execution_argv(gate, |_, _| anyhow::bail!("private-raw-config")).unwrap_err();
+    assert_eq!(
+        rejected.downcast_ref::<SourceGateFailure>().unwrap().phase,
+        "observer_route"
+    );
+
+    let expired = crate::workspace_package_runner::native_observer_cargo_config_until(
+        Path::new("/not-used"),
+        Path::new("/must-not-spawn"),
+        Path::new("/not-used"),
+        Instant::now(),
+    )
+    .unwrap_err();
+    assert!(expired.to_string().contains("expired before launch"));
+
+    let fixture = |code, timed_out| super::GateExecution {
+        exit_code: code,
+        timed_out,
+        interrupted: false,
+        cleanup_uncertain: false,
+        stdout: "test arbitrary::marker ... FAILED\ntest result: FAILED. 0 passed; 1 failed".into(),
+        stderr: "private-raw-child-output".into(),
+    };
+    assert!(checked_registered_source_output(fixture(Some(0), false), None).is_ok());
+    let refused = |output, signal| {
+        let issue = checked_registered_source_output(output, signal)
+            .err()
+            .expect("red child stays red");
+        specialized_source_terminal(&gate.id, Err(issue)).unwrap()
+    };
+    let failed = refused(fixture(Some(101), false), None);
+    assert_eq!(failed["state"], "failed");
+    let failure = &failed["terminalDiagnostic"];
+    assert_eq!(failure["failurePhase"], "child_nonzero");
+    assert_eq!(failure["exitCode"], 101);
+    assert!(failure["signal"].is_null());
+    assert!(failure.get("reportedFailedTests").is_none());
+    assert!(
+        !failure.to_string().contains("private-raw") && !failure.to_string().contains("arbitrary")
+    );
+    let timeout = refused(fixture(Some(137), true), Some(9));
+    assert_eq!(
+        timeout["terminalDiagnostic"]["failurePhase"],
+        "child_timeout"
+    );
+    assert_eq!(timeout["terminalDiagnostic"]["timedOut"], true);
+    assert_eq!(timeout["terminalDiagnostic"]["signal"], 9);
+    assert!(timeout["terminalDiagnostic"]["exitCode"].is_null());
+    let signal = refused(fixture(Some(143), false), Some(15));
+    assert_eq!(signal["terminalDiagnostic"]["failurePhase"], "child_signal");
+    assert_eq!(signal["terminalDiagnostic"]["signal"], 15);
+    assert!(signal["terminalDiagnostic"]["exitCode"].is_null());
+    let unknown =
+        specialized_source_terminal(&gate.id, Err(anyhow::anyhow!("private-raw error"))).unwrap();
+    assert_eq!(unknown["terminalDiagnostic"]["failurePhase"], "unknown");
+    assert!(unknown["terminalDiagnostic"]["exitCode"].is_null());
+    assert!(!unknown.to_string().contains("private-raw"));
 }
 
 #[test]
@@ -659,11 +881,15 @@ fn specialized_source_owner_stops_on_unconfirmed_cleanup_without_observing_the_r
     assert_eq!(clean_failure["id"], "synthetic_specialized");
 }
 
-fn report_gate_progress(id: &str, state: &str, started: Instant) {
-    eprintln!(
-        "release_tests_source_progress gate={id} state={state} elapsed_ms={}",
-        started.elapsed().as_millis()
-    );
+fn report_gate_progress(id: &str, state: &str, started: Instant, failed: Option<&Value>) {
+    let elapsed = started.elapsed().as_millis();
+    if let Some(failed) = failed {
+        eprintln!(
+            "release_tests_source_progress gate={id} state={state} elapsed_ms={elapsed} terminal={failed}"
+        );
+    } else {
+        eprintln!("release_tests_source_progress gate={id} state={state} elapsed_ms={elapsed}");
+    }
 }
 
 fn observe(
@@ -784,7 +1010,7 @@ fn observe(
                 Ok(row) => row,
                 Err(error) => {
                     if report_progress {
-                        report_gate_progress(&gate.id, "unconfirmed", started);
+                        report_gate_progress(&gate.id, "unconfirmed", started, None);
                     }
                     let _retained_unconfirmed_child_scratch = scratch.keep();
                     return Err(error);
@@ -809,6 +1035,7 @@ fn observe(
                 &gate.id,
                 row["state"].as_str().unwrap_or("unconfirmed"),
                 started,
+                row.get("terminalDiagnostic"),
             );
         }
         rows.push(row);
