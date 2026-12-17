@@ -477,6 +477,7 @@ fn registered_adopter_regression() {
         .arg(&root)
         .current_dir(&root)
         .env("AI_COCKPIT_ISOLATION_BIN", &scanner)
+        .stdout(std::process::Stdio::from(tempfile::tempfile().unwrap()))
         .status()
         .unwrap();
     assert!(
