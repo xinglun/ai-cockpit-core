@@ -185,6 +185,9 @@ pub(super) fn execute(
         if let Some(context) = mac_role_failure_line(mac, output.status.code()) {
             eprintln!("{context}");
         }
+        if let Some(context) = mac_library_lane_failure_line(mac, output.status.code()) {
+            eprintln!("{context}");
+        }
     }
     if !mac
         && !output.status.success()
@@ -300,6 +303,20 @@ fn mac_role_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
     ))
 }
 
+fn mac_library_lane_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
+    if !mac {
+        return None;
+    }
+    let MacRoleFailure::LibraryLane(failure) = MacRoleFailure::decode(status)? else {
+        return None;
+    };
+    Some(format!(
+        "mac_native_test_only_library_lane_failure role=libraries-docs lane={} branch={} nested_cause=unknown",
+        failure.0.name(),
+        failure.1.name(),
+    ))
+}
+
 pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsString> {
     let mut paths = vec![
         request
@@ -390,16 +407,40 @@ pub(in super::super) fn assert_mac_phase_diagnostics_require_bound_direct_failur
         assert_eq!(mac_phase_failure_line(false, status), None);
         assert_eq!(mac_role_failure_line(false, status), None);
     }
+    for (code, lane, branch) in [
+        (192, "libraries", "observer_dispatch_io"),
+        (193, "libraries", "observer_nonzero"),
+        (194, "libraries", "lane_plan_copy_io"),
+        (195, "rustdoc", "observer_dispatch_io"),
+        (196, "rustdoc", "observer_nonzero"),
+        (197, "rustdoc", "lane_plan_copy_io"),
+    ] {
+        assert_eq!(
+            mac_phase_failure_line(true, Some(code)).as_deref(),
+            Some("mac_native_test_only phase=roles outcome=phase_error")
+        );
+        assert_eq!(
+            mac_role_failure_line(true, Some(code)).as_deref(),
+            Some(
+                "mac_native_test_only_role_failure role=libraries-docs branch=role_child_nonzero lane=unknown nested_cause=unknown"
+            )
+        );
+        assert_eq!(mac_library_lane_failure_line(true, Some(code)).as_deref(), Some(format!("mac_native_test_only_library_lane_failure role=libraries-docs lane={lane} branch={branch} nested_cause=unknown").as_str()));
+        assert_eq!(mac_library_lane_failure_line(false, Some(code)), None);
+    }
     for code in [
         None,
         Some(0),
         Some(1),
         Some(159),
         Some(186),
+        Some(191),
+        Some(198),
         Some(255),
         Some(i32::MIN),
     ] {
         assert_eq!(mac_phase_failure_line(true, code), None);
         assert_eq!(mac_role_failure_line(true, code), None);
+        assert_eq!(mac_library_lane_failure_line(true, code), None);
     }
 }

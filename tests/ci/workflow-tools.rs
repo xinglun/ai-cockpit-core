@@ -459,6 +459,7 @@ fn run() -> Result<i32> {
         Some("mac-worker-fetch") => mac_parallel::fetch(),
         Some("mac-serial-scanner") => mac_parallel::scanner(),
         Some("mac-run-role") => mac_parallel::role(),
+        Some("mac-diagnostic-libraries-docs-role") => mac_parallel::diagnostic_library_role(),
         Some("mac-run-local-roles") => mac_parallel::local_roles(),
         Some("mac-aggregate") => mac_parallel::aggregate(),
         Some("mac-cleanup") => mac_cleanup(),

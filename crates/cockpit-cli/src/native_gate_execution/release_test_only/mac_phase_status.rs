@@ -98,10 +98,71 @@ impl MacRoleStep {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MacLibraryLane {
+    Libraries,
+    Rustdoc,
+}
+
+impl MacLibraryLane {
+    pub(crate) const ALL: [Self; 2] = [Self::Libraries, Self::Rustdoc];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Libraries => "libraries",
+            Self::Rustdoc => "rustdoc",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MacLibraryLaneStep {
+    ObserverDispatch,
+    ObserverNonzero,
+    PlanCopy,
+}
+
+impl MacLibraryLaneStep {
+    pub(crate) const ALL: [Self; 3] = [
+        Self::ObserverDispatch,
+        Self::ObserverNonzero,
+        Self::PlanCopy,
+    ];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::ObserverDispatch => "observer_dispatch_io",
+            Self::ObserverNonzero => "observer_nonzero",
+            Self::PlanCopy => "lane_plan_copy_io",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MacLibraryFailure(pub(crate) MacLibraryLane, pub(crate) MacLibraryLaneStep);
+
+impl MacLibraryFailure {
+    pub(crate) const fn direct_role_status(self) -> i32 {
+        186 + (self.0 as i32) * 3 + self.1 as i32
+    }
+
+    pub(crate) fn decode_direct_role_status(code: Option<i32>) -> Option<Self> {
+        let code @ 186..=191 = code? else {
+            return None;
+        };
+        let offset = usize::try_from(code - 186).ok()?;
+        Some(Self(
+            *MacLibraryLane::ALL.get(offset / 3)?,
+            *MacLibraryLaneStep::ALL.get(offset % 3)?,
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MacRoleFailure {
     Setup,
     Cleanup,
     Role(MacRole, MacRoleStep),
+    LibraryLane(MacLibraryFailure),
 }
 
 impl MacRoleFailure {
@@ -109,6 +170,11 @@ impl MacRoleFailure {
         match self {
             Self::Setup => (172, "none", "roles_scratch_prepare"),
             Self::Cleanup => (173, "none", "roles_scratch_cleanup"),
+            Self::LibraryLane(failure) => (
+                6 + failure.direct_role_status(),
+                "libraries-docs",
+                "role_child_nonzero",
+            ),
             Self::Role(role, step) => (
                 174 + (role as i32) * 4 + step as i32,
                 role.name(),
@@ -122,6 +188,10 @@ impl MacRoleFailure {
             172 => return Some(Self::Setup),
             173 => return Some(Self::Cleanup),
             code @ 174..=185 => usize::try_from(code - 174).ok()?,
+            code @ 192..=197 => {
+                return MacLibraryFailure::decode_direct_role_status(Some(code - 6))
+                    .map(Self::LibraryLane);
+            }
             _ => return None,
         };
         Some(Self::Role(
