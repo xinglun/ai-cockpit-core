@@ -1137,7 +1137,14 @@ fn observer_cargo_config(
         validate_cargo_runner_configuration(repository, &host, &fixed_observer, scoped)?;
     const DIGEST_VARIABLE: &str = "AI_COCKPIT_PROCESS_OBSERVER_RUNNER_SHA256";
     let configured = std::env::var_os(&runner_variable);
-    let (process_observer, subcommand) = match std::env::var_os(DIGEST_VARIABLE) {
+    let digest = std::env::var_os(DIGEST_VARIABLE);
+    if scoped.is_some() {
+        anyhow::ensure!(
+            configured.is_none() && digest.is_none(),
+            "tests-only source process observer cannot inherit runner or digest overrides"
+        );
+    }
+    let (process_observer, subcommand) = match digest {
         Some(expected) => {
             if configured.as_deref() != Some(fixed_observer.as_os_str()) {
                 bail!(

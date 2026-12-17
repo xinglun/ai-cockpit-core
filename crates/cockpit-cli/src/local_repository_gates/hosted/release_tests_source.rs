@@ -559,7 +559,16 @@ impl SourceGateFailure {
             },
             signal,
             timed_out: Some(output.timed_out),
-            cleanup_uncertain: Some(output.cleanup_uncertain),
+            cleanup_uncertain: match (
+                output.cleanup_uncertain,
+                output.interrupted,
+                output.exit_code,
+                signal,
+            ) {
+                (true, ..) => Some(true),
+                (false, false, Some(_), _) | (false, false, _, Some(_)) => Some(false),
+                _ => None,
+            },
             interrupted: Some(output.interrupted),
         }
     }
@@ -854,6 +863,25 @@ fn source_common_reuses_owned_observer_route_and_reports_only_bounded_terminal_f
     assert_eq!(signal["terminalDiagnostic"]["failurePhase"], "child_signal");
     assert_eq!(signal["terminalDiagnostic"]["signal"], 15);
     assert!(signal["terminalDiagnostic"]["exitCode"].is_null());
+    assert_eq!(signal["terminalDiagnostic"]["cleanupUncertain"], false);
+    let mut interrupted = fixture(Some(130), false);
+    interrupted.interrupted = true;
+    let stopped = refused(interrupted, None);
+    assert_eq!(stopped["terminalDiagnostic"]["failurePhase"], "interrupted");
+    assert!(stopped["terminalDiagnostic"]["cleanupUncertain"].is_null());
+    let terminal_unknown = refused(fixture(None, false), None);
+    assert_eq!(
+        terminal_unknown["terminalDiagnostic"]["failurePhase"],
+        "child_terminal_unknown"
+    );
+    assert!(terminal_unknown["terminalDiagnostic"]["cleanupUncertain"].is_null());
+    let mut definite = fixture(None, false);
+    definite.cleanup_uncertain = true;
+    let no_cleanup_proof = refused(definite, None);
+    assert_eq!(
+        no_cleanup_proof["terminalDiagnostic"]["cleanupUncertain"],
+        true
+    );
     let unknown =
         specialized_source_terminal(&gate.id, Err(anyhow::anyhow!("private-raw error"))).unwrap();
     assert_eq!(unknown["terminalDiagnostic"]["failurePhase"], "unknown");
