@@ -13,6 +13,32 @@ pub enum Stage {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum CargoPhase {
+    Compile = 1,
+    Link,
+    Libtest,
+    Launch,
+}
+
+impl CargoPhase {
+    fn decode(value: u16) -> Option<Self> {
+        [Self::Compile, Self::Link, Self::Libtest, Self::Launch]
+            .into_iter()
+            .find(|phase| *phase as u16 == value)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Compile => "compile_marker",
+            Self::Link => "link_marker",
+            Self::Libtest => "libtest_failed_frame",
+            Self::Launch => "cargo_launch_error_marker",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reason {
     Rejected,
     Deadline,
@@ -24,10 +50,14 @@ pub enum Reason {
 pub enum Failure {
     Stage(Stage, Reason),
     Check(usize, Reason),
+    AgentBoundariesCargo101(CargoPhase),
 }
 
 impl Failure {
     pub fn encode(self) -> Option<i32> {
+        if let Self::AgentBoundariesCargo101(phase) = self {
+            return i32::try_from(PREFIX | (3 << 19) | (4 << 16) | u32::from(phase as u16)).ok();
+        }
         let (subject, reason) = match self {
             Self::Stage(stage, reason) => (u32::from(stage as u8), reason),
             Self::Check(index, reason) => {
@@ -38,6 +68,7 @@ impl Failure {
                 }
                 (subject, reason)
             }
+            Self::AgentBoundariesCargo101(_) => unreachable!(),
         };
         let (kind, low) = match reason {
             Reason::Rejected => (0, 0),
@@ -57,6 +88,12 @@ impl Failure {
             return None;
         }
         let low = status & 0xffff;
+        if ((status >> 16) & 0x07) == 4 {
+            return ((status >> 19) & 0x1f == 3)
+                .then(|| CargoPhase::decode(low as u16))
+                .flatten()
+                .map(Self::AgentBoundariesCargo101);
+        }
         let reason = match ((status >> 16) & 0x07, low) {
             (0, 0) => Reason::Rejected,
             (1, 0) => Reason::Deadline,
@@ -84,8 +121,13 @@ impl Failure {
     }
 
     pub fn line(self) -> Option<String> {
+        if let Self::AgentBoundariesCargo101(phase) = self {
+            let stock = Self::Check(2, Reason::Exit(Some(101))).line()?;
+            return Some(format!("{stock} cargo_phase={}", phase.name()));
+        }
         let reason = match self {
             Self::Stage(_, reason) | Self::Check(_, reason) => reason,
+            Self::AgentBoundariesCargo101(_) => unreachable!(),
         };
         let (kind, exit) = match reason {
             Reason::Rejected => ("rejected", "unknown".into()),
@@ -106,6 +148,7 @@ impl Failure {
                 };
                 format!("role={role} check={index} name={:?}", check.name)
             }
+            Self::AgentBoundariesCargo101(_) => unreachable!(),
             Self::Stage(stage, _) => {
                 let phase = match stage {
                     Stage::Before => "source_before",
