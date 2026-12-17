@@ -1602,7 +1602,11 @@ fn owned_common_cargo_fixture() {
         "version=4\n[[package]]\nname='common-source-fixture'\nversion='0.0.0'\n",
     )
     .unwrap();
-    fs::write(source.join("src/lib.rs"), "#[test] fn fixture_named() {}\n").unwrap();
+    fs::write(
+        source.join("src/lib.rs"),
+        "#[test] fn fixture_named() { std::fs::write(std::env::temp_dir().join(\"fixture-common-dispatched\"), b\"dispatched\").unwrap(); }\n",
+    )
+    .unwrap();
     let schema: Value = serde_json::from_slice(
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
     )
@@ -1682,6 +1686,9 @@ fn owned_common_cargo_fixture() {
     let deadline = lease.deadline.min(Instant::now() + Duration::from_secs(35));
     let row = observe_registered(&lease.scope, positive, &path, &scratch, deadline, None).unwrap();
     assert_eq!(row["state"], "observed");
+    let dispatched = scratch.join("fixture-common-dispatched");
+    assert_eq!(fs::read(&dispatched).unwrap(), b"dispatched");
+    fs::remove_file(&dispatched).unwrap();
     assert!(observe_registered(&lease.scope, zero, &path, &scratch, deadline, None).is_err());
     assert_eq!(read_source(&lease.scope, deadline).unwrap(), lease.captured);
     assert!(lease.captured.cargo_alias.is_some());
@@ -1709,10 +1716,11 @@ fn owned_common_cargo_fixture() {
     fs::write(ancestor_config.join("config.toml"), unsafe_alias).unwrap();
     let refused =
         observe_registered(&lease.scope, positive, &path, &scratch, deadline, None).unwrap_err();
-    assert!(
-        refused.to_string().contains("unreviewed ancestor"),
-        "{refused:#}"
-    );
+    let refused = refused.downcast_ref::<SourceGateFailure>().unwrap();
+    assert_eq!(refused.phase, "pre_dispatch_configuration");
+    assert_eq!(refused.exit_code, None);
+    assert_eq!(refused.signal, None);
+    assert!(!dispatched.exists());
     fs::remove_file(ancestor_config.join("config.toml")).unwrap();
     fs::remove_dir(ancestor_config).unwrap();
 
