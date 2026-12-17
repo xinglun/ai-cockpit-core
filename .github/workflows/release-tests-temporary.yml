@@ -1,0 +1,92 @@
+name: Linux x64 C6 fixed adopter one-case diagnostic
+run-name: C6 Linux x64 adopter after-fix (diagnostic only)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  RELEASE_TEST_BASE: '38546e5350af0536f3ea1d0dea081e5b12b87d61'
+  RELEASE_TEST_HEAD: '80c8053d820106fc690b1d44443dd508b8fb7f1a'
+  RELEASE_TEST_TREE: 'bbff3767cb0028a08fcab7cd546d4be646388ee4'
+  RELEASE_TEST_MANIFEST: 'sha256:ff9ecd063558a7c12bf568f56e82b751d0509a64bf74b704470a4c706ae78e7e'
+  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
+  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  RELEASE_TEST_TARGET: 'x86_64-unknown-linux-gnu'
+  APPROVED_PREVIOUS_TEMP_HEAD: '52a21180060384c71c396d6709bbee57e036eae8'
+  RELEASE_TEST_JOB_MINUTES: '75'
+jobs:
+  release_tests:
+    if: >-
+      github.event_name == 'push' &&
+      !github.event.deleted &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == 1
+    name: C6 Linux x64 adopter after-fix (diagnostic only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Run exact fixed case and read static plan
+        shell: bash
+        timeout-minutes: 32
+        env:
+          PREPARATION_SCOPE: locked_dependency_only_approved
+          REVIEW_BOOTSTRAP: H4sIAAAAAAAC/71be3OjSJL/35+Ci3sA3ZIMeku72g23W93tGLfts9Uzsyd7CB6FxBiBFpAf6/V3v8ysAgqE3DM3d6folgVUZWVlZWX+MisJNts4yRTHTtmwfxTwq7WdrsPAyS9/TeMo/x2nR34Sb5StnWETRdy+gsu8ScLyXykLmZvFSVrcWO+yICyuglVkl1eZnRW/d842iV2Wlj2fi58Z22z9ICxGyYJN+TvehMj50akyU9Sx4Y6NQc8bdw3TGPrucGI4pteHT8/zBsbYGfvOyDdt9WhxPZ9jD8fx/d5oOHIdw+iObWPsu7Yzcr1Bf+j1HRDRsDceM9ZXjz6c3FCP3hiesUFvYNg+jDX0e8w2PcNj0NlkA8fsOuORNzTVo6uTxRfs0VkF2XrnHD/Gyb0fxo/pcQJyggVoZyzN0jbOL07s5LnzvAnVo+tvNwvsZnZMw+gAnS+X/MbTeGgN++1ddB/Fj1E7DKLdU3sV7dSjrycXZ5/mvBXRPHYDGGQbpwGsxrO1sjNmbewo8OFhB5dXPfp09vPi2zVNyU3gOfSJ3fttkLXdMDjmVGzXZdvMjlxmJcyNHxjwmKQws+v56Zf56Q/YWczFsr14m7HE2u6cMHCtbWhH0OlX0IcAhzsV4kvdJNhm8GSVwGrDo3Q6Pdw1taI4cm34Clw7tOw0ZZnlMD9OmOWBEMLY9kBi8//8dnY9/2idXVx9W9zAMC9HCnzEFKeKOpyY/f7E7w6Gbt/wQSd8ow/qMBmY7hhWcjSYsJ496vf6E6c7cIzxxGBD0xmBrpjOxLZNtUUE1Y5rJ6sYJBX5waqDyqcCdc8w3KHJHOZ5E9vpd9nIs53BENRubIz7oEuO2zWGXg+GGprdbr8LHIx6jtt3TObbw15O/RSJF1SN8Xg46Pb9LgPFHBpd25h4tuv5bOLaNjDdY3175A+MQdcw7Inr9Xwf/nYHMI1Jd+T6OdWG1a0NZEyGvd5kMDYHE384Bq3vuQ5zbNgAhjlwnOGwO3EnvQEbO/6gz7zxZDwZ9Qd9EMwIGrAq+yGMg1R9zzCHsBfMvuubw7Hdtyem2euPxl3H649c13NM0xiNvaHR98Y90+mNJ45p2zDVHsxxPMipFvqMStxG3WjbSRb4tpsdV0fsGu7EGRp+3x8Nmd13vREbj92ROzQG48lkOPFH9mjcY8zznYHZm8APaDfuD8Zjnznm2PjtI+aSs51hb9Q3R7DeQ9tkfXMwHKIlGNhgh3pu35t0jUl3OOp5I7tnuKO+3Rvabm80govhcDSGEV+PbhbzK+vj/OTj+dkFbhE0b51NHMUZar2mK+8VYM44+unkbGF9vj45nVs389PLi4+o6N0j+LghbAzlJou32vwJdyxsK31Kk9nCE2jhMV+JYMJafC8eBHAjBvN+zy/xk9hByjgZXfTxghUIQ9uKTo9gyMj0w51OvGWRpiaOqit2qvgSHZbtkih3Kh003ZYg5LfAAqxt2Ieq3lmzJ3E7Hy6IPAZUPRbBmDBMS0niOEtbCnti7i6znZDNPtlhyvLZgQQ4O/Cl0y2a5bYTpJbtpHG4yxhI0I48ZdsBgxOHD0xLsyRws9ki2TFdmc2ACn8OfZBX3r6YDfmpzo11dnM9/wyUQ7zW9E6aWZvYY5y4hrIsmVTiBBxnB81nmmrbFl78bF3+oOsSk9jFjp45s2BF7Sx4YFYWa4mugIFTEhAHn7/oJeS6FcJy7S1cMw008qGluI8eiCmCXylY6sgDoUEDISdgK/Z9ENYmiLSKvrWa1E1Q4KOC1iNfuwgcOVAQpNrKvjqWU9uj+ecKGU4YHT4QvIgjRtdZ8lzqkHhY4oLOFelbMdlZPuEZn3TmBdFMav5x/uPFt/PzVrmOBz7QM95lcters6s5UWRJ0nQfjIEVsUcr5Q6MK9JRSQ+cUwq8L53njNlJYj9rekuRLu6KtrSfCtDU+QjeYBdmN+KGRhtrs3uaViYBN0CVV0EKLlND3jp8Ci2J0vzH+cXCuoZFbimG/v3uMNND3c1q98c1bBEisgJXvLHBVkz3ZJywjR1EQbQCMVT0p72nbnt9SYFKAn+p848f3B737LmlWLhHkBnOu4b6XfRtKZ2u3sAdfhzgDDZlwmxPA0odH5QJO4/NSZd2DrCa7jYaTjBkUUssq07WWNcbaYJJdaZHh/UMCSxxMM/O7LsOe8rA1GmOfrALiaKZiz/PaHs3dmVgIA/zgdLaRYUG0ORhSWPnV/3oj6zfW+uW4F4mXXu0g4zMA+65onWdiqv8ZVbpzy1f4raUdxrupFRLuZFMUQGEVKg5IweofABIWvjCUhiwRGRZgpS8H9oebvyRt20chrDn4Bner0rwX5UP4KgU5vsYdcCY2ZopwjAoqyTebeEO9MwSO0rz8CbJGKgVDgQtY1+Bfx5LXVh1O8oUF3BztNt2KuNUjGD+AUW9D8Jwu+L7dRsAVR5LdW7OPv9wdn5eVQQhg8ubeZLEyT49AgWH9mth4N/cqSDIylrvD9I4k9y0V/Wgtmv3PUvDhhNz1CT7vODk5k/bIEHBi/kfsAAVIRD0oSs/ALGGz2+qTJUgquE22DLUiqo9lqxrAxNImLodIlxwCq06bhinrABK7pq597BTDvj+mWmQEYO//fFgNEQAtQX7ODNQccCSZBUYhfuKGAZGlVkBLJYAlDSb7zMbZ4ej3R2EGkfy/gVYxYcs4REfGKERgSWQSQXWAANiciAIDa4Ecxy27rIObJsUHabmqLeRynEX3ndjsE35TRjXpCdwnag0UkC062Mtp23zruPBBDymqbvMbwMaB3BK2FDVS1hNiB9BJgFj/NqH1hQVWi6GwYhEtdyjggkALynar4MMYUHCwN6CBQBbA9j5l9v03fUuom10MOa+haBbudW05S+3yW0EAOK9fqv/m5pjlBbS/CrJH+Ss4WhcHGLm9iMMjneXxlvz5jMDWCKQNfSTgTXcasDWqCgEwXFAHIlsqmgrQ1shkHyYhCRCDRtadajBEXeebCNktwvDjZ25wJnaIKq2tjTaE7vt372Yw1cdpkbUI3vDpGkQOWnf8UcYsDAPUSc8Xpp38rSJ05miqR5zdiuUGEQqaYU8aPaRZF32ezi7IPTwhxSKwyUfFm6DVlYIVlE/Jty4tqGhzFEX7L8MgARHM7AngySOhB17orm8FDypn88WX759sDi4uzj5OscQdrtL18iTeHg9v7q8OVtcXv8NHz6BWoa76NgO2gXP4GrV1h7Rsp919hG7mv0JQKlubzCRqJ+cQgvRYDQxIDjuNdCiVtLwEoHF9dnnz/Prs4vPb7W6/nZhnSwW869XC2Klkd9P+Chhfnq8BhCYHj/YYQDADOBCkZ6LSCPbXaM7NLvmCEcA0hfza+vyBnufYwZOJi6enlyffsHnPw/72OcKhHNyfbI4u7ywbk4vr0jumLRgnpXHu+6zFUfhs2VvwWk8ME9QfS11EA2GWG2E3to9bbYHjoVb8APsHC16JwD1TbU81mQPaHVnlNTtYL4s1WhjC1rLqlpgzlK90wkYWxxpCTpxCDqKNqToeHJ1dX354/yjBRP88ezy242FIre+QNigopuoDfDT5fUPn84vf7Juvpyo0uYCwsq/zJRTMhqPucnWTls4ZC0WJ6spGwG12O594xWEDavIHRb8IDKPnEyNTp03YgnlyU0XyWyp8kQjf4BcSo9sH8Cz1KUkLRp4oEMA/6AJ2BlytnL3Mjer3i3V+DFCYks18DhJsTe44DFtnG5tl+UmuUmwN1cAl/jC7Sc5CkuRAMJl6OJLmsdojvInKm8JjOJWYHsN8we8HeYmcp7yHH1nc+/hbwBCDLRxprrDtkjvtklmbVgkL0hm1ZmIjYP6c2gSQg3X8Yai6xe+NXCp/YDB4uBiqyuwUNiiMLfFFeBETCi3yVXjDfS2be5pVAmdEf0lkbxDj4NzPOZDNLbBCQeJhqmgmRGPDBG1UN4G+mulcFulYHlei7cElqGdnPki0ajHuzQ5doLoGBqozSIp0mPlKie7NNttmwjyo5gOxO+4bXg74W5mxTqI7f+bhwuiNUuCzEKJ7Knnl8uvb6sk+Kuqh6LhwTjmc5/iFy4WkZoSzuDCL1f6DvhSF1+vPp5dH25Rsf8WxBSfzj5bF5c3f7sBlRM+ovLs8/nlh5Nz4sVjD8cRGJy8xcWldX7yX3+zPs0X3MzX/Yt1eYW2/uTcOr88/YE8hVGx58AZ7AjKEcFPINtuR3EbbEIIG60dk6IitlDbLocLYPLWcXyfonxnFYakFn4KwRralJmP5kbdS33JjW2I8twk9PO2+UPwPvAgDikn0AFzGz/O7PDRfk6FyUYAstLQfkEsDrsnlWOLDZCeEaDaywbnEUs+9/fKUm2fqohdC1J3XMMouFD+qWhIDuOFl1e9GIX/qYUxRwVrHstsGMqzKLoWfKKDBzCeMJkv8j35TNT0eePEYeDCKvgkjfbfdwHLSPfQnxXjm+R2HVWt5SwwaCmoJeyhDQhQCLYNwDTwn3Nav7y48WYTZK+qTrSQuz9ADKeVk6IpHpphZmc7rlXtbZy4gLeDaPZg8jsQQiU2LlAbFz6FNefq1Q5WEayCNyN3C0hLLedfCB3BggO95VRgbSEk0weOHU9fSz5X8lN1w8Akt/F8WjCQthHhY44HbuApLJBolJdMJV3Hj9RfzBj8BMxg9u9XKvamOSCpGp0UcFWVjhf4Qh8QkrcRo9HlP0pe6ClY6HQbBhSHGqpO0WUtaQFDvmwBo1PkxUHKlrxWfnrbyg8s9deyKzbDoUHj1xSE1w47c7RXy0nUPEDp0o8FNa2WU6H556c0JB8cr4JsCvcnDnb4QU5NYK6dkQqRBw5jB/766svp6/QFx0VFlc99xDhCl+S1lNzm79tOcrjaQOstxXjkFIhf5QUQ36sqEasRekszQCcehVogQXRr5cK/V7iOiOgu3zqS+7a4Y+RW8EV2frK/1SkcuVl8u7JOvi0uQR9uFifn59zdvOaHfHLIkDcngrKJLkZdVprcUSycaHWsJrU4gNUEjgSo1SLqmP9dlik1STNxiXLfsOSMwLwIpXDpZnEcumubcAAO3VKiwk+UjP+Gcx7uMDh/DVCm2GwcSRY4kdgXq8VdYPqcytB3bwYut7FJEJH/EM1V2bu1quzIqQne+uBhZT44BhPEI2ZJKMKbcUlL13lbgO6Io2rHmmIg3pwyDthHLeSdqhWdFBCv1o3/yZWtXI839Y0myrNLhzRPz+cjRtYLtM+ewMzwvCdgV4go+IIVxDWCVEtuJ/B8jgTvIBxUxB2FJ9Lu3mPKsNQcLVe//c4CVh/oJxR9vxs9UMxbrOSBr7fGdQ8N677Zvy7VSnAs5NMqwNeShPdO5HHre6iih/sa/fDjGyrMvV8YRJgwECnZcoLqOk4zsEtg+7CYSS+MoZyhRMWjyG47LesOJDdJ65ovkWxb9FcJiaBz0upSwbSBIFkpMaiaAWLG4yNCkEqnPMiTlFDh+9+Nt6y0z3vhC/gPeWe+Tn9DOCMFq5VwpSmwqbZVKhuHN5Q3zlteQhro9OT686V1MYfo5dMnrAzAFhmIBfnlD/e5rgbVFcZ5lwV8A8m9KcjBN81BNJ9ff4UI7Jwn9iIGu6GaXrtZQBv8+oKH0zdy9MWVgBc7WUHMS9PwkDN5fr/Osm06PT7mhXignptjFFE7tKPVMe/SCeI26saTWigTWPAHLJzj1V57SlWgnoO2umhR9TCIbUmjm6XYUhrWGW04Lz5Ta1CvqCVBsphvh1AG9uG9SM3nVSZx2qHMcsieQCapRkxwMHjgADpHnsIfkhB4/FgWv+ElRAeg5QEEYrVL3kTXq7MX7gmJSrjxXSlN3iCtTTOMXUrO0nkBUSgl0iyPvEezTOryKOgf5zNU9b0jz9K1FuxOmwsYGqzN/gi5DNG0INEatF82lRvWoorms/5CBt+fZb5IR5Kg77EKjRfWioxxJYCQC/1EphiRYX6apNeCKmy3VLcAcu0Vk/nn2kC3UR1q7aZ14atpvIOwVcW2otWBmYuny7wH5VRLy4AqUDtJKrLIw/4rJcUEAfKC6W6DOTEptMXaOYsTt/DYKQnAmT3oeywHKcAoOqDSHjDt6Wb6G4ulvSBIIcwpDJf8W1inV+U/FAxTH3S9uS4GonSeDX3oPNjhjqXagQPwhilQ37qC7c0jBH4aaFYH/5+OKVudamQZpjw3UURZPOw+eJQpAnJ3nWiGvr82hD/J/JXYV67u3OM/r5/e2xzfDbTf3CNNarBFteSLTznBYtVzHg4t/j031sWpUoDigsuHdu0W9y21m8Iht9Qi668e0B2QHw2V83O43KhhxfNOy3thDHBD2RsnQAHWvWyEUtO2aHZwc5R4EGuirqhGlPBYnrsWq65OMR0AbJZd9bLAU28KF0XaPYJ4Do0lMKNKiXAy0EBG30eWTYZWFMni2CLVLkHZgwyX4mChz0/UpZLIWk6HF8jKW6TMT+j1yLYsi5UP2hvRmF4tT9zWCn0Bwtr10h6sFuD3eUVd16j7AKxIIBF2DbK/6+V0dMczibdPI39+/un2yejCfxP/q6INNEF9NlpKT9/PRUF83cF3U8Q55XppDqfm+A5NRZBlISgv9e7mvRs6jKddo9IBOBp29wrPtk25mjo85NWyuRqLHjwc4dA0j6hE7KL6LMuTHPw0WCQ8xC6kUInu5BumjUuuSudIpTPm2KCq1pJm8JAFk0mNOJ8fAryCoAyQdV95p5hGN/+j/29Mnj3ZbmZhkh8zQaRxYGfKiavtLXxVCiNQFLxZQ50HPaYvoqy28P0Snp6Jk2CFRVyHBmrHvo+B6h8ZlO+YNQolnZniaERyENJhe8Ul5KnepgP2Fa0UMJ2U5d+FqVTxaYqnyRDklgfFe2/fVLgG4MIEb0n8eJj2NmFXu3R9Xb6TszdQ/saPdG6PHAFCijdASLRaFmmzd/kq3HG4FT/ytVgIK0PMN4m4us2pXwEJqZO8XCVtXqpxBaYNE7qiKb0htddIZoFerdofkXRqgeVYYl6kXUQof22KavOhabAB9rKzaLvDxnpRT1fUZFOJVr2qjsSkS2KifS5UWaHRWnv7t6VMcHuaw6b9KRXeGaImyztUNcd5anpUyqFSP8dp7dfViclVOuYBJyBsga55lZv2aCdY5vZPRkWZ2u1y+cvd3fvbO/2vUxVBZdQUiKK24iOy5O/EnORcE8hQTEe+m7tSukS953UyD+VkvosbuUxgFzzcVSvriCZ5ih5JhK6X067YAYmo5jMVbkgUnxRfecFVfVU6nY4S36t3Na2rhiPUAfdvmE2h9W0HqGG5IfP+BKvr2wBi6Jc4nMOfGzADO/qtHsBiPMq5e68ABgJTwah68k9Y8BpQ3RuIhje47dDfl+5rKhYmXXZzXFAp60U+Le74MR8GmOVQJeR3kAYR4jEzEBLBs0S9UttNRZgt5VsU4ApSjW9TsS9/nalavgkgDF9mLd45wZe7IqqIQeabmEQXSxV8UhFcXibJO1t4UFYwLW5+1yH+Fn+Ke25W4gZBGlTVEpi6XdYRtcGI82iVowh8olZsCNwsrvLzVTrCbNIXskZ44M28Nh5Qq/lBZ0kiN/U5nGnzV+WKg7A2njgHrnT3rmmofStnjsHKjatGrpptFiLDCiN6f7XwsHCvfXpGKyPeyXoIML5h+lTsi9hJWfJApZF5nbF0Xigedqh4nxtHPoxeLnnVveddlmgaRNup8AP8pRSs7ax6XqSCNWB/32Gh+gdQi4cgTuaC1cL30nKeHXbAnAyu5DVMkx8b5AfbvAKXGuDyVRucSk/tXbYGJ/QPln6BmwCNahVrUkkrHy7nll52A5Jf4jTb97cHGr/te3N5LfOkB+WqBHGQrYXFqtKrw3yostfbQKFpnN8MSaQ+h8FB0wh803pkhk6SFSCyKO8oYeLqCLhx8llgtAfuxGK5CNXDMuP6dEEop3lZDrV+e10kzFMSIF/FvCrykXOfsvmm4hTJxiMvNYNJb2KWFrXJgDYaye9YVejsq+6wBMhYhKigg5o1rDW97MlmhZEQqXkL99AMqwLyG1hpM3vBOpbXHNnNPJAnPGJPAcw7ztYWi/2KN+ZIgBrMDC4P7tVnHCzgIlu8qmL2IonrlQRTeSpJ6rU2BhqhMFitMwsA6uwlNxyCCJ/gnlblkrZ4tmJmgwSirEZ5BRMr2MOTMSxfu3sVrz9Un9A9eEYndLVndO+uyrfqBTagmRQ8BlVCz/DsSaHqjFCKani9mgJRxxbra0X5Gr6uATbTsjDlZlmk9ZaFdfKWJTJ5FdzCK+hlTFGBCfJrqKhAv1t/dhGpaLIBFarDMdh5NrgPaOPEu8izuPDy5c9fIBYvh1kSJS6RFPPY7noGzs1CH4/vmO2P8ceEWXsh/Bnfh5iD0mpmHT+9/bbd/4X0fp9g/j/k8N9P3I2lUkUAAA==
+        run: |
+          set -euf
+          umask 077
+          exec /usr/bin/python3 -I - <<'PY_BOOTSTRAP'
+          import base64, gzip, hashlib, os, tempfile
+          from pathlib import Path
+          try:
+              root=Path(tempfile.mkdtemp(prefix='c6-after-reviewed-',dir=os.environ['RUNNER_TEMP']))
+              data=gzip.decompress(base64.b64decode(os.environ.pop('REVIEW_BOOTSTRAP'),validate=True))
+              if not data or len(data)>1048576 or hashlib.sha256(data).hexdigest()!='39c5bac40a16343df70a53cbc7d78b297568809797b511f28720ef6501c05c20':
+                  raise ValueError()
+              path=root/'after-bootstrap.py'
+              path.write_bytes(data)
+              os.execv('/usr/bin/python3',['/usr/bin/python3','-I',str(path)])
+          except Exception:
+              print('c6_adopter_after case=acceptance_recovery state=unconfirmed '
+                    'cleanup_unconfirmed=true scratch=not_reported diagnostic_only=true formal_acceptance=false complete=false')
+              raise SystemExit(1) from None
+          PY_BOOTSTRAP
