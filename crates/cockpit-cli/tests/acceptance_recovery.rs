@@ -1302,7 +1302,19 @@ mod script_regressions {
         );
         add_local_tool(&tools, "git");
         symlink(env!("CARGO"), tools.join("cargo")).unwrap();
-        add_local_tool(&tools, "rustup");
+        let rustup_home = root.join("rustup-home");
+        fs::create_dir(&rustup_home).unwrap();
+        executable(
+            &tools.join("rustup"),
+            r#"
+        fn main() {
+            if std::env::args().skip(1).collect::<Vec<_>>() != ["show", "active-toolchain"] {
+                std::process::exit(96);
+            }
+            println!("fixture-toolchain");
+        }
+    "#,
+        );
         let output = run(adopter_entry()
             .args([
                 "--repository",
@@ -1319,6 +1331,7 @@ mod script_regressions {
             .env("PATH", &tools)
             .env("GIT_ALLOW_PROTOCOL", "")
             .env("CARGO_NET_OFFLINE", "true")
+            .env("RUSTUP_HOME", rustup_home)
             .env("RELEASE_FIXTURE", metadata)
             .env("GH_TOKEN", "fixture-metadata-token")
             .env("GITHUB_TOKEN", "fixture-fallback-token")
