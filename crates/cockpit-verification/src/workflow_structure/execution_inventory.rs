@@ -269,6 +269,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         validate_workflow_execution_inventory(&root, &manifest).unwrap();
+        diagnostic_workflow_step_custody_rejects_drift(&root, &manifest);
         let mut missing_native_behavior = manifest.clone();
         let native_behavior = missing_native_behavior
             .gates
@@ -295,6 +296,104 @@ mod tests {
             failure.contains("invalid local evidence") || failure.contains("workspace_format"),
             "{failure}"
         );
+    }
+
+    fn diagnostic_workflow_step_custody_rejects_drift(root: &Path, manifest: &GateManifest) {
+        const WORKFLOW: &str = ".github/workflows/verification-ci.yml";
+        let prefix = format!("{WORKFLOW}:verify:");
+        let source = read_regular(&root.join(WORKFLOW)).unwrap();
+        let ledger: Vec<Value> =
+            serde_json::from_str(&read_regular(&root.join(EXECUTION_INVENTORY_PATH)).unwrap())
+                .unwrap();
+        let owns_only_hosted =
+            |row: &Value| row["lane"] == "hosted" && row.get("localIds").is_none();
+        let observed = |source: &str| {
+            let mut entries = BTreeMap::new();
+            observe(WORKFLOW, source, &mut entries).unwrap();
+            entries
+        };
+        let declared = ledger
+            .into_iter()
+            .filter(|row| row["entry"].as_str().unwrap().starts_with(&prefix))
+            .collect::<Vec<_>>();
+        let actual = observed(&source);
+        assert_eq!(declared.len(), 7);
+        assert_eq!(actual.len(), 7);
+        for index in 1..=7 {
+            let key = format!("{prefix}{index}");
+            let row = declared.iter().find(|row| row["entry"] == key).unwrap();
+            assert!(owns_only_hosted(row), "{key} cannot be local or Release");
+            assert_eq!(row["digest"].as_str(), actual.get(&key).map(String::as_str));
+        }
+        let check = |entries: &BTreeMap<String, String>, rows: &[Value]| {
+            compare(entries, &serde_json::to_string(rows).unwrap(), manifest)
+        };
+        assert!(check(&actual, &declared).is_ok());
+
+        let mut missing = declared.clone();
+        missing.pop().unwrap();
+        assert!(
+            check(&actual, &missing)
+                .unwrap_err()
+                .contains(&format!("unassigned workflow execution: {prefix}7"))
+        );
+
+        let (without_upload, _) = source
+            .split_once("      - name: Retain diagnostic evidence only")
+            .unwrap();
+        assert!(
+            check(&observed(without_upload), &declared)
+                .unwrap_err()
+                .contains(&format!("stale workflow execution registration: {prefix}7"))
+        );
+
+        let with_extra = format!("{source}\n      - run: cargo --version\n");
+        assert!(
+            check(&observed(&with_extra), &declared)
+                .unwrap_err()
+                .contains(&format!("unassigned workflow execution: {prefix}8"))
+        );
+
+        let (before, build_and_rest) = source
+            .split_once("      - name: Build trusted verification dispatcher")
+            .unwrap();
+        let (build_body, admit_and_rest) = build_and_rest
+            .split_once("      - name: Admit exact diagnostic request")
+            .unwrap();
+        let (admit_body, after) = admit_and_rest
+            .split_once("      - name: Checkout exact same-repository candidate")
+            .unwrap();
+        let reordered = format!(
+            "{before}      - name: Admit exact diagnostic request{admit_body}      - name: Build trusted verification dispatcher{build_body}      - name: Checkout exact same-repository candidate{after}"
+        );
+        let error = check(&observed(&reordered), &declared).unwrap_err();
+        for index in [3, 4] {
+            assert!(error.contains(&format!("workflow execution changed: {prefix}{index}")));
+        }
+
+        let changed = source.replacen(
+            "          retention-days: 7",
+            "          retention-days: 8",
+            1,
+        );
+        assert_ne!(changed, source);
+        assert!(
+            check(&observed(&changed), &declared)
+                .unwrap_err()
+                .contains(&format!("workflow execution changed: {prefix}7"))
+        );
+
+        let mut wrong_local_ids = declared.clone();
+        wrong_local_ids[0]["localIds"] = json!(["ci_hci_optional_verification_dispatch"]);
+        assert!(
+            check(&actual, &wrong_local_ids)
+                .unwrap_err()
+                .contains("invalid local evidence")
+        );
+
+        let mut wrong_lane = declared[0].clone();
+        wrong_lane["lane"] = json!("release");
+        assert!(!owns_only_hosted(&wrong_lane));
     }
 
     #[test]
