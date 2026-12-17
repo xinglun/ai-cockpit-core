@@ -20,7 +20,7 @@ fn route(scope: ManagedOwnerContext<'_>, attempt: &str, default: &str) -> bool {
             .is_some_and(|observed| observed.matches_workflow_route && observed.matches_owner)
 }
 
-fn recorded_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn recorded_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     let path = root.join(relative);
     if !path
         .symlink_metadata()

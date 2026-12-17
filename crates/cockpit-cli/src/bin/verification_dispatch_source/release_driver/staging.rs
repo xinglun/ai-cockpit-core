@@ -3,10 +3,18 @@ use anyhow::{Context, ensure};
 use cockpit_cli::release_cargo_configuration::{
     audit_cargo_home, audit_committed_source, audit_invocation_paths,
 };
+use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
+use cockpit_verification::gate_plan::{
+    GateDefinition, GatePlanInput, load_manifest, plan_gate_route,
+    registered_full_release_native_gates,
+};
 use std::{
     env,
     path::{Path, PathBuf},
 };
+
+const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
+const ARTIFACT_LOCK: &str = "tests/ci/gate-plan-artifact/Cargo.lock";
 
 pub(super) struct Tools {
     pub(super) runtime: PathBuf,
@@ -50,13 +58,7 @@ fn audit(lane: &Lane, manifest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn cargo(
-    lane: &Lane,
-    manifest: &Path,
-    target: &str,
-    programs: &[&str],
-    packages: &[&str],
-) -> Result<()> {
+fn fetch(lane: &Lane, manifest: &Path, target: &str) -> Result<()> {
     audit(lane, manifest)?;
     let mut fetch = lane.command(&lane.cargo, &lane.source)?;
     fetch
@@ -67,6 +69,10 @@ fn cargo(
         .arg(manifest);
     lane.capture(fetch, "fetch exact locked Release test dependencies")?;
     audit(lane, manifest)?;
+    Ok(())
+}
+
+fn build(lane: &Lane, manifest: &Path, programs: &[&str], packages: &[&str]) -> Result<()> {
     let mut build = lane.command(&lane.cargo, &lane.source)?;
     build
         .env("RUSTDOC", &lane.rustdoc)
@@ -92,6 +98,85 @@ fn cargo(
     Ok(())
 }
 
+fn uses_artifact_workspace(gate: &GateDefinition) -> bool {
+    let cargo = gate
+        .command
+        .iter()
+        .map(String::as_str)
+        .take_while(|value| *value != "--");
+    cargo.clone().take(2).eq(["cargo", "test"])
+        && (cargo
+            .clone()
+            .zip(cargo.clone().skip(1))
+            .any(|(flag, value)| flag == "--manifest-path" && value == ARTIFACT_MANIFEST)
+            || cargo
+                .clone()
+                .any(|value| value.strip_prefix("--manifest-path=") == Some(ARTIFACT_MANIFEST)))
+}
+
+fn requires_registered_artifact_workspace(lane: &Lane, target: &str) -> Result<bool> {
+    let native =
+        NativeReleaseTestLane::parse(target).context("unregistered Release native lane")?;
+    let head = required(&lane.scope, "head")?;
+    let (committed, digest) = super::super::read_committed_manifest(&lane.git, &lane.source, head)
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        digest.as_str() == required(&lane.scope, "manifestDigest")?,
+        "Release native staging manifest differs from admitted C"
+    );
+    let manifest = load_manifest(committed.bytes())?;
+    let plan = plan_gate_route(
+        &manifest,
+        &GatePlanInput {
+            base_revision: required(&lane.scope, "base")?.into(),
+            head_revision: head.into(),
+            stage: "release".into(),
+            risk: "high".into(),
+            manifest_digest: digest.to_string(),
+            ..GatePlanInput::default()
+        },
+    )?;
+    Ok(
+        registered_full_release_native_gates(&manifest, &plan, native.os())?
+            .into_iter()
+            .any(uses_artifact_workspace),
+    )
+}
+
+fn verify_artifact_inputs(lane: &Lane) -> Result<()> {
+    let head = required(&lane.scope, "head")?;
+    for relative in [ARTIFACT_MANIFEST, ARTIFACT_LOCK] {
+        let committed = crate::git(
+            &lane.source,
+            &["cat-file", "blob", &format!("{head}:{relative}")],
+        )
+        .map_err(anyhow::Error::msg)?;
+        super::super::release::recorded_file(&lane.source, relative, committed.as_bytes())
+            .map_err(anyhow::Error::msg)?;
+    }
+    Ok(())
+}
+
+fn artifact_tool_programs(native: NativeReleaseTestLane) -> &'static [&'static str] {
+    if native.os() == "macos" {
+        &[
+            "cockpit-ci-build-warning-runner",
+            "cockpit-macos-cargo-child-observer",
+            "cockpit-macos-cargo-observation-plan",
+            "cockpit-macos-rustdoc-population",
+        ][..]
+    } else if native.os() == "windows" {
+        &[
+            "cockpit-windows-suite-aggregate",
+            "cockpit-ci-build-warning-runner",
+        ][..]
+    } else if native.target() == "x86_64-unknown-linux-gnu" {
+        &["cockpit-hci-formal"][..]
+    } else {
+        &[]
+    }
+}
+
 pub(super) fn prepare(lane: &Lane, target: &str) -> Result<Tools> {
     let stage = lane.path("build").join("release");
     let mut tools = Tools {
@@ -114,28 +199,20 @@ pub(super) fn prepare(lane: &Lane, target: &str) -> Result<Tools> {
             "cockpit-runtime-shadow-policy",
         ]);
     }
-    cargo(lane, &source_manifest, target, &bins, &packages)?;
+    fetch(lane, &source_manifest, target)?;
+    build(lane, &source_manifest, &bins, &packages)?;
     tools.runtime = tools.binary("ai-cockpit");
-    let artifact_manifest = lane.source.join("tests/ci/gate-plan-artifact/Cargo.toml");
-    let native = if cfg!(target_os = "macos") {
-        &[
-            "cockpit-ci-build-warning-runner",
-            "cockpit-macos-cargo-child-observer",
-            "cockpit-macos-cargo-observation-plan",
-            "cockpit-macos-rustdoc-population",
-        ][..]
-    } else if cfg!(windows) {
-        &[
-            "cockpit-windows-suite-aggregate",
-            "cockpit-ci-build-warning-runner",
-        ][..]
-    } else if common {
-        &["cockpit-hci-formal"][..]
-    } else {
-        &[]
-    };
-    if !native.is_empty() {
-        cargo(lane, &artifact_manifest, target, native, &[])?;
+    let artifact_manifest = lane.source.join(ARTIFACT_MANIFEST);
+    let native = artifact_tool_programs(
+        NativeReleaseTestLane::parse(target).context("unregistered Release native lane")?,
+    );
+    if !native.is_empty() || requires_registered_artifact_workspace(lane, target)? {
+        verify_artifact_inputs(lane)?;
+        fetch(lane, &artifact_manifest, target)?;
+        if !native.is_empty() {
+            build(lane, &artifact_manifest, native, &[])?;
+        }
+        verify_artifact_inputs(lane)?;
     }
     if cfg!(target_os = "macos") {
         let runner = tools.binary("ci-workflow-tools");
@@ -157,4 +234,52 @@ pub(super) fn prepare(lane: &Lane, target: &str) -> Result<Tools> {
     }
     Lane::digest(&tools.runtime).context("cannot read built Runtime identity")?;
     Ok(tools)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST;
+
+    #[test]
+    fn registered_arm_native_tests_need_independent_dependencies_without_extra_tool_builds() {
+        let mut manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let input = GatePlanInput {
+            base_revision: "1".repeat(40),
+            head_revision: "2".repeat(40),
+            stage: "release".into(),
+            risk: "high".into(),
+            manifest_digest: cockpit_core::Digest::sha256_bytes(
+                REGISTERED_REPOSITORY_GATE_MANIFEST,
+            )
+            .to_string(),
+            ..GatePlanInput::default()
+        };
+        let arm = NativeReleaseTestLane::parse("aarch64-unknown-linux-gnu").unwrap();
+        assert!(artifact_tool_programs(arm).is_empty());
+        assert_eq!(
+            artifact_tool_programs(
+                NativeReleaseTestLane::parse("x86_64-unknown-linux-gnu").unwrap()
+            ),
+            ["cockpit-hci-formal"]
+        );
+        let inspect = |manifest| {
+            registered_full_release_native_gates(
+                manifest,
+                &plan_gate_route(manifest, &input).unwrap(),
+                arm.os(),
+            )
+            .unwrap()
+            .into_iter()
+            .any(uses_artifact_workspace)
+        };
+        assert!(inspect(&manifest));
+        for gate in &mut manifest.gates {
+            if uses_artifact_workspace(gate) {
+                gate.native_evidence
+                    .retain(|need| need.platform.as_os() != arm.os());
+            }
+        }
+        assert!(!inspect(&manifest));
+    }
 }
