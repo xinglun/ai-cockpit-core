@@ -1,3 +1,4 @@
+pub(crate) mod arm_group_stage;
 pub(crate) mod development_json;
 mod hosted_cargo_context;
 #[cfg(any(target_os = "linux", test))]
@@ -404,6 +405,7 @@ pub(crate) fn run_owned_complete_workspace(
     report_path: &Path,
     tested_revision: &str,
     deadline: std::time::Instant,
+    arm_stage: Option<&mut Option<arm_group_stage::ArmGroupStage>>,
 ) -> Result<Vec<u8>> {
     use owned_failure::OwnedWorkspaceFailure as Failure;
     let failure = |otherwise| {
@@ -436,6 +438,7 @@ pub(crate) fn run_owned_complete_workspace(
         },
         None,
         Some((deadline, tested_revision)),
+        arm_stage,
     )
     .with_context(|| failure(Failure::Runner))?;
     anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
@@ -620,13 +623,14 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
-    execute_inner_until(arguments, coverage, None)
+    execute_inner_until(arguments, coverage, None, None)
 }
 
 fn execute_inner_until(
     arguments: Arguments,
     coverage: Option<AuthenticatedCoverage>,
     ownership: Option<(Instant, &str)>,
+    mut arm_stage: Option<&mut Option<arm_group_stage::ArmGroupStage>>,
 ) -> Result<Value> {
     let owner_deadline = ownership.map(|(deadline, _)| deadline);
     let planning_started = Instant::now();
@@ -874,6 +878,26 @@ fn execute_inner_until(
                     read_task_output_capture(record, &task_output_directory.path).ok()?;
                 let stdout = std::str::from_utf8(&stdout).ok()?;
                 let stderr = std::str::from_utf8(&stderr).ok()?;
+                if let Some(stage) = arm_stage.as_deref_mut()
+                    && arm_group_stage::eligible(
+                        &host,
+                        &group.id,
+                        &group.package,
+                        &group.kind,
+                        &group.name,
+                        &group.args,
+                        test_threads,
+                        record.spawned
+                            && record.cleanup_uncertainty.is_none()
+                            && !record.unmanaged_descendants_unproved
+                            && !timed_out
+                            && failure_reason == Some(Reason::CommandFailed)
+                            && record.exit_code == Some(101)
+                            && record.termination_signal.is_none(),
+                    )
+                {
+                    *stage = arm_group_stage::observe(stdout, stderr);
+                }
                 let mut observation = progress::failure_observation(stdout, stderr);
                 observation.attach_cross_wi_refusal(progress::CompletedFailureCapture {
                     group: &group.id,
