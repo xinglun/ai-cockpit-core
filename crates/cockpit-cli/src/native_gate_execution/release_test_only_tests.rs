@@ -135,3 +135,128 @@ fn multi_group_runner_needs_owned_terminal_and_every_actual_named_assertion() {
     record.termination_signal = Some(15);
     assert!(require_process_terminal(&record, &gate.id, "synthetic").is_err());
 }
+
+#[test]
+fn native_terminal_failure_reports_bounded_bound_fields_only() {
+    let gate = "native_fixture";
+    let target = "aarch64-unknown-linux-gnu";
+    let accepted = terminal_fixture();
+    let selected = require_owned_native_terminal(
+        std::slice::from_ref(&accepted),
+        gate,
+        "synthetic",
+        target,
+        975,
+    )
+    .unwrap();
+    assert!(std::ptr::eq(selected, &accepted));
+
+    let mut nonzero = terminal_fixture();
+    nonzero.exit_code = Some(101);
+    let mut timed_out = terminal_fixture();
+    timed_out.timed_out = true;
+    let mut cleanup = terminal_fixture();
+    cleanup.cleanup_uncertainty = serde_json::from_value(serde_json::json!({
+        "phase":"private-fixture-phase",
+        "reason":"private-fixture-cleanup-text",
+        "remainingPids":[17],
+        "remainingPidsTruncated":false
+    }))
+    .unwrap();
+    cleanup.stderr_hex = "private-fixture-stream".into();
+    let mut signaled = terminal_fixture();
+    signaled.termination_signal = Some(15);
+
+    for (record, expected_conditions, exit, signal, timeout, cleanup) in [
+        (nonzero, "missing_or_nonzero_exit", 101, None, false, false),
+        (timed_out, "timed_out", 0, None, true, false),
+        (cleanup, "cleanup_uncertain", 0, None, false, true),
+        (signaled, "termination_signal", 0, Some(15), false, false),
+    ] {
+        assert!(
+            require_owned_native_terminal(
+                std::slice::from_ref(&record),
+                gate,
+                "synthetic",
+                target,
+                975,
+            )
+            .is_err()
+        );
+        let observed = native_terminal_failure(&record, gate, "synthetic", target, 975);
+        assert_eq!(observed["gate"], gate);
+        assert_eq!(observed["target"], target);
+        assert_eq!(observed["elapsedMs"], 975);
+        assert_eq!(observed["exitCode"], exit);
+        assert_eq!(observed["signal"], serde_json::json!(signal));
+        assert_eq!(observed["timedOut"], timeout);
+        assert_eq!(observed["cleanupUncertain"], cleanup);
+        assert_eq!(observed["receiptIdentityMatches"], true);
+        assert_eq!(
+            observed["failedConditions"],
+            serde_json::json!([expected_conditions])
+        );
+        let serialized = observed.to_string();
+        assert!(serialized.len() < 1024 && !serialized.contains("private-fixture"));
+    }
+
+    let mut unrelated = terminal_fixture();
+    unrelated.exit_code = Some(101);
+    unrelated.termination_signal = Some(15);
+    unrelated.timed_out = true;
+    for (id, digest, expected_conditions) in [
+        (gate, "foreign", vec!["command_digest_mismatch"]),
+        ("different_gate", "synthetic", vec!["node_id_mismatch"]),
+    ] {
+        assert!(
+            require_owned_native_terminal(
+                std::slice::from_ref(&unrelated),
+                id,
+                digest,
+                target,
+                975,
+            )
+            .is_err()
+        );
+        let foreign = native_terminal_failure(&unrelated, id, digest, target, 975);
+        assert_eq!(foreign["receiptIdentityMatches"], false);
+        assert_eq!(
+            foreign["failedConditions"],
+            serde_json::json!(expected_conditions)
+        );
+        for field in [
+            "spawned",
+            "passed",
+            "exitCode",
+            "signal",
+            "timedOut",
+            "cleanupUncertain",
+            "captureComplete",
+        ] {
+            assert!(foreign[field].is_null(), "{field}");
+        }
+    }
+
+    for invalid_gate in ["", "private-fixture\ninvalid", "☃", &"a".repeat(129)] {
+        let invalid = native_terminal_failure(&unrelated, invalid_gate, "synthetic", target, 975);
+        assert_eq!(invalid["gate"], "unprintable_gate_id");
+        assert!(!invalid.to_string().contains("private-fixture"));
+    }
+    assert_eq!(native_failure_gate_label(&"a".repeat(128)), "a".repeat(128));
+
+    let duplicate = [terminal_fixture(), terminal_fixture()];
+    for records in [&[][..], duplicate.as_slice()] {
+        assert!(require_owned_native_terminal(records, gate, "synthetic", target, 975).is_err());
+        let count = native_terminal_count_failure(gate, target, 975, records.len());
+        assert_eq!(count["gate"], gate);
+        assert_eq!(count["target"], target);
+        assert_eq!(count["elapsedMs"], 975);
+        assert_eq!(count["recordCount"], records.len());
+        assert_eq!(
+            count["failedConditions"],
+            serde_json::json!(["wrong_owned_record_count"])
+        );
+        assert!(count.get("exitCode").is_none());
+        assert!(count.get("timedOut").is_none());
+    }
+}

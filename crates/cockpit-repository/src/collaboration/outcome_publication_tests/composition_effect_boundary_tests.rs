@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn cross_wi_composition_effect_rechecks_identity_and_budget() {
+    let _fixture = exclusive_composition_git_fixture();
     use std::cell::{Cell, RefCell};
 
     std::thread_local! {
@@ -189,6 +190,7 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
 
 #[test]
 fn unknown_only_prepare_refuses_before_launching_supervisor() {
+    let _fixture = exclusive_composition_git_fixture();
     let root = repository();
     let git = GitRepository::discover(root.path()).unwrap();
     let entry = registration_with_checks(root.path(), "WI-SOLO", false, false, vec!["true".into()]);
@@ -247,6 +249,7 @@ fn unknown_only_prepare_refuses_before_launching_supervisor() {
 
 #[test]
 fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads() {
+    let _fixture = exclusive_composition_git_fixture();
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
 

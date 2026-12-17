@@ -108,8 +108,20 @@ pub(super) fn run(mut request: LocalNativeRequest) -> Result<Value> {
             continue;
         }
         request.gate = Some(row.id.clone());
-        let observed = run_local_native(&request, Some(deadline))?;
-        check_terminal(&observed, &index, &expected_ids, Some(&row.id))?;
+        let started = Instant::now();
+        let observed = run_local_native(&request, Some(deadline))
+            .and_then(|observed| {
+                check_terminal(&observed, &index, &expected_ids, Some(&row.id))?;
+                Ok(observed)
+            })
+            .with_context(|| {
+                format!(
+                    "Release native Gate failed gate={} target={} elapsed_ms={}",
+                    super::super::native_failure_gate_label(&row.id),
+                    lane.target(),
+                    started.elapsed().as_millis()
+                )
+            })?;
         let terminal = &observed["terminal"];
         let class = terminal["class"].as_str();
         ensure!(

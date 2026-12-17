@@ -4,6 +4,13 @@ use cockpit_protocol::{
     ProvidedOutcome, RuntimeCapabilityBinding,
 };
 
+fn exclusive_composition_git_fixture() -> std::sync::MutexGuard<'static, ()> {
+    static COMPOSITION_GIT_FIXTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    COMPOSITION_GIT_FIXTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn git(root: &Path, args: &[&str]) {
     assert!(
         Command::new("git")
@@ -143,6 +150,7 @@ fn registration_with_checks(
 
 #[test]
 fn publish_outcome_observes_consumer_registered_before_locked_append() {
+    let _fixture = exclusive_composition_git_fixture();
     let root = repository();
     let git_repository = GitRepository::discover(root.path()).expect("discover repository");
     let store = CoordinationStore::open(
@@ -226,6 +234,7 @@ fn publish_outcome_observes_consumer_registered_before_locked_append() {
 
 #[test]
 fn pause_committed_after_initial_admission_blocks_the_process_start_boundary() {
+    let _fixture = exclusive_composition_git_fixture();
     let root = repository();
     let git_repository = GitRepository::discover(root.path()).expect("discover repository");
     let store = CoordinationStore::open(
@@ -299,6 +308,7 @@ fn pause_committed_after_initial_admission_blocks_the_process_start_boundary() {
 #[cfg(unix)]
 #[test]
 fn stalled_composition_target_git_is_bounded_and_releases_shared_phase() {
+    let _fixture = exclusive_composition_git_fixture();
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = tempfile::tempdir().unwrap();

@@ -197,8 +197,9 @@ fn run_local_registered_cargo_gate(
         }
     }
 
+    let launch_started = std::time::Instant::now();
     let remaining = deadline
-        .checked_duration_since(std::time::Instant::now())
+        .checked_duration_since(launch_started)
         .filter(|budget| !budget.is_zero())
         .context("native test cutoff expired before owned Cargo launch")?;
     let command = VerificationCommand::new(
@@ -217,12 +218,13 @@ fn run_local_registered_cargo_gate(
     let receipt = super::run_supervised_command_until(command, &output, Some(deadline))?;
     #[cfg(not(unix))]
     let receipt = super::run_supervised_command(command, &output)?;
-    let [record] = receipt.execution_records.as_slice() else {
-        return Err(anyhow!(
-            "native gate did not produce one owned process record"
-        ));
-    };
-    require_process_terminal(record, &gate.id, &expected_command)?;
+    let record = require_owned_native_terminal(
+        &receipt.execution_records,
+        &gate.id,
+        &expected_command,
+        roles.lane.target(),
+        launch_started.elapsed().as_millis(),
+    )?;
     let capture = record
         .task_output_capture
         .as_ref()
@@ -374,6 +376,99 @@ fn require_process_terminal(
         "native test process failed, timed out or lacks a matching owned terminal"
     );
     Ok(())
+}
+
+fn require_owned_native_terminal<'a>(
+    records: &'a [VerificationExecutionRecord],
+    gate: &str,
+    expected: &str,
+    target: &str,
+    elapsed_ms: u128,
+) -> Result<&'a VerificationExecutionRecord> {
+    let [record] = records else {
+        eprintln!(
+            "release_tests_native_terminal_failure {}",
+            native_terminal_count_failure(gate, target, elapsed_ms, records.len())
+        );
+        return Err(anyhow!(
+            "native gate did not produce one owned process record"
+        ));
+    };
+    if let Err(error) = require_process_terminal(record, gate, expected) {
+        eprintln!(
+            "release_tests_native_terminal_failure {}",
+            native_terminal_failure(record, gate, expected, target, elapsed_ms)
+        );
+        return Err(error);
+    }
+    Ok(record)
+}
+
+fn native_terminal_count_failure(
+    gate: &str,
+    target: &str,
+    elapsed_ms: u128,
+    record_count: usize,
+) -> serde_json::Value {
+    serde_json::json!({
+        "gate":native_failure_gate_label(gate),"target":target,
+        "state":"owned_terminal_rejected","elapsedMs":elapsed_ms,
+        "failedConditions":["wrong_owned_record_count"],"recordCount":record_count
+    })
+}
+
+fn native_failure_gate_label(id: &str) -> &str {
+    if !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    {
+        id
+    } else {
+        "unprintable_gate_id"
+    }
+}
+
+fn native_terminal_failure(
+    record: &VerificationExecutionRecord,
+    gate: &str,
+    expected: &str,
+    target: &str,
+    elapsed_ms: u128,
+) -> serde_json::Value {
+    let mut conditions = Vec::new();
+    if record.node_id != gate {
+        conditions.push("node_id_mismatch");
+    }
+    if record.command_digest != expected {
+        conditions.push("command_digest_mismatch");
+    }
+    let bound = conditions.is_empty();
+    if bound {
+        for (failed, condition) in [
+            (!record.spawned, "not_spawned"),
+            (!record.passed, "not_passed"),
+            (record.exit_code != Some(0), "missing_or_nonzero_exit"),
+            (record.timed_out, "timed_out"),
+            (record.termination_signal.is_some(), "termination_signal"),
+            (record.cleanup_uncertainty.is_some(), "cleanup_uncertain"),
+        ] {
+            if failed {
+                conditions.push(condition);
+            }
+        }
+    }
+    serde_json::json!({
+        "gate":native_failure_gate_label(gate),"target":target,"state":"owned_terminal_rejected",
+        "elapsedMs":elapsed_ms,"receiptIdentityMatches":bound,"failedConditions":conditions,
+        "spawned":bound.then_some(record.spawned),"passed":bound.then_some(record.passed),
+        "exitCode":bound.then_some(record.exit_code).flatten(),
+        "signal":bound.then_some(record.termination_signal).flatten(),
+        "timedOut":bound.then_some(record.timed_out),
+        "cleanupUncertain":bound.then_some(record.cleanup_uncertainty.is_some()),
+        "captureComplete":bound.then(|| record.task_output_capture.as_ref().is_some_and(|capture| capture.complete)),
+    })
 }
 
 fn require_registered_test_output(

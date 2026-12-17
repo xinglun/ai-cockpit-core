@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn composition_drift_never_appends_against_a_replaced_provider_registration() {
+    let _fixture = exclusive_composition_git_fixture();
     use std::cell::RefCell;
     use std::path::PathBuf;
 
