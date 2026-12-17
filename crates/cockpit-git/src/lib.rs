@@ -30,6 +30,8 @@ use bounded_process::*;
 mod profile_inventory;
 mod remote_branch_file;
 mod remote_ref_observation;
+mod topology_path_pair;
+mod topology_path_pair_rule;
 pub use profile_inventory::{ProfileInventory, TrackedProfileEntry};
 pub use remote_branch_file::{
     RemoteBranchFile, RemoteBranchFileInvalid, RemoteBranchFileUnavailable,
@@ -488,8 +490,9 @@ pub fn inherited_observation_deadline() -> Option<Instant> {
     OBSERVATION_DEADLINE.get()
 }
 
+const SCOPED_GIT_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
 pub fn observation_output(mut command: Command) -> Result<BoundedGitOutput, GitError> {
-    const SCOPED_MAX_OUTPUT: usize = 16 * 1024 * 1024;
     if let Some(deadline) = OBSERVATION_DEADLINE.get() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let may_spawn = observation_budget_rule::observation_may_spawn!(!remaining.is_zero());
@@ -505,7 +508,7 @@ pub fn observation_output(mut command: Command) -> Result<BoundedGitOutput, GitE
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        return bounded_process_output_with_timeout(command, SCOPED_MAX_OUTPUT, remaining);
+        return bounded_process_output_with_timeout(command, SCOPED_GIT_OUTPUT_BYTES, remaining);
     }
     let output = command
         .output()
@@ -1692,17 +1695,60 @@ impl GitRepository {
     }
 
     pub fn topology(&self) -> Result<GitTopology, GitError> {
+        self.topology_with_path_pair(false)
+    }
+
+    pub fn topology_with_bounded_path_pair(&self) -> Result<GitTopology, GitError> {
+        self.topology_with_path_pair(!cfg!(windows))
+    }
+
+    fn topology_with_path_pair(&self, bounded_pair: bool) -> Result<GitTopology, GitError> {
         let repository_root = std::fs::canonicalize(&self.root)
             .map_err(|_| GitError::InvalidTopology(self.root.clone()))?;
-        let git_dir = resolve_git_path(
-            &repository_root,
-            self.run(["rev-parse", "--git-dir"])?.trim(),
-        )?;
-        let common_dir = resolve_git_path(
-            &repository_root,
-            self.run(["rev-parse", "--git-common-dir"])?.trim(),
-        )?;
+        let legacy = || {
+            #[cfg(test)]
+            topology_path_pair::note_test_query("git_dir");
+            let git_dir = resolve_git_path(
+                &repository_root,
+                self.run(["rev-parse", "--git-dir"])?.trim(),
+            )?;
+            #[cfg(test)]
+            topology_path_pair::note_test_query("common_dir");
+            let common_dir = resolve_git_path(
+                &repository_root,
+                self.run(["rev-parse", "--git-common-dir"])?.trim(),
+            )?;
+            Ok((git_dir, common_dir))
+        };
+        let (git_dir, common_dir) = if bounded_pair
+            && self.root == repository_root
+            && let Some(deadline) = inherited_observation_deadline()
+        {
+            let capture = topology_path_pair::observe_pair_before(deadline, || {
+                let mut command = observation_command();
+                command.arg("-C").arg(&self.root);
+                append_observation_arguments(
+                    &mut command,
+                    ["rev-parse", "--git-dir", "--git-common-dir"],
+                );
+                #[cfg(test)]
+                topology_path_pair::note_test_query("pair");
+                observation_output(command)
+            });
+            topology_path_pair::select_pair(
+                capture,
+                &repository_root,
+                || Instant::now() < deadline,
+                legacy,
+            )?
+        } else {
+            legacy()?
+        };
+        #[cfg(test)]
+        topology_path_pair::note_test_query("branch");
         let branch = self.run(["branch", "--show-current"])?.trim().to_owned();
+        #[cfg(test)]
+        topology_path_pair::note_test_query("head");
         let head_output = self.run(["rev-parse", "--verify", "HEAD"]);
         let head = head_output.ok().map(|value| value.trim().to_owned());
         let kind = if git_dir == common_dir {

@@ -7,7 +7,9 @@ pub(crate) mod coordination_pause_request_rule;
 #[path = "outcome_publication_binding_rule.rs"]
 mod outcome_publication_binding_rule;
 
+mod environment_drift_inspection;
 mod logical_resource_retirement;
+use environment_drift_inspection::EnvironmentDriftInspectionScope;
 pub use logical_resource_retirement::LogicalResourceRetirementReceipt;
 
 use cockpit_core::Digest;
@@ -42,12 +44,19 @@ mod environment_drift_record_rule;
 
 use environment_drift_record_rule::{
     environment_drift_history_matches, environment_drift_record_route,
+    environment_drift_scope_allows_record,
 };
 
 #[path = "reservation_lifetime_rule.rs"]
 mod reservation_lifetime_rule;
 
 use reservation_lifetime_rule::{reservation_claim_route, reservation_release_writes};
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TEST_REGISTRATION_FACT_OBSERVER: std::cell::Cell<Option<fn(&str)>> =
+        const { std::cell::Cell::new(None) };
+}
 
 const LOCK_WAIT: Duration = Duration::from_millis(5);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -213,6 +222,26 @@ impl LockedCoordination<'_> {
         request: &EnvironmentDriftRequest,
     ) -> Result<Option<CoordinationEvent>, CoordinationError> {
         self.store.record_environment_drift_under_lock(request)
+    }
+
+    pub(crate) fn record_composition_provider_drift(
+        &self,
+        request: &EnvironmentDriftRequest,
+    ) -> Result<Option<CoordinationEvent>, CoordinationError> {
+        self.store.record_environment_drift_with_scope(
+            request,
+            EnvironmentDriftInspectionScope::LockedCompositionProvider,
+        )
+    }
+
+    pub(crate) fn composition_provider_drift_pending(
+        &self,
+        request: &EnvironmentDriftRequest,
+    ) -> Result<bool, CoordinationError> {
+        self.store.environment_drift_pending_with_scope(
+            request,
+            EnvironmentDriftInspectionScope::LockedCompositionProvider,
+        )
     }
 }
 
@@ -475,6 +504,17 @@ impl CoordinationStore {
         &self,
         request: &EnvironmentDriftRequest,
     ) -> Result<bool, CoordinationError> {
+        self.environment_drift_pending_with_scope(
+            request,
+            EnvironmentDriftInspectionScope::Complete,
+        )
+    }
+
+    fn environment_drift_pending_with_scope(
+        &self,
+        request: &EnvironmentDriftRequest,
+        scope: EnvironmentDriftInspectionScope,
+    ) -> Result<bool, CoordinationError> {
         self.runtime.validate_candidate()?;
         request.validate()?;
         if !self.runtime.supports_environment_drift() {
@@ -482,17 +522,13 @@ impl CoordinationStore {
                 cockpit_protocol::RuntimeCapabilityError::UnsupportedCapability,
             ));
         }
-        let inspection = self.inspect()?;
-        let registration = inspection
-            .registrations
-            .iter()
-            .find(|registration| registration.work_item_id == request.work_item_id)
-            .ok_or_else(|| {
-                CoordinationError::RecoveryRequired(format!(
-                    "environment provider registration is missing for {}",
-                    request.work_item_id
-                ))
-            })?;
+        let inspection = self.inspect_environment_drift(request, scope)?;
+        let registration = inspection.registration.as_ref().ok_or_else(|| {
+            CoordinationError::RecoveryRequired(format!(
+                "environment provider registration is missing for {}",
+                request.work_item_id
+            ))
+        })?;
         if registration.generation != request.expected_generation {
             return Err(CoordinationError::StaleGeneration {
                 work_item_id: request.work_item_id.clone(),
@@ -516,9 +552,11 @@ impl CoordinationStore {
                     .map(|binding| (event, binding))
             })
             .filter(|(event, binding)| {
-                event.work_item_id == registration.work_item_id
-                    && binding.repository_id == registration.repository_id
-                    && binding.provider_generation == registration.generation
+                environment_drift_history_matches!(
+                    binding.repository_id == registration.repository_id,
+                    binding.provider_generation == registration.generation,
+                    event.work_item_id == registration.work_item_id
+                )
             })
             .max_by_key(|(_, binding)| binding.sequence)
             .map(|(_, binding)| binding.current_environment_digest.clone())
@@ -541,6 +579,14 @@ impl CoordinationStore {
         &self,
         request: &EnvironmentDriftRequest,
     ) -> Result<Option<CoordinationEvent>, CoordinationError> {
+        self.record_environment_drift_with_scope(request, EnvironmentDriftInspectionScope::Complete)
+    }
+
+    fn record_environment_drift_with_scope(
+        &self,
+        request: &EnvironmentDriftRequest,
+        scope: EnvironmentDriftInspectionScope,
+    ) -> Result<Option<CoordinationEvent>, CoordinationError> {
         self.runtime.validate_candidate()?;
         request.validate()?;
         if !self.runtime.supports_environment_drift() {
@@ -549,7 +595,15 @@ impl CoordinationStore {
             ));
         }
         let registration_path = self.registration_path(&request.work_item_id);
-        let registration: WorktreeRegistration = self.read_json(&registration_path)?;
+        let exact_locked_registration = matches!(
+            scope,
+            EnvironmentDriftInspectionScope::LockedCompositionProvider
+        );
+        let registration: WorktreeRegistration = if exact_locked_registration {
+            self.read_inspected_registration(&registration_path)?
+        } else {
+            self.read_json(&registration_path)?
+        };
         self.validate_registration_facts(&registration)?;
         if registration.generation != request.expected_generation {
             return Err(CoordinationError::StaleGeneration {
@@ -564,7 +618,16 @@ impl CoordinationStore {
             ));
         }
         let observed = self.observe_registration_environment(&registration)?;
-        let inspection = self.inspect()?;
+        let inspection = self.inspect_environment_drift(request, scope)?;
+        if !environment_drift_scope_allows_record!(
+            exact_locked_registration,
+            inspection.registration.as_ref() == Some(&registration)
+        ) {
+            return Err(CoordinationError::RecoveryRequired(format!(
+                "composition provider registration changed during drift inspection for {}",
+                request.work_item_id
+            )));
+        }
         let previous = inspection
             .events
             .iter()
@@ -1267,12 +1330,7 @@ impl CoordinationStore {
             stale_head_registrations: BTreeMap::new(),
         };
         self.read_directory("registrations", &mut inspection.unknowns, |path| {
-            let registration: WorktreeRegistration = self.read_json(path)?;
-            if path != self.registration_path(&registration.work_item_id) {
-                return Err(CoordinationError::RecoveryRequired(
-                    "registered Work Item does not match its file identity".into(),
-                ));
-            }
+            let registration = self.read_inspected_registration(path)?;
             match self.validate_registration_facts(&registration) {
                 Ok(()) => inspection.registrations.push(registration),
                 Err(CoordinationError::RegistrationHeadChanged { .. }) if scope_head_drift => {
@@ -1305,13 +1363,7 @@ impl CoordinationStore {
         })?;
         self.read_directory("events", &mut inspection.unknowns, |path| {
             let event: CoordinationEvent = self.read_json(path)?;
-            let registration: WorktreeRegistration =
-                self.read_json(&self.registration_path(&event.work_item_id))?;
-            self.validate_inspected_registration(
-                &registration,
-                &inspection.stale_head_registrations,
-            )?;
-            self.validate_event_facts(&event, &registration)?;
+            self.validate_inspected_event(&event, &inspection.stale_head_registrations)?;
             inspection.events.push(event);
             Ok(())
         })?;
@@ -1414,6 +1466,10 @@ impl CoordinationStore {
     where
         F: FnMut(&Path, &str) -> Result<Vec<u8>, String>,
     {
+        #[cfg(test)]
+        if let Some(observe) = TEST_REGISTRATION_FACT_OBSERVER.get() {
+            observe(&registration.work_item_id);
+        }
         validate_registration(registration)?;
         let worktree = Path::new(&registration.worktree_path);
         let canonical_worktree = fs::canonicalize(worktree).map_err(|source| {
@@ -1428,7 +1484,7 @@ impl CoordinationStore {
                 registration.worktree_path
             ))
         })?;
-        let topology = git.topology().map_err(|source| {
+        let topology = git.topology_with_bounded_path_pair().map_err(|source| {
             CoordinationError::RecoveryRequired(format!(
                 "registered worktree topology is unavailable: {} ({source})",
                 registration.worktree_path
@@ -1619,6 +1675,30 @@ impl CoordinationStore {
             })?;
         }
         Ok(())
+    }
+
+    fn read_inspected_registration(
+        &self,
+        path: &Path,
+    ) -> Result<WorktreeRegistration, CoordinationError> {
+        let registration: WorktreeRegistration = self.read_json(path)?;
+        if path != self.registration_path(&registration.work_item_id) {
+            return Err(CoordinationError::RecoveryRequired(
+                "registered Work Item does not match its file identity".into(),
+            ));
+        }
+        Ok(registration)
+    }
+
+    fn validate_inspected_event(
+        &self,
+        event: &CoordinationEvent,
+        known_head_drifts: &BTreeMap<String, WorktreeRegistration>,
+    ) -> Result<(), CoordinationError> {
+        let registration: WorktreeRegistration =
+            self.read_json(&self.registration_path(&event.work_item_id))?;
+        self.validate_inspected_registration(&registration, known_head_drifts)?;
+        self.validate_event_facts(event, &registration)
     }
 
     fn validate_inspected_registration(

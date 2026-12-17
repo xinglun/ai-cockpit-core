@@ -19,6 +19,7 @@ pub(super) use intake_composition_scope_proofs::{
     COMPOSITION_SCOPE_HANDOFF, COMPOSITION_SCOPE_HANDOFF_INPUTS,
 };
 use intake_composition_scope_proofs::{
+    COMPOSITION_ADMISSION_SNAPSHOT,
     COMPOSITION_REGISTERED_SCOPE, COMPOSITION_REGISTERED_SCOPE_INPUTS,
     COMPOSITION_REGISTERED_SCOPE_UNBOUND, COMPOSITION_TARGET_OBSERVATION,
     COMPOSITION_TARGET_OBSERVATION_INPUTS,
@@ -112,8 +113,22 @@ pub(super) const ENVIRONMENT_DRIFT_RECORD: ProofRegistration = ProofRegistration
     negative: "environment_drift_record::unchanged_environment_must_not_append_another_event",
     assertion: "assert(route.0)",
 };
+pub(super) const ENVIRONMENT_DRIFT_PROVIDER_FILTER_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: ENVIRONMENT_DRIFT_RECORD.path,
+        positive: "environment_drift_record::locked_provider_history_does_not_discard_eligible_events",
+        negative: "environment_drift_record::foreign_provider_history_must_not_enter_the_locked_lane",
+        assertion: "assert(candidate)",
+    };
+pub(super) const ENVIRONMENT_DRIFT_PROVIDER_WRITE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: ENVIRONMENT_DRIFT_RECORD.path,
+    positive: "environment_drift_record::scoped_drift_write_requires_the_same_fresh_registration",
+    negative: "environment_drift_record::changed_provider_registration_cannot_append_drift",
+    assertion: "assert(allowed)",
+};
 pub(super) const ENVIRONMENT_DRIFT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/environment_drift_record_rule.rs",
+    "crates/cockpit-repository/src/coordination_store/environment_drift_inspection.rs",
     "crates/cockpit-repository/src/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-mcp/src/lib.rs",
@@ -1619,6 +1634,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     intake_ci_proofs::OBJECT_SCOPE_POLICY_ENTRY,
     intake_ci_proofs::EVIDENCE_OBSERVATION_ENTRY,
     work_item_intake_proof::ENTRY,
+    ("optionalVerificationDispatch", &OPTIONAL_VERIFICATION_DISPATCH, OPTIONAL_VERIFICATION_DISPATCH_INPUTS),
     ("configuredSshScope", &SSH_SCOPE, SSH_SCOPE_SRC),
     ("managedRuleReadback", &MANAGED_RULE_READBACK, MANAGED_RULE_READBACK_SRC),
     ("legacyTierReplay", &LEGACY_TIER_REPLAY, LEGACY_TIER_REPLAY_INPUTS),
@@ -2291,4 +2307,17 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/evidence_store.rs",
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store/logical_resource_retirement.rs",
+];
+
+
+const OPTIONAL_VERIFICATION_DISPATCH: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/verification_dispatch_admission.rs",
+    positive: "verification_dispatch_admission::dispatch_requires_trusted_main_owner_sha_and_native_case",
+    negative: "verification_dispatch_admission::a_foreign_triggering_actor_cannot_dispatch",
+    assertion: "assert(allowed)",
+};
+const OPTIONAL_VERIFICATION_DISPATCH_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/verification_dispatch_rule.rs",
+    "crates/cockpit-verification/src/bin/cockpit-verification-dispatch.rs",
+    ".github/workflows/verification-ci.yml",
 ];

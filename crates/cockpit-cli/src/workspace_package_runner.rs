@@ -874,7 +874,17 @@ fn execute_inner_until(
                     read_task_output_capture(record, &task_output_directory.path).ok()?;
                 let stdout = std::str::from_utf8(&stdout).ok()?;
                 let stderr = std::str::from_utf8(&stderr).ok()?;
-                Some(progress::failure_observation(stdout, stderr))
+                let mut observation = progress::failure_observation(stdout, stderr);
+                observation.attach_cross_wi_refusal(progress::CompletedFailureCapture {
+                    group: &group.id,
+                    reason: failure_reason,
+                    timed_out,
+                    exit_code: record.exit_code,
+                    signal: record.termination_signal,
+                    stdout,
+                    stderr,
+                });
+                Some(observation)
             })
         } else {
             None

@@ -10,4 +10,13 @@ macro_rules! environment_drift_record_route {
     };
 }
 
-pub(crate) use {environment_drift_history_matches, environment_drift_record_route};
+macro_rules! environment_drift_scope_allows_record {
+    ($requires_exact_current:expr, $observed_matches_current:expr) => {
+        !$requires_exact_current || $observed_matches_current
+    };
+}
+
+pub(crate) use {
+    environment_drift_history_matches, environment_drift_record_route,
+    environment_drift_scope_allows_record,
+};

@@ -1,3 +1,5 @@
+pub mod cargo_suite_evidence;
+
 use cockpit_core::Digest;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;

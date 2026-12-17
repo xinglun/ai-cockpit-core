@@ -24,6 +24,7 @@ const HUMAN_TAKEOVER_OUTCOME_GATE: &str = "ci_hci_human_takeover_outcome";
 use super::{RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE};
 
 pub(super) const EXPLICIT_EXACT_GATES: &[&str] = &[
+    "ci_hci_optional_verification_dispatch",
     "ci_hci_release_receipt_custody",
     "ci_hci_audit_file_export_admission",
     "ci_hci_object_execution_batch",
@@ -364,7 +365,13 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mixed_governance_native_dispatch", &["mixed_governance_native_cli_and_mcp_refuse_unbound_legacy_receipt_state"]),
     ("ci_hci_dependency_cycle_consumers", &["real_cycle_members_and_dependents_are_blocked_but_unrelated_work_item_can_continue"]),
     ("ci_hci_dependency_cycle_projection", &["collaboration::dependency_cycle_tests::dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths", "collaboration::dependency_cycle_tests::dependency_cycle_witness_is_real_and_only_reachable_consumers_are_blocked"]),
-    ("ci_hci_composition_registered_scope", &["collaboration::composition_registered_scope::tests::current_scope_requires_each_participant_current_and_known"]),
+    ("ci_hci_composition_registered_scope", &[
+        "collaboration::composition_registered_scope::tests::current_scope_requires_each_participant_current_and_known",
+        "collaboration::outcome_publication_tests::composition_effect_boundary_tests::cross_wi_composition_effect_rechecks_identity_and_budget",
+        "collaboration::outcome_publication_tests::composition_effect_boundary_tests::unknown_only_prepare_refuses_before_launching_supervisor",
+        "collaboration::outcome_publication_tests::composition_effect_boundary_tests::composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads",
+        "collaboration::outcome_publication_tests::composition_provider_drift_stale_write_tests::composition_drift_never_appends_against_a_replaced_provider_registration",
+    ]),
     ("ci_hci_composition_registered_scope_custody", &["composition::composition_execution_digest_tests::scoped_child_receipt_requires_matching_initial_registration"]),
     ("ci_hci_composition_registered_scope_transition", &["generation_replacement_between_nodes_denies_next_start_and_preserves_first_receipt"]),
     ("ci_hci_ordinary_cleanup_git_budget", &["resource_lifecycle::ordinary_cleanup::effect_boundary_tests::ordinary_cleanup_git_proof_cannot_outlive_inherited_budget_or_start_after_expiry"]),
@@ -397,7 +404,12 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ]),
     ("ci_hci_composition_exact_target_snapshot", &["collaboration::composition_supervision::composition_parent_observation_tests::composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target"]),
     ("ci_hci_configured_finish_recovery", &["configured_finish::configured_finish_preserves_unjournaled_reports_and_stops_retrying"]),
-    ("ci_hci_ordinary_prefix_failure_diagnostic", &["local_repository_gates::ordinary_diagnostics::tests::ordinary_prefix_fault_diagnostic_is_accountable"]),
+    ("ci_hci_ordinary_prefix_failure_diagnostic", &[
+        "local_repository_gates::ordinary_diagnostics::tests::ordinary_prefix_fault_diagnostic_is_accountable",
+        "workspace_package_runner::progress::libtest::cross_wi_refusal_tests::exact_chain_rejects_success_foreign_duplicate_and_malformed_frames",
+        "workspace_package_runner::progress::libtest::cross_wi_refusal_tests::only_the_exact_failed_output_block_can_carry_the_refusal",
+        "workspace_package_runner::owned_failure::tests::refusal_frame_stays_bounded_and_only_attaches_to_completed_cross_wi_group",
+    ]),
     ("ci_hci_ordinary_verification_without_projection", &["failed_cli_attempt_allows_mcp_retry_and_preserves_batch_audit_boundaries"]),
     ("ci_hci_finish_reverification_projection", &[
         "verification_promotes_initial_yellow_preflight_and_allows_recovery",
@@ -451,6 +463,12 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
     ("ci_hci_mcp_transport_line_limit", &["rpc_transport_limit_counts_line_bytes_and_identifies_the_transport", "legacy_wire_diagnostic_does_not_replace_transport_or_close_a_normal_session"]),
     ("ci_hci_delegated_reopen_cli", &["tests::delegated_reopen_cli_routes_only_the_embedded_authorized_observer"]),
     ("ci_hci_historical_artifact_handoff_inventory", &["repository_gate_inventory::historical_artifact_handoff::tests::real_handoff_sites_reject_detached_or_missing_guards", "repository_gate_inventory::historical_artifact_handoff::tests::detached_macro_is_not_an_admission_check", "repository_gate_inventory::historical_artifact_handoff::tests::production_gate_rejects_an_omitted_evidence_binding"]),
+    ("ci_hci_optional_verification_dispatch", &[
+        "verification_workflow_refuses_drift_in_triggers_authority_commands_and_artifacts",
+        "real_dispatcher_requires_owner_main_exact_sha_and_native_case",
+        "diagnostic_single_suite_cannot_borrow_a_named_footer_or_official_evidence",
+        "real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic",
+    ]),
     ("ci_hci_mixed_governance_interruption", &["governance_controls::mixed_governance_publication::tests::mixed_governance_cut_requires_the_expected_marker_contents","governance_controls::mixed_governance_publication::tests::mixed_governance_exact_request_resumes_at_each_real_process_cut","governance_controls::mixed_governance_publication::tests::mixed_governance_receipt_loss_restores_only_the_exact_incomplete_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_revoked_caller_cannot_resume_receipt_only_state","governance_controls::mixed_governance_publication::tests::mixed_governance_no_intent_cannot_claim_legacy_receipt_or_foreign_prefix","governance_controls::mixed_governance_publication::tests::mixed_governance_pending_work_item_does_not_block_unrelated_controls_or_retirement"]),
     ("ci_hci_mcp_mixed_governance_publication", &["mcp_mixed_control_validation_precedes_summary_and_receipt_publication"]),
     ("ci_hci_mcp_pause_unconfirmed_refusal", &["pause_unknown::mcp_pause_refuses_an_unconfirmed_or_obsolete_composition_without_releasing_anything"]),

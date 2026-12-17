@@ -8,7 +8,7 @@ fn shared_behavior_rejects_warning_output_after_successful_cargo_tests() {
     let fixture = tempfile::tempdir().unwrap();
     let id = "shared-warning-parity-fixture";
     let (stdout, stderr) = task_output_capture_paths(fixture.path(), id);
-    let normal = "running 1 test\ntest observed ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let normal = "running 1 test\ntest observed ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
     let stream = |bytes: &[u8]| CapturedOutputStream {
         bytes_written: bytes.len() as u64,
         sha256: format!("{:x}", Sha256::digest(bytes)),

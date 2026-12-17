@@ -466,6 +466,9 @@ pub(crate) struct FailedTestObservation {
     pub(crate) fork_join_stage: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) git_identity_missing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cross_wi_refusal:
+        Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalDiagnostic>,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -485,6 +488,35 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
             .chain(stderr.lines())
             .any(|line| line == "Author identity unknown"),
         reported_failed_case,
+        cross_wi_refusal: None,
+    }
+}
+
+pub(super) struct CompletedFailureCapture<'a> {
+    pub(super) group: &'a str,
+    pub(super) reason: Option<super::GroupFailureReason>,
+    pub(super) timed_out: bool,
+    pub(super) exit_code: Option<i32>,
+    pub(super) signal: Option<i32>,
+    pub(super) stdout: &'a str,
+    pub(super) stderr: &'a str,
+}
+
+impl FailedTestObservation {
+    pub(super) fn attach_cross_wi_refusal(&mut self, capture: CompletedFailureCapture<'_>) {
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
+        if capture.group == GROUP
+            && capture.reason == Some(super::GroupFailureReason::CommandFailed)
+            && !capture.timed_out
+            && capture.exit_code == Some(101)
+            && capture.signal.is_none()
+            && self.reported_failed_case.as_deref() == Some(CASE)
+            && self.libtest_finished_ms.is_some()
+            && !self.git_identity_missing
+            && self.fork_join_stage.is_none()
+        {
+            self.cross_wi_refusal = libtest::cross_wi_refusal(capture.stdout, capture.stderr);
+        }
     }
 }
 

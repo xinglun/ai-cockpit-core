@@ -32,3 +32,10 @@ In MCP, use `work_item_outcome` to see what a person needs to do next. Use `work
 
 [Current route](../current/README.md) | [Getting started](../getting-started/README.md) |
 [中文](README.zh-CN.md) | [日本語](README.ja.md)
+
+
+## Single-case verification CI
+
+After the workflow is present on main, the repository owner can run **Single-case verification (diagnostic only)** from Actions on main. Enter the complete commit SHA of a same-repository branch, then choose one native platform and one registered case. The job denies unregistered combinations and never substitutes another test or platform. Use it to investigate a red item without starting ordinary CI or Release. The verification artifact is diagnostic only and explicitly incomplete. A green case does not requalify the branch for merge or publication.
+
+Linux cross-WI, Windows capacity/summary and macOS cache or RSS are individual test choices. Release-labeled checks verify a ZIP fixture, formula, source archive or predecessor logic; they do not build or upload an official installer or prove installation or upgrade. Use the unchanged independent Release procedure to publish.

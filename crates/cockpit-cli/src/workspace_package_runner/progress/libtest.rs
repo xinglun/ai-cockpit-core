@@ -53,6 +53,107 @@ pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
     first
 }
 
+pub(super) fn cross_wi_refusal(
+    stdout: &str,
+    stderr: &str,
+) -> Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalDiagnostic> {
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{self, CASE, RefusalDiagnostic};
+    if stderr.lines().any(refusal_diagnostic::reserved_line)
+        || stdout
+            .lines()
+            .filter(|line| refusal_diagnostic::reserved_line(line))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let mut rows = stdout.trim_matches('\n').lines();
+    let header = rows.next()?.strip_prefix("running ")?;
+    let (count, label) = header.split_once(' ')?;
+    let declared = decimal_count(count)?;
+    if declared == 0 || label != if declared == 1 { "test" } else { "tests" } {
+        return None;
+    }
+    let mut verdicts = std::collections::BTreeSet::new();
+    let (mut passed, mut ignored) = (0, 0);
+    let mut failed = false;
+    for _ in 0..declared {
+        let (name, verdict) = rows.next()?.strip_prefix("test ")?.split_once(" ... ")?;
+        if !valid_case_name(name) || !verdicts.insert(name) {
+            return None;
+        }
+        match (name == CASE, verdict) {
+            (true, "FAILED") => failed = true,
+            (false, "ok") => passed += 1,
+            (false, "ignored") => ignored += 1,
+            _ => return None,
+        }
+    }
+    if !failed || rows.next()? != "" || rows.next()? != "failures:" || rows.next()? != "" {
+        return None;
+    }
+    if rows.next()? != format!("---- {CASE} stdout ----") {
+        return None;
+    }
+    let mut frame = None;
+    loop {
+        let row = rows.next()?;
+        if row == "failures:" {
+            break;
+        }
+        if row.starts_with("---- ") || row.starts_with("test result: ") {
+            return None;
+        }
+        if refusal_diagnostic::reserved_line(row) {
+            frame = RefusalDiagnostic::from_failed_test_block(row);
+        }
+    }
+    if rows.next()? != format!("    {CASE}") || rows.next()? != "" {
+        return None;
+    }
+    let duration = parse_failure_footer(rows.next()?, passed, ignored)?;
+    if rows.any(|row| !row.is_empty()) || !valid_reported_duration(duration) {
+        return None;
+    }
+    frame
+}
+
+fn decimal_count(value: &str) -> Option<usize> {
+    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
+fn parse_failure_footer(footer: &str, passed: usize, ignored: usize) -> Option<&str> {
+    let mut parts = footer.strip_prefix("test result: FAILED. ")?.split("; ");
+    for (suffix, expected) in [
+        (" passed", Some(passed)),
+        (" failed", Some(1)),
+        (" ignored", Some(ignored)),
+        (" measured", Some(0)),
+        (" filtered out", None),
+    ] {
+        let actual = decimal_count(parts.next()?.strip_suffix(suffix)?)?;
+        if expected.is_some_and(|expected| expected != actual) {
+            return None;
+        }
+    }
+    let duration = parts
+        .next()?
+        .strip_prefix("finished in ")?
+        .strip_suffix('s')?;
+    parts.next().is_none().then_some(duration)
+}
+
+fn valid_reported_duration(duration: &str) -> bool {
+    let Some((whole, fractional)) = duration.split_once('.') else {
+        return false;
+    };
+    decimal_count(whole).is_some()
+        && fractional.len() == 2
+        && fractional.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 pub(super) fn fork_join_stage<'a>(stdout: &'a str, case: &str) -> Option<(&'a str, u64)> {
     if case
         != "workspace_isolated_materialization::fork_join::red_prerequisite_timeout_and_source_mutation_cannot_join"
@@ -261,5 +362,150 @@ COCKPIT_FINALIZATION:RETAINED:attach:end
         }
         let long = format!("running 1 test\ntest {} ... ", "a".repeat(193));
         assert_eq!(pending_case(&long), None);
+    }
+}
+
+#[cfg(test)]
+mod cross_wi_refusal_tests {
+    use super::*;
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+        CASE, Fixture, Phase, RefusalDiagnostic, RefusalKind,
+    };
+
+    #[test]
+    fn only_the_exact_failed_output_block_can_carry_the_refusal() {
+        let expected = RefusalDiagnostic {
+            fixture: Fixture::Reusable,
+            phase: Phase::Recovered,
+            kind: RefusalKind::UnknownOnly,
+        };
+        let frame = expected.test_frame();
+        let raw = format!(
+            "running 1 test\ntest {CASE} ... FAILED\n\nfailures:\n\n---- {CASE} stdout ----\n{frame}\n\nfailures:\n    {CASE}\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n"
+        );
+        assert_eq!(cross_wi_refusal(&raw, ""), Some(expected));
+        assert_eq!(cross_wi_refusal(&raw, &frame), None);
+        let with_positive = raw
+            .replace("running 1 test", "running 2 tests")
+            .replace(
+                &format!("test {CASE}"),
+                &format!("test other ... ok\ntest {CASE}"),
+            )
+            .replace("0 passed;", "1 passed;");
+        assert_eq!(cross_wi_refusal(&with_positive, ""), Some(expected));
+        for bad in [
+            format!("{frame}\n{raw}"),
+            raw.replace(&frame, &format!("{frame}\n{frame}")),
+            raw.replace("stdout ----", "stderr ----"),
+            raw.replace("1 failed;", "0 failed;"),
+            raw.replace("0 passed;", "1 passed;"),
+            raw.replace("0 ignored;", "1 ignored;"),
+            raw.replace("0 measured;", "1 measured;"),
+            raw.replace("0 filtered out;", "n/a filtered out;"),
+            raw.replace("0.10s", "0.1s"),
+            raw.replace("0 filtered out; ", ""),
+            raw.replace("finished in 0.10s", "finished in 0.10s; 1 failed"),
+            format!("{raw}trailing record"),
+            raw.replace("running 1 test", "running 2 tests").replace(
+                &format!("test {CASE} ... FAILED"),
+                &format!("test {CASE} ... ok\ntest {CASE} ... FAILED"),
+            ),
+            raw.replace(
+                &format!("---- {CASE} stdout ----"),
+                &format!("---- {CASE} stdout ----\n---- {CASE} stdout ----"),
+            ),
+            raw.replace(&format!("    {CASE}"), &format!("    {CASE}\n    {CASE}")),
+            raw.replace("test result: FAILED.", "test result: ok."),
+            raw.replace(CASE, "foreign_test"),
+            raw.replace(&frame, &format!("{frame} extra")),
+            raw.replace(&frame, "")
+                .replace("running 1 test", &format!("running 1 test\n{frame}")),
+        ] {
+            assert_eq!(cross_wi_refusal(&bad, ""), None, "{bad}");
+        }
+    }
+    #[test]
+    fn exact_chain_rejects_success_foreign_duplicate_and_malformed_frames() {
+        use cockpit_repository::CollaborationExecutionError;
+        let error = CollaborationExecutionError::Blocked {
+            work_item_id: "/private/workitem".into(),
+            blockers: vec![],
+            unknowns: vec!["private-contract-value".into()],
+        };
+        let kind = RefusalKind::from_error(&error).unwrap();
+        let frame = kind.child_frame();
+        assert!(!frame.contains("private"));
+        assert!(
+            RefusalDiagnostic::from_child(
+                Some(0),
+                frame.as_bytes(),
+                Fixture::Ordinary,
+                Phase::Initial
+            )
+            .is_none()
+        );
+        assert!(
+            RefusalDiagnostic::from_child(
+                None,
+                frame.as_bytes(),
+                Fixture::Ordinary,
+                Phase::Initial
+            )
+            .is_none()
+        );
+        for bad in [
+            format!(
+                "{frame}
+{frame}"
+            ),
+            format!("{frame} /private"),
+            format!("other:{frame}"),
+        ] {
+            assert!(
+                RefusalDiagnostic::from_child(
+                    Some(1),
+                    bad.as_bytes(),
+                    Fixture::Ordinary,
+                    Phase::Initial
+                )
+                .is_none()
+            );
+        }
+        for fixture in [Fixture::Ordinary, Fixture::Reusable] {
+            for phase in [Phase::Initial, Phase::Recovered] {
+                let observed =
+                    RefusalDiagnostic::from_child(Some(1), frame.as_bytes(), fixture, phase)
+                        .unwrap();
+                assert_eq!(observed.kind, RefusalKind::UnknownOnly);
+                assert_eq!(
+                    RefusalDiagnostic::from_fixture(Some(1), &observed.fixture_frame()),
+                    Some(observed)
+                );
+                assert_eq!(
+                    RefusalDiagnostic::from_failed_test_block(&observed.test_frame()),
+                    Some(observed)
+                );
+                assert_eq!(
+                    RefusalDiagnostic::from_failed_test_block(&observed.fixture_frame()),
+                    None
+                );
+                assert_eq!(
+                    RefusalDiagnostic::from_fixture(Some(1), &observed.test_frame()),
+                    None
+                );
+                assert_eq!(
+                    RefusalDiagnostic::from_fixture(
+                        Some(1),
+                        &format!(
+                            "{}
+{}",
+                            observed.fixture_frame(),
+                            observed.fixture_frame()
+                        )
+                    ),
+                    None
+                );
+            }
+        }
     }
 }

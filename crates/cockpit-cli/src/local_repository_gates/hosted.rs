@@ -922,6 +922,12 @@ fn execute_registered_gate(
                 &gate.command,
             )?,
         );
+        command.envs(
+            crate::native_gate_execution::registered_test_environment::rule_publication_capture(
+                &gate.id,
+                &gate.command,
+            ),
+        );
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
             ensure!(
                 gate.command.iter().map(String::as_str).eq(
@@ -1144,9 +1150,6 @@ fn registered_command(
         _ => {
             let mut command = Command::new(program);
             command.args(args);
-            if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
-                command.env_remove("RUST_TEST_NOCAPTURE");
-            }
             Ok(command)
         }
     }

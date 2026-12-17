@@ -598,6 +598,10 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         .with_nonreusable_timeout(timeout)
         .map_err(anyhow::Error::msg)?;
         let mut environment = registered_test_environment::for_cargo_tests(&gate.command)?;
+        environment.extend(registered_test_environment::rule_publication_capture(
+            &gate.id,
+            &gate.command,
+        ));
         if request.workspace_shard.is_some() {
             environment.push(("WORKSPACE_TEST_SCHEDULE".into(), "independent".into()));
         }

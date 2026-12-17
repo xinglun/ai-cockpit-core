@@ -134,7 +134,14 @@ mod tests {
                 for offset in (0..bytes.len()).step_by(4096) {
                     bytes[offset] = 42;
                 }
-                println!("measurement-fixture-child:{}", std::process::id());
+                use std::io::Write;
+
+                writeln!(
+                    io::stdout().lock(),
+                    "\nmeasurement-fixture-child:{}",
+                    std::process::id()
+                )
+                .unwrap();
                 std::hint::black_box(bytes);
             }
             Ok("failed") => std::process::exit(23),
@@ -150,23 +157,27 @@ mod tests {
 
     #[test]
     fn serial_peak_memory_binds_to_the_single_actual_child() {
-        let (output, bytes) = capture(&mut child("allocate"), Duration::from_secs(3)).unwrap();
-        assert!(output.status.success());
-        let text = String::from_utf8(output.stdout).unwrap();
-        let children: Vec<_> = text
-            .lines()
-            .filter_map(|line| line.strip_prefix("measurement-fixture-child:"))
-            .map(|pid| pid.parse::<u32>().unwrap())
-            .collect();
-        assert_eq!(children.len(), 1);
-        assert_ne!(children[0], std::process::id());
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            assert!(
-                bytes.is_some_and(|peak| peak >= 16 * 1024 * 1024),
-                "{bytes:?}"
-            );
-        } else {
-            assert_eq!(bytes, None);
+        for threads in ["1", "2"] {
+            let mut command = child("allocate");
+            command.env("RUST_TEST_THREADS", threads);
+            let (output, bytes) = capture(&mut command, Duration::from_secs(3)).unwrap();
+            assert!(output.status.success());
+            let text = String::from_utf8(output.stdout).unwrap();
+            let children: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.strip_prefix("measurement-fixture-child:"))
+                .map(|pid| pid.parse::<u32>().unwrap())
+                .collect();
+            assert_eq!(children.len(), 1, "RUST_TEST_THREADS={threads}: {text:?}");
+            assert_ne!(children[0], std::process::id());
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
+                assert!(
+                    bytes.is_some_and(|peak| peak >= 16 * 1024 * 1024),
+                    "{bytes:?}"
+                );
+            } else {
+                assert_eq!(bytes, None);
+            }
         }
     }
 

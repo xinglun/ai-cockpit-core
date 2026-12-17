@@ -1,5 +1,6 @@
 use super::*;
 mod rule;
+pub(super) use rule::composition_admission_snapshot_is_current;
 
 pub(super) fn observe_scope<'a>(
     binding: &cockpit_protocol::CompositionBinding,

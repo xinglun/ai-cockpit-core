@@ -82,12 +82,24 @@ fn cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime
             .unwrap_or_else(|error| {
                 panic!("registered cross-WI conformance did not complete: {error:#}")
             });
-    assert!(
-        output.status.success(),
-        "{}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
+    if !output.status.success() {
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{self, RefusalDiagnostic};
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Ok(complete) = std::str::from_utf8(&output.stderr)
+            && let Some(observation) =
+                RefusalDiagnostic::from_fixture(output.status.code(), complete)
+        {
+            eprintln!("{}", observation.test_frame());
+        }
+        panic!(
+            "{}: {}",
+            output.status,
+            stderr
+                .split_inclusive('\n')
+                .filter(|line| !refusal_diagnostic::reserved_line(line))
+                .collect::<String>(),
+        );
+    }
     let stdout = String::from_utf8(output.stdout).unwrap();
     let receipt = parse_runtime_evidence(&stdout, &expected).unwrap_or_else(|error| {
         panic!("registered cross-WI conformance evidence is invalid: {error:#}")

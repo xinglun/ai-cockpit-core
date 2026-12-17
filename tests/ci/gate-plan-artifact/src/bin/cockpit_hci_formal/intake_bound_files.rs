@@ -1,6 +1,10 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-verification/tests/formal/verification_dispatch_admission.rs",
+    "crates/cockpit-verification/src/verification_dispatch_rule.rs",
+    "crates/cockpit-verification/src/bin/cockpit-verification-dispatch.rs",
+    ".github/workflows/verification-ci.yml",
     "crates/cockpit-cli/tests/audit_query.rs",
     "crates/cockpit-cli/tests/formal/audit_file_export_admission.rs",
     "crates/cockpit-cli/src/audit_file_export_rule.rs",
@@ -721,6 +725,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/work_item_intake_proof.rs",
     "crates/cockpit-repository/src/environment_drift_record_rule.rs",
+    "crates/cockpit-repository/src/coordination_store/environment_drift_inspection.rs",
     "crates/cockpit-mcp/src/canonical_tool_contract_tests.rs",
     "crates/cockpit-mcp/tests/collaboration_rpc.rs",
     SCOPED_RESOURCE.path,
@@ -784,6 +789,9 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     CURRENT_SCOPE_ADMISSION.path,
     "crates/cockpit-core/src/scope_path_classification.rs",
     "crates/cockpit-git/src/lib.rs",
+    "crates/cockpit-git/src/topology_path_pair.rs",
+    "crates/cockpit-git/src/topology_path_pair_rule.rs",
+    "crates/cockpit-git/src/topology_path_pair/tests.rs",
     ARCHIVED_VERIFICATION_DERIVATIVE.path,
     "crates/cockpit-repository/src/archived_derivative_rule.rs",
     "crates/cockpit-cli/tests/lifecycle.rs",

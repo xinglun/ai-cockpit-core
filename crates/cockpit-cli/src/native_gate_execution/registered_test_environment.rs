@@ -25,6 +25,14 @@ pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, O
     Ok(values)
 }
 
+pub(crate) fn rule_publication_capture(
+    gate_id: &str,
+    command: &[String],
+) -> Option<(OsString, OsString)> {
+    crate::cargo_test_evidence::rule_publication_requires_unix_evidence(gate_id, command)
+        .then(|| ("RUST_TEST_NOCAPTURE".into(), "0".into()))
+}
+
 pub(crate) fn sibling_compiler(cargo: &Path) -> PathBuf {
     cargo.with_file_name(if cfg!(windows) { "rustc.exe" } else { "rustc" })
 }
@@ -82,6 +90,68 @@ fn pinned_toolchain_path(cargo: &Path) -> io::Result<OsString> {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn only_registered_rule_publication_overrides_ambient_libtest_capture() {
+        let manifest = cockpit_verification::gate_plan::load_manifest(
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        )
+        .unwrap();
+        let gate = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "ci_hci_governance_rule_publication")
+            .unwrap();
+        assert_eq!(
+            rule_publication_capture(&gate.id, &gate.command),
+            Some(("RUST_TEST_NOCAPTURE".into(), "0".into())),
+        );
+        assert!(rule_publication_capture("other", &gate.command).is_none());
+        for harness in ["--nocapture", "--show-output", "--ignored"] {
+            let mut changed = gate.command.clone();
+            changed.extend(["--".into(), harness.into()]);
+            assert!(rule_publication_capture(&gate.id, &changed).is_none());
+        }
+    }
+
+    #[test]
+    fn each_rule_publication_capture_input_selects_the_existing_gate_incrementally() {
+        use cockpit_verification::incremental_impact::{
+            ChangeKind, ChangedPath, SelectionMode, select_manifest_development_gates,
+        };
+        let manifest = cockpit_verification::gate_plan::load_manifest(
+            cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        )
+        .unwrap();
+        let id = "ci_hci_governance_rule_publication";
+        let inventory = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            inventory.iter().filter(|gate| gate.as_str() == id).count(),
+            1
+        );
+        for path in [
+            "crates/cockpit-cli/src/native_gate_execution.rs",
+            "crates/cockpit-cli/src/native_gate_execution/registered_test_environment.rs",
+            "crates/cockpit-cli/src/repository_gate_inventory/preflight.rs",
+            "crates/cockpit-cli/tests/native_local_gate_dispatch/rule_publication_receipt.rs",
+        ] {
+            let selection = select_manifest_development_gates(
+                &manifest,
+                &inventory,
+                &[ChangedPath {
+                    path: path.into(),
+                    kind: ChangeKind::Modified,
+                }],
+                false,
+            );
+            assert_eq!(selection.mode, SelectionMode::Incremental, "{path}");
+            assert!(selection.gate_ids.iter().any(|gate| gate == id), "{path}");
+        }
+    }
 
     #[test]
     fn registered_cargo_tests_ignore_ambient_git_config_but_commands_do_not() {

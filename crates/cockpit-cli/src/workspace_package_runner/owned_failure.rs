@@ -94,8 +94,10 @@ impl OwnedWorkspaceFailure {
             Self::Group {
                 id,
                 signal,
+                timed_out,
+                reason,
+                exit_code,
                 test_observation,
-                ..
             } => {
                 valid_id(id)
                     && signal.is_none_or(|code| (1..=127).contains(&code))
@@ -106,10 +108,41 @@ impl OwnedWorkspaceFailure {
                     && test_observation
                         .as_ref()
                         .is_none_or(valid_fork_join_observation)
+                    && valid_cross_wi_refusal(
+                        id,
+                        *timed_out,
+                        *reason,
+                        *exit_code,
+                        *signal,
+                        test_observation.as_ref(),
+                    )
             }
             _ => true,
         }
     }
+}
+
+fn valid_cross_wi_refusal(
+    id: &str,
+    timed_out: bool,
+    reason: GroupFailureReason,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: Option<&FailedTestObservation>,
+) -> bool {
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
+    observation.is_none_or(|observation| {
+        observation.cross_wi_refusal.is_none()
+            || (id == GROUP
+                && !timed_out
+                && reason == GroupFailureReason::CommandFailed
+                && exit_code == Some(101)
+                && signal.is_none()
+                && observation.reported_failed_case.as_deref() == Some(CASE)
+                && observation.libtest_finished_ms.is_some()
+                && observation.fork_join_stage.is_none()
+                && !observation.git_identity_missing)
+    })
 }
 
 pub(super) fn valid_id(id: &str) -> bool {
@@ -149,28 +182,44 @@ pub(super) fn failed_groups(
         if group["id"] != known.id || !valid_id(&known.id) || group["state"] != "failed" {
             return None;
         }
+        let timed_out = group["timedOut"].as_bool()?;
+        let reason = serde_json::from_value(group["failureReason"].clone()).ok()?;
+        let exit_code = group["processExitCode"]
+            .as_i64()
+            .and_then(|code| i32::try_from(code).ok());
+        let signal = group["terminationSignal"]
+            .as_i64()
+            .filter(|signal| (1..=127).contains(signal))
+            .and_then(|signal| i32::try_from(signal).ok());
+        let mut test_observation =
+            serde_json::from_value::<FailedTestObservation>(group["failedObservation"].clone())
+                .ok()
+                .filter(valid_fork_join_observation)
+                .filter(|observation| {
+                    observation
+                        .reported_failed_case
+                        .as_deref()
+                        .is_none_or(valid_failed_case)
+                });
+        if (!valid_cross_wi_refusal(
+            &known.id,
+            timed_out,
+            reason,
+            exit_code,
+            signal,
+            test_observation.as_ref(),
+        ) || !group["terminationSignal"].is_null())
+            && let Some(observation) = &mut test_observation
+        {
+            observation.cross_wi_refusal = None;
+        }
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
-            timed_out: group["timedOut"].as_bool()?,
-            reason: serde_json::from_value(group["failureReason"].clone()).ok()?,
-            exit_code: group["processExitCode"]
-                .as_i64()
-                .and_then(|code| i32::try_from(code).ok()),
-            signal: group["terminationSignal"]
-                .as_i64()
-                .filter(|signal| (1..=127).contains(signal))
-                .and_then(|signal| i32::try_from(signal).ok()),
-            test_observation: serde_json::from_value::<FailedTestObservation>(
-                group["failedObservation"].clone(),
-            )
-            .ok()
-            .filter(valid_fork_join_observation)
-            .filter(|observation| {
-                observation
-                    .reported_failed_case
-                    .as_deref()
-                    .is_none_or(valid_failed_case)
-            }),
+            timed_out,
+            reason,
+            exit_code,
+            signal,
+            test_observation,
         })
     });
     let groups = failed.by_ref().take(MAX_GROUPS).collect::<Vec<_>>();
@@ -182,6 +231,55 @@ pub(super) fn failed_groups(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn refusal_frame_stays_bounded_and_only_attaches_to_completed_cross_wi_group() {
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+            CASE, Fixture, GROUP, Phase, RefusalDiagnostic, RefusalKind,
+        };
+        let row = OwnedWorkspaceFailure::Group {
+            id: GROUP.into(),
+            timed_out: false,
+            reason: GroupFailureReason::CommandFailed,
+            exit_code: Some(101),
+            signal: None,
+            test_observation: Some(FailedTestObservation {
+                cargo_finished_ms: Some(u64::MAX),
+                libtest_finished_ms: Some(u64::MAX),
+                reported_failed_case: Some(CASE.into()),
+                fork_join_stage: None,
+                git_identity_missing: false,
+                cross_wi_refusal: Some(RefusalDiagnostic {
+                    fixture: Fixture::Reusable,
+                    phase: Phase::Recovered,
+                    kind: RefusalKind::BlockerAndUnknown,
+                }),
+            }),
+        };
+        let frame = serde_json::to_string(&row).unwrap();
+        assert!(frame.len() <= MAX_DETAIL_BYTES);
+        assert_eq!(
+            OwnedWorkspaceFailure::parse(&format!("{MARKER}{frame}")),
+            Some(row.clone())
+        );
+        let oversized = format!("{MARKER}{frame}{}", " ".repeat(MAX_DETAIL_BYTES));
+        assert!(OwnedWorkspaceFailure::parse(&oversized).is_none());
+        let value = serde_json::to_value(row).unwrap();
+        for (key, foreign) in [
+            ("id", json!("cockpit-cli/test/foreign")),
+            ("timed_out", json!(true)),
+            ("reason", json!("timeout")),
+            ("signal", json!(9)),
+            ("exit_code", json!(0)),
+        ] {
+            let mut rejected = value.clone();
+            rejected[key] = foreign;
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_none());
+        }
+        let mut malformed = value;
+        malformed["test_observation"]["crossWiRefusal"]["kind"] = json!("private detail");
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
+    }
 
     #[test]
     fn reports_only_registered_group_identity_and_distinguishes_timeouts_and_missing() {

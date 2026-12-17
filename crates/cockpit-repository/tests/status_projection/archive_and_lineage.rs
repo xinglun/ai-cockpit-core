@@ -2733,20 +2733,7 @@ pub(super) fn current_protocol_ordinary_successor_cli_matches_native_lineage() {
             )
         };
         let native_cli = || {
-            let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let output = Command::new(env!("CARGO"))
-                .current_dir(&workspace)
-                .args([
-                    "run",
-                    "--quiet",
-                    "--locked",
-                    "--offline",
-                    "-p",
-                    "cockpit-repository",
-                    "--bin",
-                    "cockpit-ordinary-lineage",
-                    "--",
-                ])
+            let output = Command::new(env!("CARGO_BIN_EXE_cockpit-ordinary-lineage"))
                 .arg(root)
                 .arg(&predecessor)
                 .arg(repository_id(root).to_string())

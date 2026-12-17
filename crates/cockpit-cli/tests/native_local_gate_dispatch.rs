@@ -3,6 +3,10 @@
 #[path = "support/native_fixture.rs"]
 mod native_fixture;
 
+#[cfg(target_os = "linux")]
+#[path = "support/cargo_suite_evidence_fixture.rs"]
+mod cargo_suite_evidence_fixture;
+
 #[path = "common/coverage/local_test_environment.rs"]
 mod local_test_environment;
 
@@ -833,10 +837,21 @@ fn run_hosted_gate_runner_for_stage(
     base: &str,
     stage: &str,
 ) -> (Output, Value) {
+    run_hosted_gate_runner_for_stage_with_path(root, label, base, stage, None)
+}
+
+#[cfg(target_os = "linux")]
+fn run_hosted_gate_runner_for_stage_with_path(
+    root: &tempfile::TempDir,
+    label: &str,
+    base: &str,
+    stage: &str,
+    path: Option<&std::path::Path>,
+) -> (Output, Value) {
     let (manifest, route, report) = hosted_gate_fixture_route(root, label, base, stage);
     let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
     clear_governance_hosted_context(&mut command);
-    let output = command
+    command
         .args(["__repository-gate-execute", "--hosted-session", "--repo"])
         .arg(root.path())
         .arg("--manifest")
@@ -847,13 +862,135 @@ fn run_hosted_gate_runner_for_stage(
         .arg(&report)
         .env_remove("AI_COCKPIT_VERIFICATION_REPOSITORY")
         .env_remove("AI_COCKPIT_VERIFICATION_ORCHESTRATION")
-        .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
-        .output()
-        .expect("run registered Rust hosted gates");
+        .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let output = command.output().expect("run registered Rust hosted gates");
     let report = fs::read(&report)
         .map(|bytes| serde_json::from_slice(&bytes).expect("registered hosted gate report JSON"))
         .unwrap_or(Value::Null);
     (output, report)
+}
+
+#[cfg(target_os = "linux")]
+fn exact_cargo_fixture_path(root: &tempfile::TempDir, accepted: bool) -> std::path::PathBuf {
+    let tools = local_gate_tool_path(root, &[]).canonicalize().unwrap();
+    cargo_suite_evidence_fixture::compile(&tools, accepted);
+    tools
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn local_and_hosted_entries_bind_exact_test_verdict_to_its_own_terminal() {
+    use cargo_suite_evidence_fixture::{CASES, SELECTOR};
+
+    for (label, accepted) in CASES {
+        let root = fixture_with_gate_commands(
+            json!([
+                "cargo", "test", "--locked", "-p", "fixture", "--test", "selected", "--test",
+                "other", "--", "--exact", SELECTOR
+            ]),
+            json!([
+                "cargo", "test", "--locked", "-p", "fixture", "--test", "other"
+            ]),
+            "fixtures/change.txt",
+            false,
+        );
+        fs::write(
+            root.path().join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.0.0'\nedition='2024'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("Cargo.lock"),
+            "version = 4\n[[package]]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("tests/selected.rs"),
+            format!("#[test] fn {SELECTOR}() {{}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("tests/other.rs"),
+            "#[test] fn unrelated() {}\n",
+        )
+        .unwrap();
+        git(root.path(), &["add", "Cargo.toml", "Cargo.lock", "tests"]);
+        git(
+            root.path(),
+            &["commit", "-qm", "declare Cargo fixture targets"],
+        );
+        let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+        let tools = exact_cargo_fixture_path(&root, accepted);
+
+        let (local_output, _, local_report) = run_rust_local_gates_with_tools(
+            &root,
+            &format!("local-{label}"),
+            "HEAD~2",
+            &manifest,
+            30,
+            &["cargo"],
+            None,
+        );
+        assert_eq!(local_output.status.success(), accepted, "{local_report}");
+        assert_eq!(
+            local_report["gates"][0]["state"],
+            if accepted { "passed" } else { "failed" }
+        );
+
+        let (hosted_output, hosted_report) = run_hosted_gate_runner_for_stage_with_path(
+            &root,
+            &format!("hosted-{label}"),
+            "HEAD~2",
+            "pull_request",
+            Some(&tools),
+        );
+        assert_eq!(hosted_output.status.success(), accepted, "{hosted_report}");
+        assert_eq!(
+            hosted_report["gates"][0]["state"],
+            if accepted { "passed" } else { "failed" }
+        );
+        for report in [&local_report, &hosted_report] {
+            assert_eq!(
+                report["launchedGateIds"],
+                if accepted {
+                    json!(["gate_a", "gate_b"])
+                } else {
+                    json!(["gate_a"])
+                }
+            );
+            assert_eq!(report["gates"][0]["id"], "gate_a");
+            if !accepted {
+                assert_eq!(report["gates"][0]["processExitCode"], 0);
+                assert_eq!(
+                    report["gates"][0]["failureCode"],
+                    "gate_test_execution_unconfirmed"
+                );
+            }
+        }
+        let receipt_path = root.path().join(format!(
+            "target/hosted-{label}/repository-gate-receipts/gate_a.json"
+        ));
+        let receipt: Value = serde_json::from_slice(
+            &fs::read(&receipt_path).expect("hosted entry writes terminal gate receipt"),
+        )
+        .expect("hosted terminal receipt JSON");
+        assert_eq!(receipt["state"], if accepted { "passed" } else { "failed" });
+        if !accepted {
+            let downstream = root.path().join(format!(
+                "target/hosted-{label}/repository-gate-receipts/gate_b.json"
+            ));
+            match fs::read(&downstream) {
+                Ok(bytes) => {
+                    let receipt: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_ne!(receipt["state"], "passed");
+                }
+                Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+            }
+        }
+    }
 }
 
 fn run_registered_parity_gate(root: &tempfile::TempDir, label: &str) -> (Output, Value) {

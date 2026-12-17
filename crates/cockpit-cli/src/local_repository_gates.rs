@@ -1628,9 +1628,6 @@ fn execute_gate_node(
         process.arg("--workspace-shard").arg(shard.to_string());
     }
     process.arg("--").args(&command);
-    if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
-        process.env_remove("RUST_TEST_NOCAPTURE");
-    }
     process
         .current_dir(&prepared.repository)
         .env("AI_COCKPIT_GATE_ID", &gate.id)

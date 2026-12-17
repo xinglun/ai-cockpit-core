@@ -59,6 +59,10 @@ pub use mac_release_strip::validate_macos_release_strip_tooling;
 mod workflow_observer;
 pub use workflow_observer::validate_workflow_observer;
 
+#[path = "workflow_structure/verification_dispatch.rs"]
+mod verification_dispatch;
+pub use verification_dispatch::validate_verification_dispatch_workflow;
+
 pub const BYTE_LIMIT: usize = 1024 * 1024;
 const EVENT_LIMIT: usize = 100_000;
 const MAX_DEPTH: usize = 64;

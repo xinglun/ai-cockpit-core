@@ -27,8 +27,9 @@ use cockpit_core::Digest;
 use cockpit_git::GitRepository;
 use cockpit_protocol::{
     ConsumedOutcome, CoordinationEvent, CoordinationIntent, CoordinationRecovery,
-    CoordinationRequest, CoordinationRequestState, ProviderOutcomeKey, ResourceClaimMode,
-    ResourceReservation, RuntimeCapabilityBinding, RuntimeContext, WorktreeRegistration,
+    CoordinationRequest, CoordinationRequestState, EnvironmentDriftRequest, ProviderOutcomeKey,
+    ResourceClaimMode, ResourceReservation, RuntimeCapabilityBinding, RuntimeContext,
+    WorktreeRegistration,
 };
 use cockpit_verification::{
     CompositionAttempt, CompositionCleanupDisposition, CompositionError,
@@ -1538,7 +1539,9 @@ pub fn admit_collaboration_action(
 ) -> Result<CollaborationAdmission, CoordinationError> {
     let projection = refresh_dependency_state(store, work_item_id, generation)?;
     let unknowns =
-        environment_refresh_unknowns(store, &projection, work_item_id, generation, &action);
+        environment_refresh_unknowns(&projection, work_item_id, generation, &action, |request| {
+            store.environment_drift_pending(request)
+        });
     Ok(evaluate_collaboration_action_from_projection(
         &projection,
         work_item_id,
@@ -1667,7 +1670,127 @@ fn refresh_and_admit_collaboration_action_under_lock(
     action: CollaborationAction,
 ) -> Result<CollaborationAdmission, CoordinationError> {
     let store = locked.store();
-    let mut projection = refresh_dependency_state(store, work_item_id, generation)?;
+    let projection = refresh_dependency_state(store, work_item_id, generation)?;
+    #[cfg(test)]
+    composition_supervision::composition_operation_stage("fresh_projection", Instant::now());
+    refresh_and_admit_collaboration_action_from_projection(
+        locked,
+        work_item_id,
+        generation,
+        action,
+        projection,
+        None,
+    )
+}
+
+pub(crate) fn refresh_and_admit_composition_action_under_lock(
+    locked: &LockedCoordination<'_>,
+    work_item_id: &str,
+    generation: u64,
+) -> Result<CollaborationAdmission, CoordinationError> {
+    let store = locked.store();
+    let (action, registration, projection) =
+        composition_admission_seed(work_item_id, generation, || {
+            refresh_dependency_state(store, work_item_id, generation)
+        })?;
+    refresh_and_admit_collaboration_action_from_projection(
+        locked,
+        work_item_id,
+        generation,
+        action,
+        projection,
+        Some(registration),
+    )
+}
+
+fn composition_admission_seed<F>(
+    work_item_id: &str,
+    generation: u64,
+    load_projection: F,
+) -> Result<
+    (
+        CollaborationAction,
+        Option<WorktreeRegistration>,
+        CollaborationProjection,
+    ),
+    CoordinationError,
+>
+where
+    F: FnOnce() -> Result<CollaborationProjection, CoordinationError>,
+{
+    let projection = load_projection()?;
+    let mut matching = projection
+        .registrations
+        .iter()
+        .filter(|registration| registration.work_item_id == work_item_id);
+    let registration = matching.next().cloned();
+    if matching.next().is_some() {
+        return Err(CoordinationError::RecoveryRequired(format!(
+            "composition admission found duplicate registrations for {work_item_id}"
+        )));
+    }
+    let selected = registration.as_ref().filter(|registration| {
+        composition_registered_scope::composition_admission_snapshot_is_current!(
+            true,
+            true,
+            registration.generation == generation,
+            !projection
+                .stale_head_registrations
+                .contains_key(work_item_id),
+            true
+        )
+    });
+    let outcomes = selected
+        .map(|registration| {
+            registration
+                .declaration
+                .consumed_outcomes
+                .iter()
+                .map(provider_outcome_key)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        })
+        .unwrap_or_default();
+    let action = CollaborationAction {
+        kind: CollaborationActionKind::Composition,
+        consumer_work_item_id: work_item_id.into(),
+        outcomes,
+    };
+    Ok((action, registration, projection))
+}
+
+fn composition_registration_matches(
+    expected: Option<&WorktreeRegistration>,
+    projection: &CollaborationProjection,
+    work_item_id: &str,
+    generation: u64,
+) -> bool {
+    let mut current = projection
+        .registrations
+        .iter()
+        .filter(|registration| registration.work_item_id == work_item_id);
+    let observed = current.next();
+    composition_registered_scope::composition_admission_snapshot_is_current!(
+        current.next().is_none(),
+        observed.is_some(),
+        observed.is_some_and(|registration| registration.generation == generation),
+        !projection
+            .stale_head_registrations
+            .contains_key(work_item_id),
+        observed == expected
+    )
+}
+
+fn refresh_and_admit_collaboration_action_from_projection(
+    locked: &LockedCoordination<'_>,
+    work_item_id: &str,
+    generation: u64,
+    action: CollaborationAction,
+    mut projection: CollaborationProjection,
+    expected_composition_registration: Option<Option<WorktreeRegistration>>,
+) -> Result<CollaborationAdmission, CoordinationError> {
+    let store = locked.store();
     let mut environment_unknowns = Vec::new();
     if let Some(registration) = projection
         .registrations
@@ -1709,7 +1832,12 @@ fn refresh_and_admit_collaboration_action_under_lock(
                 expected_generation: provider.generation,
             };
             environment_refresh_attempted = true;
-            if let Err(error) = locked.record_environment_drift(&request) {
+            let drift = if action.kind == CollaborationActionKind::Composition {
+                locked.record_composition_provider_drift(&request)
+            } else {
+                locked.record_environment_drift(&request)
+            };
+            if let Err(error) = drift {
                 environment_unknowns.push(format!(
                     "environment_refresh:{}:{error}",
                     provider.work_item_id
@@ -1717,16 +1845,46 @@ fn refresh_and_admit_collaboration_action_under_lock(
             }
         }
         if environment_refresh_attempted {
+            #[cfg(test)]
+            composition_supervision::composition_operation_stage(
+                "drift_recorded_or_checked",
+                Instant::now(),
+            );
             projection = refresh_dependency_state(store, work_item_id, generation)?;
+            #[cfg(test)]
+            composition_supervision::composition_operation_stage(
+                "fresh_after_drift",
+                Instant::now(),
+            );
+        }
+    }
+    if let Some(expected) = expected_composition_registration.as_ref() {
+        if !composition_registration_matches(
+            expected.as_ref(),
+            &projection,
+            work_item_id,
+            generation,
+        ) {
+            environment_unknowns.push(format!(
+                "composition_registration_changed_during_refresh:{work_item_id}"
+            ));
         }
     }
     environment_unknowns.extend(environment_refresh_unknowns(
-        store,
         &projection,
         work_item_id,
         generation,
         &action,
+        |request| {
+            if action.kind == CollaborationActionKind::Composition {
+                locked.composition_provider_drift_pending(request)
+            } else {
+                store.environment_drift_pending(request)
+            }
+        },
     ));
+    #[cfg(test)]
+    composition_supervision::composition_operation_stage("pending_drift_observed", Instant::now());
     Ok(evaluate_collaboration_action_from_projection(
         &projection,
         work_item_id,
@@ -1895,11 +2053,11 @@ fn read_registered_contract(
 }
 
 fn environment_refresh_unknowns(
-    store: &CoordinationStore,
     projection: &CollaborationProjection,
     work_item_id: &str,
     generation: u64,
     action: &CollaborationAction,
+    pending: impl Fn(&EnvironmentDriftRequest) -> Result<bool, CoordinationError>,
 ) -> Vec<String> {
     let Some(consumer) = projection
         .registrations
@@ -1943,7 +2101,7 @@ fn environment_refresh_unknowns(
             work_item_id: provider.work_item_id.clone(),
             expected_generation: provider.generation,
         };
-        match store.environment_drift_pending(&request) {
+        match pending(&request) {
             Ok(true) => unknowns.push(format!(
                 "environment_drift_unrecorded:{}",
                 provider.work_item_id

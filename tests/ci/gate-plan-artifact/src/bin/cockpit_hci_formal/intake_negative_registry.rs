@@ -2,6 +2,26 @@ use super::*;
 
 pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     (
+        "cockpit_verus_negative_locked_provider_drift_write",
+        "changed_provider_registration_cannot_append_drift",
+        &super::intake_proofs::ENVIRONMENT_DRIFT_PROVIDER_WRITE_NEGATIVE,
+    ),
+    (
+        "cockpit_verus_negative_locked_provider_drift_filter",
+        "foreign_provider_history_must_not_enter_the_locked_lane",
+        &super::intake_proofs::ENVIRONMENT_DRIFT_PROVIDER_FILTER_NEGATIVE,
+    ),
+    (
+        "cockpit_verus_negative_topology_pair_completion",
+        "unknown_or_failed_capture_cannot_retry",
+        &super::intake_composition_scope_proofs::TOPOLOGY_PAIR_COMPLETION,
+    ),
+    (
+        "cockpit_verus_negative_topology_pair_expiry",
+        "expired_complete_pair_cannot_be_adopted",
+        &super::intake_composition_scope_proofs::TOPOLOGY_PAIR_EXPIRY,
+    ),
+    (
         "cockpit_verus_wrong_publication_destination",
         "wrong_destination_cannot_acquire_a_product_floor",
         &ProofRegistration {
@@ -185,6 +205,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         "cockpit_verus_negative_unbound_composition_scope",
         "negativeUnboundCompositionScope",
         &COMPOSITION_REGISTERED_SCOPE_UNBOUND,
+    ),
+    (
+        "cockpit_verus_negative_composition_admission_snapshot",
+        "negativeCompositionAdmissionSnapshot",
+        &COMPOSITION_ADMISSION_SNAPSHOT,
     ),
     (
         "cockpit_verus_negative_shared_slot_publication",

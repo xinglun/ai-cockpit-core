@@ -601,8 +601,11 @@ mod tests {
         if std::env::var_os("COCKPIT_OWNED_DIAGNOSTIC_FIXTURE").is_none() {
             return;
         }
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+            CASE, Fixture, GROUP, Phase, RefusalDiagnostic, RefusalKind,
+        };
         let red = OwnedWorkspaceFailure::Group {
-            id: "cockpit-cli/test/fixture".into(),
+            id: GROUP.into(),
             timed_out: false,
             reason: crate::workspace_package_runner::GroupFailureReason::CommandFailed,
             exit_code: Some(101),
@@ -611,9 +614,14 @@ mod tests {
                 crate::workspace_package_runner::progress::FailedTestObservation {
                     cargo_finished_ms: Some(18),
                     libtest_finished_ms: Some(23),
-                    reported_failed_case: Some("fixture::expected_red".into()),
+                    reported_failed_case: Some(CASE.into()),
                     fork_join_stage: None,
                     git_identity_missing: false,
+                    cross_wi_refusal: Some(RefusalDiagnostic {
+                        fixture: Fixture::Reusable,
+                        phase: Phase::Recovered,
+                        kind: RefusalKind::UnknownOnly,
+                    }),
                 },
             ),
         };
@@ -684,6 +692,7 @@ mod tests {
 
     #[test]
     fn failed_real_owned_child_exports_only_incomplete_typed_group_diagnostic() {
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
         let _owner = session::enter().unwrap();
         let fixture = tempfile::tempdir().unwrap();
         let repository = fixture.path().canonicalize().unwrap();
@@ -709,7 +718,7 @@ mod tests {
         let error = result.err().expect("real child deliberately failed");
         let detail = error.downcast_ref::<WorkspaceFailureDiagnostic>().unwrap();
         let message = format!("{error:#}");
-        assert!(message.contains("cockpit-cli/test/fixture"));
+        assert!(message.contains(GROUP));
         assert!(!message.contains("raw untrusted stderr"));
         let revision = "1".repeat(40);
         let read = |detail| {
@@ -736,7 +745,7 @@ mod tests {
         let exported = read(detail);
         assert_eq!(exported["complete"], false);
         assert_eq!(exported["testedRevision"], revision);
-        assert_eq!(exported["failure"]["id"], "cockpit-cli/test/fixture");
+        assert_eq!(exported["failure"]["id"], GROUP);
         assert_eq!(exported["failure"]["timed_out"], false);
         assert_eq!(exported["failure"]["reason"], "command_failed");
         assert_eq!(exported["failure"]["exit_code"], 101);
@@ -749,8 +758,18 @@ mod tests {
         assert_eq!(exported["failedGroupsTruncated"], false);
         assert_eq!(
             exported["failure"]["test_observation"]["reportedFailedCase"],
-            "fixture::expected_red"
+            CASE
         );
+        let refusal = json!({"fixture":"reusable","phase":"recovered","kind":"unknown_only"});
+        assert_eq!(
+            exported["failure"]["test_observation"]["crossWiRefusal"],
+            refusal
+        );
+        assert_eq!(
+            exported["failedGroups"][0]["test_observation"]["crossWiRefusal"],
+            refusal
+        );
+        assert!(exported["failedGroups"][1]["test_observation"].is_null());
         let missing = read(&WorkspaceFailureDiagnostic(None, None));
         assert_eq!(missing["state"], "evidence_unavailable");
         assert!(missing["failure"].is_null());

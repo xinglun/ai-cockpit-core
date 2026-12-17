@@ -1,3 +1,5 @@
+pub use cockpit_evidence::cargo_suite_evidence;
+
 pub mod action_runtime_policy;
 pub mod benchmark_stats;
 pub mod composition;
@@ -449,3 +451,5 @@ mod supervisor_finalization_tests;
 mod local_node_input_identity_tests;
 
 pub mod source_coverage;
+
+pub mod verification_case_catalog;

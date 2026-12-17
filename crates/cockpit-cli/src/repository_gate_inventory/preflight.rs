@@ -296,7 +296,7 @@ fn run_check_with_evidence(
     } else {
         args
     };
-    let environment = contract.as_ref().map_or_else(
+    let mut environment = contract.as_ref().map_or_else(
         || {
             if args == cockpit_verification::gate_plan::WORKSPACE_FORMAT_COMMAND[1..] {
                 crate::native_gate_execution::registered_test_environment::for_pinned_cargo_format(
@@ -313,6 +313,13 @@ fn run_check_with_evidence(
             )
         },
     )?;
+    if let Some(argv) = &contract {
+        environment.extend(
+            crate::native_gate_execution::registered_test_environment::rule_publication_capture(
+                id, argv,
+            ),
+        );
+    }
     let (executable, args) = registered_runner::warning_wrapped(id, executable, args)?;
     let command =
         VerificationCommand::new(id, &executable, args, VerificationReusePolicy::NeverReuse)

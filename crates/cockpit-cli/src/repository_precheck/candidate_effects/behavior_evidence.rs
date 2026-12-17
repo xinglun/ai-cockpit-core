@@ -298,8 +298,158 @@ pub(super) fn confirmed_documentation(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cockpit_verification::gate_plan::{REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest};
+    use cockpit_verification::{
+        gate_plan::{
+            GatePlanInput, REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest, plan_gate_route,
+        },
+        incremental_impact::{ChangeKind, ChangedPath, select_manifest_development_gates},
+    };
     const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+
+    #[test]
+    fn cross_wi_source_only_delta_selects_linux_native_candidate_and_keeps_release_route() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let source_paths = [
+            "crates/cockpit-repository/src/collaboration.rs",
+            "crates/cockpit-repository/src/collaboration/composition_supervision.rs",
+            "crates/cockpit-repository/src/coordination_store.rs",
+            "crates/cockpit-repository/src/coordination_store/environment_drift_inspection.rs",
+            "crates/cockpit-repository/src/collaboration/composition_provider_drift_stale_write_tests.rs",
+            "crates/cockpit-repository/src/collaboration/outcome_publication_tests.rs",
+            "crates/cockpit-repository/src/environment_drift_record_rule.rs",
+            "crates/cockpit-cli/examples/coordination_worktree_processes/acceptance.rs",
+            "crates/cockpit-cli/src/cross_wi_acceptance/refusal_diagnostic.rs",
+            "crates/cockpit-cli/src/dispatch/collaboration.rs",
+            "crates/cockpit-repository/src/collaboration/composition_effect_boundary_tests.rs",
+            "crates/cockpit-git/src/lib.rs",
+            "crates/cockpit-git/src/topology_path_pair.rs",
+            "crates/cockpit-git/src/topology_path_pair_rule.rs",
+        ];
+        let gate_id = "ci_hci_composition_registered_scope";
+        let shared = manifest
+            .gates
+            .iter()
+            .filter(|gate| gate.id == gate_id)
+            .collect::<Vec<_>>();
+        assert_eq!(shared.len(), 1);
+        assert!(shared[0].candidate_preflight.is_some());
+        for path in source_paths {
+            let changed = [path.into()];
+            let gates = super::super::selected(&manifest, &manifest, &changed).unwrap();
+            let plan = Plan::discover(&manifest, &gates, &changed, MANIFEST);
+            let obligation = plan
+                .obligations
+                .iter()
+                .find(|obligation| {
+                    matches!(
+                        &obligation.check,
+                        Check::Regression(regression)
+                            if regression.id == "cross_wi_coordination_candidate"
+                    )
+                })
+                .expect("each shared source must independently select the Linux candidate check");
+            assert_eq!(obligation.matched, [path]);
+            assert!(plan.unmapped.is_empty());
+            if path.contains("topology_path_pair") {
+                let command = plan
+                    .commands()
+                    .find_map(|(id, command)| {
+                        (id == "ci_git_local_transport_portable_tests").then_some(command)
+                    })
+                    .expect("pair-only delta must schedule its exact native library tests");
+                assert!(command.windows(2).any(|args| args == ["-p", "cockpit-git"]));
+                assert!(command.iter().any(|arg| arg == "--lib"));
+                assert!(command.iter().any(|arg| arg == "topology_path_pair::tests::complete_canonical_pair_saves_one_command_and_rejects_caps_or_ambiguous_frames"));
+                assert!(command.iter().any(|arg| arg == "topology_path_pair::tests::every_capture_error_unknown_exit_or_exhausted_deadline_stops_without_fallback"));
+                assert!(command.iter().any(|arg| arg == "topology_path_pair::tests::bounded_topology_matches_legacy_git_for_primary_linked_unborn_and_detached"));
+            }
+            let boundary = plan
+                .commands()
+                .filter(|(id, _)| *id == gate_id)
+                .map(|(_, command)| command)
+                .collect::<Vec<_>>();
+            assert_eq!(boundary.len(), 1);
+            assert!(
+                boundary[0]
+                    .windows(2)
+                    .any(|args| args == ["-p", "cockpit-repository"])
+            );
+            assert!(boundary[0].iter().any(|arg| arg == "--lib"));
+            assert!(boundary[0].iter().any(|arg| arg ==
+                "collaboration::outcome_publication_tests::composition_effect_boundary_tests::cross_wi_composition_effect_rechecks_identity_and_budget"));
+            assert!(boundary[0].iter().any(|arg| arg ==
+                "collaboration::outcome_publication_tests::composition_effect_boundary_tests::unknown_only_prepare_refuses_before_launching_supervisor"));
+            assert!(boundary[0].iter().any(|arg| arg ==
+                "collaboration::outcome_publication_tests::composition_effect_boundary_tests::composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads"));
+            assert!(boundary[0].iter().any(|arg| arg == "collaboration::outcome_publication_tests::composition_provider_drift_stale_write_tests::composition_drift_never_appends_against_a_replaced_provider_registration"));
+        }
+        let unrelated = ["crates/cockpit-cli/tests/release_package_scheduling.rs".into()];
+        let unrelated_gates = super::super::selected(&manifest, &manifest, &unrelated).unwrap();
+        let unrelated = Plan::discover(&manifest, &unrelated_gates, &unrelated, MANIFEST);
+        assert!(!unrelated.obligations.iter().any(|obligation| {
+            matches!(&obligation.check, Check::Regression(regression)
+                if regression.id == "cross_wi_coordination_candidate")
+        }));
+        assert!(!unrelated.is_shared_gate(gate_id));
+
+        let changes = source_paths
+            .iter()
+            .map(|path| ChangedPath {
+                path: (*path).into(),
+                kind: ChangeKind::Modified,
+            })
+            .collect::<Vec<_>>();
+        let gate_ids = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
+        let ordinary_ci = select_manifest_development_gates(&manifest, &gate_ids, &changes, false);
+        assert!(
+            ordinary_ci
+                .gate_ids
+                .contains(&"workspace_package_tests".to_owned())
+        );
+        let coordination_id = "conformance_cross_wi_coordination_processes";
+        assert!(ordinary_ci.gate_ids.contains(&coordination_id.to_owned()));
+        let coordination = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == coordination_id)
+            .unwrap();
+        assert_eq!(
+            coordination.command.first().map(String::as_str),
+            Some("cargo")
+        );
+        assert!(coordination.command.iter().any(|arg| arg == "--example"));
+        assert!(
+            coordination
+                .command
+                .iter()
+                .any(|arg| arg == "coordination_worktree_processes")
+        );
+
+        let release = plan_gate_route(
+            &manifest,
+            &GatePlanInput {
+                stage: "release".into(),
+                changed_paths: changes.iter().map(|change| change.path.clone()).collect(),
+                ..GatePlanInput::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            release
+                .execution_order
+                .contains(&coordination_id.to_owned())
+        );
+        assert_eq!(
+            release.execution_order,
+            cockpit_verification::gate_plan::full_gate_inventory(&manifest)
+                .unwrap()
+                .1
+        );
+    }
 
     #[test]
     fn unrelated_entry_is_discovered_without_special_casing_and_missing_stays_pending() {

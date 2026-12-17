@@ -201,6 +201,14 @@ pub(super) fn run_composition_command(
                     "composition did not start: the occupying Work Item is identified in the structured report"
                 );
             }
+            if let Some(kind) =
+                cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalKind::from_error(
+                    &error,
+                )
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr().lock(), "{}", kind.child_frame());
+            }
             return Err(error).context("run admitted composition");
         }
     };

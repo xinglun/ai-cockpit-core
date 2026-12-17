@@ -477,3 +477,9 @@ fn stalled_composition_target_git_fixture() {
         "admission and independent identity each observe both registered worktrees once"
     );
 }
+
+#[path = "composition_effect_boundary_tests.rs"]
+mod composition_effect_boundary_tests;
+
+#[path = "composition_provider_drift_stale_write_tests.rs"]
+mod composition_provider_drift_stale_write_tests;

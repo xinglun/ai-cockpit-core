@@ -1,5 +1,6 @@
 use super::{checked, coordination_receipt, git, inventory_observation, recovery_observation};
 use anyhow::{Context, Result, ensure};
+use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{Fixture, Phase};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -491,10 +492,16 @@ fn run_contract_case(binary: &Path, repository: &Path, reusable: bool) -> Result
         dependent_input["timeoutSeconds"] = json!(timeout_to_seed_predecessor_cache);
     }
     write_json(&dependent_path, &dependent_input)?;
+    let fixture_case = if reusable {
+        Fixture::Reusable
+    } else {
+        Fixture::Ordinary
+    };
     let first: Value = serde_json::from_slice(&super::dependent_result(
         binary,
         &fixture,
-        "dependent_first",
+        fixture_case,
+        Phase::Initial,
     )?)?;
     let preconditions = first["result"]["preconditions"]
         .as_array()
@@ -652,8 +659,11 @@ fn run_contract_case(binary: &Path, repository: &Path, reusable: bool) -> Result
     let recovery = recovery_observation::observe(binary, &b.root, event)?;
     dependent_input["binding"]["bindingId"] = json!("post-recovery-composition");
     write_json(&dependent_path, &dependent_input)?;
-    let recovered: Value =
-        serde_json::from_slice(&super::observe_recovered_composition(binary, &fixture)?)?;
+    let recovered: Value = serde_json::from_slice(&super::observe_recovered_composition(
+        binary,
+        &fixture,
+        fixture_case,
+    )?)?;
     verify_native_marker(&marker, &recovered["result"])?;
     let inventory = inventory_observation::observe(
         binary,

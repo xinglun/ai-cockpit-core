@@ -5,6 +5,9 @@ mod interface_observation;
 mod inventory_observation;
 mod recovery_observation;
 
+use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+    self, Fixture, Phase, RefusalDiagnostic,
+};
 use cockpit_cli::cross_wi_acceptance::{
     DEPENDENT_PROCESSES, LINKED_WORKTREE_COUNT, SEPARATE_PROCESSES,
 };
@@ -23,6 +26,9 @@ fn checked(command: &mut Command) -> io::Result<Output> {
             "{command:?} exited with {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
+                .split_inclusive('\n')
+                .filter(|line| !refusal_diagnostic::reserved_line(line))
+                .collect::<String>()
         )));
     }
     Ok(output)
@@ -174,32 +180,64 @@ fn register_and_inspect(
     .map_err(io::Error::other)
 }
 
-fn dependent_result(binary: &Path, fixture: &Path, phase: &str) -> io::Result<Vec<u8>> {
+fn dependent_result(
+    binary: &Path,
+    fixture: &Path,
+    fixture_case: Fixture,
+    phase: Phase,
+) -> io::Result<Vec<u8>> {
     let digest = coordination_receipt::binary_digest(binary)?;
-    let output = checked(
-        Command::new(binary)
-            .args(["work-item", "composition", "--repo"])
-            .arg(fixture.join("wi-b"))
-            .args(["--id", "WI-B", "--generation", "1", "--input"])
-            .arg(fixture.join("composition.json")),
-    )?;
+    let mut command = Command::new(binary);
+    command
+        .args(["work-item", "composition", "--repo"])
+        .arg(fixture.join("wi-b"))
+        .args(["--id", "WI-B", "--generation", "1", "--input"])
+        .arg(fixture.join("composition.json"));
+    let output = command
+        .output()
+        .map_err(|error| io::Error::new(error.kind(), format!("{command:?}: {error}")))?;
+    if !output.status.success() {
+        if let Some(observation) =
+            RefusalDiagnostic::from_child(output.status.code(), &output.stderr, fixture_case, phase)
+        {
+            eprintln!("{}", observation.fixture_frame());
+        }
+        return Err(io::Error::other(format!(
+            "{command:?} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+                .split_inclusive('\n')
+                .filter(|line| !refusal_diagnostic::reserved_line(line))
+                .collect::<String>()
+        )));
+    }
     coordination_receipt::verify(
         &output.stdout,
         &digest,
         ExpectedExecution::Spawned(DEPENDENT_PROCESSES),
     )
-    .map_err(|error| io::Error::new(error.kind(), format!("{phase}: {error}")))?;
+    .map_err(|error| {
+        let label = match phase {
+            Phase::Initial => "dependent_first",
+            Phase::Recovered => "dependent_after_recovery",
+        };
+        io::Error::new(error.kind(), format!("{label}: {error}"))
+    })?;
     Ok(output.stdout)
 }
 
-fn observe_recovered_composition(binary: &Path, fixture: &Path) -> io::Result<Vec<u8>> {
+fn observe_recovered_composition(
+    binary: &Path,
+    fixture: &Path,
+    fixture_case: Fixture,
+) -> io::Result<Vec<u8>> {
     let marker = fixture.join("environment-command-started");
     match std::fs::remove_file(&marker) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let raw = dependent_result(binary, fixture, "dependent_after_recovery")?;
+    let raw = dependent_result(binary, fixture, fixture_case, Phase::Recovered)?;
     if !marker.try_exists()? {
         return Err(io::Error::other("post-recovery validation did not spawn"));
     }

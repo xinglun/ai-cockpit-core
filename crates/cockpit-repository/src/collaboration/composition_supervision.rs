@@ -3,6 +3,21 @@ use crate::composition_scope_store::{
     CompositionScopeClaim, CompositionScopeLease, observe_deferred_scope_conflict,
 };
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static COMPOSITION_OPERATION_OBSERVER: std::cell::Cell<Option<fn(&str, Instant) -> Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn composition_operation_stage(stage: &str, instant: Instant) -> Instant {
+    #[cfg(test)]
+    if let Some(observe) = COMPOSITION_OPERATION_OBSERVER.get() {
+        return observe(stage, instant);
+    }
+    let _ = stage;
+    instant
+}
+
 pub(super) fn with_admitted_composition_operation<T, V, F>(
     store: &CoordinationStore,
     work_item_id: &str,
@@ -19,6 +34,8 @@ where
         .with_locked_coordination(|locked| {
             let deadline = Instant::now() + COMPOSITION_GIT_BUDGET;
             cockpit_git::with_observation_deadline(deadline, || {
+                #[cfg(test)]
+                composition_operation_stage("refresh", deadline);
                 let admission = refresh_and_admit_collaboration_action_under_lock(
                     locked,
                     work_item_id,
@@ -42,8 +59,10 @@ where
                         details.join(", ")
                     )));
                 }
+                #[cfg(test)]
+                composition_operation_stage("identity", deadline);
                 validate_identity().map_err(CoordinationError::RecoveryRequired)?;
-                if Instant::now() >= deadline {
+                if composition_operation_stage("final_clock", Instant::now()) >= deadline {
                     return Err(CoordinationError::RecoveryRequired(
                         "composition process-start observation budget exhausted; recheck Outcome before retrying".into(),
                     ));
@@ -202,9 +221,9 @@ fn prepare_admitted_composition(
     mut input: CompositionInput,
 ) -> Result<CompositionInput, CollaborationExecutionError> {
     with_composition_git_budget(|| {
-        let action = composition_action(store, work_item_id)?;
-        let admission =
-            refresh_and_admit_collaboration_action(store, work_item_id, generation, action)?;
+        let admission = store.with_locked_coordination(|locked| {
+            refresh_and_admit_composition_action_under_lock(locked, work_item_id, generation)
+        })?;
         if !admission.allowed {
             return Err(CollaborationExecutionError::Blocked {
                 work_item_id: work_item_id.into(),
@@ -2518,3 +2537,7 @@ mod composition_unix_channel_tests;
 
 #[cfg(test)]
 mod composition_parent_observation_tests;
+
+#[cfg(test)]
+#[path = "composition_admission_tests.rs"]
+mod composition_admission_tests;
