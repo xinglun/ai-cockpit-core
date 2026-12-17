@@ -1,0 +1,268 @@
+name: Linux x64 Common tool availability probe (diagnostic only)
+run-name: Common Rustup environment probe (Linux x64)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+  RELEASE_TEST_HEAD: '2a0ada7c153f96025c13b2340fcb8a4d18690e91'
+  RELEASE_TEST_TREE: '721f118a42a0165099fd9280ff4aeec91a47746c'
+  RELEASE_TEST_MANIFEST: 'sha256:23fa68b945fab3fe132a8640fab5d5194a888816647087377f4cd9048d2a3b4d'
+  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
+  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  RELEASE_TEST_TARGET: 'x86_64-unknown-linux-gnu'
+  APPROVED_PREVIOUS_TEMP_HEAD: 'f4bedbc43f06390a1b4ab67eda1e049341941564'
+  RELEASE_TEST_JOB_MINUTES: '75'
+jobs:
+  release_tests:
+    if: >-
+      github.event_name == 'push' &&
+      !github.event.deleted &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == 1
+    name: Common Rustup environment probe (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Observe Rustup availability without running repository code
+        timeout-minutes: 5
+        run: |
+          if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
+            throw 'Wrong reviewed repository or owner'
+          }
+          $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
+          if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
+          $null = New-Item -ItemType Directory -Path $pinsRoot
+          foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp','suite')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
+          }
+          function Resolve-RunnerApplication([string]$Name) {
+            $application = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $application -or ![IO.Path]::IsPathFullyQualified($application.Source) -or ![IO.File]::Exists($application.Source)) {
+              throw "Missing native runner application: $Name"
+            }
+            return ([IO.FileInfo]::new($application.Source)).FullName
+          }
+          function Read-PinnedNativePath([string]$Exe, [string[]]$Arguments) {
+            $rows = @(& $Exe @Arguments)
+            if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($rows[0])) {
+              throw "Pinned Rust path observation failed: $($Arguments -join ' ')"
+            }
+            return [IO.Path]::GetFullPath($rows[0])
+          }
+          $git = Resolve-RunnerApplication 'git'
+          if ($env:RUNNER_OS -ceq 'macOS') {
+            $selectedGit = [IO.FileInfo]::new($git)
+            $gitWasAlias = $null -ne $selectedGit.LinkTarget
+            $gitFile = if ($gitWasAlias) { $selectedGit.ResolveLinkTarget($true) } else { $selectedGit }
+            if ($null -eq $gitFile -or ![IO.Path]::IsPathFullyQualified($gitFile.FullName) -or
+                ![IO.File]::Exists($gitFile.FullName) -or $null -ne $gitFile.LinkTarget) {
+              throw 'Selected Mac Git did not resolve to an independent regular file'
+            }
+            for ($parent = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($gitFile.FullName)); $null -ne $parent; $parent = $parent.Parent) {
+              if ($null -ne $parent.LinkTarget) { throw 'Selected Mac Git retains a linked parent directory' }
+            }
+            $git = $gitFile.FullName
+            foreach ($untrustedRoot in @($controller,$source,$pinsRoot)) {
+              $bound = [IO.Path]::GetFullPath($untrustedRoot) + [IO.Path]::DirectorySeparatorChar
+              if ($git.StartsWith($bound,[StringComparison]::Ordinal)) { throw 'Selected Mac Git is inside a checkout or runner scratch' }
+            }
+            Write-Output "release_tests_mac_git_identity selected_was_alias=$($gitWasAlias.ToString().ToLowerInvariant()) independent_file=true"
+          }
+          $rustup = Resolve-RunnerApplication 'rustup'
+          $cargo = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','cargo')
+          $rustc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustc')
+          $rustdoc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustdoc')
+          if (![IO.File]::Exists($cargo) -or ![IO.File]::Exists($rustc) -or ![IO.File]::Exists($rustdoc)) { throw 'Pinned Cargo, rustc or rustdoc file missing' }
+          $sysroot = [IO.DirectoryInfo]::new((Read-PinnedNativePath $rustc @('--print','sysroot')))
+          $toolchains = $sysroot.Parent
+          $pathComparison = if ($env:RUNNER_OS -ceq 'Windows') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+          $toolchainBin = [IO.Path]::Combine($sysroot.FullName,'bin')
+          if (!$sysroot.Exists -or $null -eq $toolchains -or $toolchains.Name -cne 'toolchains' -or $null -eq $toolchains.Parent -or !$toolchains.Parent.Exists -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($cargo), $toolchainBin, $pathComparison) -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($rustc), $toolchainBin, $pathComparison) -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($rustdoc), $toolchainBin, $pathComparison)) {
+            throw 'Pinned Rust binaries do not share the observed rustup toolchain sysroot'
+          }
+          $toolchainHome = $toolchains.Parent.FullName
+          if ($env:RUSTUP_HOME -and ![string]::Equals([IO.Path]::GetFullPath($env:RUSTUP_HOME), $toolchainHome, $pathComparison)) {
+            throw 'Pin-derived rustup home disagrees with the installed action environment'
+          }
+          $gitSHA = (Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cargoSHA = (Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rustcSHA = (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rustdocSHA = (Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant()
+          $docVersion = (& $rustdoc --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or $docVersion -cnotmatch '^rustdoc 1\.100\.1 ') { throw 'Installed rustdoc does not match the existing Rust 1.100.1 pin' }
+          $rustVersion = (& $rustc --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cargoVersion = (& $cargo --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or $rustVersion -cnotmatch '^rustc 1\.100\.1 ' -or $cargoVersion -cnotmatch '^cargo 1\.100\.1 ') {
+            throw 'Installed native tools do not match the existing Rust 1.100.1 pin'
+          }
+          $boundedMinutes = [int]$env:RELEASE_TEST_JOB_MINUTES
+          if ($boundedMinutes -lt 1 -or $boundedMinutes -gt 120) { throw 'Missing reviewed job time budget' }
+          $expires = [DateTimeOffset]::UtcNow.AddMinutes($boundedMinutes).ToUnixTimeSeconds()
+          $nativeHost = (& $rustc -vV | Select-String '^host: ').Line
+          if ($LASTEXITCODE -ne 0 -or $nativeHost -cne "host: $env:RELEASE_TEST_TARGET") { throw 'Runner compiler host is not the exact reviewed target' }
+          $checkoutW = ((& $git -C $controller rev-parse --verify HEAD) -join '').Trim()
+          $checkoutC = ((& $git -C $source rev-parse --verify HEAD) -join '').Trim()
+          $treeC = ((& $git -C $source rev-parse --verify 'HEAD^{tree}') -join '').Trim()
+          $oldTip = $env:APPROVED_PREVIOUS_TEMP_HEAD
+          if ($oldTip -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing previously observed temporary branch tip' }
+          & $git -C $controller merge-base --is-ancestor $oldTip $checkoutW
+          if ($LASTEXITCODE -ne 0 -or $oldTip -ceq $checkoutW) { throw 'Reviewed W would not advance the observed temporary branch tip' }
+          $changes = @(& $git -C $controller diff --name-only $checkoutC $checkoutW --)
+          if ($LASTEXITCODE -ne 0 -or
+              $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -ceq $checkoutC -or
+              $checkoutC -cne $env:RELEASE_TEST_HEAD -or $treeC -cne $env:RELEASE_TEST_TREE -or
+              $changes.Count -ne 1 -or $changes[0] -cne '.github/workflows/release-tests-temporary.yml') {
+            throw 'W must differ from the detached candidate C only by the reviewed workflow'
+          }
+          & $git -C $source symbolic-ref --quiet HEAD
+          if ($LASTEXITCODE -ne 1) { throw 'Candidate C was not checked out detached' }
+          & $git -C $source merge-base --is-ancestor $env:RELEASE_TEST_BASE $checkoutC
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed B is not an ancestor of C' }
+          foreach ($pair in @(
+            @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
+            @('Cargo.lock', $env:RELEASE_TEST_LOCK),
+            @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
+            @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
+          )) {
+            $expected = $pair[1]
+            $file = $pair[0]
+            $live = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($expected -cnotmatch '^sha256:[0-9a-f]{64}$') { throw "Missing reviewed source SHA-256: $file" }
+            if ($live -cne $expected) { throw "Wrong reviewed source input: $file (expected $expected, observed $live)" }
+          }
+          if ($env:RUNNER_OS -cne 'Linux' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'Wrong native runner label for Common tool availability probe'
+          }
+          $scopePath = 'crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source.rs'
+          $scopePin = 'ce1807e761b8715f1b2c244214d5a435eb79a479bdbd732bc6799fc144a5bbac'
+          $scopeFile = Join-Path $source $scopePath
+          if ((Get-FileHash -LiteralPath $scopeFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $scopePin) {
+            throw 'Original committed Common environment scope differs'
+          }
+          $roleRoot = Join-Path $pinsRoot 'native-scratch'
+          $localCargo = Join-Path $pinsRoot 'cargo-home'
+          if (@(Get-ChildItem -LiteralPath $localCargo -Force).Count -ne 0) {
+            throw 'Nonempty probe Cargo home'
+          }
+          $clean = @(& $git -C $source --no-optional-locks status --porcelain=v1 --untracked-files=all)
+          if ($LASTEXITCODE -ne 0 -or $clean.Count -ne 0) { throw 'Probe subject was not clean' }
+          $cargoParent = Split-Path -Parent $cargo
+          $commonDirs = @($cargoParent, '/usr/bin', '/bin')
+          $commonEnv = [ordered]@{
+            PATH = ($commonDirs -join ':')
+            HOME = $roleRoot
+            TMPDIR = $roleRoot
+            CARGO_HOME = $localCargo
+            RUSTUP_HOME = $toolchainHome
+            RUSTUP_AUTO_INSTALL = '0'
+            CARGO_NET_OFFLINE = 'true'
+            CARGO_TARGET_DIR = (Join-Path $roleRoot 'target')
+            GIT_CONFIG_NOSYSTEM = '1'
+            GIT_CONFIG_GLOBAL = '/dev/null'
+            GIT_NO_LAZY_FETCH = '1'
+            GIT_OPTIONAL_LOCKS = '0'
+          }
+          function Test-ScopeExecutable([string]$File) {
+            if (![IO.Path]::IsPathFullyQualified($File) -or ![IO.File]::Exists($File)) { return $false }
+            $child = [Diagnostics.Process]::new()
+            try {
+              $child.StartInfo.FileName = '/usr/bin/test'
+              $child.StartInfo.UseShellExecute = $false
+              $child.StartInfo.WorkingDirectory = $source
+              $child.StartInfo.RedirectStandardInput = $true
+              $child.StartInfo.RedirectStandardOutput = $true
+              $child.StartInfo.RedirectStandardError = $true
+              $child.StartInfo.Environment.Clear()
+              foreach ($pair in $commonEnv.GetEnumerator()) { $child.StartInfo.Environment[$pair.Key] = [string]$pair.Value }
+              $child.StartInfo.ArgumentList.Add('-x')
+              $child.StartInfo.ArgumentList.Add($File)
+              if (!$child.Start()) { throw 'Native probe could not start' }
+              $child.StandardInput.Close()
+              $out = $child.StandardOutput.ReadToEndAsync()
+              $err = $child.StandardError.ReadToEndAsync()
+              if (!$child.WaitForExit(2000)) {
+                $child.Kill($true)
+                if (!$child.WaitForExit(1000)) { throw 'Native probe did not reap' }
+                throw 'Native probe exceeded its cutoff'
+              }
+              if (!$out.Wait(1000) -or !$err.Wait(1000) -or $out.Result.Length -ne 0 -or $err.Result.Length -ne 0 -or
+                  $child.ExitCode -notin 0,1) { throw 'Native probe produced an unexpected terminal' }
+              return ($child.ExitCode -eq 0)
+            } finally { $child.Dispose() }
+          }
+          $toolchainBinHasRustup = Test-ScopeExecutable (Join-Path $cargoParent 'rustup')
+          $usrBinHasRustup = Test-ScopeExecutable '/usr/bin/rustup'
+          $binHasRustup = Test-ScopeExecutable '/bin/rustup'
+          $preparedRustupAvailable = Test-ScopeExecutable $rustup
+          if (!$preparedRustupAvailable) { throw 'Prepared Rustup became unavailable' }
+          if ((Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant() -cne $cargoSHA -or
+              (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $rustcSHA -or
+              (Get-FileHash -LiteralPath $scopeFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $scopePin) {
+            throw 'Environment probe custody changed'
+          }
+          $finalClean = @(& $git -C $source --no-optional-locks status --porcelain=v1 --untracked-files=all)
+          if ($LASTEXITCODE -ne 0 -or $finalClean.Count -ne 0) { throw 'Read-only probe subject changed' }
+          [ordered]@{
+            kind = 'release_common_rustup_environment_observation'
+            state = 'scope_projection_observed'
+            linuxX64 = $true
+            toolchainBinHasRustup = $toolchainBinHasRustup
+            usrBinHasRustup = $usrBinHasRustup
+            binHasRustup = $binHasRustup
+            preparedRustupAvailable = $preparedRustupAvailable
+            commonPathWouldResolveExecutableRustup = ($toolchainBinHasRustup -or $usrBinHasRustup -or $binHasRustup)
+            actualCommonOwnerObserved = $false
+            candidateCheckoutUsedReadOnly = $true
+            diagnosticOnly = $true
+            complete = $false
+            providerVerified = $false
+            formalAcceptance = $false
+          } | ConvertTo-Json -Compress
