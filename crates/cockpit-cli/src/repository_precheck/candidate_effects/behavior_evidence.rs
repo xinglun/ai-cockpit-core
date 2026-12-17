@@ -590,6 +590,8 @@ mod tests {
             }
         }
 
+        assert_release_test_only_behavior_routes(&manifest, &ordinary_gate_ids);
+
         let unregistered =
             ["crates/cockpit-cli/tests/support/unregistered_suite_evidence_neighbor.rs".into()];
         let gates = super::super::selected(&manifest, &manifest, &unregistered).unwrap();
@@ -597,6 +599,156 @@ mod tests {
         assert_eq!(plan.unmapped(), [unregistered[0].as_str()]);
         assert_eq!(plan.commands().count(), 0);
         assert!(!plan.ready(&BTreeSet::new()));
+    }
+
+    fn assert_release_test_only_behavior_routes(
+        manifest: &GateManifest,
+        ordinary_gate_ids: &[String],
+    ) {
+        let release_paths = [
+            "crates/cockpit-release/src/lib.rs",
+            "crates/cockpit-release/src/release_native_test_lane.rs",
+            "crates/cockpit-release/src/version_consistency/observed_tests.rs",
+        ];
+        let release_tests = [
+            "release_native_test_lane::tests::registered_lanes_match_exactly_the_five_official_runner_pairs",
+            "release_native_test_lane::tests::os_architecture_and_abi_must_match_independently",
+            "version_consistency::observed_tests::observed_workspace_versions_apply_existing_locked_member_and_singularity_validation",
+            "version_consistency::observed_tests::observed_workspace_versions_refuse_missing_and_duplicate_local_lock_rows",
+        ];
+        let dispatch_paths = [
+            "crates/cockpit-verification/src/github_dispatch_identity.rs",
+            "crates/cockpit-verification/src/github_dispatch_identity_tests.rs",
+            "crates/cockpit-verification/src/github_dispatch_observation.rs",
+            "crates/cockpit-verification/src/github_dispatch_observation_tests.rs",
+        ];
+        let dispatch_tests = [
+            "github_dispatch_identity::tests::exact_api_run_path_actor_and_attempt_match_without_a_permission_decision",
+            "github_dispatch_identity::tests::existing_lexical_owner_route_keeps_workflows_and_actors_separate",
+            "github_dispatch_identity::tests::controller_and_candidate_are_independently_exact_lowercase_git_objects",
+            "github_dispatch_observation::tests::diagnostics_match_distinct_source_and_controller_without_publisher_authority",
+            "github_dispatch_observation::tests::rejects_foreign_identity_actor_and_attempt",
+            "github_dispatch_observation::tests::phase_match_is_explicit_and_does_not_expand_formal_publication_auth",
+        ];
+        for (paths, id, package, tests) in [
+            (
+                &release_paths[..],
+                "ci_workflow_acceptance_wiring_fixtures",
+                "cockpit-release",
+                &release_tests[..],
+            ),
+            (
+                &dispatch_paths[..],
+                "ci_workflow_execution_inventory",
+                "cockpit-verification",
+                &dispatch_tests[..],
+            ),
+        ] {
+            for &path in paths {
+                let changed = [path.into()];
+                let gates = super::super::selected(manifest, manifest, &changed).unwrap();
+                let plan = Plan::discover(manifest, &gates, &changed, MANIFEST);
+                assert!(plan.unmapped().is_empty(), "{path}");
+                assert!(!plan.ready(&BTreeSet::new()), "{path}");
+                let command = plan
+                    .commands()
+                    .find_map(|(key, command)| (key == id).then_some(command))
+                    .unwrap();
+                assert!(command.windows(2).any(|pair| pair == ["-p", package]));
+                for test in tests {
+                    assert_eq!(
+                        command.iter().filter(|arg| *arg == test).count(),
+                        1,
+                        "{path}: {test}"
+                    );
+                }
+                let change = [ChangedPath {
+                    path: path.into(),
+                    kind: ChangeKind::Modified,
+                }];
+                let ci =
+                    select_manifest_development_gates(manifest, ordinary_gate_ids, &change, false);
+                assert!(ci.gate_ids.iter().any(|key| key == id), "{path}");
+                let release = plan_gate_route(
+                    manifest,
+                    &GatePlanInput {
+                        stage: "release".into(),
+                        changed_paths: changed.to_vec(),
+                        ..GatePlanInput::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    release
+                        .execution_order
+                        .iter()
+                        .filter(|key| *key == id)
+                        .count(),
+                    1
+                );
+            }
+        }
+        let changed = ["crates/cockpit-verification/src/release_diagnostic_terminal.rs".into()];
+        let gates = super::super::selected(manifest, manifest, &changed).unwrap();
+        let mut plan = Plan::discover(manifest, &gates, &changed, MANIFEST);
+        let ids = [
+            "linux_release_diagnostic_terminal_pre_push",
+            "windows_release_diagnostic_terminal_pre_push",
+        ];
+        let names = [
+            "release_diagnostic_terminal::tests::actual_fresh_owned_platform_child_reaches_legacy_success_and_keeps_unknown_red",
+            "release_diagnostic_terminal::tests::owned_diagnostic_child_requires_exact_terminal_and_refuses_truncation_or_cross_command",
+        ];
+        assert!(plan.unmapped().is_empty());
+        for (host, wanted) in [
+            (
+                NativeExecutionHost::from_target_facts("linux", "x86_64", true),
+                Some(ids[0]),
+            ),
+            (
+                NativeExecutionHost::from_target_facts("windows", "x86_64", false),
+                Some(ids[1]),
+            ),
+            (
+                NativeExecutionHost::from_target_facts("macos", "x86_64", false),
+                None,
+            ),
+        ] {
+            plan.host = host;
+            let local = plan
+                .commands()
+                .filter(|(id, _)| ids.contains(id))
+                .collect::<Vec<_>>();
+            assert_eq!(local.len(), usize::from(wanted.is_some()));
+            if let Some(id) = wanted {
+                assert_eq!(local[0].0, id);
+                assert!(
+                    local[0]
+                        .1
+                        .windows(2)
+                        .any(|pair| pair == ["-p", "cockpit-verification"])
+                );
+                for name in names {
+                    assert_eq!(
+                        local[0].1.iter().filter(|arg| arg.as_str() == name).count(),
+                        1
+                    );
+                }
+            }
+            let report = serde_json::to_value(plan.report(&BTreeSet::new())).unwrap();
+            let rows = report["requiredBehaviorEvidence"].as_array().unwrap();
+            for id in ids {
+                let row = rows.iter().find(|row| row["checkId"] == id).unwrap();
+                assert_eq!(
+                    row["state"],
+                    if Some(id) == wanted {
+                        "pending_execution"
+                    } else {
+                        "pending_required_native_host"
+                    }
+                );
+            }
+        }
     }
 
     #[test]

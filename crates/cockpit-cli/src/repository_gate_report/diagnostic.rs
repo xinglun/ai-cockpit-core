@@ -32,7 +32,7 @@ pub(crate) fn persist_gate_evidence(
     persist(repository, artifact_root, gate_id, output, false)
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 pub(crate) fn bounded_acceptance_evidence(output: &str) -> bool {
     !output.trim().is_empty() && !exceeds_diagnostic_limit(output)
 }

@@ -2322,6 +2322,10 @@ const OPTIONAL_VERIFICATION_DISPATCH: ProofRegistration = ProofRegistration {
     assertion: "assert(allowed)",
 };
 const OPTIONAL_VERIFICATION_DISPATCH_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/github_dispatch_identity.rs",
+    "crates/cockpit-verification/src/github_dispatch_identity_tests.rs",
+    "crates/cockpit-verification/src/github_dispatch_observation.rs",
+    "crates/cockpit-verification/src/github_dispatch_observation_tests.rs",
     "crates/cockpit-verification/src/verification_dispatch_rule.rs",
     "crates/cockpit-cli/src/bin/cockpit-verification-dispatch.rs",
     "crates/cockpit-cli/src/bin/verification_dispatch_source/mod.rs",

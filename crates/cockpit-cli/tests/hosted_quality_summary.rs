@@ -204,7 +204,7 @@ fn mac_local_shard_plan_runs_every_role_and_retains_the_first_red() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
-    let output = Command::new(executable)
+    let output = Command::new(&executable)
         .args([
             "local_role_batch::tests::",
             "mac_parallel::tests::mac_roles_inherit_",
@@ -215,4 +215,20 @@ fn mac_local_shard_plan_runs_every_role_and_retains_the_first_red() {
     let result = String::from_utf8(output.stdout).unwrap();
     let expected = if cfg!(unix) { "5 passed" } else { "4 passed" };
     assert!(result.contains(expected), "{result}");
+
+    let selector = "release_test_toolchain::tests::requires_one_exact_native_host_before_exporting_tool_variables";
+    let output = Command::new(executable)
+        .args(["--exact", selector, "--test-threads=1"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        cockpit_verification::cargo_suite_evidence::single_exact_success(&stdout, selector)
+            .is_some(),
+        "{stdout}"
+    );
 }

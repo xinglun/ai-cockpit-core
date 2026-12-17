@@ -17,6 +17,9 @@ pub use hci_formal_wiring::validate_required_hci_formal_wiring;
 mod archived_release_binding;
 pub use archived_release_binding::validate_archived_release_binding;
 
+#[path = "workflow_structure/release_verification_launch.rs"]
+mod release_verification_launch;
+
 #[path = "workflow_structure/release_close_writer.rs"]
 mod release_close_writer;
 pub use release_close_writer::validate_release_close_writer;
@@ -231,6 +234,7 @@ fn collect<'a>(root: &'a Node<'a>) -> Result<Vec<(&'a str, &'a str)>, String> {
 pub enum WorkflowFile {
     Workflow,
     CompositeAction,
+    ReleaseVerification,
 }
 
 pub fn validate_workflow_structure(
@@ -241,7 +245,9 @@ pub fn validate_workflow_structure(
     let root = parse(source)?;
     let fields = root.map()?;
     let correct_kind = match file {
-        WorkflowFile::Workflow => fields.contains_key("jobs") && !fields.contains_key("runs"),
+        WorkflowFile::Workflow | WorkflowFile::ReleaseVerification => {
+            fields.contains_key("jobs") && !fields.contains_key("runs")
+        }
         WorkflowFile::CompositeAction => {
             fields.contains_key("runs") && !fields.contains_key("jobs")
         }
@@ -250,7 +256,10 @@ pub fn validate_workflow_structure(
         return Err("workflow file does not declare its required execution structure".into());
     }
     collect(&root)?;
-    validate_launches(&root, expected_rust_toolchain)
+    if file == WorkflowFile::ReleaseVerification {
+        release_verification_launch::validate_shape(&root)?;
+    }
+    validate_launches(&root, expected_rust_toolchain, file)
 }
 
 fn transport(shell: &str) -> Result<(), String> {
@@ -408,11 +417,16 @@ fn validate_matrix_node(node: &Node<'_>, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> Result<(), String> {
+fn validate_launches(
+    root: &Node<'_>,
+    expected_rust_toolchain: Option<&str>,
+    file: WorkflowFile,
+) -> Result<(), String> {
     fn steps(
         body: &Node<'_>,
         job: &str,
         expected_rust_toolchain: Option<&str>,
+        file: WorkflowFile,
     ) -> Result<(), String> {
         for step in body.seq()? {
             let step = step.map()?;
@@ -425,6 +439,16 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
             let id = step.get("id").map(Node::scalar).transpose()?.unwrap_or("");
             let shell = step.get("shell").map(Node::scalar).transpose()?;
             let launch = || -> Result<(), String> {
+                if file == WorkflowFile::ReleaseVerification
+                    && let Some(result) = release_verification_launch::validate_launch(
+                        job,
+                        id,
+                        run,
+                        expected_rust_toolchain,
+                    )
+                {
+                    return result;
+                }
                 if let Some(result) =
                     release_manifest_wire::validate_staged_driver_native_launch(job, id, shell, run)
                 {
@@ -502,7 +526,7 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
                 validate_matrix_node(matrix, "")?;
             }
             if let Some(body) = job.get("steps") {
-                steps(body, name, expected_rust_toolchain)?;
+                steps(body, name, expected_rust_toolchain, file)?;
             } else {
                 return Err(format!(
                     "{name}: reusable workflow route requires explicit native verification"
@@ -515,6 +539,7 @@ fn validate_launches(root: &Node<'_>, expected_rust_toolchain: Option<&str>) -> 
             runs.get("steps").ok_or("missing composite steps")?,
             "composite",
             expected_rust_toolchain,
+            file,
         )?;
     }
     Ok(())

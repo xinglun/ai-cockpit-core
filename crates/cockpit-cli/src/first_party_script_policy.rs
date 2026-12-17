@@ -327,7 +327,9 @@ fn reject_ambiguous_workflow_structure(
         })
         .transpose()?;
     for (path, entry) in current {
-        let file = if path.starts_with(b".github/workflows/")
+        let file = if path == b".github/workflows/release-verification.yml" {
+            WorkflowFile::ReleaseVerification
+        } else if path.starts_with(b".github/workflows/")
             && (has_extension(path, b"yml") || has_extension(path, b"yaml"))
         {
             WorkflowFile::Workflow

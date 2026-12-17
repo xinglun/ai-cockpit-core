@@ -6,7 +6,7 @@ use cockpit_verification::{
     gate_plan::{GatePlan, load_manifest, registered_full_release_native_gates},
     task_output_capture_paths,
 };
-use std::{ffi::OsString, fs, path::Path, time::Duration};
+use std::{ffi::OsString, fs, path::Path};
 
 #[derive(Debug)]
 struct RegisteredCargoGate {
@@ -81,7 +81,7 @@ struct NativeTestScratch<'a> {
     cargo: &'a Path,
     offline_cargo_home: &'a Path,
     pinned_path: &'a std::ffi::OsStr,
-    timeout: Duration,
+    deadline: std::time::Instant,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -122,9 +122,7 @@ fn run_local_registered_cargo_gate(
         .find(|row| row.id == id)
         .or(clippy_gate)
         .context("registered gate requires a different native handler")?;
-    let deadline = std::time::Instant::now()
-        .checked_add(scratch.timeout)
-        .context("native gate cutoff is not representable")?;
+    let deadline = scratch.deadline;
     let checkout = checkout.canonicalize()?;
     ensure!(
         std::time::Instant::now() < deadline,
@@ -199,6 +197,10 @@ fn run_local_registered_cargo_gate(
         }
     }
 
+    let remaining = deadline
+        .checked_duration_since(std::time::Instant::now())
+        .filter(|budget| !budget.is_zero())
+        .context("native test cutoff expired before owned Cargo launch")?;
     let command = VerificationCommand::new(
         &gate.id,
         cargo.to_str().context("native Cargo path must be UTF-8")?,
@@ -208,7 +210,7 @@ fn run_local_registered_cargo_gate(
     .with_current_dir(&checkout)
     .with_cleared_environment()
     .with_environment(environment)
-    .with_nonreusable_timeout(scratch.timeout)
+    .with_nonreusable_timeout(remaining)
     .map_err(anyhow::Error::msg)?;
     let expected_command = command.command_digest();
     #[cfg(unix)]

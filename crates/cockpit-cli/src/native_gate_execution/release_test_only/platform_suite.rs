@@ -25,6 +25,7 @@ pub(super) fn execute(
     request: &LocalNativeRequest,
     lane: NativeReleaseTestLane,
     scratch: &Path,
+    owner: Option<Instant>,
 ) -> Result<serde_json::Value> {
     let mac = lane.os() == "macos";
     let names = match lane.os() {
@@ -128,9 +129,10 @@ pub(super) fn execute(
             !workflow.starts_with(&request.repo),
             "Windows budget must come from the reviewed controller workflow"
         );
-        let workflow_bytes = crate::read_bounded_regular(
+        let workflow_bytes = cockpit_cli::release_cargo_configuration::read_diagnostic_regular(
             workflow.parent().context("Windows workflow root missing")?,
             workflow,
+            1024 * 1024,
         )?;
         ensure!(
             Digest::sha256_bytes(&workflow_bytes).as_str() == expected,
@@ -167,7 +169,7 @@ pub(super) fn execute(
             }
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
     ensure!(

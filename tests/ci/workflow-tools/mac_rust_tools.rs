@@ -8,7 +8,7 @@ pub(super) struct Tools {
     rustup_toolchain: String,
 }
 
-fn channel(lock: &str) -> Result<&str> {
+pub(super) fn channel(lock: &str) -> Result<&str> {
     let mut channels = lock
         .lines()
         .filter_map(|line| line.trim().strip_prefix("channel"));
@@ -30,7 +30,7 @@ fn channel(lock: &str) -> Result<&str> {
     Ok(channel)
 }
 
-fn installed(pin: &str, binary: &str) -> Result<PathBuf> {
+pub(super) fn installed(pin: &str, binary: &str) -> Result<PathBuf> {
     let output = Command::new("rustup")
         .args(["which", "--toolchain", pin, binary])
         .output()?;
@@ -44,7 +44,7 @@ fn installed(pin: &str, binary: &str) -> Result<PathBuf> {
     Ok(resolved.canonicalize()?)
 }
 
-fn check_version(path: &Path, binary: &str, pin: &str) -> Result<()> {
+pub(super) fn check_version(path: &Path, binary: &str, pin: &str) -> Result<()> {
     let output = Command::new(path).arg("--version").output()?;
     let mut words = std::str::from_utf8(&output.stdout)?.split_whitespace();
     if !output.status.success() || words.next() != Some(binary) || words.next() != Some(pin) {

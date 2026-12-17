@@ -257,9 +257,9 @@ fn decode(value: &str) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| "non_utf8_capture")
 }
 
-fn verify_candidate(root: &Path, request: &Request) -> Result<String> {
-    verify_exact_checkout(root, &request.candidate_sha)?;
-    let expected = format!("https://github.com/{}", request.repository);
+fn verify_candidate(root: &Path, source: &str, repository: &str) -> Result<String> {
+    verify_exact_checkout(root, source)?;
+    let expected = format!("https://github.com/{repository}");
     let origin = git(root, &["remote", "get-url", "origin"])?;
     if origin.trim().strip_suffix(".git").unwrap_or(origin.trim()) != expected {
         return Err("candidate_origin_not_same_repository");
@@ -270,7 +270,7 @@ fn verify_candidate(root: &Path, request: &Request) -> Result<String> {
             "for-each-ref",
             "--format=%(refname)",
             "--contains",
-            &request.candidate_sha,
+            source,
             "refs/remotes/origin/",
         ],
     )?;
@@ -379,6 +379,12 @@ fn run() -> Result<bool> {
     let [mode] = args.as_slice() else {
         return Err("invalid_invocation");
     };
+    if mode == "execute-release-tests-only" {
+        return verification_dispatch_source::execute_release_tests_only().map(|()| true);
+    }
+    if mode == "observe-release-source" {
+        return verification_dispatch_source::observe_release_source().map(|()| true);
+    }
     if !matches!(mode.as_str(), "admit" | "execute") {
         return Err("invalid_invocation");
     }
@@ -428,7 +434,7 @@ fn run() -> Result<bool> {
         return Ok(true);
     }
     let candidate = candidate.ok_or("candidate_checkout_unavailable")?;
-    let witness = verify_candidate(&candidate, &request)?;
+    let witness = verify_candidate(&candidate, &request.candidate_sha, &request.repository)?;
     require_same_cargo_config(&controller, &candidate)?;
     let rust = executable("cargo")?;
     if !outside_cargo_checkout(&rust, &controller, &candidate) {
@@ -451,7 +457,7 @@ fn run() -> Result<bool> {
     )?;
     if !full_workflow_revision(source_tree.trim())
         || !full_workflow_revision(merge_base.trim())
-        || verify_candidate(&candidate, &request)? != witness
+        || verify_candidate(&candidate, &request.candidate_sha, &request.repository)? != witness
         || verify_exact_checkout(&controller, &request.workflow_sha).is_err()
     {
         return Err("committed_candidate_identity_not_stable");
@@ -556,7 +562,10 @@ fn run() -> Result<bool> {
             "exact_named_evidence_missing"
         };
     }
-    if verify_candidate(&candidate, &request).ok().as_deref() != Some(witness.as_str())
+    if verify_candidate(&candidate, &request.candidate_sha, &request.repository)
+        .ok()
+        .as_deref()
+        != Some(witness.as_str())
         || verify_exact_checkout(&controller, &request.workflow_sha).is_err()
     {
         report.outcome = "candidate_changed_during_execution";

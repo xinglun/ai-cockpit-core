@@ -1,6 +1,8 @@
 pub mod candidate_version;
 pub mod cross_wi_acceptance;
 pub mod isolation_checkout;
+#[path = "native_gate_execution/cargo_configuration.rs"]
+pub mod release_cargo_configuration;
 
 use anyhow::{Context, Result, ensure};
 use cockpit_protocol::{RuntimeContext, TaskAuthorizationCaller};

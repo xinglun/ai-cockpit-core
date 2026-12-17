@@ -1,0 +1,100 @@
+name: Release verification (tests only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Exact merge-base with the same-repository default branch'
+        type: string
+        required: true
+      source_sha:
+        description: 'Full SHA of a committed same-repository candidate'
+        type: string
+        required: true
+      native_target:
+        description: 'One native Release test target; Linux x64 also owns common Gates and Verus'
+        type: choice
+        required: true
+        options:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-pc-windows-msvc
+
+permissions:
+  contents: read
+
+jobs:
+  release_verification_tests:
+    name: Release verification tests (${{ inputs.native_target }})
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    strategy:
+      matrix:
+        lane: ${{ fromJSON(inputs.native_target == 'x86_64-unknown-linux-gnu' && '[{"runner":"ubuntu-24.04","minutes":75,"suiteSeconds":0,"linuxWorkspaceSeconds":2700}]' || inputs.native_target == 'aarch64-unknown-linux-gnu' && '[{"runner":"ubuntu-24.04-arm","minutes":75,"suiteSeconds":0,"linuxWorkspaceSeconds":2700}]' || inputs.native_target == 'aarch64-apple-darwin' && '[{"runner":"macos-15","minutes":120,"suiteSeconds":6240,"linuxWorkspaceSeconds":0}]' || inputs.native_target == 'x86_64-apple-darwin' && '[{"runner":"macos-15-intel","minutes":120,"suiteSeconds":6240,"linuxWorkspaceSeconds":0}]' || inputs.native_target == 'x86_64-pc-windows-msvc' && '[{"runner":"windows-2025","minutes":85,"suiteSeconds":4500,"linuxWorkspaceSeconds":0}]' || 'invalid-release-verification-target') }}
+    runs-on: ${{ matrix.lane.runner }}
+    timeout-minutes: ${{ matrix.lane.minutes }}
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.source_sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Compile immutable native Rust bootstrap
+        id: compile_native_bootstrap
+        working-directory: controller
+        run: rustup run 1.100.1 rustc --edition 2024 -D warnings tests/ci/workflow-tools.rs -o ../release-tests-bootstrap.exe
+      - name: Bind pinned native Rust executables
+        id: bind_native_toolchain
+        working-directory: controller
+        env:
+          RELEASE_TEST_TARGET: ${{ inputs.native_target }}
+        run: ../release-tests-bootstrap.exe release-test-native-toolchain
+      - name: Run owned Release verification tests
+        id: execute_release_tests
+        working-directory: controller
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-tests-controller-build
+          CONTROLLER_ROOT: ${{ github.workspace }}/controller
+          CANDIDATE_ROOT: ${{ github.workspace }}/candidate
+          RELEASE_TEST_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TEST_TARGET: ${{ inputs.native_target }}
+          RELEASE_TEST_BASE: ${{ inputs.base_sha }}
+          RELEASE_TEST_HEAD: ${{ inputs.source_sha }}
+          RELEASE_TEST_JOB_MINUTES: ${{ matrix.lane.minutes }}
+          RELEASE_TEST_NATIVE_SUITE_SECONDS: ${{ matrix.lane.suiteSeconds }}
+          RELEASE_TEST_LINUX_WORKSPACE_SECONDS: ${{ matrix.lane.linuxWorkspaceSeconds }}
+        run: cargo run --locked -p cockpit-cli --bin cockpit-verification-dispatch -- execute-release-tests-only

@@ -8,6 +8,8 @@ mod mac_rust_tools;
 mod quality_summary;
 #[path = "workflow-tools/release_failure.rs"]
 mod release_failure;
+#[path = "workflow-tools/release_test_toolchain.rs"]
+mod release_test_toolchain;
 
 use std::{
     env, fs,
@@ -438,6 +440,7 @@ fn run() -> Result<i32> {
         Some("windows-check-result") => suite_success().map(|()| 0),
         Some("mac-tools") => execute_tools(Tools::Mac),
         Some("mac-strip") => mac_rust_tools::Tools::resolve().map(|_| 0),
+        Some("release-test-native-toolchain") => release_test_toolchain::export().map(|()| 0),
         Some("oracle-tools") => execute_tools(Tools::Oracle),
         Some("disk-telemetry") => {
             disk_telemetry();

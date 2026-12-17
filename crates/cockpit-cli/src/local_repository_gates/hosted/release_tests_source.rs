@@ -13,7 +13,7 @@ use std::{
     fs,
     num::NonZeroUsize,
     process::Stdio,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod applicability;
@@ -64,6 +64,8 @@ struct LocalRequest {
     #[arg(long)]
     rustup_home: PathBuf,
     #[arg(long)]
+    owner_deadline_unix: Option<u64>,
+    #[arg(long)]
     source_role_checkout: Option<PathBuf>,
     #[arg(long, requires_all = ["source_role_checkout", "source_shadow_sha256"])]
     source_runtime_sha256: Option<String>,
@@ -75,13 +77,34 @@ struct LocalSourceLease {
     scope: ParentBinding,
     captured: SourceBinding,
     deadline: Instant,
+    report_progress: bool,
     _owner: cockpit_verification::composition::OwnerInterruptionGuard,
+}
+
+fn local_source_deadline(owner: Option<u64>, now: Instant, unix_now: Duration) -> Result<Instant> {
+    let remaining = match owner {
+        Some(expires) => Duration::from_secs(expires)
+            .checked_sub(unix_now)
+            .filter(|remaining| !remaining.is_zero())
+            .context("Release source owner deadline expired before launch")?,
+        None => super::VERIFICATION_NODE_TIMEOUT,
+    };
+    now.checked_add(remaining)
+        .context("Release source owner deadline is not representable")
+}
+
+fn source_child_limits(owner: Instant) -> (Duration, Instant) {
+    (super::VERIFICATION_NODE_TIMEOUT, owner)
 }
 
 impl LocalSourceLease {
     fn establish(request: LocalRequest) -> Result<Self> {
         let owner = session::enter()?;
-        let deadline = Instant::now() + Duration::from_secs(900);
+        let deadline = local_source_deadline(
+            request.owner_deadline_unix,
+            Instant::now(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?,
+        )?;
         let comparison = ProvenComparison::from_bound_objects(&request.base, &request.head)?;
         let candidate = request.repo.canonicalize()?;
         ensure!(
@@ -152,6 +175,7 @@ impl LocalSourceLease {
             scope,
             captured,
             deadline,
+            report_progress: request.owner_deadline_unix.is_some(),
             _owner: owner,
         })
     }
@@ -205,12 +229,9 @@ fn captured_child(
         cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES,
     )?)
     .context("empty native owned capture budget")?;
-    let output = session::capture_bounded_until(
-        command,
-        Some(super::VERIFICATION_NODE_TIMEOUT),
-        deadline,
-        limit,
-    );
+    let (work_item_timeout, owner_deadline) = source_child_limits(deadline);
+    let output =
+        session::capture_bounded_until(command, Some(work_item_timeout), owner_deadline, limit);
     observe_registered_child_terminal(stage, output, Some(deadline))
 }
 
@@ -638,7 +659,19 @@ fn specialized_source_owner_stops_on_unconfirmed_cleanup_without_observing_the_r
     assert_eq!(clean_failure["id"], "synthetic_specialized");
 }
 
-fn observe(request: &ParentBinding, before: SourceBinding, deadline: Instant) -> Result<Value> {
+fn report_gate_progress(id: &str, state: &str, started: Instant) {
+    eprintln!(
+        "release_tests_source_progress gate={id} state={state} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+}
+
+fn observe(
+    request: &ParentBinding,
+    before: SourceBinding,
+    deadline: Instant,
+    report_progress: bool,
+) -> Result<Value> {
     let path = executable_paths(request)?;
     let scratch = tempfile::tempdir_in("/tmp")?;
     ensure!(
@@ -684,6 +717,7 @@ fn observe(request: &ParentBinding, before: SourceBinding, deadline: Instant) ->
     let mut any_gate_failed = false;
     let mut paired_targets = paired_coordination::PairedTargets::default();
     for id in order {
+        let started = Instant::now();
         let gate = manifest
             .gates
             .iter()
@@ -749,6 +783,9 @@ fn observe(request: &ParentBinding, before: SourceBinding, deadline: Instant) ->
             let observed = match specialized_source_terminal(gate.id.as_str(), terminal) {
                 Ok(row) => row,
                 Err(error) => {
+                    if report_progress {
+                        report_gate_progress(&gate.id, "unconfirmed", started);
+                    }
                     let _retained_unconfirmed_child_scratch = scratch.keep();
                     return Err(error);
                 }
@@ -767,6 +804,13 @@ fn observe(request: &ParentBinding, before: SourceBinding, deadline: Instant) ->
             }
             observed
         };
+        if report_progress {
+            report_gate_progress(
+                &gate.id,
+                row["state"].as_str().unwrap_or("unconfirmed"),
+                started,
+            );
+        }
         rows.push(row);
     }
     ensure!(
@@ -851,11 +895,37 @@ fn owned_from_entry(
     let _owner = session::enter()?;
     let deadline = Instant::now() + Duration::from_secs(900);
     let before = read_source(&binding, deadline)?;
-    observe(&binding, before, deadline)
+    observe(&binding, before, deadline, false)
+}
+
+#[test]
+fn release_source_owner_deadline_does_not_extend_the_individual_gate_cap() {
+    let now = Instant::now();
+    let unix_now = Duration::from_secs(100);
+    let deadline = local_source_deadline(Some(3700), now, unix_now).unwrap();
+    let (work_item, captured_owner) = source_child_limits(deadline);
+    assert_eq!(work_item, Duration::from_secs(900));
+    assert_eq!(
+        captured_owner.duration_since(now),
+        Duration::from_secs(3600)
+    );
+    assert_eq!(
+        local_source_deadline(None, now, unix_now)
+            .unwrap()
+            .duration_since(now),
+        work_item
+    );
+    assert!(local_source_deadline(Some(100), now, unix_now).is_err());
+    assert!(local_source_deadline(Some(99), now, unix_now).is_err());
 }
 
 fn observe_locally_under_parent(lease: LocalSourceLease) -> Result<Value> {
-    observe(&lease.scope, lease.captured, lease.deadline)
+    observe(
+        &lease.scope,
+        lease.captured,
+        lease.deadline,
+        lease.report_progress,
+    )
 }
 
 fn entry(mut arguments: impl Iterator<Item = OsString>) -> Result<Value> {
@@ -1172,6 +1242,7 @@ fn owned_common_cargo_fixture() {
         .canonicalize()
         .unwrap();
     let lease = LocalSourceLease::establish(LocalRequest {
+        owner_deadline_unix: None,
         repo: source.clone(),
         base: source_head.clone(),
         head: source_head,
@@ -1248,6 +1319,7 @@ fn owned_common_cargo_fixture() {
     let changed_head = git(&["rev-parse", "HEAD"]);
     let changed_tree = git(&["rev-parse", "HEAD^{tree}"]);
     let refused = LocalSourceLease::establish(LocalRequest {
+        owner_deadline_unix: None,
         repo: source,
         base: lease.scope.head.clone(),
         head: changed_head,

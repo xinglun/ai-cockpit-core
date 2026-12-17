@@ -9,15 +9,20 @@ use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
 use cockpit_verification::gate_plan::{
     GatePlanInput, load_manifest, plan_gate_route, registered_full_release_native_gates,
 };
-use std::{ffi::OsString, time::Duration};
+use std::{
+    ffi::OsString,
+    time::{Duration, Instant},
+};
 
+#[path = "native_ledger.rs"]
+mod native_ledger;
 #[path = "platform_suite.rs"]
 mod platform_suite;
 #[cfg(windows)]
 #[path = "windows_drive_path.rs"]
 mod windows_drive_path;
 
-#[derive(clap::Parser)]
+#[derive(Clone, clap::Parser)]
 struct LocalNativeRequest {
     #[arg(long)]
     repo: std::path::PathBuf,
@@ -53,6 +58,10 @@ struct LocalNativeRequest {
     native_suite: bool,
     #[arg(long, conflicts_with_all = ["gate", "native_suite"])]
     native_index: bool,
+    #[arg(long, conflicts_with_all = ["gate", "native_suite", "native_index"])]
+    native_all: bool,
+    #[arg(long, requires = "native_all")]
+    native_owner_deadline_unix: Option<u64>,
     #[arg(long)]
     suite_tool_dir: Option<std::path::PathBuf>,
     #[arg(long)]
@@ -215,11 +224,18 @@ fn capture_native_inputs(
         "committed Cargo.lock bytes unavailable"
     );
     let digest = Digest::sha256_bytes(&lock.stdout).to_string();
+    use cockpit_cli::release_cargo_configuration::read_diagnostic_regular;
     ensure!(
-        crate::read_bounded_regular(&request.repo, &request.repo.join(REGISTERED_GATE_PATH))?
-            == manifest
-            && crate::read_bounded_regular(&request.repo, &request.repo.join("Cargo.lock"))?
-                == lock.stdout
+        read_diagnostic_regular(
+            &request.repo,
+            &request.repo.join(REGISTERED_GATE_PATH),
+            u64::try_from(manifest.len())?
+        )? == manifest
+            && read_diagnostic_regular(
+                &request.repo,
+                &request.repo.join("Cargo.lock"),
+                u64::try_from(lock.stdout.len())?
+            )? == lock.stdout
             && Digest::sha256_bytes(&manifest).as_str() == request.manifest_digest
             && digest == request.lock_digest,
         "native tests require the approved committed manifest and lock, not mutable checkout bytes"
@@ -227,7 +243,20 @@ fn capture_native_inputs(
     Ok((manifest, digest, config))
 }
 
-fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
+fn phase_deadline(budget: Duration, owner: Option<Instant>) -> Result<Instant> {
+    let now = Instant::now();
+    let deadline = now
+        .checked_add(budget)
+        .context("native stage deadline is not representable")?;
+    let deadline = owner.map_or(deadline, |cutoff| deadline.min(cutoff));
+    ensure!(deadline > now, "native Release owner deadline exhausted");
+    Ok(deadline)
+}
+
+fn run_local_native(
+    request: &LocalNativeRequest,
+    owner: Option<Instant>,
+) -> Result<serde_json::Value> {
     let tool_pins_match = || -> Result<bool> {
         let rustc = crate::native_gate_execution::registered_test_environment::sibling_compiler(
             &request.cargo,
@@ -279,7 +308,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
     );
     let path = platform_suite::native_path(request)?;
     let phase_budget = Duration::from_secs(cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS);
-    let source_deadline = std::time::Instant::now() + phase_budget;
+    let source_deadline = phase_deadline(phase_budget, owner)?;
     let before = cockpit_git::with_observation_deadline(source_deadline, || {
         capture_native_inputs(request, source_deadline)
     })?;
@@ -325,7 +354,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
                 serde_json::json!({"id":gate.id,"producer":producer})
             })
             .collect::<Vec<_>>();
-        let post = std::time::Instant::now() + phase_budget;
+        let post = phase_deadline(phase_budget, owner)?;
         ensure!(
             !rows.is_empty()
                 && tool_pins_match()?
@@ -365,7 +394,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
     };
     audit(request.native_suite)?;
     let result = if request.native_suite {
-        let mut terminal = platform_suite::execute(request, lane, phase_root.path())?;
+        let mut terminal = platform_suite::execute(request, lane, phase_root.path(), owner)?;
         if lane.os() == "macos" {
             terminal["registeredPrecompileGate"] = serde_json::json!(
                 super::registered_mac_workspace_precompile(&roles).then_some("workspace_clippy")
@@ -386,7 +415,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
             let seconds = request
                 .workspace_suite_seconds
                 .context("Linux workspace requires the reviewed CI step budget from its parent")?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+            let deadline = phase_deadline(Duration::from_secs(seconds), owner)?;
             for (key, _) in std::env::vars_os() {
                 ensure!(
                     matches!(
@@ -439,7 +468,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
                     cargo: &request.cargo,
                     offline_cargo_home: &request.cargo_home,
                     pinned_path: &path,
-                    timeout: phase_budget,
+                    deadline: phase_deadline(phase_budget, owner)?,
                 },
             )?)?
         };
@@ -453,13 +482,13 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
                 cargo: &request.cargo,
                 offline_cargo_home: &request.cargo_home,
                 pinned_path: &path,
-                timeout: phase_budget,
+                deadline: phase_deadline(phase_budget, owner)?,
             },
         )?)?;
         result
     };
     audit(request.native_suite)?;
-    let post = std::time::Instant::now() + phase_budget;
+    let post = phase_deadline(phase_budget, owner)?;
     ensure!(
         before
             == cockpit_git::with_observation_deadline(post, || capture_native_inputs(
@@ -494,7 +523,11 @@ pub(in crate::native_gate_execution) fn run(arguments: impl IntoIterator<Item = 
         .and_then(|request| {
             #[cfg(windows)]
             let request = admit_paths(request)?;
-            run_local_native(&request)
+            if request.native_all {
+                native_ledger::run(request)
+            } else {
+                run_local_native(&request, None)
+            }
         }) {
         Ok(result) => {
             println!("{result}");

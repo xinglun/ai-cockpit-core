@@ -21,7 +21,20 @@ use crate::workspace_package_runner::{
     DEVELOPMENT_PACKAGE_PLAN, DEVELOPMENT_PACKAGE_REPORT, development_subset_command,
 };
 
-pub(crate) mod cargo_configuration;
+pub(crate) mod cargo_configuration {
+    pub(crate) use cockpit_cli::release_cargo_configuration::{
+        audit_cargo_home, audit_committed_source,
+    };
+
+    pub(crate) fn audit_invocation_scope(
+        root: &std::path::Path,
+        scratch: &std::path::Path,
+        command: &[String],
+    ) -> anyhow::Result<()> {
+        let manifests = super::registered_test_environment::registered_manifest_paths(command)?;
+        cockpit_cli::release_cargo_configuration::audit_invocation_paths(root, scratch, &manifests)
+    }
+}
 #[path = "mixed_governance_paired_gate.rs"]
 pub(crate) mod mixed_governance_paired_gate;
 pub(crate) mod observer_gate;

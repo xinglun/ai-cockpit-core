@@ -130,3 +130,9 @@ fn check_git_admin(root: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+mod release;
+pub(super) use release::observe_release_source;
+
+mod release_driver;
+pub(super) use release_driver::execute_release_tests_only;
