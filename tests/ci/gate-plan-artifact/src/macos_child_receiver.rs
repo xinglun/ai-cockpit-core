@@ -1,3 +1,4 @@
+use super::mac_observer_checkpoint::MacObserverCheckpoint as Phase;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -127,9 +128,11 @@ fn check(
     mode: &str,
     expected: &BTreeMap<Key, String>,
     observed: Vec<Value>,
+    phase: &mut Phase,
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     for item in observed {
+        *phase = Phase::ObservationIdentity;
         for field in ["parent", "run", "attempt", "candidate"] {
             ensure!(
                 item[field] == plan[field],
@@ -143,12 +146,15 @@ fn check(
             item["program_sha256"].as_str() == Some(sha.as_str()),
             "unexpected Mac child fingerprint"
         );
+        *phase = Phase::ObservationCount;
         ensure!(seen.insert(id), "duplicate Mac child completion");
+        *phase = Phase::ObservedChildTerminal;
         ensure!(
             item["code"].as_i64() == Some(0) && item.get("signal").is_some_and(Value::is_null),
             "Mac child exited nonzero or was interrupted"
         );
     }
+    *phase = Phase::ObservationCount;
     ensure!(seen.len() == expected.len(), "missing Mac child completion");
     Ok(())
 }
@@ -161,7 +167,11 @@ pub(super) fn exec_after_handshake(mut args: impl Iterator<Item = OsString>) -> 
     Err(Command::new(cargo).args(args).exec().into())
 }
 
-pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
+pub(super) fn observe(args: impl Iterator<Item = OsString>) -> Result<i32> {
+    observe_inner(args, &mut Phase::Plan)
+}
+
+fn observe_inner(mut args: impl Iterator<Item = OsString>, phase: &mut Phase) -> Result<i32> {
     let template = PathBuf::from(
         args.next()
             .context("expected Mac observation plan template")?,
@@ -231,6 +241,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
         "Mac observation template already bound"
     );
     let expected = expect(&plan, mode)?;
+    *phase = Phase::SpawnHandshake;
     let root = tempfile::Builder::new()
         .prefix("cockpit-mac-observe-")
         .tempdir_in("/tmp")?;
@@ -291,8 +302,9 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let receiver_done = Arc::clone(&done);
     let maximum = expected.len();
     let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
-    let exit = super::no_warnings::finish_spawned_command(child, false, None);
+    let (exit, direct) = super::no_warnings::finish_spawned_command_with_status(child, false, None);
     done.store(true, Ordering::Release);
+    *phase = Phase::ReceiverCollection;
     let observed = match receiver.join() {
         Ok(Ok(observed)) => observed,
         result => {
@@ -309,7 +321,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
                 .map(|_| exit);
         }
     };
-    let checked = check(&plan, mode, &expected, observed);
+    let checked = check(&plan, mode, &expected, observed, phase);
     if let Err(error) = checked {
         super::ci_failure_record::record(
             "macos_child_observation",
@@ -326,9 +338,15 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
         return Err(error);
     }
     if exit != 0 {
+        *phase = match direct.and_then(|terminal| terminal.code()) {
+            Some(0) => Phase::WarningRelayRejected,
+            Some(code) if code != 1 => Phase::CargoDirectNonzero,
+            _ => Phase::DirectTerminalUnknown,
+        };
         return Ok(exit);
     }
     if let Some(pending) = pending {
+        *phase = Phase::ReceiptWrite;
         pending.success()?;
     }
     super::macos_comparison::retain(&plan, mode, started.elapsed(), expected.len());
@@ -336,10 +354,39 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     Ok(0)
 }
 
-pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
+pub(super) fn observe_planned_role(args: impl Iterator<Item = OsString>) -> Result<i32> {
+    observe_planned_role_inner(args, None)
+}
+
+pub(super) fn observe_diagnostic_library(args: impl Iterator<Item = OsString>) -> i32 {
+    let mut phase = Phase::Plan;
+    let terminal = observe_planned_role_inner(args, Some(&mut phase));
+    diagnostic_terminal(terminal, phase)
+}
+
+fn diagnostic_terminal(terminal: Result<i32>, phase: Phase) -> i32 {
+    match terminal {
+        Ok(0) => 0,
+        _ => {
+            let code = phase.direct_code();
+            debug_assert_eq!(Phase::direct(Some(code)), Some(phase));
+            eprintln!("Mac diagnostic library checkpoint: {}", phase.name());
+            code
+        }
+    }
+}
+
+fn observe_planned_role_inner(
+    mut args: impl Iterator<Item = OsString>,
+    diagnostic: Option<&mut Phase>,
+) -> Result<i32> {
     let path = PathBuf::from(args.next().context("missing native Mac role plan")?);
     let launcher = args.next().context("missing native Mac launcher")?;
     let lane = args.next().context("missing native Mac role")?;
+    ensure!(
+        diagnostic.is_none() || lane == "libraries",
+        "the diagnostic observer is scoped to the libraries lane"
+    );
     let inventory = args.next().context("missing native Mac role inventory")?;
     let receipt = args
         .next()
@@ -372,7 +419,10 @@ pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> 
         "--".into(),
     ];
     invoke.extend(command);
-    observe(invoke.into_iter())
+    match diagnostic {
+        Some(phase) => observe_inner(invoke.into_iter(), phase),
+        None => observe(invoke.into_iter()),
+    }
 }
 
 #[cfg(test)]
@@ -381,15 +431,54 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn diagnostic_status_comes_only_from_the_owned_checkpoint() {
+        for phase in Phase::ALL {
+            assert_eq!(diagnostic_terminal(Ok(0), phase), 0);
+            for raw in 1..=255 {
+                assert_eq!(
+                    Phase::direct(Some(diagnostic_terminal(Ok(raw), phase))),
+                    Some(phase)
+                );
+            }
+            assert_eq!(
+                Phase::direct(Some(diagnostic_terminal(
+                    Err(anyhow::anyhow!("private")),
+                    phase
+                ))),
+                Some(phase),
+            );
+        }
+        assert_eq!(Phase::direct(None), None);
+    }
+
+    #[test]
     fn one_current_success_for_each_exact_target() {
         let identity = json!({"package":"cockpit-cli","target":"local_cache_closeout","source":"/sealed/crates/cockpit-cli/tests/local_cache_closeout.rs"});
         let plan = json!({"parent":3,"candidate":"c","run":7,"attempt":2});
         let expected = BTreeMap::from([(key(&identity).unwrap(), "h".to_owned())]);
         let good = json!({"identity":identity,"parent":3,"candidate":"c","run":7,"attempt":2,
             "kind":"native","program_sha256":"h","code":0,"signal":null});
-        assert!(check(&plan, "native", &expected, vec![good.clone()]).is_ok());
-        assert!(check(&plan, "native", &expected, vec![good.clone(), good.clone()]).is_err());
-        assert!(check(&plan, "native", &expected, vec![]).is_err());
+        assert!(
+            check(
+                &plan,
+                "native",
+                &expected,
+                vec![good.clone()],
+                &mut Phase::Plan
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                &plan,
+                "native",
+                &expected,
+                vec![good.clone(), good.clone()],
+                &mut Phase::Plan
+            )
+            .is_err()
+        );
+        assert!(check(&plan, "native", &expected, vec![], &mut Phase::Plan).is_err());
         for (field, value) in [
             (
                 "identity",
@@ -402,7 +491,7 @@ mod tests {
         ] {
             let mut wrong = good.clone();
             wrong[field] = value;
-            assert!(check(&plan, "native", &expected, vec![wrong]).is_err());
+            assert!(check(&plan, "native", &expected, vec![wrong], &mut Phase::Plan).is_err());
         }
     }
 }

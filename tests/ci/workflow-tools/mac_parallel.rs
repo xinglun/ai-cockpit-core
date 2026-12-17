@@ -1,8 +1,8 @@
 use super::{
     mac_phase_status::{
         MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacLibraryFailure, MacLibraryLane,
-        MacLibraryLaneStep, MacPhase, MacPhaseFailure, MacRole, MacRoleFailure, MacRoleStep,
-        decode_mac_phase_status,
+        MacLibraryLaneStep, MacObserverCheckpoint, MacPhase, MacPhaseFailure, MacRole,
+        MacRoleFailure, MacRoleStep, decode_mac_phase_status,
     },
     *,
 };
@@ -10,6 +10,23 @@ use super::{
 #[cfg(test)]
 #[test]
 fn test_only_mac_roles_metadata_uses_only_locally_owned_branches() {
+    for checkpoint in MacObserverCheckpoint::ALL {
+        let direct = Some(checkpoint.direct_code());
+        let fail = MacRoleFailure::LibraryObserver(checkpoint);
+        assert_eq!(
+            owned_library_lane(true, "libraries-docs", direct),
+            Some(fail)
+        );
+        assert_eq!(owned_library_lane(false, "libraries-docs", direct), None);
+        assert_eq!(owned_library_lane(true, "harness-a", direct), None);
+        assert_eq!(
+            owned_library_lane(true, "libraries-docs", Some(fail.wire().0)),
+            None
+        );
+        assert_eq!(MacRoleFailure::decode(Some(fail.wire().0)), Some(fail));
+    }
+    assert_eq!(owned_library_lane(true, "libraries-docs", None), None);
+
     let dispatch =
         role_dispatch_outcome(Err("synthetic missing role process".into()), false).unwrap_err();
     assert_eq!(dispatch.0, Some(MacRoleStep::Dispatch));
@@ -526,7 +543,11 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
         let mut command = Command::new(path("CI_MAC_WARNING_RUNNER")?);
         command
             .current_dir(&source)
-            .arg("observe-macos-cargo-plan")
+            .arg(if library_diagnostic && *lane == "libraries" {
+                "observe-diagnostic-macos-libraries"
+            } else {
+                "observe-macos-cargo-plan"
+            })
             .arg(&original)
             .arg(path("CI_MAC_CHILD_OBSERVER")?)
             .arg(lane)
@@ -555,12 +576,19 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
                 if terminal.code().is_none() {
                     let stopped = exit_code(terminal);
                     return Ok(
-                        if MacLibraryFailure::decode_direct_role_status(Some(stopped)).is_some() {
+                        if MacLibraryFailure::decode_direct_role_status(Some(stopped)).is_some()
+                            || MacObserverCheckpoint::direct(Some(stopped)).is_some()
+                        {
                             1
                         } else {
                             stopped
                         },
                     );
+                }
+                if lane == MacLibraryLane::Libraries
+                    && let Some(checkpoint) = MacObserverCheckpoint::direct(terminal.code())
+                {
+                    return Ok(checkpoint.direct_code());
                 }
                 return Ok(failure(MacLibraryLaneStep::ObserverNonzero));
             }
@@ -671,9 +699,15 @@ pub(super) fn local_roles() -> Result<i32> {
 
 fn owned_library_lane(diagnostic: bool, role: &str, code: Option<i32>) -> Option<MacRoleFailure> {
     (diagnostic && role == MacRole::LibrariesDocs.name())
-        .then(|| MacLibraryFailure::decode_direct_role_status(code))
+        .then(|| {
+            MacObserverCheckpoint::direct(code)
+                .map(MacRoleFailure::LibraryObserver)
+                .or_else(|| {
+                    MacLibraryFailure::decode_direct_role_status(code)
+                        .map(MacRoleFailure::LibraryLane)
+                })
+        })
         .flatten()
-        .map(MacRoleFailure::LibraryLane)
 }
 
 fn local_roles_inner(diagnostic: bool) -> Result<i32> {
@@ -725,17 +759,19 @@ fn local_roles_inner(diagnostic: bool) -> Result<i32> {
                     .as_ref()
                     .ok()
                     .and_then(std::process::ExitStatus::code);
-                if let Some(failure @ MacRoleFailure::LibraryLane(lane)) =
-                    owned_library_lane(diagnostic, role, direct)
-                {
+                if let Some(failure) = owned_library_lane(diagnostic, role, direct) {
+                    let detail = match failure {
+                        MacRoleFailure::LibraryLane(lane) => {
+                            format!("{} {}", lane.0.name(), lane.1.name())
+                        }
+                        MacRoleFailure::LibraryObserver(checkpoint) => {
+                            format!("libraries {}", checkpoint.name())
+                        }
+                        _ => return Err((None, "untyped Mac library-role failure".into())),
+                    };
                     return Err((
                         Some(failure),
-                        format!(
-                            "Mac workflow-owned role reported {} {}",
-                            lane.0.name(),
-                            lane.1.name()
-                        )
-                        .into(),
+                        format!("Mac workflow-owned role reported {detail}").into(),
                     ));
                 }
                 role_dispatch_outcome(

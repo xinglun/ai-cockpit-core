@@ -307,8 +307,15 @@ fn mac_library_lane_failure_line(mac: bool, status: Option<i32>) -> Option<Strin
     if !mac {
         return None;
     }
-    let MacRoleFailure::LibraryLane(failure) = MacRoleFailure::decode(status)? else {
-        return None;
+    let failure = match MacRoleFailure::decode(status)? {
+        MacRoleFailure::LibraryObserver(checkpoint) => {
+            return Some(format!(
+                "mac_native_test_only_library_lane_failure role=libraries-docs lane=libraries branch=observer_nonzero nested_cause={}",
+                checkpoint.name()
+            ));
+        }
+        MacRoleFailure::LibraryLane(failure) => failure,
+        _ => return None,
     };
     Some(format!(
         "mac_native_test_only_library_lane_failure role=libraries-docs lane={} branch={} nested_cause=unknown",

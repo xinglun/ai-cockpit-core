@@ -1,3 +1,7 @@
+#[path = "mac_observer_checkpoint.rs"]
+mod observer;
+pub(crate) use observer::MacObserverCheckpoint;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MacPhase {
     Precompile,
@@ -163,6 +167,7 @@ pub(crate) enum MacRoleFailure {
     Cleanup,
     Role(MacRole, MacRoleStep),
     LibraryLane(MacLibraryFailure),
+    LibraryObserver(MacObserverCheckpoint),
 }
 
 impl MacRoleFailure {
@@ -170,6 +175,11 @@ impl MacRoleFailure {
         match self {
             Self::Setup => (172, "none", "roles_scratch_prepare"),
             Self::Cleanup => (173, "none", "roles_scratch_cleanup"),
+            Self::LibraryObserver(checkpoint) => (
+                checkpoint.direct_code() + 15,
+                "libraries-docs",
+                "role_child_nonzero",
+            ),
             Self::LibraryLane(failure) => (
                 6 + failure.direct_role_status(),
                 "libraries-docs",
@@ -188,6 +198,9 @@ impl MacRoleFailure {
             172 => return Some(Self::Setup),
             173 => return Some(Self::Cleanup),
             code @ 174..=185 => usize::try_from(code - 174).ok()?,
+            code @ 225..=234 => {
+                return MacObserverCheckpoint::direct(Some(code - 15)).map(Self::LibraryObserver);
+            }
             code @ 192..=197 => {
                 return MacLibraryFailure::decode_direct_role_status(Some(code - 6))
                     .map(Self::LibraryLane);
