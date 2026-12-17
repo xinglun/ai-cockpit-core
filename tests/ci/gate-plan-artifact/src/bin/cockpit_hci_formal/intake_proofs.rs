@@ -1,5 +1,12 @@
 use super::*;
 
+const WORLDLINE_BINDING: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-worldline/tests/formal/worldline_binding.rs",
+    positive: "worldline_binding::admit_same_operation",
+    negative: "worldline_binding::crossed_approval_can_apply",
+    assertion: "assert(allowed)",
+};
+
 #[path = "intake_start_cleanup_proofs.rs"]
 mod intake_start_cleanup_proofs;
 pub(super) use intake_start_cleanup_proofs::{START_CLEANUP, START_CLEANUP_PRODUCERS};
