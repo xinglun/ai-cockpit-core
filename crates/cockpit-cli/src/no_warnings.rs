@@ -1,7 +1,7 @@
 #[path = "../../cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs"]
 pub(crate) mod windows_agent_adapter_failure_phase;
 #[path = "no_warnings/windows_agent_phase.rs"]
-mod windows_agent_phase;
+pub(crate) mod windows_agent_phase;
 
 #[path = "ci_failure_record.rs"]
 pub(crate) mod ci_failure_record;

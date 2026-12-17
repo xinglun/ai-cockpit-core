@@ -245,7 +245,8 @@ pub(super) fn execute(
                     "release_tests_windows_cargo_target_v1 role=boundaries check=2 cargo_reported_target_ordinal={target} catalog_sha256={digest}",
                 );
                 if let Some(case) = case {
-                    use cockpit_verification::workflow_structure::windows_native_checks::agent_adapter_phase::{C7_CASE_COUNT, C7_CASE_SET_DIGEST};
+                    use crate::no_warnings::windows_agent_phase::C7_CASE_SET_DIGEST;
+                    use cockpit_verification::workflow_structure::windows_native_checks::agent_adapter_phase::C7_CASE_COUNT;
                     let _ = writeln!(
                         std::io::stderr().lock(),
                         "release_tests_windows_library_case_v1 role=boundaries check=2 target_ordinal=1 cargo_observed_case_ordinal={} case_count={C7_CASE_COUNT} case_set_sha256={C7_CASE_SET_DIGEST}",

@@ -3,8 +3,6 @@ pub const TEST_INNER_CODE: i32 = 0x5902_0065;
 pub const TARGET_INNER_CODE_BASE: i32 = 0x5a00_0065;
 pub const CASE_INNER_CODE_BASE: i32 = 0x5b00_0065;
 pub const C7_CASE_COUNT: usize = 22;
-pub const C7_CASE_SET_DIGEST: &str =
-    "6756bdc5cdfbd33b5ed6a18e306af41fcb0c7e8b4cc1d36026ceb87f0c13a1d9";
 pub const TARGET_ORDINAL_SHIFT: u32 = 16;
 
 pub const ARGV: &str = "test --locked -p cockpit-agent --all-targets";

@@ -1,10 +1,12 @@
 use super::windows_agent_adapter_failure_phase::{
-    C6_ROSTER, C7_CASE_COUNT, C7_CASE_SET_DIGEST, CASE_INNER_CODE_BASE, COMPILE_INNER_CODE,
-    CaseOrdinal, Phase, TARGET_INNER_CODE_BASE, TARGET_ORDINAL_SHIFT, TEST_INNER_CODE,
-    TargetOrdinal,
+    C6_ROSTER, C7_CASE_COUNT, CASE_INNER_CODE_BASE, COMPILE_INNER_CODE, CaseOrdinal, Phase,
+    TARGET_INNER_CODE_BASE, TARGET_ORDINAL_SHIFT, TEST_INNER_CODE, TargetOrdinal,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const C7_CASE_SET_DIGEST: &str =
+    "6756bdc5cdfbd33b5ed6a18e306af41fcb0c7e8b4cc1d36026ceb87f0c13a1d9";
 
 impl TargetOrdinal {
     fn observed_cargo_hint(value: &str) -> Option<Self> {
