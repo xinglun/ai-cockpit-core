@@ -89,7 +89,11 @@ pub(super) fn cross_wi_refusal(
             _ => return None,
         }
     }
-    if !failed || rows.next()? != "" || rows.next()? != "failures:" || rows.next()? != "" {
+    if !failed
+        || !rows.next()?.is_empty()
+        || rows.next()? != "failures:"
+        || !rows.next()?.is_empty()
+    {
         return None;
     }
     if rows.next()? != format!("---- {CASE} stdout ----") {
@@ -108,7 +112,7 @@ pub(super) fn cross_wi_refusal(
             frame = RefusalDiagnostic::from_failed_test_block(row);
         }
     }
-    if rows.next()? != format!("    {CASE}") || rows.next()? != "" {
+    if rows.next()? != format!("    {CASE}") || !rows.next()?.is_empty() {
         return None;
     }
     let duration = parse_failure_footer(rows.next()?, passed, ignored)?;
