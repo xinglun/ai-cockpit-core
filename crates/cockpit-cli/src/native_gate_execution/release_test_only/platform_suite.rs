@@ -216,7 +216,9 @@ pub(super) fn execute(
             use std::io::Write as _;
             let phase = match context.phase() {
                 Some(Phase::Compile) => "cargo_compile_failure_marker_observed",
-                Some(Phase::Test | Phase::TestTarget(_)) => "failed_test_suite_terminal_observed",
+                Some(Phase::Test | Phase::TestTarget(_) | Phase::LibraryCase(_)) => {
+                    "failed_test_suite_terminal_observed"
+                }
                 None => "unknown",
             };
             let _ = writeln!(
@@ -227,8 +229,11 @@ pub(super) fn execute(
                 context.rustflags_present(),
             );
             #[cfg(windows)]
-            if let Some(Phase::TestTarget(ordinal)) = context.phase()
-                && request.windows_target_catalog
+            if let Some((target, case)) = context.phase().and_then(|phase| match phase {
+                Phase::TestTarget(ordinal) => Some((ordinal.get(), None)),
+                Phase::LibraryCase(ordinal) => Some((1, Some(ordinal))),
+                _ => None,
+            }) && request.windows_target_catalog
                 && Instant::now() < deadline
                 && verify().is_ok()
                 && publish_windows_catalog(deadline)
@@ -237,9 +242,16 @@ pub(super) fn execute(
                 let digest = windows_target_catalog::C6_CATALOG_DIGEST;
                 let _ = writeln!(
                     std::io::stderr().lock(),
-                    "release_tests_windows_cargo_target_v1 role=boundaries check=2 cargo_reported_target_ordinal={} catalog_sha256={digest}",
-                    ordinal.get(),
+                    "release_tests_windows_cargo_target_v1 role=boundaries check=2 cargo_reported_target_ordinal={target} catalog_sha256={digest}",
                 );
+                if let Some(case) = case {
+                    use cockpit_verification::workflow_structure::windows_native_checks::agent_adapter_phase::{C7_CASE_COUNT, C7_CASE_SET_DIGEST};
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "release_tests_windows_library_case_v1 role=boundaries check=2 target_ordinal=1 cargo_observed_case_ordinal={} case_count={C7_CASE_COUNT} case_set_sha256={C7_CASE_SET_DIGEST}",
+                        case.get(),
+                    );
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 use super::{
     AGENT_ADAPTER_BOUNDARIES_ARGV, AGENT_ADAPTER_BOUNDARIES_NAME, WindowsRole,
-    agent_adapter_phase::{Phase, TargetOrdinal},
+    agent_adapter_phase::{CaseOrdinal, Phase, TargetOrdinal},
     selected_local_windows_checks,
 };
 
@@ -213,6 +213,7 @@ impl AgentAdapterContext {
             Some(Phase::Compile) => 0x5400_0000,
             Some(Phase::Test) => 0x5500_0000,
             Some(Phase::TestTarget(_)) => 0x5200_0000,
+            Some(Phase::LibraryCase(_)) => 0x5100_0000,
         };
         prefix
             | (i32::from(self.rustflags_present()) << 23)
@@ -221,6 +222,7 @@ impl AgentAdapterContext {
             | i32::from(self.exit)
             | self.phase().map_or(0, |phase| match phase {
                 Phase::TestTarget(ordinal) => i32::from(ordinal.get()) << 8,
+                Phase::LibraryCase(ordinal) => i32::from(ordinal.get()) << 8,
                 _ => 0,
             })
     }
@@ -233,9 +235,12 @@ impl AgentAdapterContext {
             0x5200_0000 => Some(Phase::TestTarget(TargetOrdinal::new(
                 u8::try_from((status >> 8) & 0xff).ok()?,
             )?)),
+            0x5100_0000 => Some(Phase::LibraryCase(CaseOrdinal::new(
+                u8::try_from((status >> 8) & 0xff).ok()?,
+            )?)),
             _ => return None,
         };
-        let raw = if matches!(phase, Some(Phase::TestTarget(_))) {
+        let raw = if matches!(phase, Some(Phase::TestTarget(_) | Phase::LibraryCase(_))) {
             status & 0xff
         } else {
             status & 0xffff
@@ -307,6 +312,7 @@ mod tests {
             Phase::Compile,
             Phase::Test,
             Phase::TestTarget(TargetOrdinal::new(10).unwrap()),
+            Phase::LibraryCase(CaseOrdinal::new(22).unwrap()),
         ] {
             let phased = selected.with_phase(Some(phase));
             assert_eq!(AgentAdapterContext::decode(phased.encode()), Some(phased));
@@ -328,6 +334,9 @@ mod tests {
             0x5200_0065,
             0x5200_0b65,
             0x5200_0166,
+            0x5100_0065,
+            0x5100_1765,
+            0x5100_0166,
             0x5700_0065,
         ] {
             assert_eq!(AgentAdapterContext::decode(code), None, "{code:#x}");

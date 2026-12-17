@@ -1,7 +1,9 @@
 use super::windows_agent_adapter_failure_phase::{
-    C6_ROSTER, COMPILE_INNER_CODE, Phase, TARGET_INNER_CODE_BASE, TARGET_ORDINAL_SHIFT,
-    TEST_INNER_CODE, TargetOrdinal,
+    C6_ROSTER, C7_CASE_COUNT, C7_CASE_SET_DIGEST, CASE_INNER_CODE_BASE, COMPILE_INNER_CODE,
+    CaseOrdinal, Phase, TARGET_INNER_CODE_BASE, TARGET_ORDINAL_SHIFT, TEST_INNER_CODE,
+    TargetOrdinal,
 };
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl TargetOrdinal {
@@ -27,6 +29,9 @@ impl Phase {
             Self::Test => TEST_INNER_CODE,
             Self::TestTarget(ordinal) => {
                 TARGET_INNER_CODE_BASE | (i32::from(ordinal.get()) << TARGET_ORDINAL_SHIFT)
+            }
+            Self::LibraryCase(case) => {
+                CASE_INNER_CODE_BASE | (i32::from(case.get()) << TARGET_ORDINAL_SHIFT)
             }
         };
         (child_rc == 101).then_some(code)
@@ -65,6 +70,7 @@ pub(super) struct Markers {
     cargo_tests: u8,
     target: Option<TargetOrdinal>,
     cargo_build: u8,
+    library_case: Option<CaseOrdinal>,
     invalid: bool,
 }
 
@@ -120,9 +126,12 @@ impl Markers {
             let Some(suite) = self.suite.take() else {
                 return false;
             };
-            let Some(failed) = suite.footer(line) else {
+            let Some((failed, filtered)) = suite.footer(line) else {
                 return false;
             };
+            if failed {
+                self.library_case = suite.case_ordinal(filtered, C7_CASE_SET_DIGEST);
+            }
             self.tests = self.tests.saturating_add(u8::from(failed));
             return true;
         }
@@ -137,7 +146,10 @@ impl Markers {
             return None;
         }
         match (stdout.tests, stderr.cargo_tests, stderr.cargo_build) {
-            (1, 1, 0) => Some(stderr.target.map_or(Phase::Test, Phase::TestTarget)),
+            (1, 1, 0) => Some(match (stderr.target, stdout.library_case) {
+                (Some(target), Some(case)) if target.get() == 1 => Phase::LibraryCase(case),
+                (target, _) => target.map_or(Phase::Test, Phase::TestTarget),
+            }),
             (0, 0, 1) => Some(Phase::Compile),
             _ => None,
         }
@@ -196,13 +208,49 @@ impl Suite {
         }
     }
 
-    fn footer(&self, line: &str) -> Option<bool> {
+    fn case_ordinal(&self, filtered: usize, expected_set_digest: &str) -> Option<CaseOrdinal> {
+        if self.declared != C7_CASE_COUNT
+            || self.cases.len() != C7_CASE_COUNT
+            || self.names.len() != 1
+            || filtered != 0
+            || !matches!(self.section, Section::FailedNames)
+            || self
+                .cases
+                .values()
+                .any(|verdict| *verdict == Verdict::Ignored)
+        {
+            return None;
+        }
+        let name = self.names.first()?;
+        if self.cases.get(name) != Some(&Verdict::Failed)
+            || self
+                .cases
+                .values()
+                .filter(|verdict| **verdict == Verdict::Failed)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        let mut canonical = Sha256::new();
+        for observed in self.cases.keys() {
+            canonical.update(observed.as_bytes());
+            canonical.update(b"\n");
+        }
+        if format!("{:x}", canonical.finalize()) != expected_set_digest {
+            return None;
+        }
+        let index = self.cases.keys().position(|observed| observed == name)?;
+        CaseOrdinal::new(u8::try_from(index + 1).ok()?)
+    }
+
+    fn footer(&self, line: &str) -> Option<(bool, usize)> {
         let (failed, fields) = if let Some(fields) = line.strip_prefix("test result: FAILED. ") {
             (true, fields)
         } else {
             (false, line.strip_prefix("test result: ok. ")?)
         };
-        let [passed, failed_count, ignored, measured, _] = summary(fields)?;
+        let [passed, failed_count, ignored, measured, filtered] = summary(fields)?;
         let expected = |verdict| self.cases.values().filter(|case| **case == verdict).count();
         let exact = self.cases.len() == self.declared
             && measured == 0
@@ -217,7 +265,7 @@ impl Suite {
             } else {
                 failed_count == 0 && matches!(self.section, Section::Verdicts)
             })
-        .then_some(failed)
+        .then_some((failed, filtered))
     }
 }
 
@@ -305,8 +353,82 @@ fn cargo_compile(value: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn assert_windows_library_case_ordinal_requires_observed_population_and_scope() {
+        let names = (1..=C7_CASE_COUNT)
+            .map(|name| format!("fixture::case_{name:02}"))
+            .collect::<Vec<_>>();
+        let digest = format!("{:x}", Sha256::digest((names.join("\n") + "\n").as_bytes()));
+        let mut suite = Suite {
+            declared: names.len(),
+            section: Section::FailedNames,
+            cases: names
+                .iter()
+                .map(|name| (name.clone(), Verdict::Passed))
+                .collect(),
+            ..Suite::default()
+        };
+        let failed = names[4].clone();
+        suite.cases.insert(failed.clone(), Verdict::Failed);
+        suite.names.insert(failed);
+        let terminal = "test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+        assert_eq!(suite.footer(terminal), Some((true, 0)));
+        let expected = CaseOrdinal::new(5);
+        assert_eq!(suite.case_ordinal(0, &digest), expected);
+        assert_eq!(suite.case_ordinal(1, &digest), None);
+        assert_eq!(suite.case_ordinal(0, C7_CASE_SET_DIGEST), None);
+        assert_eq!(
+            suite.footer(&terminal.replace("0 filtered out", "1 filtered out")),
+            Some((true, 1))
+        );
+        suite.names.insert(names[0].clone());
+        suite.cases.insert(names[0].clone(), Verdict::Failed);
+        assert_eq!(suite.case_ordinal(0, &digest), None);
+        assert_eq!(suite.footer(terminal), None);
+
+        let target = TargetOrdinal::new(1);
+        let mut stdout = Markers {
+            tests: 1,
+            library_case: expected,
+            ..Markers::default()
+        };
+        let mut stderr = Markers {
+            cargo_tests: 1,
+            target,
+            ..Markers::default()
+        };
+        assert_eq!(
+            Markers::project(&stdout, &stderr),
+            expected.map(Phase::LibraryCase)
+        );
+        stderr.target = TargetOrdinal::new(2);
+        assert_eq!(
+            Markers::project(&stdout, &stderr),
+            stderr.target.map(Phase::TestTarget)
+        );
+        stderr.target = target;
+        stdout.suite = Some(Suite::default());
+        assert_eq!(Markers::project(&stdout, &stderr), None);
+        stdout.suite = None;
+        stdout.add("running 1 test\n", true);
+        assert_eq!(Markers::project(&stdout, &stderr), None);
+        assert_eq!(
+            expected.and_then(|case| Phase::LibraryCase(case).encode_inner(0)),
+            None
+        );
+        assert_eq!(Phase::decode_inner(0x5b00_0065), None);
+        assert_eq!(Phase::decode_inner(0x5b17_0065), None);
+        assert_eq!(Phase::decode_inner(0x5b01_0066), None);
+        assert_eq!(
+            expected
+                .and_then(|case| Phase::LibraryCase(case).encode_inner(101))
+                .and_then(Phase::decode_inner),
+            expected.map(Phase::LibraryCase)
+        );
+    }
+
     #[test]
     fn windows_agent_adapter_phase_requires_complete_unique_cargo_child_terminals() {
+        assert_windows_library_case_ordinal_requires_observed_population_and_scope();
         let footer = "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
         let running = "running 1 test\n";
         let row = "test example_case ... FAILED\n";
