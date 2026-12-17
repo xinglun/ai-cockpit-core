@@ -172,6 +172,15 @@ pub(super) fn execute(
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
+    if !mac
+        && !output.status.success()
+        && let Some(record) = output.status.code().and_then(
+            cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Failure::decode,
+        )
+        && let Some(line) = record.line()
+    {
+        eprintln!("{line}");
+    }
     ensure!(
         output.status.success(),
         "existing native suite owner failed its own validation"

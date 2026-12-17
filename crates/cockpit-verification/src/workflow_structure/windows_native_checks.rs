@@ -1,3 +1,6 @@
+#[path = "windows_native_failure.rs"]
+pub mod suite_failure;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowsRole {
     Boundaries,

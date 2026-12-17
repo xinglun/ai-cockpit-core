@@ -1,0 +1,173 @@
+use super::{WindowsRole, selected_local_windows_checks};
+
+const PREFIX: u32 = 0x5700_0000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Stage {
+    Before = 16,
+    Scratch,
+    Schedule,
+    After,
+    Cleanup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reason {
+    Rejected,
+    Deadline,
+    Io,
+    Exit(Option<i32>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    Stage(Stage, Reason),
+    Check(usize, Reason),
+}
+
+impl Failure {
+    pub fn encode(self) -> Option<i32> {
+        let (subject, reason) = match self {
+            Self::Stage(stage, reason) => (u32::from(stage as u8), reason),
+            Self::Check(index, reason) => {
+                selected_local_windows_checks(true).nth(index)?;
+                let subject = u32::try_from(index).ok()?.checked_add(1)?;
+                if subject >= Stage::Before as u32 {
+                    return None;
+                }
+                (subject, reason)
+            }
+        };
+        let (kind, low) = match reason {
+            Reason::Rejected => (0, 0),
+            Reason::Deadline => (1, 0),
+            Reason::Io => (2, 0),
+            Reason::Exit(exit) => (
+                3,
+                exit.and_then(|code| u16::try_from(code).ok()).unwrap_or(0),
+            ),
+        };
+        i32::try_from(PREFIX | (subject << 19) | (kind << 16) | u32::from(low)).ok()
+    }
+
+    pub fn decode(status: i32) -> Option<Self> {
+        let status = u32::try_from(status).ok()?;
+        if status & 0xff00_0000 != PREFIX {
+            return None;
+        }
+        let low = status & 0xffff;
+        let reason = match ((status >> 16) & 0x07, low) {
+            (0, 0) => Reason::Rejected,
+            (1, 0) => Reason::Deadline,
+            (2, 0) => Reason::Io,
+            (3, 0) => Reason::Exit(None),
+            (3, low) => Reason::Exit(Some(i32::try_from(low).ok()?)),
+            _ => return None,
+        };
+        let subject = (status >> 19) & 0x1f;
+        if let Some(stage) = [
+            Stage::Before,
+            Stage::Scratch,
+            Stage::Schedule,
+            Stage::After,
+            Stage::Cleanup,
+        ]
+        .into_iter()
+        .find(|stage| u32::from(*stage as u8) == subject)
+        {
+            return Some(Self::Stage(stage, reason));
+        }
+        let index = usize::try_from(subject.checked_sub(1)?).ok()?;
+        selected_local_windows_checks(true).nth(index)?;
+        Some(Self::Check(index, reason))
+    }
+
+    pub fn line(self) -> Option<String> {
+        let reason = match self {
+            Self::Stage(_, reason) | Self::Check(_, reason) => reason,
+        };
+        let (kind, exit) = match reason {
+            Reason::Rejected => ("rejected", "unknown".into()),
+            Reason::Deadline => ("deadline", "unknown".into()),
+            Reason::Io => ("io", "unknown".into()),
+            Reason::Exit(exit) => (
+                "exit",
+                exit.map_or_else(|| "unknown".into(), |code| code.to_string()),
+            ),
+        };
+        let scope = match self {
+            Self::Check(index, _) => {
+                let check = selected_local_windows_checks(true).nth(index)?;
+                let role = match check.role {
+                    WindowsRole::Boundaries => "boundaries",
+                    WindowsRole::RepositoryLifecycle => "repository-library-lifecycle",
+                    WindowsRole::RepositoryRemaining => "repository-library-remaining",
+                };
+                format!("role={role} check={index} name={:?}", check.name)
+            }
+            Self::Stage(stage, _) => {
+                let phase = match stage {
+                    Stage::Before => "source_before",
+                    Stage::Scratch => "scratch",
+                    Stage::Schedule => "schedule",
+                    Stage::After => "source_after",
+                    Stage::Cleanup => "cleanup",
+                };
+                format!("phase={phase}")
+            }
+        };
+        let line = format!(
+            "release_tests_windows_failure_v2 {scope} reason={kind} exit={exit} cleanup=unknown"
+        );
+        (line.len() <= 240 && line.is_ascii()).then_some(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_native_failure_exit_preserves_only_registered_owner_facts() {
+        for record in [
+            Failure::Check(0, Reason::Exit(Some(101))),
+            Failure::Check(11, Reason::Deadline),
+            Failure::Stage(Stage::Cleanup, Reason::Io),
+            Failure::Check(14, Reason::Rejected),
+        ] {
+            let status = record.encode().unwrap();
+            assert_ne!(status, 0);
+            assert_ne!(status, 1);
+            let decoded = Failure::decode(status).unwrap();
+            assert_eq!(decoded, record);
+            assert_eq!(decoded.line(), record.line());
+            assert!(decoded.line().unwrap().ends_with("cleanup=unknown"));
+        }
+        for unproved in [-24, 0, 65_536] {
+            let record = Failure::Check(0, Reason::Exit(Some(unproved)));
+            assert_eq!(
+                Failure::decode(record.encode().unwrap()),
+                Some(Failure::Check(0, Reason::Exit(None)))
+            );
+        }
+    }
+
+    #[test]
+    fn windows_native_failure_exit_refuses_unowned_codes_and_unregistered_checks() {
+        for forged in [
+            0,
+            1,
+            101,
+            -1,
+            0x5808_0000,
+            0x5700_0000,
+            0x57f8_0000,
+            0x570c_0000,
+            0x5708_0001,
+        ] {
+            assert_eq!(Failure::decode(forged), None);
+        }
+        assert_eq!(Failure::Check(999, Reason::Rejected).encode(), None);
+    }
+}

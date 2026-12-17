@@ -1,10 +1,14 @@
 use super::windows_local_slots::{WindowsRole, execute};
-use super::windows_native_checks::{has_locked_cargo_options, selected_local_windows_checks};
+use super::windows_native_checks::{
+    has_locked_cargo_options, selected_local_windows_checks,
+    suite_failure::{Failure, Reason, Stage},
+};
 use anyhow::{Context, Result, ensure};
 use std::ffi::OsString;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 use std::{env, fs, thread};
 
@@ -156,6 +160,7 @@ pub(super) fn run() -> Result<()> {
         &runner,
         &roles,
         None,
+        None,
     )?;
     ensure_current_git_source(&repo)?;
     let current = super::windows_suite_aggregation::current_local_binding(&target)
@@ -182,6 +187,28 @@ pub(super) fn run() -> Result<()> {
     Ok(())
 }
 
+fn record_owner_failure(marker: Option<&AtomicI32>, failure: Failure) {
+    if let (Some(marker), Some(code)) = (marker, failure.encode()) {
+        marker.fetch_min(code, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn observe_phase<T>(marker: &AtomicI32, stage: Stage, result: Result<T>) -> Result<T> {
+    if let Err(error) = &result {
+        let kind = error
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind);
+        let reason = match kind {
+            Some(std::io::ErrorKind::TimedOut) => Reason::Deadline,
+            Some(_) => Reason::Io,
+            None => Reason::Rejected,
+        };
+        record_owner_failure(Some(marker), Failure::Stage(stage, reason));
+    }
+    result
+}
+
 fn execute_registered_windows_suites(
     repo: &Path,
     scratch: &Path,
@@ -189,6 +216,7 @@ fn execute_registered_windows_suites(
     runner: &Path,
     roles: &[WindowsRole],
     deadline: Option<Instant>,
+    marker: Option<&AtomicI32>,
 ) -> Result<()> {
     let test_only = deadline.is_some();
     let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -197,8 +225,16 @@ fn execute_registered_windows_suites(
     let observations = execute(roles, slots, |shard, role| -> Result<()> {
         let shard_root = scratch.join(format!("shard-{shard}"));
         let role_temp = scratch.join(role.scratch_component());
-        fs::create_dir_all(&role_temp)?;
-        for check in selected_local_windows_checks(test_only).filter(|check| check.role == role) {
+        fs::create_dir_all(&role_temp).inspect_err(|_| {
+            record_owner_failure(marker, Failure::Stage(Stage::Scratch, Reason::Io));
+        })?;
+        for (index, check) in selected_local_windows_checks(test_only)
+            .enumerate()
+            .filter(|(_, check)| check.role == role)
+        {
+            if marker.is_some() && !has_locked_cargo_options(check.arguments) {
+                record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
+            }
             ensure!(
                 has_locked_cargo_options(check.arguments),
                 "Windows native check lost its exact Cargo dependency lock: {}",
@@ -233,7 +269,25 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            let result = run_registered_child(&mut command, deadline).with_context(|| {
+            let observed = run_registered_child(&mut command, deadline);
+            match &observed {
+                Ok(status) if !status.success() => {
+                    record_owner_failure(
+                        marker,
+                        Failure::Check(index, Reason::Exit(status.code())),
+                    );
+                }
+                Err(error) => {
+                    let reason = if error.kind() == std::io::ErrorKind::TimedOut {
+                        Reason::Deadline
+                    } else {
+                        Reason::Io
+                    };
+                    record_owner_failure(marker, Failure::Check(index, reason));
+                }
+                _ => {}
+            }
+            let result = observed.with_context(|| {
                 if test_only {
                     format!("owned Windows check did not complete: {}", check.name)
                 } else {
@@ -249,7 +303,10 @@ fn execute_registered_windows_suites(
         }
         Ok(())
     })
-    .map_err(|reason| anyhow::anyhow!("Windows shard scheduling failed: {reason:?}"))?;
+    .map_err(|reason| {
+        record_owner_failure(marker, Failure::Stage(Stage::Schedule, Reason::Rejected));
+        anyhow::anyhow!("Windows shard scheduling failed: {reason:?}")
+    })?;
     let mut failures = Vec::new();
     for (role, result) in observations {
         if let Err(reason) = result {
@@ -271,6 +328,7 @@ pub(super) fn observe_test_only(
     head: &str,
     tree: &str,
     suite_budget_seconds: u64,
+    marker: &AtomicI32,
 ) -> Result<()> {
     ensure!(
         cfg!(all(
@@ -339,13 +397,20 @@ pub(super) fn observe_test_only(
             .starts_with("GIT_")),
         "Git environment overrides are not accepted by the Windows tests-only entry"
     );
-    verify()?;
+    observe_phase(marker, Stage::Before, verify())?;
     let runner = env::current_exe()?.with_file_name("cockpit-ci-build-warning-runner.exe");
     ensure!(
         fs::symlink_metadata(&runner)?.is_file(),
         "missing pinned Windows warning runner"
     );
-    let scratch = tempfile::Builder::new().prefix("w").tempdir_in(scratch)?;
+    let scratch = observe_phase(
+        marker,
+        Stage::Scratch,
+        tempfile::Builder::new()
+            .prefix("w")
+            .tempdir_in(scratch)
+            .map_err(Into::into),
+    )?;
     let roles = super::windows_suite_aggregation::all_suites()
         .map(WindowsRole::parse)
         .collect::<Result<Vec<_>>>()?;
@@ -356,13 +421,15 @@ pub(super) fn observe_test_only(
         &runner,
         &roles,
         Some(deadline),
+        Some(marker),
     )?;
-    verify()?;
-    scratch.close()?;
-    ensure!(
-        Instant::now() < deadline,
-        "native Windows test-only cutoff expired"
-    );
+    observe_phase(marker, Stage::After, verify())?;
+    observe_phase(marker, Stage::Cleanup, scratch.close().map_err(Into::into))?;
+    let within_deadline = Instant::now() < deadline;
+    if !within_deadline {
+        record_owner_failure(Some(marker), Failure::Stage(Stage::After, Reason::Deadline));
+    }
+    ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
         "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
         roles.len(),
