@@ -1,0 +1,275 @@
+name: Windows Release agent target catalog (diagnostic only)
+run-name: Windows Release agent target catalog (diagnostic only)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+  RELEASE_TEST_HEAD: '38546e5350af0536f3ea1d0dea081e5b12b87d61'
+  RELEASE_TEST_TREE: 'b5039b9f45fc86125dfa17278ccf417344f0819c'
+  RELEASE_TEST_TARGET: 'x86_64-pc-windows-msvc'
+  APPROVED_PREVIOUS_TEMP_HEAD: '4654cc6ef35bcaf0c44d78dfcf7828f540ab7142'
+jobs:
+  release_tests:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.event.before == '4654cc6ef35bcaf0c44d78dfcf7828f540ab7142' && !github.event.deleted &&
+      github.run_attempt == 1
+    name: Windows Release agent target catalog (diagnostic only)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Observe immutable Cargo target catalog only
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          function ShaFile([string]$Path) {
+            return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          function Require-PlainPath([string]$Path) {
+            for ($next = [IO.Path]::GetFullPath($Path); $next; $next = [IO.Path]::GetDirectoryName($next)) {
+              if (([IO.File]::GetAttributes($next) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw 'reparse'
+              }
+            }
+          }
+          function Read-Git([string]$Root, [string[]]$Arguments) {
+            $lines = @(& $git --no-replace-objects -C $Root @Arguments 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'git_read' }
+            return $lines
+          }
+          function Require-Candidate {
+            if ((Read-Git $source @('rev-parse','--verify','HEAD')) -cne $env:RELEASE_TEST_HEAD -or
+                (Read-Git $source @('rev-parse','--verify','HEAD^{tree}')) -cne $env:RELEASE_TEST_TREE -or
+                @(Read-Git $source @('status','--porcelain=v1','--untracked-files=all','--ignored=matching')).Count -ne 0) {
+              throw 'source_scope'
+            }
+            foreach ($entry in $sourcePins.GetEnumerator()) {
+              $file = Join-Path $source $entry.Key
+              Require-PlainPath $file
+              if ((ShaFile $file) -cne $entry.Value) { throw 'source_digest' }
+            }
+            if ((ShaFile $cargo) -cne $cargoSha -or (ShaFile $git) -cne $gitSha -or (ShaFile $rustc) -cne $rustcSha) {
+              throw 'tool_digest'
+            }
+            if (Test-Path -LiteralPath (Join-Path $source '.cargo/config')) { throw 'cargo_config' }
+            for ($p = [IO.Path]::GetDirectoryName($source); $p; $p = [IO.Path]::GetDirectoryName($p)) {
+              if ((Test-Path -LiteralPath (Join-Path $p '.cargo/config')) -or
+                  (Test-Path -LiteralPath (Join-Path $p '.cargo/config.toml'))) { throw 'ancestor_config' }
+            }
+          }
+          function Read-CatalogMetadata {
+            $proc = [Diagnostics.Process]::new()
+            $stdout = [IO.MemoryStream]::new()
+            try {
+              $info = $proc.StartInfo
+              $info.FileName = $cargo
+              $info.WorkingDirectory = $source
+              $info.UseShellExecute = $false
+              $info.RedirectStandardOutput = $true
+              $info.RedirectStandardError = $true
+              $info.Environment.Clear()
+              $nativeEnv = @{
+                PATH="$(Split-Path $cargo);$env:SystemRoot\System32"
+                HOME=$scratch; USERPROFILE=$scratch; CARGO_HOME=(Join-Path $scratch 'cargo-home')
+                TMP=$scratch; TEMP=$scratch; TMPDIR=$scratch; CARGO_NET_OFFLINE='true'; CARGO_TERM_COLOR='never'
+                CARGO_TARGET_DIR=(Join-Path $scratch 'target'); RUSTC=$rustc; RUSTUP_AUTO_INSTALL='0'
+              }
+              foreach ($name in @('SystemRoot','SystemDrive','WINDIR')) {
+                $value = [Environment]::GetEnvironmentVariable($name)
+                if ($null -ne $value) { $nativeEnv[$name] = $value }
+              }
+              foreach ($entry in $nativeEnv.GetEnumerator()) { $info.Environment[$entry.Key] = $entry.Value }
+              foreach ($arg in @('metadata','--locked','--offline','--no-deps','--format-version','1')) { $info.ArgumentList.Add($arg) }
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              if (!$proc.Start()) { throw 'metadata_spawn' }
+              try {
+                $parts = @(
+                  @{ stream=$proc.StandardOutput.BaseStream; buffer=[byte[]]::new(16384); cap=8388608; count=0; eof=$false; pending=$null; keep=$true }
+                  @{ stream=$proc.StandardError.BaseStream; buffer=[byte[]]::new(8192); cap=65536; count=0; eof=$false; pending=$null; keep=$false }
+                )
+                while ($true) {
+                  $opened = @($parts | Where-Object { !$_.eof })
+                  if ($opened.Count -eq 0) { break }
+                  foreach ($part in $opened) {
+                    if ($null -eq $part.pending) {
+                      $length = [int][Math]::Min($part.buffer.Length, $part.cap - $part.count + 1)
+                      $part.pending = $part.stream.ReadAsync($part.buffer, 0, $length)
+                    }
+                  }
+                  $left = 60000 - $clock.ElapsedMilliseconds
+                  if ($left -le 0) { throw 'metadata_deadline' }
+                  $i = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($opened | ForEach-Object { $_.pending }), [int]$left)
+                  if ($i -lt 0) { throw 'metadata_deadline' }
+                  $part = $opened[$i]
+                  $read = $part.pending.GetAwaiter().GetResult()
+                  $part.pending = $null
+                  if ($read -eq 0) { $part.eof = $true; continue }
+                  $part.count += $read
+                  if ($part.count -gt $part.cap) { throw 'metadata_capture_limit' }
+                  if ($part.keep) { $stdout.Write($part.buffer, 0, $read) }
+                }
+                $left = 60000 - $clock.ElapsedMilliseconds
+                if ($left -le 0 -or !$proc.WaitForExit([int]$left) -or $clock.ElapsedMilliseconds -ge 60000) { throw 'metadata_deadline' }
+                if ($proc.ExitCode -ne 0 -or $parts[1].count -ne 0 -or $parts[0].count -eq 0) { throw 'metadata_terminal' }
+                return [Text.UTF8Encoding]::new($false,$true).GetString($stdout.ToArray()) | ConvertFrom-Json -AsHashtable -Depth 64 -ErrorAction Stop
+              } catch {
+                try { if (!$proc.HasExited) { $proc.Kill($true) } } catch {}
+                throw 'metadata_not_observed'
+              }
+            } finally {
+              $proc.Dispose()
+              $stdout.Dispose()
+            }
+          }
+          function Read-TargetInventory($Metadata) {
+            if ($Metadata.version -cne 1 -or
+                ![string]::Equals([IO.Path]::GetFullPath($Metadata.workspace_root),$source,[StringComparison]::OrdinalIgnoreCase)) { throw 'metadata_scope' }
+            $packages = @($Metadata.packages | Where-Object { $_.name -ceq 'cockpit-agent' })
+            if ($packages.Count -ne 1) { throw 'package_cardinality' }
+            $package = $packages[0]
+            if ($null -ne $package.source -or
+                ![string]::Equals([IO.Path]::GetFullPath($package.manifest_path),(Join-Path $source 'crates/cockpit-agent/Cargo.toml'),[StringComparison]::OrdinalIgnoreCase) -or
+                @($Metadata.workspace_members | Where-Object { $_ -ceq $package.id }).Count -ne 1 -or
+                $package.targets.Count -lt 1 -or $package.targets.Count -gt 15) { throw 'target_scope' }
+            $map = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+            $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($target in $package.targets) {
+              if ($target.kind.Count -ne 1 -or $target.name -cnotmatch '^[A-Za-z0-9_-]{1,64}$' -or
+                  ![IO.Path]::IsPathFullyQualified($target.src_path) -or
+                  @($target['required-features'] | Where-Object { $_ }).Count -ne 0 -or
+                  $target.test -cne $true) { throw 'target_shape' }
+              $kind = $target.kind[0]
+              $targetRoot = [IO.Path]::GetFullPath($target.src_path)
+              $relative = [IO.Path]::GetRelativePath($source,$targetRoot).Replace('\','/')
+              if (($kind -ceq 'lib' -and ($target.name -cne 'cockpit_agent' -or $relative -cne 'crates/cockpit-agent/src/lib.rs')) -or
+                  ($kind -ceq 'test' -and $relative -cne ('crates/cockpit-agent/tests/' + $target.name + '.rs')) -or
+                  ($kind -cne 'lib' -and $kind -cne 'test')) { throw 'target_kind' }
+              Require-PlainPath $targetRoot
+              if (([IO.File]::GetAttributes($targetRoot) -band [IO.FileAttributes]::Directory) -ne 0 -or
+                  !$names.Add($kind + ':' + $target.name.Replace('-','_')) -or !$paths.Add($relative)) { throw 'target_duplicate' }
+              $entries = @(Read-Git $source @('ls-tree','--full-tree',$env:RELEASE_TEST_HEAD,'--',$relative))
+              if ($entries.Count -ne 1 -or $entries[0] -cnotmatch ('^100(?:644|755) blob ([0-9a-f]{40})\t' + [regex]::Escape($relative) + '$')) { throw 'target_not_committed' }
+              $oid = $Matches[1]
+              $live = @(Read-Git $source @('hash-object','--no-filters','--',$relative))
+              if ($live.Count -ne 1 -or $live[0] -cne $oid) { throw 'target_bytes' }
+              $map.Add($kind + ':' + $target.name, $oid)
+            }
+            if (@($map.Keys | Where-Object { $_.StartsWith('lib:',[StringComparison]::Ordinal) }).Count -ne 1) { throw 'library_cardinality' }
+            return ,$map
+          }
+          try {
+            if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID -or
+                $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+                $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]{0,19}$') { throw 'provider_scope' }
+            $source = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'candidate'))
+            $controller = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'controller'))
+            Require-PlainPath $source
+            Require-PlainPath $controller
+            $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+            $rustup = (Get-Command rustup -CommandType Application | Select-Object -First 1).Source
+            foreach ($file in @($git,$rustup)) { Require-PlainPath $file }
+            $old = $env:APPROVED_PREVIOUS_TEMP_HEAD
+            $w = $env:GITHUB_WORKFLOW_SHA
+            if ($old -cnotmatch '^[0-9a-f]{40}$' -or $old -ceq '0000000000000000000000000000000000000000' -or
+                $w -cnotmatch '^[0-9a-f]{40}$' -or $w -cne $env:GITHUB_SHA -or $w -ceq $old -or $w -ceq $env:RELEASE_TEST_HEAD -or
+                (Read-Git $controller @('rev-parse','--verify','HEAD')) -cne $w -or
+                (Read-Git $controller @('show','-s','--format=%P',$w)) -cne "$env:RELEASE_TEST_HEAD $old") { throw 'controller_identity' }
+            $change = @(Read-Git $controller @('diff','--no-ext-diff','--name-status',$env:RELEASE_TEST_HEAD,$w,'--'))
+            if ($change.Count -ne 1 -or $change[0] -cne ("A" + [char]9 + '.github/workflows/release-tests-temporary.yml') -or
+                @(Read-Git $controller @('status','--porcelain=v1','--untracked-files=all','--ignored=matching')).Count -ne 0) { throw 'controller_scope' }
+            $null = & $git --no-replace-objects -C $source symbolic-ref --quiet HEAD 2>$null
+            if ($LASTEXITCODE -ne 1) { throw 'detached_source' }
+            $null = Read-Git $source @('merge-base','--is-ancestor',$env:RELEASE_TEST_BASE,$env:RELEASE_TEST_HEAD)
+            $cargoRows = @(& $rustup which --toolchain 1.100.1 cargo 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $cargoRows.Count -ne 1) { throw 'cargo_pin' }
+            $rustRows = @(& $rustup which --toolchain 1.100.1 rustc 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $rustRows.Count -ne 1) { throw 'rustc_pin' }
+            $cargo = $cargoRows[0]; $rustc = $rustRows[0]
+            if (![IO.Path]::IsPathFullyQualified($cargo) -or ![IO.Path]::IsPathFullyQualified($rustc)) { throw 'tool_path' }
+            foreach ($file in @($cargo,$rustc)) { Require-PlainPath $file }
+            $sysRows = @(& $rustc --print sysroot 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $sysRows.Count -ne 1 -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($cargo),(Join-Path $sysRows[0] 'bin'),[StringComparison]::OrdinalIgnoreCase) -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($rustc),(Join-Path $sysRows[0] 'bin'),[StringComparison]::OrdinalIgnoreCase)) { throw 'tool_sysroot' }
+            $version = @(& $cargo -Vv 2>$null)
+            if ($LASTEXITCODE -ne 0 -or @($version | Where-Object { $_ -cmatch '^cargo 1\.100\.1 \(3acc79c0c ' }).Count -ne 1 -or
+                @($version | Where-Object { $_ -ceq 'host: x86_64-pc-windows-msvc' }).Count -ne 1) { throw 'cargo_host' }
+            $version = @(& $rustc -vV 2>$null)
+            if ($LASTEXITCODE -ne 0 -or @($version | Where-Object { $_ -ceq 'release: 1.100.1' }).Count -ne 1 -or
+                @($version | Where-Object { $_ -ceq 'commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf' }).Count -ne 1 -or
+                @($version | Where-Object { $_ -ceq 'host: x86_64-pc-windows-msvc' }).Count -ne 1) { throw 'rustc_host' }
+            $cargoSha = ShaFile $cargo
+            $rustcSha = ShaFile $rustc
+            $gitSha = ShaFile $git
+            $sourcePins = @{
+              'Cargo.lock' = 'fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
+              'Cargo.toml' = '0886524f2e28a602a09dacdfe9caa3503e4a7f505200a9cd3ff0a925743927cf'
+              '.cargo/config.toml' = 'd00c61ebedd9ab42e7dab564448084d54bc206d3835612242fb173bc4b1efa63'
+              'rust-toolchain.toml' = '9f98bb638d9c5aa0a1210bbace2aa2c36365d5526313101200f4108468458bf2'
+              'crates/cockpit-agent/Cargo.toml' = '59fe3ac12815c29dcf6f0ce5284d1fd5537ed67248411b67df268c30281835c2'
+            }
+            Require-Candidate
+            Require-PlainPath $env:RUNNER_TEMP
+            $scratch = Join-Path $env:RUNNER_TEMP 'release-windows-metadata-c6'
+            $null = New-Item -ItemType Directory -Path $scratch -ErrorAction Stop
+            $null = New-Item -ItemType Directory -Path (Join-Path $scratch 'cargo-home') -ErrorAction Stop
+            $targets = Read-TargetInventory (Read-CatalogMetadata)
+            Require-Candidate
+            $rows = @(foreach ($entry in $targets.GetEnumerator()) { $entry.Key + ' ' + $entry.Value })
+            $bytes = [Text.Encoding]::ASCII.GetBytes(($rows -join ([string][char]10)) + [char]10)
+            $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+            Write-Host "windows_release_target_catalog class=diagnostic_only candidate=$env:RELEASE_TEST_HEAD tree=$env:RELEASE_TEST_TREE workflow=$w run=$env:GITHUB_RUN_ID attempt=1 count=$($rows.Count) catalog_sha256=$digest cargo_sha256=$cargoSha formal=false tests_run=0"
+            $ordinal = 0
+            foreach ($key in $targets.Keys) {
+              $ordinal++
+              $kind = if ($key.StartsWith('lib:',[StringComparison]::Ordinal)) { 'lib' } else { 'integration' }
+              Write-Host "windows_release_target_catalog_entry id=$ordinal kind=$kind"
+            }
+          } catch {
+            Write-Host 'windows_release_target_catalog class=diagnostic_only outcome=not_observed formal=false tests_run=0'
+            exit 1
+          }
