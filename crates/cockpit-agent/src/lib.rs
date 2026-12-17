@@ -2255,33 +2255,32 @@ mod adapter_install_interruption_tests {
                 .current_dir(root)
                 .output()
                 .unwrap();
+            #[cfg(windows)]
+            let note = if matches!(stage, GitStage::WorktreeAdd)
+                && output.status.code() == Some(128)
+                && let ["worktree", "add", "-qb", "linked", operand] = arguments
+            {
+                worktree_failure_note(root, Path::new(operand), &output.stderr)
+            } else {
+                String::new()
+            };
+            #[cfg(not(windows))]
+            let note = "";
             assert!(
                 output.status.success(),
-                "cockpit_adapter_fixture_git stage={} rc={}\n{}",
+                "cockpit_adapter_fixture_git stage={} rc={}\n{}{}",
                 stage.code(),
                 output
                     .status
                     .code()
                     .map_or_else(|| "none".to_owned(), |code| code.to_string()),
+                note,
                 String::from_utf8_lossy(&output.stderr)
             );
             String::from_utf8(output.stdout).unwrap()
         };
-        git(GitStage::Init, &primary, &["init", "-q"]);
-        git(
-            GitStage::Commit,
-            &primary,
-            &[
-                "-c",
-                "user.name=Synthetic",
-                "-c",
-                "user.email=synthetic@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-qm",
-                "fixture",
-            ],
-        );
+        git(GitStage::Init, &primary, INIT_ARGS);
+        git(GitStage::Commit, &primary, COMMIT_ARGS);
         git(
             GitStage::WorktreeAdd,
             &primary,
@@ -2342,6 +2341,187 @@ mod adapter_install_interruption_tests {
         assert_eq!(
             install_adapter(root, AgentProvider::Codex).unwrap(),
             receipt
+        );
+    }
+
+    const INIT_ARGS: &[&str] = &["init", "-q"];
+    const COMMIT_ARGS: &[&str] = &[
+        "-c",
+        "user.name=Synthetic",
+        "-c",
+        "user.email=synthetic@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "fixture",
+    ];
+
+    #[cfg(windows)]
+    fn worktree_failure_note(primary: &Path, linked: &Path, stderr: &[u8]) -> String {
+        use std::os::windows::ffi::OsStrExt;
+        use std::path::{Component, Prefix};
+
+        let kind = match linked.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(_) if linked.is_absolute() => "dos",
+                Prefix::VerbatimDisk(_) if linked.is_absolute() => "verbatim",
+                _ => "other",
+            },
+            _ => "other",
+        };
+        let length = match linked.as_os_str().encode_wide().count() {
+            0..248 => "lt248",
+            248..260 => "from248",
+            _ => "ge260",
+        };
+        let presence = |candidate: &Path| match fs::symlink_metadata(candidate) {
+            Ok(_) => "present",
+            Err(error) if error.kind() == io::ErrorKind::NotFound => "absent",
+            Err(_) => "unknown",
+        };
+        let destination = presence(linked);
+        let admin = presence(&primary.join(".git").join("worktrees").join("linked"));
+        let reason = worktree_error_family(stderr);
+        format!(
+            "cockpit_adapter_fixture_worktree kind={kind} length={length} destination={destination} admin={admin} family={reason}\n"
+        )
+    }
+
+    #[cfg(windows)]
+    fn worktree_error_family(stderr: &[u8]) -> &'static str {
+        if stderr.len() > 4096 {
+            return "unknown";
+        }
+        let Ok(stderr) = std::str::from_utf8(stderr) else {
+            return "unknown";
+        };
+        let mut lines = stderr.lines().filter(|line| !line.is_empty());
+        let Some(first) = lines.next() else {
+            return "unknown";
+        };
+        if first.chars().any(char::is_control)
+            || lines.any(|line| {
+                let line = line.trim_start();
+                line.starts_with("fatal:") || line.starts_with("error:")
+            })
+        {
+            return "unknown";
+        }
+        if first == "fatal: not a valid object name: 'HEAD'"
+            || first == "fatal: invalid reference: HEAD"
+        {
+            return "head_object";
+        }
+        if first == "fatal: a branch named 'linked' already exists"
+            || first
+                .strip_prefix("fatal: 'linked' is already checked out at ")
+                .is_some_and(|path| !path.is_empty())
+        {
+            return "branch_conflict";
+        }
+        let path_error = [
+            "fatal: cannot mkdir ",
+            "fatal: could not create leading directories of ",
+            "fatal: cannot create directory at ",
+            "error: unable to create file ",
+        ]
+        .iter()
+        .any(|prefix| {
+            first
+                .strip_prefix(prefix)
+                .is_some_and(|path| !path.is_empty())
+        });
+        if path_error
+            && (first.ends_with(": Filename too long") || first.ends_with(": File name too long"))
+        {
+            "path_too_long"
+        } else if path_error && first.ends_with(": Invalid argument") {
+            "path_argument"
+        } else if path_error && first.ends_with(": Permission denied") {
+            "permission"
+        } else if path_error {
+            "path_other"
+        } else {
+            "unknown"
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn worktree_failure_family_allows_only_known_complete_cuts() {
+        for (body, expected) in [
+            (
+                "fatal: cannot mkdir 'synthetic': Invalid argument\r\n",
+                "path_argument",
+            ),
+            (
+                "fatal: could not create leading directories of 'synthetic': Filename too long\n",
+                "path_too_long",
+            ),
+            (
+                "error: unable to create file synthetic: Permission denied\n",
+                "permission",
+            ),
+            ("fatal: invalid reference: HEAD\n", "head_object"),
+            (
+                "fatal: a branch named 'linked' already exists\n",
+                "branch_conflict",
+            ),
+            (
+                "fatal: cannot mkdir 'synthetic': Invalid argument\nfatal: foreign\n",
+                "unknown",
+            ),
+            ("message mentioning Invalid argument\n", "unknown"),
+            ("fatal: foreign: Filename too long\n", "unknown"),
+        ] {
+            assert_eq!(worktree_error_family(body.as_bytes()), expected);
+        }
+        assert_eq!(worktree_error_family(&[0xff]), "unknown");
+        assert_eq!(worktree_error_family(&[b'a'; 4097]), "unknown");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Private test-only comparison of one Git worktree destination operand"]
+    fn relative_linked_operand_reaches_same_sibling_and_implicit_head() {
+        let fixture = tempfile::tempdir().unwrap();
+        let primary = fixture.path().join("primary");
+        let linked = fixture.path().join("linked");
+        fs::create_dir(&primary).unwrap();
+
+        let git = |cwd: &Path, arguments: &[&str]| {
+            let output = Command::new("git")
+                .args(arguments)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "comparison Git command returned nonzero"
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        git(&primary, INIT_ARGS);
+        git(&primary, COMMIT_ARGS);
+        git(&primary, &["worktree", "add", "-qb", "linked", "../linked"]);
+
+        let root = fixture.path().canonicalize().unwrap();
+        let expected = root.join("linked");
+        assert_eq!(linked.canonicalize().unwrap(), expected);
+        let reported = git(&linked, &["rev-parse", "--show-toplevel"]);
+        assert_eq!(
+            Path::new(reported.trim_end_matches(['\r', '\n']))
+                .canonicalize()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            git(&linked, &["rev-parse", "--verify", "HEAD^{commit}"]),
+            git(&primary, &["rev-parse", "--verify", "HEAD^{commit}"]),
+        );
+        assert_eq!(
+            git(&linked, &["symbolic-ref", "--short", "HEAD"]).trim_end_matches(['\r', '\n']),
+            "linked"
         );
     }
 }
