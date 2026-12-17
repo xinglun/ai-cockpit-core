@@ -4,8 +4,11 @@ use crate::composition_scope_store::{
 };
 
 #[cfg(test)]
+type CompositionOperationObserver = fn(&str, Instant) -> Instant;
+
+#[cfg(test)]
 std::thread_local! {
-    pub(super) static COMPOSITION_OPERATION_OBSERVER: std::cell::Cell<Option<fn(&str, Instant) -> Instant>> =
+    pub(super) static COMPOSITION_OPERATION_OBSERVER: std::cell::Cell<Option<CompositionOperationObserver>> =
         const { std::cell::Cell::new(None) };
 }
 

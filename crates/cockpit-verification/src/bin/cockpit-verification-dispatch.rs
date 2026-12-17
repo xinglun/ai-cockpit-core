@@ -232,12 +232,12 @@ fn decode(value: &str) -> Result<String> {
             _ => None,
         }
     }
-    if value.len() % 2 != 0 {
+    let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err("malformed_capture");
     }
-    let bytes = value
-        .as_bytes()
-        .chunks_exact(2)
+    let bytes = pairs
+        .iter()
         .map(|p| Some(digit(p[0])? << 4 | digit(p[1])?))
         .collect::<Option<Vec<_>>>()
         .ok_or("malformed_capture")?;
@@ -505,5 +505,21 @@ fn main() -> ExitCode {
             eprintln!("verification CI refused: {reason}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    #[test]
+    fn captured_hex_rejects_odd_or_non_hex_and_preserves_utf8() {
+        assert_eq!(decode(""), Ok(String::new()));
+        assert_eq!(decode("6162"), Ok("ab".into()));
+        assert_eq!(decode("e697a5"), Ok("日".into()));
+        for invalid in ["a", "616", "g0", "FF"] {
+            assert_eq!(decode(invalid), Err("malformed_capture"), "{invalid}");
+        }
+        assert_eq!(decode("ff"), Err("non_utf8_capture"));
     }
 }

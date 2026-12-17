@@ -1858,17 +1858,17 @@ fn refresh_and_admit_collaboration_action_from_projection(
             );
         }
     }
-    if let Some(expected) = expected_composition_registration.as_ref() {
-        if !composition_registration_matches(
+    if let Some(expected) = expected_composition_registration.as_ref()
+        && !composition_registration_matches(
             expected.as_ref(),
             &projection,
             work_item_id,
             generation,
-        ) {
-            environment_unknowns.push(format!(
-                "composition_registration_changed_during_refresh:{work_item_id}"
-            ));
-        }
+        )
+    {
+        environment_unknowns.push(format!(
+            "composition_registration_changed_during_refresh:{work_item_id}"
+        ));
     }
     environment_unknowns.extend(environment_refresh_unknowns(
         &projection,
