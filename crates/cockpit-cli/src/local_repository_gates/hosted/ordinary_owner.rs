@@ -615,6 +615,7 @@ mod tests {
                     cargo_finished_ms: Some(18),
                     libtest_finished_ms: Some(23),
                     arm_reporter_status: None,
+                    arm_cargo_launch_ambiguity: None,
                     reported_failed_case: Some(CASE.into()),
                     fork_join_stage: None,
                     git_identity_missing: false,

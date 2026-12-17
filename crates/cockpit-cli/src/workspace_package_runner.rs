@@ -904,7 +904,10 @@ fn execute_inner_until(
                                 observation.libtest_finished_ms = Some(elapsed_ms);
                                 progress::ArmReporterStatus::Parsed
                             }
-                            Err(status) => status,
+                            Err(rejection) => {
+                                observation.arm_cargo_launch_ambiguity = rejection.ambiguity;
+                                rejection.status
+                            }
                         };
                         observation.arm_reporter_status = Some(status);
                     }

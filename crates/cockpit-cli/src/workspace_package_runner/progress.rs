@@ -475,6 +475,21 @@ pub(crate) enum ArmReporterStatus {
     Parsed,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct ArmCargoLaunchAmbiguity {
+    pub(super) foreign_or_malformed_running: bool,
+    pub(super) multiple_running: bool,
+    pub(super) compile_with_running: bool,
+}
+
+impl ArmCargoLaunchAmbiguity {
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn any(self) -> bool {
+        self.foreign_or_malformed_running || self.multiple_running || self.compile_with_running
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct FailedTestObservation {
@@ -482,6 +497,8 @@ pub(crate) struct FailedTestObservation {
     pub(crate) libtest_finished_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) arm_reporter_status: Option<ArmReporterStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) arm_cargo_launch_ambiguity: Option<ArmCargoLaunchAmbiguity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reported_failed_case: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -503,6 +520,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
         cargo_finished_ms: phases.cargo_finished_ms,
         libtest_finished_ms: phases.libtest_finished_ms,
         arm_reporter_status: None,
+        arm_cargo_launch_ambiguity: None,
         fork_join_stage: reported_failed_case.as_deref().and_then(|case| {
             libtest::fork_join_stage(stdout, case).map(|(stage, ms)| (stage.to_owned(), ms))
         }),

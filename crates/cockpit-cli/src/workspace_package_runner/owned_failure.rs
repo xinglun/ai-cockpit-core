@@ -141,11 +141,16 @@ fn valid_arm_reporter(
     signal: Option<i32>,
     observation: Option<&FailedTestObservation>,
 ) -> bool {
-    let Some((observation, status)) = observation.and_then(|observation| {
-        observation
-            .arm_reporter_status
-            .map(|status| (observation, status))
-    }) else {
+    let Some(observation) = observation else {
+        return true;
+    };
+    if observation.arm_cargo_launch_ambiguity.is_some_and(|bits| {
+        observation.arm_reporter_status != Some(ArmReporterStatus::CargoLaunchAmbiguous)
+            || !bits.any()
+    }) {
+        return false;
+    }
+    let Some(status) = observation.arm_reporter_status else {
         return true;
     };
     id == ARM_REPORTER_GROUP
@@ -266,6 +271,7 @@ pub(super) fn failed_groups(
             && let Some(observation) = &mut test_observation
         {
             observation.arm_reporter_status = None;
+            observation.arm_cargo_launch_ambiguity = None;
         }
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
@@ -301,6 +307,7 @@ mod tests {
                 cargo_finished_ms: Some(u64::MAX),
                 libtest_finished_ms: Some(u64::MAX),
                 arm_reporter_status: None,
+                arm_cargo_launch_ambiguity: None,
                 reported_failed_case: Some(CASE.into()),
                 fork_join_stage: None,
                 git_identity_missing: false,
@@ -361,6 +368,23 @@ mod tests {
             rejected["test_observation"]["armReporterStatus"] = json!(state);
             assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{rejected}")).is_none());
         }
+        let mut with_bits = arm_row.clone();
+        with_bits["test_observation"]["armCargoLaunchAmbiguity"] = json!({
+            "foreignOrMalformedRunning": false, "multipleRunning": true, "compileWithRunning": true,
+        });
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{with_bits}")).is_none());
+        with_bits["test_observation"]["armReporterStatus"] = json!("cargo_launch_ambiguous");
+        let bounded = format!("{MARKER}{with_bits}");
+        assert!(bounded.len() - MARKER.len() <= MAX_DETAIL_BYTES);
+        let accepted = OwnedWorkspaceFailure::parse(&bounded).unwrap();
+        assert_eq!(serde_json::to_value(accepted).unwrap(), with_bits);
+        with_bits["test_observation"]["armCargoLaunchAmbiguity"]["raw"] = json!("private path");
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{with_bits}")).is_none());
+        with_bits["test_observation"]["armCargoLaunchAmbiguity"] = json!({
+            "foreignOrMalformedRunning": false, "multipleRunning": false, "compileWithRunning": false,
+        });
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{with_bits}")).is_none());
+
         let mut rejected = arm_row;
         rejected["test_observation"]["reportedFailedCase"] = json!(
             "workspace_package_runner::progress::arm_failure::tests::arm_owned_reporter_validates_serial_first_enrolled_case"

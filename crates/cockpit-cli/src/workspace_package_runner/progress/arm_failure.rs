@@ -1,4 +1,4 @@
-use super::ArmReporterStatus;
+use super::{ArmCargoLaunchAmbiguity, ArmReporterStatus};
 use cockpit_verification::gate_plan::{
     NativeExecutionHost, PrePushTargetKind, REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest,
 };
@@ -18,10 +18,25 @@ const STDOUT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_VERDICTS: usize = 2048;
 const MAX_FAILURES: usize = 8;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::workspace_package_runner) struct Rejection {
+    pub(in crate::workspace_package_runner) status: ArmReporterStatus,
+    pub(in crate::workspace_package_runner) ambiguity: Option<ArmCargoLaunchAmbiguity>,
+}
+
+impl From<ArmReporterStatus> for Rejection {
+    fn from(status: ArmReporterStatus) -> Self {
+        Self {
+            status,
+            ambiguity: None,
+        }
+    }
+}
+
 pub(in crate::workspace_package_runner) fn observe<'a>(
     stdout: &'a str,
     stderr: &str,
-) -> Result<(&'a str, u64), ArmReporterStatus> {
+) -> Result<(&'a str, u64), Rejection> {
     observe_manifest(stdout, stderr, REGISTERED_REPOSITORY_GATE_MANIFEST)
 }
 
@@ -29,15 +44,15 @@ fn observe_manifest<'a>(
     stdout: &'a str,
     stderr: &str,
     manifest: &[u8],
-) -> Result<(&'a str, u64), ArmReporterStatus> {
+) -> Result<(&'a str, u64), Rejection> {
     use ArmReporterStatus as Status;
     cargo_harness_scope(stderr)?;
     if !valid_stream(stdout) {
-        return Err(Status::StreamBoundsOrFraming);
+        return Err(Status::StreamBoundsOrFraming.into());
     }
     let (case, elapsed_ms) = first_reported_failure(stdout).ok_or(Status::OuterFrame)?;
     if !enrolled_case(case, manifest)? {
-        return Err(Status::UnregisteredFirst);
+        return Err(Status::UnregisteredFirst.into());
     }
     Ok((case, elapsed_ms))
 }
@@ -46,20 +61,20 @@ fn valid_stream(text: &str) -> bool {
     text.len() <= STDOUT_LIMIT && text.ends_with('\n') && !text.contains('\r')
 }
 
-fn cargo_harness_scope(stderr: &str) -> Result<(), ArmReporterStatus> {
+fn cargo_harness_scope(stderr: &str) -> Result<(), Rejection> {
     use ArmReporterStatus as Status;
     if stderr.is_empty() {
-        return Err(Status::CargoLaunchAbsent);
+        return Err(Status::CargoLaunchAbsent.into());
     }
     if !valid_stream(stderr) {
-        return Err(Status::StreamBoundsOrFraming);
+        return Err(Status::StreamBoundsOrFraming.into());
     }
     let mut started = false;
-    let mut ambiguous = false;
+    let mut ambiguity = ArmCargoLaunchAmbiguity::default();
     let mut compile_failed = false;
     for line in stderr.lines() {
         if line.len() > 4096 {
-            return Err(Status::StreamBoundsOrFraming);
+            return Err(Status::StreamBoundsOrFraming.into());
         }
         let line = crate::no_warnings::strip_ansi_csi(line);
         let line = line.trim_start();
@@ -69,15 +84,20 @@ fn cargo_harness_scope(stderr: &str) -> Result<(), ArmReporterStatus> {
                 .strip_prefix("Running unittests src/main.rs (")
                 .and_then(|name| name.strip_suffix(')'))
                 .is_some_and(|path| !path.is_empty());
-            ambiguous |= !exact || started;
+            ambiguity.foreign_or_malformed_running |= !exact;
+            ambiguity.multiple_running |= started;
             started = true;
         }
     }
-    if ambiguous || (started && compile_failed) {
-        return Err(Status::CargoLaunchAmbiguous);
+    ambiguity.compile_with_running = started && compile_failed;
+    if ambiguity.any() {
+        return Err(Rejection {
+            status: Status::CargoLaunchAmbiguous,
+            ambiguity: Some(ambiguity),
+        });
     }
     if !started {
-        return Err(Status::CargoLaunchAbsent);
+        return Err(Status::CargoLaunchAbsent.into());
     }
     Ok(())
 }
@@ -322,60 +342,96 @@ mod tests {
             assert!(observe(&malformed, CARGO).is_err());
         }
         use ArmReporterStatus as Status;
-        assert_eq!(observe(&valid, ""), Err(Status::CargoLaunchAbsent));
+        fn observe_status(stdout: &str, stderr: &str) -> Result<(), ArmReporterStatus> {
+            observe(stdout, stderr)
+                .map(|_| ())
+                .map_err(|rejection| rejection.status)
+        }
+        assert_eq!(observe_status(&valid, ""), Err(Status::CargoLaunchAbsent));
         assert_eq!(
-            observe(&valid, "   Finished test profile in 2.00s\n"),
+            observe_status(&valid, "   Finished test profile in 2.00s\n"),
             Err(Status::CargoLaunchAbsent)
         );
         assert_eq!(
-            observe(&valid, &format!("{CARGO}{CARGO}")),
+            observe_status(&valid, &format!("{CARGO}{CARGO}")),
             Err(Status::CargoLaunchAmbiguous)
         );
         assert_eq!(
-            observe(&framed(FIRST, SECOND, &"x".repeat(STDOUT_LIMIT)), CARGO),
+            observe_status(&framed(FIRST, SECOND, &"x".repeat(STDOUT_LIMIT)), CARGO),
             Err(Status::StreamBoundsOrFraming)
         );
         assert_eq!(
-            observe(&valid, &format!("{CARGO}{}\n", "x".repeat(4097))),
+            observe_status(&valid, &format!("{CARGO}{}\n", "x".repeat(4097))),
             Err(Status::StreamBoundsOrFraming)
         );
         assert_eq!(
-            observe(valid.trim_end_matches('\n'), CARGO),
+            observe_status(valid.trim_end_matches('\n'), CARGO),
             Err(Status::StreamBoundsOrFraming)
         );
         assert_eq!(
-            observe(&valid.replace('\n', "\r\n"), CARGO),
+            observe_status(&valid.replace('\n', "\r\n"), CARGO),
             Err(Status::StreamBoundsOrFraming)
         );
         assert_eq!(
-            observe(
+            observe_status(
                 &valid.replace("2 failed; 1 ignored", "1 failed; 1 ignored"),
                 CARGO
             ),
             Err(Status::OuterFrame)
         );
-        assert_eq!(observe(&unknown, CARGO), Err(Status::UnregisteredFirst));
         assert_eq!(
-            observe_manifest(&valid, CARGO, b"{"),
+            observe_status(&unknown, CARGO),
+            Err(Status::UnregisteredFirst)
+        );
+        assert_eq!(
+            observe_manifest(&valid, CARGO, b"{").map_err(|rejection| rejection.status),
             Err(Status::EnrollmentUnavailable)
         );
         assert_eq!(
-            observe(
+            observe_status(
                 &valid,
                 &format!("error: could not compile private\n{CARGO}")
             ),
             Err(Status::CargoLaunchAmbiguous)
         );
         assert_eq!(
-            observe(&valid, "error: could not compile private\n"),
+            observe_status(&valid, "error: could not compile private\n"),
             Err(Status::CargoLaunchAbsent)
         );
         assert_eq!(
-            observe(
+            observe_status(
                 &valid,
                 &format!("error: could not compile private\n{}\n", "x".repeat(4097))
             ),
             Err(Status::StreamBoundsOrFraming)
+        );
+        const FOREIGN: &str = "   Running unittests src/lib.rs (synthetic fixture)\n";
+        const COMPILE: &str = "error: could not compile synthetic fixture\n";
+        for (stderr, foreign, multiple, compile) in [
+            (FOREIGN.to_owned(), true, false, false),
+            (format!("{CARGO}{CARGO}"), false, true, false),
+            (format!("{COMPILE}{CARGO}"), false, false, true),
+            (format!("{CARGO}{COMPILE}"), false, false, true),
+            (format!("{FOREIGN}{CARGO}"), true, true, false),
+            (format!("{COMPILE}{FOREIGN}"), true, false, true),
+            (format!("{CARGO}{COMPILE}{CARGO}"), false, true, true),
+            (format!("{FOREIGN}{COMPILE}{CARGO}"), true, true, true),
+        ] {
+            assert_eq!(
+                observe(&valid, &stderr),
+                Err(Rejection {
+                    status: Status::CargoLaunchAmbiguous,
+                    ambiguity: Some(ArmCargoLaunchAmbiguity {
+                        foreign_or_malformed_running: foreign,
+                        multiple_running: multiple,
+                        compile_with_running: compile,
+                    }),
+                })
+            );
+        }
+        assert_eq!(
+            observe(&valid, &format!("{COMPILE}{CARGO}{}\n", "x".repeat(4097))),
+            Err(Status::StreamBoundsOrFraming.into())
         );
     }
 }
