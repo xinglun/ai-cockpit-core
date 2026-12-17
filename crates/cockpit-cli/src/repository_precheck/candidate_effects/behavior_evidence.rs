@@ -452,8 +452,168 @@ mod tests {
         );
     }
 
+    fn windows_adapter_resume_registry_parity() {
+        use cockpit_verification::gate_plan::PrePushTargetKind;
+        const CASE: &str = "adapter_install_interruption_tests::subprocess_exit_after_adapter_publication_leaves_an_exact_resume";
+        const ID: &str = "windows_adapter_resume_native_pre_push";
+        const OWNER: &str = "crates/cockpit-agent/src/lib.rs";
+        const PARITY_OWNER: &str =
+            "crates/cockpit-cli/src/repository_precheck/candidate_effects/behavior_evidence.rs";
+        const PARITY: &str = "repository_precheck::candidate_effects::behavior_evidence::tests::evidence_ownership_leaves_select_real_checks_without_a_manifest_delta";
+        const PARITY_ID: &str = "cli_native_release_smoke_host_pre_push";
+
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let ordinary_ids = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
+        let paths = [OWNER.to_owned()];
+        let win = NativeExecutionHost::from_target_facts("windows", "x86_64", false);
+        let linux = NativeExecutionHost::from_target_facts("linux", "x86_64", true);
+        let mac = NativeExecutionHost::from_target_facts("macos", "x86_64", false);
+        let exact_row = |candidate: &GateManifest| {
+            let mut matches = candidate
+                .pre_push_regressions
+                .iter()
+                .filter(|row| row.id == ID);
+            let Some(row) = matches.next() else {
+                return false;
+            };
+            matches.next().is_none()
+                && row.native_platform == Some(NativeEvidencePlatform::Windows)
+                && row.native_target.is_none()
+                && row.target_kind == PrePushTargetKind::Library
+                && row.package == "cockpit-agent"
+                && row.exact_tests == [CASE]
+                && row.matches_impact_input(OWNER)
+        };
+        assert!(
+            exact_row(&manifest),
+            "missing exact Windows adapter resumption preflight"
+        );
+        let gates = super::super::selected(&manifest, &manifest, &paths).unwrap();
+        let mut plan = Plan::discover(&manifest, &gates, &paths, MANIFEST);
+        plan.host = win;
+        let mut actual = plan.commands().filter(|(id, _)| *id == ID);
+        assert_eq!(
+            actual.next().unwrap().1,
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-agent",
+                "--lib",
+                "--",
+                "--exact",
+                CASE
+            ]
+        );
+        assert!(actual.next().is_none());
+        drop(actual);
+        let report = serde_json::to_value(plan.report(&BTreeSet::new())).unwrap();
+        let rows = report["requiredBehaviorEvidence"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["checkId"] == ID).unwrap();
+        assert_eq!(row["state"], "pending_execution");
+        assert_eq!(row["requiredNativeHost"], "windows");
+        assert_eq!(row["matchedInputs"], serde_json::json!([OWNER]));
+
+        for host in [linux, mac] {
+            plan.host = host;
+            assert!(plan.commands().all(|(id, _)| id != ID));
+            assert!(plan.awaiting_native_host());
+            let observed = BTreeSet::from([ID.to_owned()]);
+            let report = serde_json::to_value(plan.report(&observed)).unwrap();
+            let rows = report["requiredBehaviorEvidence"].as_array().unwrap();
+            let row = rows.iter().find(|row| row["checkId"] == ID).unwrap();
+            assert_eq!(row["state"], "pending_required_native_host");
+        }
+
+        let mut omitted = manifest.clone();
+        omitted.pre_push_regressions.retain(|row| row.id != ID);
+        assert!(!exact_row(&omitted));
+        let gates = super::super::selected(&omitted, &omitted, &paths).unwrap();
+        let mut missing = Plan::discover(&omitted, &gates, &paths, MANIFEST);
+        missing.host = win;
+        assert!(
+            missing.unmapped().is_empty(),
+            "other behavior rows still map lib.rs"
+        );
+        assert!(
+            missing
+                .commands()
+                .any(|(id, _)| id == "ci_governance_github_rule_observation")
+        );
+        let report = serde_json::to_value(missing.report(&BTreeSet::new())).unwrap();
+        assert!(
+            report["requiredBehaviorEvidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["checkId"] != ID)
+        );
+        let mut altered = manifest.clone();
+        let row = altered
+            .pre_push_regressions
+            .iter_mut()
+            .find(|row| row.id == ID)
+            .unwrap();
+        row.exact_tests[0].push_str("_wrong");
+        assert!(!exact_row(&altered));
+        let row = altered
+            .pre_push_regressions
+            .iter_mut()
+            .find(|row| row.id == ID)
+            .unwrap();
+        row.exact_tests[0] = CASE.into();
+        row.native_platform = Some(NativeEvidencePlatform::Linux);
+        assert!(!exact_row(&altered));
+        let row = altered
+            .pre_push_regressions
+            .iter_mut()
+            .find(|row| row.id == ID)
+            .unwrap();
+        row.native_platform = Some(NativeEvidencePlatform::Windows);
+        row.target_kind = PrePushTargetKind::IntegrationTest;
+        row.test_target = "wrong_harness".into();
+        assert!(!exact_row(&altered));
+
+        let mut incompatible: serde_json::Value =
+            serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let row = incompatible["prePushRegressions"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == ID)
+            .unwrap();
+        row["nativeTarget"] = serde_json::json!("x86_64-unknown-linux-gnu");
+        assert!(load_manifest(&serde_json::to_vec(&incompatible).unwrap()).is_err());
+
+        for path in [MANIFEST, PARITY_OWNER] {
+            let change = [ChangedPath {
+                path: path.into(),
+                kind: ChangeKind::Modified,
+            }];
+            assert!(
+                select_manifest_development_gates(&manifest, &ordinary_ids, &change, false)
+                    .gate_ids
+                    .iter()
+                    .any(|id| id == "workspace_package_tests")
+            );
+            let paths = [path.to_owned()];
+            let gates = super::super::selected(&manifest, &manifest, &paths).unwrap();
+            let parity = Plan::discover(&manifest, &gates, &paths, MANIFEST);
+            assert!(
+                parity
+                    .commands()
+                    .any(|(id, args)| id == PARITY_ID && args.iter().any(|arg| arg == PARITY))
+            );
+        }
+    }
+
     #[test]
     fn evidence_ownership_leaves_select_real_checks_without_a_manifest_delta() {
+        windows_adapter_resume_registry_parity();
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let ordinary_gate_ids = manifest
             .gates
