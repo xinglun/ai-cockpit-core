@@ -452,6 +452,153 @@ mod tests {
     }
 
     #[test]
+    fn evidence_ownership_leaves_select_real_checks_without_a_manifest_delta() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let ordinary_gate_ids = manifest
+            .gates
+            .iter()
+            .map(|gate| gate.id.clone())
+            .collect::<Vec<_>>();
+        let linux = NativeExecutionHost::from_target_facts("linux", "x86_64", true);
+        let mac = NativeExecutionHost::from_target_facts("macos", "x86_64", false);
+        let windows = NativeExecutionHost::from_target_facts("windows", "x86_64", false);
+        let fixture = "crates/cockpit-cli/tests/support/cargo_suite_evidence_fixture.rs";
+        let export = "crates/cockpit-evidence/src/lib.rs";
+        let drift_proof = "crates/cockpit-repository/tests/formal/environment_drift_record.rs";
+        let mac_id = "cargo_suite_receipt_fixture_macos_pre_push";
+        let linux_id = "cargo_suite_receipt_fixture_linux_pre_push";
+        let optional_id = "ci_hci_optional_verification_dispatch";
+        let drift_id = "ci_hci_mcp_environment_drift_enrollment";
+        let parity = "local_and_hosted_entries_bind_exact_test_verdict_to_its_own_terminal";
+
+        for (path, hosted_id) in [
+            (fixture, "workspace_package_tests"),
+            (export, optional_id),
+            (drift_proof, drift_id),
+        ] {
+            let paths = [path.into()];
+            let change = [ChangedPath {
+                path: path.into(),
+                kind: if path == fixture {
+                    ChangeKind::Added
+                } else {
+                    ChangeKind::Modified
+                },
+            }];
+            let gates = super::super::selected(&manifest, &manifest, &paths).unwrap();
+            let mut plan = Plan::discover(&manifest, &gates, &paths, MANIFEST);
+            plan.host = linux;
+            assert!(plan.unmapped().is_empty(), "{path}");
+            assert!(!plan.ready(&BTreeSet::new()), "{path}");
+            let ordinary =
+                select_manifest_development_gates(&manifest, &ordinary_gate_ids, &change, false);
+            assert!(ordinary.gate_ids.iter().any(|id| id == hosted_id));
+            let release = plan_gate_route(
+                &manifest,
+                &GatePlanInput {
+                    stage: "release".into(),
+                    changed_paths: paths.to_vec(),
+                    ..GatePlanInput::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                release.execution_order,
+                cockpit_verification::gate_plan::full_gate_inventory(&manifest)
+                    .unwrap()
+                    .1
+            );
+            assert_eq!(
+                release
+                    .execution_order
+                    .iter()
+                    .filter(|id| *id == hosted_id)
+                    .count(),
+                1
+            );
+            if path == fixture {
+                let report =
+                    |plan: &Plan<'_>| serde_json::to_value(plan.report(&BTreeSet::new())).unwrap();
+                for (host, runnable, target, selectors) in [
+                    (
+                        mac,
+                        mac_id,
+                        "repository_prechecks_regression",
+                        &[
+                            "candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff",
+                            "source_precheck_binds_exact_cargo_evidence_to_its_own_suite",
+                        ][..],
+                    ),
+                    (linux, linux_id, "native_local_gate_dispatch", &[parity][..]),
+                    (windows, "", "", &[][..]),
+                ] {
+                    plan.host = host;
+                    let commands = plan.commands().collect::<Vec<_>>();
+                    assert_eq!(commands.len(), if runnable.is_empty() { 0 } else { 1 });
+                    if let Some((id, args)) = commands.first() {
+                        assert_eq!(*id, runnable);
+                        assert!(args.windows(2).any(|pair| pair == ["--test", target]));
+                        let separator = args.iter().position(|arg| arg == "--exact").unwrap();
+                        assert!(
+                            args[separator + 1..]
+                                .iter()
+                                .map(String::as_str)
+                                .eq(selectors.iter().copied())
+                        );
+                    }
+                    let receipt = report(&plan);
+                    let rows = receipt["requiredBehaviorEvidence"].as_array().unwrap();
+                    assert_eq!(rows.len(), 2);
+                    for row in rows {
+                        let expected = if row["checkId"] == runnable {
+                            "pending_execution"
+                        } else {
+                            "pending_required_native_host"
+                        };
+                        assert_eq!(row["state"], expected);
+                    }
+                }
+                let direct = manifest
+                    .gates
+                    .iter()
+                    .find(|gate| gate.id == "ci_manifest_regression")
+                    .unwrap();
+                assert!(direct.command.iter().all(|arg| arg != parity));
+            } else {
+                let command = plan
+                    .commands()
+                    .find_map(|(id, args)| (id == hosted_id).then_some(args))
+                    .unwrap();
+                if path == export {
+                    assert!(
+                        command
+                            .windows(2)
+                            .any(|pair| pair == ["--test", "verification_dispatch_contract"])
+                    );
+                    assert!(command.iter().any(|arg| arg == "diagnostic_single_suite_cannot_borrow_a_named_footer_or_official_evidence"));
+                    assert!(command.iter().any(|arg| arg == "real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic"));
+                } else {
+                    assert!(
+                        command
+                            .windows(2)
+                            .any(|pair| pair == ["--test", "collaboration_rpc"])
+                    );
+                    assert!(command.iter().any(|arg| arg == "canonical_tool_contract_tests::environment_drift_record_requires_workflow_enrollment"));
+                    assert!(command.iter().any(|arg| arg == "environment_drift_mcp_check_is_read_only_and_record_is_exact_and_idempotent"));
+                }
+            }
+        }
+
+        let unregistered =
+            ["crates/cockpit-cli/tests/support/unregistered_suite_evidence_neighbor.rs".into()];
+        let gates = super::super::selected(&manifest, &manifest, &unregistered).unwrap();
+        let plan = Plan::discover(&manifest, &gates, &unregistered, MANIFEST);
+        assert_eq!(plan.unmapped(), [unregistered[0].as_str()]);
+        assert_eq!(plan.commands().count(), 0);
+        assert!(!plan.ready(&BTreeSet::new()));
+    }
+
+    #[test]
     fn unrelated_entry_is_discovered_without_special_casing_and_missing_stays_pending() {
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let paths = vec![
