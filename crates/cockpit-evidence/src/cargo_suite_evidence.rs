@@ -36,7 +36,11 @@ fn decimal_count(text: &str) -> Option<usize> {
 }
 
 fn libtest_terminal(line: &str) -> Option<TestSuiteTerminal> {
-    let mut rest = line.strip_prefix("test result: ok. ")?;
+    let terminal = libtest_terminal_counts(line.strip_prefix("test result: ok. ")?)?;
+    (terminal.failed == 0).then_some(terminal)
+}
+
+fn libtest_terminal_counts(mut rest: &str) -> Option<TestSuiteTerminal> {
     let mut next_count = |suffix| {
         let (count, tail) = rest.split_once(suffix)?;
         rest = tail;
@@ -50,7 +54,7 @@ fn libtest_terminal(line: &str) -> Option<TestSuiteTerminal> {
     let (seconds, fraction) = rest.strip_suffix('s')?.split_once('.')?;
     decimal_count(seconds)?;
     decimal_count(fraction)?;
-    (failed == 0).then_some(TestSuiteTerminal {
+    Some(TestSuiteTerminal {
         filtered,
         passed,
         failed,
@@ -85,6 +89,13 @@ fn libtest_verdict(line: &str) -> Option<(&str, TestVerdict)> {
 }
 
 pub fn cargo_test_suites(stdout: &str) -> (Vec<CargoTestSuite>, bool) {
+    suites_with_terminal(stdout, libtest_terminal)
+}
+
+fn suites_with_terminal(
+    stdout: &str,
+    terminal: fn(&str) -> Option<TestSuiteTerminal>,
+) -> (Vec<CargoTestSuite>, bool) {
     let mut suites = Vec::new();
     let mut current: Option<CargoTestSuite> = None;
     let mut malformed = false;
@@ -102,7 +113,7 @@ pub fn cargo_test_suites(stdout: &str) -> (Vec<CargoTestSuite>, bool) {
         }
         if line.starts_with("test result: ") {
             if let Some(mut suite) = current.take() {
-                suite.terminal = libtest_terminal(line);
+                suite.terminal = terminal(line);
                 malformed |= suite.terminal.is_none();
                 suites.push(suite);
             } else {
@@ -128,6 +139,72 @@ pub fn cargo_test_suites(stdout: &str) -> (Vec<CargoTestSuite>, bool) {
         suites.push(orphan);
     }
     (suites, malformed)
+}
+
+pub fn single_reported_failed_suite(stdout: &str) -> bool {
+    const MAX_BYTES: usize = 64 * 1024;
+    const MAX_LINES: usize = 1024;
+    const MAX_LINE_BYTES: usize = 2048;
+    const MAX_VERDICTS: usize = 256;
+    if stdout.len() > MAX_BYTES {
+        return false;
+    }
+    let mut verdicts = 0;
+    for (index, line) in stdout.lines().enumerate() {
+        if index >= MAX_LINES || line.len() > MAX_LINE_BYTES {
+            return false;
+        }
+        if libtest_verdict(line).is_some() {
+            verdicts += 1;
+            if verdicts > MAX_VERDICTS {
+                return false;
+            }
+        }
+    }
+
+    fn failure_terminal(line: &str) -> Option<TestSuiteTerminal> {
+        let terminal = libtest_terminal_counts(line.strip_prefix("test result: FAILED. ")?)?;
+        (terminal.failed > 0).then_some(terminal)
+    }
+    let (suites, malformed) = suites_with_terminal(stdout, |line| {
+        libtest_terminal(line).or_else(|| failure_terminal(line))
+    });
+    if malformed
+        || !stdout
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .is_some_and(|line| failure_terminal(line).is_some())
+    {
+        return false;
+    }
+    let Some((last, earlier)) = suites.split_last() else {
+        return false;
+    };
+    let Some(terminal) = last.terminal.as_ref() else {
+        return false;
+    };
+    let count = |status| {
+        last.verdicts
+            .values()
+            .flatten()
+            .filter(|verdict| **verdict == status)
+            .count()
+    };
+    earlier.iter().all(|suite| {
+        suite_has_consistent_successful_terminal(suite)
+            && suite
+                .verdicts
+                .values()
+                .all(|observations| observations.len() == 1)
+    }) && terminal.failed == count(TestVerdict::Failed)
+        && terminal.passed == count(TestVerdict::Passed)
+        && terminal.ignored == count(TestVerdict::Ignored)
+        && terminal.measured == count(TestVerdict::Measured)
+        && last
+            .verdicts
+            .values()
+            .all(|observations| observations.len() == 1)
+        && last.verdicts.len() == last.declared
 }
 
 pub fn suite_has_consistent_successful_terminal(suite: &CargoTestSuite) -> bool {

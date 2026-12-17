@@ -107,6 +107,7 @@ fn explicit_full_capture_recovers_first_record_without_rerunning_verification() 
         .args(["--exact", TEST, "--nocapture"])
         .env(CHILD, &receipt_path)
         .current_dir(&root)
+        .stdout(tempfile::tempfile().unwrap())
         .status()
         .unwrap();
     assert_eq!(child.code(), Some(73));
@@ -280,6 +281,7 @@ fn bound_attempt_original_and_recovery_cuts_preserve_one_recording_without_runni
             .env(CHILD, id.as_str())
             .env(CUT, phase)
             .current_dir(&root)
+            .stdout(tempfile::tempfile().unwrap())
             .status()
             .unwrap();
         assert_eq!(child.code(), Some(73));

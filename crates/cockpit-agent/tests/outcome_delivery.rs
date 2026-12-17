@@ -788,6 +788,7 @@ fn process_cut_after_external_effect_keeps_exact_pending_marker_for_next_invocat
             "process_cut_after_external_effect_keeps_exact_pending_marker_for_next_invocation",
         ])
         .env(ROOT, repository.path())
+        .stdout(tempfile::tempfile().unwrap())
         .status()
         .unwrap();
     assert_eq!(exit.code(), Some(74));

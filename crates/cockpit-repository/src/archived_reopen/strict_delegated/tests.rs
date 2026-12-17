@@ -820,6 +820,7 @@ fn strict_delegated_reopen_fixture(test_case: ReopenFixture) {
             ])
             .env("COCKPIT_TEST_MODERN_REOPEN_FINISH_EXIT", "1")
             .current_dir(root)
+            .stdout(tempfile::tempfile().unwrap())
             .status()
             .unwrap();
         assert_eq!(

@@ -778,6 +778,7 @@ fn successor_publication_process_exit_and_resubmission() {
             .current_dir(&root)
             .env(CHILD, cut)
             .stdin(Stdio::piped())
+            .stdout(tempfile::tempfile().unwrap())
             .spawn().unwrap();
         serde_json::to_writer(child.stdin.take().unwrap(), &request).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(75), "cut {cut}");

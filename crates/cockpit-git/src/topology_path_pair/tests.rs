@@ -55,6 +55,65 @@ fn complete_canonical_pair_saves_one_command_and_rejects_caps_or_ambiguous_frame
         assert_eq!(legacy_calls.get(), before + 2);
     }
 
+    let rooted =
+        |first: &Path, suffix: &str| format!("{}\n{suffix}", first.to_str().unwrap()).into_bytes();
+    let known = rooted(&root, "metadata with spaces\nmetadata with spaces\n");
+    assert_eq!(
+        select_rooted_pair(Ok(capture(Some(0), &known)), &root, || true).unwrap(),
+        Some(paths(&root.join("metadata with spaces")))
+    );
+    let foreign = root.join("foreign");
+    for paths in [".\n.\n", "missing dir\nmissing common dir\n"] {
+        let output = capture(Some(0), &rooted(&foreign, paths));
+        assert!(matches!(
+            select_rooted_pair(Ok(output), &root, || true),
+            Err(GitError::InvalidTopology(path)) if path == root
+        ));
+    }
+    let mut unsuitable = vec![
+        rooted(&foreign, ".\n"),
+        rooted(&foreign, ".\n.\nextra\n"),
+        b".\n.\n.\n".to_vec(),
+    ];
+    unsuitable.extend(
+        [
+            "metadata with spaces\n",
+            "metadata\nextra\nline\n",
+            "metadata\nextra\r\n",
+            "metadata with spaces \nmetadata with spaces\n",
+            "metadata with spaces\nmissing\n",
+            "metadata with spaces\nmetadata with spaces",
+        ]
+        .map(|suffix| rooted(&root, suffix)),
+    );
+    for bytes in unsuitable {
+        assert_eq!(
+            select_rooted_pair(Ok(capture(Some(0), &bytes)), &root, || true).unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        select_rooted_pair(Ok(capture(Some(128), &known)), &root, || true).unwrap(),
+        None
+    );
+    assert!(rooted_query_may_use_native_environment(|_| false));
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+    ] {
+        assert!(!rooted_query_may_use_native_environment(
+            |present| present == key
+        ));
+    }
+    assert!(rooted_query_may_use_native_environment(
+        |present| present == "GIT_ALLOW_PROTOCOL"
+    ));
     let issued = Cell::new(0);
     let expired = Instant::now() - Duration::from_millis(1);
     let error = observe_pair_before(expired, || {
@@ -103,6 +162,35 @@ fn every_capture_error_unknown_exit_or_exhausted_deadline_stops_without_fallback
         expired_while_canonicalizing,
         Err(GitError::CommandTimeout { timeout_ms: 0 })
     ));
+    assert!(matches!(
+        select_rooted_pair(Ok(capture(None, b"ignored")), &root, || true),
+        Err(GitError::Command(_))
+    ));
+    assert!(matches!(
+        select_rooted_pair(
+            Err(GitError::OutputPipeCloseTimeout { timeout_ms: 37 }),
+            &root,
+            || true
+        ),
+        Err(GitError::OutputPipeCloseTimeout { timeout_ms: 37 })
+    ));
+    assert!(matches!(
+        select_rooted_pair(Ok(capture(Some(0), b"ignored")), &root, || false),
+        Err(GitError::CommandTimeout { timeout_ms: 0 })
+    ));
+    assert!(TEST_QUERIES.replace(Some(Vec::new())).is_none());
+    let expired_root = with_observation_deadline(Instant::now(), || {
+        GitRepository::observe_registered_root_topology(&root)
+    });
+    if cfg!(windows) {
+        assert!(expired_root.unwrap().is_none());
+    } else {
+        assert!(matches!(
+            expired_root,
+            Err(GitError::CommandTimeout { timeout_ms: 0 })
+        ));
+    }
+    assert!(TEST_QUERIES.replace(None).unwrap().is_empty());
     let denial = select_pair(
         Ok(capture(Some(128), b"")),
         &root,
@@ -157,6 +245,32 @@ fn bounded_topology_matches_legacy_git_for_primary_linked_unborn_and_detached() 
             assert_eq!(fresh_queries, ["pair", "branch", "head"]);
         }
         assert_eq!(actual, legacy);
+
+        start_queries();
+        let old_registered =
+            with_observation_deadline(Instant::now() + Duration::from_secs(3), || {
+                GitRepository::discover(root)?.topology_with_bounded_path_pair()
+            })
+            .unwrap();
+        let registered_queries = take_queries();
+        start_queries();
+        let rooted = with_observation_deadline(Instant::now() + Duration::from_secs(3), || {
+            GitRepository::observe_registered_root_topology(root)
+        })
+        .unwrap();
+        let combined_queries = take_queries();
+        if cfg!(windows) {
+            assert!(rooted.is_none());
+            assert!(combined_queries.is_empty());
+            assert_eq!(
+                registered_queries,
+                ["discover", "git_dir", "common_dir", "branch", "head"]
+            );
+        } else {
+            assert_eq!(rooted.as_ref(), Some(&old_registered));
+            assert_eq!(registered_queries, ["discover", "pair", "branch", "head"]);
+            assert_eq!(combined_queries, ["rooted_pair", "branch", "head"]);
+        }
         actual
     };
     assert!(verify(&primary).head.is_none());
@@ -179,6 +293,35 @@ fn bounded_topology_matches_legacy_git_for_primary_linked_unborn_and_detached() 
     let second = verify(&linked);
     assert_ne!(first.git_dir, second.git_dir);
     assert_eq!(first.common_dir, second.common_dir);
+    let nested = primary.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    assert!(TEST_QUERIES.replace(Some(Vec::new())).is_none());
+    let nested_result = with_observation_deadline(Instant::now() + Duration::from_secs(3), || {
+        GitRepository::observe_registered_root_topology(&nested)
+    });
+    let nested_queries = TEST_QUERIES.replace(None).unwrap();
+    if cfg!(windows) {
+        assert!(nested_result.unwrap().is_none());
+        assert!(nested_queries.is_empty());
+    } else {
+        assert!(matches!(
+            nested_result,
+            Err(GitError::InvalidTopology(path)) if path == nested
+        ));
+        assert_eq!(nested_queries, ["rooted_pair"]);
+    }
+    let discovered = GitRepository::discover(&nested)
+        .unwrap()
+        .topology()
+        .unwrap();
+    assert_eq!(discovered.repository_root, first.repository_root);
+    assert_ne!(discovered.repository_root, nested);
+
+    let foreign = base.join("independent repository");
+    std::fs::create_dir(&foreign).unwrap();
+    run(&foreign, &["init", "--quiet"]);
+    let foreign = verify(&foreign);
+    assert_ne!(foreign.common_dir, first.common_dir);
     run(&linked, &["checkout", "--quiet", "--detach"]);
     assert!(verify(&linked).branch.is_none());
 }

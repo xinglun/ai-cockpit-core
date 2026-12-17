@@ -42,6 +42,11 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         &super::intake_composition_scope_proofs::TOPOLOGY_PAIR_EXPIRY,
     ),
     (
+        "cockpit_verus_negative_topology_pair_root_conflict",
+        "contradictory_root_cannot_retry_legacy",
+        &super::intake_composition_scope_proofs::TOPOLOGY_PAIR_ROOT_CONFLICT,
+    ),
+    (
         "cockpit_verus_wrong_publication_destination",
         "wrong_destination_cannot_acquire_a_product_floor",
         &ProofRegistration {

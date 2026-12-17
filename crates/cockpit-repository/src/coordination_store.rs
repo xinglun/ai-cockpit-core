@@ -1478,18 +1478,27 @@ impl CoordinationStore {
                 registration.worktree_path
             ))
         })?;
-        let git = GitRepository::discover(&canonical_worktree).map_err(|source| {
-            CoordinationError::RecoveryRequired(format!(
-                "registered worktree is not a readable repository: {} ({source})",
-                registration.worktree_path
-            ))
-        })?;
-        let topology = git.topology_with_bounded_path_pair().map_err(|source| {
+        let topology_unavailable = |source| {
             CoordinationError::RecoveryRequired(format!(
                 "registered worktree topology is unavailable: {} ({source})",
                 registration.worktree_path
             ))
-        })?;
+        };
+        let topology = match GitRepository::observe_registered_root_topology(&canonical_worktree)
+            .map_err(topology_unavailable)?
+        {
+            Some(topology) => topology,
+            None => {
+                let git = GitRepository::discover(&canonical_worktree).map_err(|source| {
+                    CoordinationError::RecoveryRequired(format!(
+                        "registered worktree is not a readable repository: {} ({source})",
+                        registration.worktree_path
+                    ))
+                })?;
+                git.topology_with_bounded_path_pair()
+                    .map_err(topology_unavailable)?
+            }
+        };
         if topology.common_dir != self.common_dir {
             return Err(CoordinationError::RecoveryRequired(format!(
                 "registered worktree is not in this Git common directory: {}",

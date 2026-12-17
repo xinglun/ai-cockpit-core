@@ -47,7 +47,6 @@ pub(crate) const COMPOSITION_SCOPE_CUSTODY_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/collaboration_admission.rs",
 ];
 
-
 pub(crate) const COMPOSITION_SCOPE_HANDOFF: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
     positive: "composition_scope_handoff::waiting_and_human_review_never_replace_stop_evidence",
@@ -115,6 +114,13 @@ pub(super) const TOPOLOGY_PAIR_EXPIRY: ProofRegistration = ProofRegistration {
     assertion: "assert(route == 1)",
 };
 
+pub(super) const TOPOLOGY_PAIR_ROOT_CONFLICT: ProofRegistration = ProofRegistration {
+    path: COMPOSITION_TARGET_OBSERVATION.path,
+    positive: "composition_target_observation::topology_pair_uses_only_a_complete_current_capture",
+    negative: "composition_target_observation::contradictory_root_cannot_retry_legacy",
+    assertion: "assert(route == 2)",
+};
+
 pub(super) const COMPOSITION_ADMISSION_SNAPSHOT: ProofRegistration = ProofRegistration {
     path: COMPOSITION_REGISTERED_SCOPE.path,
     positive: "composition_registered_scope::current_composition_admission_uses_one_exact_current_registration",
@@ -139,19 +145,28 @@ mod tests {
         }
         let paths = ["crates/cockpit-git/src/topology_path_pair_rule.rs".into()];
         let selected = selected_proofs(Route::Quality, Some(&paths));
-        let original = selected.iter()
+        let original = selected
+            .iter()
             .find_map(|(name, proof)| (*name == "compositionTargetObservation").then_some(*proof))
             .expect("pair-only source must select the existing shared proof root");
         assert_eq!(original.negative, COMPOSITION_TARGET_OBSERVATION.negative);
-        for required in [&TOPOLOGY_PAIR_COMPLETION, &TOPOLOGY_PAIR_EXPIRY] {
+        for required in [
+            &TOPOLOGY_PAIR_COMPLETION,
+            &TOPOLOGY_PAIR_EXPIRY,
+            &TOPOLOGY_PAIR_ROOT_CONFLICT,
+        ] {
             assert!(ADDITIONAL_NEGATIVES.iter().any(|(_, _, proof)| {
-                proof.path == original.path && proof.negative == required.negative
-                    && proof.positive == required.positive && proof.assertion == required.assertion
+                proof.path == original.path
+                    && proof.negative == required.negative
+                    && proof.positive == required.positive
+                    && proof.assertion == required.assertion
             }));
         }
-        assert!(selected_proofs(Route::Release, Some(&[]))
-            .iter()
-            .any(|(name, _)| *name == "compositionTargetObservation"));
+        assert!(
+            selected_proofs(Route::Release, Some(&[]))
+                .iter()
+                .any(|(name, _)| *name == "compositionTargetObservation")
+        );
     }
 
     #[test]

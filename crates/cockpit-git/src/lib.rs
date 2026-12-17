@@ -560,6 +560,8 @@ impl GitRepository {
         #[cfg(not(windows))]
         command.args(["-C"]).arg(&requested);
         command.args(["rev-parse", "--show-toplevel"]);
+        #[cfg(test)]
+        topology_path_pair::note_test_query("discover");
         let output = observation_output(command)?;
         if !output.success {
             return Err(GitError::NotRepository(requested));
@@ -1702,6 +1704,52 @@ impl GitRepository {
         self.topology_with_path_pair(!cfg!(windows))
     }
 
+    pub fn observe_registered_root_topology(root: &Path) -> Result<Option<GitTopology>, GitError> {
+        let Some(deadline) = inherited_observation_deadline() else {
+            return Ok(None);
+        };
+        if cfg!(windows) || !root.is_absolute() {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            return Err(GitError::CommandTimeout { timeout_ms: 0 });
+        }
+        if root.to_str().is_none()
+            || !topology_path_pair::rooted_query_may_use_native_environment(|name| {
+                std::env::var_os(name).is_some()
+            })
+            || !std::fs::canonicalize(root).is_ok_and(|canonical| canonical == root)
+        {
+            return Ok(None);
+        }
+        let capture = topology_path_pair::observe_pair_before(deadline, || {
+            let mut command = observation_command();
+            command.arg("-C").arg(root);
+            append_observation_arguments(
+                &mut command,
+                [
+                    "rev-parse",
+                    "--show-toplevel",
+                    "--git-dir",
+                    "--git-common-dir",
+                ],
+            );
+            #[cfg(test)]
+            topology_path_pair::note_test_query("rooted_pair");
+            observation_output(command)
+        });
+        let Some((git_dir, common_dir)) =
+            topology_path_pair::select_rooted_pair(capture, root, || Instant::now() < deadline)?
+        else {
+            return Ok(None);
+        };
+        Self {
+            root: root.to_owned(),
+        }
+        .topology_with_observed_paths(root.to_owned(), git_dir, common_dir)
+        .map(Some)
+    }
+
     fn topology_with_path_pair(&self, bounded_pair: bool) -> Result<GitTopology, GitError> {
         let repository_root = std::fs::canonicalize(&self.root)
             .map_err(|_| GitError::InvalidTopology(self.root.clone()))?;
@@ -1744,6 +1792,15 @@ impl GitRepository {
         } else {
             legacy()?
         };
+        self.topology_with_observed_paths(repository_root, git_dir, common_dir)
+    }
+
+    fn topology_with_observed_paths(
+        &self,
+        repository_root: PathBuf,
+        git_dir: PathBuf,
+        common_dir: PathBuf,
+    ) -> Result<GitTopology, GitError> {
         #[cfg(test)]
         topology_path_pair::note_test_query("branch");
         let branch = self.run(["branch", "--show-current"])?.trim().to_owned();

@@ -358,6 +358,7 @@ exec "$COCKPIT_TEST_REAL_GIT" "$@"
         .env("PATH", path)
         .env("COCKPIT_TEST_HOME", fixture.path())
         .env("COCKPIT_TEST_REAL_GIT", git)
+        .stdout(tempfile::tempfile().unwrap())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(50);

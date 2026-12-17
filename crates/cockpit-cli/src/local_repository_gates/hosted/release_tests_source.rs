@@ -522,10 +522,62 @@ fn require_retirement_observation(stdout: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+enum CargoFailureObservation {
+    CompileReported,
+    LinkReported,
+    TestReported,
+    Unknown,
+}
+
+impl CargoFailureObservation {
+    fn observe(output: &super::GateExecution) -> Self {
+        let stdout = &output.stdout;
+        let stderr = &output.stderr;
+        if stderr.len() > 64 * 1024 || stdout.len() > 64 * 1024 {
+            return Self::Unknown;
+        }
+        if !stderr.ends_with('\n') || (!stdout.is_empty() && !stdout.ends_with('\n')) {
+            return Self::Unknown;
+        }
+        let marker_count = |prefix: &str| {
+            stderr
+                .lines()
+                .filter(|line| line.starts_with(prefix))
+                .count()
+        };
+        let compile = marker_count("error: could not compile `");
+        let link = marker_count("error: linking with `");
+        let test = marker_count("error: test failed, to rerun pass ");
+        let has_test_footer = stdout.lines().any(|line| line.starts_with("test result: "));
+        let full_test = compile == 0
+            && link == 0
+            && test == 1
+            && has_test_footer
+            && cockpit_verification::cargo_suite_evidence::single_reported_failed_suite(stdout);
+        match (compile, link, test, full_test, has_test_footer) {
+            (1, 0, 0, false, false) => Self::CompileReported,
+            (1, 1, 0, false, false) => Self::LinkReported,
+            (0, 0, 1, true, true) => Self::TestReported,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::CompileReported => "compile_marker_only",
+            Self::LinkReported => "link_marker_only",
+            Self::TestReported => "test_failure_reported",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("registered source Gate stopped at {phase}")]
 struct SourceGateFailure {
     phase: &'static str,
+    cargo_observation: CargoFailureObservation,
     exit_code: Option<i32>,
     timed_out: Option<bool>,
     cleanup_uncertain: Option<bool>,
@@ -537,6 +589,7 @@ impl SourceGateFailure {
     fn unconfirmed(phase: &'static str) -> Self {
         Self {
             phase,
+            cargo_observation: CargoFailureObservation::Unknown,
             exit_code: None,
             timed_out: None,
             cleanup_uncertain: None,
@@ -552,6 +605,11 @@ impl SourceGateFailure {
     ) -> Self {
         Self {
             phase,
+            cargo_observation: if phase == "child_nonzero" && output.exit_code == Some(101) {
+                CargoFailureObservation::observe(output)
+            } else {
+                CargoFailureObservation::Unknown
+            },
             exit_code: if signal.is_some() {
                 None
             } else {
@@ -577,6 +635,8 @@ impl SourceGateFailure {
         json!({
             "failurePhase":self.phase,"exitCode":self.exit_code,"timedOut":self.timed_out,
             "cleanupUncertain":self.cleanup_uncertain,"interrupted":self.interrupted,
+            "cargoFailureObservation":self.cargo_observation.code(),
+            "caseIdentification":"unknown",
             "signal":self.signal,
         })
     }
@@ -850,6 +910,102 @@ fn source_common_reuses_owned_observer_route_and_reports_only_bounded_terminal_f
     assert!(failure.get("reportedFailedTests").is_none());
     assert!(
         !failure.to_string().contains("private-raw") && !failure.to_string().contains("arbitrary")
+    );
+    assert_eq!(failure["cargoFailureObservation"], "unknown");
+    for (stdout, stderr, expected) in [
+        (
+            "",
+            "error: could not compile `opaque-private-name` (lib)\n",
+            "compile_marker_only",
+        ),
+        (
+            "",
+            "error: linking with `opaque-private-linker` failed: exit status: 1\nerror: could not compile `opaque-private-name` (lib)\n",
+            "link_marker_only",
+        ),
+        (
+            "running 1 test\ntest arbitrary::marker ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",
+            "error: test failed, to rerun pass `--test opaque-private-name`\n",
+            "test_failure_reported",
+        ),
+        (
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+            "error: could not compile `opaque-private-name` (lib)\n",
+            "unknown",
+        ),
+        (
+            "",
+            "error: could not compile `opaque-private-name`",
+            "unknown",
+        ),
+    ] {
+        let mut output = fixture(Some(101), false);
+        output.stdout = stdout.into();
+        output.stderr = stderr.into();
+        let row = refused(output, None);
+        assert_eq!(
+            row["terminalDiagnostic"]["cargoFailureObservation"],
+            expected
+        );
+        assert_eq!(row["terminalDiagnostic"]["caseIdentification"], "unknown");
+        assert_eq!(row["terminalDiagnostic"]["exitCode"], 101);
+        assert!(!row.to_string().contains("opaque-private"));
+        assert!(!row.to_string().contains("arbitrary"));
+    }
+    let valid = "running 1 test\ntest opaque-private ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+    let test_stderr = "error: test failed, to rerun pass `--test opaque-private`\n";
+    for (stdout, stderr) in [
+        (format!("{valid}{valid}"), test_stderr.to_owned()),
+        (
+            valid.replace("; finished in 0.01s", ""),
+            test_stderr.to_owned(),
+        ),
+        (valid.to_owned(), format!("{test_stderr}{test_stderr}")),
+        (
+            valid.to_owned(),
+            format!("{test_stderr}error: could not compile `opaque-private` (lib)\n"),
+        ),
+    ] {
+        let mut output = fixture(Some(101), false);
+        output.stdout = stdout;
+        output.stderr = stderr;
+        let row = refused(output, None);
+        assert_eq!(
+            row["terminalDiagnostic"]["cargoFailureObservation"],
+            "unknown"
+        );
+        assert!(!row.to_string().contains("opaque-private"));
+    }
+    for padding in [
+        "x".repeat(64 * 1024),
+        "x".repeat(2049),
+        "\n".repeat(1024),
+        "test opaque-private ... ok\n".repeat(257),
+    ] {
+        let stdout = format!("{padding}\n{valid}");
+        let mut output = fixture(Some(101), false);
+        output.stdout = stdout.clone();
+        output.stderr = test_stderr.into();
+        assert_eq!(
+            refused(output, None)["terminalDiagnostic"]["cargoFailureObservation"],
+            "unknown"
+        );
+        let mut successful = fixture(Some(0), false);
+        successful.stdout = stdout.clone();
+        assert_eq!(
+            checked_registered_source_output(successful, None)
+                .unwrap()
+                .stdout,
+            stdout
+        );
+    }
+    let duplicate_success = "running 2 tests\ntest opaque-private ... ok\ntest opaque-private ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+    let mut output = fixture(Some(101), false);
+    output.stdout = format!("{duplicate_success}{valid}");
+    output.stderr = test_stderr.into();
+    assert_eq!(
+        refused(output, None)["terminalDiagnostic"]["cargoFailureObservation"],
+        "unknown"
     );
     let timeout = refused(fixture(Some(137), true), Some(9));
     assert_eq!(
