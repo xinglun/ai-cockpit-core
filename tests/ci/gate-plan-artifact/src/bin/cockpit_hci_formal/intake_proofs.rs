@@ -127,6 +127,7 @@ pub(super) const ENVIRONMENT_DRIFT_PROVIDER_WRITE_NEGATIVE: ProofRegistration = 
     assertion: "assert(allowed)",
 };
 pub(super) const ENVIRONMENT_DRIFT_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
     "crates/cockpit-repository/src/environment_drift_record_rule.rs",
     "crates/cockpit-repository/src/coordination_store/environment_drift_inspection.rs",
     "crates/cockpit-repository/src/coordination_store.rs",

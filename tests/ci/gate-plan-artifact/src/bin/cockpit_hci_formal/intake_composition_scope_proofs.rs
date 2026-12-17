@@ -15,6 +15,7 @@ pub(super) const COMPOSITION_REGISTERED_SCOPE_UNBOUND: ProofRegistration = Proof
 };
 
 pub(super) const COMPOSITION_REGISTERED_SCOPE_INPUTS: &[&str] = &[
+    "crates/cockpit-verification/src/bin/projection_boundary/reviewed_module_sources.rs",
     "crates/cockpit-repository/src/collaboration.rs",
     "crates/cockpit-repository/src/collaboration/composition_registered_scope.rs",
     "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs",

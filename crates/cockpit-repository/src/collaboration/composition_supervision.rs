@@ -2542,5 +2542,4 @@ mod composition_unix_channel_tests;
 mod composition_parent_observation_tests;
 
 #[cfg(test)]
-#[path = "composition_admission_tests.rs"]
 mod composition_admission_tests;

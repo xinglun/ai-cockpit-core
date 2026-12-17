@@ -119,6 +119,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "e702746acd81cf621ded61aee72011ac9083db21e51bbee9abbbf2b69c611b99",
     ),
     (
+        "crates/cockpit-repository/src/collaboration/composition_registered_scope/rule.rs",
+        "collaboration::composition_registered_scope::rule",
+        "composition_admission_snapshot_is_current",
+        "6e9db83d7629b00d9cd868952ad1ed3dc3040980316270aa805e61600e832a27",
+    ),
+    (
         "crates/cockpit-repository/src/collaboration/composition_supervision/backend_rule.rs",
         "collaboration::composition_supervision::backend_rule",
         "supports_full_composition_supervision",
@@ -207,6 +213,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "coordination_store::environment_drift_record_rule",
         "environment_drift_record_route",
         "97d12e58e92195c138b53cd9800aec93e99bce6bbd888c721a64872db58494ca",
+    ),
+    (
+        "crates/cockpit-repository/src/environment_drift_record_rule.rs",
+        "coordination_store::environment_drift_record_rule",
+        "environment_drift_scope_allows_record",
+        "d167c6f25b2e4b0c2c5f79f4b9952e2019de99f5dace55d2fb32095a4f21cd61",
     ),
     (
         "crates/cockpit-repository/src/reservation_lifetime_rule.rs",
@@ -960,5 +972,39 @@ mod tests {
             panic!("expected altered rule");
         };
         assert!(!reviewed_macro(relative, &scope, item));
+
+        use super::super::{COLLABORATION_APPLICATION, COORDINATION_STORAGE, check_source_at};
+        for (path, boundary, module, tokens) in [
+            (
+                relative,
+                COLLABORATION_APPLICATION,
+                &["collaboration", "composition_registered_scope", "rule"][..],
+                "&& $same_snapshot",
+            ),
+            (
+                "crates/cockpit-repository/src/environment_drift_record_rule.rs",
+                COORDINATION_STORAGE,
+                &["coordination_store", "environment_drift_record_rule"][..],
+                "|| $observed_matches_current",
+            ),
+        ] {
+            let checked = fs::read_to_string(repo.join(path)).unwrap();
+            let validate = |source: &str, scope: &[&str], relative: &str| {
+                check_source_at(source, boundary, scope, Some(relative))
+            };
+            assert!(validate(&checked, module, path).is_ok(), "{path}");
+            let changed = checked.replacen(tokens, "&& false", 1);
+            let nested = checked.replacen(tokens, "&& include!(outside_path)", 1);
+            for mutant in [&changed, &nested] {
+                assert_ne!(*mutant, checked);
+                assert!(
+                    validate(mutant, module, path)
+                        .unwrap_err()
+                        .contains("generated module source")
+                );
+            }
+            assert!(validate(&checked, &module[..1], path).is_err());
+            assert!(validate(&checked, module, "foreign.rs").is_err());
+        }
     }
 }
