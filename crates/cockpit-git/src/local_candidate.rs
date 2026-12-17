@@ -1262,6 +1262,7 @@ mod local_material_candidate_lock_tests {
         let output = Command::new("git")
             .args(args)
             .current_dir(root)
+            .env("GIT_ALLOW_PROTOCOL", "file")
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -1275,21 +1276,26 @@ mod local_material_candidate_lock_tests {
         };
         use std::cell::Cell;
         const CHILD: &str = "AI_COCKPIT_TEST_PHYSICAL_CANDIDATE_ROOT_CHILD";
-        if std::env::var_os(CHILD).is_none()
-            && std::env::var_os("GIT_CONFIG_NOSYSTEM").as_deref() == Some(std::ffi::OsStr::new("1"))
-            && std::env::var_os("GIT_CONFIG_GLOBAL").as_deref()
-                == Some(std::ffi::OsStr::new("/dev/null"))
-        {
+        let fixture_config = std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() == Ok("1")
+            && std::env::var("GIT_CONFIG_GLOBAL").as_deref() == Ok("/dev/null");
+        let fixture_file_transport = std::env::var("GIT_ALLOW_PROTOCOL").as_deref() == Ok("file");
+        if std::env::var_os(CHILD).is_none() && (fixture_config || fixture_file_transport) {
             let home = tempfile::tempdir().unwrap();
-            let child = Command::new(std::env::current_exe().unwrap())
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
                 .args(["--exact", "local_candidate::local_material_candidate_lock_tests::configured_local_candidate_accepts_same_physical_checkout_only"])
                 .env(CHILD, "1")
                 .env("HOME", home.path())
-                .env("XDG_CONFIG_HOME", home.path())
-                .env_remove("GIT_CONFIG_NOSYSTEM")
-                .env_remove("GIT_CONFIG_GLOBAL")
-                .output()
-                .unwrap();
+                .env("XDG_CONFIG_HOME", home.path());
+            if fixture_config {
+                child
+                    .env_remove("GIT_CONFIG_NOSYSTEM")
+                    .env_remove("GIT_CONFIG_GLOBAL");
+            }
+            if fixture_file_transport {
+                child.env_remove("GIT_ALLOW_PROTOCOL");
+            }
+            let child = child.output().unwrap();
             assert!(child.status.success(), "{child:?}");
             assert!(
                 String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"),

@@ -50,6 +50,7 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
     let exact = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
     let fixture_overrides = std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() == Ok("1")
         && std::env::var("GIT_CONFIG_GLOBAL").as_deref() == Ok(ISOLATED_GLOBAL_CONFIG);
+    let fixture_file_transport = std::env::var("GIT_ALLOW_PROTOCOL").as_deref() == Ok("file");
     let child = |mode: &str| {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
@@ -62,6 +63,9 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
             command
                 .env_remove("GIT_CONFIG_NOSYSTEM")
                 .env_remove("GIT_CONFIG_GLOBAL");
+        }
+        if fixture_file_transport {
+            command.env_remove("GIT_ALLOW_PROTOCOL");
         }
         command
     };

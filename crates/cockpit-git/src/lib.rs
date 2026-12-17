@@ -7,7 +7,7 @@ mod exact_blob_batch;
 mod governance_ref_cas;
 pub use exact_blob_batch::{
     MAX_EXACT_BLOB_BATCH_BYTES, MAX_EXACT_BLOB_BATCH_OBJECTS, MAX_EXACT_BLOB_BYTES,
-    read_exact_blobs_bounded,
+    read_exact_blobs_bounded, read_verified_exact_blob_with_git,
 };
 mod local_candidate;
 mod local_transport;

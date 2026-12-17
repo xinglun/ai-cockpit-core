@@ -2,6 +2,26 @@ use super::*;
 
 pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistration)] = &[
     (
+        "cockpit_verus_negative_diagnostic_candidate_only_grant",
+        "negativeDiagnosticCandidateOnlyGrant",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/verification_dispatch_admission.rs",
+            positive: "verification_dispatch_admission::exact_suite_requires_independently_granted_current_committed_scope",
+            negative: "verification_dispatch_admission::a_candidate_registered_suite_cannot_grant_itself",
+            assertion: "assert(authorized)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_diagnostic_changed_scope",
+        "negativeDiagnosticChangedScope",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/verification_dispatch_admission.rs",
+            positive: "verification_dispatch_admission::exact_suite_requires_independently_granted_current_committed_scope",
+            negative: "verification_dispatch_admission::a_retargeted_candidate_suite_cannot_use_the_old_scope",
+            assertion: "assert(authorized)",
+        },
+    ),
+    (
         "cockpit_verus_negative_locked_provider_drift_write",
         "changed_provider_registration_cannot_append_drift",
         &super::intake_proofs::ENVIRONMENT_DRIFT_PROVIDER_WRITE_NEGATIVE,

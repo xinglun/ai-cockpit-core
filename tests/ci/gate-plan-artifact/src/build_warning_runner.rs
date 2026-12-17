@@ -31,13 +31,15 @@ fn main() {
         arg == "observe-macos-cargo"
             || arg == "exec-macos-cargo-after-handshake"
             || arg == "aggregate-macos-receipts"
+            || arg == "aggregate-test-only-macos-receipts"
             || arg == "observe-macos-cargo-plan"
     }) {
         let mode = args.next().and_then(|mode| mode.into_string().ok());
         let result = match mode.as_deref() {
             Some("observe-macos-cargo") => macos_child_receiver::observe(args),
             Some("observe-macos-cargo-plan") => macos_child_receiver::observe_planned_role(args),
-            Some("aggregate-macos-receipts") => macos_lane_receipt::aggregate(args),
+            Some("aggregate-macos-receipts") => macos_lane_receipt::aggregate(false, args),
+            Some("aggregate-test-only-macos-receipts") => macos_lane_receipt::aggregate(true, args),
             _ => macos_child_receiver::exec_after_handshake(args),
         };
         match result {
@@ -55,6 +57,19 @@ fn main() {
     {
         args.next();
         std::process::exit(no_warnings::run(args));
+    }
+    #[cfg(target_os = "macos")]
+    if args.peek().is_some_and(|arg| {
+        arg == "seal-test-only-macos-cleanup-cli" || arg == "verify-test-only-macos-cleanup-cli"
+    }) {
+        let mode = args.next().expect("peeked Mac diagnostic cleanup mode");
+        match mac_cleanup_cli::run_test_only(mode == "seal-test-only-macos-cleanup-cli", args) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
     }
     let result = if args.peek().is_some_and(|arg| arg == "check-macos-scanner") {
         args.next();

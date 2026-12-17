@@ -21,10 +21,12 @@ use crate::workspace_package_runner::{
     DEVELOPMENT_PACKAGE_PLAN, DEVELOPMENT_PACKAGE_REPORT, development_subset_command,
 };
 
+pub(crate) mod cargo_configuration;
 #[path = "mixed_governance_paired_gate.rs"]
 pub(crate) mod mixed_governance_paired_gate;
 pub(crate) mod observer_gate;
 pub(crate) mod registered_test_environment;
+mod release_test_only;
 
 struct Request {
     repository: PathBuf,
@@ -57,6 +59,12 @@ struct NativeGateResult<'a> {
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     let mut arguments = arguments.into_iter().peekable();
+    if arguments
+        .next_if(|value| value.as_os_str() == "--release-tests-native-local")
+        .is_some()
+    {
+        return release_test_only::run(arguments);
+    }
     if arguments
         .next_if(|value| value.as_os_str() == "--hosted-session")
         .is_some()

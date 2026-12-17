@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+mod captured_gate_streams;
+use captured_gate_streams::{CapturedTerminal, captured_terminal, review_zero_exit_streams};
+
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 mod full_fallback_admission;
 pub(crate) mod gate_stop_rule;
@@ -1848,7 +1851,9 @@ fn apply_execution_result(
 ) -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     let _ = (phase_report, workspace_coverage);
-    if execution.timed_out {
+    let CapturedTerminal::Exited(mut exit_code) =
+        captured_terminal(execution.timed_out, execution.exit_code)
+    else {
         result["timedOut"] = json!(true);
         result["state"] = json!("failed");
         result["failureCode"] = json!("gate_timeout");
@@ -1864,30 +1869,30 @@ fn apply_execution_result(
             .join("\n");
         persist_diagnostic(prepared, gate, result, &diagnostic)?;
         return Ok(());
-    }
+    };
     let stdout = execution.stdout;
     let mut stderr = execution.stderr;
-    let mut exit_code = execution.exit_code.unwrap_or(1);
     if exit_code == 0 {
         print!("{stdout}");
         io::stdout().flush().context("flush local gate stdout")?;
         eprint!("{stderr}");
         io::stderr().flush().context("flush local gate stderr")?;
-        if let Err(reason) =
-            crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, &stdout)
-        {
-            result["processExitCode"] = json!(exit_code);
-            result["diagnostic"] = serde_json::to_value(&reason)?;
-            result["remediation"] = json!(reason.next_action);
-            eprintln!("{}: {}", gate.id, reason.blocking_fact);
-            exit_code = 1;
-            stderr.push_str(&format!("\ngate_test_execution_unconfirmed: {reason}\n"));
-        }
-        let warnings = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
-        if !warnings.is_empty() || execution.cleanup_uncertain {
-            exit_code = 1;
-            stderr.push_str("\nquality gate rejected warning diagnostics or incomplete capture\n");
-        }
+        exit_code = review_zero_exit_streams(
+            &stdout,
+            &mut stderr,
+            execution.cleanup_uncertain,
+            |captured| {
+                crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, captured)
+            },
+            |reason| -> Result<()> {
+                result["processExitCode"] = json!(0);
+                result["diagnostic"] = serde_json::to_value(reason)?;
+                result["remediation"] = json!(reason.next_action);
+                eprintln!("{}: {}", gate.id, reason.blocking_fact);
+                Ok(())
+            },
+            |combined| !crate::no_warnings::warning_diagnostics(combined).is_empty(),
+        )?;
     }
     result["exitCode"] = json!(exit_code);
     result["state"] = json!(if exit_code == 0 { "passed" } else { "failed" });

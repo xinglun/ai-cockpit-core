@@ -28,6 +28,87 @@ pub fn read_exact_blobs_bounded(
     read_exact_blobs_with_command(command, expected, timeout)
 }
 
+pub fn read_verified_exact_blob_with_git(
+    trusted_git: &Path,
+    repository: &Path,
+    oid: &str,
+    size: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, GitError> {
+    if !trusted_git.is_absolute() || !repository.is_absolute() {
+        return Err(GitError::Command(
+            "exact Git blob requires absolute paths".into(),
+        ));
+    }
+    let started = Instant::now();
+    let request = [(oid, size)];
+    frame_bytes_limit(&request)?;
+    let mut batch = owned_exact_git_command(trusted_git, repository);
+    batch.args(["cat-file", "--batch"]);
+    let blobs = read_exact_blobs_with_command(batch, &request, timeout)?;
+    let [bytes]: [Vec<u8>; 1] = blobs
+        .try_into()
+        .map_err(|_| GitError::Command("exact Git blob returned wrong object count".into()))?;
+
+    let prepare_error =
+        |error| GitError::Command(format!("could not prepare Git blob verification: {error}"));
+    let mut payload = tempfile::tempfile().map_err(prepare_error)?;
+    payload.write_all(&bytes).map_err(prepare_error)?;
+    payload.rewind().map_err(prepare_error)?;
+    let remaining = timeout
+        .checked_sub(started.elapsed())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| GitError::CommandTimeout {
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        })?;
+    let mut hash = owned_exact_git_command(trusted_git, repository);
+    hash.args(["hash-object", "--stdin"]);
+    let actual = bounded_process_output_with_input_file(hash, payload, oid.len() + 2, remaining)?;
+    let expected = format!("{oid}\n");
+    let expected_crlf = format!("{oid}\r\n");
+    if !actual.success
+        || !actual.stderr.is_empty()
+        || (actual.stdout != expected.as_bytes() && actual.stdout != expected_crlf.as_bytes())
+    {
+        return Err(GitError::Command(
+            "exact Git blob content identity mismatch".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn owned_exact_git_command(trusted_git: &Path, repository: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(trusted_git);
+    command
+        .env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args([
+            "--no-optional-locks",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-C",
+        ])
+        .arg(repository);
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system_root);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
 pub(super) fn read_exact_blobs_with_command(
     command: std::process::Command,
     expected: &[(&str, usize)],
@@ -191,6 +272,59 @@ mod tests {
             read_exact_blobs_bounded(Path::new("unused"), &[(FIRST, 0)], Duration::ZERO),
             Err(GitError::CommandTimeout { timeout_ms: 0 })
         ));
+    }
+
+    #[test]
+    fn scoped_exact_blob_transports_real_manifest_size_without_global_capture_changes() {
+        fn git(root: &Path, args: &[&str]) -> std::process::Output {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+            output
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let search = std::env::var_os("PATH").unwrap();
+        let trusted_git = std::env::split_paths(&search)
+            .filter(|root| root.is_absolute())
+            .map(|root| root.join(format!("git{}", std::env::consts::EXE_SUFFIX)))
+            .find(|program| program.is_file())
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        git(&root, &["init", "--quiet"]);
+        let bytes = vec![b'0'; 360_193];
+        std::fs::write(root.join("manifest"), &bytes).unwrap();
+        let terminal = git(&root, &["hash-object", "-w", "--no-filters", "manifest"]);
+        let oid = std::str::from_utf8(&terminal.stdout).unwrap().trim();
+        let deadline = Duration::from_secs(10);
+        assert_eq!(
+            read_verified_exact_blob_with_git(&trusted_git, &root, oid, bytes.len(), deadline)
+                .unwrap(),
+            bytes
+        );
+        assert!(
+            read_verified_exact_blob_with_git(&trusted_git, &root, oid, bytes.len() - 1, deadline)
+                .is_err()
+        );
+        assert!(
+            read_verified_exact_blob_with_git(
+                &trusted_git,
+                &root,
+                oid,
+                MAX_EXACT_BLOB_BYTES + 1,
+                deadline
+            )
+            .is_err()
+        );
+        assert!(
+            read_verified_exact_blob_with_git(Path::new("git"), &root, oid, bytes.len(), deadline)
+                .is_err()
+        );
     }
 
     #[test]

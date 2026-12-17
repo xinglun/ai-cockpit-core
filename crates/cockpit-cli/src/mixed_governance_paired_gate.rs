@@ -93,15 +93,69 @@ pub(crate) fn run_until_with_cargo(
     deadline: Option<Instant>,
     cargo: &str,
 ) -> Result<VerificationReceipt> {
+    run_paired(profile, repository, capture, timeout, deadline, cargo, None)
+}
+
+pub(crate) struct IsolatedPaired<'a> {
+    pub(crate) target: &'a Path,
+    pub(crate) environment: Vec<(OsString, OsString)>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn run_isolated_until(
+    profile: Profile,
+    repository: &Path,
+    capture: &Path,
+    timeout: Duration,
+    deadline: Instant,
+    cargo: &Path,
+    scope: IsolatedPaired<'_>,
+) -> Result<VerificationReceipt> {
+    ensure!(
+        scope.target.is_absolute()
+            && capture.is_absolute()
+            && scope.target.canonicalize()? == scope.target
+            && capture.canonicalize()? == capture
+            && !scope.target.starts_with(repository)
+            && !repository.starts_with(scope.target)
+            && !capture.starts_with(repository)
+            && !repository.starts_with(capture)
+            && scope.target.parent() == capture.parent()
+            && scope.target != capture,
+        "specialized pair requires disjoint private build and capture directories"
+    );
+    run_paired(
+        profile,
+        repository,
+        capture,
+        timeout,
+        Some(deadline),
+        path_text(cargo)?,
+        Some(scope),
+    )
+}
+
+fn run_paired(
+    profile: Profile,
+    repository: &Path,
+    capture: &Path,
+    timeout: Duration,
+    deadline: Option<Instant>,
+    cargo: &str,
+    isolation: Option<IsolatedPaired<'_>>,
+) -> Result<VerificationReceipt> {
     let started = Instant::now();
     let timeout = deadline.map_or(timeout, |deadline| {
         timeout.min(deadline.saturating_duration_since(started))
     });
     remaining(started, timeout)?;
-    let target = crate::local_repository_gates::resolve_target_output(
-        repository,
-        &repository.join("target/.cockpit-native-paired"),
-    )?;
+    let target = match &isolation {
+        Some(scope) => scope.target.to_owned(),
+        None => crate::local_repository_gates::resolve_target_output(
+            repository,
+            &repository.join("target/.cockpit-native-paired"),
+        )?,
+    };
     fs::create_dir_all(&target)?;
     ensure!(
         target.canonicalize()? == target,
@@ -139,15 +193,31 @@ pub(crate) fn run_until_with_cargo(
     .with_current_dir(repository)
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?;
-    let test_environment = super::registered_test_environment::for_cargo_tests_with_executable(
-        &profile.command().map(str::to_owned).collect::<Vec<_>>(),
-        Path::new(cargo),
-    )?;
-    let compile_capture = run_supervised_command_until(
-        compile.with_environment(test_environment.clone()),
-        pin.path(),
-        deadline,
-    )?;
+    let (test_environment, cleared) = if let Some(scope) = isolation {
+        let rustc = super::registered_test_environment::sibling_compiler(Path::new(cargo));
+        ensure!(
+            rustc.is_file(),
+            "isolated Cargo requires a sibling compiler"
+        );
+        let mut environment = scope.environment;
+        environment.push(("RUSTC".into(), rustc.into_os_string()));
+        (environment, true)
+    } else {
+        (
+            super::registered_test_environment::for_cargo_tests_with_executable(
+                &profile.command().map(str::to_owned).collect::<Vec<_>>(),
+                Path::new(cargo),
+            )?,
+            false,
+        )
+    };
+    let compile = compile.with_environment(test_environment.clone());
+    let compile = if cleared {
+        compile.with_cleared_environment()
+    } else {
+        compile
+    };
+    let compile_capture = run_supervised_command_until(compile, pin.path(), deadline)?;
     if let Some(stop) = stopped(&compile_capture, COMPILE_NODE) {
         if stop.cleanup_uncertain {
             let _retained_capture = pin.keep();
@@ -187,6 +257,11 @@ pub(crate) fn run_until_with_cargo(
     .with_nonreusable_timeout(remaining(started, timeout)?)
     .map_err(anyhow::Error::msg)?
     .with_environment(test_environment.into_iter().chain(environment).collect());
+    let run = if cleared {
+        run.with_cleared_environment()
+    } else {
+        run
+    };
     let receipt = run_supervised_command_until(run, capture, deadline)?;
     if let Some(stop) = stopped(&receipt, profile.id()) {
         if stop.cleanup_uncertain {

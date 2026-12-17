@@ -1,5 +1,187 @@
 use super::*;
 
+#[cfg(test)]
+#[test]
+fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it() {
+    let expected = [
+        "precompile",
+        "plan",
+        "scanner",
+        "roles",
+        "cleanup",
+        "aggregate",
+    ];
+    for failed in 0..expected.len() {
+        let mut visited = Vec::new();
+        let result = run_test_only_mac_sequence(|phase| {
+            visited.push(phase);
+            Ok(if phase == expected[failed] { 9 } else { 0 })
+        });
+        assert_eq!(result.unwrap(), 9);
+        assert_eq!(visited, expected[..=failed]);
+    }
+    let mut visited = Vec::new();
+    assert_eq!(
+        run_test_only_mac_sequence(|phase| {
+            visited.push(phase);
+            Ok(0)
+        })
+        .unwrap(),
+        0
+    );
+    assert_eq!(visited, expected);
+}
+
+#[cfg(test)]
+#[test]
+fn test_only_cleanup_passes_candidate_argument_without_minting_provider_or_outcome_env() {
+    let runner = Path::new("/reviewed/native-tools/warning-runner");
+    let candidate = "a123456789a123456789a123456789a123456789";
+    for (seal, official_verb, diagnostic_verb) in [
+        (
+            true,
+            "seal-macos-cleanup-cli",
+            "seal-test-only-macos-cleanup-cli",
+        ),
+        (
+            false,
+            "verify-macos-cleanup-cli",
+            "verify-test-only-macos-cleanup-cli",
+        ),
+    ] {
+        let official = cleanup_binding_command(runner, seal, None);
+        assert!(official.get_args().eq([official_verb]));
+        let diagnostic = cleanup_binding_command(runner, seal, Some(candidate));
+        assert!(diagnostic.get_args().eq([diagnostic_verb, candidate]));
+        assert_eq!(diagnostic.get_program(), runner.as_os_str());
+        assert_eq!(diagnostic.get_envs().count(), 0);
+    }
+}
+
+fn run_test_only_mac_sequence(mut phase: impl FnMut(&'static str) -> Result<i32>) -> Result<i32> {
+    for name in [
+        "precompile",
+        "plan",
+        "scanner",
+        "roles",
+        "cleanup",
+        "aggregate",
+    ] {
+        let code = phase(name)?;
+        if code != 0 {
+            return Ok(code);
+        }
+    }
+    Ok(0)
+}
+
+pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> Result<i32> {
+    let exact_oid = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && value.bytes().any(|b| b != b'0')
+    };
+    if env::consts::OS != "macos"
+        || native_host()? != target
+        || ![candidate, tree].into_iter().all(exact_oid)
+    {
+        return Err(
+            "Mac tests-only observer requires its exact native host, candidate and tree".into(),
+        );
+    }
+    let translated = Command::new("/usr/sbin/sysctl")
+        .args(["-in", "sysctl.proc_translated"])
+        .output()?;
+    if !translated.status.success()
+        || !matches!(std::str::from_utf8(&translated.stdout)?.trim(), "" | "0")
+    {
+        return Err(
+            "Mac tests-only observer cannot establish untranslated native execution".into(),
+        );
+    }
+    let checkout = path("GITHUB_WORKSPACE")?.canonicalize()?;
+    let scratch = path("RUNNER_TEMP")?.canonicalize()?;
+    if env::current_dir()?.canonicalize()? != checkout
+        || scratch.starts_with(&checkout)
+        || checkout.starts_with(&scratch)
+    {
+        return Err("Mac tests-only observer requires separate source and scratch".into());
+    }
+    for reserved in [
+        "mac-workspace-build.jsonl",
+        "mac-authority",
+        "mac-local-plan",
+        "mac-role-work",
+        "mac-role-libraries-docs",
+        "mac-role-harness-a",
+        "mac-role-harness-b",
+        "mac-observation-pairs",
+        "mac-cleanup-cli-test-only.json",
+    ] {
+        if !fs::symlink_metadata(scratch.join(reserved))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            return Err("Mac tests-only observer refuses reused phase evidence".into());
+        }
+    }
+    let verify = || -> Result<()> {
+        verify_source(&checkout, candidate)?;
+        let observed_tree = Command::new("git")
+            .current_dir(&checkout)
+            .args([
+                "--no-replace-objects",
+                "rev-parse",
+                "--verify",
+                "HEAD^{tree}",
+            ])
+            .output()?;
+        if !observed_tree.status.success()
+            || std::str::from_utf8(&observed_tree.stdout)?.trim() != tree
+        {
+            return Err("Mac tests-only observer tree differs from the candidate".into());
+        }
+        let tracked = Command::new("git")
+            .current_dir(&checkout)
+            .args([
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+            ])
+            .output()?;
+        if !tracked.status.success() || !tracked.stdout.is_empty() {
+            return Err(
+                "Mac tests-only observer source is not the exact clean tracked candidate".into(),
+            );
+        }
+        Ok(())
+    };
+    verify()?;
+    let code = run_test_only_mac_sequence(|phase| {
+        verify()?;
+        let code = match phase {
+            "precompile" => mac_precompile_inner(Some(candidate)),
+            "plan" => authority_inner(Some(candidate)),
+            "scanner" => scanner(),
+            "roles" => local_roles(),
+            "cleanup" => mac_cleanup_inner(Some(candidate)),
+            "aggregate" => aggregate_inner(Some(candidate)),
+            _ => Err("unknown Mac tests-only phase".into()),
+        }?;
+        println!("mac_native_test_only phase={phase} exit={code}");
+        Ok(code)
+    })?;
+    verify()?;
+    if code == 0 {
+        println!(
+            "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
+        );
+    }
+    Ok(code)
+}
+
 fn require_success(command: &mut Command) -> Result<()> {
     let code = status(command)?;
     if code != 0 {
@@ -8,19 +190,22 @@ fn require_success(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn bind_args(command: &mut Command) -> Result<()> {
-    for name in [
-        "GITHUB_SHA",
-        "GITHUB_WORKFLOW_SHA",
-        "GITHUB_RUN_ID",
-        "GITHUB_RUN_ATTEMPT",
-    ] {
+fn bind_args(command: &mut Command, diagnostic_candidate: Option<&str>) -> Result<()> {
+    match diagnostic_candidate {
+        Some(candidate) => command.arg(candidate),
+        None => command.arg(env::var("GITHUB_SHA")?),
+    };
+    for name in ["GITHUB_WORKFLOW_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"] {
         command.arg(env::var(name)?);
     }
     Ok(())
 }
 
 pub(super) fn authority() -> Result<i32> {
+    authority_inner(None)
+}
+
+fn authority_inner(diagnostic_candidate: Option<&str>) -> Result<i32> {
     let source = path("GITHUB_WORKSPACE")?;
     let temp = path("RUNNER_TEMP")?;
     let cargo = path("CI_MAC_CARGO")?;
@@ -51,7 +236,7 @@ pub(super) fn authority() -> Result<i32> {
         .arg(&metadata)
         .arg(&cargo)
         .arg(path("CI_MAC_WARNING_RUNNER")?);
-    bind_args(&mut command)?;
+    bind_args(&mut command, diagnostic_candidate)?;
     require_success(command.arg(&population))?;
     let local = temp.join("mac-local-plan");
     fs::create_dir(&local)?;
@@ -63,7 +248,7 @@ pub(super) fn authority() -> Result<i32> {
         .arg(temp.join("mac-workspace-build.jsonl"))
         .arg(&population)
         .arg(&cargo);
-    bind_args(&mut command)?;
+    bind_args(&mut command, diagnostic_candidate)?;
     require_success(command.arg(&local))?;
     fs::copy(
         local.join("inventory.json"),
@@ -239,6 +424,10 @@ pub(super) fn local_roles() -> Result<i32> {
 }
 
 pub(super) fn aggregate() -> Result<i32> {
+    aggregate_inner(None)
+}
+
+fn aggregate_inner(diagnostic_candidate: Option<&str>) -> Result<i32> {
     let temp = path("RUNNER_TEMP")?;
     let authority = temp.join("mac-authority");
     let receipts = temp.join("mac-observation-pairs");
@@ -261,16 +450,20 @@ pub(super) fn aggregate() -> Result<i32> {
             }
         }
     }
-    status(
-        Command::new(path("CI_MAC_WARNING_RUNNER")?)
-            .current_dir(path("GITHUB_WORKSPACE")?)
-            .arg("aggregate-macos-receipts")
-            .arg(authority.join("inventory.json"))
-            .arg(receipts),
-    )
+    let mut command = Command::new(path("CI_MAC_WARNING_RUNNER")?);
+    command.current_dir(path("GITHUB_WORKSPACE")?);
+    if let Some(candidate) = diagnostic_candidate {
+        command
+            .arg("aggregate-test-only-macos-receipts")
+            .arg(candidate);
+    } else {
+        command.arg("aggregate-macos-receipts");
+    }
+    command.arg(authority.join("inventory.json")).arg(receipts);
+    status(&mut command)
 }
 
-pub(super) fn prepare_cleanup() -> Result<i32> {
+pub(super) fn prepare_cleanup(diagnostic_candidate: Option<&str>) -> Result<i32> {
     let runner = path("CI_MAC_WARNING_RUNNER")?;
     require_success(Command::new(&runner).args([
         "check-command",
@@ -283,7 +476,11 @@ pub(super) fn prepare_cleanup() -> Result<i32> {
         "--bin",
         "ai-cockpit",
     ]))?;
-    require_success(Command::new(&runner).arg("seal-macos-cleanup-cli"))?;
+    require_success(&mut cleanup_binding_command(
+        &runner,
+        true,
+        diagnostic_candidate,
+    ))?;
     status(Command::new(runner).args([
         "check-command",
         "--",

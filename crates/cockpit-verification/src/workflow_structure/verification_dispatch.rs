@@ -1,5 +1,5 @@
 use super::*;
-use crate::verification_case_catalog::{VERIFICATION_CASES, VERIFY_CASE_GUARD, VERIFY_CASE_RUNNER};
+use crate::verification_case_catalog::{VERIFY_CASE_GUARD, VERIFY_CASE_RUNNER};
 
 type Map<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
@@ -35,12 +35,12 @@ fn dispatch(step: &Node<'_>, execute: bool) -> Result<(), String> {
         exact.extend([
             ("name", "Execute only the selected diagnostic case"),
             ("id", "diagnostic"),
-            ("run", "cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- execute"),
+            ("run", "cargo run --locked --offline -p cockpit-cli --bin cockpit-verification-dispatch -- execute"),
         ]);
     } else {
         exact.extend([
             ("name", "Admit exact diagnostic request"),
-            ("run", "cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- admit"),
+            ("run", "cargo run --locked --offline -p cockpit-cli --bin cockpit-verification-dispatch -- admit"),
         ]);
     }
     shape(step, &exact, &["env"])?;
@@ -55,6 +55,7 @@ fn dispatch(step: &Node<'_>, execute: bool) -> Result<(), String> {
         ("REQUEST_SOURCE_SHA", "${{ inputs.source_sha }}"),
         ("REQUEST_PLATFORM", "${{ inputs.platform }}"),
         ("REQUEST_CASE", "${{ inputs.case }}"),
+        ("REQUEST_EXACT", "${{ inputs.exact }}"),
     ];
     if execute {
         env.push(("CANDIDATE_ROOT", "${{ github.workspace }}/candidate"));
@@ -80,33 +81,27 @@ pub fn validate_verification_dispatch_workflow(source: &str) -> Result<(), Strin
     let dispatch_event = field(on, "workflow_dispatch")?.map()?;
     shape(dispatch_event, &[], &["inputs"])?;
     let inputs = field(dispatch_event, "inputs")?.map()?;
-    shape(inputs, &[], &["source_sha", "platform", "case"])?;
-    shape(
-        field(inputs, "source_sha")?.map()?,
-        &[("type", "string"), ("required", "true")],
-        &["description"],
-    )?;
-    for (key, expected) in [
-        ("platform", vec!["linux", "windows", "macos"]),
-        (
-            "case",
-            VERIFICATION_CASES.iter().map(|case| case.id).collect(),
-        ),
-    ] {
-        let item = field(inputs, key)?.map()?;
+    shape(inputs, &[], &["source_sha", "platform", "case", "exact"])?;
+    for key in ["source_sha", "case", "exact"] {
         shape(
-            item,
-            &[("type", "choice"), ("required", "true")],
-            &["description", "options"],
+            field(inputs, key)?.map()?,
+            &[("type", "string"), ("required", "true")],
+            &["description"],
         )?;
-        let actual = field(item, "options")?
-            .seq()?
-            .iter()
-            .map(Node::scalar)
-            .collect::<Result<Vec<_>, _>>()?;
-        if actual != expected {
-            return Err("verification options differ from the trusted catalog".into());
-        }
+    }
+    let platform = field(inputs, "platform")?.map()?;
+    shape(
+        platform,
+        &[("type", "choice"), ("required", "true")],
+        &["description", "options"],
+    )?;
+    let actual = field(platform, "options")?
+        .seq()?
+        .iter()
+        .map(Node::scalar)
+        .collect::<Result<Vec<_>, _>>()?;
+    if actual != ["linux", "windows", "macos"] {
+        return Err("verification options differ from the trusted platforms".into());
     }
     let jobs = field(workflow, "jobs")?.map()?;
     shape(jobs, &[], &["verify"])?;

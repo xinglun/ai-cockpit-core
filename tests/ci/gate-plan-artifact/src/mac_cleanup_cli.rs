@@ -24,17 +24,14 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
     Ok(state.finalize().into())
 }
 
-fn scope() -> Result<Vec<String>> {
-    let inputs = [
-        "GITHUB_SHA",
-        "GITHUB_WORKFLOW_SHA",
-        "GITHUB_RUN_ID",
-        "GITHUB_RUN_ATTEMPT",
-    ];
-    let values = inputs
-        .into_iter()
-        .map(env::var)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+fn scope(diagnostic_candidate: Option<&str>) -> Result<Vec<String>> {
+    let mut values = vec![match diagnostic_candidate {
+        Some(candidate) => candidate.to_owned(),
+        None => env::var("GITHUB_SHA")?,
+    }];
+    for name in ["GITHUB_WORKFLOW_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"] {
+        values.push(env::var(name)?);
+    }
     ensure!(
         values[..2].iter().all(|s| s.len() == 40
             && s.bytes()
@@ -68,7 +65,24 @@ fn scope() -> Result<Vec<String>> {
 
 pub(super) fn run(seal: bool, args: impl Iterator<Item = OsString>) -> Result<i32> {
     ensure!(args.count() == 0, "unexpected Mac cleanup CLI arguments");
-    let bound = scope()?;
+    run_bound(seal, None)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn run_test_only(seal: bool, mut args: impl Iterator<Item = OsString>) -> Result<i32> {
+    let head = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .context("missing exact Mac tests-only cleanup source")?;
+    ensure!(
+        args.next().is_none(),
+        "unexpected Mac tests-only cleanup arguments"
+    );
+    run_bound(seal, Some(&head))
+}
+
+fn run_bound(seal: bool, diagnostic_candidate: Option<&str>) -> Result<i32> {
+    let bound = scope(diagnostic_candidate)?;
     let workspace = Path::new(&bound[4]);
     let target = workspace.join("target/debug").canonicalize()?;
     ensure!(
@@ -78,7 +92,11 @@ pub(super) fn run(seal: bool, args: impl Iterator<Item = OsString>) -> Result<i3
     let binary = target.join("ai-cockpit");
     let receipt = PathBuf::from(env::var_os("RUNNER_TEMP").context("RUNNER_TEMP missing")?)
         .canonicalize()?
-        .join("mac-cleanup-cli.json");
+        .join(if diagnostic_candidate.is_some() {
+            "mac-cleanup-cli-test-only.json"
+        } else {
+            "mac-cleanup-cli.json"
+        });
     finish(seal, &receipt, &binary, &bound)?;
     Ok(0)
 }

@@ -6,6 +6,8 @@ pub mod handoff;
 pub mod manifest;
 pub mod provider;
 pub mod published_predecessor;
+pub mod release_native_test_lane;
+
 pub mod recovery;
 pub mod resume;
 pub mod sbom;

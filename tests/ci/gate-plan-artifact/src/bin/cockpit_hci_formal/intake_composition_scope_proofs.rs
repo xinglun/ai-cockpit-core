@@ -96,6 +96,9 @@ pub(super) const COMPOSITION_TARGET_OBSERVATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/collaboration/composition_target_observation.rs",
     "crates/cockpit-repository/src/collaboration/composition_target_observation/rule.rs",
     "crates/cockpit-repository/src/collaboration/outcome_publication_tests.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source/paired_coordination.rs",
+    "crates/cockpit-cli/src/repository_gate_report/diagnostic.rs",
+    "crates/cockpit-cli/src/cross_wi_acceptance.rs",
 ];
 
 pub(super) const TOPOLOGY_PAIR_COMPLETION: ProofRegistration = ProofRegistration {

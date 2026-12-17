@@ -13,20 +13,13 @@ on:
         required: true
         options: [linux, windows, macos]
       case:
-        description: 'One registered fixture; not ordinary CI or Release'
-        type: choice
+        description: 'Exact regression ID from the committed Gate manifest'
+        type: string
         required: true
-        options:
-          - linux-cross-wi
-          - windows-native-capacity
-          - windows-mixed-summary-cut
-          - windows-mixed-checkpoint
-          - macos-cache-native
-          - macos-child-rss
-          - release-windows-zip
-          - release-macos-formula
-          - release-linux-source-archive
-          - release-linux-predecessor
+      exact:
+        description: 'One complete registered Rust test name'
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -62,7 +55,8 @@ jobs:
           REQUEST_SOURCE_SHA: ${{ inputs.source_sha }}
           REQUEST_PLATFORM: ${{ inputs.platform }}
           REQUEST_CASE: ${{ inputs.case }}
-        run: cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- admit
+          REQUEST_EXACT: ${{ inputs.exact }}
+        run: cargo run --locked --offline -p cockpit-cli --bin cockpit-verification-dispatch -- admit
       - name: Checkout exact same-repository candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -85,7 +79,8 @@ jobs:
           REQUEST_SOURCE_SHA: ${{ inputs.source_sha }}
           REQUEST_PLATFORM: ${{ inputs.platform }}
           REQUEST_CASE: ${{ inputs.case }}
-        run: cargo run --locked --offline -p cockpit-verification --bin cockpit-verification-dispatch -- execute
+          REQUEST_EXACT: ${{ inputs.exact }}
+        run: cargo run --locked --offline -p cockpit-cli --bin cockpit-verification-dispatch -- execute
       - name: Retain diagnostic evidence only
         if: always() && steps.diagnostic.outputs.diagnostic_available == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

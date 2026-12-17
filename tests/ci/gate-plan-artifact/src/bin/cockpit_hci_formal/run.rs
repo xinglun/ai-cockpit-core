@@ -10,6 +10,46 @@ pub(super) fn require_verifier_host(os: &str, arch: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn validate_bound_proof_registration(
+    source: &Path,
+    revision: &str,
+    files: &BTreeMap<String, String>,
+    manifest: &Value,
+    deadline: Deadline,
+) -> Result<()> {
+    let roots = committed_proof_roots_until(source, revision, deadline)?;
+    validate_bound_proof_registration_with_roots(source, files, manifest, &roots)
+}
+
+pub(super) fn validate_bound_proof_registration_with_roots(
+    source: &Path,
+    files: &BTreeMap<String, String>,
+    manifest: &Value,
+    roots: &BTreeSet<String>,
+) -> Result<()> {
+    validate_registration_inventory(
+        manifest,
+        roots,
+        GATES,
+        PROOF_IMPACT,
+        BOUND_FILES,
+    )?;
+    let findings = PROOF_IMPACT
+        .iter()
+        .filter_map(|(_, proof, _)| {
+            super::negative_coverage::validate_bound_root(source, files, proof)
+                .err()
+                .map(|error| format!("{}: {error:#}", proof.path))
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        findings.is_empty(),
+        "formal negative coverage:\n{}",
+        findings.join("\n")
+    );
+    Ok(())
+}
+
 pub(super) fn run() -> Result<()> {
     let step_deadline = Deadline::after(Duration::from_secs(600));
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -75,23 +115,7 @@ pub(super) fn run() -> Result<()> {
         })?;
     progress.bind_verified_source(json!(files), plan["receiptDigest"].clone());
     progress.phase("registration", MANIFEST, |deadline| {
-        validate_registration_inventory(
-            &manifest,
-            &committed_proof_roots_until(&source, revision, deadline)?,
-            GATES,
-            PROOF_IMPACT,
-            BOUND_FILES,
-        )?;
-        let findings = PROOF_IMPACT
-            .iter()
-            .filter_map(|(_, proof, _)| {
-                super::negative_coverage::validate_bound_root(&source, &files, proof)
-                    .err()
-                    .map(|error| format!("{}: {error:#}", proof.path))
-            })
-            .collect::<Vec<_>>();
-        ensure!(findings.is_empty(), "formal negative coverage:\n{}", findings.join("\n"));
-        Ok(())
+        validate_bound_proof_registration(&source, revision, &files, &manifest, deadline)
     })?;
     let native_impact = match (route, quality.as_ref()) {
         (Route::Quality, Some(quality)) =>

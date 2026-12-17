@@ -24,6 +24,8 @@ pub(crate) fn resolve_shadow_command(arguments: impl IntoIterator<Item = OsStrin
 
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) use candidate::shadow_command;
+#[cfg(target_os = "linux")]
+pub(crate) use candidate::validate_committed_checkout_manifest;
 
 #[cfg(windows)]
 pub(crate) fn validate_hosted_registration(manifest: &GateManifest) -> Result<()> {
@@ -343,7 +345,37 @@ fn discover_tests(root: &Path, directory: &Path, required: &mut BTreeSet<OsStrin
     Ok(())
 }
 
-const RELEASE_WORKFLOW_POLICY_COMMAND: &[&str] = &[
+pub(crate) const PROMOTION_CHECK_ALL_COMMAND: &[&str] = &[
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "--quiet",
+    "-p",
+    "cockpit-repository",
+    "--bin",
+    "cockpit-promotion-evidence-input",
+    "--",
+    ".",
+    "--check-all",
+];
+
+pub(crate) const RELEASE_GATE_SOURCE_POLICY_COMMAND: &[&str] = &[
+    "cargo",
+    "run",
+    "--quiet",
+    "--locked",
+    "-p",
+    "cockpit-cli",
+    "--bin",
+    "cockpit-release",
+    "--",
+    "release-gate-source-policy",
+    "--repo",
+    ".",
+];
+
+pub(crate) const RELEASE_WORKFLOW_POLICY_COMMAND: &[&str] = &[
     "cargo",
     "run",
     "--quiet",

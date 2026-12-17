@@ -280,7 +280,10 @@ fn native_event_metadata_regression() -> Result<(), String> {
     ordinary_event_cases::check_pull_request_events(&source, &fixtures, &workspace_root)?;
     provider_event_cases::check_provider_event_cases(&source, &fixtures, &workspace_root)?;
 
-    println!("native release-tag, push and pull-request governance regression passed");
+    println!(
+        "{}",
+        cockpit_verification::gate_plan::NATIVE_GOVERNANCE_EVENT_METADATA_COMPLETED
+    );
     Ok(())
 }
 

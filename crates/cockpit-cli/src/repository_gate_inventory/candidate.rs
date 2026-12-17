@@ -152,12 +152,11 @@ pub(super) fn read_checkout_manifest(repo: &Path, requested: Option<&Path>) -> R
     fs::read(path).context("read candidate gate manifest")
 }
 
-pub(super) fn validate_checkout(
+pub(crate) fn validate_committed_checkout_manifest(
     repo: &Path,
+    expected_head: &str,
     manifest_bytes: &[u8],
-    manifest: &GateManifest,
-    route: &GatePlan,
-) -> Result<Vec<PlannedGate>> {
+) -> Result<(PathBuf, String)> {
     let repo = repo.canonicalize().context("resolve candidate checkout")?;
     let root = crate::run_git_bytes(&repo, &["rev-parse".into(), "--show-toplevel".into()])?;
     let root = Path::new(std::str::from_utf8(&root)?.trim_end_matches(['\r', '\n']))
@@ -169,7 +168,7 @@ pub(super) fn validate_checkout(
     );
     let head = crate::resolve_git_revision(&repo, "HEAD")?;
     ensure!(
-        head == route.head_revision,
+        head == expected_head,
         "candidate route headRevision does not match checkout HEAD"
     );
     let status = crate::run_git_bytes(
@@ -190,6 +189,17 @@ pub(super) fn validate_checkout(
         committed == manifest_bytes && read_checkout_manifest(&repo, None)? == manifest_bytes,
         "candidate manifestDigest does not match the committed gate manifest"
     );
+    Ok((repo, head))
+}
+
+pub(super) fn validate_checkout(
+    repo: &Path,
+    manifest_bytes: &[u8],
+    manifest: &GateManifest,
+    route: &GatePlan,
+) -> Result<Vec<PlannedGate>> {
+    let (repo, head) =
+        validate_committed_checkout_manifest(repo, &route.head_revision, manifest_bytes)?;
     let base = crate::resolve_git_revision(&repo, &route.base_revision)?;
     let changed_paths = crate::git_changed_paths(&repo, &base, &head)?;
     let contract = route

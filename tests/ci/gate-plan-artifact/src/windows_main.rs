@@ -11,6 +11,10 @@ mod windows_native_checks;
 #[cfg(any(target_os = "windows", test))]
 mod windows_native_runner;
 
+#[cfg(target_os = "windows")]
+#[path = "../../../../crates/cockpit-verification/src/execution/windows_owned_process.rs"]
+pub mod windows_owned_process;
+
 fn main() {
     #[cfg(any(target_os = "windows", test))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run-local-suites")) {
@@ -19,6 +23,43 @@ fn main() {
             std::process::exit(2);
         }
         match windows_native_runner::run() {
+            Ok(()) => std::process::exit(0),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--observe-native-test-only"))
+    {
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        let [repository, scratch, head, tree, suite_budget_seconds] = args.as_slice() else {
+            eprintln!(
+                "test-only observation requires repository, scratch, exact head/tree and reviewed Windows suite budget"
+            );
+            std::process::exit(2);
+        };
+        let (Some(head), Some(tree)) = (head.to_str(), tree.to_str()) else {
+            std::process::exit(2);
+        };
+        let Some(seconds) = suite_budget_seconds
+            .to_str()
+            .and_then(|value| value.parse::<u64>().ok())
+        else {
+            eprintln!(
+                "test-only Windows suite budget must be a positive integer number of seconds"
+            );
+            std::process::exit(2);
+        };
+        match windows_native_runner::observe_test_only(
+            std::path::Path::new(repository),
+            std::path::Path::new(scratch),
+            head,
+            tree,
+            seconds,
+        ) {
             Ok(()) => std::process::exit(0),
             Err(error) => {
                 eprintln!("{error:#}");

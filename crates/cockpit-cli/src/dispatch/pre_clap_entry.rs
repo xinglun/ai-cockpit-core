@@ -62,6 +62,7 @@ entries! {
     StagePlatformRelease => "__stage-platform-release", RecoveryOrWrite, BoundaryEvidencePending;
     ResolveWorkItem => "__resolve-work-item", MayExecuteOrWrite, BoundaryEvidencePending;
     ReleaseSourceQualityPreflight => "__release-source-quality-preflight", MayExecuteOrWrite, BoundaryEvidencePending;
+    ReleaseTestsSourceDiagnostic => "__release-tests-source-diagnostic", SupervisedExecution, BoundaryEvidencePending;
     ExportWorkflowReleasePlan => "__export-workflow-release-plan", MayExecuteOrWrite, BoundaryEvidencePending;
     WriteReleaseLifecycleHandoff => "__write-release-lifecycle-handoff", RecoveryOrWrite, BoundaryEvidencePending;
     SelectHistoricalGateRunner => "__select-historical-gate-runner", MayExecuteOrWrite, BoundaryEvidencePending;

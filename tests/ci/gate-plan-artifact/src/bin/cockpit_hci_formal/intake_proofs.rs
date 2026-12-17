@@ -570,6 +570,8 @@ const LOCAL_GATE_STOP_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/local_repository_gates/gate_stop_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
     "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source/paired_coordination.rs",
 ];
 
 const VERIFICATION_RETAINED_GENERATION: ProofRegistration = ProofRegistration {
@@ -896,6 +898,7 @@ const PROTECTED_ARCHIVE_SETTLEMENT_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
     "crates/cockpit-interface/src/interface_description.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source/paired_coordination.rs",
 ];
 
 const RETAINED_VERIFY_INTAKE: ProofRegistration = ProofRegistration {
@@ -2198,6 +2201,7 @@ pub(super) const MIXED_GOVERNANCE_PUBLICATION_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/tests/mixed_governance_controls_boundary.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source/paired_coordination.rs",
 ];
 
 pub(super) const ACCEPTANCE_CONTROL_BINDING: ProofRegistration = ProofRegistration {
@@ -2313,12 +2317,19 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
 
 const OPTIONAL_VERIFICATION_DISPATCH: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-verification/tests/formal/verification_dispatch_admission.rs",
-    positive: "verification_dispatch_admission::dispatch_requires_trusted_main_owner_sha_and_native_case",
+    positive: "verification_dispatch_admission::dispatch_requires_trusted_main_owner_sha_and_native_request",
     negative: "verification_dispatch_admission::a_foreign_triggering_actor_cannot_dispatch",
     assertion: "assert(allowed)",
 };
 const OPTIONAL_VERIFICATION_DISPATCH_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/verification_dispatch_rule.rs",
-    "crates/cockpit-verification/src/bin/cockpit-verification-dispatch.rs",
+    "crates/cockpit-cli/src/bin/cockpit-verification-dispatch.rs",
+    "crates/cockpit-cli/src/bin/verification_dispatch_source/mod.rs",
+    "crates/cockpit-verification/src/committed_gate_manifest.rs",
+    "crates/cockpit-verification/src/diagnostic_case_projection.rs",
+    "crates/cockpit-verification/src/diagnostic_case_authority_rule.rs",
+    "crates/cockpit-verification/src/gate_plan.rs",
+    "crates/cockpit-git/src/exact_blob_batch.rs",
+    "tests/ci/repository_gate_manifest.json",
     ".github/workflows/verification-ci.yml",
 ];

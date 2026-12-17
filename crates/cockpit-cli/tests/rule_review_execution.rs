@@ -78,9 +78,10 @@ fn run(repo: &Path, args: &[&str]) -> Output {
 
 fn run_without_fixture_git_config() -> bool {
     let expected_global = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    if std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() != Ok("1")
-        || std::env::var("GIT_CONFIG_GLOBAL").as_deref() != Ok(expected_global)
-    {
+    let fixture_config = std::env::var("GIT_CONFIG_NOSYSTEM").as_deref() == Ok("1")
+        && std::env::var("GIT_CONFIG_GLOBAL").as_deref() == Ok(expected_global);
+    let fixture_file_transport = std::env::var("GIT_ALLOW_PROTOCOL").as_deref() == Ok("file");
+    if !fixture_config && !fixture_file_transport {
         return false;
     }
 
@@ -93,9 +94,15 @@ fn run_without_fixture_git_config() -> bool {
         .env("COCKPIT_TEST_BOUNDED_PIPE_TRACE", "1")
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
-        .env("XDG_CONFIG_HOME", home.path())
-        .env_remove("GIT_CONFIG_NOSYSTEM")
-        .env_remove("GIT_CONFIG_GLOBAL");
+        .env("XDG_CONFIG_HOME", home.path());
+    if fixture_config {
+        child
+            .env_remove("GIT_CONFIG_NOSYSTEM")
+            .env_remove("GIT_CONFIG_GLOBAL");
+    }
+    if fixture_file_transport {
+        child.env_remove("GIT_ALLOW_PROTOCOL");
+    }
     let output = cockpit_git::with_observation_deadline(
         std::time::Instant::now() + std::time::Duration::from_secs(300),
         || cockpit_git::observation_output(child),

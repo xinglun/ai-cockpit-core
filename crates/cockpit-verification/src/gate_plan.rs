@@ -14,6 +14,12 @@ pub use crate::gate_wire_schema::{
 pub const GATE_PLAN_FAILURE_EXIT_CODE: i32 = 2;
 pub const PROFILES: [&str; 3] = ["light", "standard", "strict"];
 pub const STAGES: [&str; 5] = ["task", "pre_ci", "pull_request", "merge", "release"];
+pub const NATIVE_GOVERNANCE_EVENT_METADATA_GATE_ID: &str =
+    "ci_governance_integrity_native_event_metadata_regression";
+
+pub const NATIVE_GOVERNANCE_EVENT_METADATA_COMPLETED: &str =
+    "native release-tag, push and pull-request governance regression passed";
+
 pub const GATE_EVIDENCE_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
 
 pub fn read_bounded_gate_evidence(reader: impl std::io::Read) -> std::io::Result<Vec<u8>> {
@@ -113,6 +119,8 @@ pub struct GateManifest {
     pub gates: Vec<GateDefinition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pre_push_regressions: Vec<PrePushRegression>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostic_cases: Vec<crate::diagnostic_case_projection::RegisteredDiagnosticCase>,
     #[serde(default, skip_serializing_if = "ProfilePatterns::is_empty")]
     pub path_profiles: ProfilePatterns,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1001,6 +1009,7 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     };
+    crate::diagnostic_case_projection::validate_registered_cases(manifest)?;
     let mut pre_push_ids = BTreeSet::new();
     for regression in &manifest.pre_push_regressions {
         if !identifier(&regression.id)
@@ -1019,7 +1028,7 @@ pub fn validate_manifest(manifest: &GateManifest) -> Result<(), GatePlanError> {
                     && regression.manifest_path.is_none()
                     && regression.exact_tests.is_empty()
                     && manifest.gates.iter().any(|gate| {
-                        gate.id == "ci_governance_integrity_native_event_metadata_regression"
+                        gate.id == NATIVE_GOVERNANCE_EVENT_METADATA_GATE_ID
                             && gate
                                 .command
                                 .first()
@@ -1605,6 +1614,35 @@ pub fn validate_full_release_inventory(
     Ok(())
 }
 
+pub fn registered_full_release_native_gates<'a>(
+    manifest: &'a GateManifest,
+    route: &GatePlan,
+    operating_system: &str,
+) -> Result<Vec<&'a GateDefinition>, GatePlanError> {
+    validate_full_release_inventory(manifest, route)?;
+    let inventory = manifest
+        .gates
+        .iter()
+        .map(|gate| (gate.id.as_str(), gate))
+        .collect::<BTreeMap<_, _>>();
+    route
+        .execution_order
+        .iter()
+        .try_fold(Vec::new(), |mut native, id| {
+            let gate = inventory
+                .get(id.as_str())
+                .ok_or(GatePlanError::PlanMismatch)?;
+            if gate
+                .native_evidence
+                .iter()
+                .any(|role| role.platform.as_os() == operating_system)
+            {
+                native.push(*gate);
+            }
+            Ok(native)
+        })
+}
+
 pub fn list_gate_profile(
     manifest: &GateManifest,
     profile: &str,
@@ -2046,6 +2084,7 @@ mod tests {
                 },
             ],
             pre_push_regressions: Vec::new(),
+            diagnostic_cases: Vec::new(),
             path_profiles: ProfilePatterns {
                 light: vec!["docs/**".into()],
                 standard: vec!["src/**".into()],
@@ -2173,7 +2212,7 @@ mod tests {
         let expected = manifest
             .gates
             .iter()
-            .find(|gate| gate.id == "ci_governance_integrity_native_event_metadata_regression")
+            .find(|gate| gate.id == NATIVE_GOVERNANCE_EVENT_METADATA_GATE_ID)
             .unwrap();
         let mut declaration = serde_json::from_value::<PrePushRegression>(fixture).unwrap();
         assert!(

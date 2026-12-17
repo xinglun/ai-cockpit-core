@@ -1387,75 +1387,6 @@ pub(super) fn terminate_descendants(child_id: u32) {
 pub(super) fn terminate_descendants(_child_id: u32) {}
 
 #[cfg(windows)]
-pub struct WindowsProcessTree(pub(super) windows_sys::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl WindowsProcessTree {
-    pub(super) fn attach(child: &std::process::Child) -> Option<Self> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
-        };
-
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return None;
-        }
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let configured = unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                std::mem::size_of_val(&limits) as u32,
-            )
-        };
-        let assigned = configured != 0
-            && unsafe { AssignProcessToJobObject(job, child.as_raw_handle().cast()) } != 0;
-        if assigned {
-            Some(Self(job))
-        } else {
-            unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(job);
-            }
-            None
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for WindowsProcessTree {
-    fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::Foundation::CloseHandle(self.0);
-        }
-    }
-}
-
-#[cfg(windows)]
-pub fn spawn_owned_windows_command(
-    command: &mut std::process::Command,
-) -> std::io::Result<(std::process::Child, WindowsProcessTree)> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
-    let mut child = command.creation_flags(CREATE_SUSPENDED).spawn()?;
-    let tree = WindowsProcessTree::attach(&child);
-    match tree {
-        Some(tree) if resume_suspended_process(&child) => Ok((child, tree)),
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(std::io::Error::other(
-                "could not start an owned Windows command",
-            ))
-        }
-    }
-}
-
-#[cfg(windows)]
 pub fn wait_owned_windows_command(
     command: &mut std::process::Command,
     interrupted: impl Fn() -> bool,
@@ -1547,50 +1478,6 @@ pub fn output_owned_windows_command(
             stderr,
         })
     })
-}
-
-#[cfg(windows)]
-pub(super) fn resume_suspended_process(child: &std::process::Child) -> bool {
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
-                Thread32Next,
-            },
-            Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
-        },
-    };
-
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return false;
-    }
-    let mut entry = THREADENTRY32 {
-        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
-        ..THREADENTRY32::default()
-    };
-    let mut found = false;
-    let mut next = unsafe { Thread32First(snapshot, &raw mut entry) } != 0;
-    while next {
-        if entry.th32OwnerProcessID == child.id() {
-            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
-            if !thread.is_null() {
-                let previous_suspend_count = unsafe { ResumeThread(thread) };
-                unsafe { CloseHandle(thread) };
-                if previous_suspend_count == 1 {
-                    found = true;
-                    break;
-                }
-                if previous_suspend_count != 0 && previous_suspend_count != u32::MAX {
-                    break;
-                }
-            }
-        }
-        next = unsafe { Thread32Next(snapshot, &raw mut entry) } != 0;
-    }
-    unsafe { CloseHandle(snapshot) };
-    found
 }
 
 #[cfg(unix)]

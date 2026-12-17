@@ -499,6 +499,10 @@ pub(crate) fn write_report_bytes_atomically(path: &Path, payload: &[u8]) -> Resu
     result
 }
 
+pub(crate) fn governance_finding_blocks(finding: &Value) -> bool {
+    finding.get("severity").and_then(Value::as_str) == Some("error")
+}
+
 pub(crate) fn finalize_governance_integrity_report(
     request: GovernanceIntegrityRequest,
 ) -> Result<i32> {
@@ -542,7 +546,7 @@ pub(crate) fn finalize_governance_integrity_report(
     });
     let blocking_findings = findings
         .iter()
-        .filter(|finding| finding.get("severity").and_then(Value::as_str) == Some("error"))
+        .filter(|finding| governance_finding_blocks(finding))
         .collect::<Vec<_>>();
     let failed = !blocking_findings.is_empty();
     let mut report = json!({

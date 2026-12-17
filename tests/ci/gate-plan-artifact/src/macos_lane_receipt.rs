@@ -406,22 +406,33 @@ fn check_receipt(receipt: &Value, plan_bytes: &[u8], inventory: &Value, lane: &s
     Ok(())
 }
 
-pub(super) fn aggregate(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<i32> {
+pub(super) fn aggregate(
+    test_only: bool,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<i32> {
+    let diagnostic_source = if test_only {
+        Some(
+            args.next()
+                .and_then(|arg| arg.into_string().ok())
+                .context("missing Mac tests-only aggregation source")?,
+        )
+    } else {
+        None
+    };
     let input = PathBuf::from(args.next().context("missing trusted Mac inventory")?);
     let receipts = PathBuf::from(args.next().context("missing Mac receipt directory")?);
     ensure!(args.next().is_none(), "unexpected Mac aggregate arguments");
     let inventory = json_file(&input)?;
     let scope = &inventory["binding"]["scope"];
     verify_head(scope)?;
-    for (var, field) in [
-        ("GITHUB_SHA", "source"),
-        ("GITHUB_WORKFLOW_SHA", "workflow"),
-    ] {
-        ensure!(
-            env::var(var).ok().as_deref() == scope[field].as_str() && scope[field].is_string(),
-            "Mac aggregate trusted Git scope differs"
-        );
-    }
+    let source = diagnostic_source.or_else(|| env::var("GITHUB_SHA").ok());
+    ensure!(
+        source.as_deref() == scope["source"].as_str()
+            && scope["source"].is_string()
+            && env::var("GITHUB_WORKFLOW_SHA").ok().as_deref() == scope["workflow"].as_str()
+            && scope["workflow"].is_string(),
+        "Mac aggregate trusted Git scope differs"
+    );
     for (var, field) in [("GITHUB_RUN_ID", "run"), ("GITHUB_RUN_ATTEMPT", "attempt")] {
         ensure!(
             env::var(var).ok().and_then(|v| v.parse::<u64>().ok()) == scope[field].as_u64()
@@ -429,11 +440,13 @@ pub(super) fn aggregate(mut args: impl Iterator<Item = std::ffi::OsString>) -> R
             "Mac aggregate run scope differs"
         );
     }
-    ensure!(
-        env::var("MAC_MATRIX_RESULT").as_deref() == Ok("success")
-            && env::var("MAC_CLEANUP_STEP_OUTCOME").as_deref() == Ok("success"),
-        "Mac suite or explicit ignored cleanup did not pass"
-    );
+    if !test_only {
+        ensure!(
+            env::var("MAC_MATRIX_RESULT").as_deref() == Ok("success")
+                && env::var("MAC_CLEANUP_STEP_OUTCOME").as_deref() == Ok("success"),
+            "Mac suite or explicit ignored cleanup did not pass"
+        );
+    }
     let expected_files = LANES
         .iter()
         .flat_map(|lane| [format!("{lane}.receipt.json"), format!("{lane}.plan.json")])
@@ -474,10 +487,17 @@ pub(super) fn aggregate(mut args: impl Iterator<Item = std::ffi::OsString>) -> R
         native == keyset(&json!(expected))?,
         "Mac native aggregate does not cover entire inventory"
     );
-    eprintln!(
-        "Mac aggregate verified {} exact native targets, all Rustdoc packages, and explicit ignored cleanup",
-        native.len()
-    );
+    if test_only {
+        eprintln!(
+            "Mac tests-only aggregate observed {} native targets and all Rustdoc packages; parent must verify actual cleanup terminal",
+            native.len()
+        );
+    } else {
+        eprintln!(
+            "Mac aggregate verified {} exact native targets, all Rustdoc packages, and explicit ignored cleanup",
+            native.len()
+        );
+    }
     Ok(0)
 }
 

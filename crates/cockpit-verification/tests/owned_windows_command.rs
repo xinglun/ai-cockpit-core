@@ -62,3 +62,52 @@ fn owned_capture_preserves_output_when_not_interrupted() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("owned command completed"));
 }
+
+#[test]
+fn one_absolute_cutoff_stops_owned_child_and_prevents_next_launch() {
+    use cockpit_verification::windows_owned_process::{
+        output_windows_command_until, wait_windows_command_until,
+    };
+    let fixture = tempfile::tempdir().unwrap();
+    let ready = fixture.path().join("ready");
+    let start = Instant::now();
+    let cutoff = start + Duration::from_secs(8);
+    let bound = std::num::NonZeroUsize::new(4096).unwrap();
+    let mut spinning = fixture_command("leader");
+    spinning.env(READY, &ready);
+    let error = output_windows_command_until(&mut spinning, cutoff, bound).unwrap_err();
+    assert!(
+        ready.is_file(),
+        "owned descendant did not reach its actual fixture wait"
+    );
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "cutoff only returned after the fixture's natural exit"
+    );
+    let late = fixture.path().join("late");
+    let mut next = fixture_command("holder");
+    next.env(READY, &late);
+    assert_eq!(
+        wait_windows_command_until(&mut next, cutoff)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert!(
+        !late.exists(),
+        "expired suite launched another Windows child"
+    );
+}
+
+#[test]
+fn native_git_probe_style_capture_refuses_a_truncated_stream() {
+    use cockpit_verification::windows_owned_process::output_windows_command_until;
+    let mut command = fixture_command("success");
+    let result = output_windows_command_until(
+        &mut command,
+        Instant::now() + Duration::from_secs(10),
+        std::num::NonZeroUsize::MIN,
+    );
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+}

@@ -1,10 +1,11 @@
 use super::windows_local_slots::{WindowsRole, execute};
-use super::windows_native_checks::{CHECKS, has_locked_cargo_options};
+use super::windows_native_checks::{has_locked_cargo_options, selected_local_windows_checks};
 use anyhow::{Context, Result, ensure};
 use std::ffi::OsString;
 use std::num::NonZeroUsize;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus, Output};
+use std::time::Instant;
 use std::{env, fs, thread};
 
 impl WindowsRole {
@@ -40,18 +41,65 @@ fn native_slots(cpu: usize, available_memory_mib: Option<u64>) -> NonZeroUsize {
     NonZeroUsize::new(by_cpu.min(by_memory)).unwrap_or(NonZeroUsize::MIN)
 }
 
-fn available_memory_mib() -> Option<u64> {
+fn memory_probe() -> Option<Command> {
     let shell = std::path::PathBuf::from(env::var_os("SystemRoot")?)
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let result = Command::new(shell)
-        .args(["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory"])
-        .output()
-        .ok()?;
+    let mut command = Command::new(shell);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory",
+    ]);
+    Some(command)
+}
+
+fn available_memory_mib(deadline: Option<Instant>) -> Option<u64> {
+    let result = match deadline {
+        None => memory_probe()?.output().ok()?,
+        Some(cutoff) => owned_probe(&mut memory_probe()?, cutoff).ok()?,
+    };
     if !result.status.success() {
         return None;
     }
     let value = String::from_utf8(result.stdout).ok()?;
     Some(value.trim().parse::<u64>().ok()? / 1024)
+}
+
+fn owned_probe(command: &mut Command, deadline: Instant) -> std::io::Result<Output> {
+    #[cfg(target_os = "windows")]
+    return super::windows_owned_process::output_windows_command_until(
+        command,
+        deadline,
+        NonZeroUsize::new(16 * 1024).expect("fixed Windows probe byte limit is nonzero"),
+    );
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (command, deadline);
+        Err(std::io::Error::other(
+            "native Windows probe requires a Windows host",
+        ))
+    }
+}
+
+fn run_registered_child(
+    command: &mut Command,
+    deadline: Option<Instant>,
+) -> std::io::Result<ExitStatus> {
+    let Some(cutoff) = deadline else {
+        return command.status();
+    };
+    #[cfg(target_os = "windows")]
+    return super::windows_owned_process::wait_windows_command_until(command, cutoff);
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (command, cutoff);
+        Err(std::io::Error::other(
+            "native Windows tests require a Windows host",
+        ))
+    }
 }
 
 fn ensure_current_git_source(repo: &Path) -> Result<()> {
@@ -101,70 +149,14 @@ pub(super) fn run() -> Result<()> {
         fs::symlink_metadata(&runner)?.is_file(),
         "missing pinned Windows warning runner"
     );
-    let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let slots = native_slots(cpu, available_memory_mib());
-    let cargo_jobs = OsString::from((cpu / slots.get()).max(1).to_string());
-    let diagnostics = target.join("ci-failure-diagnostics");
-    let observations = execute(&roles, slots, |shard, role| -> Result<()> {
-        let shard_root = scratch.path().join(format!("shard-{shard}"));
-        let role_temp = scratch.path().join(role.scratch_component());
-        fs::create_dir_all(&role_temp)?;
-        for check in CHECKS.iter().filter(|check| check.role == role) {
-            ensure!(
-                has_locked_cargo_options(check.arguments),
-                "Windows native check lost its exact Cargo dependency lock: {}",
-                check.name
-            );
-            let mut command = Command::new(&runner);
-            command.current_dir(&repo).arg("check-command");
-            if check.require_test_result {
-                command.arg("--require-test-result");
-            }
-            command
-                .args(["--", "cargo"])
-                .args(check.arguments.split_ascii_whitespace())
-                .env("CARGO_TARGET_DIR", shard_root.join("cargo-target"))
-                .env("CARGO_BUILD_JOBS", &cargo_jobs)
-                .env("TMP", &role_temp)
-                .env("TEMP", &role_temp)
-                .env("TMPDIR", &role_temp)
-                .env("CI_FAILURE_DIAGNOSTIC_DIR", &diagnostics)
-                .env(
-                    "CI_FAILURE_DIAGNOSTIC_SCOPE",
-                    format!("windows-{}", role.name()),
-                )
-                .env_remove("GIT_CONFIG_GLOBAL")
-                .env_remove("GIT_CONFIG_NOSYSTEM");
-            if check.isolate_git {
-                command
-                    .env("GIT_CONFIG_GLOBAL", "NUL")
-                    .env("GIT_CONFIG_NOSYSTEM", "1");
-            }
-            println!("Windows {}: {}", role.name(), check.name);
-            let result = command
-                .status()
-                .with_context(|| format!("could not start {}", check.name))?;
-            ensure!(
-                result.success(),
-                "Windows {}: {} failed ({result})",
-                role.name(),
-                check.name
-            );
-        }
-        Ok(())
-    })
-    .map_err(|reason| anyhow::anyhow!("Windows shard scheduling failed: {reason:?}"))?;
-    let mut failures = Vec::new();
-    for (role, result) in observations {
-        if let Err(reason) = result {
-            failures.push(format!("{}: {reason:#}", role.name()));
-        }
-    }
-    ensure!(
-        failures.is_empty(),
-        "Windows native suites failed:\n{}",
-        failures.join("\n")
-    );
+    execute_registered_windows_suites(
+        &repo,
+        scratch.path(),
+        &target.join("ci-failure-diagnostics"),
+        &runner,
+        &roles,
+        None,
+    )?;
     ensure_current_git_source(&repo)?;
     let current = super::windows_suite_aggregation::current_local_binding(&target)
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -187,6 +179,195 @@ pub(super) fn run() -> Result<()> {
             &receipt,
         )?;
     }
+    Ok(())
+}
+
+fn execute_registered_windows_suites(
+    repo: &Path,
+    scratch: &Path,
+    diagnostics: &Path,
+    runner: &Path,
+    roles: &[WindowsRole],
+    deadline: Option<Instant>,
+) -> Result<()> {
+    let test_only = deadline.is_some();
+    let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let slots = native_slots(cpu, available_memory_mib(deadline));
+    let cargo_jobs = OsString::from((cpu / slots.get()).max(1).to_string());
+    let observations = execute(roles, slots, |shard, role| -> Result<()> {
+        let shard_root = scratch.join(format!("shard-{shard}"));
+        let role_temp = scratch.join(role.scratch_component());
+        fs::create_dir_all(&role_temp)?;
+        for check in selected_local_windows_checks(test_only).filter(|check| check.role == role) {
+            ensure!(
+                has_locked_cargo_options(check.arguments),
+                "Windows native check lost its exact Cargo dependency lock: {}",
+                check.name
+            );
+            let mut command = Command::new(runner);
+            command.current_dir(repo).arg("check-command");
+            if check.require_test_result || (test_only && check.arguments.starts_with("test ")) {
+                command.arg("--require-test-result");
+            }
+            command
+                .args(["--", "cargo"])
+                .args(check.arguments.split_ascii_whitespace())
+                .env("CARGO_TARGET_DIR", shard_root.join("cargo-target"))
+                .env("CARGO_BUILD_JOBS", &cargo_jobs)
+                .env("TMP", &role_temp)
+                .env("TEMP", &role_temp)
+                .env("TMPDIR", &role_temp)
+                .env("CI_FAILURE_DIAGNOSTIC_DIR", diagnostics)
+                .env(
+                    "CI_FAILURE_DIAGNOSTIC_SCOPE",
+                    format!("windows-{}", role.name()),
+                )
+                .env_remove("GIT_CONFIG_GLOBAL")
+                .env_remove("GIT_CONFIG_NOSYSTEM");
+            if test_only {
+                command.env("CARGO_NET_OFFLINE", "true");
+            }
+            if check.isolate_git {
+                command
+                    .env("GIT_CONFIG_GLOBAL", "NUL")
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+            }
+            println!("Windows {}: {}", role.name(), check.name);
+            let result = run_registered_child(&mut command, deadline).with_context(|| {
+                if test_only {
+                    format!("owned Windows check did not complete: {}", check.name)
+                } else {
+                    format!("could not start {}", check.name)
+                }
+            })?;
+            ensure!(
+                result.success(),
+                "Windows {}: {} failed ({result})",
+                role.name(),
+                check.name
+            );
+        }
+        Ok(())
+    })
+    .map_err(|reason| anyhow::anyhow!("Windows shard scheduling failed: {reason:?}"))?;
+    let mut failures = Vec::new();
+    for (role, result) in observations {
+        if let Err(reason) = result {
+            failures.push(format!("{}: {reason:#}", role.name()));
+        }
+    }
+    ensure!(
+        failures.is_empty(),
+        "Windows native suites failed:\n{}",
+        failures.join("\n")
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn observe_test_only(
+    repo: &Path,
+    scratch: &Path,
+    head: &str,
+    tree: &str,
+    suite_budget_seconds: u64,
+) -> Result<()> {
+    ensure!(
+        cfg!(all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            target_env = "msvc"
+        )),
+        "Windows test-only suites require native x64 MSVC"
+    );
+    let approved_maximum =
+        u64::from(super::windows_native_checks::MAX_WINDOWS_NATIVE_SUITE_MINUTES) * 60;
+    ensure!(
+        (1..=approved_maximum).contains(&suite_budget_seconds),
+        "missing or out-of-policy reviewed Windows native suite budget"
+    );
+    let deadline = Instant::now()
+        .checked_add(std::time::Duration::from_secs(suite_budget_seconds))
+        .context("reviewed Windows suite budget cannot be represented")?;
+    let repo = repo.canonicalize()?;
+    let scratch = scratch.canonicalize()?;
+    ensure!(
+        !repo.starts_with(&scratch)
+            && !scratch.starts_with(&repo)
+            && repo == env::current_dir()?.canonicalize()?,
+        "Windows test scope requires separate local scratch"
+    );
+    let verify = || -> Result<()> {
+        let exact = |s: &str| {
+            s.len() == 40
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        ensure!(
+            exact(head) && exact(tree),
+            "Windows test scope requires exact commit and tree IDs"
+        );
+        let git = |args: &[&str]| -> Result<String> {
+            let mut command = Command::new("git");
+            command
+                .args(["--no-replace-objects", "--no-optional-locks"])
+                .args(args)
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_CONFIG_GLOBAL", "NUL")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&repo);
+            let result = owned_probe(&mut command, deadline)?;
+            ensure!(
+                result.status.success() && result.stderr.is_empty(),
+                "could not observe exact Windows test checkout"
+            );
+            Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+        };
+        ensure!(
+            Path::new(&git(&["rev-parse", "--show-toplevel"])?).canonicalize()? == repo
+                && git(&["rev-parse", "--verify", "HEAD"])? == head
+                && git(&["rev-parse", "--verify", "HEAD^{tree}"])? == tree
+                && git(&["status", "--porcelain=v1", "--untracked-files=no"])?.is_empty(),
+            "Windows tests-only source does not match its exact clean candidate"
+        );
+        Ok(())
+    };
+    ensure!(
+        !env::vars_os().any(|(key, _)| key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")),
+        "Git environment overrides are not accepted by the Windows tests-only entry"
+    );
+    verify()?;
+    let runner = env::current_exe()?.with_file_name("cockpit-ci-build-warning-runner.exe");
+    ensure!(
+        fs::symlink_metadata(&runner)?.is_file(),
+        "missing pinned Windows warning runner"
+    );
+    let scratch = tempfile::Builder::new().prefix("w").tempdir_in(scratch)?;
+    let roles = super::windows_suite_aggregation::all_suites()
+        .map(WindowsRole::parse)
+        .collect::<Result<Vec<_>>>()?;
+    execute_registered_windows_suites(
+        &repo,
+        scratch.path(),
+        &scratch.path().join("diagnostics"),
+        &runner,
+        &roles,
+        Some(deadline),
+    )?;
+    verify()?;
+    scratch.close()?;
+    ensure!(
+        Instant::now() < deadline,
+        "native Windows test-only cutoff expired"
+    );
+    println!(
+        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
+        roles.len(),
+        selected_local_windows_checks(true).count()
+    );
     Ok(())
 }
 
@@ -218,5 +399,35 @@ mod tests {
         assert_eq!(native_slots(8, Some(8191)).get(), 1);
         assert_eq!(native_slots(2, Some(16384)).get(), 1);
         assert_eq!(native_slots(8, Some(8192)).get(), 2);
+    }
+    #[test]
+    fn windows_deadline_fixtures_are_exact_and_stay_in_the_existing_test_only_boundary_role() {
+        let ordinary = selected_local_windows_checks(false).collect::<Vec<_>>();
+        let diagnostic = selected_local_windows_checks(true).collect::<Vec<_>>();
+        assert!(
+            ordinary.iter().map(|check| check.name).eq(diagnostic
+                .iter()
+                .take(ordinary.len())
+                .map(|check| check.name))
+        );
+        let [added] = &diagnostic[ordinary.len()..] else {
+            panic!("the deadline pair must have exactly one owned Windows boundary check");
+        };
+        assert_eq!(added.role, WindowsRole::Boundaries);
+        assert!(added.require_test_result);
+        assert!(added.arguments.split_ascii_whitespace().eq([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "cockpit-verification",
+            "--test",
+            "owned_windows_command",
+            "--",
+            "--exact",
+            "--test-threads=1",
+            "one_absolute_cutoff_stops_owned_child_and_prevents_next_launch",
+            "native_git_probe_style_capture_refuses_a_truncated_stream",
+        ]));
     }
 }

@@ -1,8 +1,17 @@
 use cockpit_core::Digest;
 use cockpit_verification::{
     VerificationCommand, VerificationExecutionRecord, VerificationReusePolicy,
-    cargo_suite_evidence, execute_bounded,
-    verification_case_catalog::{VERIFICATION_CASES, VerificationCase, VerificationPlatform},
+    cargo_suite_evidence,
+    diagnostic_case_projection::{
+        DiagnosticCaseRequest, DiagnosticSourceBinding, select_committed_diagnostic_case,
+    },
+    execute_bounded,
+    gate_plan::{NativeEvidencePlatform, NativeExecutionHost},
+    github_dispatch_observation::{
+        DiagnosticWorkflow, ManagedOwnerContext, full_workflow_revision, observe_owner_context,
+    },
+    verification_case_catalog::VerificationPlatform,
+    workflow_structure::validate_verification_dispatch_workflow,
 };
 use serde::Serialize;
 use std::{
@@ -12,12 +21,15 @@ use std::{
     process::ExitCode,
 };
 
-#[path = "../verification_dispatch_rule.rs"]
+mod verification_dispatch_source;
+use verification_dispatch_source::{read_committed_manifest, verify_exact_checkout};
+
+#[path = "../../../cockpit-verification/src/verification_dispatch_rule.rs"]
 mod verification_dispatch_rule;
 use verification_dispatch_rule::verification_dispatch_admissible;
 
 type Result<T> = std::result::Result<T, &'static str>;
-const CONTROLLER_WORKFLOW: &str = ".github/workflows/verification-ci.yml";
+const CONTROLLER_WORKFLOW: &str = DiagnosticWorkflow::SingleCaseCi.path();
 const FAMILY: &str = "verification_ci_diagnostic";
 const RESULT_FILE: &str = "verification-ci-diagnostic.json";
 const JOB_TIME_SECONDS: u64 = 875;
@@ -34,6 +46,7 @@ struct Request {
     candidate_sha: String,
     platform: String,
     case: String,
+    exact: String,
 }
 
 impl Request {
@@ -50,52 +63,44 @@ impl Request {
             candidate_sha: value("REQUEST_SOURCE_SHA")?,
             platform: value("REQUEST_PLATFORM")?,
             case: value("REQUEST_CASE")?,
+            exact: value("REQUEST_EXACT")?,
         })
     }
 
-    fn admit(&self, native: &str) -> Result<VerificationCase> {
-        let (owner, repo) = self
-            .repository
-            .split_once('/')
-            .ok_or("invalid_repository")?;
-        let known_repo_name = |part: &str| {
-            !part.is_empty()
-                && !matches!(part, "." | "..")
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    fn admit(&self, native: VerificationPlatform) -> Result<DiagnosticCaseRequest<'_>> {
+        let observed_route = observe_owner_context(
+            ManagedOwnerContext {
+                repository: &self.repository,
+                event: &self.event,
+                reference: &self.reference,
+                workflow_reference: &self.workflow_reference,
+                owner: &self.owner,
+                actor: &self.actor,
+                triggering_actor: &self.triggering_actor,
+            },
+            DiagnosticWorkflow::SingleCaseCi,
+            "main",
+        )
+        .ok_or("invalid_repository")?;
+        let platform = match native {
+            VerificationPlatform::Linux => NativeEvidencePlatform::Linux,
+            VerificationPlatform::Windows => NativeEvidencePlatform::Windows,
+            VerificationPlatform::Macos => NativeEvidencePlatform::Macos,
         };
-        let trusted_main = known_repo_name(owner)
-            && known_repo_name(repo)
-            && self.event == "workflow_dispatch"
-            && self.reference == "refs/heads/main"
-            && self.workflow_reference
-                == format!("{}/{CONTROLLER_WORKFLOW}@refs/heads/main", self.repository);
-        let current_owner =
-            owner == self.owner && self.actor == owner && self.triggering_actor == owner;
-        let native_case = VERIFICATION_CASES.iter().copied().find(|case| {
-            case.id == self.case
-                && case.platform.id() == native
-                && case.platform.id() == self.platform
-        });
+        let native_case = (self.platform == native.id())
+            .then(|| DiagnosticCaseRequest::exact_native(&self.case, &self.exact, platform))
+            .flatten();
         if !verification_dispatch_admissible!(
-            trusted_main,
-            current_owner,
-            full_sha(&self.workflow_sha) && full_sha(&self.candidate_sha),
+            observed_route.matches_workflow_route,
+            observed_route.matches_owner,
+            full_workflow_revision(&self.workflow_sha)
+                && full_workflow_revision(&self.candidate_sha),
             native_case.is_some()
         ) {
             return Err("dispatch_not_admitted");
         }
-        native_case.ok_or("case_not_registered_for_host")
+        native_case.ok_or("case_request_not_native")
     }
-}
-
-fn full_sha(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && value.bytes().any(|b| b != b'0')
 }
 
 fn value(key: &str) -> Result<String> {
@@ -211,10 +216,18 @@ fn git(cwd: &Path, argv: &[&str]) -> Result<String> {
         "verification_git_read",
         cwd,
         &executable("git")?,
-        std::iter::once("--no-optional-locks")
-            .chain(argv.iter().copied())
-            .map(str::to_owned)
-            .collect(),
+        [
+            "--no-optional-locks",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ]
+        .into_iter()
+        .chain(argv.iter().copied())
+        .map(str::to_owned)
+        .collect(),
         environment(),
         10,
     )?;
@@ -244,17 +257,6 @@ fn decode(value: &str) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| "non_utf8_capture")
 }
 
-fn verify_exact_checkout(root: &Path, expected: &str) -> Result<()> {
-    let reported = PathBuf::from(git(root, &["rev-parse", "--show-toplevel"])?.trim());
-    if reported.canonicalize().ok().as_deref() != Some(root)
-        || git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?.trim() != expected
-        || !git(root, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty()
-    {
-        return Err("checkout_source_not_exact_and_clean");
-    }
-    Ok(())
-}
-
 fn verify_candidate(root: &Path, request: &Request) -> Result<String> {
     verify_exact_checkout(root, &request.candidate_sha)?;
     let expected = format!("https://github.com/{}", request.repository);
@@ -281,6 +283,13 @@ fn verify_candidate(root: &Path, request: &Request) -> Result<String> {
         .ok_or("candidate_not_in_same_repository_branch_history")
 }
 
+fn outside_cargo_checkout(program: &Path, controller: &Path, candidate: &Path) -> bool {
+    program
+        .canonicalize()
+        .ok()
+        .is_some_and(|path| !path.starts_with(controller) && !path.starts_with(candidate))
+}
+
 fn require_same_cargo_config(controller: &Path, candidate: &Path) -> Result<()> {
     let controllers = controller.join(".cargo/config.toml");
     let tested = candidate.join(".cargo/config.toml");
@@ -296,12 +305,7 @@ fn require_same_cargo_config(controller: &Path, candidate: &Path) -> Result<()> 
     Ok(())
 }
 
-fn test_executable(
-    stderr: &str,
-    target: &Path,
-    cwd: &Path,
-    case: VerificationCase,
-) -> Result<String> {
+fn test_executable(stderr: &str, target: &Path, cwd: &Path, suite_label: &str) -> Result<String> {
     let mut launch = stderr
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("Running "));
@@ -312,7 +316,7 @@ fn test_executable(
     let (label, executable) = launched
         .rsplit_once(" (")
         .ok_or("malformed_test_target_execution")?;
-    if label.replace('\\', "/") != case.suite_label() {
+    if label.replace('\\', "/") != suite_label {
         return Err("foreign_test_target_execution");
     }
     let executable = PathBuf::from(
@@ -354,8 +358,14 @@ struct Report<'a> {
     run_attempt: &'a str,
     platform: &'a str,
     architecture: &'static str,
-    selected_case: &'static str,
-    exact_test: &'static str,
+    selected_case: &'a str,
+    exact_test: &'a str,
+    source_tree: &'a str,
+    manifest_blob: &'a str,
+    manifest_digest: &'a str,
+    trusted_grant_blob: &'a str,
+    trusted_grant_manifest_digest: &'a str,
+    selection_digest: &'a str,
     exit_code: Option<i32>,
     observed_named_passes: usize,
     filtered_out: Option<usize>,
@@ -375,7 +385,7 @@ fn run() -> Result<bool> {
     let request = Request::from_environment()?;
     let native =
         VerificationPlatform::parse(env::consts::OS).ok_or("native_platform_unsupported")?;
-    let case = request.admit(native.id())?;
+    let selection_request = request.admit(native)?;
     if matches!(
         native,
         VerificationPlatform::Linux | VerificationPlatform::Windows
@@ -384,16 +394,81 @@ fn run() -> Result<bool> {
         return Err("native_architecture_unsupported");
     }
     let controller = root("CONTROLLER_ROOT")?;
+    let candidate = (mode == "execute")
+        .then(|| root("CANDIDATE_ROOT"))
+        .transpose()?;
+    if candidate.as_ref().is_some_and(|candidate| {
+        candidate.starts_with(&controller) || controller.starts_with(candidate)
+    }) {
+        return Err("candidate_controller_not_isolated");
+    }
+    let outside_checked_source = |program: &Path| {
+        program.canonicalize().ok().is_some_and(|path| {
+            !path.starts_with(&controller)
+                && candidate
+                    .as_ref()
+                    .is_none_or(|candidate| !path.starts_with(candidate))
+        })
+    };
+    let git_path = executable("git")?;
+    if !outside_checked_source(&git_path) {
+        return Err("trusted_git_must_be_outside_checkouts");
+    }
     verify_exact_checkout(&controller, &request.workflow_sha)?;
+    let controller_workflow = git(
+        &controller,
+        &[
+            "show",
+            &format!("{}:{CONTROLLER_WORKFLOW}", request.workflow_sha),
+        ],
+    )?;
+    validate_verification_dispatch_workflow(&controller_workflow)
+        .map_err(|_| "trusted_workflow_source_policy_refused")?;
     if mode == "admit" {
         return Ok(true);
     }
-    let candidate = root("CANDIDATE_ROOT")?;
-    if candidate.starts_with(&controller) || controller.starts_with(&candidate) {
-        return Err("candidate_controller_not_isolated");
-    }
+    let candidate = candidate.ok_or("candidate_checkout_unavailable")?;
     let witness = verify_candidate(&candidate, &request)?;
     require_same_cargo_config(&controller, &candidate)?;
+    let rust = executable("cargo")?;
+    if !outside_cargo_checkout(&rust, &controller, &candidate) {
+        return Err("trusted_cargo_must_be_outside_checkouts");
+    }
+    let trusted_git = git_path
+        .canonicalize()
+        .map_err(|_| "trusted_git_unavailable")?;
+    let (trusted_grant, trusted_grant_digest) =
+        read_committed_manifest(&trusted_git, &controller, &request.workflow_sha)?;
+    let (committed, manifest_digest) =
+        read_committed_manifest(&trusted_git, &candidate, &request.candidate_sha)?;
+    let source_tree = git(
+        &candidate,
+        &["rev-parse", &format!("{}^{{tree}}", request.candidate_sha)],
+    )?;
+    let merge_base = git(
+        &candidate,
+        &["merge-base", &request.candidate_sha, &request.workflow_sha],
+    )?;
+    if !full_workflow_revision(source_tree.trim())
+        || !full_workflow_revision(merge_base.trim())
+        || verify_candidate(&candidate, &request)? != witness
+        || verify_exact_checkout(&controller, &request.workflow_sha).is_err()
+    {
+        return Err("committed_candidate_identity_not_stable");
+    }
+    let case = select_committed_diagnostic_case(
+        selection_request,
+        &trusted_grant,
+        &committed,
+        DiagnosticSourceBinding {
+            controller_commit: &request.workflow_sha,
+            candidate_commit: &request.candidate_sha,
+            candidate_tree: source_tree.trim(),
+            merge_base: merge_base.trim(),
+        },
+        NativeExecutionHost::current(),
+    )
+    .map_err(|_| "committed_case_not_registered_or_scope_mismatched")?;
     let temp_root = root("RUNNER_TEMP")?;
     if temp_root.starts_with(&candidate) || temp_root.starts_with(&controller) {
         return Err("execution_output_not_isolated");
@@ -422,8 +497,8 @@ fn run() -> Result<bool> {
     let owned = owned(
         "verification_case",
         &candidate,
-        &executable("cargo")?,
-        case.cargo_arguments(),
+        &rust,
+        case.arguments().to_vec(),
         environment,
         JOB_TIME_SECONDS,
     );
@@ -439,8 +514,14 @@ fn run() -> Result<bool> {
         run_attempt: &run_attempt,
         platform: native.id(),
         architecture: env::consts::ARCH,
-        selected_case: case.id,
-        exact_test: case.exact,
+        selected_case: &request.case,
+        exact_test: &request.exact,
+        source_tree: source_tree.trim(),
+        manifest_blob: committed.entry().oid(),
+        manifest_digest: manifest_digest.as_str(),
+        trusted_grant_blob: trusted_grant.entry().oid(),
+        trusted_grant_manifest_digest: trusted_grant_digest.as_str(),
+        selection_digest: case.digest(),
         exit_code: None,
         observed_named_passes: 0,
         filtered_out: None,
@@ -457,10 +538,14 @@ fn run() -> Result<bool> {
         } else if !success(&record) {
             "failed_or_incomplete"
         } else if let Ok((filtered, artifact)) = decode(&record.stdout_hex).and_then(|stdout| {
-            let filtered = cargo_suite_evidence::single_exact_success(&stdout, case.exact)
+            let filtered = cargo_suite_evidence::single_exact_success(&stdout, &request.exact)
                 .ok_or("exact_named_evidence_missing")?;
-            let artifact =
-                test_executable(&decode(&record.stderr_hex)?, &target_root, &candidate, case)?;
+            let artifact = test_executable(
+                &decode(&record.stderr_hex)?,
+                &target_root,
+                &candidate,
+                case.suite_label(),
+            )?;
             Ok((filtered, artifact))
         }) {
             report.observed_named_passes = 1;
@@ -471,7 +556,9 @@ fn run() -> Result<bool> {
             "exact_named_evidence_missing"
         };
     }
-    if verify_candidate(&candidate, &request).ok().as_deref() != Some(witness.as_str()) {
+    if verify_candidate(&candidate, &request).ok().as_deref() != Some(witness.as_str())
+        || verify_exact_checkout(&controller, &request.workflow_sha).is_err()
+    {
         report.outcome = "candidate_changed_during_execution";
         report.observed_named_passes = 0;
         report.filtered_out = None;

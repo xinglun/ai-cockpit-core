@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod diagnostic_schedule;
 #[cfg(target_os = "linux")]
 mod ordinary_main;
 #[cfg(target_os = "linux")]
@@ -30,6 +32,8 @@ pub(crate) mod ordinary_owner;
 mod ordinary_parent;
 #[cfg(target_os = "linux")]
 pub(crate) mod ordinary_step_clock;
+#[cfg(target_os = "linux")]
+pub(crate) mod release_tests_source;
 #[cfg(target_os = "linux")]
 mod session;
 #[cfg(windows)]
@@ -297,6 +301,27 @@ fn source_policy_head(repository: &Path, route: &GatePlan) -> Result<String> {
     Ok(checkout)
 }
 
+fn source_policy_command(
+    runtime: &Path,
+    repository: &Path,
+    base: &str,
+    head: &str,
+    require_green_file_sizes: bool,
+) -> Command {
+    let mut command = Command::new(runtime);
+    command
+        .arg("__first-party-script-policy")
+        .arg("--repo")
+        .arg(repository)
+        .args(["--base", base, "--head", head])
+        .current_dir(repository)
+        .stdin(Stdio::null());
+    if require_green_file_sizes {
+        command.arg("--require-green-file-sizes");
+    }
+    command
+}
+
 fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
     let policy_head = match source_policy_head(&prepared.repository, &prepared.route) {
         Ok(head) => head,
@@ -315,17 +340,13 @@ fn check_source_policy(prepared: &Prepared) -> Result<Option<i32>> {
     } else {
         &prepared.route.base_revision
     };
-    let mut command = Command::new(&prepared.binary);
-    command
-        .arg("__first-party-script-policy")
-        .arg("--repo")
-        .arg(&prepared.repository)
-        .args(["--base", comparison_base, "--head", &policy_head])
-        .current_dir(&prepared.repository)
-        .stdin(Stdio::null());
-    if prepared.route.stage == "release" {
-        command.arg("--require-green-file-sizes");
-    }
+    let mut command = source_policy_command(
+        &prepared.binary,
+        &prepared.repository,
+        comparison_base,
+        &policy_head,
+        prepared.route.stage == "release",
+    );
     let policy = session::capture(&mut command, Some(VERIFICATION_NODE_TIMEOUT));
     let (code, error) = match policy {
         Ok((output, None)) if output.status.success() => {
@@ -917,28 +938,8 @@ fn execute_registered_gate(
         });
     }
     let capture_gate = |mut command: Command| {
-        command.envs(
-            crate::native_gate_execution::registered_test_environment::for_cargo_tests(
-                &gate.command,
-            )?,
-        );
-        command.envs(
-            crate::native_gate_execution::registered_test_environment::rule_publication_capture(
-                &gate.id,
-                &gate.command,
-            ),
-        );
-        if gate.id == cockpit_verification::retirement_policy::GATE_ID {
-            ensure!(
-                gate.command.iter().map(String::as_str).eq(
-                    cockpit_verification::retirement_policy::GATE_COMMAND
-                        .iter()
-                        .copied()
-                ),
-                "retirement gate command differs from its registered authority"
-            );
-            command.arg("--base").arg(&prepared.route.base_revision);
-        }
+        configure_registered_test_environment(&mut command, gate)?;
+        append_registered_retirement_base(&mut command, gate, &prepared.route.base_revision)?;
         let workspace_gate = crate::workspace_package_runner::scope_hosted_gate_schedule(
             &mut command,
             &gate.id,
@@ -964,10 +965,7 @@ fn execute_registered_gate(
             )
             .env("AI_COCKPIT_GATE_STAGE", &prepared.route.stage)
             .env("AI_COCKPIT_WARNING_RUNNER_BIN", &prepared.binary);
-        #[cfg(target_os = "linux")]
-        return session::capture_until(command, timeout, deadline);
-        #[cfg(windows)]
-        session::capture(command, timeout)
+        capture_registered_child(command, timeout, deadline)
     };
     let github_event = std::env::var("GITHUB_EVENT_NAME");
     let registered_github_route = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
@@ -1009,6 +1007,63 @@ fn execute_registered_gate(
         }
         capture_gate(command)
     };
+    observe_registered_child_terminal(&gate.id, capture, deadline)
+}
+
+fn append_registered_retirement_base(
+    command: &mut Command,
+    gate: &GateDefinition,
+    base_revision: &str,
+) -> Result<()> {
+    if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+        ensure!(
+            gate.command.iter().map(String::as_str).eq(
+                cockpit_verification::retirement_policy::GATE_COMMAND
+                    .iter()
+                    .copied()
+            ),
+            "retirement gate command differs from its registered authority"
+        );
+        command.arg("--base").arg(base_revision);
+    }
+    Ok(())
+}
+
+fn configure_registered_test_environment(
+    command: &mut Command,
+    gate: &GateDefinition,
+) -> Result<()> {
+    command.envs(
+        crate::native_gate_execution::registered_test_environment::for_cargo_tests(&gate.command)?,
+    );
+    command.envs(
+        crate::native_gate_execution::registered_test_environment::rule_publication_capture(
+            &gate.id,
+            &gate.command,
+        ),
+    );
+    Ok(())
+}
+
+fn capture_registered_child(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    deadline: Option<Instant>,
+) -> Result<(Output, Option<session::Stop>)> {
+    #[cfg(target_os = "linux")]
+    return session::capture_until(command, timeout, deadline);
+    #[cfg(windows)]
+    {
+        let _ = deadline;
+        session::capture(command, timeout)
+    }
+}
+
+fn observe_registered_child_terminal(
+    gate_id: &str,
+    capture: Result<(Output, Option<session::Stop>)>,
+    deadline: Option<Instant>,
+) -> Result<GateExecution> {
     let interrupted = interrupted();
     let (output, stop) = match capture {
         Ok(captured) => captured,
@@ -1030,14 +1085,10 @@ fn execute_registered_gate(
         (String::new(), String::new())
     } else if timed_out {
         let headline = if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            format!(
-                "hosted gate {} exceeded the admitted phase deadline",
-                gate.id
-            )
+            format!("hosted gate {gate_id} exceeded the admitted phase deadline")
         } else {
             format!(
-                "hosted gate {} exceeded {} seconds",
-                gate.id,
+                "hosted gate {gate_id} exceeded {} seconds",
                 VERIFICATION_NODE_TIMEOUT.as_secs()
             )
         };
@@ -1065,6 +1116,17 @@ fn execute_registered_gate(
         stdout,
         stderr,
     })
+}
+
+fn workspace_package_command(runtime: &Path, repository: &Path, report: &Path) -> Command {
+    let mut command = Command::new(runtime);
+    command
+        .arg("__workspace-package-tests")
+        .arg("--repo")
+        .arg(repository)
+        .arg("--report")
+        .arg(report);
+    command
 }
 
 fn registered_command(
@@ -1116,16 +1178,11 @@ fn registered_command(
                 command.arg("--run-hosted-workspace-packages");
                 return Ok(command);
             }
-            runtime
-                .arg("__workspace-package-tests")
-                .arg("--repo")
-                .arg(&prepared.repository)
-                .arg("--report")
-                .arg(
-                    phase_report
-                        .unwrap_or_else(|| Path::new("target/workspace-package-coverage.json")),
-                );
-            Ok(runtime)
+            Ok(workspace_package_command(
+                &prepared.binary,
+                &prepared.repository,
+                phase_report.unwrap_or_else(|| Path::new("target/workspace-package-coverage.json")),
+            ))
         }
         "docs_parity_regression"
             if prepared.route.stage != "release"

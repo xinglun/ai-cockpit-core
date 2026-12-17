@@ -40,6 +40,10 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
             include_bytes!("../../../../.github/workflows/workflow-observation.yml").as_slice(),
         ),
         (
+            ".github/workflows/verification-ci.yml",
+            include_bytes!("../../../../.github/workflows/verification-ci.yml").as_slice(),
+        ),
+        (
             ".github/actions/dependency-audit/action.yml",
             include_bytes!("../../../../.github/actions/dependency-audit/action.yml").as_slice(),
         ),
@@ -440,6 +444,207 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         assert!(!result.status.success(), "{result:?}");
         assert!(!String::from_utf8_lossy(&result.stdout).contains("plan (not evidence)"));
     }
+    fixed_workflows_follow_committed_registration_changes(&root, &base);
+}
+
+fn fixed_workflows_follow_committed_registration_changes(root: &std::path::Path, start: &str) {
+    use cockpit_verification::gate_plan::{
+        NativeExecutionHost, REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest,
+    };
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    const RETIREMENTS: &str = "tests/ci/retired_features.json";
+    const RETIRED: &str = "synthetic_retired_preflight_fixture";
+    const SUCCESSOR: &str = "ci_workflow_acceptance_wiring_fixtures";
+    const REPORT: &str = "candidate pre-CI plan (not evidence): ";
+    let trusted = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+    let native_index = trusted
+        .pre_push_regressions
+        .iter()
+        .position(|row| {
+            row.native_platform.is_some()
+                && !row.exact_tests.is_empty()
+                && !row.can_execute_on(NativeExecutionHost::current())
+        })
+        .expect("at least one real registered foreign-host exact native check");
+    let registered = &trusted.pre_push_regressions[native_index];
+    let runtime = std::path::Path::new(env!("CARGO_BIN_EXE_ai-cockpit"))
+        .canonicalize()
+        .unwrap();
+    let digest = || {
+        let mut hash = Sha256::new();
+        let mut file = fs::File::open(&runtime).unwrap();
+        let mut buffer = [0_u8; 8192];
+        loop {
+            let count = file.read(&mut buffer).unwrap();
+            if count == 0 {
+                return hash.finalize();
+            }
+            hash.update(&buffer[..count]);
+        }
+    };
+    let runtime_fingerprint = digest();
+    let commit_manifest = |bytes: &[u8], message: &str| {
+        fs::write(root.join(MANIFEST), bytes).unwrap();
+        git(root, &["add", MANIFEST]);
+        git(
+            root,
+            &["-c", "commit.gpgsign=false", "commit", "-qm", message],
+        );
+        head(root)
+    };
+    let planner = |base: &str, candidate: &str| {
+        Command::new(&runtime)
+            .current_dir(root)
+            .args(["__source-repository-prechecks", "--repo"])
+            .arg(root)
+            .args([
+                "--candidate-base",
+                base,
+                "--expected-head",
+                candidate,
+                "--candidate-cargo",
+            ])
+            .arg(root.join("cargo-must-not-start"))
+            .args(["--plan-only", "--static-plan-only"])
+            .output()
+            .unwrap()
+    };
+    for (operation, delta) in [
+        ("add", [1, 0, 0, 0]),
+        ("modify", [0, 1, 0, 0]),
+        ("delete", [0, 0, 1, 1]),
+    ] {
+        git(root, &["checkout", "-q", "--detach", start]);
+        fs::write(
+            root.join(RETIREMENTS),
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 1,
+                "features": [{
+                    "id": "synthetic-retired-fixture",
+                    "replacement": "existing local behavior verification",
+                    "regressionGateIds": [SUCCESSOR],
+                    "surfaces": [{"path": "src/lib.rs", "retiredText": "retired-fixture-marker"}],
+                    "history": [],
+                }],
+                "preparedObligationRetirements": [{
+                    "kind": "pre_push",
+                    "retiredId": RETIRED,
+                    "featureId": "synthetic-retired-fixture",
+                    "successorGateId": SUCCESSOR,
+                }],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        git(root, &["add", RETIREMENTS]);
+        git(
+            root,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "trusted prepared retirement fixture",
+            ],
+        );
+        let seed = head(root);
+        let mut stale = trusted.clone();
+        match operation {
+            "add" => {
+                stale.pre_push_regressions.remove(native_index);
+            }
+            "modify" => {
+                stale.pre_push_regressions[native_index]
+                    .reason
+                    .push_str(" (previous fixture registration)");
+            }
+            "delete" => {
+                let mut previous = registered.clone();
+                previous.id = RETIRED.into();
+                stale.pre_push_regressions.push(previous);
+            }
+            _ => unreachable!(),
+        }
+        let stale_manifest = serde_json::to_vec(&stale).unwrap();
+        assert_ne!(load_manifest(&stale_manifest).unwrap(), trusted);
+        let base = commit_manifest(&stale_manifest, "prior registration");
+        let refused = planner(&seed, &base);
+        assert!(!refused.status.success(), "{operation}: {refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("candidate evidence inventory differs from its trusted registration"),
+            "{operation}: {refused:?}"
+        );
+        assert!(!String::from_utf8_lossy(&refused.stdout).contains(REPORT));
+
+        let candidate = commit_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST, operation);
+        assert_ne!(candidate, base);
+        let changed = Command::new("git")
+            .current_dir(root)
+            .args(["diff", "--name-only", &base, &candidate, "--"])
+            .output()
+            .unwrap();
+        assert!(changed.status.success());
+        assert_eq!(String::from_utf8(changed.stdout).unwrap().trim(), MANIFEST);
+        assert!(fs::read(root.join(MANIFEST)).unwrap() == REGISTERED_REPOSITORY_GATE_MANIFEST);
+        let result = planner(&base, &candidate);
+        assert!(result.status.success(), "{operation}: {result:?}");
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let raw = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix(REPORT))
+            .collect::<Vec<_>>();
+        let [json] = raw.as_slice() else {
+            panic!("{operation}: missing or duplicate preflight plan");
+        };
+        let plan: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(plan["headRevision"], candidate);
+        assert_eq!(plan["baseRevision"], base);
+        assert_eq!(plan["authorizesHandoff"], false);
+        assert_eq!(plan["locallyVerifiedGateIds"], serde_json::json!([]));
+        for (key, count) in [
+            "added",
+            "registrationChanged",
+            "removed",
+            "retirementChecksPending",
+        ]
+        .into_iter()
+        .zip(delta)
+        {
+            assert_eq!(plan["twoTreeObligationDelta"][key], count, "{operation}");
+        }
+        let rows = plan["requiredBehaviorEvidence"].as_array().unwrap();
+        assert!(rows.iter().all(|row| row["checkId"] != RETIRED));
+        assert!(plan["selectorInventory"].get(RETIRED).is_none());
+        let actual = rows
+            .iter()
+            .filter(|row| row["checkId"] == registered.id)
+            .collect::<Vec<_>>();
+        let [foreign] = actual.as_slice() else {
+            panic!("{operation}: missing or duplicate native registration");
+        };
+        assert_eq!(foreign["state"], "pending_required_native_host");
+        assert_eq!(
+            foreign["exactTests"],
+            serde_json::json!(registered.exact_tests)
+        );
+        assert_eq!(
+            foreign["plannedCargoArguments"],
+            serde_json::json!(registered.arguments())
+        );
+        assert_eq!(foreign["matchedInputs"], serde_json::json!([MANIFEST]));
+        assert!(plan["selectorInventory"].get(&registered.id).is_none());
+        if operation == "delete" {
+            assert!(
+                rows.iter()
+                    .any(|row| row["checkId"] == SUCCESSOR && row["state"] == "pending_execution")
+            );
+        }
+    }
+    git(root, &["checkout", "-q", "--detach", start]);
+    assert_eq!(digest(), runtime_fingerprint);
 }
 
 #[test]

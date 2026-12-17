@@ -250,9 +250,13 @@ impl RevisionContext {
     }
 }
 
+pub(super) fn all_suites() -> impl Iterator<Item = &'static str> {
+    SUITES.into_iter()
+}
+
 pub(super) fn selected_suites() -> Result<Vec<String>, AggregationFailure> {
     let Some(raw) = env::var_os("WINDOWS_SELECTED_SUITES") else {
-        return Ok(SUITES.into_iter().map(str::to_owned).collect());
+        return Ok(all_suites().map(str::to_owned).collect());
     };
     let raw = raw
         .to_str()

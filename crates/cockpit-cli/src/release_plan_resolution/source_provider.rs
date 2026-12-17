@@ -12,6 +12,9 @@ use cockpit_protocol::source_release::{
 use cockpit_release::published_predecessor::{
     PairPurpose, PublishedRelease, select_published_predecessor,
 };
+use cockpit_verification::github_dispatch_observation::{
+    DispatchIdentity, GitHubDispatchObservation,
+};
 use serde::Deserialize;
 use std::num::NonZeroU64;
 
@@ -711,26 +714,6 @@ pub(crate) fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> i32 {
 mod tests;
 
 #[derive(Deserialize)]
-struct DispatchActor {
-    login: String,
-    #[serde(rename = "type")]
-    kind: String,
-}
-
-#[derive(Deserialize)]
-struct ReleaseRun {
-    id: NonZeroU64,
-    run_attempt: NonZeroU64,
-    event: String,
-    path: String,
-    head_branch: String,
-    head_sha: String,
-    repository: RepositoryIdentity,
-    actor: DispatchActor,
-    triggering_actor: DispatchActor,
-}
-
-#[derive(Deserialize)]
 struct RepositoryPermission {
     permission: String,
     role_name: Option<String>,
@@ -755,7 +738,7 @@ impl<'a> From<&'a SourceReleaseTarget> for DispatchTarget<'a> {
 
 #[cfg(test)]
 fn validate_dispatch(
-    facts: &ReleaseRun,
+    facts: &GitHubDispatchObservation,
     target: &SourceReleaseTarget,
     run_id: NonZeroU64,
     attempt: NonZeroU64,
@@ -766,28 +749,26 @@ fn validate_dispatch(
 }
 
 fn validate_dispatch_target(
-    facts: &ReleaseRun,
+    facts: &GitHubDispatchObservation,
     target: DispatchTarget<'_>,
     run_id: NonZeroU64,
     attempt: NonZeroU64,
     actor: &str,
     permission: &str,
 ) -> Result<()> {
-    let same_dispatch = facts.id == run_id
-        && facts.run_attempt == attempt
-        && facts.event == "workflow_dispatch"
-        && facts.path == ".github/workflows/release.yml"
-        && facts.repository.id == target.repository_id
-        && facts.head_branch == target.default_branch
-        && facts.head_sha == target.dispatched_head;
-    if !same_dispatch {
+    let expected = DispatchIdentity {
+        repository_id: target.repository_id,
+        run_id,
+        attempt,
+        workflow_path: ".github/workflows/release.yml",
+        default_branch: target.default_branch,
+        dispatched_head: target.dispatched_head,
+    };
+    if !facts.matches_dispatch(expected) {
         return Err(ProviderBindingError::DispatchIdentity.into());
     }
-    let authorized_human_actor = facts.actor.kind == "User"
-        && facts.triggering_actor.kind == "User"
-        && facts.actor.login == actor
-        && facts.triggering_actor.login == actor
-        && matches!(permission, "admin" | "maintain");
+    let authorized_human_actor =
+        facts.matches_human_actor(actor) && matches!(permission, "admin" | "maintain");
     if !authorized_human_actor {
         return Err(ProviderBindingError::DispatchAuthority.into());
     }

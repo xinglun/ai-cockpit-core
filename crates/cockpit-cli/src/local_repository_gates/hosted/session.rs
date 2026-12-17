@@ -78,6 +78,25 @@ pub(super) fn capture_until(
     timeout: Option<Duration>,
     deadline: Option<Instant>,
 ) -> Result<(Output, Option<Stop>)> {
+    capture_with_budget(command, timeout, deadline, None)
+}
+
+pub(super) fn capture_bounded_until(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    deadline: Instant,
+    maximum_bytes: std::num::NonZeroUsize,
+) -> Result<(Output, Option<Stop>)> {
+    capture_with_budget(command, timeout, Some(deadline), Some(maximum_bytes.get()))
+}
+
+fn capture_with_budget(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    deadline: Option<Instant>,
+    mut remaining: Option<usize>,
+) -> Result<(Output, Option<Stop>)> {
+    let bounded = remaining.is_some();
     let _capture_owner = acquire_capture_owner()?;
     anyhow::ensure!(
         OwnerInterruptionGuard::received_signal().is_none(),
@@ -148,8 +167,12 @@ pub(super) fn capture_until(
             reap_descendants()?;
             status = Some(completed);
         }
-        stdout.collect().context("capture hosted gate stdout")?;
-        stderr.collect().context("capture hosted gate stderr")?;
+        stdout
+            .collect(&mut remaining)
+            .context("capture hosted gate stdout")?;
+        stderr
+            .collect(&mut remaining)
+            .context("capture hosted gate stderr")?;
         let draining_expired = stop
             .as_ref()
             .is_some_and(|(_, since)| since.elapsed() >= STOP_CAPTURE_GRACE);
@@ -157,6 +180,10 @@ pub(super) fn capture_until(
             && ((stdout.eof && stderr.eof) || draining_expired)
         {
             if draining_expired && !(stdout.eof && stderr.eof) {
+                anyhow::ensure!(
+                    !bounded,
+                    "bounded hosted Gate output did not close after cleanup"
+                );
                 stderr.bytes.extend_from_slice(
                     b"\nhosted gate output did not close after cleanup; captured output is partial\n",
                 );
@@ -200,7 +227,7 @@ impl<R: Read + AsFd> Capture<R> {
         })
     }
 
-    fn collect(&mut self) -> io::Result<()> {
+    fn collect(&mut self, remaining: &mut Option<usize>) -> io::Result<()> {
         if self.eof {
             return Ok(());
         }
@@ -211,7 +238,17 @@ impl<R: Read + AsFd> Capture<R> {
                     self.eof = true;
                     break;
                 }
-                Ok(size) => self.bytes.extend_from_slice(&chunk[..size]),
+                Ok(size) => {
+                    if let Some(available) = remaining {
+                        *available = available.checked_sub(size).ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "bounded hosted Gate output limit exceeded",
+                            )
+                        })?;
+                    }
+                    self.bytes.extend_from_slice(&chunk[..size]);
+                }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
@@ -226,6 +263,26 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn diagnostic_capture_budget_is_combined_and_rejects_overflow_before_append() {
+        let (reader_a, mut writer_a) = UnixStream::pair().unwrap();
+        let (reader_b, mut writer_b) = UnixStream::pair().unwrap();
+        let mut stdout = Capture::new(reader_a).unwrap();
+        let mut stderr = Capture::new(reader_b).unwrap();
+        let mut remaining = Some(8);
+        writer_a.write_all(b"12345").unwrap();
+        stdout.collect(&mut remaining).unwrap();
+        assert_eq!(remaining, Some(3));
+        writer_b.write_all(b"1234").unwrap();
+        assert_eq!(
+            stderr.collect(&mut remaining).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(stdout.bytes, b"12345");
+        assert!(stderr.bytes.is_empty());
+        assert_eq!(remaining, Some(3));
+    }
 
     fn check_admitted_capture_deadline() {
         let mut short = Command::new("/usr/bin/true");
@@ -261,16 +318,20 @@ mod tests {
     fn hosted_capture_reads_progress_without_waiting_for_eof() {
         let (mut writer, reader) = UnixStream::pair().expect("create stream pair");
         let mut output = Capture::new(reader).expect("make capture nonblocking");
-        output.collect().expect("empty stream must not block");
+        output
+            .collect(&mut None)
+            .expect("empty stream must not block");
         assert!(!output.eof);
         writer
             .write_all(b"before timeout")
             .expect("emit diagnostic");
-        output.collect().expect("capture without closing writer");
+        output
+            .collect(&mut None)
+            .expect("capture without closing writer");
         assert_eq!(output.bytes, b"before timeout");
         assert!(!output.eof);
         drop(writer);
-        output.collect().expect("capture end of stream");
+        output.collect(&mut None).expect("capture end of stream");
         assert!(output.eof);
     }
 

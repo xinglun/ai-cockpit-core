@@ -40,7 +40,7 @@ pub use deadlines::{
     check_ci_timeouts, check_hosted_dispatch_environment, check_hosted_dispatch_order,
     check_mac_suite_configuration, check_mac_validation_dependencies,
     check_release_dispatch_budget_and_failure_order, check_release_dispatch_order,
-    check_release_timeouts, check_route_event_snapshot,
+    check_release_timeouts, check_route_event_snapshot, windows_native_suite_budget_seconds,
 };
 
 #[path = "workflow_structure/acceptance_job_wiring.rs"]

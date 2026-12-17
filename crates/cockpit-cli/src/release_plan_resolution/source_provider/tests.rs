@@ -54,18 +54,19 @@ pub(super) fn proof() -> (SourceReleaseTarget, NonZeroU64, ObservedSource) {
 fn dispatch_authority_is_independent_of_the_green_ci_evidence() {
     let (target, run, _) = proof();
     let attempt = NonZeroU64::new(1).unwrap();
-    let mut facts: ReleaseRun = serde_json::from_value(json!({
+    let mut provider = json!({
         "id": run, "run_attempt": attempt, "event": "workflow_dispatch",
         "path": ".github/workflows/release.yml", "head_branch": "main",
         "head_sha": target.source_revision, "repository": { "id": target.repository_id },
         "actor": { "login": "maintainer", "type": "User" },
         "triggering_actor": { "login": "maintainer", "type": "User" },
-    }))
-    .unwrap();
+    });
+    let facts: GitHubDispatchObservation = serde_json::from_value(provider.clone()).unwrap();
     validate_dispatch(&facts, &target, run, attempt, "maintainer", "admin").unwrap();
     assert!(validate_dispatch(&facts, &target, run, attempt, "maintainer", "write").is_err());
     assert!(validate_dispatch(&facts, &target, run, attempt, "unrelated", "admin").is_err());
-    facts.triggering_actor.login = "different-actor".into();
+    provider["triggering_actor"]["login"] = json!("different-actor");
+    let facts = serde_json::from_value(provider).unwrap();
     assert!(validate_dispatch(&facts, &target, run, attempt, "maintainer", "admin").is_err());
 }
 

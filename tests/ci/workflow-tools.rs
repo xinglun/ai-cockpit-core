@@ -29,6 +29,7 @@ const TRUSTED_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/no_warnings.rs",
     "crates/cockpit-cli/src/ci_failure_record.rs",
+    "crates/cockpit-verification/src/execution/windows_owned_process.rs",
 ];
 const ARTIFACT_MANIFEST: &str = "tests/ci/gate-plan-artifact/Cargo.toml";
 
@@ -311,6 +312,10 @@ fn mac_temp() -> Result<()> {
 }
 
 fn mac_precompile() -> Result<i32> {
+    mac_precompile_inner(None)
+}
+
+fn mac_precompile_inner(diagnostic_candidate: Option<&str>) -> Result<i32> {
     let output = fs::File::create(path("RUNNER_TEMP")?.join("mac-workspace-build.jsonl"))?;
     let code = status(
         Command::new(path("CI_MAC_WARNING_RUNNER")?)
@@ -329,12 +334,35 @@ fn mac_precompile() -> Result<i32> {
     if code != 0 {
         return Ok(code);
     }
-    mac_parallel::prepare_cleanup()
+    mac_parallel::prepare_cleanup(diagnostic_candidate)
+}
+
+fn cleanup_binding_command(
+    program: &Path,
+    seal: bool,
+    diagnostic_candidate: Option<&str>,
+) -> Command {
+    let mut command = Command::new(program);
+    match (seal, diagnostic_candidate) {
+        (true, None) => command.arg("seal-macos-cleanup-cli"),
+        (false, None) => command.arg("verify-macos-cleanup-cli"),
+        (true, Some(head)) => command.arg("seal-test-only-macos-cleanup-cli").arg(head),
+        (false, Some(head)) => command.arg("verify-test-only-macos-cleanup-cli").arg(head),
+    };
+    command
 }
 
 fn mac_cleanup() -> Result<i32> {
+    mac_cleanup_inner(None)
+}
+
+fn mac_cleanup_inner(diagnostic_candidate: Option<&str>) -> Result<i32> {
     let program = path("CI_MAC_WARNING_RUNNER")?;
-    let code = status(Command::new(&program).arg("verify-macos-cleanup-cli"))?;
+    let code = status(&mut cleanup_binding_command(
+        &program,
+        false,
+        diagnostic_candidate,
+    ))?;
     if code != 0 {
         return Ok(code);
     }
@@ -381,6 +409,11 @@ fn hosted_verification() -> Result<i32> {
 
 fn run() -> Result<i32> {
     let mode = env::args().skip(1).collect::<Vec<_>>();
+    if let [operation, candidate, tree, target] = mode.as_slice()
+        && operation == "mac-observe-native-test-only"
+    {
+        return mac_parallel::test_only_workspace(candidate, tree, target);
+    }
     if mode
         .first()
         .is_some_and(|argument| argument == "release-failure")

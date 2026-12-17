@@ -3,8 +3,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
-    io,
+    env, fs, io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -20,11 +19,13 @@ mod tested_impact_revision_git;
 mod gate_scope_matching;
 #[path = "../../../../../crates/cockpit-verification/src/gate_wire_schema.rs"]
 mod gate_wire_schema;
-#[path = "../../../../../crates/cockpit-verification/src/incremental_impact/selection.rs"]
-mod selection;
 #[path = "../../../../../crates/cockpit-verification/src/incremental_impact/hosted_hci.rs"]
 mod hosted_hci;
-use hosted_hci::{HostedHciImpact, hosted_hci_impact, supports_hosted_impact_stage, unchanged_hci_witness};
+#[path = "../../../../../crates/cockpit-verification/src/incremental_impact/selection.rs"]
+mod selection;
+use hosted_hci::{
+    HostedHciImpact, hosted_hci_impact, supports_hosted_impact_stage, unchanged_hci_witness,
+};
 
 #[cfg(test)]
 #[path = "cockpit_hci_formal/bounded_phase_tests.rs"]
@@ -42,11 +43,13 @@ use blob_custody::bind_blob_command;
 mod bounded_child;
 #[path = "cockpit_hci_formal/phase_report.rs"]
 mod phase_report;
+#[path = "cockpit_hci_formal/proof_schedule.rs"]
+mod proof_schedule;
 #[path = "cockpit_hci_formal/run.rs"]
 mod run;
-use bounded_child::{Deadline, capture, check_output_until};
 #[cfg(test)]
 use bounded_child::check_output;
+use bounded_child::{Deadline, capture, check_output_until};
 
 #[path = "../../../../../crates/cockpit-cli/src/mixed_governance_paired_contract.rs"]
 mod mixed_governance_paired_contract;
@@ -58,25 +61,23 @@ use native_gates::{EXPLICIT_EXACT_GATES, GATES, MANAGED_RULE_REVIEW_GATES};
 mod governance_rule_publication_gate_contract;
 #[path = "../../../../../crates/cockpit-cli/src/repository_gate_report/rule_publication_receipt.rs"]
 mod rule_publication_receipt;
-use rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD;
 use governance_rule_publication_gate_contract::{
     RULE_PUBLICATION_COMMAND, RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE,
 };
+use rule_publication_receipt::RULE_PUBLICATION_RECEIPT_FIELD;
 #[path = "cockpit_hci_formal/intake_proofs.rs"]
 mod intake_proofs;
 use intake_proofs::*;
+
+#[path = "cockpit_hci_formal/proof_result.rs"]
+mod proof_result;
+use proof_result::{ExpectedVerifier, ProofExpectation, ProofRegistration, ValidatedProofResult};
 
 const VERUS_RELEASE: &str = "0.2026.11.29.f823b28";
 const VERUS_COMMIT: &str = "f823b28ad5034dfc7cd88674241558cf543682e0";
 const VERUS_RUST: &str = "1.100.0";
 const LIMIT: u64 = 128 * 1024 * 1024;
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
-struct ProofRegistration {
-    path: &'static str,
-    positive: &'static str,
-    negative: &'static str,
-    assertion: &'static str,
-}
 
 const PREPARED_START: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-core/tests/formal/governance_reachability.rs",
@@ -369,7 +370,26 @@ const LINUX: Verifier = Verifier {
     host: "x86_64-unknown-linux-gnu",
 };
 
+#[path = "cockpit_hci_formal/tests_only_tool_lease.rs"]
+mod tests_only_tool_lease;
+
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--observe-release-test-only"))
+    {
+        std::process::exit(tests_only_owner::run_local(env::args_os().skip(2)));
+    }
+    if env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(
+            "--describe-release-tests-proof-schedule",
+        ))
+    {
+        std::process::exit(tests_only_tool_lease::describe(env::args_os().skip(2)));
+    }
+    if env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--stage-release-tests-proof-tools"))
+    {
+        std::process::exit(tests_only_tool_lease::stage(env::args_os().skip(2)));
+    }
     if let Err(error) = run::run() {
         eprintln!("HCI governance gate: {error:#}");
         std::process::exit(1);
@@ -377,10 +397,15 @@ fn main() {
 }
 
 fn store_prepared_start_proof(report: &mut Value, result: &Value) -> Result<()> {
-    let report = report.as_object_mut().context("proof report is not an object")?;
-    let verified = result.as_object().context("verified proof is not an object")?;
+    let report = report
+        .as_object_mut()
+        .context("proof report is not an object")?;
+    let verified = result
+        .as_object()
+        .context("verified proof is not an object")?;
     ensure!(
-        verified.contains_key("positive") && verified.contains_key("negative")
+        verified.contains_key("positive")
+            && verified.contains_key("negative")
             && verified.keys().all(|key| {
                 matches!(key.as_str(), "positive" | "negative")
                     || (key.starts_with("negative") && !report.contains_key(key))
@@ -412,8 +437,15 @@ fn proof_impact(
     quality: &Value,
     push_event: Option<&Value>,
 ) -> Option<ProofImpact> {
-    proof_impact_until(source, revision, plan, quality, push_event,
-        Deadline::after(std::time::Duration::from_secs(60))).unwrap()
+    proof_impact_until(
+        source,
+        revision,
+        plan,
+        quality,
+        push_event,
+        Deadline::after(std::time::Duration::from_secs(60)),
+    )
+    .unwrap()
 }
 
 fn proof_impact_until(
@@ -424,10 +456,18 @@ fn proof_impact_until(
     push_event: Option<&Value>,
     deadline: Deadline,
 ) -> Result<Option<ProofImpact>> {
-    Ok(bounded_tested_changes(source, revision, plan, quality, push_event, deadline)?.map(|facts| ProofImpact {
-        base: facts.base,
-        paths: facts.changes.into_iter().map(|change| change.path).collect(),
-    }))
+    Ok(
+        bounded_tested_changes(source, revision, plan, quality, push_event, deadline)?.map(
+            |facts| ProofImpact {
+                base: facts.base,
+                paths: facts
+                    .changes
+                    .into_iter()
+                    .map(|change| change.path)
+                    .collect(),
+            },
+        ),
+    )
 }
 
 fn bounded_tested_changes(
@@ -439,24 +479,32 @@ fn bounded_tested_changes(
     deadline: Deadline,
 ) -> Result<Option<tested_impact::VerifiedTestedChanges>> {
     let failed_capture = std::cell::RefCell::new(None);
-    let facts = tested_impact::verify_with_git_reader(revision, plan, quality, push_event, |args| {
-        if failed_capture.borrow().is_some() {
-            return None;
-        }
-        let mut git = Command::new("git");
-        git.arg("--no-replace-objects").args(args).current_dir(source)
-            .env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0");
-        let operation = format!("bind tested source impact ({})", args[0]);
-        match capture(&mut git, &operation, deadline) {
-            Ok(result) if result.status.success()
-                && result.stdout.len() as u64 <= tested_impact::MAX_GIT_OUTPUT => Some(result.stdout),
-            Ok(_) => None,
-            Err(error) => {
-                *failed_capture.borrow_mut() = Some(error);
-                None
+    let facts =
+        tested_impact::verify_with_git_reader(revision, plan, quality, push_event, |args| {
+            if failed_capture.borrow().is_some() {
+                return None;
             }
-        }
-    });
+            let mut git = Command::new("git");
+            git.arg("--no-replace-objects")
+                .args(args)
+                .current_dir(source)
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_OPTIONAL_LOCKS", "0");
+            let operation = format!("bind tested source impact ({})", args[0]);
+            match capture(&mut git, &operation, deadline) {
+                Ok(result)
+                    if result.status.success()
+                        && result.stdout.len() as u64 <= tested_impact::MAX_GIT_OUTPUT =>
+                {
+                    Some(result.stdout)
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    *failed_capture.borrow_mut() = Some(error);
+                    None
+                }
+            }
+        });
     observed_impact_or_failure!(failed_capture.into_inner(), facts.ok())
 }
 
@@ -472,12 +520,7 @@ fn selected_proofs(
     route: Route,
     paths: Option<&[String]>,
 ) -> Vec<(&'static str, &'static ProofRegistration)> {
-    let all = || {
-        PROOF_IMPACT
-            .iter()
-            .map(|(key, proof, _)| (*key, *proof))
-            .collect()
-    };
+    let all = proof_schedule::all_registered_proofs;
     let (Route::Quality, Some(paths)) = (route, paths) else {
         return all();
     };
@@ -487,33 +530,36 @@ fn selected_proofs(
             selected.extend(RULE_REVIEW_PROOF_FAMILIES.iter().copied());
             continue;
         }
-        let umbrella_source_has_unmapped_proof_impact = selection::is_shared_mcp_adapter_input(path) || matches!(
-            path.as_str(),
-            "crates/cockpit-repository/src/lib.rs"
-                | "crates/cockpit-core/src/lib.rs"
-                | "crates/cockpit-git/src/lib.rs"
-                | "crates/cockpit-repository/src/status_projection.rs"
-                | "crates/cockpit-repository/src/verification_use_case.rs"
-                | "crates/cockpit-repository/src/task_authorization.rs"
-                | MANIFEST
-                | PROTOCOL_TASK_AUTHORIZATION
-                | "crates/cockpit-repository/src/governance_controls.rs"
-                | "crates/cockpit-repository/tests/verification_attempts.rs"
-                | "crates/cockpit-cli/src/main.rs"
-                | "crates/cockpit-cli/src/dispatch/command_schema.rs"
-                | "crates/cockpit-cli/tests/lifecycle.rs"
-                | "crates/cockpit-interface/src/mcp_input/work_item_start.rs"
-                | "crates/cockpit-verification/src/gate_plan.rs"
-                | "crates/cockpit-verification/src/gate_scope_matching.rs"
-                | "crates/cockpit-verification/src/incremental_impact.rs"
-                | "crates/cockpit-cli/src/local_repository_gates.rs"
-                | "crates/cockpit-cli/src/local_repository_gates/hosted.rs"
-                | "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs"
-                | "tests/ci/gate-plan-artifact/src/tested_impact.rs"
-                | "tests/ci/gate-plan-artifact/Cargo.toml"
-                | "tests/ci/gate-plan-artifact/Cargo.lock"
-        ) || path.starts_with("crates/cockpit-verification/src/incremental_impact/")
-            || path.starts_with("tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/");
+        let umbrella_source_has_unmapped_proof_impact =
+            selection::is_shared_mcp_adapter_input(path)
+                || matches!(
+                    path.as_str(),
+                    "crates/cockpit-repository/src/lib.rs"
+                        | "crates/cockpit-core/src/lib.rs"
+                        | "crates/cockpit-git/src/lib.rs"
+                        | "crates/cockpit-repository/src/status_projection.rs"
+                        | "crates/cockpit-repository/src/verification_use_case.rs"
+                        | "crates/cockpit-repository/src/task_authorization.rs"
+                        | MANIFEST
+                        | PROTOCOL_TASK_AUTHORIZATION
+                        | "crates/cockpit-repository/src/governance_controls.rs"
+                        | "crates/cockpit-repository/tests/verification_attempts.rs"
+                        | "crates/cockpit-cli/src/main.rs"
+                        | "crates/cockpit-cli/src/dispatch/command_schema.rs"
+                        | "crates/cockpit-cli/tests/lifecycle.rs"
+                        | "crates/cockpit-interface/src/mcp_input/work_item_start.rs"
+                        | "crates/cockpit-verification/src/gate_plan.rs"
+                        | "crates/cockpit-verification/src/gate_scope_matching.rs"
+                        | "crates/cockpit-verification/src/incremental_impact.rs"
+                        | "crates/cockpit-cli/src/local_repository_gates.rs"
+                        | "crates/cockpit-cli/src/local_repository_gates/hosted.rs"
+                        | "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs"
+                        | "tests/ci/gate-plan-artifact/src/tested_impact.rs"
+                        | "tests/ci/gate-plan-artifact/Cargo.toml"
+                        | "tests/ci/gate-plan-artifact/Cargo.lock"
+                )
+                || path.starts_with("crates/cockpit-verification/src/incremental_impact/")
+                || path.starts_with("tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/");
         if umbrella_source_has_unmapped_proof_impact
             || (path
                 != "crates/cockpit-repository/src/contract_amendment/activation_publication_rule.rs"
@@ -554,8 +600,12 @@ fn selected_proofs(
 fn exact_source_file(source: &Path, relative: &str) -> Result<Vec<u8>> {
     let path = source.join(relative);
     ensure!(
-        path.canonicalize().with_context(|| format!("locate {relative}"))? == path
-            && fs::symlink_metadata(&path).with_context(|| format!("inspect {relative}"))?.is_file(),
+        path.canonicalize()
+            .with_context(|| format!("locate {relative}"))?
+            == path
+            && fs::symlink_metadata(&path)
+                .with_context(|| format!("inspect {relative}"))?
+                .is_file(),
         "{relative}: expected a regular source-local file"
     );
     ensure!(
@@ -572,7 +622,11 @@ fn read_json(source: &Path, relative: &str) -> Result<Value> {
 
 #[cfg(test)]
 fn bind_source(source: &Path, revision: &str) -> Result<BTreeMap<String, String>> {
-    bind_source_until(source, revision, Deadline::after(std::time::Duration::from_secs(600)))
+    bind_source_until(
+        source,
+        revision,
+        Deadline::after(std::time::Duration::from_secs(600)),
+    )
 }
 
 fn bind_source_until(
@@ -580,12 +634,21 @@ fn bind_source_until(
     revision: &str,
     deadline: Deadline,
 ) -> Result<BTreeMap<String, String>> {
+    bind_source_until_with(source, revision, deadline, &|| Command::new("git"))
+}
+
+fn bind_source_until_with(
+    source: &Path,
+    revision: &str,
+    deadline: Deadline,
+    git: &impl Fn() -> Command,
+) -> Result<BTreeMap<String, String>> {
     ensure!(
         is_commit_id(revision),
         "tested revision must be a full Git commit"
     );
     let output = check_output_until(
-        Command::new("git")
+        git()
             .arg("--no-replace-objects")
             .current_dir(source)
             .args(["rev-parse", "HEAD"]),
@@ -597,7 +660,7 @@ fn bind_source_until(
         "checked-out Git HEAD does not match the tested revision"
     );
     let extracted = check_output_until(
-        Command::new("git")
+        git()
             .arg("--no-replace-objects")
             .current_dir(source)
             .args(["ls-tree", "-r", "-z", "--name-only", revision, "--"])
@@ -608,7 +671,7 @@ fn bind_source_until(
     let mut paths: BTreeSet<&str> = BOUND_FILES.iter().copied().collect();
     let extracted = std::str::from_utf8(&extracted.stdout)?;
     paths.extend(extracted.split('\0').filter(|path| path.ends_with(".rs")));
-    bind_committed_blobs(source, revision, &paths, deadline)
+    bind_committed_blobs(source, revision, &paths, deadline, git)
 }
 
 fn bind_committed_blobs(
@@ -616,8 +679,9 @@ fn bind_committed_blobs(
     revision: &str,
     paths: &BTreeSet<&str>,
     deadline: Deadline,
+    git: &impl Fn() -> Command,
 ) -> Result<BTreeMap<String, String>> {
-    let mut command = Command::new("git");
+    let mut command = git();
     command
         .arg("--no-replace-objects")
         .current_dir(source)
@@ -669,7 +733,11 @@ fn check_gate_binding(
 
 #[cfg(test)]
 fn committed_proof_roots(source: &Path, revision: &str) -> Result<BTreeSet<String>> {
-    committed_proof_roots_until(source, revision, Deadline::after(std::time::Duration::from_secs(45)))
+    committed_proof_roots_until(
+        source,
+        revision,
+        Deadline::after(std::time::Duration::from_secs(45)),
+    )
 }
 
 fn committed_proof_roots_until(
@@ -677,18 +745,42 @@ fn committed_proof_roots_until(
     revision: &str,
     deadline: Deadline,
 ) -> Result<BTreeSet<String>> {
+    committed_proof_roots_until_with(source, revision, deadline, &|| Command::new("git"))
+}
+
+fn committed_proof_roots_until_with(
+    source: &Path,
+    revision: &str,
+    deadline: Deadline,
+    git: &impl Fn() -> Command,
+) -> Result<BTreeSet<String>> {
     const TREE_LIMIT: usize = 4 * 1024 * 1024;
-    ensure!(is_commit_id(revision), "formal inventory requires a full tested revision");
+    ensure!(
+        is_commit_id(revision),
+        "formal inventory requires a full tested revision"
+    );
     let bytes = check_output_until(
-        Command::new("git")
+        git()
             .arg("--no-replace-objects")
-            .args(["ls-tree", "-r", "-z", "--full-tree", revision, "--", "crates"])
+            .args([
+                "ls-tree",
+                "-r",
+                "-z",
+                "--full-tree",
+                revision,
+                "--",
+                "crates",
+            ])
             .current_dir(source)
             .env("GIT_NO_LAZY_FETCH", "1"),
         "read committed formal proof inventory",
         deadline,
-    )?.stdout;
-    ensure!(bytes.len() <= TREE_LIMIT, "committed formal proof inventory exceeds its byte limit");
+    )?
+    .stdout;
+    ensure!(
+        bytes.len() <= TREE_LIMIT,
+        "committed formal proof inventory exceeds its byte limit"
+    );
     let mut roots = BTreeSet::new();
     if bytes.is_empty() {
         return Ok(roots);
@@ -778,25 +870,36 @@ fn validate_registration_inventory(
     require_same_inventory(&registered_gates, &manifest_gates, "native HCI gates")?;
     ensure!(
         manifest_order::strictly_ordered_gate_ids(
-            manifest["gates"].as_array().context("missing native gate manifest inventory")?
-                .iter().filter_map(|gate| gate["id"].as_str())
+            manifest["gates"]
+                .as_array()
+                .context("missing native gate manifest inventory")?
+                .iter()
+                .filter_map(|gate| gate["id"].as_str())
         ),
         "gate IDs must be sorted and unique"
     );
 
-    if let Some((_, proof, inputs)) = proofs.iter().find(|(key, _, _)| *key == "workItemIntakeAdmission") {
+    if let Some((_, proof, inputs)) = proofs
+        .iter()
+        .find(|(key, _, _)| *key == "workItemIntakeAdmission")
+    {
         let id = "ci_hci_work_item_intake_admission";
         let native = exact_named_gate(manifest, id)?;
         let command = serde_json::from_value::<Vec<String>>(native["command"].clone())?;
-        let tests = named_native_gate_tests(id).context("missing work-item intake native selector")?;
+        let tests =
+            named_native_gate_tests(id).context("missing work-item intake native selector")?;
         validate_native_gate_command(id, &command, tests)?;
-        let native_inputs = native["impactInputs"].as_array().context("missing work-item intake impact inputs")?;
+        let native_inputs = native["impactInputs"]
+            .as_array()
+            .context("missing work-item intake impact inputs")?;
         for source in std::iter::once(proof.path)
             .chain(inputs.iter().copied())
             .chain([selection::MCP_INPUT_ROOT])
         {
             ensure!(
-                native_inputs.iter().any(|input| input.as_str() == Some(source)),
+                native_inputs
+                    .iter()
+                    .any(|input| input.as_str() == Some(source)),
                 "{id} omits bound source {source}"
             );
         }
@@ -829,8 +932,15 @@ fn independently_verified_native_impact(
     manifest: &Value,
     quality: &Value,
 ) -> Option<HostedHciImpact> {
-    independently_verified_native_impact_until(source, revision, plan, manifest, quality,
-        Deadline::after(std::time::Duration::from_secs(60))).unwrap()
+    independently_verified_native_impact_until(
+        source,
+        revision,
+        plan,
+        manifest,
+        quality,
+        Deadline::after(std::time::Duration::from_secs(60)),
+    )
+    .unwrap()
 }
 
 fn independently_verified_native_impact_until(
@@ -842,8 +952,17 @@ fn independently_verified_native_impact_until(
     deadline: Deadline,
 ) -> Result<Option<HostedHciImpact>> {
     let event = (quality["eventName"] == "push")
-        .then(|| tested_impact::trusted_push_event(revision)).flatten();
-    independently_verified_native_impact_from_event(source, revision, plan, manifest, quality, event.as_ref(), deadline)
+        .then(|| tested_impact::trusted_push_event(revision))
+        .flatten();
+    independently_verified_native_impact_from_event(
+        source,
+        revision,
+        plan,
+        manifest,
+        quality,
+        event.as_ref(),
+        deadline,
+    )
 }
 
 fn independently_verified_native_impact_from_event(
@@ -855,13 +974,18 @@ fn independently_verified_native_impact_from_event(
     push_event: Option<&Value>,
     deadline: Deadline,
 ) -> Result<Option<HostedHciImpact>> {
-    if !plan["stage"].as_str().is_some_and(supports_hosted_impact_stage) {
+    if !plan["stage"]
+        .as_str()
+        .is_some_and(supports_hosted_impact_stage)
+    {
         return Ok(None);
     }
     let Ok(verified) = read_json(source, "target/ci-tested-impact.json") else {
         return Ok(None);
     };
-    let Some(changes) = bounded_tested_changes(source, revision, plan, quality, push_event, deadline)? else {
+    let Some(changes) =
+        bounded_tested_changes(source, revision, plan, quality, push_event, deadline)?
+    else {
         return Ok(None);
     };
     Ok((|| {
@@ -901,9 +1025,11 @@ fn observed_native_gate(
         let gate = exact_named_gate(receipt, id)?;
         let registered = exact_named_gate(manifest, id)?;
         let selected = receipt["route"]["requiredGateIds"]
-            .as_array().context("no required gates")?;
+            .as_array()
+            .context("no required gates")?;
         let launched = receipt["launchedGateIds"]
-            .as_array().context("no launched gates")?;
+            .as_array()
+            .context("no launched gates")?;
         if gate["state"] == "not_applicable" {
             ensure!(
                 selected.iter().filter(|reported| *reported == id).count() == 1
@@ -922,8 +1048,12 @@ fn observed_native_gate(
 }
 
 fn exact_named_gate<'a>(document: &'a Value, id: &str) -> Result<&'a Value> {
-    let gate = document["gates"].as_array().context("missing gates")?
-        .iter().filter(|gate| gate["id"] == id).collect::<Vec<_>>();
+    let gate = document["gates"]
+        .as_array()
+        .context("missing gates")?
+        .iter()
+        .filter(|gate| gate["id"] == id)
+        .collect::<Vec<_>>();
     let [gate] = gate.as_slice() else {
         bail!("expected one gate {id}");
     };
@@ -973,7 +1103,10 @@ fn named_native_gate_tests(id: &str) -> Option<&'static [&'static str]> {
 fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str]) -> Result<()> {
     if id == RULE_PUBLICATION_GATE {
         ensure!(
-            command.iter().map(String::as_str).eq(RULE_PUBLICATION_COMMAND.iter().copied())
+            command
+                .iter()
+                .map(String::as_str)
+                .eq(RULE_PUBLICATION_COMMAND.iter().copied())
                 && registered == RULE_PUBLICATION_NATIVE,
             "{id}: expected unfiltered rule publication suite exactly once"
         );
@@ -990,15 +1123,19 @@ fn validate_native_gate_command(id: &str, command: &[String], registered: &[&str
     let standalone_targets: Option<&[&str]> = match id {
         HOSTED_PROOF_PHASE_GATE => Some(&["--bin", "cockpit-hci-formal"]),
         HOSTED_ACTIVE_NOTICE_GATE => Some(&["--bin", "cockpit-ci-select-route"]),
-        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => Some(&[
-            "--test", "public_rerun", "--test", "public_acceptance_pair",
-        ]),
+        FIRST_SOURCE_RELEASE_PUBLIC_RERUN_GATE => {
+            Some(&["--test", "public_rerun", "--test", "public_acceptance_pair"])
+        }
         _ => None,
     };
     if let Some(standalone_targets) = standalone_targets {
         let canonical = named_native_gate_tests(id).context("no named standalone native tests")?;
         let expected = [
-            "cargo", "test", "--locked", "--offline", "--manifest-path",
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "--manifest-path",
             STANDALONE_PHASE_MANIFEST,
         ]
         .into_iter()
@@ -1265,7 +1402,11 @@ fn provision(root: &Path, verifier: &Verifier, deadline: Deadline) -> Result<Pat
         "minimal",
         "--no-self-update",
     ]);
-    check_output_until(&mut rustup, "install isolated verifier Rust toolchain", deadline)?;
+    check_output_until(
+        &mut rustup,
+        "install isolated verifier Rust toolchain",
+        deadline,
+    )?;
     Ok(bundle.join(format!("verus-{}/verus", verifier.archive)))
 }
 
@@ -1296,8 +1437,41 @@ fn verify_proof(
     proof: &ProofRegistration,
     deadline: Deadline,
 ) -> Result<Value> {
+    let observed = verify_registered_proof(source, executable, root, verifier, proof, deadline)?;
+    let mut result = serde_json::Map::new();
+    for (key, phase) in observed.phases {
+        result.insert(key.into(), phase.into_formal_report());
+    }
+    Ok(Value::Object(result))
+}
+
+struct VerifiedRegisteredProof {
+    phases: Vec<(&'static str, ValidatedProofResult)>,
+}
+
+fn verify_registered_proof(
+    source: &Path,
+    executable: &Path,
+    root: &Path,
+    verifier: &Verifier,
+    proof: &ProofRegistration,
+    deadline: Deadline,
+) -> Result<VerifiedRegisteredProof> {
+    verify_registered_proof_with(source, root, verifier, proof, deadline, || {
+        Command::new(executable)
+    })
+}
+
+fn verify_registered_proof_with(
+    source: &Path,
+    root: &Path,
+    verifier: &Verifier,
+    proof: &ProofRegistration,
+    deadline: Deadline,
+    build_command: impl Fn() -> Command,
+) -> Result<VerifiedRegisteredProof> {
     let invoke = |negative_cfg: Option<&str>| {
-        let mut command = Command::new(executable);
+        let mut command = build_command();
         isolated_rust(&mut command, root);
         command
             .current_dir(source)
@@ -1306,24 +1480,25 @@ fn verify_proof(
         let phase = negative_cfg.unwrap_or("positive");
         capture(&mut command, phase, deadline)
     };
-    let [positive_cfg, negative_cfg] = STANDARD_PROOF_PHASES;
-    let positive = invoke(positive_cfg)?;
-    let positive_report = verifier_result(&positive, false, verifier, proof)?;
-    let negative = invoke(negative_cfg)?;
-    let negative_report = verifier_result(&negative, true, verifier, proof)?;
-    let mut result = json!({"positive": positive_report, "negative": negative_report});
-    for (cfg, name, check) in ADDITIONAL_NEGATIVES {
-        if proof.path == check.path {
-            let output = invoke(Some(cfg))?;
-            result[*name] = verifier_result(&output, true, verifier, check)?;
-        }
+    let mut phases = Vec::new();
+    for phase in proof_schedule::required_phases(proof) {
+        let output = invoke(phase.cfg)?;
+        phases.push((
+            phase.name,
+            validated_verifier_result(&output, phase.is_negative(), verifier, phase.proof)?,
+        ));
     }
-    Ok(result)
+    Ok(VerifiedRegisteredProof { phases })
 }
 
 fn proof_arguments<'a>(path: &'a str, negative_cfg: Option<&'a str>) -> Vec<&'a str> {
     let mut args = vec![
-        "--edition", "2024", "--crate-type", "lib", "--output-json", "--no-cheating",
+        "--edition",
+        "2024",
+        "--crate-type",
+        "lib",
+        "--output-json",
+        "--no-cheating",
     ];
     if let Some(cfg) = negative_cfg {
         args.extend(["--cfg", cfg]);
@@ -1333,78 +1508,89 @@ fn proof_arguments<'a>(path: &'a str, negative_cfg: Option<&'a str>) -> Vec<&'a 
 }
 
 #[test]
+fn full_release_phase_iterator_preserves_each_registered_root_and_all_intended_negatives() {
+    let facts =
+        |proof: &ProofRegistration| (proof.path, proof.positive, proof.negative, proof.assertion);
+    let release = selected_proofs(Route::Release, None);
+    assert_eq!(release.len(), PROOF_IMPACT.len());
+    for ((actual, definition), (registered, expected, _)) in release.into_iter().zip(PROOF_IMPACT) {
+        assert_eq!(actual, *registered);
+        assert_eq!(facts(definition), facts(expected), "{registered}");
+        let mut required = vec![
+            ("positive", STANDARD_PROOF_PHASES[0], facts(expected)),
+            ("negative", STANDARD_PROOF_PHASES[1], facts(expected)),
+        ];
+        required.extend(
+            ADDITIONAL_NEGATIVES
+                .iter()
+                .filter(|(_, _, additional)| additional.path == expected.path)
+                .map(|(cfg, name, additional)| (*name, Some(*cfg), facts(additional))),
+        );
+        let observed = proof_schedule::required_phases(definition)
+            .map(|phase| (phase.name, phase.cfg, facts(phase.proof)))
+            .collect::<Vec<_>>();
+        assert_eq!(observed, required, "{registered}");
+    }
+}
+
+#[test]
 fn formal_proof_roots_are_invoked_as_libraries() {
     let path = "crates/cockpit-repository/tests/formal/finish_report_protection.rs";
     let positive = proof_arguments(path, None);
     let negative = proof_arguments(path, Some("cockpit_verus_negative"));
     assert_eq!(&positive[2..4], ["--crate-type", "lib"]);
     assert_eq!(&positive[4..], ["--output-json", "--no-cheating", path]);
-    assert_eq!(&negative[4..], [
-        "--output-json", "--no-cheating", "--cfg", "cockpit_verus_negative", path,
-    ]);
+    assert_eq!(
+        &negative[4..],
+        [
+            "--output-json",
+            "--no-cheating",
+            "--cfg",
+            "cockpit_verus_negative",
+            path,
+        ]
+    );
 }
 
+fn validated_verifier_result(
+    output: &Output,
+    negative: bool,
+    verifier: &Verifier,
+    proof: &ProofRegistration,
+) -> Result<ValidatedProofResult> {
+    let expectation = if negative {
+        ProofExpectation::RegisteredAssertionRejected
+    } else {
+        ProofExpectation::VerifiedWholeCrate
+    };
+    let toolchain = toolchain(verifier);
+    let additional_positives = ADDITIONAL_NEGATIVES
+        .iter()
+        .filter(|(_, _, obligation)| proof.path == obligation.path)
+        .map(|(_, _, obligation)| obligation.positive);
+    proof_result::validate(
+        output,
+        expectation,
+        ExpectedVerifier {
+            version: VERUS_RELEASE,
+            commit: VERUS_COMMIT,
+            os: verifier.os,
+            toolchain: &toolchain,
+        },
+        proof,
+        additional_positives,
+    )
+}
+
+#[cfg(test)]
 fn verifier_result(
     output: &Output,
     negative: bool,
     verifier: &Verifier,
     proof: &ProofRegistration,
 ) -> Result<Value> {
-    let diagnostic = String::from_utf8_lossy(&output.stderr);
-    let json: Value = serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("no Verus verification result: {diagnostic}"))?;
-    let version = &json["verus"];
-    let expected_toolchain = toolchain(verifier);
-    ensure!(
-        version["version"] == VERUS_RELEASE
-            && version["commit"] == VERUS_COMMIT
-            && version["platform"]["os"] == verifier.os
-            && version["platform"]["arch"] == "x86_64"
-            && version["toolchain"]
-                .as_str()
-                .and_then(|name| name.split_ascii_whitespace().next())
-                == Some(expected_toolchain.as_str()),
-        "wrong Verus version, platform, or Rust toolchain"
-    );
-    let result = &json["verification-results"];
-    ensure!(
-        result["is-verifying-entire-crate"] == true
-            && result["encountered-vir-error"] == false
-            && result["verified"]
-                .as_u64()
-                .is_some_and(|verified| verified > 0)
-            && json["func-details"].get(proof.positive).is_some(),
-        "missing exact governance proof verification for {}: {diagnostic}",
-        proof.path
-    );
-    if negative {
-        ensure!(
-            output.status.code() == Some(1)
-                && result["success"] == false
-                && result["errors"] == 1
-                && json["func-details"].get(proof.negative).is_some()
-                && diagnostic.contains("error: assertion failed")
-                && diagnostic.contains(proof.assertion),
-            "the deliberate contradiction for {} was not rejected at its assertion: {diagnostic}",
-            proof.path
-        );
-    } else {
-        ensure!(
-            output.status.success() && result["success"] == true && result["errors"] == 0,
-            "governance proof failed: {diagnostic}"
-        );
-        for (_, _, obligation) in ADDITIONAL_NEGATIVES {
-            if obligation.path == proof.path {
-                ensure!(
-                    json["func-details"][obligation.positive].is_object(),
-                    "missing exact positive governance theorem {} in {}",
-                    obligation.positive,
-                    obligation.path
-                );
-            }
-        }
-    }
-    Ok(json!({"results": result, "verifier": version, "expectedAssertionRejected": negative}))
+    validated_verifier_result(output, negative, verifier, proof)
+        .map(ValidatedProofResult::into_formal_report)
 }
 
 #[cfg(test)]
@@ -1416,7 +1602,10 @@ mod tests {
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
         let gates = manifest["gates"].as_array().unwrap();
-        for id in ["ci_hci_parallel_slot_authority", "ci_hci_parallel_slot_pending_authority"] {
+        for id in [
+            "ci_hci_parallel_slot_authority",
+            "ci_hci_parallel_slot_pending_authority",
+        ] {
             let gate = gates.iter().find(|gate| gate["id"] == id).unwrap();
             let (_, expected_tests) = GATES.iter().find(|(name, _)| *name == id).unwrap();
             let command = gate["command"].as_array().unwrap();
@@ -1424,7 +1613,9 @@ mod tests {
             assert_eq!(command.last().unwrap(), "--exact");
             assert_eq!(
                 command[separator + 1..command.len() - 1]
-                    .iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>(),
+                    .iter()
+                    .map(|name| name.as_str().unwrap())
+                    .collect::<Vec<_>>(),
                 *expected_tests,
             );
             let inputs = gate["impactInputs"].as_array().unwrap();
@@ -1436,7 +1627,9 @@ mod tests {
         let proof = "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs".to_owned();
         assert_eq!(
             selected_proofs(Route::Quality, Some(&[proof]))
-                .iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>(),
             ["parallelSlotAuthority"],
         );
     }
@@ -1468,21 +1661,39 @@ mod tests {
             "ci_hci_parallel_scope_observation",
             "ci_hci_parallel_slot_quarantine_observation",
         ] {
-            let inputs = manifest["gates"].as_array().unwrap()
-                .iter().find(|gate| gate["id"] == id).unwrap()["impactInputs"].as_array().unwrap();
-            assert!(!inputs.iter().any(|input| input.as_str() == Some(core_scope_blocker)));
+            let inputs = manifest["gates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|gate| gate["id"] == id)
+                .unwrap()["impactInputs"]
+                .as_array()
+                .unwrap();
+            assert!(
+                !inputs
+                    .iter()
+                    .any(|input| input.as_str() == Some(core_scope_blocker))
+            );
         }
         assert!(
             selected_proofs(Route::Quality, Some(&["crates/cockpit-repository/src/repository_facade/parallel_slot_leases/admission_rule.rs".into()]))
                 .iter().any(|(name, _)| *name == "parallelSlotAdmission")
         );
         for (cfg, assertion) in [
-            ("cockpit_verus_negative_parallel_scope_held", "assert(accepted)"),
-            ("cockpit_verus_negative_parallel_old_lease", "assert(allowed.1)"),
+            (
+                "cockpit_verus_negative_parallel_scope_held",
+                "assert(accepted)",
+            ),
+            (
+                "cockpit_verus_negative_parallel_old_lease",
+                "assert(allowed.1)",
+            ),
         ] {
-            assert!(ADDITIONAL_NEGATIVES.iter().any(|(actual, _, proof)| {
-                *actual == cfg && proof.assertion == assertion
-            }));
+            assert!(
+                ADDITIONAL_NEGATIVES
+                    .iter()
+                    .any(|(actual, _, proof)| { *actual == cfg && proof.assertion == assertion })
+            );
         }
     }
 
@@ -1491,8 +1702,16 @@ mod tests {
         let actual: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
         let gates = actual["gates"].as_array().unwrap();
-        assert!(gates.iter().map(|item| item["id"].as_str().unwrap()).is_sorted());
-        for name in ["ci_hci_parallel_scope_observation", "ci_hci_parallel_slot_quarantine_observation"] {
+        assert!(
+            gates
+                .iter()
+                .map(|item| item["id"].as_str().unwrap())
+                .is_sorted()
+        );
+        for name in [
+            "ci_hci_parallel_scope_observation",
+            "ci_hci_parallel_slot_quarantine_observation",
+        ] {
             let gate = gates.iter().find(|item| item["id"] == name).unwrap();
             let (_, tests) = GATES.iter().find(|(id, _)| *id == name).unwrap();
             let command = gate["command"].as_array().unwrap();
@@ -1506,17 +1725,37 @@ mod tests {
                 *tests
             );
             for input in PARALLEL_SCOPE_OBSERVATION_INPUTS {
-                assert!(gate["impactInputs"].as_array().unwrap().iter().any(|path| path.as_str() == Some(*input)));
+                assert!(
+                    gate["impactInputs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|path| path.as_str() == Some(*input))
+                );
                 assert!(BOUND_FILES.contains(input));
             }
         }
-        let roots = PROOF_IMPACT.iter()
+        let roots = PROOF_IMPACT
+            .iter()
             .map(|(_, proof, _)| proof.path.to_owned())
             .collect::<BTreeSet<_>>();
         validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, BOUND_FILES).unwrap();
         let producer = "crates/cockpit-repository/src/repository_facade/scope_compatibility/observation_rule.rs";
-        let without_producer = BOUND_FILES.iter().copied().filter(|path| *path != producer).collect::<Vec<_>>();
-        assert!(validate_registration_inventory(&actual, &roots, GATES, PROOF_IMPACT, &without_producer).is_err());
+        let without_producer = BOUND_FILES
+            .iter()
+            .copied()
+            .filter(|path| *path != producer)
+            .collect::<Vec<_>>();
+        assert!(
+            validate_registration_inventory(
+                &actual,
+                &roots,
+                GATES,
+                PROOF_IMPACT,
+                &without_producer
+            )
+            .is_err()
+        );
         assert!(ADDITIONAL_NEGATIVES.iter().any(|(cfg, _, proof)| {
             *cfg == "cockpit_verus_negative_slot_observation"
                 && proof.positive == "parallel_slot_quarantine::observe_inventory"
@@ -1559,7 +1798,12 @@ mod tests {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+            assert!(gate.get("minimumProfile").is_none());
+            assert!(
+                gate["impactInputs"]
+                    .as_array()
+                    .is_some_and(|paths| !paths.is_empty())
+            );
             assert_eq!(
                 gate["command"].as_array().unwrap().last().unwrap(),
                 selector
@@ -1721,8 +1965,13 @@ mod tests {
         let id = "ci_hci_prepared_start_mcp";
         let manifest: Value =
             serde_json::from_str(include_str!("../../../repository_gate_manifest.json")).unwrap();
-        let command = manifest["gates"].as_array().unwrap().iter()
-            .find(|gate| gate["id"] == id).unwrap()["command"].clone();
+        let command = manifest["gates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|gate| gate["id"] == id)
+            .unwrap()["command"]
+            .clone();
         let mocked_impact = json!({
             "state":"confirmed_unaffected","receiptDigest":"sha256:test-bound-impact",
             "testedRevision":"synthetic-tested-revision","testedTree":"synthetic-tested-tree"
@@ -1737,7 +1986,11 @@ mod tests {
             unchanged_gate_ids: BTreeSet::from([id.into()]),
             witness: mocked_impact,
         };
-        assert!(observed_native_gate(&receipt, &manifest, id, Some(&verified), true).unwrap().is_none());
+        assert!(
+            observed_native_gate(&receipt, &manifest, id, Some(&verified), true)
+                .unwrap()
+                .is_none()
+        );
         assert!(observed_native_gate(&receipt, &manifest, id, None, true).is_err());
         assert!(observed_native_gate(&receipt, &manifest, id, Some(&verified), false).is_err());
         let mut forged = receipt.clone();
@@ -1773,9 +2026,15 @@ mod tests {
                 .map(|impact| impact.unchanged_gate_ids)
                 .unwrap_or_default()
         };
-        assert_eq!(unchanged(&route, &verified), BTreeSet::from(["ci_hci_b".into()]));
+        assert_eq!(
+            unchanged(&route, &verified),
+            BTreeSet::from(["ci_hci_b".into()])
+        );
         verified["observation"]["changes"] = json!([]);
-        assert_eq!(unchanged(&route, &verified), BTreeSet::from(["ci_hci_a".into(), "ci_hci_b".into()]));
+        assert_eq!(
+            unchanged(&route, &verified),
+            BTreeSet::from(["ci_hci_a".into(), "ci_hci_b".into()])
+        );
         for kind in ["deleted", "type_changed", "unknown"] {
             verified["observation"]["changes"] = json!([{"path":"docs/a.md","kind":kind}]);
             assert!(unchanged(&route, &verified).is_empty(), "{kind}");
@@ -1805,11 +2064,22 @@ mod tests {
             let command = profile.command().map(str::to_owned).collect::<Vec<_>>();
             assert!(validate_native_gate_command(id, &command, names).is_ok());
             assert!(validate_native_gate_command("ci_hci_unrelated", &command, names).is_err());
-            assert!(validate_native_gate_command(id, &command[..command.len() - 1], names).is_err());
+            assert!(
+                validate_native_gate_command(id, &command[..command.len() - 1], names).is_err()
+            );
             assert!(validate_native_gate_command(id, &command, &names[..names.len() - 1]).is_err());
             assert!(!native_gate_inventory_arguments(&command, false).contains(&"--ignored"));
-            assert_eq!(native_gate_inventory_arguments(&command, true).iter().filter(|arg| **arg == "--ignored").count(), 1);
-            let listing = names.iter().map(|name| format!("{name}: test")).collect::<Vec<_>>();
+            assert_eq!(
+                native_gate_inventory_arguments(&command, true)
+                    .iter()
+                    .filter(|arg| **arg == "--ignored")
+                    .count(),
+                1
+            );
+            let listing = names
+                .iter()
+                .map(|name| format!("{name}: test"))
+                .collect::<Vec<_>>();
             let inventory = listing.join("\n");
             let incomplete = listing[..listing.len() - 1].join("\n");
             assert!(check_inventory(id, names, &inventory, &inventory).is_ok());
@@ -1998,7 +2268,9 @@ mod tests {
         assert!(verifier_result(&output(&complete), false, &LINUX, root).is_ok());
         let mut missing = complete.clone();
         let details = missing["func-details"].as_object_mut().unwrap();
-        details.remove(short.positive).expect("registered positive symbol");
+        details
+            .remove(short.positive)
+            .expect("registered positive symbol");
         details.insert(
             "parallel_candidate_impact_report::unrelated_success".into(),
             json!({}),
@@ -2139,7 +2411,12 @@ mod required_workspace_timeout_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered native timeout gate");
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
         let mut result = gate.clone();
         result["state"] = json!("passed");
@@ -2186,7 +2463,12 @@ mod required_dependency_audit_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered dependency audit gate");
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
         let mut result = gate.clone();
         result["state"] = json!("passed");
@@ -2237,7 +2519,12 @@ mod required_receipt_replacement_regression {
                 .iter()
                 .find(|gate| gate["id"] == *id)
                 .expect("registered receipt gate");
-            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+            assert!(gate.get("minimumProfile").is_none());
+            assert!(
+                gate["impactInputs"]
+                    .as_array()
+                    .is_some_and(|paths| !paths.is_empty())
+            );
             assert_eq!(gate["command"].as_array().unwrap().last().unwrap(), test);
             let mut result = gate.clone();
             result["state"] = json!("passed");
@@ -2286,7 +2573,12 @@ mod required_composition_outcome_regression {
             .iter()
             .find(|gate| gate["id"] == *id)
             .expect("registered composition gate");
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         assert_eq!(
             gate["command"].as_array().unwrap().last().unwrap(),
             "composition::composition_outcome_adapter_tests::"
@@ -2345,7 +2637,12 @@ mod required_verification_restart_regression {
             .iter()
             .find(|gate| gate["id"] == gate_id)
             .expect("native #34 gate registration");
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         let expected_impact = proof
             .2
             .iter()
@@ -2438,7 +2735,12 @@ mod required_activation_publication_prefix_regression {
             .iter()
             .find(|gate| gate["id"] == gate_id)
             .unwrap();
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         let expected_impact = proof
             .2
             .iter()
@@ -2580,7 +2882,12 @@ mod required_ordinary_finish_regression {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+            assert!(gate.get("minimumProfile").is_none());
+            assert!(
+                gate["impactInputs"]
+                    .as_array()
+                    .is_some_and(|paths| !paths.is_empty())
+            );
             assert_eq!(gate["command"], json!(command));
             assert_eq!(
                 gate["impactInputs"]
@@ -2668,7 +2975,12 @@ mod required_archived_verification_derivative_regression {
                 .iter()
                 .find(|gate| gate["id"] == id)
                 .unwrap();
-            assert!(gate.get("minimumProfile").is_none());            assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+            assert!(gate.get("minimumProfile").is_none());
+            assert!(
+                gate["impactInputs"]
+                    .as_array()
+                    .is_some_and(|paths| !paths.is_empty())
+            );
             let mut command = vec![
                 "cargo",
                 "test",
@@ -2751,7 +3063,12 @@ mod required_archived_verification_derivative_regression {
             .iter()
             .find(|gate| gate["id"] == *gate_id)
             .expect("exact native gate");
-        assert!(gate.get("minimumProfile").is_none());        assert!(gate["impactInputs"].as_array().is_some_and(|paths| !paths.is_empty()));
+        assert!(gate.get("minimumProfile").is_none());
+        assert!(
+            gate["impactInputs"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+        );
         assert_eq!(
             gate["command"],
             json!([
@@ -2942,3 +3259,6 @@ mod required_attempt_advisory_regression {
         assert!(check_inventory(ATTEMPT_ADVISORY_GATE, native, &exact, &exact).is_err());
     }
 }
+
+#[path = "cockpit_hci_formal/tests_only_owner.rs"]
+mod tests_only_owner;

@@ -10,7 +10,7 @@ mod observation;
 pub use candidate_policy::{
     CandidateVersionFile, CandidateVersionReport, CandidateVersionTag, assess_candidate_version,
 };
-use observation::{cargo_metadata, read_public_json};
+use observation::{cargo_metadata, read_public_json, validate_locked_members};
 
 const RELEASE_DISTRIBUTION_DOCS: [&str; 3] = [
     "docs/release/distribution.md",
@@ -83,6 +83,19 @@ pub struct WorkspaceVersion {
 
 pub fn validate_workspace_versions(repository: &Path) -> Result<WorkspaceVersion, ReleaseError> {
     let metadata = cargo_metadata(repository)?;
+    workspace_version(&metadata)
+}
+
+pub fn validate_observed_workspace_versions(
+    metadata_bytes: &[u8],
+    locked_workspace: &str,
+) -> Result<WorkspaceVersion, ReleaseError> {
+    let metadata: CargoMetadata = serde_json::from_slice(metadata_bytes)?;
+    validate_locked_members(locked_workspace, &metadata.packages)?;
+    workspace_version(&metadata)
+}
+
+fn workspace_version(metadata: &CargoMetadata) -> Result<WorkspaceVersion, ReleaseError> {
     let workspace_packages = metadata
         .packages
         .iter()
@@ -532,3 +545,6 @@ mod tests {
         assert!(!is_plain_semantic_version("0.2"));
     }
 }
+
+#[cfg(test)]
+mod observed_tests;

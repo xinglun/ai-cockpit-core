@@ -1,7 +1,7 @@
 #[path = "deadlines/release_job_envelopes.rs"]
 mod release_job_envelopes;
 
-use super::{Node, parse};
+use super::{Node, parse, windows_native_checks::MAX_WINDOWS_NATIVE_SUITE_MINUTES};
 use saphyr_parser::ScalarStyle;
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -11,6 +11,7 @@ const TIMEOUT: &str = "timeout-minutes";
 const MAX_WORKFLOW_JOB_MINUTES: u16 = 90;
 const MIN_CLEANUP_MINUTES: u16 = 10;
 const WINDOWS_REPOSITORY_JOB: &str = "windows-runtime-suites";
+const WINDOWS_REPOSITORY_COMMAND: &str = r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --run-local-suites"#;
 const MAC: &str = "macos-workspace";
 const MAC_TEMP: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-temp"#;
 const MAC_PRECOMPILE: &str = r#""$RUNNER_TEMP/ci-workflow-tools" mac-precompile"#;
@@ -154,12 +155,10 @@ const CI_DEADLINES: &[Deadline] = &[
     },
     Deadline {
         job: WINDOWS_REPOSITORY_JOB,
-        command: StepCommand::Exact(
-            r#"& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --run-local-suites"#,
-        ),
+        command: StepCommand::Exact(WINDOWS_REPOSITORY_COMMAND),
         condition: None,
         label: "Windows same-runner native suite",
-        limit: 75,
+        limit: MAX_WINDOWS_NATIVE_SUITE_MINUTES,
     },
 ];
 
@@ -286,6 +285,19 @@ fn check_workflow_timeouts(
 
 pub fn check_ci_timeouts(workflow: &str) -> Result<(), String> {
     check_workflow_timeouts(workflow, CI_DEADLINES, RepositoryGateDispatch::Ci)
+}
+
+pub fn windows_native_suite_budget_seconds(workflow: &str) -> Result<u64, String> {
+    check_ci_timeouts(workflow)?;
+    let root = parse(workflow)?;
+    let suite = jobs(&root)?
+        .get(WINDOWS_REPOSITORY_JOB)
+        .ok_or("Windows native budget requires the exact registered job")?
+        .map()?;
+    let (_, step) = exact_step(steps(suite)?, WINDOWS_REPOSITORY_COMMAND)?;
+    timeout(step)
+        .map(|minutes| u64::from(minutes) * 60)
+        .ok_or_else(|| "Windows native budget requires the exact registered step timeout".into())
 }
 
 pub fn check_release_timeouts(workflow: &str) -> Result<(), String> {
@@ -632,6 +644,20 @@ mod tests {
         assert_eq!(check_ci_timeouts(CI), Ok(()));
         let partial_reserve = changed(CI, "    timeout-minutes: 85", "    timeout-minutes: 84");
         assert!(check_ci_timeouts(&partial_reserve).is_err());
+    }
+
+    #[test]
+    fn windows_diagnostic_reads_the_real_suite_step_budget_not_mac_or_parent_job() {
+        assert_eq!(windows_native_suite_budget_seconds(CI), Ok(75 * 60));
+        let windows_step = "        id: windows_native_suites\n        timeout-minutes: 75";
+        let adjusted = changed(
+            CI,
+            windows_step,
+            "        id: windows_native_suites\n        timeout-minutes: 74",
+        );
+        assert_eq!(windows_native_suite_budget_seconds(&adjusted), Ok(74 * 60));
+        let removed = changed(CI, windows_step, "        id: windows_native_suites");
+        assert!(windows_native_suite_budget_seconds(&removed).is_err());
     }
 
     #[test]

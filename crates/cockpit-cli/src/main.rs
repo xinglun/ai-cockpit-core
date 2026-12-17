@@ -432,6 +432,19 @@ fn dispatch_entry_with_reopen_observer(
         Some(CandidatePreflight) => {
             std::process::exit(repository_gate_inventory::preflight::run(arguments));
         }
+        Some(ReleaseTestsSourceDiagnostic) => {
+            #[cfg(target_os = "linux")]
+            std::process::exit(local_repository_gates::hosted::release_tests_source::run(
+                arguments,
+            ));
+            #[cfg(not(target_os = "linux"))]
+            {
+                eprintln!(
+                    "Release tests-only common source diagnostic requires its Linux process owner"
+                );
+                std::process::exit(2);
+            }
+        }
         Some(RepositoryGateInventory) => {
             std::process::exit(repository_gate_inventory::run(arguments));
         }

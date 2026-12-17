@@ -103,6 +103,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "windows-sys 0.60.2",
  "zip",
 ]
 

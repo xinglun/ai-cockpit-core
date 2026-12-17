@@ -13,6 +13,8 @@ pub struct WindowsCheck {
     pub require_test_result: bool,
 }
 
+pub const MAX_WINDOWS_NATIVE_SUITE_MINUTES: u16 = 75;
+
 pub const CHECKS: &[WindowsCheck] = &[
     WindowsCheck {
         name: "verify Windows zero-warning workspace Clippy",
@@ -113,6 +115,22 @@ pub const CHECKS: &[WindowsCheck] = &[
         require_test_result: false,
     },
 ];
+
+const WINDOWS_TEST_ONLY_DEADLINE_CHECK: WindowsCheck = WindowsCheck {
+    name: "verify Windows tests-only deadline and bounded owned capture",
+    role: WindowsRole::Boundaries,
+    arguments: "test --locked --offline -p cockpit-verification --test owned_windows_command -- --exact --test-threads=1 one_absolute_cutoff_stops_owned_child_and_prevents_next_launch native_git_probe_style_capture_refuses_a_truncated_stream",
+    isolate_git: false,
+    require_test_result: true,
+};
+
+pub fn selected_local_windows_checks(
+    tests_only: bool,
+) -> impl Iterator<Item = &'static WindowsCheck> {
+    CHECKS
+        .iter()
+        .chain(tests_only.then_some(&WINDOWS_TEST_ONLY_DEADLINE_CHECK))
+}
 
 pub fn has_locked_cargo_options(arguments: &str) -> bool {
     let mut words = arguments.split_ascii_whitespace();

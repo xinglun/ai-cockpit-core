@@ -32,6 +32,15 @@ pub(crate) fn persist_gate_evidence(
     persist(repository, artifact_root, gate_id, output, false)
 }
 
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) fn bounded_acceptance_evidence(output: &str) -> bool {
+    !output.trim().is_empty() && !exceeds_diagnostic_limit(output)
+}
+
+fn exceeds_diagnostic_limit(output: &str) -> bool {
+    output.chars().count() > MAX_DIAGNOSTIC_CHARS
+}
+
 fn persist(
     repository: &Path,
     artifact_root: &Path,
@@ -39,7 +48,7 @@ fn persist(
     output: &str,
     mark_truncation: bool,
 ) -> Result<DiagnosticMetadata> {
-    let truncated = output.chars().count() > MAX_DIAGNOSTIC_CHARS;
+    let truncated = exceeds_diagnostic_limit(output);
     let bounded = if truncated && mark_truncation {
         let head_chars = MAX_DIAGNOSTIC_CHARS / 2;
         let tail_chars = MAX_DIAGNOSTIC_CHARS - head_chars;

@@ -1,0 +1,1290 @@
+use super::{
+    Command, Context, GateDefinition, Path, PathBuf, Result, configure_registered_test_environment,
+    ensure, full_gate_inventory, observe_registered_child_terminal, session, source_policy_command,
+};
+use crate::local_repository_gates::captured_gate_streams::review_zero_exit_streams;
+use clap::Parser;
+use cockpit_core::Digest;
+use cockpit_verification::gate_plan::REPOSITORY_PRECHECK_COMMAND;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs,
+    num::NonZeroUsize,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+mod applicability;
+mod cargo_configuration;
+mod event_metadata;
+mod paired_coordination;
+mod registered_roles;
+mod role_tools;
+mod source_checks;
+
+const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+const LOCK: &str = "Cargo.lock";
+const PRECHECKS_GATE: &str = "ci_repository_prechecks";
+const VERSION_GATE: &str = "release_version_consistency";
+const DEPENDENCY_GATE: &str = "ci_dependency_direction";
+
+#[derive(Clone)]
+struct ParentBinding {
+    repo: PathBuf,
+    base: String,
+    head: String,
+    comparison: ProvenComparison,
+    tree: String,
+    manifest: Digest,
+    lock: Digest,
+    cargo: PathBuf,
+    cargo_sha256: String,
+    cargo_home: PathBuf,
+    rustup_home: PathBuf,
+    source_role_checkout: Option<PathBuf>,
+    approved_shadow: Option<role_tools::ShadowPins>,
+}
+
+#[derive(Parser)]
+struct LocalRequest {
+    #[arg(long)]
+    repo: PathBuf,
+    #[arg(long)]
+    base: String,
+    #[arg(long)]
+    head: String,
+    #[arg(long)]
+    tree: String,
+    #[arg(long)]
+    cargo: PathBuf,
+    #[arg(long)]
+    cargo_home: PathBuf,
+    #[arg(long)]
+    rustup_home: PathBuf,
+    #[arg(long)]
+    source_role_checkout: Option<PathBuf>,
+    #[arg(long, requires_all = ["source_role_checkout", "source_shadow_sha256"])]
+    source_runtime_sha256: Option<String>,
+    #[arg(long, requires_all = ["source_role_checkout", "source_runtime_sha256"])]
+    source_shadow_sha256: Option<String>,
+}
+
+struct LocalSourceLease {
+    scope: ParentBinding,
+    captured: SourceBinding,
+    deadline: Instant,
+    _owner: cockpit_verification::composition::OwnerInterruptionGuard,
+}
+
+impl LocalSourceLease {
+    fn establish(request: LocalRequest) -> Result<Self> {
+        let owner = session::enter()?;
+        let deadline = Instant::now() + Duration::from_secs(900);
+        let comparison = ProvenComparison::from_bound_objects(&request.base, &request.head)?;
+        let candidate = request.repo.canonicalize()?;
+        ensure!(
+            request.cargo.is_absolute()
+                && request.cargo.canonicalize()? == request.cargo
+                && request
+                    .cargo
+                    .file_name()
+                    .is_some_and(|name| name == "cargo")
+                && !request.cargo.starts_with(&candidate)
+                && request.cargo.starts_with(&request.rustup_home)
+                && fs::symlink_metadata(&request.cargo)?.is_file(),
+            "local component requires a canonical Cargo in its separate toolchain home"
+        );
+        let approved_shadow = match (request.source_runtime_sha256, request.source_shadow_sha256) {
+            (None, None) => None,
+            (Some(runtime_sha), Some(shadow_sha)) => {
+                ensure!(
+                    request.source_role_checkout.is_some()
+                        && [&runtime_sha, &shadow_sha].into_iter().all(|digest| {
+                            digest.len() == 64
+                                && digest.bytes().any(|byte| byte != b'0')
+                                && digest.bytes().all(|byte| {
+                                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                                })
+                        }),
+                    "local source-role pins must be complete and bound to its independent checkout"
+                );
+                Some(role_tools::ShadowPins {
+                    base: request.base.clone(),
+                    head: request.head.clone(),
+                    tree: request.tree.clone(),
+                    runtime_sha,
+                    shadow_sha,
+                })
+            }
+            _ => {
+                anyhow::bail!("local source-role Runtime and shadow pins must be supplied together")
+            }
+        };
+        let current_cargo_digest = cockpit_release::manifest::sha256_file(&request.cargo)?;
+        let manifest = Digest::sha256_bytes(&crate::read_bounded_regular(
+            &candidate,
+            &candidate.join(MANIFEST),
+        )?);
+        let lock = Digest::sha256_bytes(&crate::read_bounded_regular(
+            &candidate,
+            &candidate.join(LOCK),
+        )?);
+        let scope = ParentBinding {
+            repo: candidate,
+            base: request.base,
+            head: request.head,
+            tree: request.tree,
+            comparison,
+            manifest,
+            lock,
+            cargo: request.cargo,
+            cargo_sha256: current_cargo_digest,
+            cargo_home: request.cargo_home,
+            rustup_home: request.rustup_home,
+            source_role_checkout: request.source_role_checkout,
+            approved_shadow,
+        };
+        executable_paths(&scope)?;
+        let captured = read_source(&scope, deadline)?;
+        Ok(Self {
+            scope,
+            captured,
+            deadline,
+            _owner: owner,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProvenComparison {
+    Distinct,
+    Equal,
+}
+
+impl ProvenComparison {
+    fn from_bound_objects(base: &str, head: &str) -> Result<Self> {
+        ensure!(
+            full_object_id(base) && full_object_id(head),
+            "authenticated comparison is missing its full base or candidate Git object"
+        );
+        Ok(if base == head {
+            Self::Equal
+        } else {
+            Self::Distinct
+        })
+    }
+}
+
+fn managed_parent_binding() -> Result<ParentBinding> {
+    anyhow::bail!("authenticated tests-only controller binding is unavailable")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SourceBinding {
+    manifest: Vec<u8>,
+    lock: Digest,
+    cargo_alias: Option<Digest>,
+}
+
+fn full_object_id(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && value.bytes().any(|byte| byte != b'0')
+}
+
+fn captured_child(
+    command: &mut Command,
+    stage: &str,
+    deadline: Instant,
+) -> Result<super::GateExecution> {
+    let limit = NonZeroUsize::new(usize::try_from(
+        cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES,
+    )?)
+    .context("empty native owned capture budget")?;
+    let output = session::capture_bounded_until(
+        command,
+        Some(super::VERIFICATION_NODE_TIMEOUT),
+        deadline,
+        limit,
+    );
+    observe_registered_child_terminal(stage, output, Some(deadline))
+}
+
+fn bounded_child(
+    command: &mut Command,
+    stage: &str,
+    deadline: Instant,
+) -> Result<super::GateExecution> {
+    let observed = captured_child(command, stage, deadline)?;
+    ensure!(
+        observed.exit_code == Some(0)
+            && !observed.timed_out
+            && !observed.cleanup_uncertain
+            && !observed.interrupted,
+        "diagnostic source stage has no successful owned terminal"
+    );
+    Ok(observed)
+}
+
+fn read_source(request: &ParentBinding, deadline: Instant) -> Result<SourceBinding> {
+    ensure!(
+        request.repo.is_absolute()
+            && request.repo.canonicalize()? == request.repo
+            && ProvenComparison::from_bound_objects(&request.base, &request.head)?
+                == request.comparison
+            && full_object_id(&request.tree),
+        "diagnostic requires a canonical exact-source checkout"
+    );
+    let mut tree = Command::new("/usr/bin/git");
+    tree.env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .current_dir(&request.repo)
+        .args([
+            "--no-replace-objects",
+            "rev-parse",
+            "--verify",
+            "HEAD^{tree}",
+        ])
+        .stdin(Stdio::null());
+    let observed_tree = bounded_child(&mut tree, "exact_source_git_tree", deadline)?;
+    ensure!(
+        observed_tree.stdout.strip_suffix('\n') == Some(request.tree.as_str())
+            && observed_tree.stderr.is_empty(),
+        "diagnostic source tree changed"
+    );
+    let manifest = crate::read_bounded_regular(&request.repo, &request.repo.join(MANIFEST))?;
+    crate::repository_gate_inventory::validate_committed_checkout_manifest(
+        &request.repo,
+        &request.head,
+        &manifest,
+    )?;
+    let lock = Digest::sha256_bytes(&crate::read_bounded_regular(
+        &request.repo,
+        &request.repo.join(LOCK),
+    )?);
+    ensure!(
+        Digest::sha256_bytes(&manifest) == request.manifest && lock == request.lock,
+        "candidate manifest or lock differs from the authenticated controller"
+    );
+    let mut history = Command::new("/usr/bin/git");
+    history
+        .env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .current_dir(&request.repo)
+        .args([
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            &request.base,
+            &request.head,
+        ])
+        .stdin(Stdio::null());
+    let ancestor = bounded_child(&mut history, "exact_controller_base_is_ancestor", deadline)?;
+    ensure!(
+        ancestor.stdout.is_empty() && ancestor.stderr.is_empty(),
+        "inconclusive controller base ancestry"
+    );
+    let cargo_alias =
+        cargo_configuration::audit_committed_source(&request.repo, &request.head, deadline)?;
+    Ok(SourceBinding {
+        manifest,
+        lock,
+        cargo_alias,
+    })
+}
+
+fn scoped_gate(gate: &GateDefinition) -> bool {
+    if crate::cargo_test_evidence::rule_publication_requires_unix_evidence(&gate.id, &gate.command)
+    {
+        return true;
+    }
+    let expected: &[&str] = match gate.id.as_str() {
+        PRECHECKS_GATE => &REPOSITORY_PRECHECK_COMMAND,
+        cockpit_verification::retirement_policy::GATE_ID => {
+            cockpit_verification::retirement_policy::GATE_COMMAND
+        }
+        VERSION_GATE => &[
+            "cargo",
+            "run",
+            "--locked",
+            "--quiet",
+            "-p",
+            "cockpit-cli",
+            "--bin",
+            "ai-cockpit",
+            "--",
+            "__repository-precheck-version-consistency",
+            "--repo",
+            ".",
+        ],
+        DEPENDENCY_GATE => &[
+            "cargo",
+            "run",
+            "--locked",
+            "--offline",
+            "--quiet",
+            "-p",
+            "cockpit-verification",
+            "--bin",
+            "cockpit-projection-boundary",
+            "--",
+            "dependencies",
+            ".",
+        ],
+        _ => return false,
+    };
+    gate.command
+        .iter()
+        .map(String::as_str)
+        .eq(expected.iter().copied())
+}
+
+fn registered_common_cargo(gate: &GateDefinition, source: &Path) -> Result<bool> {
+    use crate::native_gate_execution::mixed_governance_paired_gate as paired;
+    if !gate.native_evidence.is_empty()
+        || gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID
+        || crate::native_gate_host_capability::requires_native_hosted_session(&gate.command)
+        || crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some()
+        || paired::selected(&gate.id, &gate.command)?.is_some()
+    {
+        return Ok(false);
+    }
+    if !crate::native_gate_execution::registered_test_environment::registered_cargo_test_shape(
+        &gate.command,
+        true,
+    ) {
+        return Ok(false);
+    }
+    let mut args = gate.command.iter().map(String::as_str).skip(2);
+    let mut filter_seen = false;
+    const PLATFORM_PACKAGE_FEATURES: &[&str] = &["--locked", "--offline", "--quiet", "--lib"];
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if PLATFORM_PACKAGE_FEATURES.contains(&arg) {
+            continue;
+        }
+        match arg {
+            "-p" | "--package" | "--test" | "--bin" => {
+                if !args.next().is_some_and(|value| {
+                    !value.is_empty()
+                        && value
+                            .bytes()
+                            .all(|char| char.is_ascii_alphanumeric() || b"_.-".contains(&char))
+                        && !value.starts_with('-')
+                }) {
+                    return Ok(false);
+                }
+            }
+            "--manifest-path" => {
+                let Some(relative) = args.next().map(Path::new) else {
+                    return Ok(false);
+                };
+                if relative.file_name().is_none_or(|file| file != "Cargo.toml")
+                    || !relative
+                        .components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_)))
+                {
+                    return Ok(false);
+                }
+                crate::read_bounded_regular(source, &source.join(relative))?;
+            }
+            filter
+                if !filter_seen
+                    && !filter.starts_with('-')
+                    && !filter.is_empty()
+                    && filter
+                        .bytes()
+                        .all(|char| char.is_ascii_alphanumeric() || b"_.:-".contains(&char)) =>
+            {
+                filter_seen = true;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn executable_paths(request: &ParentBinding) -> Result<OsString> {
+    ensure!(
+        request.cargo.is_absolute()
+            && request.cargo.canonicalize()? == request.cargo
+            && fs::symlink_metadata(&request.cargo)?.is_file()
+            && cockpit_release::manifest::sha256_file(&request.cargo)? == request.cargo_sha256,
+        "diagnostic Cargo executable changed"
+    );
+    for path in [&request.cargo_home, &request.rustup_home] {
+        ensure!(
+            path.is_absolute()
+                && path.canonicalize()? == *path
+                && path.is_dir()
+                && !path.starts_with(&request.repo)
+                && !request.repo.starts_with(path),
+            "diagnostic tool home is not independently scoped"
+        );
+    }
+    for name in ["credentials", "credentials.toml", "config", "config.toml"] {
+        ensure!(
+            matches!(fs::symlink_metadata(request.cargo_home.join(name)), Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound),
+            "diagnostic Cargo home contains credentials or override configuration"
+        );
+    }
+    Ok(std::env::join_paths([
+        request
+            .cargo
+            .parent()
+            .context("diagnostic Cargo has no parent")?,
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])?)
+}
+
+fn isolated_environment(
+    command: &mut Command,
+    request: &ParentBinding,
+    path: &OsString,
+    scratch: &Path,
+) {
+    command
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", scratch)
+        .env("TMPDIR", scratch)
+        .env("CARGO_HOME", &request.cargo_home)
+        .env("RUSTUP_HOME", &request.rustup_home)
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_TARGET_DIR", scratch.join("target"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .current_dir(&request.repo)
+        .stdin(Stdio::null());
+}
+
+fn require_retirement_observation(stdout: &str) -> Result<()> {
+    let report: Value = serde_json::from_str(stdout)?;
+    ensure!(
+        matches!(
+            report["baselineState"].as_str(),
+            Some("preserved" | "initial_enrollment")
+        ) && report["findings"].as_array().is_some_and(Vec::is_empty),
+        "retirement policy did not produce a clean comparison to the approved baseline"
+    );
+    Ok(())
+}
+
+fn observe_registered(
+    request: &ParentBinding,
+    gate: &GateDefinition,
+    path: &OsString,
+    scratch: &Path,
+    deadline: Instant,
+    metadata: Option<event_metadata::Selected>,
+) -> Result<Value> {
+    let source_check = source_checks::selected(gate);
+    ensure!(
+        (scoped_gate(gate)
+            || metadata.is_some()
+            || source_check.is_some()
+            || registered_common_cargo(gate, &request.repo)?)
+            && gate
+                .command
+                .first()
+                .is_some_and(|program| program == "cargo"),
+        "registered source Gate cannot use this worker"
+    );
+    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)?;
+    let mut command = Command::new(&request.cargo);
+    command.args(&gate.command[1..]);
+    isolated_environment(&mut command, request, path, scratch);
+    configure_registered_test_environment(&mut command, gate)?;
+    if metadata.is_some() {
+        command
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_TERMINAL_PROMPT", "0");
+    }
+    super::append_registered_retirement_base(&mut command, gate, &request.base)?;
+    if let Some(check) = source_check {
+        check.configure(&mut command, &request.cargo)?;
+    }
+    if source_check == Some(source_checks::SourceCheck::OptionalHistorical) {
+        let cognitive = crate::historical_applicability::cognitive_availability_arguments(
+            &gate.id,
+            &gate.command,
+            &request.repo,
+        );
+        if let Some(arguments) = &cognitive {
+            command = Command::new(std::env::current_exe()?.canonicalize()?);
+            command.args(arguments);
+            isolated_environment(&mut command, request, path, scratch);
+        }
+        let terminal = captured_child(&mut command, &gate.id, deadline)?;
+        cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)?;
+        if cognitive.is_some() && terminal.exit_code == Some(4) {
+            ensure!(
+                !terminal.timed_out
+                    && !terminal.cleanup_uncertain
+                    && !terminal.interrupted
+                    && terminal.stderr.is_empty()
+                    && serde_json::from_str::<Value>(&terminal.stdout)?
+                        == crate::historical_applicability::configured_without_evaluation(),
+                "cognitive applicability produced an invalid configured terminal",
+            );
+            return Ok(json!({
+                "id":gate.id, "state":"not_run", "exitCode":4,
+                "reason":"configured cognitive corpus requires the authenticated evaluator",
+                "coverageClaimed":false,
+            }));
+        }
+        return applicability::historical_unavailable(&request.repo, gate, &terminal);
+    }
+    if applicability::documentation_acceptance(gate) {
+        ensure!(
+            cockpit_verification::documentation_reader::source_only_terminal_records_unavailable(
+                &request.repo,
+            ),
+            "attached documentation requires a real route-bound promotion receipt",
+        );
+    }
+    let mut output = if let Some(metadata) = metadata {
+        let child = captured_child(&mut command, &gate.id, deadline)
+            .context(paired_coordination::UnconfirmedSpecializedCleanup)?;
+        if child.cleanup_uncertain {
+            return Err(paired_coordination::UnconfirmedSpecializedCleanup.into());
+        }
+        ensure!(
+            child.exit_code == Some(0) && !child.timed_out && !child.interrupted,
+            "event metadata fixture did not complete under the exact owned Linux terminal"
+        );
+        metadata.confirm(&gate.command, &child.stdout)?;
+        child
+    } else {
+        bounded_child(&mut command, &gate.id, deadline)?
+    };
+    if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+        require_retirement_observation(&output.stdout)?;
+    }
+    cargo_configuration::audit_invocation_scope(&request.repo, scratch, &gate.command)?;
+    let result = review_zero_exit_streams(
+        &output.stdout,
+        &mut output.stderr,
+        false,
+        |stdout| crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, stdout),
+        |_| -> Result<()> { Ok(()) },
+        |combined| !crate::no_warnings::warning_diagnostics(combined).is_empty(),
+    )?;
+    ensure!(
+        result == 0
+            && source_check.map_or_else(
+                || !output.stdout.trim().is_empty() || !output.stderr.trim().is_empty(),
+                |check| check.accepts_stdout(&output.stdout),
+            ),
+        "source diagnostic rejected the registered complete captured streams"
+    );
+    Ok(json!({
+        "id": gate.id, "state": "observed", "exitCode": 0,
+        "stdoutDigest": Digest::sha256_bytes(output.stdout.as_bytes()).as_str(),
+        "stderrDigest": Digest::sha256_bytes(output.stderr.as_bytes()).as_str(),
+    }))
+}
+
+fn specialized_source_terminal(gate_id: &str, terminal: Result<Value>) -> Result<Value> {
+    match terminal {
+        Ok(observed) => Ok(observed),
+        Err(error)
+            if error
+                .downcast_ref::<paired_coordination::UnconfirmedSpecializedCleanup>()
+                .is_some() =>
+        {
+            Err(error)
+        }
+        Err(_) => Ok(json!({
+            "id":gate_id,"state":"failed","reason":"registered owned terminal refused"
+        })),
+    }
+}
+
+#[test]
+fn specialized_source_owner_stops_on_unconfirmed_cleanup_without_observing_the_row() {
+    let uncertain = anyhow::Error::new(paired_coordination::UnconfirmedSpecializedCleanup)
+        .context("synthetic owned child stopped");
+    let withheld =
+        specialized_source_terminal("synthetic_specialized", Err(uncertain)).unwrap_err();
+    assert!(
+        withheld
+            .downcast_ref::<paired_coordination::UnconfirmedSpecializedCleanup>()
+            .is_some()
+    );
+    let clean_failure = specialized_source_terminal(
+        "synthetic_specialized",
+        Err(anyhow::anyhow!("observed nonzero")),
+    )
+    .unwrap();
+    assert_eq!(clean_failure["state"], "failed");
+    assert_eq!(clean_failure["id"], "synthetic_specialized");
+}
+
+fn observe(request: &ParentBinding, before: SourceBinding, deadline: Instant) -> Result<Value> {
+    let path = executable_paths(request)?;
+    let scratch = tempfile::tempdir_in("/tmp")?;
+    ensure!(
+        before == read_source(request, deadline)?,
+        "source differs from its initial owned lease"
+    );
+    ensure!(
+        before.manifest == cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+        "diagnostic Runtime does not embed the exact candidate registry; rebuild the reviewed Runtime on this candidate"
+    );
+    let manifest = crate::repository_gate_inventory::parse_manifest(&before.manifest)?;
+    crate::first_party_script_policy::reject_retired_gate_entries(&manifest)?;
+    let (_, order) = full_gate_inventory(&manifest)?;
+    ensure!(
+        [PRECHECKS_GATE, VERSION_GATE, DEPENDENCY_GATE]
+            .iter()
+            .all(|id| {
+                manifest
+                    .gates
+                    .iter()
+                    .any(|gate| gate.id == *id && scoped_gate(gate))
+            }),
+        "registered source-stage obligations are incomplete or drifted"
+    );
+    ensure!(
+        !order.is_empty(),
+        "the exact candidate has no registered Release gates"
+    );
+    let binary = std::env::current_exe()?.canonicalize()?;
+    let mut policy =
+        source_policy_command(&binary, &request.repo, &request.base, &request.head, true);
+    isolated_environment(&mut policy, request, &path, scratch.path());
+    let source_policy = bounded_child(&mut policy, "strict_release_source", deadline)?;
+    ensure!(
+        !source_policy.stdout.trim().is_empty()
+            && crate::no_warnings::warning_diagnostics(&source_policy.stdout).is_empty()
+            && crate::no_warnings::warning_diagnostics(&source_policy.stderr).is_empty(),
+        "strict Release source observation is empty or has warnings"
+    );
+    let mut completed = BTreeSet::new();
+    let mut not_applicable = BTreeSet::new();
+    let mut rows = Vec::with_capacity(order.len());
+    let mut any_gate_failed = false;
+    let mut paired_targets = paired_coordination::PairedTargets::default();
+    for id in order {
+        let gate = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == id)
+            .context("canonical order named an absent Gate")?;
+        let common = registered_common_cargo(gate, &request.repo)?;
+        let local_role = registered_roles::selected(gate);
+        let specialized = paired_coordination::selected(gate)?;
+        let metadata = event_metadata::selected(&manifest, gate)?;
+        let role_unavailable = local_role.and_then(|role| {
+            role.unavailable_reason(
+                request.source_role_checkout.is_some(),
+                request.approved_shadow.is_some(),
+            )
+        });
+        let unavailable_promotion = applicability::promotion_unavailable(&request.repo, gate);
+        let row = if !gate.native_evidence.is_empty() {
+            json!({"id":id, "state":"not_run", "reason":"registered native platform owner is required"})
+        } else if let Some(reason) = role_unavailable {
+            json!({"id":id, "state":"not_run", "reason":reason})
+        } else if !scoped_gate(gate)
+            && !common
+            && local_role.is_none()
+            && source_checks::selected(gate).is_none()
+            && specialized.is_none()
+            && metadata.is_none()
+            && unavailable_promotion.is_none()
+        {
+            json!({"id":id, "state":"not_run", "reason":pending_common_owner(gate)?})
+        } else if gate.depends_on.iter().any(|dependency| {
+            !completed.contains(dependency)
+                && !(not_applicable.contains(dependency)
+                    && applicability::accepts_unattached_dependency(gate, dependency))
+        }) {
+            json!({"id":id, "state":"not_run", "reason":"required owned predecessor not observed"})
+        } else if let Some(unavailable) = unavailable_promotion {
+            not_applicable.insert(id);
+            unavailable
+        } else {
+            let terminal = if let Some(role) = specialized {
+                paired_coordination::observe(
+                    role,
+                    request,
+                    &before,
+                    gate,
+                    &path,
+                    deadline,
+                    &mut paired_targets,
+                )
+            } else if let Some(role) = local_role {
+                registered_roles::observe(
+                    role,
+                    request,
+                    &before,
+                    gate,
+                    &path,
+                    scratch.path(),
+                    deadline,
+                )
+            } else {
+                observe_registered(request, gate, &path, scratch.path(), deadline, metadata)
+            };
+            let observed = match specialized_source_terminal(gate.id.as_str(), terminal) {
+                Ok(row) => row,
+                Err(error) => {
+                    let _retained_unconfirmed_child_scratch = scratch.keep();
+                    return Err(error);
+                }
+            };
+            match observed["state"].as_str() {
+                Some("observed") => {
+                    completed.insert(id);
+                }
+                Some("not_applicable") => {
+                    not_applicable.insert(id);
+                }
+                Some("failed") => {
+                    any_gate_failed = true;
+                }
+                _ => {}
+            }
+            observed
+        };
+        rows.push(row);
+    }
+    ensure!(
+        before == read_source(request, deadline)?,
+        "diagnostic candidate files changed during verification"
+    );
+    executable_paths(request)?;
+    let source_component_complete = [PRECHECKS_GATE, VERSION_GATE, DEPENDENCY_GATE]
+        .iter()
+        .all(|id| completed.contains(*id));
+    let (common_expected, common_observed, _) = canonical_common_dispatch(&manifest, &completed);
+    let (_, common_not_applicable, _) = canonical_common_dispatch(&manifest, &not_applicable);
+    let common_complete =
+        common_expected > 0 && common_observed + common_not_applicable == common_expected;
+    Ok(json!({
+        "schemaVersion":1, "kind":"release_tests_source_diagnostic_component",
+        "identityClass":"local_observed_child", "providerVerified":false, "complete":false, "formalAcceptance":false,
+        "candidateBase":request.base, "candidateHead":request.head, "candidateTree":request.tree,
+        "manifestDigest":Digest::sha256_bytes(&before.manifest).as_str(), "lockDigest":before.lock.as_str(),
+        "strictSourcePolicy":{"state":"observed","stdoutDigest":Digest::sha256_bytes(source_policy.stdout.as_bytes()).as_str()},
+        "sourceComponentComplete": source_component_complete,
+        "commonGateExpected": common_expected, "commonGateObserved": common_observed,
+        "commonGateNotApplicable": common_not_applicable,
+        "commonGateComplete": common_complete,
+        "anyGateFailed": any_gate_failed,
+        "registeredRows":rows, "proofs":"not_run", "native":"not_run"
+    }))
+}
+
+fn pending_common_owner(gate: &GateDefinition) -> Result<&'static str> {
+    if crate::native_governance_integrity::is_registered_gate(&gate.id, &gate.command) {
+        return Ok("source-governance observation requires its existing exact source-role owner");
+    }
+    if gate.id == cockpit_verification::gate_plan::RUNTIME_SHADOW_GATE_ID {
+        return Ok("runtime shadow requires its bound existing Runtime/shadow tool owner");
+    }
+    if gate.id == cockpit_verification::retirement_policy::GATE_ID {
+        return Ok("retirement gate command differs from its registered comparison owner");
+    }
+    if crate::cargo_test_evidence::required_rule_publication_cases(&gate.id).is_some() {
+        return Ok(
+            "rule-publication gate does not match the existing unfiltered test registration",
+        );
+    }
+    if gate.id == applicability::PROMOTION
+        || gate.command.iter().any(|arg| arg == "--promotion-receipt")
+    {
+        return Ok("documentation acceptance requires its existing promotion predecessor custody");
+    }
+    if crate::historical_applicability::registered_arguments(&gate.id, &gate.command).is_some() {
+        return Ok("historical gate requires its established applicability and predecessor inputs");
+    }
+    Ok("candidate obligation has no bound local or specialized owner; no coverage claimed")
+}
+
+fn canonical_common_dispatch(
+    manifest: &cockpit_verification::gate_plan::GateManifest,
+    completed: &BTreeSet<String>,
+) -> (usize, usize, bool) {
+    let mut expected = 0;
+    let mut observed = 0;
+    for gate in manifest
+        .gates
+        .iter()
+        .filter(|gate| gate.native_evidence.is_empty())
+    {
+        expected += 1;
+        observed += usize::from(completed.contains(&gate.id));
+    }
+    (expected, observed, expected > 0 && expected == observed)
+}
+
+fn owned_from_entry(
+    mut arguments: impl Iterator<Item = OsString>,
+    bind: fn() -> Result<ParentBinding>,
+) -> Result<Value> {
+    ensure!(
+        arguments.next().is_none(),
+        "diagnostic identity, base and tool provenance must come from the authenticated controller, not CLI arguments"
+    );
+    let binding = bind()?;
+    let _owner = session::enter()?;
+    let deadline = Instant::now() + Duration::from_secs(900);
+    let before = read_source(&binding, deadline)?;
+    observe(&binding, before, deadline)
+}
+
+fn observe_locally_under_parent(lease: LocalSourceLease) -> Result<Value> {
+    observe(&lease.scope, lease.captured, lease.deadline)
+}
+
+fn entry(mut arguments: impl Iterator<Item = OsString>) -> Result<Value> {
+    let first = arguments.next();
+    if first
+        .as_deref()
+        .is_some_and(|mode| mode == "--local-component")
+    {
+        let argv = std::iter::once(OsString::from(
+            "__release-tests-source-diagnostic --local-component",
+        ))
+        .chain(arguments);
+        let local = LocalRequest::try_parse_from(argv)?;
+        return observe_locally_under_parent(LocalSourceLease::establish(local)?);
+    }
+    owned_from_entry(first.into_iter().chain(arguments), managed_parent_binding)
+}
+
+pub(crate) fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
+    match entry(arguments) {
+        Ok(result) => {
+            println!("{result}");
+            if result["sourceComponentComplete"] == true && result["anyGateFailed"] == false {
+                0
+            } else {
+                1
+            }
+        }
+        Err(error) => {
+            eprintln!("Release tests-only source component blocked: {error:#}");
+            2
+        }
+    }
+}
+
+#[test]
+fn standalone_diagnostic_uses_the_full_candidate_order_and_never_relabels_a_gate() {
+    let manifest = crate::repository_gate_inventory::parse_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let (_, order) = full_gate_inventory(&manifest).unwrap();
+    assert_eq!(order.len(), manifest.gates.len());
+    let exact = manifest
+        .gates
+        .iter()
+        .find(|row| row.id == PRECHECKS_GATE)
+        .unwrap();
+    assert!(scoped_gate(exact));
+    let mut drift = exact.clone();
+    drift.command.push("--drift".to_owned());
+    assert!(!scoped_gate(&drift));
+    let mut unknown = exact.clone();
+    unknown.id = "foreign_precheck".to_owned();
+    assert!(!scoped_gate(&unknown));
+    assert!(!scoped_gate(
+        manifest
+            .gates
+            .iter()
+            .find(|row| { row.id == cockpit_verification::gate_plan::SOURCE_GOVERNANCE_GATE_ID })
+            .unwrap()
+    ));
+}
+
+#[test]
+fn tests_only_source_entry_refuses_self_reported_base_and_tool_digest_without_launch() {
+    let never_bind =
+        || -> Result<ParentBinding> { panic!("caller facts reached the authority adapter") };
+    let forged = [
+        "--base",
+        "caller-selected-base",
+        "--cargo-sha256",
+        "caller-selected-tool",
+    ];
+    let refused = owned_from_entry(forged.into_iter().map(OsString::from), never_bind)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("not CLI arguments"));
+    let unbound = owned_from_entry(std::iter::empty(), managed_parent_binding)
+        .unwrap_err()
+        .to_string();
+    assert!(unbound.contains("controller binding is unavailable"));
+    let head = "a".repeat(40);
+    assert_eq!(
+        ProvenComparison::from_bound_objects(&head, &head).unwrap(),
+        ProvenComparison::Equal
+    );
+    assert!(ProvenComparison::from_bound_objects("HEAD~1", &head).is_err());
+    assert!(ProvenComparison::from_bound_objects("", &head).is_err());
+    assert_eq!(
+        ProvenComparison::from_bound_objects(&"b".repeat(40), &head).unwrap(),
+        ProvenComparison::Distinct
+    );
+}
+
+#[test]
+fn source_stage_shape_drift_cannot_turn_registered_id_into_other_command() {
+    let candidate = crate::repository_gate_inventory::parse_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    for expected in [
+        VERSION_GATE,
+        DEPENDENCY_GATE,
+        cockpit_verification::retirement_policy::GATE_ID,
+        "ci_hci_governance_rule_publication",
+    ] {
+        let mut gate = candidate
+            .gates
+            .iter()
+            .find(|row| row.id == expected)
+            .unwrap()
+            .clone();
+        assert!(scoped_gate(&gate));
+        gate.command.push("--different-child-effect".to_owned());
+        assert!(!scoped_gate(&gate));
+        gate.command = vec!["cargo".into(), "publish".into(), "--dry-run".into()];
+        assert!(!scoped_gate(&gate));
+    }
+}
+
+#[test]
+fn local_source_request_never_accepts_provider_facts_or_self_reported_tool_digest() {
+    let argv = [
+        "--local-component",
+        "--providerVerified",
+        "--cargo-sha256",
+        "forged",
+    ];
+    let reason = entry(argv.into_iter().map(OsString::from))
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains("unexpected argument"));
+}
+
+#[test]
+fn common_cargo_shape_uses_candidate_registration_and_refuses_foreign_effects() {
+    let manifest = crate::repository_gate_inventory::parse_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let native = manifest
+        .gates
+        .iter()
+        .find(|gate| !gate.native_evidence.is_empty())
+        .unwrap();
+    assert!(!registered_common_cargo(native, &root).unwrap());
+    let special = manifest
+        .gates
+        .iter()
+        .find(|gate| gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID)
+        .unwrap();
+    assert!(!registered_common_cargo(special, &root).unwrap());
+    let mut selected = manifest
+        .gates
+        .iter()
+        .find(|gate| registered_common_cargo(gate, &root).unwrap())
+        .unwrap()
+        .clone();
+    selected.command = [
+        "cargo",
+        "test",
+        "--locked",
+        "--lib",
+        "--",
+        "--exact",
+        "fixture_named",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert!(registered_common_cargo(&selected, &root).unwrap());
+    for fixed in [
+        vec!["cargo", "run", "--locked", "--bin", "not_a_test"],
+        vec![
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "../Cargo.toml",
+        ],
+        vec![
+            "cargo",
+            "test",
+            "--locked",
+            "--config=foreign_toolchain.toml",
+        ],
+        vec!["cargo", "test", "--locked", "--", "--list"],
+        vec![
+            "cargo",
+            "test",
+            "--locked",
+            "--target=x86_64-pc-windows-msvc",
+        ],
+    ] {
+        selected.command = fixed.into_iter().map(str::to_owned).collect();
+        assert!(!registered_common_cargo(&selected, &root).unwrap());
+    }
+}
+
+#[cfg(test)]
+const COMMON_CARGO_FIXTURE: &str =
+    "local_repository_gates::hosted::release_tests_source::owned_common_cargo_fixture";
+
+#[test]
+fn real_common_registered_cargo_runs_exact_fixture_and_refuses_zero_selected() {
+    let current = std::env::current_exe().unwrap();
+    let output = Command::new(current)
+        .args(["--exact", COMMON_CARGO_FIXTURE, "--ignored", "--nocapture"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line == "common-local-terminal")
+    );
+}
+
+#[test]
+#[ignore = "Internal real Rust child fixture under its dedicated Linux owner"]
+fn owned_common_cargo_fixture() {
+    assert!(std::env::args().skip(1).eq([
+        "--exact",
+        COMMON_CARGO_FIXTURE,
+        "--ignored",
+        "--nocapture"
+    ]));
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let scratch = root.path().join("owner");
+    let cargo_home = scratch.join("cargo");
+    fs::create_dir_all(source.join("src")).unwrap();
+    fs::create_dir_all(source.join(MANIFEST).parent().unwrap()).unwrap();
+    fs::create_dir_all(&cargo_home).unwrap();
+    fs::create_dir_all(source.join(".cargo")).unwrap();
+    fs::write(
+        source.join(".cargo/config.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.cargo/config.toml"
+        )),
+    )
+    .unwrap();
+    fs::write(
+        source.join("Cargo.toml"),
+        "[package]\nname='common-source-fixture'\nversion='0.0.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join(LOCK),
+        "version=4\n[[package]]\nname='common-source-fixture'\nversion='0.0.0'\n",
+    )
+    .unwrap();
+    fs::write(source.join("src/lib.rs"), "#[test] fn fixture_named() {}\n").unwrap();
+    let schema: Value = serde_json::from_slice(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let args = |case| ["cargo", "test", "--locked", "--lib", "--", "--exact", case];
+    let fixture = json!({
+        "schemaVersion": schema["schemaVersion"],
+        "gates": [
+            {"id":"fixture_common_exact_named", "category":"ci", "command": args("fixture_named")},
+            {"id":"fixture_common_zero", "category":"ci", "command": args("missing_named")},
+            {"id":"fixture_future_common", "category":"ci", "command":["cargo", "run", "--locked", "--bin", "future-test"]}
+        ]
+    });
+    fs::write(source.join(MANIFEST), serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("/usr/bin/git")
+            .current_dir(&source)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "register exact local test rows",
+    ]);
+    let source_head = git(&["rev-parse", "HEAD"]);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let cargo = Path::new(env!("CARGO")).canonicalize().unwrap();
+    let rustup_home = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup")))
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let lease = LocalSourceLease::establish(LocalRequest {
+        repo: source.clone(),
+        base: source_head.clone(),
+        head: source_head,
+        tree,
+        cargo: cargo.clone(),
+        cargo_home: cargo_home.canonicalize().unwrap(),
+        rustup_home: rustup_home.clone(),
+        source_role_checkout: None,
+        source_runtime_sha256: None,
+        source_shadow_sha256: None,
+    })
+    .unwrap();
+    let path = executable_paths(&lease.scope).unwrap();
+    let captured =
+        crate::repository_gate_inventory::parse_manifest(&lease.captured.manifest).unwrap();
+    let positive = captured
+        .gates
+        .iter()
+        .find(|gate| gate.id == "fixture_common_exact_named")
+        .unwrap();
+    let zero = captured
+        .gates
+        .iter()
+        .find(|gate| gate.id == "fixture_common_zero")
+        .unwrap();
+    let deadline = lease.deadline.min(Instant::now() + Duration::from_secs(35));
+    let row = observe_registered(&lease.scope, positive, &path, &scratch, deadline, None).unwrap();
+    assert_eq!(row["state"], "observed");
+    assert!(observe_registered(&lease.scope, zero, &path, &scratch, deadline, None).is_err());
+    assert_eq!(read_source(&lease.scope, deadline).unwrap(), lease.captured);
+    assert!(lease.captured.cargo_alias.is_some());
+    let missing = captured
+        .gates
+        .iter()
+        .find(|gate| gate.id == "fixture_future_common")
+        .unwrap();
+    assert!(!registered_common_cargo(missing, &source).unwrap());
+    let delivered = BTreeSet::from([positive.id.clone()]);
+    assert_eq!(
+        canonical_common_dispatch(&captured, &delivered),
+        (3, 1, false)
+    );
+    let projectable_but_still_incomplete = BTreeSet::from([positive.id.clone(), zero.id.clone()]);
+    assert_eq!(
+        canonical_common_dispatch(&captured, &projectable_but_still_incomplete),
+        (3, 2, false)
+    );
+    assert!(pending_common_owner(missing).unwrap().contains("no bound"));
+
+    let ancestor_config = root.path().join(".cargo");
+    fs::create_dir(&ancestor_config).unwrap();
+    let unsafe_alias = b"[alias]\ncoverage=[\"check\"]\n";
+    fs::write(ancestor_config.join("config.toml"), unsafe_alias).unwrap();
+    let refused =
+        observe_registered(&lease.scope, positive, &path, &scratch, deadline, None).unwrap_err();
+    assert!(
+        refused.to_string().contains("unreviewed ancestor"),
+        "{refused:#}"
+    );
+    fs::remove_file(ancestor_config.join("config.toml")).unwrap();
+    fs::remove_dir(ancestor_config).unwrap();
+
+    fs::write(source.join(".cargo/config.toml"), unsafe_alias).unwrap();
+    git(&["add", ".cargo/config.toml"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "change the candidate Cargo alias",
+    ]);
+    let changed_head = git(&["rev-parse", "HEAD"]);
+    let changed_tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let refused = LocalSourceLease::establish(LocalRequest {
+        repo: source,
+        base: lease.scope.head.clone(),
+        head: changed_head,
+        tree: changed_tree,
+        cargo,
+        cargo_home: cargo_home.canonicalize().unwrap(),
+        rustup_home,
+        source_role_checkout: None,
+        source_runtime_sha256: None,
+        source_shadow_sha256: None,
+    })
+    .err()
+    .expect("changed committed candidate config cannot gain scope");
+    assert!(
+        refused.to_string().contains("differs from reviewed bytes"),
+        "{refused:#}"
+    );
+
+    println!("\ncommon-local-terminal");
+}
+
+#[test]
+fn retirement_source_requires_a_real_comparison_terminal() {
+    let report = |base| {
+        json!({"retiredFeatures":1,"trackedFilesChecked":1,"historyMatches":0,
+               "baselineState":base,"findings":[]})
+        .to_string()
+    };
+    assert!(require_retirement_observation(&report("preserved")).is_ok());
+    assert!(require_retirement_observation(&report("initial_enrollment")).is_ok());
+    assert!(require_retirement_observation(&report("not_compared")).is_err());
+    assert!(require_retirement_observation("{}").is_err());
+    assert!(require_retirement_observation("retirement passed").is_err());
+    assert!(
+        require_retirement_observation(
+            &json!({"baselineState":"preserved","findings":[{"path":"fixture"}]}).to_string()
+        )
+        .is_err()
+    );
+}

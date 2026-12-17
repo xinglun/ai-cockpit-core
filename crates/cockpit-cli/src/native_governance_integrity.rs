@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) mod adapter_integrity;
+mod source_only;
+use source_only::ObservedSourceOnlyRoot;
 
 #[derive(Parser)]
 #[command(name = "ai-cockpit __governance-integrity-source-only")]
@@ -54,6 +56,26 @@ struct GovernanceRecords {
     findings: Vec<Value>,
     inventory: Vec<Value>,
     problems: Vec<Value>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn observed_source_only_locked_governance(
+    root: &Path,
+    metadata: &[u8],
+    lock: &[u8],
+) -> Result<(String, usize, cockpit_core::Digest)> {
+    let (workspace, records) = source_only::ObservedSourceOnlyRoot::observe(root)?
+        .read_registry()
+        .complete_with_locked_metadata(metadata, lock)?;
+    ensure!(
+        !records
+            .findings
+            .iter()
+            .any(crate::repository_gate_report::governance_finding_blocks),
+        "registered source-governance observation has blocking findings"
+    );
+    let digest = cockpit_core::Digest::sha256_bytes(&serde_json::to_vec(&records.findings)?);
+    Ok((workspace.version, workspace.package_count, digest))
 }
 
 pub(crate) fn is_registered_gate(id: &str, command: &[String]) -> bool {
@@ -269,20 +291,16 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             ReleaseMode::SourceOnlyRelease | ReleaseMode::SourceOnlyPreview
         )
     });
-    if (matches!(options.scope, Scope::SourceOnly) || source_only_release)
-        && (!repository.is_dir() || !is_source_only_governance_repository(&repository))
-    {
-        bail!("source-only governance integrity requires an unattached repository")
+    let verified_source_only = (matches!(options.scope, Scope::SourceOnly) || source_only_release)
+        .then(|| ObservedSourceOnlyRoot::observe(&repository))
+        .transpose()?;
+    let source_only = match options.scope {
+        Scope::HostedOrdinary if source_only_release => verified_source_only,
+        Scope::SourceOnly => verified_source_only,
+        _ => None,
     }
+    .map(ObservedSourceOnlyRoot::read_registry);
     let unattached = match options.scope {
-        Scope::HostedOrdinary if source_only_release => Some((
-            "not_applicable_unattached",
-            source_only_registry_findings(&repository),
-        )),
-        Scope::SourceOnly => Some((
-            "not_applicable_unattached",
-            source_only_registry_findings(&repository),
-        )),
         Scope::IncompleteAttachment => {
             ensure!(
                 matches!(
@@ -300,7 +318,8 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             }));
             Some(("invalid", findings))
         }
-        Scope::ActiveAttached
+        Scope::SourceOnly
+        | Scope::ActiveAttached
         | Scope::ActiveProblemCatalog
         | Scope::ArchivedAttached
         | Scope::HostedOrdinary
@@ -328,10 +347,10 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     } else {
         None
     };
-    let (current_release, metadata_error) = match current_release(&repository) {
-        Ok(version) => (version, None),
-        Err(error) => ("unknown".to_owned(), Some(format!("{error:#}"))),
-    };
+    let (current_release, metadata_error) = source_only.as_ref().map_or_else(
+        || observe_workspace_version(&repository),
+        source_only::SourceOnlyObservation::workspace_version,
+    );
     if let Some(request) = &release_request
         && metadata_error.is_none()
     {
@@ -341,8 +360,13 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
         );
     }
     let mut cycle_start = None;
-    let (policy_state, mut records) = match (unattached, active_records) {
-        (Some((policy_state, mut findings)), _) => {
+    let source_only_records_complete = source_only.is_some();
+    let (policy_state, mut records) = match (source_only, unattached, active_records) {
+        (Some(observed), _, _) => (
+            "not_applicable_unattached".to_owned(),
+            observed.complete(metadata_error.is_some())?,
+        ),
+        (None, Some((policy_state, mut findings)), _) => {
             findings.extend(
                 source_only_governance_ledger_findings(&repository)
                     .map_err(|error| anyhow::anyhow!("read governance parity rows: {error}"))?,
@@ -356,8 +380,8 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                 },
             )
         }
-        (None, Some(active)) => active,
-        (None, None) if metadata_error.is_some() => (
+        (None, None, Some(active)) => active,
+        (None, None, None) if metadata_error.is_some() => (
             "checked".to_owned(),
             GovernanceRecords {
                 findings: Vec::new(),
@@ -365,7 +389,7 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
                 problems: Vec::new(),
             },
         ),
-        (None, None) => {
+        (None, None, None) => {
             let observed = match hosted_route.as_ref() {
                 Some(route) => hosted_ordinary_archived_governance_inventory(
                     &repository,
@@ -413,17 +437,13 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
             "hosted active verification receipt changed during governance observation"
         );
     }
-    if metadata_error.is_some() {
-        records.findings.push(json!({
-            "workItemId": "repository",
-            "code": "unknown_problem",
-            "path": "cargo-metadata",
-            "severity": "error",
-        }));
+    if !source_only_records_complete {
+        extend_workspace_and_adapter_findings(
+            &repository,
+            &mut records.findings,
+            metadata_error.is_some(),
+        )?;
     }
-    records
-        .findings
-        .extend(adapter_integrity::findings(&repository)?);
     crate::repository_gate_report::finalize_governance_integrity_report(
         crate::repository_gate_report::GovernanceIntegrityRequest {
             report_path,
@@ -499,6 +519,30 @@ fn selected_release_request(
         &request.source_revision,
     )?;
     Ok(request)
+}
+
+fn observe_workspace_version(repository: &Path) -> (String, Option<String>) {
+    match current_release(repository) {
+        Ok(version) => (version, None),
+        Err(error) => ("unknown".to_owned(), Some(format!("{error:#}"))),
+    }
+}
+
+fn extend_workspace_and_adapter_findings(
+    repository: &Path,
+    findings: &mut Vec<Value>,
+    metadata_unavailable: bool,
+) -> Result<()> {
+    if metadata_unavailable {
+        findings.push(json!({
+            "workItemId": "repository",
+            "code": "unknown_problem",
+            "path": "cargo-metadata",
+            "severity": "error",
+        }));
+    }
+    findings.extend(adapter_integrity::findings(repository)?);
+    Ok(())
 }
 
 fn current_release(repository: &Path) -> Result<String> {

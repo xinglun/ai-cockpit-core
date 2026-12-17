@@ -41,6 +41,12 @@ mod isolation_fallback;
 #[cfg(unix)]
 mod isolation_fixture;
 mod preview_install;
+#[cfg(test)]
+mod release_native_test_git;
+#[cfg(test)]
+mod release_native_test_observation;
+#[cfg(test)]
+mod release_native_test_scope;
 mod staged_acceptance_archive;
 mod staged_acceptance_checksums;
 mod staged_attempt_artifact;

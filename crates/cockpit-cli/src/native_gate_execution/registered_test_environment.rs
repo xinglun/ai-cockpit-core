@@ -76,7 +76,7 @@ pub(crate) fn for_pinned_cargo_format(cargo: &Path) -> io::Result<Vec<(OsString,
     ])
 }
 
-fn pinned_toolchain_path(cargo: &Path) -> io::Result<OsString> {
+pub(super) fn pinned_toolchain_path(cargo: &Path) -> io::Result<OsString> {
     let inherited = env::var_os("PATH").unwrap_or_default();
     let bins = cargo.parent().expect("absolute Cargo file has a parent");
     env::join_paths(
@@ -86,10 +86,105 @@ fn pinned_toolchain_path(cargo: &Path) -> io::Result<OsString> {
     .map_err(io::Error::other)
 }
 
+pub(super) fn registered_manifest_paths(argv: &[String]) -> anyhow::Result<Vec<&Path>> {
+    let mut paths = Vec::new();
+    let mut args = argv
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let value = if arg == "--manifest-path" {
+            Some(
+                args.next()
+                    .ok_or_else(|| anyhow::anyhow!("missing registered Cargo manifest path"))?,
+            )
+        } else {
+            arg.strip_prefix("--manifest-path=")
+        };
+        if let Some(value) = value {
+            let path = Path::new(value);
+            anyhow::ensure!(
+                paths.is_empty()
+                    && !value.is_empty()
+                    && !value.contains(['\\', ':'])
+                    && !path.is_absolute()
+                    && path
+                        .components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_))),
+                "registered Cargo argv requires one repository-relative manifest path"
+            );
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+pub(crate) fn registered_cargo_test_shape(
+    argv: &[String],
+    environment_enforces_offline: bool,
+) -> bool {
+    if registered_manifest_paths(argv).is_err() {
+        return false;
+    }
+    let split = argv
+        .iter()
+        .position(|value| value == "--")
+        .unwrap_or(argv.len());
+    argv.iter()
+        .take(2)
+        .map(String::as_str)
+        .eq(["cargo", "test"])
+        && argv[..split].iter().any(|arg| arg == "--locked")
+        && (environment_enforces_offline || argv[..split].iter().any(|arg| arg == "--offline"))
+        && !argv
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--no-run" | "--list"))
+        && !argv[..split].iter().any(|arg| {
+            let option = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
+            matches!(option, "--target" | "--target-dir" | "--config")
+        })
+        && crate::cargo_test_evidence::exact_selector_registered(argv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn registered_manifest_argv_refuses_absolute_parent_foreign_and_duplicate_paths() {
+        let command = |tail: &[&str]| {
+            ["cargo", "test", "--locked", "--offline"]
+                .into_iter()
+                .chain(tail.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for input in [
+            "--manifest-path=../Cargo.toml",
+            "--manifest-path=/tmp/Cargo.toml",
+            "--manifest-path=C:/outside/Cargo.toml",
+            "--manifest-path=tests/../../Cargo.toml",
+        ] {
+            assert!(registered_manifest_paths(&command(&[input])).is_err());
+        }
+        assert!(
+            registered_manifest_paths(&command(&[
+                "--manifest-path",
+                "Cargo.toml",
+                "--manifest-path=tests/Cargo.toml",
+            ]))
+            .is_err()
+        );
+        assert_eq!(
+            registered_manifest_paths(&command(&[
+                "--manifest-path",
+                "tests/ci/gate-plan-artifact/Cargo.toml",
+            ]))
+            .unwrap(),
+            [Path::new("tests/ci/gate-plan-artifact/Cargo.toml")],
+        );
+    }
 
     #[test]
     fn only_registered_rule_publication_overrides_ambient_libtest_capture() {

@@ -60,8 +60,15 @@ struct WorkspaceLock {
 fn check_locked_members(repository: &Path, members: &[CargoPackage]) -> Result<(), ReleaseError> {
     let lock = fs::read_to_string(repository.join("Cargo.lock"))
         .map_err(|error| invalid(format!("read Cargo.lock: {error}")))?;
+    validate_locked_members(&lock, members)
+}
+
+pub(super) fn validate_locked_members(
+    lock: &str,
+    members: &[CargoPackage],
+) -> Result<(), ReleaseError> {
     let lock: WorkspaceLock =
-        toml::from_str(&lock).map_err(|error| invalid(format!("invalid Cargo.lock: {error}")))?;
+        toml::from_str(lock).map_err(|error| invalid(format!("invalid Cargo.lock: {error}")))?;
     let mut local = BTreeMap::new();
     for package in lock
         .package

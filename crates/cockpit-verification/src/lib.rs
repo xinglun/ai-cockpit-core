@@ -10,6 +10,9 @@ pub mod documentation_reader;
 pub mod gate_plan;
 mod gate_scope_matching;
 mod gate_wire_schema;
+mod github_dispatch_identity;
+pub mod github_dispatch_observation;
+pub mod github_release_test_attempt;
 pub mod historical_parity;
 pub mod incremental_impact;
 pub mod onboarding;
@@ -17,6 +20,7 @@ pub mod parity_inputs;
 pub mod promotion_projection;
 pub mod promotion_receipt;
 pub mod reference_examples;
+pub mod release_diagnostic_terminal;
 pub mod resource_finalization_documents;
 pub mod retirement_policy;
 pub mod runtime_benchmark_scenarios;
@@ -353,6 +357,14 @@ pub mod supervisor_pipe {
     }
 }
 
+#[cfg(windows)]
+#[path = "execution/windows_owned_process.rs"]
+pub mod windows_owned_process;
+#[cfg(windows)]
+use windows_owned_process::resume_suspended_process;
+#[cfg(windows)]
+pub use windows_owned_process::{WindowsProcessTree, spawn_owned_windows_command};
+
 #[path = "execution/native_process.rs"]
 mod native_process;
 pub use native_process::*;
@@ -452,4 +464,6 @@ mod local_node_input_identity_tests;
 
 pub mod source_coverage;
 
+pub mod committed_gate_manifest;
+pub mod diagnostic_case_projection;
 pub mod verification_case_catalog;
