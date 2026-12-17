@@ -298,13 +298,13 @@ fn finish_with_agent_failure_phase(
             None,
             "command_failed",
             status.code(),
-            stdout_cases.map_or(&[], |(_, _, cases, _, _)| cases.as_slice()),
-            stdout_cases.is_some_and(|(_, _, _, truncated, _)| *truncated),
+            stdout_cases.map_or(&[], |observation| observation.failed_cases.as_slice()),
+            stdout_cases.is_some_and(|observation| observation.failed_cases_truncated),
         );
         if observe_agent_failure
-            && let (Ok(Ok((_, _, _, _, out))), Ok(Ok((_, _, _, _, err)))) =
-                (&stdout_result, &stderr_result)
-            && let Some(phase) = windows_agent_phase::Markers::project(out, err)
+            && let (Ok(Ok(out)), Ok(Ok(err))) = (&stdout_result, &stderr_result)
+            && let Some(phase) =
+                windows_agent_phase::Markers::project(&out.agent_markers, &err.agent_markers)
             && let Some(transport) = phase.encode_inner(child_code)
         {
             return transport;
@@ -320,9 +320,9 @@ fn finish_with_agent_failure_phase(
     let mut relay_failed = false;
     for (index, result) in [stdout_result, stderr_result].into_iter().enumerate() {
         match result {
-            Ok(Ok((mut found, test_result, _, _, _))) => {
-                diagnostics.append(&mut found);
-                if index == 0 && require_test_result && !test_result {
+            Ok(Ok(mut observation)) => {
+                diagnostics.append(&mut observation.warnings);
+                if index == 0 && require_test_result && !observation.test_result_confirmed {
                     eprintln!(
                         "quality command requires one complete, nonempty passing test result"
                     );
@@ -369,19 +369,21 @@ fn failed_case(line: &str) -> Option<&str> {
     .then_some(name)
 }
 
+struct RelayObservation {
+    warnings: Vec<String>,
+    test_result_confirmed: bool,
+    failed_cases: Vec<String>,
+    failed_cases_truncated: bool,
+    agent_markers: windows_agent_phase::Markers,
+}
+
 fn relay<R: Read, W: Write>(
     mut reader: BufReader<R>,
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
     agent_stream: Option<bool>,
-) -> io::Result<(
-    Vec<String>,
-    bool,
-    Vec<String>,
-    bool,
-    windows_agent_phase::Markers,
-)> {
+) -> io::Result<RelayObservation> {
     let mut diagnostics = Vec::new();
     let mut agent_markers = windows_agent_phase::Markers::default();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
@@ -438,13 +440,13 @@ fn relay<R: Read, W: Write>(
     if unexpected_test_record {
         eprintln!("exact Cargo test execution contains unexpected or repeated passing records");
     }
-    Ok((
-        diagnostics,
-        final_test_result && !unexpected_test_record,
+    Ok(RelayObservation {
+        warnings: diagnostics,
+        test_result_confirmed: final_test_result && !unexpected_test_record,
         failed_cases,
-        truncated,
+        failed_cases_truncated: truncated,
         agent_markers,
-    ))
+    })
 }
 
 fn complete_nonempty_test_result(line: &str) -> Option<usize> {
@@ -603,7 +605,7 @@ mod tests {
             let output = format!(
                 "{lines}test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
             );
-            let (_, complete, _, _, _) = super::relay(
+            let observation = super::relay(
                 std::io::BufReader::new(output.as_bytes()),
                 std::io::sink(),
                 true,
@@ -611,7 +613,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert_eq!(complete, expected, "{lines}");
+            assert_eq!(observation.test_result_confirmed, expected, "{lines}");
         }
     }
 

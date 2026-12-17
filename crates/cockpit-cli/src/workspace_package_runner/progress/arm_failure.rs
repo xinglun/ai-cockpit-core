@@ -136,7 +136,7 @@ fn first_reported_failure(stdout: &str) -> Option<(&str, u64)> {
         }
     }
     let first = *failure_order.first()?;
-    if next_line(&mut prefix)? != "" || next_line(&mut prefix)? != "failures:" {
+    if !next_line(&mut prefix)?.is_empty() || next_line(&mut prefix)? != "failures:" {
         return None;
     }
     let (body, trailer) = prefix.rsplit_once("\nfailures:\n")?;
@@ -145,7 +145,7 @@ fn first_reported_failure(stdout: &str) -> Option<(&str, u64)> {
     }
     let mut trailer = trailer.trim_end_matches('\n').rsplit('\n');
     let elapsed_ms = footer(trailer.next()?, passed, failed.len(), ignored)?;
-    if trailer.next()? != "" {
+    if !trailer.next()?.is_empty() {
         return None;
     }
     for _ in 0..failed.len() {
