@@ -1,0 +1,555 @@
+name: Exact C5 ARM reporter self-test diagnostic
+run-name: Exact C5 reporter self-test (aarch64-unknown-linux-gnu, diagnostic only)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+  RELEASE_TEST_HEAD: '696962eba9a791a6743b24860df052088b224d56'
+  RELEASE_TEST_TREE: '0893b83ae687408ea33952204025ca0a28654e19'
+  RELEASE_TEST_MANIFEST: 'sha256:e55575bc10a3efcfaec94461f0112aa41acc79d30a97d104c4e71aac81b3bb08'
+  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
+  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  RELEASE_TEST_TARGET: 'aarch64-unknown-linux-gnu'
+  APPROVED_PREVIOUS_TEMP_HEAD: 'dadf46142f5722236c5ffae443e9d1182731d99f'
+  RELEASE_TEST_JOB_MINUTES: '75'
+  RELEASE_TEST_CARGO_CONFIG: 'sha256:d00c61ebedd9ab42e7dab564448084d54bc206d3835612242fb173bc4b1efa63'
+jobs:
+  release_tests:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == 1
+    name: Exact C5 reporter self-test (aarch64-unknown-linux-gnu, diagnostic only)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy, rust-src
+      - name: Observe exact C5 ARM group without releasing
+        run: |
+          $checkpoint = 'runner_identity'
+          try {
+            $ErrorActionPreference = 'Stop'
+            $PSNativeCommandUseErrorActionPreference = $false
+            if ($env:RUNNER_OS -cne 'Linux' -or $env:RUNNER_ARCH -cne 'ARM64' -or $env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
+              throw 'Wrong reviewed repository or owner'
+            }
+            $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
+            $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+            $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
+            if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
+            $null = New-Item -ItemType Directory -Path $pinsRoot
+            foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp','suite')) {
+              $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
+            }
+            function Resolve-RunnerApplication([string]$Name) {
+              $application = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+              if ($null -eq $application -or ![IO.Path]::IsPathFullyQualified($application.Source) -or ![IO.File]::Exists($application.Source)) {
+                throw "Missing native runner application: $Name"
+              }
+              return ([IO.FileInfo]::new($application.Source)).FullName
+            }
+            function Read-PinnedNativePath([string]$Exe, [string[]]$Arguments) {
+              $rows = @(& $Exe @Arguments 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($rows[0])) {
+                throw "Pinned Rust path observation failed: $($Arguments -join ' ')"
+              }
+              return [IO.Path]::GetFullPath($rows[0])
+            }
+            $checkpoint = 'toolchain_lookup'
+            $git = Resolve-RunnerApplication 'git'
+            $rustup = Resolve-RunnerApplication 'rustup'
+            $cargo = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','cargo')
+            $rustc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustc')
+            $rustdoc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustdoc')
+            if (![IO.File]::Exists($cargo) -or ![IO.File]::Exists($rustc) -or ![IO.File]::Exists($rustdoc)) { throw 'Pinned Cargo, rustc or rustdoc file missing' }
+            $sysroot = [IO.DirectoryInfo]::new((Read-PinnedNativePath $rustc @('--print','sysroot')))
+            $toolchains = $sysroot.Parent
+            $pathComparison = if ($env:RUNNER_OS -ceq 'Windows') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+            $toolchainBin = [IO.Path]::Combine($sysroot.FullName,'bin')
+            if (!$sysroot.Exists -or $null -eq $toolchains -or $toolchains.Name -cne 'toolchains' -or $null -eq $toolchains.Parent -or !$toolchains.Parent.Exists -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($cargo), $toolchainBin, $pathComparison) -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($rustc), $toolchainBin, $pathComparison) -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($rustdoc), $toolchainBin, $pathComparison)) {
+              throw 'Pinned Rust binaries do not share the observed rustup toolchain sysroot'
+            }
+            $toolchainHome = $toolchains.Parent.FullName
+            if ($env:RUSTUP_HOME -and ![string]::Equals([IO.Path]::GetFullPath($env:RUSTUP_HOME), $toolchainHome, $pathComparison)) {
+              throw 'Pin-derived rustup home disagrees with the installed action environment'
+            }
+            $checkpoint = 'toolchain_pin'
+            $gitSHA = (Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant()
+            $cargoSHA = (Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant()
+            $rustcSHA = (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant()
+            $rustdocSHA = (Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant()
+            $docVersion = (& $rustdoc --version 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or $docVersion -cnotmatch '^rustdoc 1\.100\.1 ') { throw 'Installed rustdoc does not match the existing Rust 1.100.1 pin' }
+            $rustVersion = (& $rustc --version 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $cargoVersion = (& $cargo --version 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or $rustVersion -cnotmatch '^rustc 1\.100\.1 ' -or $cargoVersion -cnotmatch '^cargo 1\.100\.1 ') {
+              throw 'Installed native tools do not match the existing Rust 1.100.1 pin'
+            }
+            $boundedMinutes = [int]$env:RELEASE_TEST_JOB_MINUTES
+            if ($boundedMinutes -lt 1 -or $boundedMinutes -gt 120) { throw 'Missing reviewed job time budget' }
+            $expires = [DateTimeOffset]::UtcNow.AddMinutes($boundedMinutes).ToUnixTimeSeconds()
+            $nativeHost = (& $rustc -vV 2>$null | Select-String '^host: ').Line
+            if ($LASTEXITCODE -ne 0 -or $nativeHost -cne "host: $env:RELEASE_TEST_TARGET") { throw 'Runner compiler host is not the exact reviewed target' }
+            $checkpoint = 'controller_candidate_binding'
+            $checkoutW = ((& $git -C $controller rev-parse --verify HEAD 2>$null) -join '').Trim()
+            $checkoutC = ((& $git -C $source rev-parse --verify HEAD 2>$null) -join '').Trim()
+            $treeC = ((& $git -C $source rev-parse --verify 'HEAD^{tree}' 2>$null) -join '').Trim()
+            $oldTip = $env:APPROVED_PREVIOUS_TEMP_HEAD
+            if ((Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json).before -cne $oldTip) { throw 'The observed branch update was not the reviewed fast-forward' }
+            if ($oldTip -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing previously observed temporary branch tip' }
+            & $git -C $controller merge-base --is-ancestor $oldTip $checkoutW 2>$null
+            if ($LASTEXITCODE -ne 0 -or $oldTip -ceq $checkoutW) { throw 'Reviewed W would not advance the observed temporary branch tip' }
+            $changes = @(& $git -C $controller diff --name-only $checkoutC $checkoutW -- 2>$null)
+            if ($LASTEXITCODE -ne 0 -or
+                $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -ceq $checkoutC -or
+                $checkoutC -cne $env:RELEASE_TEST_HEAD -or $treeC -cne $env:RELEASE_TEST_TREE -or
+                $changes.Count -ne 1 -or $changes[0] -cne '.github/workflows/release-tests-temporary.yml') {
+              throw 'W must differ from the detached candidate C only by the reviewed workflow'
+            }
+            & $git -C $source symbolic-ref --quiet HEAD 2>$null
+            if ($LASTEXITCODE -ne 1) { throw 'Candidate C was not checked out detached' }
+            & $git -C $source merge-base --is-ancestor $env:RELEASE_TEST_BASE $checkoutC 2>$null
+            if ($LASTEXITCODE -ne 0) { throw 'Reviewed B is not an ancestor of C' }
+            $checkpoint = 'committed_input_hashes'
+            foreach ($pair in @(
+              @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
+              @('Cargo.lock', $env:RELEASE_TEST_LOCK),
+              @('.cargo/config.toml', $env:RELEASE_TEST_CARGO_CONFIG),
+              @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
+              @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
+            )) {
+              $expected = $pair[1]
+              $file = $pair[0]
+              $live = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($expected -cnotmatch '^sha256:[0-9a-f]{64}$') { throw "Missing reviewed source SHA-256: $file" }
+              if ($live -cne $expected) { throw "Wrong reviewed source input: $file" }
+            }
+
+            function Test-BoundInputs {
+              $checks = @(
+                @($git,$gitSHA),@($cargo,$cargoSHA),@($rustc,$rustcSHA),@($rustdoc,$rustdocSHA)
+              )
+              if ($null -ne $script:observer) {
+                $pinnedObserver = Get-Item -Force -LiteralPath $script:observer
+                if ($pinnedObserver.FullName -cne $script:observer -or $pinnedObserver.PSIsContainer -or $null -ne $pinnedObserver.LinkTarget) {
+                  throw 'Pinned C5 observer is not a regular private file'
+                }
+                $checks += ,@($script:observer,$script:observerSHA)
+              }
+              foreach ($pin in $checks) {
+                if ((Get-FileHash -LiteralPath $pin[0] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) {
+                  throw 'A staged native tool no longer matches the pinned executable'
+                }
+              }
+              $head = (& $git -C $source --no-replace-objects rev-parse --verify 'HEAD^{commit}' 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $head -cne $env:RELEASE_TEST_HEAD) { throw 'Candidate HEAD changed' }
+              $tree = (& $git -C $source --no-replace-objects rev-parse --verify 'HEAD^{tree}' 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $tree -cne $env:RELEASE_TEST_TREE) { throw 'Candidate tree changed' }
+              $dirty = @(& $git -C $source --no-optional-locks --no-replace-objects -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignored=matching 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Candidate checkout is not clean' }
+              foreach ($entry in $boundFiles) {
+                $file = Get-Item -Force -LiteralPath (Join-Path $source $entry[0])
+                if ($file.PSIsContainer -or $null -ne $file.LinkTarget -or
+                    ('sha256:'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $entry[1]) {
+                  throw 'Candidate manifest, lock or Cargo configuration no longer matches the reviewed bytes'
+                }
+              }
+              foreach ($checkout in @($source,$controller)) {
+                $reviewedConfig = Get-Item -Force -LiteralPath (Join-Path $checkout '.cargo')
+                $config = Get-Item -Force -LiteralPath (Join-Path $reviewedConfig.FullName 'config.toml')
+                if (!$reviewedConfig.PSIsContainer -or $config.PSIsContainer -or $null -ne $reviewedConfig.LinkTarget -or
+                    $null -ne $config.LinkTarget -or (Test-Path -LiteralPath (Join-Path $reviewedConfig.FullName 'config')) -or
+                    ('sha256:'+(Get-FileHash -LiteralPath $config.FullName -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $env:RELEASE_TEST_CARGO_CONFIG) {
+                  throw 'Checkout contains an unapproved Cargo config'
+                }
+                for ($dir = ([IO.DirectoryInfo]::new($checkout)).Parent; $null -ne $dir; $dir = $dir.Parent) {
+                  foreach ($name in @('config','config.toml')) {
+                    if (Test-Path -LiteralPath (Join-Path $dir.FullName ".cargo/$name")) {
+                      throw 'An ancestor Cargo config is not approved for diagnostic execution'
+                    }
+                  }
+                }
+              }
+              foreach ($name in @('config','config.toml','credentials','credentials.toml')) {
+                if (Test-Path -LiteralPath (Join-Path $cargoHome $name)) {
+                  throw 'Diagnostic Cargo home contains credentials or an external override'
+                }
+              }
+            }
+            $boundFiles = @(
+              @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
+              @('Cargo.lock',$env:RELEASE_TEST_LOCK),@('.cargo/config.toml',$env:RELEASE_TEST_CARGO_CONFIG),
+              @('tests/ci/gate-plan-artifact/Cargo.lock',$env:RELEASE_TEST_ARTIFACT_LOCK),
+              @('tests/ci/gate-plan-artifact/Cargo.toml',$env:RELEASE_TEST_ARTIFACT_MANIFEST)
+            )
+            $cargoHome = Join-Path $pinsRoot 'cargo-home'
+            $scratch = Join-Path $pinsRoot 'native-scratch'
+            $tmp = Join-Path $scratch 'tmp'
+            $script:observer = $null
+            $script:observerSHA = $null
+            $cleanPath = "$toolchainBin$( [IO.Path]::PathSeparator )$(Split-Path $git)$( [IO.Path]::PathSeparator )/usr/bin$( [IO.Path]::PathSeparator )/bin"
+            $strict = @{
+              PATH=$cleanPath; HOME=$scratch; CARGO_HOME=$cargoHome; TMPDIR=$tmp; TMP=$tmp; TEMP=$tmp
+              CARGO_TARGET_DIR=(Join-Path $scratch 'target'); CARGO_NET_OFFLINE='true'; RUSTC=$rustc; RUSTFLAGS='-D warnings'
+            }
+            $prep = $strict.Clone()
+            $prep.Remove('RUSTFLAGS')
+            $prep['RUSTDOC'] = $rustdoc
+            $prep['RUSTUP_AUTO_INSTALL'] = '0'
+            $prep['CARGO_TARGET_DIR'] = Join-Path $pinsRoot 'build'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $remainingOuter = [DateTimeOffset]::FromUnixTimeSeconds($expires).Subtract([DateTimeOffset]::UtcNow).TotalMilliseconds
+            if ($remainingOuter -le 0) { throw 'Reviewed outer time window expired before the diagnostic' }
+            $outerCutoff = [long][Math]::Floor($remainingOuter)
+            $workspaceCutoff = $outerCutoff
+            $window = 24 * 1024
+
+            function Start-PrivateBuffer($Pipe) {
+              $buffer = [byte[]]::new(8192)
+              return [pscustomobject]@{
+                Pipe=$Pipe; Buffer=$buffer; Pending=$Pipe.ReadAsync($buffer,0,$buffer.Length); Closed=$false
+                Head=[byte[]]::new($window); Tail=[byte[]]::new($window); HeadLength=0; TailLength=0; TailNext=0; Bytes=[long]0
+              }
+            }
+            function Read-PrivateChunk($State) {
+              if ($State.Closed -or !$State.Pending.IsCompleted) { return }
+              $number = $State.Pending.GetAwaiter().GetResult()
+              if ($number -eq 0) { $State.Closed = $true; return }
+              $State.Bytes += $number
+              $headCopy = [Math]::Min($window-$State.HeadLength,$number)
+              if ($headCopy -gt 0) {
+                [Buffer]::BlockCopy($State.Buffer,0,$State.Head,$State.HeadLength,$headCopy)
+                $State.HeadLength += $headCopy
+              }
+              $tailCopy = [Math]::Min($window-$State.TailNext,$number)
+              [Buffer]::BlockCopy($State.Buffer,0,$State.Tail,$State.TailNext,$tailCopy)
+              if ($number -gt $tailCopy) {
+                [Buffer]::BlockCopy($State.Buffer,$tailCopy,$State.Tail,0,$number-$tailCopy)
+              }
+              $State.TailNext = ($State.TailNext+$number)%$window
+              $State.TailLength = [Math]::Min($window,$State.TailLength+$number)
+              $State.Pending = $State.Pipe.ReadAsync($State.Buffer,0,$State.Buffer.Length)
+            }
+            function Invoke-Private([string]$Program,[string[]]$Argv,[hashtable]$ExplicitEnv,[long]$Cutoff,[long]$Limit) {
+              $proc = [Diagnostics.Process]::new()
+              try {
+                $proc.StartInfo.FileName = $Program
+                $proc.StartInfo.WorkingDirectory = $source
+                $proc.StartInfo.UseShellExecute = $false
+                $proc.StartInfo.RedirectStandardOutput = $true
+                $proc.StartInfo.RedirectStandardError = $true
+                $proc.StartInfo.RedirectStandardInput = $true
+                $proc.StartInfo.Environment.Clear()
+                foreach ($item in $ExplicitEnv.GetEnumerator()) { $proc.StartInfo.Environment[$item.Key] = $item.Value }
+                foreach ($arg in $Argv) { $proc.StartInfo.ArgumentList.Add($arg) }
+                if ($clock.ElapsedMilliseconds -ge $Cutoff) { return [pscustomobject]@{ State='deadline'; EffectiveExit=$null } }
+                if (!$proc.Start()) { return [pscustomobject]@{ State='launch_unknown'; EffectiveExit=$null } }
+                $proc.StandardInput.Close()
+                $out = Start-PrivateBuffer $proc.StandardOutput.BaseStream
+                $err = Start-PrivateBuffer $proc.StandardError.BaseStream
+                while ($true) {
+                  if ($clock.ElapsedMilliseconds -ge $Cutoff) { return [pscustomobject]@{ State='deadline'; EffectiveExit=$null } }
+                  Read-PrivateChunk $out
+                  Read-PrivateChunk $err
+                  if ($out.Bytes+$err.Bytes -gt $Limit) { return [pscustomobject]@{ State='capture_limit'; EffectiveExit=$null } }
+                  if ($proc.HasExited -and $out.Closed -and $err.Closed) {
+                    return [pscustomobject]@{ State='parent_exit_both_eof'; EffectiveExit=$proc.ExitCode; Out=$out; Err=$err }
+                  }
+                  [Threading.Thread]::Sleep(10)
+                }
+              } catch {
+                return [pscustomobject]@{ State='capture_unknown'; EffectiveExit=$null }
+              } finally {
+                try {
+                  if (!$proc.HasExited) { $proc.Kill($true) }
+                } catch {}
+                try { $proc.Dispose() } catch {}
+              }
+            }
+            function Invoke-Preparation([string]$Phase,[string[]]$Argv,[bool]$AllowFetch) {
+              $environment = $prep.Clone()
+              if ($AllowFetch) { $environment.Remove('CARGO_NET_OFFLINE') }
+              $result = Invoke-Private $cargo $Argv $environment $outerCutoff 268435456
+              Write-Host "c5_arm_prepare phase=$Phase terminal=$($result.State) effective_exit=$($result.EffectiveExit)"
+              if ($result.State -cne 'parent_exit_both_eof' -or $result.EffectiveExit -ne 0) { throw 'Pinned diagnostic preparation failed' }
+            }
+            $checkpoint = 'candidate_pre_fence'
+            Test-BoundInputs
+            $checkpoint = 'owned_preparation'
+            Invoke-Preparation 'root_locked_fetch' @('fetch','--locked','--target',$env:RELEASE_TEST_TARGET,'--manifest-path',(Join-Path $source 'Cargo.toml')) $true
+            Test-BoundInputs
+            Invoke-Preparation 'stock_c5_runtime' @('build','--locked','--offline','--release','--manifest-path',(Join-Path $source 'Cargo.toml'),'-p','cockpit-cli','--bin','ai-cockpit') $false
+            $script:observer = Join-Path $pinsRoot 'build/release/ai-cockpit'
+            $observerFile = Get-Item -Force -LiteralPath $observer
+            if ($observerFile.FullName -cne $observer -or $observerFile.PSIsContainer -or $null -ne $observerFile.LinkTarget) {
+              throw 'The C5 observer must be a regular private build output'
+            }
+            for ($dir = $observerFile.Directory; $null -ne $dir; $dir = $dir.Parent) {
+              if ($null -ne $dir.LinkTarget) { throw 'The C5 observer must have no symlink ancestor' }
+            }
+            $script:observerSHA = (Get-FileHash -LiteralPath $observer -Algorithm SHA256).Hash.ToLowerInvariant()
+            Test-BoundInputs
+            $scopeArgs = @('__repository-gate-execute','--release-tests-native-local','--repo',$source,
+              '--base',$env:RELEASE_TEST_BASE,'--head',$env:RELEASE_TEST_HEAD,'--tree',$env:RELEASE_TEST_TREE,
+              '--target',$env:RELEASE_TEST_TARGET,'--manifest-digest',$env:RELEASE_TEST_MANIFEST,'--lock-digest',$env:RELEASE_TEST_LOCK,
+              '--git',$git,'--git-sha256',$gitSHA,'--cargo',$cargo,'--cargo-sha256',$cargoSHA,
+              '--rustc-sha256',$rustcSHA,'--cargo-home',$cargoHome,'--scratch',$scratch,'--native-index')
+            function Get-NativeIndex([long]$Cutoff) {
+              $scope = Invoke-Private $observer $scopeArgs $strict $Cutoff $window
+              if ($scope.State -cne 'parent_exit_both_eof' -or $scope.EffectiveExit -ne 0 -or $scope.Err.Bytes -ne 0 -or
+                  $scope.Out.HeadLength -ne $scope.Out.Bytes) { throw 'C5 native owner did not confirm the exact source scope' }
+              try {
+                $index = [Text.UTF8Encoding]::new($false,$true).GetString($scope.Out.Head,0,$scope.Out.HeadLength) | ConvertFrom-Json
+              } catch { throw 'C5 native scope is malformed' }
+              $rows = @($index.registeredRows | Where-Object { $_.id -ceq 'workspace_package_tests' -and $_.producer -ceq 'linux_owned_workspace' })
+              if ($index.kind -cne 'release_tests_native_index' -or $index.providerVerified -ne $false -or $index.complete -ne $false -or
+                  $index.formalAcceptance -ne $false -or $index.base -cne $env:RELEASE_TEST_BASE -or
+                  $index.head -cne $env:RELEASE_TEST_HEAD -or $index.tree -cne $env:RELEASE_TEST_TREE -or
+                  $index.target -cne $env:RELEASE_TEST_TARGET -or $index.manifestDigest -cne $env:RELEASE_TEST_MANIFEST -or
+                  $index.lockDigest -cne $env:RELEASE_TEST_LOCK -or $index.gatePlanDigest -cnotmatch '^sha256:[0-9a-f]{64}$' -or $rows.Count -ne 1) {
+                throw 'C5 native owner did not admit the exact Linux-owned workspace'
+              }
+              return $index.gatePlanDigest
+            }
+
+            function Get-PrivateText($Data) {
+              if (!$Data.Closed -or $Data.Bytes -le 0 -or $Data.Bytes -ne $Data.HeadLength) {
+                throw 'Full private stream unavailable'
+              }
+              return [Text.UTF8Encoding]::new($false,$true).GetString($Data.Head,0,$Data.HeadLength)
+            }
+            function Read-BinaryArtifact([string]$Text) {
+              $script:artifactGuard = 'cargo_artifact_json'
+              if (!$Text.EndsWith("`n") -or $Text.Contains([char]13)) { throw 'Incomplete Cargo JSON' }
+              $packageId = 'path+' + ([Uri]::new((Join-Path $source 'crates/cockpit-cli'),[UriKind]::Absolute)).AbsoluteUri + '#'
+              $root = Join-Path $strict['CARGO_TARGET_DIR'] 'aarch64-unknown-linux-gnu/debug/build/cockpit-cli'
+              $expectedPath = '\A' + [Regex]::Escape($root) + '/([0-9a-f]{16})/out/ai_cockpit-\1\z'
+              $buildFinished = 0
+              $artifact = $null
+              foreach ($line in $Text.TrimEnd([char]10).Split([char]10)) {
+                $script:artifactGuard = 'cargo_artifact_json'
+                if ($line.Length -eq 0 -or $line.Length -gt 262144 -or $buildFinished -ne 0) { throw 'Unexpected Cargo JSON framing' }
+                $row = ConvertFrom-Json -InputObject $line -AsHashtable -Depth 30
+                if ($row.reason -ceq 'build-finished') {
+                  $script:artifactGuard = 'cargo_artifact_terminal'
+                  if ($row.success -isnot [bool] -or !$row.success) { throw 'Cargo no-run did not succeed' }
+                  $buildFinished++
+                } elseif ($row.reason -ceq 'compiler-artifact' -and $null -ne $row.executable -and $row.profile.test -eq $true) {
+                  $script:artifactGuard = 'cargo_artifact_identity'
+                  $target = $row.target
+                  $expectedEntry = Join-Path $source 'crates/cockpit-cli/src/main.rs'
+                  if ($null -ne $artifact -or $row.package_id -isnot [string] -or
+                      !$row.package_id.StartsWith($packageId,[StringComparison]::Ordinal) -or
+                      $row.package_id.Substring($packageId.Length) -cnotmatch '\A(?:cockpit-cli@)?[0-9]+[.][0-9]+[.][0-9]+(?:[-+][A-Za-z0-9.+-]+)?\z' -or
+                      $target.name -cne 'ai-cockpit' -or $target.src_path -cne $expectedEntry -or
+                      $target.kind.Count -ne 1 -or $target.kind[0] -cne 'bin' -or
+                      $target.crate_types.Count -ne 1 -or $target.crate_types[0] -cne 'bin' -or $target.test -ne $true) {
+                    throw 'Cargo did not identify exactly one eligible native test binary'
+                  }
+                  $script:artifactGuard = 'cargo_artifact_layout'
+                  if ($row.executable -isnot [string] -or $row.executable -cnotmatch $expectedPath -or
+                      @($row.filenames | Where-Object { $_ -ceq $row.executable }).Count -ne 1) {
+                    throw 'Cargo executable does not match the exact native build artifact shape'
+                  }
+                  $artifact = $row.executable
+                } elseif ($row.reason -cnotin @('compiler-artifact','compiler-message','build-script-executed')) {
+                  throw 'Unexpected Cargo JSON record'
+                } elseif ($row.reason -ceq 'compiler-message' -and $row.message.level -ceq 'warning') {
+                  $script:artifactGuard = 'cargo_artifact_warning'
+                  throw 'Cargo emitted a warning in the strict no-run phase'
+                }
+              }
+              $script:artifactGuard = 'cargo_artifact_terminal'
+              if ($null -eq $artifact -or $buildFinished -ne 1) { throw 'Expected one test artifact and successful build terminal' }
+              $script:artifactGuard = $null
+              return $artifact
+            }
+            function Get-ArtifactHash([string]$Path) {
+              $script:artifactGuard = 'cargo_artifact_file'
+              $file = Get-Item -Force -LiteralPath $Path
+              if ($file.FullName -cne $Path -or $file.PSIsContainer -or $null -ne $file.LinkTarget -or
+                  $file.Length -lt 64 -or $file.Length -gt 1073741824) { throw 'Invalid test artifact' }
+              $script:artifactGuard = 'cargo_artifact_ancestors'
+              for ($dir = $file.Directory; $null -ne $dir; $dir = $dir.Parent) {
+                if ($null -ne $dir.LinkTarget) { throw 'Test artifact must have no symlink ancestor' }
+              }
+              $script:artifactGuard = 'cargo_artifact_elf'
+              $magic = [byte[]]::new(20)
+              $stream = [IO.File]::OpenRead($Path)
+              try { $stream.ReadExactly($magic) } finally { $stream.Dispose() }
+              if ($magic[0] -ne 0x7f -or $magic[1] -ne 0x45 -or $magic[2] -ne 0x4c -or $magic[3] -ne 0x46 -or
+                  $magic[4] -ne 2 -or $magic[5] -ne 1 -or $magic[18] -ne 0xb7 -or $magic[19] -ne 0) {
+                throw 'Test artifact is not a 64-bit little-endian ARM ELF'
+              }
+              $script:artifactGuard = 'cargo_artifact_digest'
+              $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+              $script:artifactGuard = $null
+              return $digest
+            }
+            function Read-Catalog([string]$Text) {
+              if ($Text.Length -gt 262144 -or !$Text.EndsWith("`n") -or $Text.Contains([char]13)) { throw 'Invalid private catalog framing' }
+              $lines = $Text.Split([char]10)
+              if ($lines.Count -lt 4 -or $lines.Count -gt 2051 -or $lines[-2] -cnotmatch '\A([1-9][0-9]{0,3}) tests?, 0 benchmarks?\z' -or
+                  $lines[-3] -cne '') { throw 'Missing private catalog terminal' }
+              $expected = [int]$Matches[1]
+              $names = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+              foreach ($line in $lines[0..($lines.Count-4)]) {
+                if ($line -cnotmatch '\A([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*): test\z' -or $Matches[1].Length -gt 192 -or
+                    !$names.Add($Matches[1])) { throw 'Invalid private catalog row' }
+              }
+              if ($expected -ne $names.Count -or $expected -gt 2048) { throw 'Private catalog count not reconciled' }
+              return ,$names
+            }
+            function Get-RegisteredNames {
+              $path = Join-Path $source 'tests/ci/repository_gate_manifest.json'
+              $manifest = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -AsHashtable -Depth 60
+              $names = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+              foreach ($row in $manifest.gates) {
+                [string[]]$argv = $row.command
+                if ($argv.Count -lt 10 -or ($argv[0..8] -join ' ') -cne 'cargo test --locked --offline -p cockpit-cli --bin ai-cockpit --') { continue }
+                if ($row.Contains('nativeEvidence') -and $row.nativeEvidence.Count -ne 0 -and
+                    @($row.nativeEvidence | Where-Object { $_.platform -ceq 'linux' }).Count -eq 0) { continue }
+                $harness = $argv[9..($argv.Count-1)]
+                if ($harness -cnotcontains '--exact') { continue }
+                $rowNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($token in $harness) {
+                  if ($token -cin @('--exact','--ignored','--include-ignored','--nocapture','--show-output') -or
+                      $token -cmatch '\A--test-threads=[1-9][0-9]{0,8}\z') { continue }
+                  if ($token.Length -gt 192 -or $token -cnotmatch '\A[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*\z' -or !$rowNames.Add($token)) {
+                    throw 'Unmodeled exact selector in sealed manifest'
+                  }
+                }
+                if ($rowNames.Count -eq 0) { throw 'Manifest exact selector unexpectedly empty' }
+                $names.UnionWith($rowNames)
+              }
+              foreach ($row in $manifest.prePushRegressions) {
+                if ($row.package -cne 'cockpit-cli' -or $row.targetKind -cne 'binary' -or $row.testTarget -cne 'ai-cockpit' -or
+                    $row.Contains('manifestPath') -or ($row.Contains('nativePlatform') -and $row.nativePlatform -cne 'linux') -or
+                    ($row.Contains('nativeTarget') -and $row.nativeTarget -cne $env:RELEASE_TEST_TARGET)) { continue }
+                foreach ($token in $row.exactTests) {
+                  if ($token.Length -gt 192 -or $token -cnotmatch '\A[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*\z') { throw 'Unmodeled enrolled pre-push case' }
+                  $null = $names.Add($token)
+                }
+              }
+              if ($names.Count -lt 1 -or $names.Count -gt 2048) { throw 'Invalid registered subset' }
+              return ,$names
+            }
+            function Test-SolePassingFrame([string]$Text,[string]$Case,[int]$CatalogCount) {
+              $rows = $Text.Trim([char]10).Split([char]10)
+              return ($Text.EndsWith("`n") -and !$Text.Contains([char]13) -and $rows.Count -eq 4 -and
+                $rows[0] -ceq 'running 1 test' -and $rows[1] -ceq "test $Case ... ok" -and $rows[2] -ceq '' -and
+                $rows[3] -cmatch ('\Atest result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; ' + ($CatalogCount-1) + ' filtered out; finished in [0-9]+[.][0-9]{2}s\z'))
+            }
+            $checkpoint = 'native_index_pre_no_run'
+            $beforeScope = Get-NativeIndex $outerCutoff
+            $case = 'workspace_package_runner::progress::arm_failure::tests::arm_owned_reporter_validates_serial_first_enrolled_case'
+            $registered = Get-RegisteredNames
+            if (!$registered.Contains($case)) { throw 'Reviewed diagnostic case is not registered' }
+            $runnerConfig = 'target.aarch64-unknown-linux-gnu.runner=' + (ConvertTo-Json -InputObject @($observer,'__process-observer-test-runner') -Compress)
+            $artifactArgv = @('--config',$runnerConfig,'test','--locked','--offline','-p','cockpit-cli','--target','aarch64-unknown-linux-gnu','--bin','ai-cockpit','--no-run','--message-format=json')
+            $checkpoint = 'sole_binary_no_run'
+            $window = 4 * 1024 * 1024
+            $terminal = Invoke-Private $cargo $artifactArgv $strict ([Math]::Min($outerCutoff,$clock.ElapsedMilliseconds+900000)) $window
+            Write-Host "c5_arm_prepare phase=no_run terminal=$($terminal.State) effective_exit=$($terminal.EffectiveExit)"
+            if ($terminal.State -cne 'parent_exit_both_eof' -or $terminal.EffectiveExit -ne 0) { throw 'No-run capture not verified; no further child launched' }
+            $checkpoint = 'cargo_artifact_capture'
+            $binary = Read-BinaryArtifact (Get-PrivateText $terminal.Out)
+            $sha = Get-ArtifactHash $binary
+            $checkpoint = 'pre_catalog_source_tool_fence'
+            Test-BoundInputs
+            $checkpoint = 'sealed_binary_catalog'
+            $window = 256 * 1024
+            $catalog = Invoke-Private $observer @('__process-observer-test-runner',$binary,'--list','--test-threads=1') $strict ([Math]::Min($outerCutoff,$clock.ElapsedMilliseconds+30000)) $window
+            if ($catalog.State -cne 'parent_exit_both_eof' -or $catalog.EffectiveExit -ne 0 -or $catalog.Err.Bytes -ne 0) { throw 'Catalog not verified; no further child launched' }
+            $discovered = Read-Catalog (Get-PrivateText $catalog.Out)
+            if (!$discovered.Contains($case) -or (Get-ArtifactHash $binary) -cne $sha) { throw 'Exact candidate binary or case was not verified' }
+            $intersection = [Collections.Generic.SortedSet[string]]::new($discovered,[StringComparer]::Ordinal)
+            $intersection.IntersectWith($registered)
+            $setDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($intersection -join "`n") + "`n"))).ToLowerInvariant()
+            Test-BoundInputs
+            $checkpoint = 'single_enrolled_reporter_case'
+            $single = Invoke-Private $observer @('__process-observer-test-runner',$binary,'--exact',$case,'--test-threads=1') $strict ([Math]::Min($outerCutoff,$clock.ElapsedMilliseconds+120000)) $window
+            Write-Host "c5_arm_prepare phase=exact_self_test terminal=$($single.State) effective_exit=$($single.EffectiveExit)"
+            if ($single.State -cne 'parent_exit_both_eof' -or $single.EffectiveExit -ne 0 -or $single.Err.Bytes -ne 0 -or
+                !(Test-SolePassingFrame (Get-PrivateText $single.Out) $case $discovered.Count)) { throw 'Exactly one passing self-test not observed; no further child launched' }
+            $checkpoint = 'post_exact_binding'
+            Test-BoundInputs
+            if ((Get-ArtifactHash $binary) -cne $sha -or (Get-NativeIndex $outerCutoff) -cne $beforeScope) { throw 'Candidate or materialized artifact changed' }
+            Write-Host (([ordered]@{
+              kind='c5_native_arm_reporter_self_test'; providerVerified=$false; formalAcceptance=$false; complete=$false
+              source=$env:RELEASE_TEST_HEAD; tree=$env:RELEASE_TEST_TREE; target=$env:RELEASE_TEST_TARGET
+              gatePlanDigest=$beforeScope; binarySha256=$sha; catalogCount=$discovered.Count
+              enrolledManifestCount=$registered.Count; enrolledAndDiscoveredCount=$intersection.Count
+              enrolledAndDiscoveredSha256=$setDigest; observedPassingExact=1; diagnosticOnly=$true; processTreeClosure='not_verified'
+            }) | ConvertTo-Json -Compress -Depth 4)
+
+          } catch {
+            $category = switch ($_.CategoryInfo.Category) {
+              'ObjectNotFound' { 'object_not_found' }
+              'InvalidArgument' { 'invalid_argument' }
+              'InvalidData' { 'invalid_data' }
+              'PermissionDenied' { 'permission_denied' }
+              'OperationTimeout' { 'operation_timeout' }
+              'OperationStopped' { 'operation_stopped' }
+              default { 'other' }
+            }
+            $artifactGuard = switch -CaseSensitive ($script:artifactGuard) {
+              'cargo_artifact_json'              { 'cargo_artifact_json' }
+              'cargo_artifact_terminal'          { 'cargo_artifact_terminal' }
+              'cargo_artifact_identity'          { 'cargo_artifact_identity' }
+              'cargo_artifact_layout'            { 'cargo_artifact_layout' }
+              'cargo_artifact_warning'           { 'cargo_artifact_warning' }
+              'cargo_artifact_file'              { 'cargo_artifact_file' }
+              'cargo_artifact_ancestors'         { 'cargo_artifact_ancestors' }
+              'cargo_artifact_elf'               { 'cargo_artifact_elf' }
+              'cargo_artifact_digest'            { 'cargo_artifact_digest' }
+              default                           { 'none' }
+            }
+            Write-Host "c5_arm_diagnostic_blocked phase=$checkpoint category=$category artifact_guard=$artifactGuard"
+            throw 'Exact C5 ARM diagnostic did not reach its required terminal; consult only bounded status rows'
+          }
