@@ -1,0 +1,304 @@
+name: Windows Release agent adapter check (diagnostic only)
+run-name: Windows Release agent adapter check (diagnostic only)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+  RELEASE_TEST_HEAD: '05c13e4e15b85ed4b75c0cd1be73ca03ff934d68'
+  RELEASE_TEST_TREE: '205d6ca0d2f844905bf9501e9fe1c4fad3480567'
+  RELEASE_TEST_MANIFEST: 'sha256:df0317119c0d7ee3ec17494487a8c4ba78130d69c6d5f7cf5d343f5380b5dd09'
+  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
+  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  RELEASE_TEST_TARGET: 'x86_64-pc-windows-msvc'
+  APPROVED_PREVIOUS_TEMP_HEAD: '417b3b04e926ee39db9ef4715d76d7e375451a1e'
+jobs:
+  release_tests:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.event.before == '417b3b04e926ee39db9ef4715d76d7e375451a1e' && !github.event.deleted &&
+      github.run_attempt == 1
+    name: Windows Release agent adapter check (diagnostic only)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Bind exact H2 and prepare existing locked native warning runner
+        timeout-minutes: 14
+        run: |
+          if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
+            throw 'Wrong reviewed repository or owner'
+          }
+          $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
+          if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
+          $null = New-Item -ItemType Directory -Path $pinsRoot
+          foreach ($dir in @('cargo-home','native-scratch')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
+          }
+          function Resolve-RunnerApplication([string]$Name) {
+            $application = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $application -or ![IO.Path]::IsPathFullyQualified($application.Source) -or ![IO.File]::Exists($application.Source)) {
+              throw "Missing native runner application: $Name"
+            }
+            return ([IO.FileInfo]::new($application.Source)).FullName
+          }
+          function Read-PinnedNativePath([string]$Exe, [string[]]$Arguments) {
+            $rows = @(& $Exe @Arguments)
+            if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($rows[0])) {
+              throw "Pinned Rust path observation failed: $($Arguments -join ' ')"
+            }
+            return [IO.Path]::GetFullPath($rows[0])
+          }
+          $git = Resolve-RunnerApplication 'git'
+          $rustup = Resolve-RunnerApplication 'rustup'
+          $cargo = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','cargo')
+          $rustc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustc')
+          $rustdoc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustdoc')
+          if (![IO.File]::Exists($cargo) -or ![IO.File]::Exists($rustc) -or ![IO.File]::Exists($rustdoc)) { throw 'Pinned Cargo, rustc or rustdoc file missing' }
+          $sysroot = [IO.DirectoryInfo]::new((Read-PinnedNativePath $rustc @('--print','sysroot')))
+          $toolchains = $sysroot.Parent
+          $pathComparison = if ($env:RUNNER_OS -ceq 'Windows') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+          $toolchainBin = [IO.Path]::Combine($sysroot.FullName,'bin')
+          if (!$sysroot.Exists -or $null -eq $toolchains -or $toolchains.Name -cne 'toolchains' -or $null -eq $toolchains.Parent -or !$toolchains.Parent.Exists -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($cargo), $toolchainBin, $pathComparison) -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($rustc), $toolchainBin, $pathComparison) -or
+              ![string]::Equals([IO.Path]::GetDirectoryName($rustdoc), $toolchainBin, $pathComparison)) {
+            throw 'Pinned Rust binaries do not share the observed rustup toolchain sysroot'
+          }
+          $toolchainHome = $toolchains.Parent.FullName
+          if ($env:RUSTUP_HOME -and ![string]::Equals([IO.Path]::GetFullPath($env:RUSTUP_HOME), $toolchainHome, $pathComparison)) {
+            throw 'Pin-derived rustup home disagrees with the installed action environment'
+          }
+          $gitSHA = (Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cargoSHA = (Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rustcSHA = (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rustdocSHA = (Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant()
+          $docVersion = (& $rustdoc --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or $docVersion -cnotmatch '^rustdoc 1\.100\.1 ') { throw 'Installed rustdoc does not match the existing Rust 1.100.1 pin' }
+          $rustVersion = (& $rustc --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cargoVersion = (& $cargo --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or $rustVersion -cnotmatch '^rustc 1\.100\.1 ' -or $cargoVersion -cnotmatch '^cargo 1\.100\.1 ') {
+            throw 'Installed native tools do not match the existing Rust 1.100.1 pin'
+          }
+          $nativeHost = (& $rustc -vV | Select-String '^host: ').Line
+          if ($LASTEXITCODE -ne 0 -or $nativeHost -cne "host: $env:RELEASE_TEST_TARGET") { throw 'Runner compiler host is not the exact reviewed target' }
+          $checkoutW = ((& $git -C $controller rev-parse --verify HEAD) -join '').Trim()
+          $checkoutC = ((& $git -C $source rev-parse --verify HEAD) -join '').Trim()
+          $treeC = ((& $git -C $source rev-parse --verify 'HEAD^{tree}') -join '').Trim()
+          if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -cne '1') { throw 'Unexpected native runner scope' }
+          $oldTip = $env:APPROVED_PREVIOUS_TEMP_HEAD
+          if ($oldTip -cnotmatch '^[0-9a-f]{40}$' -or $oldTip -ceq $checkoutC -or $oldTip -ceq $checkoutW -or
+              $oldTip -ceq '0000000000000000000000000000000000000000') { throw 'Wrong expected prior temp head' }
+          $parents = (& $git -C $controller show -s --format=%P $checkoutW)
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$checkoutC $oldTip") { throw 'Wrong ordered controller parents' }
+          $changes = @(& $git -C $controller diff --no-ext-diff --name-status $checkoutC $checkoutW --)
+          if ($LASTEXITCODE -ne 0 -or
+              $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -cne $env:GITHUB_SHA -or
+              $checkoutC -cne $env:RELEASE_TEST_HEAD -or $treeC -cne $env:RELEASE_TEST_TREE -or
+              $changes.Count -ne 1 -or $changes[0] -cne "A`t.github/workflows/release-tests-temporary.yml") {
+            throw 'Wrong one-file controller/candidate binding'
+          }
+          & $git -C $source symbolic-ref --quiet HEAD
+          if ($LASTEXITCODE -ne 1) { throw 'Candidate C was not checked out detached' }
+          & $git -C $source merge-base --is-ancestor $env:RELEASE_TEST_BASE $checkoutC
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed B is not an ancestor of C' }
+          foreach ($pair in @(
+            @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
+            @('Cargo.lock', $env:RELEASE_TEST_LOCK),
+            @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
+            @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
+          )) {
+            $live = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $pair[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($live -cne $pair[1]) { throw 'Wrong reviewed byte-exact input' }
+          }
+          $env:CARGO_HOME = Join-Path $pinsRoot 'cargo-home'
+          $env:CARGO_TARGET_DIR = Join-Path $pinsRoot 'build'
+          $env:RUSTC = $rustc
+          $env:RUSTDOC = $rustdoc
+          $env:RUSTUP_AUTO_INSTALL = '0'
+          $env:PATH = $toolchainBin + [IO.Path]::PathSeparator + $env:PATH
+          $artifact = Join-Path $source 'tests/ci/gate-plan-artifact/Cargo.toml'
+          foreach ($manifest in @((Join-Path $source 'Cargo.toml'), $artifact)) {
+            & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path $manifest 2>$null 1>$null
+            if ($LASTEXITCODE -ne 0) { throw 'Locked dependency preparation failed' }
+          }
+          & $cargo build --locked --offline --release --manifest-path $artifact --bin cockpit-ci-build-warning-runner 2>$null 1>$null
+          if ($LASTEXITCODE -ne 0) { throw 'Existing warning runner build failed' }
+          $runner = Join-Path $pinsRoot 'build/release/cockpit-ci-build-warning-runner.exe'
+          $runnerSHA = (Get-FileHash -LiteralPath $runner -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("CHECK_GIT=$git","CHECK_CARGO=$cargo","CHECK_RUSTC=$rustc","CHECK_RUSTDOC=$rustdoc",
+            "CHECK_GIT_SHA=$gitSHA","CHECK_CARGO_SHA=$cargoSHA","CHECK_RUSTC_SHA=$rustcSHA","CHECK_RUSTDOC_SHA=$rustdocSHA",
+            "CHECK_RUNNER_SHA=$runnerSHA") | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "windows_release_agent_diagnostic_prepare candidate=$checkoutC tree=$treeC workflow=$checkoutW attempt=1 formal=false"
+      - name: Run the unmodified registered Windows agent adapter check
+        timeout-minutes: 17
+        run: |
+          $pins = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $runner = Join-Path $pins 'build/release/cockpit-ci-build-warning-runner.exe'
+          $scratch = Join-Path $pins 'native-scratch'
+          $role = Join-Path $scratch 'boundaries'
+          $null = New-Item -ItemType Directory -Path $role
+          $verify = {
+            foreach ($pin in @(
+              @($env:CHECK_GIT,$env:CHECK_GIT_SHA),@($env:CHECK_CARGO,$env:CHECK_CARGO_SHA),
+              @($env:CHECK_RUSTC,$env:CHECK_RUSTC_SHA),@($env:CHECK_RUSTDOC,$env:CHECK_RUSTDOC_SHA),@($runner,$env:CHECK_RUNNER_SHA)
+            )) {
+              if ((Get-FileHash -LiteralPath $pin[0] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) {
+                throw 'Owned native diagnostic tool changed'
+              }
+            }
+            $checkHead = (& $env:CHECK_GIT --no-replace-objects -C $source rev-parse --verify HEAD)
+            $checkTree = (& $env:CHECK_GIT --no-replace-objects -C $source rev-parse --verify 'HEAD^{tree}')
+            $status = @(& $env:CHECK_GIT --no-replace-objects -C $source status --porcelain=v1 --untracked-files=no)
+            if ($LASTEXITCODE -ne 0 -or $checkHead -cne $env:RELEASE_TEST_HEAD -or $checkTree -cne $env:RELEASE_TEST_TREE -or $status.Count -ne 0) {
+              throw 'Detached candidate changed or became dirty'
+            }
+            foreach ($sourcePin in @(
+              @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
+              @('Cargo.lock', $env:RELEASE_TEST_LOCK),
+              @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
+              @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
+            )) {
+              $digest = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $sourcePin[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($digest -cne $sourcePin[1]) { throw 'Candidate input bytes changed' }
+            }
+          }
+          & $verify
+          function Read-LimitedChildOutput([IO.Stream[]]$Streams, [long]$MaxBytes, [Diagnostics.Stopwatch]$Clock, [int]$BudgetMs) {
+            $state = @(foreach ($stream in $Streams) {
+              @{ stream=$stream; buf=[byte[]]::new(16384); bytes=[long]0; pending=$null; eof=$false; tail=''; longLine=$false; failed=0; compile=0 }
+            })
+            while ($true) {
+              $open = @($state | Where-Object { !$_.eof })
+              if ($open.Count -eq 0) { break }
+              $remaining = $BudgetMs - $Clock.ElapsedMilliseconds
+              if ($remaining -le 0) { throw 'diagnostic_capture_deadline' }
+              foreach ($part in $open) {
+                if ($null -eq $part.pending) {
+                  $len = [int][Math]::Min($part.buf.Length, ($MaxBytes - $part.bytes + 1))
+                  $part.pending = $part.stream.ReadAsync($part.buf,0,$len)
+                }
+              }
+              $remaining = $BudgetMs - $Clock.ElapsedMilliseconds
+              if ($remaining -le 0) { throw 'diagnostic_capture_deadline' }
+              $index = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($open | ForEach-Object { $_.pending }), [int]$remaining)
+              if ($index -lt 0 -or $Clock.ElapsedMilliseconds -ge $BudgetMs) { throw 'diagnostic_capture_deadline' }
+              $part = $open[$index]
+              $read = $part.pending.GetAwaiter().GetResult()
+              $part.pending = $null
+              if ($read -eq 0) { $part.eof = $true; continue }
+              $part.bytes += $read
+              if ($part.bytes -gt $MaxBytes) { throw 'diagnostic_capture_limit' }
+              $lines = ($part.tail + [Text.Encoding]::ASCII.GetString($part.buf,0,$read)).Split("`n")
+              for ($i=0; $i -lt $lines.Length-1; $i++) {
+                $line = $lines[$i].TrimEnd("`r")
+                if (!$part.longLine -and $line.Length -le 512) {
+                  if ($line -cmatch '^test result: FAILED\. [0-9]{1,6} passed; [1-9][0-9]{0,5} failed; [0-9]{1,6} ignored; [0-9]{1,6} measured; [0-9]{1,6} filtered out; finished in [0-9]{1,6}(?:\.[0-9]{1,3})?s$') {
+                    $part.failed += 1
+                  }
+                  if ($line -cmatch '^error: could not compile `[A-Za-z0-9_-]{1,64}`(?: \((?:[a-z -]{1,48}|(?:test|bin|example|bench) "[A-Za-z0-9_-]{1,64}")\))? due to [0-9]{1,6} previous errors?$') {
+                    $part.compile += 1
+                  }
+                }
+                $part.longLine = $false
+              }
+              $part.tail = $lines[-1]
+              if ($part.tail.Length -gt 512) { $part.longLine = $true; $part.tail = '' }
+            }
+            return @{
+              stdoutBytes=$state[0].bytes; stderrBytes=$state[1].bytes
+              failedTerminals=$state[0].failed+$state[1].failed; compileTerminals=$state[0].compile+$state[1].compile
+            }
+          }
+          $proc = [Diagnostics.Process]::new()
+          try {
+            $proc.StartInfo.FileName = $runner
+            $proc.StartInfo.WorkingDirectory = $source
+            $proc.StartInfo.UseShellExecute = $false
+            $proc.StartInfo.RedirectStandardOutput = $true
+            $proc.StartInfo.RedirectStandardError = $true
+            $proc.StartInfo.Environment.Clear()
+            $ownedEnv = @{
+              PATH="$(Split-Path $env:CHECK_CARGO);$(Split-Path $env:CHECK_GIT);$env:SystemRoot\System32"
+              HOME=$scratch; USERPROFILE=$scratch; CARGO_HOME=(Join-Path $pins 'cargo-home'); CARGO_TARGET_DIR=(Join-Path $scratch 'cargo-target')
+              TMP=$role; TEMP=$role; TMPDIR=$role; CARGO_NET_OFFLINE='true'
+              RUSTC=$env:CHECK_RUSTC; RUSTDOC=$env:CHECK_RUSTDOC; RUSTFLAGS='-D warnings'
+            }
+            foreach ($name in @('SystemRoot','SystemDrive','WINDIR','INCLUDE','LIB','LIBPATH')) {
+              $value = [Environment]::GetEnvironmentVariable($name)
+              if ($null -ne $value) { $ownedEnv[$name] = $value }
+            }
+            foreach ($entry in $ownedEnv.GetEnumerator()) { $proc.StartInfo.Environment[$entry.Key] = $entry.Value }
+            foreach ($arg in @('check-command','--require-test-result','--','cargo','test','--locked','-p','cockpit-agent','--all-targets')) {
+              $proc.StartInfo.ArgumentList.Add($arg)
+            }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            if (!$proc.Start()) { throw 'Diagnostic owner failed to start' }
+            try {
+              $facts = Read-LimitedChildOutput @($proc.StandardOutput.BaseStream,$proc.StandardError.BaseStream) 268435456 $clock 900000
+              $remaining = 900000 - $clock.ElapsedMilliseconds
+              if ($remaining -le 0 -or !$proc.WaitForExit([int]$remaining) -or $clock.ElapsedMilliseconds -ge 900000) { throw 'diagnostic_capture_deadline' }
+              $rc = $proc.ExitCode
+            } catch {
+              try { if (!$proc.HasExited) { $proc.Kill($true) } } catch {}
+              $failure = $_.Exception.Message
+              if ($failure -ceq 'diagnostic_capture_limit' -or $failure -ceq 'diagnostic_capture_deadline') {
+                throw "$failure; cleanup unknown"
+              }
+              throw 'diagnostic_capture_incomplete; cleanup unknown'
+            }
+          } finally { $proc.Dispose() }
+          & $verify
+          $phase = 'nonzero_no_observed_terminal'
+          if ($rc -eq 0 -and $facts.failedTerminals -eq 0 -and $facts.compileTerminals -eq 0) { $phase = 'verified_warning_runner_pass' }
+          elseif ($rc -eq 0) { throw 'Warning runner success and captured failure terminal disagree' }
+          elseif ($facts.failedTerminals -gt 0 -and $facts.compileTerminals -gt 0) { $phase = 'test_and_compile_symbols_observed' }
+          elseif ($facts.failedTerminals -gt 0) { $phase = 'failed_test_terminal_observed' }
+          elseif ($facts.compileTerminals -gt 0) { $phase = 'cargo_compile_terminal_observed' }
+          Write-Host "windows_release_agent_diagnostic candidate=$env:RELEASE_TEST_HEAD tree=$env:RELEASE_TEST_TREE workflow=$env:GITHUB_WORKFLOW_SHA run=$env:GITHUB_RUN_ID attempt=1 rc=$rc phase=$phase stdout_bytes=$($facts.stdoutBytes) stderr_bytes=$($facts.stderrBytes) failed_test_terminals=$($facts.failedTerminals) compile_terminals=$($facts.compileTerminals) formal=false"
+          exit $rc
