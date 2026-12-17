@@ -2230,7 +2230,26 @@ mod adapter_install_interruption_tests {
         let primary = fixture.path().join("primary");
         let linked = fixture.path().join("linked");
         fs::create_dir(&primary).unwrap();
-        let git = |root: &Path, arguments: &[&str]| {
+        #[derive(Clone, Copy)]
+        enum GitStage {
+            Init,
+            Commit,
+            WorktreeAdd,
+            AddAll,
+            ListFiles,
+        }
+        impl GitStage {
+            fn code(self) -> &'static str {
+                match self {
+                    Self::Init => "init",
+                    Self::Commit => "commit",
+                    Self::WorktreeAdd => "worktree_add",
+                    Self::AddAll => "add_all",
+                    Self::ListFiles => "list_files",
+                }
+            }
+        }
+        let git = |stage: GitStage, root: &Path, arguments: &[&str]| {
             let output = Command::new("git")
                 .args(arguments)
                 .current_dir(root)
@@ -2238,13 +2257,19 @@ mod adapter_install_interruption_tests {
                 .unwrap();
             assert!(
                 output.status.success(),
-                "{}",
+                "cockpit_adapter_fixture_git stage={} rc={}\n{}",
+                stage.code(),
+                output
+                    .status
+                    .code()
+                    .map_or_else(|| "none".to_owned(), |code| code.to_string()),
                 String::from_utf8_lossy(&output.stderr)
             );
             String::from_utf8(output.stdout).unwrap()
         };
-        git(&primary, &["init", "-q"]);
+        git(GitStage::Init, &primary, &["init", "-q"]);
         git(
+            GitStage::Commit,
             &primary,
             &[
                 "-c",
@@ -2258,6 +2283,7 @@ mod adapter_install_interruption_tests {
             ],
         );
         git(
+            GitStage::WorktreeAdd,
             &primary,
             &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
         );
@@ -2306,8 +2332,8 @@ mod adapter_install_interruption_tests {
         assert_ne!(git_dir, primary_git_dir);
         assert!(pending_path.is_file());
         assert!(!pending_adapter_path(&primary_git_dir, &AgentProvider::Codex).exists());
-        git(root, &["add", "-A"]);
-        assert!(!git(root, &["ls-files"]).contains("install-pending"));
+        git(GitStage::AddAll, root, &["add", "-A"]);
+        assert!(!git(GitStage::ListFiles, root, &["ls-files"]).contains("install-pending"));
         assert!(!ai.join("adapters/codex.json").exists());
         let receipt = install_adapter(root, AgentProvider::Codex).unwrap();
         assert_eq!(fs::read(&target).unwrap(), installed);
