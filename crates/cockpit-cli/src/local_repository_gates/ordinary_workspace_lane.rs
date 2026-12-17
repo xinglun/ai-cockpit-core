@@ -211,6 +211,7 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
                 &capture.join("report.json"),
                 &binding.tested_revision,
                 deadline,
+                None,
             )
         },
     )

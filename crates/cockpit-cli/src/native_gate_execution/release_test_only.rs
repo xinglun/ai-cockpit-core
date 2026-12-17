@@ -281,6 +281,7 @@ fn run_linux_owned_workspace<'a>(
     checkout: &Path,
     private_scratch: &tempfile::TempDir,
     deadline: std::time::Instant,
+    arm_stage: Option<&mut Option<crate::workspace_package_runner::arm_group_stage::ArmGroupStage>>,
 ) -> Result<LocalLinuxWorkspaceObservation<'a>> {
     use crate::workspace_package_runner as owner;
     ensure!(
@@ -314,6 +315,7 @@ fn run_linux_owned_workspace<'a>(
         &capture.path().join("workspace-coverage.json"),
         roles.source,
         deadline,
+        arm_stage,
     )?;
     ensure!(
         std::time::Instant::now() < deadline,

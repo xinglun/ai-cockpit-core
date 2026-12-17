@@ -452,12 +452,31 @@ fn run_local_native(
                     }),
                 "Linux workspace launcher environment does not match the pinned tools and isolated cache"
             );
-            serde_json::to_value(run_linux_owned_workspace(
+            use crate::workspace_package_runner::arm_group_stage as diagnostic;
+            use cockpit_verification::composition::OwnerInterruptionGuard;
+            let mut stage = None;
+            let observation = run_linux_owned_workspace(
                 &roles,
                 &request.repo,
                 &phase_root,
                 deadline,
-            )?)?
+                (lane.target() == diagnostic::TARGET
+                    && request.head == diagnostic::SOURCE
+                    && request.tree == diagnostic::TREE)
+                    .then_some(&mut stage),
+            );
+            if observation.is_err()
+                && let Some(stage) = stage
+                && std::time::Instant::now() < deadline
+                && OwnerInterruptionGuard::received_signal().is_none()
+                && tool_pins_match().is_ok_and(|same| same)
+                && capture_native_inputs(request, deadline).is_ok_and(|after| after == before)
+                && OwnerInterruptionGuard::received_signal().is_none()
+                && std::time::Instant::now() < deadline
+            {
+                eprintln!("{}", stage.line());
+            }
+            serde_json::to_value(observation?)?
         } else {
             serde_json::to_value(run_local_registered_cargo_gate(
                 &roles,
