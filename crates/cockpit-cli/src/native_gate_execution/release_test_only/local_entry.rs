@@ -9,7 +9,6 @@ use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
 use cockpit_verification::gate_plan::{
     GatePlanInput, load_manifest, plan_gate_route, registered_full_release_native_gates,
 };
-use std::env;
 use std::{ffi::OsString, time::Duration};
 
 #[path = "platform_suite.rs"]
@@ -121,7 +120,7 @@ fn capture_native_inputs(
             ])
             .args(args);
         #[cfg(windows)]
-        if let Some(system) = env::var_os("SystemRoot") {
+        if let Some(system) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", system);
         }
         cockpit_agent::run_bounded_probe_until(command, deadline, bytes, 1024)
@@ -388,7 +387,7 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
                 .workspace_suite_seconds
                 .context("Linux workspace requires the reviewed CI step budget from its parent")?;
             let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
-            for (key, _) in env::vars_os() {
+            for (key, _) in std::env::vars_os() {
                 ensure!(
                     matches!(
                         key.to_str(),
@@ -409,15 +408,15 @@ fn run_local_native(request: &LocalNativeRequest) -> Result<serde_json::Value> {
                 );
             }
             ensure!(
-                env::var_os("PATH").as_ref() == Some(&path)
-                    && env::var_os("CARGO_HOME").as_deref() == Some(request.cargo_home.as_os_str())
-                    && env::var_os("CARGO_NET_OFFLINE").as_deref() == Some(std::ffi::OsStr::new("true"))
-                    && env::var_os("RUSTFLAGS").as_deref() == Some(std::ffi::OsStr::new("-D warnings"))
-                    && env::var_os("RUSTC").as_deref() == Some(
+                std::env::var_os("PATH").as_ref() == Some(&path)
+                    && std::env::var_os("CARGO_HOME").as_deref() == Some(request.cargo_home.as_os_str())
+                    && std::env::var_os("CARGO_NET_OFFLINE").as_deref() == Some(std::ffi::OsStr::new("true"))
+                    && std::env::var_os("RUSTFLAGS").as_deref() == Some(std::ffi::OsStr::new("-D warnings"))
+                    && std::env::var_os("RUSTC").as_deref() == Some(
                         crate::native_gate_execution::registered_test_environment::sibling_compiler(&request.cargo).as_os_str())
-                    && env::var_os("CARGO_TARGET_DIR").as_deref() == Some(request.scratch.join("target").as_os_str())
+                    && std::env::var_os("CARGO_TARGET_DIR").as_deref() == Some(request.scratch.join("target").as_os_str())
                     && ["HOME", "TMPDIR", "TMP", "TEMP"].iter().all(|name| {
-                        env::var_os(name).map(std::path::PathBuf::from).is_some_and(|p| {
+                        std::env::var_os(name).map(std::path::PathBuf::from).is_some_and(|p| {
                             p.is_absolute() && p.starts_with(&request.scratch)
                                 && p.canonicalize().is_ok_and(|canonical| canonical == p)
                         })
