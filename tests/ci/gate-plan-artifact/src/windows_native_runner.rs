@@ -1,4 +1,5 @@
 use super::windows_local_slots::{WindowsRole, execute};
+use super::windows_native_checks::progress::{ResultKind, WindowsTrace};
 use super::windows_native_checks::{
     has_locked_cargo_options, selected_local_windows_checks,
     suite_failure::{Failure, Reason, Stage},
@@ -161,6 +162,7 @@ pub(super) fn run() -> Result<()> {
         &roles,
         None,
         None,
+        None,
     )?;
     ensure_current_git_source(&repo)?;
     let current = super::windows_suite_aggregation::current_local_binding(&target)
@@ -217,12 +219,14 @@ fn execute_registered_windows_suites(
     roles: &[WindowsRole],
     deadline: Option<Instant>,
     marker: Option<&AtomicI32>,
+    trace: Option<&WindowsTrace>,
 ) -> Result<()> {
     let test_only = deadline.is_some();
     let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let slots = native_slots(cpu, available_memory_mib(deadline));
     let cargo_jobs = OsString::from((cpu / slots.get()).max(1).to_string());
     let observations = execute(roles, slots, |shard, role| -> Result<()> {
+        let mut progress = WindowsRoleProgress::open(trace, role);
         let shard_root = scratch.join(format!("shard-{shard}"));
         let role_temp = scratch.join(role.scratch_component());
         fs::create_dir_all(&role_temp).inspect_err(|_| {
@@ -269,7 +273,18 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
+            let check_id = format!("check-{index}");
+            note_windows_progress(trace, &check_id, ResultKind::Enter);
             let observed = run_registered_child(&mut command, deadline);
+            let outcome = match &observed {
+                Ok(status) if status.success() => ResultKind::Passed,
+                Ok(status) => status
+                    .code()
+                    .map_or(ResultKind::EvidenceMissing, ResultKind::ChildNonzero),
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => ResultKind::Deadline,
+                Err(_) => ResultKind::Io,
+            };
+            note_windows_progress(trace, &check_id, outcome);
             match &observed {
                 Ok(status) if !status.success() => {
                     record_owner_failure(
@@ -301,6 +316,7 @@ fn execute_registered_windows_suites(
                 check.name
             );
         }
+        progress.passed = true;
         Ok(())
     })
     .map_err(|reason| {
@@ -327,6 +343,67 @@ fn accepts_native_suite_budget_seconds(seconds: u64) -> bool {
     (1..=approved_maximum).contains(&seconds)
 }
 
+struct WindowsRoleProgress<'a> {
+    trace: Option<&'a WindowsTrace>,
+    role: String,
+    passed: bool,
+}
+
+impl<'a> WindowsRoleProgress<'a> {
+    fn open(trace: Option<&'a WindowsTrace>, role: WindowsRole) -> Self {
+        let role = format!("role-{}", role.name());
+        note_windows_progress(trace, &role, ResultKind::Enter);
+        Self {
+            trace,
+            role,
+            passed: false,
+        }
+    }
+}
+
+impl Drop for WindowsRoleProgress<'_> {
+    fn drop(&mut self) {
+        let outcome = if self.passed {
+            ResultKind::Passed
+        } else if std::thread::panicking() {
+            ResultKind::EvidenceMissing
+        } else {
+            ResultKind::Rejected
+        };
+        note_windows_progress(self.trace, &self.role, outcome);
+    }
+}
+
+fn note_windows_progress(trace: Option<&WindowsTrace>, id: &str, outcome: ResultKind) {
+    if let Some(trace) = trace {
+        let _ = trace.observe(id, outcome);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn scoped_phase<T>(
+    trace: Option<&WindowsTrace>,
+    marker: &AtomicI32,
+    stage: Stage,
+    id: &str,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    note_windows_progress(trace, id, ResultKind::Enter);
+    let result = observe_phase(marker, stage, work());
+    let kind = match &result {
+        Ok(_) => ResultKind::Passed,
+        Err(error) => match error
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+        {
+            Some(std::io::ErrorKind::TimedOut) => ResultKind::Deadline,
+            Some(_) => ResultKind::Io,
+            None => ResultKind::Rejected,
+        },
+    };
+    note_windows_progress(trace, id, kind);
+    result
+}
 #[cfg(target_os = "windows")]
 pub(super) fn observe_test_only(
     repo: &Path,
@@ -401,24 +478,25 @@ pub(super) fn observe_test_only(
             .starts_with("GIT_")),
         "Git environment overrides are not accepted by the Windows tests-only entry"
     );
-    observe_phase(marker, Stage::Before, verify())?;
+    let trace = WindowsTrace::new(&scratch, head, tree).ok();
+    let trace = trace.as_ref();
+    scoped_phase(trace, marker, Stage::Before, "source-before", verify)?;
     let runner = env::current_exe()?.with_file_name("cockpit-ci-build-warning-runner.exe");
     ensure!(
         fs::symlink_metadata(&runner)?.is_file(),
         "missing pinned Windows warning runner"
     );
-    let scratch = observe_phase(
-        marker,
-        Stage::Scratch,
+    let scratch = scoped_phase(trace, marker, Stage::Scratch, "scratch", || {
         tempfile::Builder::new()
             .prefix("w")
             .tempdir_in(scratch)
-            .map_err(Into::into),
-    )?;
+            .map_err(Into::into)
+    })?;
     let roles = super::windows_suite_aggregation::all_suites()
         .map(WindowsRole::parse)
         .collect::<Result<Vec<_>>>()?;
-    execute_registered_windows_suites(
+    note_windows_progress(trace, "schedule", ResultKind::Enter);
+    let scheduled = execute_registered_windows_suites(
         &repo,
         scratch.path(),
         &scratch.path().join("diagnostics"),
@@ -426,9 +504,22 @@ pub(super) fn observe_test_only(
         &roles,
         Some(deadline),
         Some(marker),
-    )?;
-    observe_phase(marker, Stage::After, verify())?;
-    observe_phase(marker, Stage::Cleanup, scratch.close().map_err(Into::into))?;
+        trace,
+    );
+    note_windows_progress(
+        trace,
+        "schedule",
+        if scheduled.is_ok() {
+            ResultKind::Passed
+        } else {
+            ResultKind::Rejected
+        },
+    );
+    scheduled?;
+    scoped_phase(trace, marker, Stage::After, "source-after", verify)?;
+    scoped_phase(trace, marker, Stage::Cleanup, "cleanup", || {
+        scratch.close().map_err(Into::into)
+    })?;
     let within_deadline = Instant::now() < deadline;
     if !within_deadline {
         record_owner_failure(Some(marker), Failure::Stage(Stage::After, Reason::Deadline));

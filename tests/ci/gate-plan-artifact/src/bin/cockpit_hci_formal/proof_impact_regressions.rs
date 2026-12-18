@@ -87,6 +87,27 @@ fn source_custody_includes_a_newly_extracted_module() {
 }
 
 #[test]
+fn windows_observation_children_select_receipt_custody_and_behavior() {
+    let manifest = current_manifest();
+    let (_, _, inputs) = PROOF_IMPACT.iter()
+        .find(|(key, _, _)| *key == "windowsRepositoryShardReceipt")
+        .expect("Windows receipt custody registration");
+    for path in [
+        "crates/cockpit-verification/src/workflow_structure/windows_native_progress.rs",
+        "crates/cockpit-cli/src/native_gate_execution/release_test_only/windows_progress.rs",
+    ] {
+        assert!(inputs.contains(&path));
+        assert!(BOUND_FILES.contains(&path));
+        assert!(keys(Route::Quality, Some(&[path])).contains(&"windowsRepositoryShardReceipt"));
+        for id in ["ci_hci_windows_repository_shard_receipt", "ci_windows_local_slots_regression"] {
+            let gate = manifest["gates"].as_array().unwrap().iter()
+                .find(|gate| gate["id"] == id).expect("Windows receipt custody behavior gate");
+            assert!(gate["impactInputs"].as_array().unwrap().iter().any(|input| input == path));
+        }
+    }
+}
+
+#[test]
 fn environment_drift_record_rule_selects_its_own_proof_only() {
     let path = "crates/cockpit-repository/src/environment_drift_record_rule.rs";
     assert_eq!(

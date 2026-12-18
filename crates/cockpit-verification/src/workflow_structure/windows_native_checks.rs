@@ -1,3 +1,6 @@
+#[path = "windows_native_progress.rs"]
+pub mod progress;
+
 #[path = "windows_native_failure.rs"]
 pub mod suite_failure;
 

@@ -134,6 +134,102 @@ pub(super) fn cross_wi_refusal(
     frame
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DispatchRosterRejection {
+    Header,
+    Verdicts,
+    Sections,
+    Interleaved,
+    Rollup,
+    Footer,
+    Trailing,
+}
+
+pub(super) fn strict_dispatch_failure_mask(
+    stdout: &str,
+    roster: &[&str],
+) -> Result<u8, DispatchRosterRejection> {
+    use DispatchRosterRejection as Rejection;
+    let mut rows = stdout.lines().filter(|line| !line.is_empty()).peekable();
+    if roster.len() != 4 || rows.next() != Some("running 4 tests") {
+        return Err(Rejection::Header);
+    }
+    let case_bit = |name: &str| {
+        roster
+            .iter()
+            .position(|case| *case == name)
+            .map(|i| 1u8 << i)
+    };
+    let mut seen = 0;
+    let mut failed = 0u8;
+    for _ in roster {
+        let (name, verdict) = rows
+            .next()
+            .and_then(|row| row.strip_prefix("test ")?.split_once(" ... "))
+            .ok_or(Rejection::Verdicts)?;
+        let bit = case_bit(name)
+            .filter(|bit| bit & seen == 0)
+            .ok_or(Rejection::Verdicts)?;
+        seen |= bit;
+        match verdict {
+            "FAILED" => failed |= bit,
+            "ok" => {}
+            _ => return Err(Rejection::Verdicts),
+        }
+    }
+    let count = failed.count_ones() as usize;
+    if count == 0 || rows.next() != Some("failures:") {
+        return Err(Rejection::Sections);
+    }
+    let mut sections = 0;
+    for _ in 0..count {
+        let name = rows
+            .next()
+            .and_then(|row| row.strip_prefix("---- ")?.strip_suffix(" stdout ----"))
+            .ok_or(Rejection::Sections)?;
+        let bit = case_bit(name)
+            .filter(|bit| bit & failed != 0 && bit & sections == 0)
+            .ok_or(Rejection::Sections)?;
+        sections |= bit;
+        while let Some(row) = rows.peek() {
+            if *row == "failures:" || row.starts_with("---- ") {
+                break;
+            }
+            if row.starts_with("running ")
+                || row.starts_with("test result: ")
+                || row.starts_with("test ")
+            {
+                return Err(Rejection::Interleaved);
+            }
+            rows.next();
+        }
+    }
+    if rows.next() != Some("failures:") {
+        return Err(Rejection::Sections);
+    }
+    let mut rollup = 0;
+    for _ in 0..count {
+        let name = rows
+            .next()
+            .and_then(|row| row.strip_prefix("    "))
+            .ok_or(Rejection::Rollup)?;
+        rollup |= case_bit(name)
+            .filter(|bit| bit & failed != 0 && bit & rollup == 0)
+            .ok_or(Rejection::Rollup)?;
+    }
+    let footer = rows.next().ok_or(Rejection::Footer)?;
+    let duration = parse_tallied_failure_footer(footer, roster.len() - count, count, 0, Some(0))
+        .ok_or(Rejection::Footer)?;
+    if !valid_reported_duration(duration) {
+        return Err(Rejection::Footer);
+    }
+    if rows.next().is_some() {
+        return Err(Rejection::Trailing);
+    }
+    Ok(failed)
+}
+
 fn decimal_count(value: &str) -> Option<usize> {
     (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| value.parse().ok())
@@ -141,13 +237,23 @@ fn decimal_count(value: &str) -> Option<usize> {
 }
 
 fn parse_failure_footer(footer: &str, passed: usize, ignored: usize) -> Option<&str> {
+    parse_tallied_failure_footer(footer, passed, 1, ignored, None)
+}
+
+fn parse_tallied_failure_footer(
+    footer: &str,
+    passed: usize,
+    failed: usize,
+    ignored: usize,
+    filtered_out: Option<usize>,
+) -> Option<&str> {
     let mut parts = footer.strip_prefix("test result: FAILED. ")?.split("; ");
     for (suffix, expected) in [
         (" passed", Some(passed)),
-        (" failed", Some(1)),
+        (" failed", Some(failed)),
         (" ignored", Some(ignored)),
         (" measured", Some(0)),
-        (" filtered out", None),
+        (" filtered out", filtered_out),
     ] {
         let actual = decimal_count(parts.next()?.strip_suffix(suffix)?)?;
         if expected.is_some_and(|expected| expected != actual) {

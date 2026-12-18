@@ -477,6 +477,8 @@ pub(crate) struct FailedTestObservation {
     pub(crate) fixture_failure_stage: Option<fixture_assertion::Stage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fixture_detail: Option<fixture_assertion::FixtureDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dispatch_failure_roster: Option<fixture_assertion::DispatchFailureRoster>,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -500,6 +502,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
         dispatch_fixture_phase: None,
         fixture_failure_stage: None,
         fixture_detail: None,
+        dispatch_failure_roster: None,
     }
 }
 
@@ -536,6 +539,13 @@ impl FailedTestObservation {
             self,
         ) && let Some(case) = self.reported_failed_case.as_deref()
         {
+            if capture.group == libtest::dispatch_assertion::GROUP {
+                self.dispatch_failure_roster = fixture_assertion::inspect_dispatch_roster(
+                    capture.stdout,
+                    capture.stderr,
+                    case,
+                );
+            }
             match fixture_assertion::inspect_completed_capture(
                 capture.stdout,
                 capture.stderr,
@@ -617,6 +627,45 @@ pub(super) fn matches_dispatch_fixture_terminal(
         && signal.is_none()
         && observation.reported_failed_case.as_deref() == Some(CASE)
         && observation.libtest_finished_ms.is_some()
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn matches_dispatch_failure_roster(
+    group: &str,
+    timed_out: bool,
+    reason: super::GroupFailureReason,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: &FailedTestObservation,
+) -> bool {
+    observation.dispatch_failure_roster.is_none_or(|detail| {
+        group == libtest::dispatch_assertion::GROUP
+            && matches_completed_fixture_terminal(
+                timed_out,
+                Some(reason),
+                exit_code,
+                signal,
+                observation,
+            )
+            && observation.fixture_failure_stage.is_none()
+            && observation
+                .reported_failed_case
+                .as_deref()
+                .is_some_and(|case| {
+                    let direct = case == libtest::dispatch_assertion::CASE;
+                    let legacy = &observation.fixture_detail;
+                    (if direct {
+                        matches!(
+                            legacy,
+                            Some(fixture_assertion::FixtureDetail::DispatchMarkerRejection(
+                                fixture_assertion::MarkerRejection::NonSingleton
+                            ))
+                        )
+                    } else {
+                        legacy.is_none() && observation.dispatch_fixture_phase.is_none()
+                    }) && detail.matches_case(case)
+                })
+    })
 }
 
 #[cfg(any(target_os = "linux", test))]

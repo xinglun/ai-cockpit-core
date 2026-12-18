@@ -218,6 +218,66 @@ fn run_local_registered_cargo_gate(
     let receipt = super::run_supervised_command_until(command, &output, Some(deadline))?;
     #[cfg(not(unix))]
     let receipt = super::run_supervised_command(command, &output)?;
+    #[cfg(target_os = "windows")]
+    {
+        let returned = receipt.execution_records.as_slice();
+        let verified = if let [row] = returned {
+            (row.node_id == gate.id && row.command_digest == expected_command).then_some(row)
+        } else {
+            None
+        };
+        let (spawned, observed, elapsed, exit, timeout, cleanup, capture) = verified.map_or_else(
+            || {
+                (
+                    "unknown".to_owned(),
+                    "unknown",
+                    0,
+                    "unknown".to_owned(),
+                    "unknown".to_owned(),
+                    "unknown",
+                    "unknown",
+                )
+            },
+            |row| {
+                (
+                    row.spawned.to_string(),
+                    if row.passed {
+                        "passed"
+                    } else if row.exit_code.is_some_and(|code| code != 0) {
+                        "child_nonzero"
+                    } else {
+                        "unknown"
+                    },
+                    row.elapsed_ms,
+                    row.exit_code
+                        .map_or_else(|| "unknown".to_owned(), |code| code.to_string()),
+                    row.timed_out.to_string(),
+                    if row.cleanup_uncertainty.is_some() {
+                        "uncertain"
+                    } else {
+                        "not_reported"
+                    },
+                    if row
+                        .task_output_capture
+                        .as_ref()
+                        .is_some_and(|capture| capture.complete)
+                    {
+                        "complete"
+                    } else {
+                        "incomplete"
+                    },
+                )
+            },
+        );
+        eprintln!(
+            "release_tests_windows_gate_child_v1 candidate={} tree={} target={} gate={} command={} spawned={spawned} observed={observed} elapsed_ms={elapsed} exit={exit} timeout={timeout} cleanup={cleanup} capture={capture} formal=false",
+            roles.source,
+            roles.source_tree,
+            roles.lane.target(),
+            gate.id,
+            expected_command
+        );
+    }
     let record = require_owned_native_terminal(
         &receipt.execution_records,
         &gate.id,

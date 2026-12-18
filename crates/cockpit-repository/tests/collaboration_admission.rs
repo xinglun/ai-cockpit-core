@@ -503,6 +503,8 @@ enum PeerFixtureEnd {
     Mismatch,
     Nonzero,
     Signaled,
+    ReadlinkatUnavailable,
+    AtFdcwdUnavailable,
     NotFound,
     PermissionDenied,
     Interrupted,
@@ -511,6 +513,37 @@ enum PeerFixtureEnd {
 
 #[cfg(target_os = "linux")]
 impl PeerFixtureEnd {
+    fn from_compiler_error(stderr: &[u8]) -> Self {
+        let Ok(stderr) = std::str::from_utf8(stderr) else {
+            return Self::Nonzero;
+        };
+        if stderr.len() > 16 * 1024 {
+            return Self::Nonzero;
+        }
+        let mut errors = stderr
+            .lines()
+            .filter_map(|line| line.split_once(": error: ").map(|(_, reason)| reason));
+        let Some(reason) = errors.next() else {
+            return Self::Nonzero;
+        };
+        if errors.next().is_some() {
+            return Self::Nonzero;
+        }
+        let reason = reason.replace(['‘', '’'], "'");
+        if reason.starts_with("implicit declaration of function 'readlinkat'")
+            || reason.starts_with("call to undeclared function 'readlinkat'")
+            || reason == "use of undeclared identifier 'readlinkat'"
+        {
+            Self::ReadlinkatUnavailable
+        } else if reason.starts_with("'AT_FDCWD' undeclared")
+            || reason == "use of undeclared identifier 'AT_FDCWD'"
+        {
+            Self::AtFdcwdUnavailable
+        } else {
+            Self::Nonzero
+        }
+    }
+
     fn io<T>(value: &std::io::Result<T>) -> Self {
         use std::io::ErrorKind;
         match value {
@@ -587,7 +620,6 @@ fn fail_first_proc_cwd_observation_environment(
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 ssize_t readlink(const char *path, char *buffer, size_t size) {
@@ -613,7 +645,7 @@ ssize_t readlink(const char *path, char *buffer, size_t size) {
             } else (void)close(fd);
         }
     }
-    return syscall(SYS_readlink, path, buffer, size);
+    return readlinkat(AT_FDCWD, path, buffer, size);
 }
 "#,
                 )
@@ -641,7 +673,7 @@ ssize_t readlink(const char *path, char *buffer, size_t size) {
             if *ok {
                 PeerFixtureEnd::Ok
             } else if compile.status.code().is_some() {
-                PeerFixtureEnd::Nonzero
+                PeerFixtureEnd::from_compiler_error(&compile.stderr)
             } else {
                 PeerFixtureEnd::Signaled
             }

@@ -1,3 +1,6 @@
+#[cfg(target_os = "windows")]
+pub(super) mod windows_progress;
+
 use super::LocalNativeRequest;
 use anyhow::{Context, Result, ensure};
 use cockpit_core::Digest;
@@ -173,7 +176,7 @@ pub(super) fn execute(
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let invoke = || cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum);
     #[cfg(target_os = "macos")]
-    let output = if mac {
+    let outcome = if mac {
         match (
             env::var("GITHUB_RUN_ID")
                 .ok()
@@ -194,9 +197,14 @@ pub(super) fn execute(
         }
     } else {
         invoke()
-    }?;
+    };
     #[cfg(not(target_os = "macos"))]
-    let output = invoke()?;
+    let outcome = invoke();
+    #[cfg(target_os = "windows")]
+    if !mac {
+        windows_progress::project_windows_progress(scratch, &request.head, &request.tree);
+    }
+    let output = outcome?;
     if !mac
         && !output.status.success()
         && let Some(record) = output.status.code().and_then(

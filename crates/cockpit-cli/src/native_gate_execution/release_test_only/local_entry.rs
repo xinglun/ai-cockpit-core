@@ -387,14 +387,21 @@ fn run_local_native(
                 && before == capture_native_inputs(request, post)?,
             "native Gate index lost its exact candidate binding"
         );
-        return Ok(serde_json::json!({
+        let index = serde_json::json!({
             "schemaVersion":1,"kind":"release_tests_native_index",
             "identityClass":"local_plan_only","providerVerified":false,
             "complete":false,"formalAcceptance":false,
             "base":request.base,"head":request.head,"tree":request.tree,
             "target":lane.target(),"manifestDigest":request.manifest_digest,"lockDigest":before.1,
             "gatePlanDigest":route.receipt_digest,"registeredRows":rows,
-        }));
+        });
+        #[cfg(windows)]
+        let index = {
+            let mut index = index;
+            index["windowsSuiteChecks"] = platform_suite::windows_progress::canonical_suite_roster();
+            index
+        };
+        return Ok(index);
     }
     let phase_root = tempfile::tempdir_in(&request.scratch)?;
     let audit = |all: bool| -> Result<()> {
@@ -530,18 +537,45 @@ fn run_local_native(
             )?)?
         };
         #[cfg(not(target_os = "linux"))]
-        let result = serde_json::to_value(run_local_registered_cargo_gate(
-            &roles,
-            &request.repo,
-            gate_id,
-            NativeTestScratch {
-                root: &phase_root,
-                cargo: &request.cargo,
-                offline_cargo_home: &request.cargo_home,
-                pinned_path: &path,
-                deadline: phase_deadline(phase_budget, owner)?,
-            },
-        )?)?;
+        let result = {
+            #[cfg(target_os = "windows")]
+            let started = std::time::Instant::now();
+            #[cfg(target_os = "windows")]
+            eprintln!(
+                "release_tests_windows_gate_owner_v1 candidate={} tree={} target={} gate={gate_id} event=enter state=entered elapsed_ms=0 formal=false",
+                request.head,
+                request.tree,
+                lane.target()
+            );
+            let observed = (|| -> Result<_> {
+                run_local_registered_cargo_gate(
+                    &roles,
+                    &request.repo,
+                    gate_id,
+                    NativeTestScratch {
+                        root: &phase_root,
+                        cargo: &request.cargo,
+                        offline_cargo_home: &request.cargo_home,
+                        pinned_path: &path,
+                        deadline: phase_deadline(phase_budget, owner)?,
+                    },
+                )
+            })();
+            #[cfg(target_os = "windows")]
+            eprintln!(
+                "release_tests_windows_gate_owner_v1 candidate={} tree={} target={} gate={gate_id} event=leave state={} elapsed_ms={} formal=false",
+                request.head,
+                request.tree,
+                lane.target(),
+                if observed.is_ok() {
+                    "child_evidence_accepted"
+                } else {
+                    "not_accepted"
+                },
+                started.elapsed().as_millis()
+            );
+            serde_json::to_value(observed?)?
+        };
         result
     };
     audit(request.native_suite)?;

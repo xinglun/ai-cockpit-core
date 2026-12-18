@@ -113,6 +113,10 @@ pub(super) fn inspect_completed_capture(
     if super::libtest::completed_failure_summary(stdout) != Some((case, 1, 1)) {
         return Err(MarkerRejection::NonSingleton);
     }
+    inspect_role_marker(stdout, stderr, role)
+}
+
+fn inspect_role_marker(stdout: &str, stderr: &str, role: Role) -> Result<Stage, MarkerRejection> {
     let marker = unique_marker(stdout, stderr, PREFIX)?;
     let (marker_role, label) = marker.split_once(':').ok_or(MarkerRejection::Malformed)?;
     let label = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(label);
@@ -124,6 +128,140 @@ pub(super) fn inspect_completed_capture(
         _ => return Err(MarkerRejection::WrongRole),
     }
     .map_err(|_| MarkerRejection::UnknownStage)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub(crate) enum DispatchFailureRoster {
+    Confirmed {
+        count: u32,
+        mask: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<DispatchStage>,
+    },
+    Withheld(super::libtest::DispatchRosterRejection),
+}
+
+fn dispatch_roster() -> Option<&'static [String]> {
+    use cockpit_verification::gate_plan::{REGISTERED_REPOSITORY_GATE_MANIFEST, load_manifest};
+    use std::sync::OnceLock;
+
+    static ROSTER: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    ROSTER
+        .get_or_init(|| {
+            let command = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST)
+                .ok()?
+                .gates
+                .into_iter()
+                .find(|gate| gate.id == "ci_hci_optional_verification_dispatch")?
+                .command;
+            const PREFIX: [&str; 10] = [
+                "cargo",
+                "test",
+                "--locked",
+                "--offline",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "verification_dispatch_contract",
+                "--",
+                "--exact",
+            ];
+            let (prefix, roster) = command.split_at_checked(PREFIX.len())?;
+            if !prefix.iter().map(String::as_str).eq(PREFIX) || roster.len() != 4 {
+                return None;
+            }
+            let unique = roster
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>();
+            (unique.len() == 4
+                && unique.contains(super::libtest::dispatch_assertion::CASE)
+                && unique
+                    .iter()
+                    .all(|case| super::libtest::valid_case_name(case)))
+            .then(|| roster.to_vec())
+        })
+        .as_deref()
+}
+
+fn dispatch_case_bit(roster: &[String], case: &str) -> Option<u8> {
+    roster
+        .iter()
+        .position(|name| name == case)
+        .map(|i| 1u8 << i)
+}
+
+impl DispatchFailureRoster {
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn matches_case(self, case: &str) -> bool {
+        let Some(roster) = dispatch_roster() else {
+            return false;
+        };
+        let Some(first) = dispatch_case_bit(roster, case) else {
+            return false;
+        };
+        match self {
+            Self::Confirmed { count, mask, stage } => {
+                (2..=4).contains(&count)
+                    && count == mask.count_ones()
+                    && mask & !0x0f == 0
+                    && mask & first != 0
+                    && (stage.is_none()
+                        || dispatch_case_bit(roster, super::libtest::dispatch_assertion::CASE)
+                            .is_some_and(|fixed| mask & fixed != 0))
+            }
+            Self::Withheld(_) => true,
+        }
+    }
+}
+
+pub(super) fn inspect_dispatch_roster(
+    stdout: &str,
+    stderr: &str,
+    case: &str,
+) -> Option<DispatchFailureRoster> {
+    use super::libtest::{
+        DispatchRosterRejection, dispatch_assertion, strict_dispatch_failure_mask,
+    };
+
+    let roster = dispatch_roster()?;
+    let first = dispatch_case_bit(roster, case)?;
+    let (legacy_first, legacy_rollup, legacy_verdicts) =
+        super::libtest::completed_failure_summary(stdout)?;
+    if case != legacy_first || (legacy_rollup == 1 && legacy_verdicts == 1) {
+        return None;
+    }
+    let names: Vec<&str> = roster.iter().map(String::as_str).collect();
+    let mask = match strict_dispatch_failure_mask(stdout, &names) {
+        Ok(mask) => mask,
+        Err(error) => return Some(DispatchFailureRoster::Withheld(error)),
+    };
+    let count = mask.count_ones();
+    if !(2..=4).contains(&count)
+        || mask & first == 0
+        || legacy_rollup != count as usize
+        || legacy_verdicts != count as usize
+    {
+        return Some(DispatchFailureRoster::Withheld(
+            DispatchRosterRejection::Rollup,
+        ));
+    }
+    let fixed = dispatch_case_bit(roster, dispatch_assertion::CASE)?;
+    let stage = if mask & fixed != 0 {
+        match inspect_role_marker(stdout, stderr, Role::Dispatch) {
+            Ok(Stage::Dispatch(stage)) => Some(stage),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Some(DispatchFailureRoster::Confirmed { count, mask, stage })
 }
 
 #[cfg(test)]
@@ -156,6 +294,8 @@ pub(crate) enum PeerEnd {
     Mismatch,
     Nonzero,
     Signaled,
+    ReadlinkatUnavailable,
+    AtFdcwdUnavailable,
     NotFound,
     PermissionDenied,
     Interrupted,
@@ -203,7 +343,15 @@ fn valid_peer_trace(trace: &[(PeerCall, Option<PeerEnd>)]) -> bool {
                 ) => true,
                 (Call::Status, Some(End::Exited))
                 | (Call::UidMatch, Some(End::Mismatch))
-                | (Call::CompilerStatus, Some(End::Nonzero | End::Signaled))
+                | (
+                    Call::CompilerStatus,
+                    Some(
+                        End::Nonzero
+                        | End::Signaled
+                        | End::ReadlinkatUnavailable
+                        | End::AtFdcwdUnavailable,
+                    ),
+                )
                 | (
                     Call::Spawn
                     | Call::Status
@@ -477,6 +625,172 @@ pub(in crate::workspace_package_runner) mod tests {
             assert!(!removed_native.matches_impact_input(path));
         }
     }
+    pub(in crate::workspace_package_runner) fn dispatch_multifailure_retains_original_custody() {
+        use super::super::super::GroupFailureReason;
+        use super::super::libtest::dispatch_assertion::{CASE, GROUP};
+        use super::super::{CompletedFailureCapture, failure_observation};
+        use std::fmt::Write;
+        let roster = dispatch_roster().unwrap();
+        let fixed = dispatch_case_bit(roster, CASE).unwrap();
+        let sibling = if fixed == 1 { 2 } else { 1 };
+        let mask = fixed | sibling;
+        let failed = roster
+            .iter()
+            .filter(|name| dispatch_case_bit(roster, name).unwrap() & mask != 0)
+            .collect::<Vec<_>>();
+        let mut stdout = String::from("running 4 tests\n");
+        for case in roster {
+            let verdict = if failed.contains(&case) {
+                "FAILED"
+            } else {
+                "ok"
+            };
+            writeln!(stdout, "test {case} ... {verdict}").unwrap();
+        }
+        stdout.push_str("\nfailures:\n\n");
+        for case in &failed {
+            write!(stdout, "---- {case} stdout ----\nopaque\n\n").unwrap();
+        }
+        stdout.push_str("failures:\n");
+        for case in failed.iter().rev() {
+            writeln!(stdout, "    {case}").unwrap();
+        }
+        stdout.push_str("\ntest result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n");
+        let first = *failed.last().unwrap();
+        let marker = format!("{PREFIX}dispatch:positive_receipt\n");
+        let detail = DispatchFailureRoster::Confirmed {
+            count: 2,
+            mask,
+            stage: Some(DispatchStage::PositiveReceipt),
+        };
+        assert_eq!(
+            inspect_dispatch_roster(&stdout, &marker, first),
+            Some(detail)
+        );
+        for invalid in [
+            String::new(),
+            marker.trim_end().to_owned(),
+            format!("{marker}{marker}"),
+            format!("{PREFIX}collaboration:peer\n"),
+        ] {
+            assert_eq!(
+                inspect_dispatch_roster(&stdout, &invalid, first),
+                Some(DispatchFailureRoster::Confirmed {
+                    count: 2,
+                    mask,
+                    stage: None
+                })
+            );
+        }
+        let wrong_stream = stdout.replace("opaque", marker.trim_end());
+        assert_eq!(
+            inspect_dispatch_roster(&wrong_stream, &marker, first),
+            Some(DispatchFailureRoster::Confirmed {
+                count: 2,
+                mask,
+                stage: None
+            })
+        );
+        let nested = stdout.replacen("opaque", "running 1 test\ntest nested ... FAILED", 1);
+        assert_eq!(
+            inspect_dispatch_roster(&nested, &marker, first),
+            Some(DispatchFailureRoster::Withheld(
+                super::super::libtest::DispatchRosterRejection::Interleaved
+            ))
+        );
+        assert_eq!(
+            inspect_dispatch_roster(&stdout, &marker, "foreign_case"),
+            None
+        );
+        assert!(detail.matches_case(first));
+        assert!(!detail.matches_case("foreign_case"));
+        let different_mask = 0x0f & !fixed & !(1u8 << ((fixed.trailing_zeros() + 1) % 4));
+        assert!(
+            !DispatchFailureRoster::Confirmed {
+                count: 2,
+                mask: different_mask,
+                stage: Some(DispatchStage::PositiveReceipt)
+            }
+            .matches_case(
+                roster
+                    .iter()
+                    .find(|case| dispatch_case_bit(roster, case).unwrap() & different_mask != 0)
+                    .unwrap()
+            )
+        );
+        for (group, reason, timed_out, exit_code, signal, expected) in [
+            (
+                GROUP,
+                GroupFailureReason::CommandFailed,
+                false,
+                Some(101),
+                None,
+                Some(detail),
+            ),
+            (
+                GROUP,
+                GroupFailureReason::CommandFailed,
+                false,
+                Some(101),
+                Some(9),
+                None,
+            ),
+            (
+                GROUP,
+                GroupFailureReason::CommandFailed,
+                true,
+                Some(101),
+                None,
+                None,
+            ),
+            (
+                GROUP,
+                GroupFailureReason::Launch,
+                false,
+                Some(101),
+                None,
+                None,
+            ),
+            (
+                GROUP,
+                GroupFailureReason::CommandFailed,
+                false,
+                Some(0),
+                None,
+                None,
+            ),
+            (
+                "other/test/target",
+                GroupFailureReason::CommandFailed,
+                false,
+                Some(101),
+                None,
+                None,
+            ),
+        ] {
+            let mut observation = failure_observation(&stdout, &marker);
+            observation.attach_known_failure_details(CompletedFailureCapture {
+                group,
+                reason: Some(reason),
+                timed_out,
+                exit_code,
+                signal,
+                stdout: &stdout,
+                stderr: &marker,
+            });
+            assert_eq!(observation.dispatch_failure_roster, expected);
+            assert!(observation.fixture_failure_stage.is_none());
+            if expected.is_some() && first == CASE {
+                assert_eq!(
+                    observation.fixture_detail,
+                    Some(FixtureDetail::DispatchMarkerRejection(
+                        MarkerRejection::NonSingleton
+                    ))
+                );
+            }
+        }
+    }
+
     pub(in crate::workspace_package_runner) fn exact_marker_rejections_and_peer_call_custody() {
         use super::super::libtest::dispatch_assertion::{CASE, GROUP};
         let stdout = report(CASE);
@@ -535,6 +849,13 @@ pub(in crate::workspace_package_runner) mod tests {
             Some(Stage::Collaboration(CollaborationStage::Peer))
         ));
         assert!(!detail.matches_fixture(COLLABORATION_GROUP, COLLABORATION_CASE, None));
+        let compiler = r#"[["spawn","ok"],["status","running"],["proc_metadata","ok"],["uid_match","matches"],["fixture_write","ok"],["compiler_call","ok"],["compiler_status","readlinkat_unavailable"]]"#;
+        assert!(peer_calls("", &format!("{PEER_PREFIX}{compiler}\n")).is_some());
+        let wrong_call = compiler.replace(
+            "proc_metadata\",\"ok",
+            "proc_metadata\",\"at_fdcwd_unavailable",
+        );
+        assert!(peer_calls("", &format!("{PEER_PREFIX}{wrong_call}\n")).is_none());
         let unmatched = r#"[["spawn","ok"],["status",null]]"#;
         assert!(peer_calls("", &format!("{PEER_PREFIX}{unmatched}\n")).is_some());
         for invalid in [

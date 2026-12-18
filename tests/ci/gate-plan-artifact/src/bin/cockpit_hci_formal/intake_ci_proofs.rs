@@ -271,6 +271,8 @@ pub(super) const WINDOWS_REPOSITORY_SHARD_RECEIPT_INPUTS: &[&str] = &[
     "crates/cockpit-cli/src/windows_suite_aggregation.rs",
     "crates/cockpit-cli/src/windows_suite_receipt_rule.rs",
     "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
+    "crates/cockpit-verification/src/workflow_structure/windows_native_progress.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/windows_progress.rs",
     "tests/ci/gate-plan-artifact/src/windows_local_slots.rs",
     "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
     "crates/cockpit-cli/src/zip_directory.rs",
