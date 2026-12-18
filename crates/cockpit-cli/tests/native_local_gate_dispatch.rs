@@ -3890,7 +3890,35 @@ fn archive_timing_report_fact(report: &std::path::Path, stderr: &[u8]) -> &'stat
                 _ => "preflight_unknown",
             }
         }
-        (Some("execution"), Some(roots)) if !roots.is_empty() => "execution_failed",
+        (Some("execution"), Some(roots)) if !roots.is_empty() => {
+            let classify = |root: &serde_json::Value| match (root["gateId"].as_str(), root["code"].as_str()) {
+                (Some("docs_governance_integrity"), Some("phase_deadline_expired")) => "docs_phase_deadline",
+                (Some("docs_governance_integrity"), Some("gate_cleanup_unconfirmed")) => "docs_cleanup_unconfirmed",
+                (Some("docs_governance_integrity"), Some("gate_interrupted")) => "docs_gate_interrupted",
+                (Some("docs_governance_integrity"), Some("impact_snapshot_stale")) => "docs_impact_stale",
+                (Some("docs_governance_integrity"), Some("gate_timeout")) => "docs_gate_timeout",
+                (Some("docs_governance_integrity"), Some("gate_launch_failed:docs_governance_integrity")) => "docs_launch_failed",
+                (Some("docs_governance_integrity"), Some("quality_gate_failed:docs_governance_integrity")) => "docs_quality_failed",
+                (Some("docs_governance_integrity"), Some("gate_test_execution_unconfirmed")) => "docs_test_unconfirmed",
+                (Some("docs_governance_integrity"), Some("invalid_premerge_finalize")) => "docs_finalize_invalid",
+                (Some("docs_governance_integrity"), Some("required_evidence_missing")) => "docs_evidence_missing",
+                (Some("docs_governance_integrity"), Some("lifecycle_transition_stale")) => "docs_lifecycle_stale",
+                (Some("docs_governance_integrity"), Some("lifecycle_transition_invalid")) => "docs_lifecycle_invalid",
+                (Some("execution"), Some("gate_interrupted")) => "execution_interrupted",
+                (Some("execution"), Some("impact_snapshot_stale")) => "execution_impact_stale",
+                (Some("execution"), Some("merge_snapshot_stale")) => "execution_merge_stale",
+                (Some("execution"), Some("phase_deadline_expired")) => "execution_deadline",
+                _ => "execution_root_unknown",
+            };
+            let first = classify(&roots[0]);
+            if first == "execution_root_unknown" || roots.iter().any(|root| classify(root) == "execution_root_unknown") {
+                "execution_root_unknown"
+            } else if roots.iter().skip(1).any(|root| classify(root) != first) {
+                "execution_multiple_known_roots"
+            } else {
+                first
+            }
+        }
         (None, Some(roots)) if !roots.is_empty() => "gate_result_failed",
         _ => "report_unknown",
     }
