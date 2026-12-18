@@ -494,6 +494,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-verification/src/composition/node_dispatch.rs",
     "crates/cockpit-verification/src/timeout_cleanup_reconciliation_rule.rs",
     "crates/cockpit-verification/src/composition/runner.rs",
+    "crates/cockpit-verification/src/composition/worktree.rs",
     "crates/cockpit-verification/src/composition/attempt_store.rs",
     "crates/cockpit-verification/src/execution/scheduler.rs",
     QUARANTINED_CLOSE_USAGE.path,

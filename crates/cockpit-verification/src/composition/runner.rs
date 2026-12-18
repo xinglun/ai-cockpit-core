@@ -654,15 +654,10 @@ pub(super) fn run_composition_inner_with_observer(
     );
     attempt.isolated_worktree = worktree.to_string_lossy().into_owned();
     persist_attempt(&input.state_dir, &attempt)?;
-    let added = git_command(
+    let added = git_worktree_mutation(
         &input.repository_root,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            worktree.to_str().unwrap_or_default(),
-            &input.binding.target_sha,
-        ],
+        &worktree,
+        WorktreeMutation::Add(&input.binding.target_sha),
     );
     if !added.success {
         attempt.failure = Some(format!("worktree_add_failed:{}", bounded(&added.stderr)));

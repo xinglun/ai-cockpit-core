@@ -523,7 +523,7 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         "stale_generation_cannot_release_an_existing_resource_reservation",
         "legacy_resource_projection::legacy_reservation_is_visible_without_mutating_or_blocking_unrelated_work",
     ]),
-    ("ci_hci_composition_launch_custody", &["persistence_error_after_worktree_creation_cleans_the_temporary_worktree"]),
+    ("ci_hci_composition_launch_custody", &["attempt_record_filename_is_portable_and_preserves_logical_identity", "persistence_error_after_worktree_creation_cleans_the_temporary_worktree"]),
     ("ci_hci_composition_timed_out_cleanup", &["timed_out_node_is_durable_and_reports_cleanup"]),
     ("ci_hci_composition_scope_handoff", &["parallel_handoff::parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup"]),
     ("ci_hci_hosted_quality_summary", &["actual_summary_paths_preserve_red_unknown_and_unstarted_phases", "ordinary_workflow_binds_the_report_to_observed_phase_outcomes_only", "mac_local_shard_plan_runs_every_role_and_retains_the_first_red"]),

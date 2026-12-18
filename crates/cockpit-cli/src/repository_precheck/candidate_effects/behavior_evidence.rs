@@ -307,6 +307,42 @@ mod tests {
     const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 
     #[test]
+    fn composition_worktree_only_delta_selects_the_real_native_regression() {
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        for path in [
+            "crates/cockpit-verification/src/composition/worktree.rs",
+            "crates/cockpit-verification/src/composition/runner.rs",
+        ] {
+            let changed = [path.into()];
+            let gates = super::super::selected(&manifest, &manifest, &changed).unwrap();
+            let plan = Plan::discover(&manifest, &gates, &changed, MANIFEST);
+            let gate = plan
+                .obligations
+                .iter()
+                .find(|obligation| obligation.check.id() == "ci_hci_composition_launch_custody")
+                .expect("a worktree-only change must run launch-custody behavior");
+            assert_eq!(gate.matched, [path]);
+            assert!(plan.unmapped.is_empty());
+            assert_eq!(
+                gate.check.arguments(),
+                [
+                    "test",
+                    "--locked",
+                    "--offline",
+                    "-p",
+                    "cockpit-verification",
+                    "--test",
+                    "composition",
+                    "--",
+                    "--exact",
+                    "attempt_record_filename_is_portable_and_preserves_logical_identity",
+                    "persistence_error_after_worktree_creation_cleans_the_temporary_worktree"
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn cross_wi_source_only_delta_selects_linux_native_candidate_and_keeps_release_route() {
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let source_paths = [
