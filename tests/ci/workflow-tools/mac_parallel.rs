@@ -1,104 +1,5 @@
 use super::*;
 
-const ARM_TYPED: bool = cfg!(cockpit_arm_typed_status);
-
-fn arm_write(root: &Path, name: &str, body: &str) {
-    use std::io::Write;
-    if ARM_TYPED
-        && let Ok(mut file) = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(root.join(name))
-    {
-        let _ = writeln!(file, "{body}");
-    }
-}
-
-fn arm_terminal(
-    phase: &str,
-    substage: &str,
-    count: usize,
-    role: &str,
-    lane: &str,
-    terminal: &str,
-    value: i32,
-) -> String {
-    format!(
-        "mac_arm_stock_failure phase={phase} substage={substage} count={count} first_role={role} first_lane={lane} terminal={terminal} value={value} formal=false complete=false"
-    )
-}
-
-fn arm_phase(root: &Path, phase: &str, substage: &str, terminal: &str, value: i32) {
-    arm_write(
-        root,
-        "mac-arm-typed-status",
-        &arm_terminal(phase, substage, 1, "none", "none", terminal, value),
-    );
-}
-
-fn arm_status(status: std::process::ExitStatus) -> (&'static str, i32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal @ 1..=64) = status.signal() {
-            return ("signal", signal);
-        }
-    }
-    match status.code() {
-        Some(code @ 0..=255) => ("exit", code),
-        _ => ("unknown", 0),
-    }
-}
-
-fn arm_child_note(root: &Path, lane: &str, stage: &str, terminal: &str, value: i32) {
-    arm_write(
-        root,
-        "mac-arm-typed-child",
-        &format!("{lane} {stage} {terminal} {value}"),
-    );
-}
-
-fn arm_read_child(root: &Path, role: &str) -> Option<(String, String, String, i32)> {
-    let path = root.join("mac-arm-typed-child");
-    let m = fs::symlink_metadata(&path).ok()?;
-    if !m.is_file() || m.len() > 96 {
-        return None;
-    }
-    let s = fs::read_to_string(path).ok()?;
-    let parts = s.strip_suffix('\n')?.split(' ').collect::<Vec<_>>();
-    let [lane, stage, terminal, v] = parts.as_slice() else {
-        return None;
-    };
-    let value = v.parse::<i32>().ok()?;
-    if v.to_string() != value.to_string() {
-        return None;
-    }
-    let expected_lane = matches!(
-        (role, *lane),
-        ("libraries-docs", "libraries" | "rustdoc")
-            | ("harness-a", "harness-a")
-            | ("harness-b", "harness-b")
-    );
-    if !expected_lane
-        || !matches!(
-            *stage,
-            "observer_dispatch" | "observer_child" | "lane_plan_copy"
-        )
-        || !matches!(
-            (*terminal, value),
-            ("unknown", 0) | ("exit", 1..=255) | ("signal", 1..=64)
-        )
-    {
-        return None;
-    }
-    Some((
-        (*lane).to_owned(),
-        (*stage).to_owned(),
-        (*terminal).to_owned(),
-        value,
-    ))
-}
-
 #[cfg(test)]
 #[test]
 fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it() {
@@ -182,13 +83,6 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             && value.bytes().any(|b| b != b'0')
     };
-    if ARM_TYPED
-        && (candidate != "c4638e6377107c979d27de2e046ff11cc3852eff"
-            || tree != "9708d5eaf528dec53d749c723b2ae6bfb0ea9443"
-            || target != "aarch64-apple-darwin")
-    {
-        return Err("wrong ARM diagnostic subject".into());
-    }
     if env::consts::OS != "macos"
         || native_host()? != target
         || ![candidate, tree].into_iter().all(exact_oid)
@@ -266,7 +160,7 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
     };
     verify()?;
     let code = run_test_only_mac_sequence(|phase| {
-        verify().inspect_err(|_| arm_phase(&scratch, phase, "source_precheck", "unknown", 0))?;
+        verify()?;
         let code = match phase {
             "precompile" => mac_precompile_inner(Some(candidate)),
             "plan" => authority_inner(Some(candidate)),
@@ -275,27 +169,11 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
             "cleanup" => mac_cleanup_inner(Some(candidate)),
             "aggregate" => aggregate_inner(Some(candidate)),
             _ => Err("unknown Mac tests-only phase".into()),
-        }
-        .inspect_err(|_| {
-            arm_phase(
-                &scratch,
-                phase,
-                if phase == "roles" {
-                    "roles_setup"
-                } else {
-                    "phase_error"
-                },
-                "unknown",
-                0,
-            )
-        })?;
-        if code != 0 {
-            arm_phase(&scratch, phase, "phase_child", "exit", code);
-        }
+        }?;
         println!("mac_native_test_only phase={phase} exit={code}");
         Ok(code)
     })?;
-    verify().inspect_err(|_| arm_phase(&scratch, "aggregate", "source_postcheck", "unknown", 0))?;
+    verify()?;
     if code == 0 {
         println!(
             "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
@@ -434,26 +312,20 @@ pub(super) fn role() -> Result<i32> {
     for lane in roles {
         let original = local.join(format!("{lane}.json"));
         let result = receipt.join(format!("{lane}.receipt.json"));
-        let mut observer = Command::new(path("CI_MAC_WARNING_RUNNER")?);
-        observer
-            .current_dir(&source)
-            .arg("observe-macos-cargo-plan")
-            .arg(&original)
-            .arg(path("CI_MAC_CHILD_OBSERVER")?)
-            .arg(lane)
-            .arg(local.join("inventory.json"))
-            .arg(&result);
-        let terminal = observer
-            .status()
-            .inspect_err(|_| arm_child_note(&temp, lane, "observer_dispatch", "unknown", 0))?;
-        let code = exit_code(terminal);
+        let code = status(
+            Command::new(path("CI_MAC_WARNING_RUNNER")?)
+                .current_dir(&source)
+                .arg("observe-macos-cargo-plan")
+                .arg(&original)
+                .arg(path("CI_MAC_CHILD_OBSERVER")?)
+                .arg(lane)
+                .arg(local.join("inventory.json"))
+                .arg(&result),
+        )?;
         if code != 0 {
-            let (kind, value) = arm_status(terminal);
-            arm_child_note(&temp, lane, "observer_child", kind, value);
             return Ok(code);
         }
-        fs::copy(original, receipt.join(format!("{lane}.plan.json")))
-            .inspect_err(|_| arm_child_note(&temp, lane, "lane_plan_copy", "unknown", 0))?;
+        fs::copy(original, receipt.join(format!("{lane}.plan.json")))?;
     }
     Ok(0)
 }
@@ -492,13 +364,7 @@ fn role_command(
 }
 
 pub(super) fn local_roles() -> Result<i32> {
-    use std::{
-        cell::Cell,
-        num::NonZeroUsize,
-        sync::atomic::{AtomicUsize, Ordering},
-        thread,
-        time::Instant,
-    };
+    use std::{num::NonZeroUsize, thread, time::Instant};
 
     let root = path("RUNNER_TEMP")?.canonicalize()?;
     let workflow = env::current_exe()?;
@@ -520,27 +386,15 @@ pub(super) fn local_roles() -> Result<i32> {
     let scratch = root.join("mac-role-work");
     let short_root = create_short_root(Path::new("/tmp"))?;
     fs::create_dir(&scratch)?;
-    let sequence = AtomicUsize::new(0);
-    let run_role = |role: &&str| -> Option<(usize, String, String, String, String, i32, String)> {
-        let work = scratch.join(role);
-        let stage = Cell::new("role_prepare");
-        let fallback = Cell::new(("unknown", 0));
+    let run_role = |role: &&str| -> Option<String> {
         let run = || -> Result<()> {
+            let work = scratch.join(role);
             fs::create_dir(&work)?;
             let tmp = short_root.join(role);
             fs::create_dir(&tmp)?;
-            stage.set("role_dispatch");
-            let terminal = role_command(&workflow, &work, &tmp, &sealed, role, &jobs).status()?;
-            if !terminal.success() {
-                stage.set("role_child");
-                fallback.set(arm_status(terminal));
-                return Err(format!(
-                    "Mac workflow-owned role exited with status {}",
-                    exit_code(terminal)
-                )
-                .into());
-            }
-            stage.set("role_promotion");
+            require_success(&mut role_command(
+                &workflow, &work, &tmp, &sealed, role, &jobs,
+            ))?;
             fs::rename(
                 work.join("mac-role-result"),
                 root.join(format!("mac-role-{role}")),
@@ -555,59 +409,17 @@ pub(super) fn local_roles() -> Result<i32> {
             started.elapsed().as_millis(),
             result.is_ok()
         );
-        result.err().map(|error| {
-            let order = sequence.fetch_add(1, Ordering::SeqCst);
-            let (terminal, value) = fallback.get();
-            let (lane, substage, terminal, value) = if ARM_TYPED && stage.get() == "role_child" {
-                arm_read_child(&work, role)
-            } else {
-                None
-            }
-            .unwrap_or_else(|| ("none".into(), stage.get().into(), terminal.into(), value));
-            (
-                order,
-                (*role).into(),
-                lane,
-                substage,
-                terminal,
-                value,
-                format!("{role}: {error}"),
-            )
-        })
+        result.err().map(|error| format!("{role}: {error}"))
     };
     let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    let cleanup = fs::remove_dir_all(&short_root);
-    if let Some((_, role, lane, substage, kind, value, _)) = failed.iter().min_by_key(|item| item.0)
-    {
-        arm_write(
-            &root,
-            "mac-arm-typed-status",
-            &arm_terminal(
-                "roles",
-                substage,
-                failed.len() + usize::from(cleanup.is_err()),
-                role,
-                lane,
-                kind,
-                *value,
-            ),
-        );
-    } else if cleanup.is_err() {
-        arm_phase(&root, "roles", "role_cleanup", "unknown", 0);
-    }
-    cleanup?;
+    fs::remove_dir_all(&short_root)?;
     if failed.is_empty() {
         Ok(0)
     } else {
-        Err(failed
-            .into_iter()
-            .map(|item| item.6)
-            .collect::<Vec<_>>()
-            .join("; ")
-            .into())
+        Err(failed.join("; ").into())
     }
 }
 
