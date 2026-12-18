@@ -824,6 +824,7 @@ mod tests {
         }
 
         assert_release_test_only_behavior_routes(&manifest, &ordinary_gate_ids);
+        assert_retained_amendment_behavior_route(&manifest);
 
         let unregistered =
             ["crates/cockpit-cli/tests/support/unregistered_suite_evidence_neighbor.rs".into()];
@@ -832,6 +833,31 @@ mod tests {
         assert_eq!(plan.unmapped(), [unregistered[0].as_str()]);
         assert_eq!(plan.commands().count(), 0);
         assert!(!plan.ready(&BTreeSet::new()));
+    }
+
+    fn assert_retained_amendment_behavior_route(manifest: &GateManifest) {
+        let retained = "crates/cockpit-cli/tests/contract_amendment_retained_processes.rs";
+        let helper = "crates/cockpit-cli/tests/contract_amendment_processes/process_fixtures.rs";
+        let unknown = "crates/cockpit-cli/tests/contract_amendment_retained_unregistered.rs";
+        let retained_id = "cli_contract_amendment_retained_pre_push";
+        let full = manifest
+            .gates
+            .iter()
+            .find(|gate| gate.id == "conformance_contract_amendment_retained_processes")
+            .unwrap();
+        for input in [retained, helper] {
+            let paths = [input.to_owned(), unknown.to_owned()];
+            let gates = super::super::selected(manifest, manifest, &paths).unwrap();
+            let plan = Plan::discover(manifest, &gates, &paths, MANIFEST);
+            assert_eq!(plan.unmapped(), [unknown]);
+            let commands = plan
+                .commands()
+                .filter(|(id, _)| *id == retained_id)
+                .map(|(_, args)| args)
+                .collect::<Vec<_>>();
+            assert_eq!(commands, [full.command[1..].to_vec()]);
+            assert!(!plan.ready(&BTreeSet::new()));
+        }
     }
 
     fn assert_release_test_only_behavior_routes(
