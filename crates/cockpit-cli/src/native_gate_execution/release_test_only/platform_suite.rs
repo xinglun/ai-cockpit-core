@@ -181,6 +181,14 @@ pub(super) fn execute(
     {
         eprintln!("{line}");
     }
+    if !mac && let Some(row) = execution_attribution_row(&output.stderr) {
+        eprintln!("{row}");
+    }
+    if !mac && let Some(rows) = execution_phase_rows(&output.stderr) {
+        for row in rows {
+            eprintln!("{row}");
+        }
+    }
     ensure!(
         output.status.success(),
         "existing native suite owner failed its own validation"
@@ -199,30 +207,20 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(
+            request.head == "c16ee76c6077d7c4a09b1b19aefbd3e6b984fe84"
+                && request.tree == "618b80368a4641c1791f4475aea04f4773dcfb04",
+            "wrong exact Windows boundary candidate"
+        );
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({
@@ -285,4 +283,131 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+fn execution_attribution_row(stderr: &[u8]) -> Option<&str> {
+    const PREFIX: &str = "windows_execution_attribution_v1 stage=";
+    let value = std::str::from_utf8(stderr).ok()?;
+    if !value.ends_with('\n') {
+        return None;
+    }
+    let mut rows = value.lines().filter(|row| row.starts_with(PREFIX));
+    let row = rows.next()?;
+    if rows.next().is_some() || row.len() > 1250 {
+        return None;
+    }
+    let data = row.strip_prefix(PREFIX)?;
+    if matches!(
+        data,
+        "passed exit=0 count=0 cases=none"
+            | "compile exit=101 count=0 cases=none"
+            | "unknown exit=unknown count=0 cases=none"
+    ) {
+        return Some(row);
+    }
+    let (count, cases) = data
+        .strip_prefix("cases exit=101 count=")?
+        .split_once(" cases=")?;
+    if count.len() != 1 {
+        return None;
+    }
+    let count = count.parse::<usize>().ok()?;
+    if !(1..=8).contains(&count) {
+        return None;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for name in cases.split(',') {
+        if name.len() > 144
+            || !names.insert(name)
+            || names.len() > 8
+            || !name.split("::").all(|part| {
+                part.as_bytes()
+                    .first()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+        {
+            return None;
+        }
+    }
+    (names.len() == count).then_some(row)
+}
+
+fn execution_phase_rows(stderr: &[u8]) -> Option<Vec<&str>> {
+    const PREFIX: &str = "windows_execution_phase_v1 scope=execution phase=";
+    const ORDER: &[&str] = &[
+        "checkout_root",
+        "package_root",
+        "source_before",
+        "pkgid_capture",
+        "pkgid_witness",
+        "compile_capture",
+        "compile_witness",
+        "artifact_bind",
+        "roster_capture",
+        "artifact_before",
+        "cargo_run_capture",
+        "source_after",
+        "artifact_after",
+        "cargo_run_witness",
+        "libtest_witness",
+    ];
+    let lines = std::str::from_utf8(stderr).ok()?;
+    if !lines.ends_with('\n') {
+        return None;
+    }
+    let mut result = Vec::with_capacity(ORDER.len() * 3);
+    let mut position = 0;
+    let mut open = false;
+    let mut io = false;
+    let mut detail = false;
+    let mut blocked = false;
+    for row in lines.lines().filter(|line| line.starts_with(PREFIX)) {
+        let (phase, rest) = row.strip_prefix(PREFIX)?.split_once(" event=")?;
+        if blocked || row.len() > 160 || *ORDER.get(position)? != phase {
+            return None;
+        }
+        let (fact, os) = rest.split_once(" os=")?;
+        let os_valid =
+            os == "none" || (os.len() <= 11 && os.parse::<i32>().ok()?.to_string() == os);
+        if !os_valid {
+            return None;
+        }
+        match fact {
+            "enter outcome=pending" if !open && os == "none" => {
+                open = true;
+                io = false;
+                detail = false;
+            }
+            "exit outcome=observed" | "exit outcome=unconfirmed" if open && os == "none" => {
+                blocked = fact == "exit outcome=unconfirmed";
+                open = false;
+                position += 1;
+            }
+            "detail outcome=timeout"
+            | "detail outcome=other"
+            | "detail outcome=invalid_data"
+            | "detail outcome=invalid_input"
+                if open && !detail && phase == "roster_capture" && os == "none" =>
+            {
+                detail = true;
+            }
+            "io outcome=timeout"
+            | "io outcome=permission"
+            | "io outcome=not_found"
+            | "io outcome=invalid_input"
+            | "io outcome=invalid_data"
+            | "io outcome=broken_pipe"
+            | "io outcome=other"
+                if open && !io =>
+            {
+                io = true;
+            }
+            _ => return None,
+        }
+        result.push(row);
+    }
+    (!result.is_empty()).then_some(result)
 }
