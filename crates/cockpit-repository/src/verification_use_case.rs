@@ -479,7 +479,8 @@ pub fn try_plan_current_declared_local_node(
         path: root.into(),
         source,
     })?;
-    let command_set = resolve_declared_verification_commands(&root, work_item_id, false)?;
+    let command_set = resolve_declared_verification_commands(&root, work_item_id, false)
+        .inspect_err(|_| w_declared_plan_phase("declared_contract"))?;
     let [command] = command_set.commands.as_slice() else {
         return Ok(None);
     };
@@ -542,10 +543,13 @@ fn plan_declared_local_selection(
         contract_digest,
         contract_file_digest,
     } = selection;
-    let initial = current_snapshot(root)?;
-    let digest = snapshot_digest(&initial)?;
+    let initial =
+        current_snapshot(root).inspect_err(|_| w_declared_plan_phase("initial_snapshot"))?;
+    let digest =
+        snapshot_digest(&initial).inspect_err(|_| w_declared_plan_phase("initial_snapshot"))?;
     let repository = repository_id(root);
-    let route = current_task_route(root, work_item_id, runtime, caller, &initial)?;
+    let route = current_task_route(root, work_item_id, runtime, caller, &initial)
+        .inspect_err(|_| w_declared_plan_phase("route_preconditions"))?;
     let substitute_root = |word: String| {
         if word == "<repo>" {
             root.to_string_lossy().into_owned()
@@ -571,16 +575,27 @@ fn plan_declared_local_selection(
         .duration_since(UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0);
-    let plan = current_node_plan(root, &request, &initial, runtime, now)?;
-    let refreshed = current_snapshot(root)?;
+    let plan = current_node_plan(root, &request, &initial, runtime, now)
+        .inspect_err(|_| w_declared_plan_phase("node_plan"))?;
+    let refreshed =
+        current_snapshot(root).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?;
     if refreshed.head != initial.head
         || refreshed.git_root != initial.git_root
-        || snapshot_digest(&refreshed)? != digest
-        || current_task_route(root, work_item_id, runtime, caller, &refreshed)? != route
+        || snapshot_digest(&refreshed).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
+            != digest
+        || current_task_route(root, work_item_id, runtime, caller, &refreshed)
+            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
+            != route
         || repository_id(root) != repository
-        || current_node_plan(root, &request, &refreshed, runtime, now)? != plan
-        || read_contract_document(contract_path)?.file_digest != *contract_file_digest
+        || current_node_plan(root, &request, &refreshed, runtime, now)
+            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
+            != plan
+        || read_contract_document(contract_path)
+            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
+            .file_digest
+            != *contract_file_digest
     {
+        w_declared_plan_phase("coherent_recheck");
         return Err(state(
             contract_path,
             "verification planning inputs changed before return",
@@ -616,6 +631,14 @@ fn plan_declared_local_selection(
         }],
         "plannedNodes": [plan],
     }))
+}
+
+fn w_declared_plan_phase(phase: &'static str) {
+    if std::env::var_os("COCKPIT_W_DECLARED_PLAN_PHASE").as_deref()
+        == Some(std::ffi::OsStr::new("owned-synthetic-only"))
+    {
+        eprintln!("cockpit_w_declared_plan_phase={phase}");
+    }
 }
 
 fn current_node_plan(
