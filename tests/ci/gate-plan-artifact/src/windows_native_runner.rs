@@ -12,15 +12,6 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 use std::{env, fs, thread};
 
-#[cfg(any(windows, test))]
-#[path = "windows_agent_owner_capture.rs"]
-mod agent_owner_capture;
-
-#[cfg(windows)]
-const AGENT_OWNER_C: &str = "12089bfa627ce32c9159420337b071d27b69c71f";
-#[cfg(windows)]
-const AGENT_OWNER_TREE: &str = "20723ca5ff64387c0a76dbeb1665788dc8230f77";
-
 impl WindowsRole {
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -170,7 +161,6 @@ pub(super) fn run() -> Result<()> {
         &roles,
         None,
         None,
-        None,
     )?;
     ensure_current_git_source(&repo)?;
     let current = super::windows_suite_aggregation::current_local_binding(&target)
@@ -227,7 +217,6 @@ fn execute_registered_windows_suites(
     roles: &[WindowsRole],
     deadline: Option<Instant>,
     marker: Option<&AtomicI32>,
-    agent_scope: Option<&std::sync::Mutex<Option<String>>>,
 ) -> Result<()> {
     let test_only = deadline.is_some();
     let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -280,26 +269,6 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            #[cfg(windows)]
-            if let Some(out) = agent_scope
-                && index == 2
-            {
-                ensure!(
-                    role == WindowsRole::Boundaries
-                        && check.arguments == "test --locked -p cockpit-agent --all-targets"
-                        && !check.isolate_git,
-                    "registered agent boundaries command changed"
-                );
-                let cutoff =
-                    deadline.context("scoped native observation requires an owned cutoff")?;
-                let line = agent_owner_capture::observe_owner(&mut command, cutoff, slots.get());
-                *out.lock()
-                    .map_err(|_| anyhow::anyhow!("scoped observation lost"))? = Some(line);
-                // The restricted controller must not run later checks or claim a complete suite.
-                return Ok(());
-            }
-            #[cfg(not(windows))]
-            let _ = agent_scope;
             let observed = run_registered_child(&mut command, deadline);
             match &observed {
                 Ok(status) if !status.success() => {
@@ -446,15 +415,9 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    let scoped_agent = head == AGENT_OWNER_C && tree == AGENT_OWNER_TREE;
-    let observation = std::sync::Mutex::new(None);
-    let roles = if scoped_agent {
-        vec![WindowsRole::Boundaries]
-    } else {
-        super::windows_suite_aggregation::all_suites()
-            .map(WindowsRole::parse)
-            .collect::<Result<Vec<_>>>()?
-    };
+    let roles = super::windows_suite_aggregation::all_suites()
+        .map(WindowsRole::parse)
+        .collect::<Result<Vec<_>>>()?;
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -463,7 +426,6 @@ pub(super) fn observe_test_only(
         &roles,
         Some(deadline),
         Some(marker),
-        scoped_agent.then_some(&observation),
     )?;
     observe_phase(marker, Stage::After, verify())?;
     observe_phase(marker, Stage::Cleanup, scratch.close().map_err(Into::into))?;
@@ -472,15 +434,6 @@ pub(super) fn observe_test_only(
         record_owner_failure(Some(marker), Failure::Stage(Stage::After, Reason::Deadline));
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
-    if scoped_agent {
-        let line = observation
-            .into_inner()
-            .ok()
-            .flatten()
-            .context("missing scoped Windows agent result after cleanup")?;
-        println!("{line}");
-        return Ok(());
-    }
     println!(
         "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
         roles.len(),
