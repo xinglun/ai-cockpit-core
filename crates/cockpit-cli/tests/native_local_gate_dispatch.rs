@@ -3038,7 +3038,8 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
             assert_eq!(
                 output.status.code(),
                 Some(code),
-                "archive_timing phase=hosted_child scenario={fixture}"
+                "archive_timing phase=hosted_child scenario={fixture} report_fact={}",
+                archive_timing_report_fact(&gate_report, &output.stderr)
             );
             let governance_bytes = fs::read(&report).unwrap_or_else(|_| {
                 panic!("archive_timing phase=governance_report_read scenario={fixture}")
@@ -3834,3 +3835,63 @@ mod historical_and_route_parity;
 #[cfg(unix)]
 #[path = "native_local_gate_dispatch/rule_publication_receipt.rs"]
 mod rule_publication_receipt;
+
+fn archive_timing_report_fact(report: &std::path::Path, stderr: &[u8]) -> &'static str {
+    use std::io::Read;
+    let fallback = || {
+        let first = stderr.split(|byte| *byte == b'\n').next().unwrap_or_default();
+        match first {
+            b"ordinary clock is not the original executing Runtime/checkout"
+            | b"original ordinary hosted step has already expired"
+            | b"decode original ordinary step clock" => "missing_ordinary_clock",
+            b"resolve hosted repository" | b"hosted repository is not a directory" => "missing_repository",
+            _ => "report_missing",
+        }
+    };
+    let Ok(before) = std::fs::symlink_metadata(report) else {
+        return fallback();
+    };
+    if !before.file_type().is_file() || before.len() > 65_536 {
+        return "report_unreadable";
+    }
+    let Ok(file) = std::fs::File::open(report) else {
+        return "report_unreadable";
+    };
+    let Ok(opened) = file.metadata() else {
+        return "report_unreadable";
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
+            return "report_unreadable";
+        }
+    }
+    if !opened.is_file() || opened.len() > 65_536 {
+        return "report_unreadable";
+    }
+    let mut bytes = Vec::new();
+    if file.take(65_537).read_to_end(&mut bytes).is_err() || bytes.len() > 65_536 {
+        return "report_unreadable";
+    }
+    let Ok(report) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return "report_unreadable";
+    };
+    if report["schemaVersion"] != 2 || report["state"] != "failed" {
+        return "report_unknown";
+    }
+    match (report["failurePhase"].as_str(), report["failureRoots"].as_array()) {
+        (Some("preflight"), Some(roots)) if roots.len() == 1 && roots[0]["gateId"] == "preflight" => {
+            match roots[0]["code"].as_str() {
+                Some("gate_runner_preflight_failed") => "preflight_gate_runner",
+                Some("source_file_budget_exceeded") => "preflight_source_budget",
+                Some("rust_only_source_policy_failed") => "preflight_rust_only",
+                Some("rust_only_source_policy_unavailable") => "preflight_rust_only_unavailable",
+                _ => "preflight_unknown",
+            }
+        }
+        (Some("execution"), Some(roots)) if !roots.is_empty() => "execution_failed",
+        (None, Some(roots)) if !roots.is_empty() => "gate_result_failed",
+        _ => "report_unknown",
+    }
+}
