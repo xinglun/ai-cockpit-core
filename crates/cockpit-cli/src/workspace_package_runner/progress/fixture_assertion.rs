@@ -33,6 +33,8 @@ pub(crate) enum DispatchStage {
     Git,
     Invocation,
     PositiveDispatch,
+    PositiveDispatchStatus,
+    PositiveDispatchMarker,
     PositiveReceipt,
     ForeignIdentity,
     UnwitnessedBranch,
@@ -130,6 +132,73 @@ fn inspect_role_marker(stdout: &str, stderr: &str, role: Role) -> Result<Stage, 
     .map_err(|_| MarkerRejection::UnknownStage)
 }
 
+const DISPATCH_SIBLING: &str = "real_dispatcher_requires_owner_main_exact_sha_and_native_case";
+const SIBLING_PREFIX: &str = "COCKPIT_DISPATCH_SIBLING_V1:";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DispatchSiblingFailure {
+    scenario: u8,
+    stage: DispatchSiblingStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DispatchSiblingStage {
+    ProcessOutput,
+    StatusZero,
+    StatusNonzero,
+    StatusNoCode,
+    RefusalMarker,
+}
+
+impl DispatchSiblingFailure {
+    fn scenario_valid(self) -> bool {
+        use DispatchSiblingStage::*;
+        match self.stage {
+            ProcessOutput => self.scenario < 8,
+            StatusNonzero | StatusNoCode => self.scenario == 0,
+            StatusZero | RefusalMarker => (1..8).contains(&self.scenario),
+        }
+    }
+}
+
+fn dispatch_sibling_marker(stdout: &str, stderr: &str) -> Option<DispatchSiblingFailure> {
+    let (scenario, stage) = unique_marker(stdout, stderr, SIBLING_PREFIX)
+        .ok()?
+        .split_once(':')?;
+    let [ordinal] = scenario.as_bytes() else {
+        return None;
+    };
+    let scenario = ordinal.checked_sub(b'0')?;
+    let stage = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(stage);
+    let detail = DispatchSiblingFailure {
+        scenario,
+        stage: DispatchSiblingStage::deserialize(stage).ok()?,
+    };
+    detail.scenario_valid().then_some(detail)
+}
+
+pub(super) fn dispatch_sibling_single(
+    stdout: &str,
+    stderr: &str,
+    case: &str,
+) -> Option<FixtureDetail> {
+    if case != DISPATCH_SIBLING
+        || super::libtest::completed_failure_summary(stdout) != Some((case, 1, 1))
+    {
+        return None;
+    }
+    let roster = dispatch_roster()?;
+    let names = roster.iter().map(String::as_str).collect::<Vec<_>>();
+    let own = dispatch_case_bit(roster, DISPATCH_SIBLING)?;
+    let mask = super::libtest::strict_dispatch_failure_mask(stdout, &names).ok()?;
+    if own != mask {
+        return None;
+    }
+    dispatch_sibling_marker(stdout, stderr).map(FixtureDetail::DispatchSibling)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
@@ -143,6 +212,8 @@ pub(crate) enum DispatchFailureRoster {
         mask: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stage: Option<DispatchStage>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sibling: Option<DispatchSiblingFailure>,
     },
     Withheld(super::libtest::DispatchRosterRejection),
 }
@@ -182,6 +253,7 @@ fn dispatch_roster() -> Option<&'static [String]> {
                 .collect::<std::collections::BTreeSet<_>>();
             (unique.len() == 4
                 && unique.contains(super::libtest::dispatch_assertion::CASE)
+                && unique.contains(DISPATCH_SIBLING)
                 && unique
                     .iter()
                     .all(|case| super::libtest::valid_case_name(case)))
@@ -207,11 +279,21 @@ impl DispatchFailureRoster {
             return false;
         };
         match self {
-            Self::Confirmed { count, mask, stage } => {
+            Self::Confirmed {
+                count,
+                mask,
+                stage,
+                sibling,
+            } => {
                 (2..=4).contains(&count)
                     && count == mask.count_ones()
                     && mask & !0x0f == 0
                     && mask & first != 0
+                    && sibling.is_none_or(|detail| {
+                        detail.scenario_valid()
+                            && dispatch_case_bit(roster, DISPATCH_SIBLING)
+                                .is_some_and(|bit| mask & bit != 0)
+                    })
                     && (stage.is_none()
                         || dispatch_case_bit(roster, super::libtest::dispatch_assertion::CASE)
                             .is_some_and(|fixed| mask & fixed != 0))
@@ -261,7 +343,15 @@ pub(super) fn inspect_dispatch_roster(
     } else {
         None
     };
-    Some(DispatchFailureRoster::Confirmed { count, mask, stage })
+    let sibling = (mask & dispatch_case_bit(roster, DISPATCH_SIBLING)? != 0)
+        .then(|| dispatch_sibling_marker(stdout, stderr))
+        .flatten();
+    Some(DispatchFailureRoster::Confirmed {
+        count,
+        mask,
+        stage,
+        sibling,
+    })
 }
 
 #[cfg(test)]
@@ -370,6 +460,9 @@ fn valid_peer_trace(trace: &[(PeerCall, Option<PeerEnd>)]) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub(crate) enum FixtureDetail {
     DispatchMarkerRejection(MarkerRejection),
+    DispatchSibling(DispatchSiblingFailure),
+    BinCaptureMarkers(super::BinCaptureMarkers),
+    CrossWiFixtureStage(cockpit_cli::cross_wi_acceptance::refusal_diagnostic::FixtureFailureStage),
     PeerCalls(Vec<(PeerCall, Option<PeerEnd>)>),
 }
 
@@ -381,6 +474,16 @@ impl FixtureDetail {
         case: &str,
         stage: Option<Stage>,
     ) -> bool {
+        if let Self::CrossWiFixtureStage(_) = self {
+            use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
+            return group == GROUP && case == CASE && stage.is_none();
+        }
+        if let Self::DispatchSibling(detail) = self {
+            return stage.is_none()
+                && group == super::libtest::dispatch_assertion::GROUP
+                && case == DISPATCH_SIBLING
+                && detail.scenario_valid();
+        }
         match (self, role(group, case), stage) {
             (Self::DispatchMarkerRejection(why), Some(Role::Dispatch), None) => {
                 *why != MarkerRejection::UnregisteredFixture
@@ -423,7 +526,7 @@ pub(in crate::workspace_package_runner) mod tests {
                 dispatch_assertion::GROUP,
                 dispatch_assertion::CASE,
                 "dispatch:",
-                11,
+                12,
                 include_str!("../../../tests/verification_dispatch_contract.rs"),
             ),
             (
@@ -632,7 +735,7 @@ pub(in crate::workspace_package_runner) mod tests {
         use std::fmt::Write;
         let roster = dispatch_roster().unwrap();
         let fixed = dispatch_case_bit(roster, CASE).unwrap();
-        let sibling = if fixed == 1 { 2 } else { 1 };
+        let sibling = dispatch_case_bit(roster, DISPATCH_SIBLING).unwrap();
         let mask = fixed | sibling;
         let failed = roster
             .iter()
@@ -657,11 +760,46 @@ pub(in crate::workspace_package_runner) mod tests {
         }
         stdout.push_str("\ntest result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n");
         let first = *failed.last().unwrap();
+        let sibling_bit = dispatch_case_bit(roster, DISPATCH_SIBLING).unwrap();
+        let with_sibling = mask & sibling_bit != 0;
+        assert!(with_sibling);
+        let both = format!(
+            "{PREFIX}dispatch:positive_dispatch_marker\n{SIBLING_PREFIX}7:refusal_marker\n"
+        );
+        let both_value = inspect_dispatch_roster(&stdout, &both, first).unwrap();
+        assert_eq!(
+            serde_json::to_value(both_value).unwrap()["value"],
+            serde_json::json!({
+                "count":2,"mask":mask,"stage":"positive_dispatch_marker",
+                "sibling":{"scenario":7,"stage":"refusal_marker"}
+            })
+        );
+        for invalid in [
+            "7:status_nonzero\n",
+            "8:process_output\n",
+            "0:refusal_marker\n",
+            "4:refusal_marker",
+            "5:private_text\n",
+            "0:process_output\nCOCKPIT_DISPATCH_SIBLING_V1:0:process_output\n",
+        ] {
+            assert!(
+                dispatch_sibling_marker(&stdout, &format!("{SIBLING_PREFIX}{invalid}")).is_none()
+            );
+        }
+        assert!(
+            dispatch_sibling_marker(
+                &format!("{SIBLING_PREFIX}2:refusal_marker\n{stdout}"),
+                &format!("{SIBLING_PREFIX}2:refusal_marker\n"),
+            )
+            .is_none()
+        );
+
         let marker = format!("{PREFIX}dispatch:positive_receipt\n");
         let detail = DispatchFailureRoster::Confirmed {
             count: 2,
             mask,
             stage: Some(DispatchStage::PositiveReceipt),
+            sibling: None,
         };
         assert_eq!(
             inspect_dispatch_roster(&stdout, &marker, first),
@@ -678,7 +816,8 @@ pub(in crate::workspace_package_runner) mod tests {
                 Some(DispatchFailureRoster::Confirmed {
                     count: 2,
                     mask,
-                    stage: None
+                    stage: None,
+                    sibling: None,
                 })
             );
         }
@@ -688,7 +827,8 @@ pub(in crate::workspace_package_runner) mod tests {
             Some(DispatchFailureRoster::Confirmed {
                 count: 2,
                 mask,
-                stage: None
+                stage: None,
+                sibling: None,
             })
         );
         let nested = stdout.replacen("opaque", "running 1 test\ntest nested ... FAILED", 1);
@@ -709,7 +849,8 @@ pub(in crate::workspace_package_runner) mod tests {
             !DispatchFailureRoster::Confirmed {
                 count: 2,
                 mask: different_mask,
-                stage: Some(DispatchStage::PositiveReceipt)
+                stage: Some(DispatchStage::PositiveReceipt),
+                sibling: None,
             }
             .matches_case(
                 roster

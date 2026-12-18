@@ -4,6 +4,60 @@ use serde::{Deserialize, Serialize};
 const CHILD: &str = "COCKPIT_COMPOSITION_REFUSAL_V1:";
 const FIXTURE: &str = "COCKPIT_CROSS_WI_REFUSAL_V1:";
 const TEST: &str = "COCKPIT_CROSS_WI_FAILED_TEST_V1:";
+pub const FIXTURE_STAGE_PREFIX: &str = "COCKPIT_CROSS_WI_FIXTURE_STAGE_V1:";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixtureFailureStage {
+    BindInputs,
+    BindRuntime,
+    ProbeReturn,
+    ChildWithoutCode,
+    ChildNonzeroOther,
+    RefusalAbsent,
+    RefusalUnreadable,
+    RefusalUnconfirmed,
+    RefusalConfirmed,
+    ReceiptUtf8,
+    ReceiptValidation,
+    Version,
+    DigestRecheck,
+}
+
+impl FixtureFailureStage {
+    pub fn frame(self) -> Option<String> {
+        serde_json::to_string(&self)
+            .ok()
+            .map(|value| format!("{FIXTURE_STAGE_PREFIX}{value}\n"))
+    }
+
+    pub fn from_exact_capture(stdout: &str, stderr: &str) -> Option<Self> {
+        if stdout
+            .lines()
+            .any(|line| line.contains(FIXTURE_STAGE_PREFIX))
+        {
+            return None;
+        }
+        let mut frames = stderr
+            .split_inclusive('\n')
+            .filter(|line| line.contains(FIXTURE_STAGE_PREFIX));
+        let frame = frames
+            .next()?
+            .strip_prefix(FIXTURE_STAGE_PREFIX)?
+            .strip_suffix('\n')?;
+        if frames.next().is_some() || frame.len() > 40 || !frame.is_ascii() {
+            return None;
+        }
+        let stage = serde_json::from_str::<Self>(frame).ok()?;
+        (stage
+            .frame()?
+            .strip_prefix(FIXTURE_STAGE_PREFIX)?
+            .strip_suffix('\n')?
+            == frame)
+            .then_some(stage)
+    }
+}
+
 pub const GROUP: &str = "cockpit-cli/test/cross_wi_candidate_preflight";
 pub const CASE: &str =
     "cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime";

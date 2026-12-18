@@ -69,7 +69,7 @@ pub(super) fn cross_wi_refusal(
     stdout: &str,
     stderr: &str,
 ) -> Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalDiagnostic> {
-    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{self, CASE, RefusalDiagnostic};
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{self, RefusalDiagnostic};
     if stderr.lines().any(refusal_diagnostic::reserved_line)
         || stdout
             .lines()
@@ -79,6 +79,33 @@ pub(super) fn cross_wi_refusal(
     {
         return None;
     }
+    let mut frame = None;
+    visit_cross_wi_failed_block(stdout, |row| {
+        if refusal_diagnostic::reserved_line(row) {
+            frame = RefusalDiagnostic::from_failed_test_block(row);
+        }
+    })?;
+    frame
+}
+
+pub(super) fn exact_cross_wi_failure_stage(
+    stdout: &str,
+    stderr: &str,
+) -> Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::FixtureFailureStage> {
+    let mut nested = false;
+    visit_cross_wi_failed_block(stdout, |row| {
+        nested |= row.starts_with("running ") || row.starts_with("test ");
+    })?;
+    if nested {
+        return None;
+    }
+    cockpit_cli::cross_wi_acceptance::refusal_diagnostic::FixtureFailureStage::from_exact_capture(
+        stdout, stderr,
+    )
+}
+
+fn visit_cross_wi_failed_block(stdout: &str, mut visit: impl FnMut(&str)) -> Option<()> {
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::CASE;
     let mut rows = stdout.trim_matches('\n').lines();
     let header = rows.next()?.strip_prefix("running ")?;
     let (count, label) = header.split_once(' ')?;
@@ -111,7 +138,6 @@ pub(super) fn cross_wi_refusal(
     if rows.next()? != format!("---- {CASE} stdout ----") {
         return None;
     }
-    let mut frame = None;
     loop {
         let row = rows.next()?;
         if row == "failures:" {
@@ -120,9 +146,7 @@ pub(super) fn cross_wi_refusal(
         if row.starts_with("---- ") || row.starts_with("test result: ") {
             return None;
         }
-        if refusal_diagnostic::reserved_line(row) {
-            frame = RefusalDiagnostic::from_failed_test_block(row);
-        }
+        visit(row);
     }
     if rows.next()? != format!("    {CASE}") || !rows.next()?.is_empty() {
         return None;
@@ -131,7 +155,7 @@ pub(super) fn cross_wi_refusal(
     if rows.any(|row| !row.is_empty()) || !valid_reported_duration(duration) {
         return None;
     }
-    frame
+    Some(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]

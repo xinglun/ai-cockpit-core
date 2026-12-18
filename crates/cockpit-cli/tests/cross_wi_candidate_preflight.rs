@@ -46,6 +46,23 @@ fn runtime_digest(binary: &Path) -> Digest {
 #[cfg(target_os = "linux")]
 #[test]
 fn cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime() {
+    use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+        self, FixtureFailureStage as Stage, RefusalDiagnostic,
+    };
+    use std::io::Write;
+
+    struct UnwindStage(Stage);
+    impl Drop for UnwindStage {
+        fn drop(&mut self) {
+            if std::thread::panicking()
+                && let Some(frame) = self.0.frame()
+            {
+                let _ = std::io::stderr().lock().write_all(frame.as_bytes());
+            }
+        }
+    }
+
+    let mut phase = UnwindStage(Stage::BindInputs);
     let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
     let gate = manifest
         .gates
@@ -57,6 +74,7 @@ fn cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime
         .join("../..")
         .canonicalize()
         .unwrap();
+    phase.0 = Stage::BindRuntime;
     let runtime = Path::new(env!("CARGO_BIN_EXE_ai-cockpit"))
         .canonicalize()
         .unwrap();
@@ -77,18 +95,30 @@ fn cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime
             if cfg!(windows) { "NUL" } else { "/dev/null" },
         )
         .env("GIT_TERMINAL_PROMPT", "0");
+    phase.0 = Stage::ProbeReturn;
     let output =
         cockpit_agent::run_bounded_probe(command, Duration::from_secs(600), 512 * 1024, 512 * 1024)
             .unwrap_or_else(|error| {
                 panic!("registered cross-WI conformance did not complete: {error:#}")
             });
     if !output.status.success() {
-        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{self, RefusalDiagnostic};
+        phase.0 = match output.status.code() {
+            None => Stage::ChildWithoutCode,
+            Some(1) => match std::str::from_utf8(&output.stderr) {
+                Err(_) => Stage::RefusalUnreadable,
+                Ok(text) if text.lines().any(refusal_diagnostic::reserved_line) => {
+                    Stage::RefusalUnconfirmed
+                }
+                Ok(_) => Stage::RefusalAbsent,
+            },
+            Some(_) => Stage::ChildNonzeroOther,
+        };
         let stderr = String::from_utf8_lossy(&output.stderr);
         if let Ok(complete) = std::str::from_utf8(&output.stderr)
             && let Some(observation) =
                 RefusalDiagnostic::from_fixture(output.status.code(), complete)
         {
+            phase.0 = Stage::RefusalConfirmed;
             eprintln!("{}", observation.test_frame());
         }
         panic!(
@@ -100,11 +130,15 @@ fn cross_wi_candidate_preflight_runs_registered_conformance_with_current_runtime
                 .collect::<String>(),
         );
     }
+    phase.0 = Stage::ReceiptUtf8;
     let stdout = String::from_utf8(output.stdout).unwrap();
+    phase.0 = Stage::ReceiptValidation;
     let receipt = parse_runtime_evidence(&stdout, &expected).unwrap_or_else(|error| {
         panic!("registered cross-WI conformance evidence is invalid: {error:#}")
     });
+    phase.0 = Stage::Version;
     assert_eq!(receipt["currentRuntimeVersion"], env!("CARGO_PKG_VERSION"));
+    phase.0 = Stage::DigestRecheck;
     assert_eq!(
         runtime_digest(&runtime),
         expected,

@@ -404,6 +404,110 @@ fn read_diagnostic_stream(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+pub(super) const AI_COCKPIT_BIN: &str = "cockpit-cli/bin/ai-cockpit";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CaptureMarkerShape {
+    Absent,
+    OneValid,
+    OneInvalid,
+    OneUnverified,
+    Multiple,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct BinCaptureMarkers {
+    cargo_finished: CaptureMarkerShape,
+    running: CaptureMarkerShape,
+    libtest_footer: CaptureMarkerShape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observer: Option<crate::process_observer_test_runner::BinObserverBoundary>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl BinCaptureMarkers {
+    pub(super) fn valid(self) -> bool {
+        use CaptureMarkerShape::*;
+        matches!(self.running, Absent | OneUnverified | Multiple)
+            && self.cargo_finished != OneUnverified
+            && self.libtest_footer != OneUnverified
+    }
+}
+
+fn marker_shape(mut rows: impl Iterator<Item = CaptureMarkerShape>) -> CaptureMarkerShape {
+    let first = rows.next().unwrap_or(CaptureMarkerShape::Absent);
+    if rows.next().is_some() {
+        CaptureMarkerShape::Multiple
+    } else {
+        first
+    }
+}
+
+fn duration_marker_shape(ms: Option<u64>) -> CaptureMarkerShape {
+    if ms.is_some() {
+        CaptureMarkerShape::OneValid
+    } else {
+        CaptureMarkerShape::OneInvalid
+    }
+}
+
+fn finished_profile(line: &str) -> bool {
+    line.starts_with("Finished `test` profile")
+}
+
+fn libtest_footer(line: &str) -> Option<&str> {
+    line.strip_prefix("test result: ")
+}
+
+fn bin_capture_markers(stdout: &str, stderr: &str) -> BinCaptureMarkers {
+    let lines = || {
+        stderr
+            .lines()
+            .map(|row| crate::no_warnings::strip_ansi_csi(row))
+    };
+    BinCaptureMarkers {
+        observer: None,
+        cargo_finished: marker_shape(lines().filter_map(|line| {
+            finished_profile(line.trim_start()).then(|| {
+                duration_marker_shape(
+                    line.rsplit_once(" in ")
+                        .and_then(|(_, elapsed)| reported_millis(elapsed)),
+                )
+            })
+        })),
+        running: marker_shape(lines().filter_map(|line| {
+            line.trim_start()
+                .starts_with("Running ")
+                .then_some(CaptureMarkerShape::OneUnverified)
+        })),
+        libtest_footer: marker_shape(stdout.lines().filter_map(|line| {
+            libtest_footer(line).map(|footer| {
+                duration_marker_shape(
+                    footer
+                        .rsplit_once("; finished in ")
+                        .and_then(|(_, elapsed)| reported_millis(elapsed)),
+                )
+            })
+        })),
+    }
+}
+
+pub(super) fn matches_bin_capture_terminal(
+    id: &str,
+    reason: Option<super::GroupFailureReason>,
+    timed_out: bool,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+) -> bool {
+    id == AI_COCKPIT_BIN
+        && reason == Some(super::GroupFailureReason::CommandFailed)
+        && !timed_out
+        && exit_code == Some(101)
+        && signal.is_none()
+}
+
 fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     use crate::no_warnings::strip_ansi_csi;
 
@@ -413,7 +517,7 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     for raw in stderr.lines() {
         let line = strip_ansi_csi(raw);
         let line = line.trim_start();
-        if line.starts_with("Finished `test` profile")
+        if finished_profile(line)
             && let Some((_, elapsed)) = line.rsplit_once(" in ")
         {
             compile.push(reported_millis(elapsed));
@@ -426,7 +530,7 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     let libtest = stdout
         .lines()
         .filter_map(|line| {
-            let line = line.strip_prefix("test result: ")?;
+            let line = libtest_footer(line)?;
             let (_, elapsed) = line.rsplit_once("; finished in ")?;
             Some(reported_millis(elapsed))
         })
@@ -517,8 +621,26 @@ pub(super) struct CompletedFailureCapture<'a> {
 }
 
 impl FailedTestObservation {
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn attach_owned_bin_observer(
+        &mut self,
+        stdout: &str,
+        stderr: &str,
+        invocation: &str,
+    ) {
+        if let Some(fixture_assertion::FixtureDetail::BinCaptureMarkers(markers)) =
+            &mut self.fixture_detail
+        {
+            markers.observer = Some(crate::process_observer_test_runner::bin_observer_boundary(
+                stdout, stderr, invocation,
+            ));
+        }
+    }
+
     pub(super) fn attach_known_failure_details(&mut self, capture: CompletedFailureCapture<'_>) {
-        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+            CASE, FixtureFailureStage, GROUP,
+        };
         if capture.group == GROUP
             && capture.reason == Some(super::GroupFailureReason::CommandFailed)
             && !capture.timed_out
@@ -530,6 +652,24 @@ impl FailedTestObservation {
             && self.fork_join_stage.is_none()
         {
             self.cross_wi_refusal = libtest::cross_wi_refusal(capture.stdout, capture.stderr);
+            self.fixture_detail =
+                libtest::exact_cross_wi_failure_stage(capture.stdout, capture.stderr)
+                    .filter(|stage| {
+                        *stage != FixtureFailureStage::RefusalConfirmed
+                            || self.cross_wi_refusal.is_some()
+                    })
+                    .map(fixture_assertion::FixtureDetail::CrossWiFixtureStage);
+        }
+        if matches_bin_capture_terminal(
+            capture.group,
+            capture.reason,
+            capture.timed_out,
+            capture.exit_code,
+            capture.signal,
+        ) {
+            self.fixture_detail = Some(fixture_assertion::FixtureDetail::BinCaptureMarkers(
+                bin_capture_markers(capture.stdout, capture.stderr),
+            ));
         }
         if matches_completed_fixture_terminal(
             capture.timed_out,
@@ -545,6 +685,13 @@ impl FailedTestObservation {
                     capture.stderr,
                     case,
                 );
+                if self.dispatch_failure_roster.is_none() {
+                    self.fixture_detail = fixture_assertion::dispatch_sibling_single(
+                        capture.stdout,
+                        capture.stderr,
+                        case,
+                    );
+                }
             }
             match fixture_assertion::inspect_completed_capture(
                 capture.stdout,

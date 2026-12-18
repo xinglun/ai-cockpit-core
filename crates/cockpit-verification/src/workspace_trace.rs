@@ -116,6 +116,11 @@ impl WorkspaceTrace {
     }
 
     #[cfg(target_os = "linux")]
+    pub fn invocation_id(&self) -> &str {
+        &self.invocation
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) fn started(&self) -> Instant {
         self.started
     }

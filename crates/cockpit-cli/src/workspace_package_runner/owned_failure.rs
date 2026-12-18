@@ -2,8 +2,9 @@
 mod deadline_tests;
 
 use super::progress::{
-    FailedTestObservation, matches_completed_fixture_terminal, matches_dispatch_failure_roster,
-    matches_dispatch_fixture_terminal, valid_failed_case, valid_fork_join_observation,
+    FailedTestObservation, matches_bin_capture_terminal, matches_completed_fixture_terminal,
+    matches_dispatch_failure_roster, matches_dispatch_fixture_terminal, valid_failed_case,
+    valid_fork_join_observation,
 };
 #[cfg(target_os = "linux")]
 use super::target_plan::TargetPlan;
@@ -172,6 +173,25 @@ fn valid_fixture_detail(
 ) -> bool {
     observation.is_none_or(|obs| {
         obs.fixture_detail.as_ref().is_none_or(|detail| {
+            if let super::progress::fixture_assertion::FixtureDetail::BinCaptureMarkers(markers) =
+                detail
+            {
+                return matches_bin_capture_terminal(
+                    id,
+                    Some(reason),
+                    timed_out,
+                    exit_code,
+                    signal,
+                ) && obs.fixture_failure_stage.is_none()
+                    && markers.valid();
+            }
+            if matches!(detail,
+                super::progress::fixture_assertion::FixtureDetail::CrossWiFixtureStage(
+                    cockpit_cli::cross_wi_acceptance::refusal_diagnostic::FixtureFailureStage::RefusalConfirmed
+                )
+            ) && obs.cross_wi_refusal.is_none() {
+                return false;
+            }
             matches_completed_fixture_terminal(timed_out, Some(reason), exit_code, signal, obs)
                 && obs
                     .reported_failed_case
@@ -550,11 +570,180 @@ mod tests {
         fixture_observations::exact_marker_rejections_and_peer_call_custody();
         fixture_observations::dispatch_multifailure_retains_original_custody();
         dispatch_multi_failure_is_bounded_and_requires_original_terminal();
+        bin_capture_flags_are_not_completion_evidence();
+        bin_observer_frames_bind_only_the_current_capture();
+        cross_wi_stage_requires_the_current_named_outer_failure();
         #[cfg(target_os = "linux")]
         {
             deadline_tests::completed_case_and_aggregate_deadline_are_both_retained();
             deadline_tests::no_incomplete_cancelled_or_unbound_row_can_be_a_completed_failure();
         }
+    }
+
+    fn cross_wi_stage_requires_the_current_named_outer_failure() {
+        use super::super::progress::{CompletedFailureCapture, failure_observation};
+        use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{
+            CASE, Fixture, FixtureFailureStage, GROUP, Phase, RefusalDiagnostic, RefusalKind,
+        };
+        let closed = format!(
+            "running 1 test\ntest {CASE} ... FAILED\n\nfailures:\n\n---- {CASE} stdout ----\n\nopaque\n\nfailures:\n    {CASE}\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n"
+        );
+        let frame = FixtureFailureStage::ReceiptValidation.frame().unwrap();
+        let confirm = FixtureFailureStage::RefusalConfirmed.frame().unwrap();
+        let collect = |group: &str, timed_out, signal, stdout: &str, stderr: &str| {
+            let mut obs = failure_observation(stdout, stderr);
+            obs.attach_known_failure_details(CompletedFailureCapture {
+                group,
+                reason: Some(GroupFailureReason::CommandFailed),
+                timed_out,
+                exit_code: Some(101),
+                signal,
+                stdout,
+                stderr,
+            });
+            serde_json::to_value(obs).unwrap()["fixtureDetail"].clone()
+        };
+        assert_eq!(
+            collect(GROUP, false, None, &closed, &frame)["value"],
+            "receipt_validation"
+        );
+        let absent = Value::Null;
+        assert_eq!(collect(GROUP, false, Some(9), &closed, &frame), absent);
+        assert_eq!(collect(GROUP, true, None, &closed, &frame), absent);
+        assert_eq!(
+            collect("foreign/test/group", false, None, &closed, &frame),
+            absent
+        );
+        assert_eq!(collect(GROUP, false, None, &closed, &confirm), absent);
+        let old = RefusalDiagnostic {
+            fixture: Fixture::Ordinary,
+            phase: Phase::Initial,
+            kind: RefusalKind::UnknownOnly,
+        };
+        let with_old = closed.replace("opaque", &old.test_frame());
+        assert_eq!(
+            collect(GROUP, false, None, &with_old, &confirm)["value"],
+            "refusal_confirmed"
+        );
+        let row = json!({
+            "phase":"group","id":GROUP,"timed_out":false,"reason":"command_failed","exit_code":101,"signal":null,
+            "test_observation":{
+                "cargoFinishedMs":u64::MAX,"libtestFinishedMs":u64::MAX,"reportedFailedCase":CASE,
+                "crossWiRefusal":old,"fixtureDetail":{"kind":"cross_wi_fixture_stage","value":"refusal_confirmed"}
+            }
+        });
+        let bytes = serde_json::to_string(&row).unwrap();
+        assert!(bytes.len() <= MAX_DETAIL_BYTES);
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{bytes}")).is_some());
+        for bad in [
+            String::new(),
+            frame.trim_end().into(),
+            format!("{frame}{frame}"),
+            frame.replace("receipt_validation", "secret/marker"),
+        ] {
+            assert_eq!(collect(GROUP, false, None, &closed, &bad), absent);
+        }
+        for bad in [
+            closed.replace("opaque", "running 1 test\ninner payload"),
+            closed.replace(CASE, "foreign_case"),
+            format!("{closed}{closed}"),
+            closed.replace("opaque", frame.trim_end()),
+        ] {
+            assert_eq!(collect(GROUP, false, None, &bad, &frame), absent);
+        }
+    }
+
+    fn bin_observer_frames_bind_only_the_current_capture() {
+        use super::super::progress::{CompletedFailureCapture, failure_observation};
+        let group = "cockpit-cli/bin/ai-cockpit";
+        let binding = format!("sha256:{}", "9".repeat(64));
+        let other = format!("sha256:{}", "a".repeat(64));
+        let entry = format!("COCKPIT_BIN_OBSERVER_V1:{binding}:enter\n");
+        let terminal =
+            |token: &str, result: &str| format!("COCKPIT_BIN_OBSERVER_V1:{token}:{result}\n");
+        let ok = terminal(&binding, "nonzero");
+        let io = terminal(&binding, "status_io");
+        let mismatched = terminal(&other, "nonzero");
+        for (stdout, stderr, expected) in [
+            ("", "".into(), "missing"),
+            ("", entry.clone(), "return_unobserved"),
+            ("", format!("{entry}{ok}"), "returned_nonzero"),
+            ("", format!("{entry}{io}"), "status_io_unknown"),
+            ("", format!("{entry}{mismatched}"), "withheld"),
+            ("", format!("{entry}{ok}{ok}"), "withheld"),
+            ("", format!("{ok}{entry}"), "withheld"),
+            ("", format!("{entry}{}", ok.trim_end()), "withheld"),
+            (ok.as_str(), format!("{entry}{ok}"), "withheld"),
+        ] {
+            let mut observation = failure_observation(stdout, &stderr);
+            observation.attach_known_failure_details(CompletedFailureCapture {
+                group,
+                reason: Some(GroupFailureReason::CommandFailed),
+                timed_out: false,
+                exit_code: Some(101),
+                signal: None,
+                stdout,
+                stderr: &stderr,
+            });
+            observation.attach_owned_bin_observer(stdout, &stderr, &binding);
+            let wire = serde_json::to_string(&observation).unwrap();
+            let value: Value = serde_json::from_str(&wire).unwrap();
+            assert_eq!(value["fixtureDetail"]["value"]["observer"], expected);
+            assert!(!wire.contains(&binding));
+        }
+    }
+
+    fn bin_capture_flags_are_not_completion_evidence() {
+        use super::super::progress::{CompletedFailureCapture, failure_observation};
+        let group = "cockpit-cli/bin/ai-cockpit";
+        let stdout = "test result: FAILED. 0 passed; finished in invalid\n";
+        let stderr = "Finished `test` profile no time\nRunning uncertain\n";
+        let collect = |group, timed_out, exit_code, signal, stdout, stderr| {
+            let mut obs = failure_observation(stdout, stderr);
+            obs.attach_known_failure_details(CompletedFailureCapture {
+                group,
+                reason: Some(GroupFailureReason::CommandFailed),
+                timed_out,
+                exit_code,
+                signal,
+                stdout,
+                stderr,
+            });
+            serde_json::to_value(obs).unwrap()
+        };
+        let value = collect(group, false, Some(101), None, stdout, stderr);
+        assert_eq!(
+            value["fixtureDetail"],
+            json!({"kind":"bin_capture_markers", "value":{
+                "cargoFinished":"one_invalid", "running":"one_unverified", "libtestFooter":"one_invalid"
+            }})
+        );
+        assert_eq!(
+            collect(group, false, Some(101), None, "", "")["fixtureDetail"]["value"],
+            json!({
+                "cargoFinished":"absent", "running":"absent", "libtestFooter":"absent"
+            })
+        );
+        let duplicate = format!("{stderr}{stderr}");
+        assert_eq!(
+            collect(group, false, Some(101), None, stdout, &duplicate)["fixtureDetail"]["value"]["running"],
+            "multiple"
+        );
+        for (target, timed_out, rc, signal) in [
+            (group, true, Some(101), None),
+            (group, false, Some(101), Some(9)),
+            (group, false, Some(0), None),
+            ("foreign/bin/name", false, Some(101), None),
+        ] {
+            assert!(
+                collect(target, timed_out, rc, signal, stdout, stderr)["fixtureDetail"].is_null()
+            );
+        }
+        let mut row = json!({"phase":"group","id":group,"reason":"command_failed","timed_out":false,
+            "exit_code":101,"signal":null,"test_observation":value});
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).is_some());
+        row["test_observation"]["fixtureDetail"]["value"]["running"] = json!("one_valid");
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).is_none());
     }
 
     fn dispatch_multi_failure_is_bounded_and_requires_original_terminal() {

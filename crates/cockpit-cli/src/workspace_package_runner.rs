@@ -330,6 +330,8 @@ struct ExecutionContext<'a> {
     repository: &'a Path,
     host: &'a str,
     release_source: Option<ReleaseSourceWorkspaceProfile>,
+    #[cfg(target_os = "linux")]
+    bin_observer_invocation: Option<&'a str>,
     cargo_runner_config: &'a str,
     groups: &'a [TestGroup],
     workers: usize,
@@ -734,6 +736,11 @@ fn execute_inner_until(
         repository: &repository,
         host: &host,
         release_source,
+        #[cfg(target_os = "linux")]
+        bin_observer_invocation: ownership
+            .as_ref()
+            .and_then(|owner| owner.boundary_trace.as_ref())
+            .map(cockpit_verification::workspace_trace::WorkspaceTrace::invocation_id),
         cargo_runner_config: &cargo_runner_config,
         groups: &target_plan.groups,
         workers,
@@ -932,6 +939,10 @@ fn execute_inner_until(
                     stdout,
                     stderr,
                 });
+                #[cfg(target_os = "linux")]
+                if let Some(invocation) = execution_context.bin_observer_invocation {
+                    observation.attach_owned_bin_observer(stdout, stderr, invocation);
+                }
                 Some(observation)
             })
         } else {
@@ -1761,6 +1772,15 @@ fn execution_commands(
                 command = command.with_dependencies(previous_batch.clone());
             }
             let mut environment = release_cargo_environment(context.release_source);
+            #[cfg(target_os = "linux")]
+            if group.id == progress::AI_COCKPIT_BIN
+                && let Some(invocation) = context.bin_observer_invocation
+            {
+                environment.push((
+                    crate::process_observer_test_runner::BIN_OBSERVER_INVOCATION_ENV.into(),
+                    invocation.into(),
+                ));
+            }
             if context.release_source.is_some() {
                 environment.extend(
                     crate::native_gate_execution::registered_test_environment::git_test_configuration(),
@@ -2619,6 +2639,8 @@ mod hosted_package_coverage_tests {
             repository: Path::new("."),
             host: "x86_64-unknown-linux-gnu",
             release_source: None,
+            #[cfg(target_os = "linux")]
+            bin_observer_invocation: None,
             cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
             groups: &groups,
             workers: 2,

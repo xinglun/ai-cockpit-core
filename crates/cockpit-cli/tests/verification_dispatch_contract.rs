@@ -173,6 +173,25 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(reply.stdout).unwrap()
 }
 
+struct SiblingUnwind {
+    scenario: usize,
+    stage: &'static str,
+}
+
+impl Drop for SiblingUnwind {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr().lock(),
+                format_args!(
+                    "COCKPIT_DISPATCH_SIBLING_V1:{}:{}\n",
+                    self.scenario, self.stage
+                ),
+            );
+        }
+    }
+}
+
 #[test]
 fn real_dispatcher_requires_owner_main_exact_sha_and_native_case() {
     let temp = tempfile::tempdir().unwrap();
@@ -213,7 +232,11 @@ fn real_dispatcher_requires_owner_main_exact_sha_and_native_case() {
         (Some(("REQUEST_EXACT", "pkg::*")), false),
         (Some(("REQUEST_PLATFORM", "unknown")), false),
     ];
-    for (overridden, admitted) in cases {
+    for (scenario, (overridden, admitted)) in cases.into_iter().enumerate() {
+        let mut phase = SiblingUnwind {
+            scenario,
+            stage: "process_output",
+        };
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cockpit-verification-dispatch"));
         cmd.arg("admit")
             .env("CONTROLLER_ROOT", &fixture)
@@ -242,6 +265,11 @@ fn real_dispatcher_requires_owner_main_exact_sha_and_native_case() {
             cmd.env(key, value);
         }
         let result = cmd.output().unwrap();
+        phase.stage = match result.status.code() {
+            Some(0) => "status_zero",
+            Some(_) => "status_nonzero",
+            None => "status_no_code",
+        };
         assert_eq!(
             result.status.success(),
             admitted,
@@ -249,6 +277,7 @@ fn real_dispatcher_requires_owner_main_exact_sha_and_native_case() {
             String::from_utf8_lossy(&result.stderr)
         );
         if !admitted {
+            phase.stage = "refusal_marker";
             assert!(String::from_utf8_lossy(&result.stderr).contains("dispatch_not_admitted"));
         }
     }
@@ -293,7 +322,8 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
         Setup,
         Git,
         Invocation,
-        PositiveDispatch,
+        PositiveDispatchStatus,
+        PositiveDispatchMarker,
         PositiveReceipt,
         ForeignIdentity,
         UnwitnessedBranch,
@@ -319,7 +349,12 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
                 Self::Setup => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:setup\n",
                 Self::Git => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:git\n",
                 Self::Invocation => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:invocation\n",
-                Self::PositiveDispatch => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_dispatch\n",
+                Self::PositiveDispatchStatus => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_dispatch_status\n"
+                }
+                Self::PositiveDispatchMarker => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_dispatch_marker\n"
+                }
                 Self::PositiveReceipt => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_receipt\n",
                 Self::ForeignIdentity => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:foreign_identity\n",
                 Self::UnwitnessedBranch => {
@@ -505,13 +540,14 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
 
     fixture_phase.0 = FixtureStage::Invocation;
     let (good, good_dir, marker) = invoke("good", &first_candidate, "registered_selector");
-    fixture_phase.0 = FixtureStage::PositiveDispatch;
+    fixture_phase.0 = FixtureStage::PositiveDispatchStatus;
     assert!(
         good.status.success(),
         "stdout={:?}; stderr={:?}",
         String::from_utf8_lossy(&good.stdout),
         String::from_utf8_lossy(&good.stderr)
     );
+    fixture_phase.0 = FixtureStage::PositiveDispatchMarker;
     assert_eq!(marker, "diagnostic_available=true\n");
     fixture_phase.0 = FixtureStage::PositiveReceipt;
     let diagnostic = good_dir.join("verification-ci-diagnostic.json");

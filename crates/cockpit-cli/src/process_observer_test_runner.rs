@@ -191,8 +191,120 @@ fn launches_nested_cargo_tests(executable_name: &str, arguments: &[OsString]) ->
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BinObserverBoundary {
+    Missing,
+    Withheld,
+    ReturnUnobserved,
+    ReturnedSuccess,
+    ReturnedNonzero,
+    ReturnedWithoutCode,
+    StatusIoUnknown,
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const BIN_OBSERVER_INVOCATION_ENV: &str =
+    "AI_COCKPIT_BIN_OBSERVER_DIAGNOSTIC_INVOCATION";
+#[cfg(any(target_os = "linux", test))]
+const BIN_OBSERVER_PREFIX: &str = "COCKPIT_BIN_OBSERVER_V1:";
+
+#[cfg(any(target_os = "linux", test))]
+fn valid_bin_invocation(invocation: &str) -> bool {
+    invocation.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn bin_observer_scope(command: &mut Command, test_executable: &OsStr) -> Option<String> {
+    let from_owner = std::env::var_os(BIN_OBSERVER_INVOCATION_ENV)?;
+    command.env_remove(BIN_OBSERVER_INVOCATION_ENV);
+    let invocation = from_owner.into_string().ok()?;
+    let hash = Path::new(test_executable)
+        .file_name()?
+        .to_str()?
+        .strip_prefix("ai_cockpit-")?;
+    (hash.len() == 16
+        && hash.bytes().all(|x| x.is_ascii_hexdigit())
+        && valid_bin_invocation(&invocation))
+    .then_some(invocation)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn observer_frame(invocation: &str, event: &str) {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "{BIN_OBSERVER_PREFIX}{invocation}:{event}"
+    );
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn bin_observer_boundary(
+    stdout: &str,
+    stderr: &str,
+    invocation: &str,
+) -> BinObserverBoundary {
+    use BinObserverBoundary::*;
+    if !valid_bin_invocation(invocation)
+        || stdout
+            .lines()
+            .any(|row| row.starts_with(BIN_OBSERVER_PREFIX))
+    {
+        return Withheld;
+    }
+    let mut lines = stderr
+        .split_inclusive('\n')
+        .filter_map(|row| row.strip_prefix(BIN_OBSERVER_PREFIX));
+    let Some(start) = lines.next() else {
+        return Missing;
+    };
+    if bin_observer_event(start, invocation) != Some("enter") {
+        return Withheld;
+    }
+    match (lines.next(), lines.next()) {
+        (None, None) => ReturnUnobserved,
+        (Some(row), None) => match bin_observer_event(row, invocation) {
+            Some("success") => ReturnedSuccess,
+            Some("nonzero") => ReturnedNonzero,
+            Some("without_code") => ReturnedWithoutCode,
+            Some("status_io") => StatusIoUnknown,
+            _ => Withheld,
+        },
+        _ => Withheld,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn bin_observer_event<'a>(row: &'a str, invocation: &str) -> Option<&'a str> {
+    row.strip_prefix(invocation)?
+        .strip_prefix(':')?
+        .strip_suffix('\n')
+}
+
 fn run_observed_child(command: &mut Command, test_executable: &std::ffi::OsStr) -> i32 {
-    match command.status() {
+    #[cfg(any(target_os = "linux", test))]
+    let invocation = bin_observer_scope(command, test_executable);
+    #[cfg(any(target_os = "linux", test))]
+    if let Some(invocation) = &invocation {
+        observer_frame(invocation, "enter");
+    }
+    let observed = command.status();
+    #[cfg(any(target_os = "linux", test))]
+    if let Some(invocation) = &invocation {
+        let event = match &observed {
+            Ok(status) if status.success() => "success",
+            Ok(status) if status.code().is_some() => "nonzero",
+            Ok(_) => "without_code",
+            Err(_) => "status_io",
+        };
+        observer_frame(invocation, event);
+    }
+    match observed {
         Ok(status) => process_exit_code(status),
         Err(error) => {
             let error = match error.kind() {
