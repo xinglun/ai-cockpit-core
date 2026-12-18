@@ -196,12 +196,12 @@ fn source(lane: &Lane, tools: &Tools) -> Result<Value> {
     Ok(verified)
 }
 
-fn proof_pins(report: &Value, root: &Path) -> Result<(PathBuf, String)> {
+fn proof_pins(report: &Value, root: &Path, rustup_digest: &str) -> Result<(PathBuf, String)> {
     let items = report["tools"]
         .as_array()
         .context("missing proof tool facts")?;
     ensure!(
-        items.len() == 4,
+        items.len() == 5,
         "incomplete pinned Release proof tool stage"
     );
     let mut seen = std::collections::BTreeSet::new();
@@ -211,7 +211,11 @@ fn proof_pins(report: &Value, root: &Path) -> Result<(PathBuf, String)> {
         let sha = required(item, "sha256")?;
         let path = PathBuf::from(required(item, "path")?);
         ensure!(
-            matches!(id, "verus" | "z3" | "proofCargo" | "proofRustc")
+            matches!(
+                id,
+                "verus" | "z3" | "proofCargo" | "proofRustc" | "proofRustup"
+            ) && (id != "proofRustup"
+                || (path == root.join("rustup-bin/rustup") && sha == rustup_digest))
                 && seen.insert(id)
                 && path.starts_with(root)
                 && format!("sha256:{}", Lane::digest(&path)?) == sha,
@@ -238,7 +242,7 @@ fn proofs(lane: &Lane, tools: &Tools) -> Result<Value> {
         !rustup.starts_with(&lane.source) && !rustup.starts_with(&lane.controller),
         "foreign Rustup in Release proof staging"
     );
-    let rustup_digest = Lane::digest(&rustup)?;
+    let rustup_digest = format!("sha256:{}", Lane::digest(&rustup)?);
     let mut stage = lane.command(&tool, &lane.source)?;
     stage
         .env(
@@ -251,7 +255,9 @@ fn proofs(lane: &Lane, tools: &Tools) -> Result<Value> {
         )
         .arg("--stage-release-tests-proof-tools")
         .arg(&tool_root)
-        .arg(lane.expires.to_string());
+        .arg(lane.expires.to_string())
+        .arg(&rustup)
+        .arg(&rustup_digest);
     let prepared: Value = serde_json::from_slice(
         &lane.capture(stage, "pinned Verus/solver/private toolchain provisioning")?,
     )?;
@@ -261,10 +267,10 @@ fn proofs(lane: &Lane, tools: &Tools) -> Result<Value> {
             && prepared["providerVerified"] == false
             && required(&prepared, "toolRoot")?
                 == tool_root.to_str().context("invalid proof root")?
-            && Lane::digest(&rustup)? == rustup_digest,
+            && format!("sha256:{}", Lane::digest(&rustup)?) == rustup_digest,
         "unexpected Release proof tool staging receipt"
     );
-    let (verus, digest) = proof_pins(&prepared, &tool_root)?;
+    let (verus, digest) = proof_pins(&prepared, &tool_root, &rustup_digest)?;
     let mut schedule = lane.command(&tool, &lane.source)?;
     schedule.arg("--describe-release-tests-proof-schedule");
     let schedule: Value = serde_json::from_slice(
@@ -285,12 +291,17 @@ fn proofs(lane: &Lane, tools: &Tools) -> Result<Value> {
         required(&lane.scope, "manifestDigest")?,
         required(&lane.scope, "lockDigest")?,
     ]));
-    argv.extend([path_arg(&verus), path_arg(&tool_root), digest.into()]);
+    argv.extend([
+        path_arg(&verus),
+        path_arg(&tool_root),
+        digest.into(),
+        rustup_digest.clone().into(),
+    ]);
     command.args(argv);
     let observed: Value = serde_json::from_slice(
         &lane.capture(command, "complete registered Release Verus phases")?,
     )?;
-    proof_pins(&prepared, &tool_root)?;
+    proof_pins(&prepared, &tool_root, &rustup_digest)?;
     ensure!(
         formal_digest == Lane::digest(&tool)?
             && same_component(lane, &observed)

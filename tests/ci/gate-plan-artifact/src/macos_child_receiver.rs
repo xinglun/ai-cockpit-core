@@ -122,6 +122,105 @@ fn expect(plan: &Value, mode: &str) -> Result<BTreeMap<Key, String>> {
     Ok(expected)
 }
 
+fn checked_identity(
+    plan: &Value,
+    mode: &str,
+    expected: &BTreeMap<Key, String>,
+    item: &Value,
+) -> Result<Key> {
+    for field in ["parent", "run", "attempt", "candidate"] {
+        ensure!(
+            item[field] == plan[field],
+            "Mac observation identity differs: {field}"
+        );
+    }
+    ensure!(item["kind"] == mode, "Mac observation mode differs");
+    let id = key(&item["identity"])?;
+    let sha = expected.get(&id).context("unexpected Mac child identity")?;
+    ensure!(
+        item["program_sha256"].as_str() == Some(sha.as_str()),
+        "unexpected Mac child fingerprint"
+    );
+    Ok(id)
+}
+
+fn arm_lane_diagnostic(
+    lane: &str,
+    path: &Path,
+    raw: &[u8],
+    plan: &Value,
+    mode: &str,
+    expected: &BTreeMap<Key, String>,
+    exit: i32,
+    observed: Option<&[Value]>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    if !matches!(
+        (lane, mode),
+        ("libraries" | "harness-a" | "harness-b", "native") | ("rustdoc", "rustdoc")
+    ) {
+        return Ok(());
+    }
+    let ids = expected
+        .iter()
+        .enumerate()
+        .map(|(idx, (key, hash))| (key, (idx + 1, hash)))
+        .collect::<BTreeMap<_, _>>();
+    let mut rows = BTreeMap::<Key, (usize, Option<(&str, i64)>)>::new();
+    let mut invalid = 0;
+    for item in observed.unwrap_or_default() {
+        let terminal = match (item.get("code"), item.get("signal")) {
+            (Some(code), Some(Value::Null)) => code.as_i64()
+                .filter(|value| (0..=255).contains(value))
+                .map(|value| ("exit", value)),
+            (Some(Value::Null), Some(signal)) => signal.as_i64()
+                .filter(|value| (1..=64).contains(value))
+                .map(|value| ("signal", value)),
+            _ => None,
+        };
+        if let Ok(id) = checked_identity(plan, mode, expected, item) {
+            let row = rows.entry(id).or_insert((0, terminal));
+            row.0 += 1;
+        } else {
+            invalid += 1;
+        }
+    }
+    let mut matched = 0;
+    let mut failures = 0;
+    let mut selected = None;
+    for (id, (count, terminal)) in &rows {
+        let Some((kind, value)) = terminal.filter(|_| *count == 1) else {
+            invalid += count;
+            continue;
+        };
+        matched += 1;
+        if kind == "signal" || value != 0 {
+            failures += 1;
+            if selected.is_none() {
+                let (ordinal, hash) = ids[id];
+                let safe = |name: &str| !name.is_empty() && name.len() <= 128
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+                let package = if safe(&id.0) { id.0.as_str() } else { "unpublished" };
+                let target = if safe(&id.1) { id.1.as_str() } else { "unpublished" };
+                selected = Some((ordinal, package, target, hash.as_str(), kind, value));
+            }
+        }
+    }
+    let (ordinal, package, target, binary, kind, value) =
+        selected.unwrap_or((0, "none", "none", "none", "unknown", 0));
+    let collection = if observed.is_some() { "complete" } else { "unavailable" };
+    let received = observed.map_or(0, <[Value]>::len);
+    let plan_sha = hex::encode(Sha256::digest(raw));
+    let path = path.with_file_name(format!("{lane}.arm-evidence"));
+    let mut wire = File::create_new(path)?;
+    writeln!(
+        wire,
+        "mac_arm_lane lane={lane} collection={collection} cargo_wrapper_exit={exit} planned={} received={received} matched={matched} invalid={invalid} failed={failures} ordinal={ordinal} package={package} target={target} binary={binary} terminal={kind} value={value} plan={plan_sha} formal=false complete=false",
+        expected.len(),
+    )?;
+    Ok(())
+}
+
 fn check(
     plan: &Value,
     mode: &str,
@@ -130,19 +229,7 @@ fn check(
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     for item in observed {
-        for field in ["parent", "run", "attempt", "candidate"] {
-            ensure!(
-                item[field] == plan[field],
-                "Mac observation identity differs: {field}"
-            );
-        }
-        ensure!(item["kind"] == mode, "Mac observation mode differs");
-        let id = key(&item["identity"])?;
-        let sha = expected.get(&id).context("unexpected Mac child identity")?;
-        ensure!(
-            item["program_sha256"].as_str() == Some(sha.as_str()),
-            "unexpected Mac child fingerprint"
-        );
+        let id = checked_identity(plan, mode, expected, &item)?;
         ensure!(seen.insert(id), "duplicate Mac child completion");
         ensure!(
             item["code"].as_i64() == Some(0) && item.get("signal").is_some_and(Value::is_null),
@@ -207,6 +294,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     };
     let raw = super::macos_lane_receipt::read(&template)?;
     let mut plan = read_json(raw.as_slice(), PLAN_LIMIT)?;
+    let diagnostic = receipt_args.as_ref().map(|(lane, _, path)| (lane.clone(), path.clone()));
     let pending = receipt_args
         .map(|(lane, inventory, path)| {
             super::macos_lane_receipt::Pending::new(lane, &inventory, path, &plan, &raw)
@@ -244,6 +332,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
         .args(&command)
         .env("COCKPIT_MAC_CHILD_PLAN", &plan_path)
         .env("COCKPIT_MAC_CHILD_SOCKET", &socket)
+        .env_remove("COCKPIT_MAC_ARM_LANE_DIAGNOSTIC")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -293,7 +382,14 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
     let exit = super::no_warnings::finish_spawned_command(child, false, None);
     done.store(true, Ordering::Release);
-    let observed = match receiver.join() {
+    let collection = receiver.join();
+    if let Some((lane, path)) = diagnostic
+        && env::var_os("COCKPIT_MAC_ARM_LANE_DIAGNOSTIC").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        let rows = collection.as_ref().ok().and_then(|result| result.as_ref().ok()).map(Vec::as_slice);
+        let _ = arm_lane_diagnostic(&lane, &path, &raw, &plan, mode, &expected, exit, rows);
+    }
+    let observed = match collection {
         Ok(Ok(observed)) => observed,
         result => {
             super::ci_failure_record::record(
