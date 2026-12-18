@@ -59,12 +59,9 @@ fn stage_reviewed_tools(args: impl Iterator<Item = OsString>) -> Result<Value> {
         "this test-only proof tool stage requires native x86_64 GNU/Linux"
     );
     let values = args.collect::<Vec<_>>();
-    let [scratch, approved_until, rustup_source, rustup_sha] = values.as_slice() else {
-        bail!("expected private scratch, approved expiry and independent Rustup path/digest");
+    let [scratch, approved_until] = values.as_slice() else {
+        bail!("expected a private empty tool directory and the approved expiry");
     };
-    let rustup_sha = rustup_sha
-        .to_str()
-        .context("approved Rustup digest not UTF-8")?;
     let scratch = PathBuf::from(scratch);
     let expires = approved_until
         .to_str()
@@ -92,18 +89,13 @@ fn stage_reviewed_tools(args: impl Iterator<Item = OsString>) -> Result<Value> {
         );
     }
     let deadline = Deadline::after(remaining.min(Duration::from_secs(900)));
-    let rustup = proof_rustup::stage(&scratch, Path::new(rustup_source), rustup_sha)?;
-    let executable = provision_with_rustup(&scratch, &LINUX, deadline, &rustup)?;
-    proof_rustup::validate(&scratch, rustup_sha)?;
+    let executable = provision(&scratch, &LINUX, deadline)?;
     let bin = scratch
         .join("rustup/toolchains")
         .join(toolchain(&LINUX))
         .join("bin");
-    proof_rustup::require_installed(&scratch, &rustup, &LINUX, &bin, deadline)?;
-    proof_rustup::validate(&scratch, rustup_sha)?;
     let paths = [
         ("verus", executable.clone()),
-        ("proofRustup", rustup),
         ("z3", executable.with_file_name("z3")),
         ("proofCargo", bin.join("cargo")),
         ("proofRustc", bin.join("rustc")),

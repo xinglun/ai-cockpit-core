@@ -7,7 +7,6 @@ use terminal_ledger::{Ledger, Row};
 struct ManagedVerificationTool<'a> {
     executable: &'a Path,
     tool_root: &'a Path,
-    rustup_digest: &'a str,
 }
 
 fn observe_actual_registered_proofs(
@@ -47,10 +46,6 @@ fn observe_actual_registered_proofs(
 
     let tools = observe_local_proof_tools(tool, deadline)?;
     let tool_path = std::env::join_paths([
-        tools
-            .rustup
-            .parent()
-            .context("private proof Rustup parent")?,
         tools.rust_bin.as_path(),
         Path::new("/usr/bin"),
         Path::new("/bin"),
@@ -107,7 +102,6 @@ fn observe_actual_registered_proofs(
 #[derive(Debug, PartialEq, Eq)]
 struct ObservedLocalProofTools {
     rust_bin: PathBuf,
-    rustup: PathBuf,
     verifier: String,
     solver: PathBuf,
     solver_digest: String,
@@ -171,11 +165,8 @@ fn observe_local_proof_tools(
     };
     check_version(&cargo, "cargo")?;
     check_version(&rustc, "rustc")?;
-    let rustup = proof_rustup::validate(tool.tool_root, tool.rustup_digest)?;
-    proof_rustup::require_installed(tool.tool_root, &rustup, &LINUX, &rust_bin, deadline)?;
     Ok(ObservedLocalProofTools {
         rust_bin,
-        rustup,
         verifier,
         solver,
         solver_digest,
@@ -194,7 +185,6 @@ struct LocalArguments {
     executable: PathBuf,
     tool_root: PathBuf,
     executable_digest: String,
-    rustup_digest: String,
 }
 
 impl LocalArguments {
@@ -210,7 +200,6 @@ impl LocalArguments {
             executable,
             tool_root,
             executable_digest,
-            rustup_digest,
         ] = args.as_slice()
         else {
             bail!(
@@ -233,7 +222,6 @@ impl LocalArguments {
             executable: PathBuf::from(executable),
             tool_root: PathBuf::from(tool_root),
             executable_digest: text(executable_digest)?,
-            rustup_digest: text(rustup_digest)?,
         };
         ensure!(
             [&requested.base, &requested.head, &requested.tree]
@@ -242,8 +230,7 @@ impl LocalArguments {
                 && [
                     &requested.manifest,
                     &requested.lock,
-                    &requested.executable_digest,
-                    &requested.rustup_digest,
+                    &requested.executable_digest
                 ]
                 .iter()
                 .all(|digest| {
@@ -360,7 +347,6 @@ fn observe_local(args: impl Iterator<Item = std::ffi::OsString>) -> Result<(bool
     let tool = ManagedVerificationTool {
         executable: &scope.executable,
         tool_root: &scope.tool_root,
-        rustup_digest: &scope.rustup_digest,
     };
     let ledger = observe_actual_registered_proofs(
         &scope.source,
@@ -436,111 +422,4 @@ fn tests_only_owner_is_not_a_formal_entry_and_preserves_release_proof_selection(
     let rows = ledger.into_rows();
     assert!(matches!(rows[0].1, Row::Failed("no terminal")));
     assert!(matches!(rows[1].1, Row::NotRun("earlier proof rejected")));
-}
-
-#[test]
-fn stock_proof_arguments_require_approved_rustup_digest() {
-    let object = "a".repeat(40);
-    let pin = format!("sha256:{}", "b".repeat(64));
-    let caller = [
-        "/candidate",
-        &object,
-        &object,
-        &object,
-        &pin,
-        &pin,
-        "/proof/verus",
-        "/proof",
-        &pin,
-        &pin,
-    ];
-    assert!(LocalArguments::parse(caller.into_iter().map(Into::into)).is_ok());
-    assert!(LocalArguments::parse(caller[..9].iter().copied().map(Into::into)).is_err());
-    assert!(
-        LocalArguments::parse(
-            caller[..9]
-                .iter()
-                .copied()
-                .chain(["unbound"])
-                .map(Into::into)
-        )
-        .is_err()
-    );
-}
-
-pub(super) fn run_cleanup_marker_witness(args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
-    match observe_cleanup_marker_witness(args) {
-        Ok(value) => { println!("{value}"); 0 }
-        Err(_) => { eprintln!("cleanup_marker_witness_withheld"); 2 }
-    }
-}
-
-fn observe_cleanup_marker_witness(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Value> {
-    let scope = LocalArguments::parse(args)?;
-    let deadline = Deadline::after(std::time::Duration::from_secs(120));
-    check_local_scope(&scope, deadline)?;
-    let tool = ManagedVerificationTool {
-        executable: &scope.executable,
-        tool_root: &scope.tool_root,
-        rustup_digest: &scope.rustup_digest,
-    };
-    let git = isolated_git;
-    let files = bind_source_until_with(&scope.source, &scope.head, deadline, &git)?;
-    let manifest = exact_source_file(&scope.source, MANIFEST)?;
-    ensure!(format!("sha256:{:x}", Sha256::digest(&manifest)) == scope.manifest);
-    let roots = committed_proof_roots_until_with(&scope.source, &scope.head, deadline, &git)?;
-    run::validate_bound_proof_registration_with_roots(&scope.source, &files, &serde_json::from_slice(&manifest)?, &roots)?;
-    let tools = observe_local_proof_tools(&tool, deadline)?;
-    let tool_path = env::join_paths([
-        tools.rustup.parent().context("private proof Rustup parent")?,
-        tools.rust_bin.as_path(), Path::new("/usr/bin"), Path::new("/bin"),
-    ])?;
-    let mut rows = Vec::new();
-    for (id, proof) in selected_proofs(Route::Release, None) {
-        if !matches!(id, "ordinaryCleanupApplyBinding" | "startCleanupDiscovery") {
-            continue;
-        }
-        for phase in proof_schedule::required_phases(proof) {
-            let mut command = Command::new(tool.executable);
-            command.env_clear().env("PATH", &tool_path).env("HOME", tool.tool_root)
-                .env("CARGO_NET_OFFLINE", "true").env("CARGO", tools.rust_bin.join("cargo"))
-                .env("RUSTC", tools.rust_bin.join("rustc")).env("VERUS_Z3_PATH", &tools.solver);
-            isolated_rust(&mut command, tool.tool_root);
-            command.current_dir(&scope.source).env("RUSTUP_TOOLCHAIN", toolchain(&LINUX))
-                .args(proof_arguments(phase.proof.path, phase.cfg));
-            let alternative = match (id, phase.name) {
-                ("ordinaryCleanupApplyBinding", "negative") => Some("assert(bound || missing || changed_source || changed_revision || withdrawn.1)"),
-                ("startCleanupDiscovery", "negativeExpiredCleanupObservation") => Some("assert(can_spawn || matches!(visit, PageVisit::Continue))"),
-                _ => None,
-            };
-            let (category, exit) = match capture(&mut command, phase.name, deadline) {
-                Err(_) => ("capture_withheld", None),
-                Ok(out) => {
-                    let exit = out.status.code();
-                    let stock = validated_verifier_result(&out, phase.is_negative(), &LINUX, phase.proof).is_ok();
-                    let category = if stock {
-                        "stock_validated"
-                    } else if let Some(assertion) = alternative {
-                        let compared = ProofRegistration {
-                            path: phase.proof.path, positive: phase.proof.positive,
-                            negative: phase.proof.negative, assertion,
-                        };
-                        let diagnostic = String::from_utf8_lossy(&out.stderr);
-                        if phase.is_negative() && exit == Some(1)
-                            && !diagnostic.contains(phase.proof.assertion)
-                            && validated_verifier_result(&out, true, &LINUX, &compared).is_ok()
-                        { "stale_marker_only" } else { "rejected_other" }
-                    } else { "rejected_other" };
-                    (category, exit)
-                }
-            };
-            rows.push(json!({"id":id,"phase":phase.name,"category":category,"exit":exit}));
-        }
-    }
-    ensure!(rows.len() == 8);
-    check_local_scope(&scope, deadline)?;
-    ensure!(bind_source_until_with(&scope.source, &scope.head, deadline, &git)? == files);
-    ensure!(observe_local_proof_tools(&tool, deadline)? == tools);
-    Ok(json!({"kind":"cleanup_marker_diagnostic","source":scope.head,"tree":scope.tree,
-        "manifestDigest":scope.manifest,"formalAcceptance":false,"rows":rows}))
 }
