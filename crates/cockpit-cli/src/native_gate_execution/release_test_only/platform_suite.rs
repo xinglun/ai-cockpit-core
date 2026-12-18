@@ -171,7 +171,32 @@ pub(super) fn execute(
     };
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
-    let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
+    let invoke = || cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum);
+    #[cfg(target_os = "macos")]
+    let output = if mac {
+        match (
+            env::var("GITHUB_RUN_ID")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok()),
+            env::var("GITHUB_RUN_ATTEMPT")
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok()),
+        ) {
+            (Some(run), Some(attempt)) if run > 0 && attempt > 0 => mac_live_progress::watch(
+                scratch,
+                &request.head,
+                lane.target(),
+                run,
+                attempt,
+                invoke,
+            ),
+            _ => invoke(),
+        }
+    } else {
+        invoke()
+    }?;
+    #[cfg(not(target_os = "macos"))]
+    let output = invoke()?;
     if !mac
         && !output.status.success()
         && let Some(record) = output.status.code().and_then(
@@ -285,4 +310,129 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+#[cfg(target_os = "macos")]
+mod mac_live_progress {
+    use std::{
+        fs::{self, File, OpenOptions},
+        io::{self, Read},
+        os::unix::fs::OpenOptionsExt,
+        path::Path,
+        sync::mpsc::{self, RecvTimeoutError},
+        time::Duration,
+    };
+
+    const PHASES: [&str; 6] = [
+        "precompile",
+        "plan",
+        "scanner",
+        "roles",
+        "cleanup",
+        "aggregate",
+    ];
+    const MAX_RECORD: u64 = 48;
+    const MAX_ELAPSED_MS: u64 = 7_200_000;
+
+    fn record(
+        path: &Path,
+        leave: bool,
+        previous: u64,
+    ) -> io::Result<Option<(u64, &'static str, u8)>> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Mac progress record");
+        let handle = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let meta = handle.metadata()?;
+        if !meta.is_file() || meta.len() > MAX_RECORD {
+            return Err(invalid());
+        }
+        let mut payload = String::new();
+        File::take(handle, MAX_RECORD + 1).read_to_string(&mut payload)?;
+        if payload.len() as u64 != meta.len() {
+            return Err(invalid());
+        }
+        let (elapsed, result) = payload
+            .strip_suffix('\n')
+            .and_then(|line| line.split_once(' '))
+            .ok_or_else(invalid)?;
+        let elapsed = elapsed.parse::<u64>().map_err(|_| invalid())?;
+        if !(previous..=MAX_ELAPSED_MS).contains(&elapsed) {
+            return Err(invalid());
+        }
+        let (class, code) = match (leave, result) {
+            (false, "enter") => ("enter", 0),
+            (true, "error") => ("error", 0),
+            (true, result) => ("exit", result.parse::<u8>().map_err(|_| invalid())?),
+            _ => return Err(invalid()),
+        };
+        Ok(Some((elapsed, class, code)))
+    }
+
+    pub(super) fn watch<T>(
+        scratch: &Path,
+        candidate: &str,
+        target: &str,
+        run: u64,
+        attempt: u32,
+        invoke: impl FnOnce() -> T,
+    ) -> T {
+        let directory = scratch.join("mac-live-progress");
+        if fs::create_dir(&directory).is_err() {
+            return invoke();
+        }
+        let (stop, stopped) = mpsc::channel();
+        std::thread::scope(move |scope| {
+            let watcher = std::thread::Builder::new().spawn_scoped(scope, move || {
+                let mut phase = 0;
+                let mut leave = false;
+                let mut last_elapsed = 0;
+                let mut stopping = false;
+                loop {
+                    let Some(name) = PHASES.get(phase) else { break; };
+                    let suffix = if leave { "leave" } else { "enter" };
+                    match record(&directory.join(format!("{name}.{suffix}")), leave, last_elapsed) {
+                        Ok(Some((elapsed, class, code))) => {
+                            let status = if class == "exit" { code.to_string() } else { "none".to_owned() };
+                            eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event={class} elapsed_ms={elapsed} code={status} formal=false");
+                            last_elapsed = elapsed;
+                            if leave {
+                                if class == "error" || code != 0 { break; }
+                                phase += 1;
+                            }
+                            leave = !leave;
+                        }
+                        Ok(None) if !stopping => {
+                            stopping = match stopped.recv_timeout(Duration::from_secs(1)) {
+                                Ok(()) | Err(RecvTimeoutError::Disconnected) => true,
+                                Err(RecvTimeoutError::Timeout) => false,
+                            };
+                        }
+                        Ok(None) => {
+                            if leave {
+                                eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event=unmatched elapsed_ms={last_elapsed} code=none formal=false");
+                            }
+                            break;
+                        }
+                        Err(_) => {
+                            eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event=observation_rejected elapsed_ms={last_elapsed} code=none formal=false");
+                            break;
+                        }
+                    }
+                }
+            });
+            let result = invoke();
+            let _ = stop.send(());
+            if let Ok(watcher) = watcher {
+                let _ = watcher.join();
+            }
+            result
+        })
+    }
 }

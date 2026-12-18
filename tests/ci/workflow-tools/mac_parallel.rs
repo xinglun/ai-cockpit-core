@@ -75,6 +75,22 @@ fn run_test_only_mac_sequence(mut phase: impl FnMut(&'static str) -> Result<i32>
     Ok(0)
 }
 
+fn record_mac_progress(
+    root: &Path,
+    phase: &str,
+    suffix: &str,
+    started: std::time::Instant,
+    result: &str,
+) {
+    let staging = root.join(format!("{phase}.{suffix}.pending"));
+    if let Ok(mut file) = fs::File::create_new(&staging)
+        && writeln!(file, "{} {result}", started.elapsed().as_millis()).is_ok()
+    {
+        drop(file);
+        let _ = fs::rename(staging, root.join(format!("{phase}.{suffix}")));
+    }
+}
+
 pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> Result<i32> {
     let exact_oid = |value: &str| {
         value.len() == 40
@@ -159,8 +175,14 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
         Ok(())
     };
     verify()?;
+    let progress = scratch.join("mac-live-progress");
+    let started = std::time::Instant::now();
     let code = run_test_only_mac_sequence(|phase| {
-        verify()?;
+        record_mac_progress(&progress, phase, "enter", started, "enter");
+        if let Err(error) = verify() {
+            record_mac_progress(&progress, phase, "leave", started, "error");
+            return Err(error);
+        }
         let code = match phase {
             "precompile" => mac_precompile_inner(Some(candidate)),
             "plan" => authority_inner(Some(candidate)),
@@ -169,7 +191,13 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
             "cleanup" => mac_cleanup_inner(Some(candidate)),
             "aggregate" => aggregate_inner(Some(candidate)),
             _ => Err("unknown Mac tests-only phase".into()),
-        }?;
+        };
+        if let Ok(code) = &code {
+            record_mac_progress(&progress, phase, "leave", started, &code.to_string());
+        } else {
+            record_mac_progress(&progress, phase, "leave", started, "error");
+        }
+        let code = code?;
         println!("mac_native_test_only phase={phase} exit={code}");
         Ok(code)
     })?;
