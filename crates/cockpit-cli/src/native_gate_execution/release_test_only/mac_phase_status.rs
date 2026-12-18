@@ -1,3 +1,7 @@
+#[path = "mac_observer_checkpoint.rs"]
+mod observer;
+pub(crate) use observer::MacObserverCheckpoint;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MacPhase {
     Precompile,
@@ -163,6 +167,7 @@ pub(crate) enum MacRoleFailure {
     Cleanup,
     Role(MacRole, MacRoleStep),
     LibraryLane(MacLibraryFailure),
+    LibraryObserver(MacObserverCheckpoint),
 }
 
 impl MacRoleFailure {
@@ -170,6 +175,11 @@ impl MacRoleFailure {
         match self {
             Self::Setup => (172, "none", "roles_scratch_prepare"),
             Self::Cleanup => (173, "none", "roles_scratch_cleanup"),
+            Self::LibraryObserver(checkpoint) => (
+                checkpoint.direct_code() + 15,
+                "libraries-docs",
+                "role_child_nonzero",
+            ),
             Self::LibraryLane(failure) => (
                 6 + failure.direct_role_status(),
                 "libraries-docs",
@@ -188,6 +198,9 @@ impl MacRoleFailure {
             172 => return Some(Self::Setup),
             173 => return Some(Self::Cleanup),
             code @ 174..=185 => usize::try_from(code - 174).ok()?,
+            code @ 225..=235 => {
+                return MacObserverCheckpoint::direct(Some(code - 15)).map(Self::LibraryObserver);
+            }
             code @ 192..=197 => {
                 return MacLibraryFailure::decode_direct_role_status(Some(code - 6))
                     .map(Self::LibraryLane);
@@ -198,5 +211,39 @@ impl MacRoleFailure {
             *MacRole::ALL.get(offset / 4)?,
             *MacRoleStep::ALL.get(offset % 4)?,
         ))
+    }
+}
+
+pub(crate) const C8_DIARY_HEAD: &str = "92da48552dff5623130290ae73cbbfec94663e75";
+pub(crate) const C8_DIARY_TREE: &str = "1750203b840bf028018753fe4241edd73fd972f3";
+pub(crate) const C8_DIARY_TARGET: &str = "x86_64-apple-darwin";
+
+pub(crate) fn c8_diary_subject(head: &str, tree: &str, target: &str) -> bool {
+    (head, tree, target) == (C8_DIARY_HEAD, C8_DIARY_TREE, C8_DIARY_TARGET)
+}
+
+pub(crate) fn c8_diary_line(body: &str) -> Option<(&str, &str, &str)> {
+    let mut fields = body.strip_suffix('\n')?.split(' ');
+    let terminal = fields.next()?;
+    let ordinal = fields.next()?;
+    let digest = fields.next()?;
+    if fields.next().is_some()
+        || digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    match terminal {
+        "malformed" if ordinal == "unbound" => Some((terminal, ordinal, digest)),
+        "exit_nonzero" | "signal"
+            if ordinal
+                .parse::<usize>()
+                .is_ok_and(|n| (1..=4096).contains(&n) && n.to_string() == ordinal) =>
+        {
+            Some((terminal, ordinal, digest))
+        }
+        _ => None,
     }
 }
