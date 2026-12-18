@@ -611,9 +611,82 @@ mod tests {
         }
     }
 
+    fn linux_common_configuration_refusal_registry_parity() {
+        const ID: &str = "linux_common_cargo_configuration_refusal_pre_push";
+        const CASE: &str = "local_repository_gates::hosted::release_tests_source::real_common_registered_cargo_runs_exact_fixture_and_refuses_zero_selected";
+        const OWNER: &str =
+            "crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source.rs";
+        let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
+        let linux = NativeExecutionHost::from_target_facts("linux", "x86_64", true);
+        let windows = NativeExecutionHost::from_target_facts("windows", "x86_64", false);
+        let mac = NativeExecutionHost::from_target_facts("macos", "x86_64", false);
+        let check = |registry: &GateManifest, host, path: &str| {
+            let paths = [path.to_owned()];
+            let gates = super::super::selected(registry, registry, &paths).unwrap();
+            let mut plan = Plan::discover(registry, &gates, &paths, MANIFEST);
+            plan.host = host;
+            let selected = plan
+                .commands()
+                .filter(|(id, args)| *id == ID || args.iter().any(|arg| arg == CASE))
+                .map(|(id, args)| (id.to_owned(), args))
+                .collect::<Vec<_>>();
+            let rows = serde_json::to_value(plan.report(&BTreeSet::new())).unwrap();
+            let reported = rows["requiredBehaviorEvidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["checkId"] == ID)
+                .map(|row| row["state"].as_str().unwrap().to_owned());
+            (selected, reported)
+        };
+        let expected = [(
+            ID.to_owned(),
+            [
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-cli",
+                "--bin",
+                "ai-cockpit",
+                "--",
+                "--exact",
+                CASE,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )];
+        for path in [OWNER, ".cargo/config.toml"] {
+            let (selected, state) = check(&manifest, linux, path);
+            assert_eq!(
+                selected, expected,
+                "missing or changed exact Linux Common configuration refusal"
+            );
+            assert_eq!(state.as_deref(), Some("pending_execution"));
+        }
+        for host in [windows, mac] {
+            let (selected, state) = check(&manifest, host, OWNER);
+            assert!(selected.is_empty());
+            assert_eq!(state.as_deref(), Some("pending_required_native_host"));
+        }
+        let mut omitted = manifest.clone();
+        omitted.pre_push_regressions.retain(|row| row.id != ID);
+        assert_eq!(check(&omitted, linux, OWNER), (vec![], None));
+        let mut misplaced = manifest;
+        misplaced
+            .pre_push_regressions
+            .iter_mut()
+            .find(|row| row.id == ID)
+            .unwrap()
+            .native_platform = Some(NativeEvidencePlatform::Windows);
+        let (selected, state) = check(&misplaced, linux, OWNER);
+        assert!(selected.is_empty());
+        assert_eq!(state.as_deref(), Some("pending_required_native_host"));
+    }
+
     #[test]
     fn evidence_ownership_leaves_select_real_checks_without_a_manifest_delta() {
         windows_adapter_resume_registry_parity();
+        linux_common_configuration_refusal_registry_parity();
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         let ordinary_gate_ids = manifest
             .gates
