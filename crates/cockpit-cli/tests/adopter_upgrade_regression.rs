@@ -1190,10 +1190,23 @@ fn offline_upgrade_rejections_preserve_cleanup_reports() {
     fs::write(&rustup, "not a rustup directory\n").unwrap();
     let offline = temp.path().join("offline");
     let predecessor = temp.path().join("predecessor-bin");
-    for dir in [&offline, &predecessor] {
+    let predecessor_rustup_home = temp.path().join("predecessor-rustup-home");
+    for dir in [&offline, &predecessor, &predecessor_rustup_home] {
         fs::create_dir(dir).unwrap();
     }
     native_fixture::compile(&offline, "curl", "fn main() { std::process::exit(97); }");
+    native_fixture::compile(
+        &predecessor,
+        "rustup",
+        r#"
+        fn main() {
+            if std::env::args().skip(1).collect::<Vec<_>>() != ["show", "active-toolchain"] {
+                std::process::exit(96);
+            }
+            println!("fixture-toolchain");
+        }
+    "#,
+    );
     native_fixture::compile(
         &predecessor,
         "curl",
@@ -1276,7 +1289,10 @@ fn offline_upgrade_rejections_preserve_cleanup_reports() {
             command.env("RUSTUP_HOME", &rustup);
         }
         if name == "old-intel-manifest" {
-            command.env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN");
+            command
+                .env("RUSTUP_HOME", &predecessor_rustup_home)
+                .env_remove("GH_TOKEN")
+                .env_remove("GITHUB_TOKEN");
         }
         let result = command.output().unwrap();
         if name == "same-tag" {

@@ -1,8 +1,7 @@
 use super::windows_local_slots::{WindowsRole, execute};
 use super::windows_native_checks::{
-    agent_adapter_phase::{Phase, WARNING_MODE},
     has_locked_cargo_options, selected_local_windows_checks,
-    suite_failure::{AgentAdapterContext, Failure, Reason, Stage},
+    suite_failure::{Failure, Reason, Stage},
 };
 use anyhow::{Context, Result, ensure};
 use std::ffi::OsString;
@@ -188,39 +187,14 @@ pub(super) fn run() -> Result<()> {
     Ok(())
 }
 
-pub(super) struct OwnerFailure {
-    legacy: AtomicI32,
-    agent_context: AtomicI32,
-}
-
-impl OwnerFailure {
-    #[cfg(target_os = "windows")]
-    pub(super) fn new() -> Self {
-        Self {
-            legacy: AtomicI32::new(i32::MAX),
-            agent_context: AtomicI32::new(0),
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    pub(super) fn exit_code(&self) -> i32 {
-        let legacy = self.legacy.load(Ordering::Relaxed);
-        if Failure::decode(legacy).and_then(Failure::line).is_some() {
-            AgentAdapterContext::prefer_for(legacy, self.agent_context.load(Ordering::Relaxed))
-        } else {
-            1
-        }
-    }
-}
-
-fn record_owner_failure(marker: Option<&OwnerFailure>, failure: Failure) {
+fn record_owner_failure(marker: Option<&AtomicI32>, failure: Failure) {
     if let (Some(marker), Some(code)) = (marker, failure.encode()) {
-        marker.legacy.fetch_min(code, Ordering::Relaxed);
+        marker.fetch_min(code, Ordering::Relaxed);
     }
 }
 
 #[cfg(target_os = "windows")]
-fn observe_phase<T>(marker: &OwnerFailure, stage: Stage, result: Result<T>) -> Result<T> {
+fn observe_phase<T>(marker: &AtomicI32, stage: Stage, result: Result<T>) -> Result<T> {
     if let Err(error) = &result {
         let kind = error
             .downcast_ref::<std::io::Error>()
@@ -242,13 +216,12 @@ fn execute_registered_windows_suites(
     runner: &Path,
     roles: &[WindowsRole],
     deadline: Option<Instant>,
-    marker: Option<&OwnerFailure>,
+    marker: Option<&AtomicI32>,
 ) -> Result<()> {
     let test_only = deadline.is_some();
     let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let slots = native_slots(cpu, available_memory_mib(deadline));
-    let jobs = (cpu / slots.get()).max(1);
-    let cargo_jobs = OsString::from(jobs.to_string());
+    let cargo_jobs = OsString::from((cpu / slots.get()).max(1).to_string());
     let observations = execute(roles, slots, |shard, role| -> Result<()> {
         let shard_root = scratch.join(format!("shard-{shard}"));
         let role_temp = scratch.join(role.scratch_component());
@@ -268,12 +241,7 @@ fn execute_registered_windows_suites(
                 check.name
             );
             let mut command = Command::new(runner);
-            let observe_agent_phase = marker.is_some() && AgentAdapterContext::is_selected(index);
-            command.current_dir(repo).arg(if observe_agent_phase {
-                WARNING_MODE
-            } else {
-                "check-command"
-            });
+            command.current_dir(repo).arg("check-command");
             if check.require_test_result || (test_only && check.arguments.starts_with("test ")) {
                 command.arg("--require-test-result");
             }
@@ -304,30 +272,10 @@ fn execute_registered_windows_suites(
             let observed = run_registered_child(&mut command, deadline);
             match &observed {
                 Ok(status) if !status.success() => {
-                    let phase = if observe_agent_phase {
-                        status.code().and_then(Phase::decode_inner)
-                    } else {
-                        None
-                    };
-                    let child_exit = if phase.is_some() {
-                        Some(101)
-                    } else {
-                        status.code()
-                    };
-                    let failure = Failure::Check(index, Reason::Exit(child_exit));
-                    record_owner_failure(marker, failure);
-                    if let Some(marker) = marker
-                        && let Some(context) = AgentAdapterContext::for_failure(
-                            failure,
-                            slots.get(),
-                            jobs,
-                            env::var_os("RUSTFLAGS").is_some(),
-                        )
-                    {
-                        marker
-                            .agent_context
-                            .store(context.with_phase(phase).encode(), Ordering::Relaxed);
-                    }
+                    record_owner_failure(
+                        marker,
+                        Failure::Check(index, Reason::Exit(status.code())),
+                    );
                 }
                 Err(error) => {
                     let reason = if error.kind() == std::io::ErrorKind::TimedOut {
@@ -348,14 +296,9 @@ fn execute_registered_windows_suites(
             })?;
             ensure!(
                 result.success(),
-                "Windows {}: {} failed ({})",
+                "Windows {}: {} failed ({result})",
                 role.name(),
-                check.name,
-                if observe_agent_phase && result.code().and_then(Phase::decode_inner).is_some() {
-                    "exit code 101".into()
-                } else {
-                    result.to_string()
-                }
+                check.name
             );
         }
         Ok(())
@@ -391,7 +334,7 @@ pub(super) fn observe_test_only(
     head: &str,
     tree: &str,
     suite_budget_seconds: u64,
-    marker: &OwnerFailure,
+    marker: &AtomicI32,
 ) -> Result<()> {
     ensure!(
         cfg!(all(
