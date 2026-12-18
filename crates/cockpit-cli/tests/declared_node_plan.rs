@@ -17,11 +17,7 @@ fn cli_output(repo: &Path, args: &[&str]) -> std::process::Output {
         1
     };
     let (command, options) = args.split_at(command_words);
-    let mut child = Command::new(BINARY);
-    if args[0] == "verify" && args.contains(&"--plan-only") {
-        child.env("COCKPIT_W_DECLARED_PLAN_PHASE", "owned-synthetic-only");
-    }
-    child
+    Command::new(BINARY)
         .args(command)
         .arg("--repo")
         .arg(repo)
@@ -32,33 +28,6 @@ fn cli_output(repo: &Path, args: &[&str]) -> std::process::Output {
 
 fn cli(repo: &Path, args: &[&str]) -> Value {
     let output = cli_output(repo, args);
-    if args[0] == "verify" && args.contains(&"--plan-only") {
-        let stderr = std::str::from_utf8(&output.stderr).unwrap_or_default();
-        let mut markers = stderr
-            .lines()
-            .filter_map(|line| line.strip_prefix("cockpit_w_declared_plan_phase="));
-        let phase = match (markers.next(), markers.next()) {
-            (
-                Some(
-                    value @ ("declared_contract"
-                    | "initial_snapshot"
-                    | "route_preconditions"
-                    | "node_plan"
-                    | "coherent_recheck"),
-                ),
-                None,
-            ) => value,
-            _ => "unknown",
-        };
-        assert!(
-            output.status.success(),
-            "verify_phase_terminal: {} {phase}",
-            output
-                .status
-                .code()
-                .map_or_else(|| "null".into(), |code| code.to_string())
-        );
-    }
     assert!(
         output.status.success(),
         "{}: {}\n{}",
