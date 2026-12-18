@@ -83,12 +83,15 @@ fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
         .output()
         .expect("locate Git using the runner PATH");
     assert!(found.status.success(), "where git: {found:?}");
+    eprintln!("windows_git_probe_v1 phase=locate state=ok");
     let paths = String::from_utf8(found.stdout).expect("where git UTF-8 output");
     let executable = std::path::PathBuf::from(paths.lines().next().expect("Git executable path"));
     let pinned_parent = std::fs::canonicalize(executable.parent().expect("Git parent"))
         .expect("canonical Git parent");
     let pinned = pinned_parent.join(executable.file_name().expect("Git file name"));
+    eprintln!("windows_git_probe_v1 phase=git_parent state=ok");
     let cwd = std::fs::canonicalize(std::env::temp_dir()).expect("canonical current directory");
+    eprintln!("windows_git_probe_v1 phase=tmp state=ok");
 
     let pinned_only = always_command(
         "git-pinned",
@@ -103,8 +106,34 @@ fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
     )
     .with_current_dir(cwd)
     .with_timeout_seconds(15);
+    eprintln!("windows_git_probe_v1 phase=pinned_only state=enter");
     let first = execute_bounded_at(vec![pinned_only], 1, NOW).expect("execute pinned Git");
+    if let Some(record) = first.execution_records.first() {
+        eprintln!(
+            "windows_git_probe_v1 phase=pinned_only state=observed spawned={} passed={} timeout={} uncertain={} exit={}",
+            record.spawned,
+            record.passed,
+            record.timed_out,
+            record.cleanup_uncertainty.is_some(),
+            record
+                .exit_code
+                .map_or_else(|| "unknown".to_owned(), |value| value.to_string())
+        );
+    }
+    eprintln!("windows_git_probe_v1 phase=pinned_cwd state=enter");
     let second = execute_bounded_at(vec![pinned_cwd], 1, NOW).expect("execute pinned Git in cwd");
+    if let Some(record) = second.execution_records.first() {
+        eprintln!(
+            "windows_git_probe_v1 phase=pinned_cwd state=observed spawned={} passed={} timeout={} uncertain={} exit={}",
+            record.spawned,
+            record.passed,
+            record.timed_out,
+            record.cleanup_uncertainty.is_some(),
+            record
+                .exit_code
+                .map_or_else(|| "unknown".to_owned(), |value| value.to_string())
+        );
+    }
     assert!(
         first.execution_records[0].passed && second.execution_records[0].passed,
         "pinned Git: {:?}; pinned Git with canonical cwd: {:?}",
