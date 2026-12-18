@@ -423,7 +423,7 @@ pub(crate) struct BinCaptureMarkers {
     running: CaptureMarkerShape,
     libtest_footer: CaptureMarkerShape,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    observer: Option<crate::process_observer_test_runner::BinObserverBoundary>,
+    observer: Option<BinObserverBoundary>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -434,6 +434,58 @@ impl BinCaptureMarkers {
             && self.cargo_finished != OneUnverified
             && self.libtest_footer != OneUnverified
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BinObserverBoundary {
+    Missing,
+    Withheld,
+    ReturnUnobserved,
+    ReturnedSuccess,
+    ReturnedNonzero,
+    ReturnedWithoutCode,
+    StatusIoUnknown,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn bin_observer_boundary(stdout: &str, stderr: &str, invocation: &str) -> BinObserverBoundary {
+    use crate::process_observer_test_runner::{BIN_OBSERVER_PREFIX, valid_bin_invocation};
+    use BinObserverBoundary::*;
+    if !valid_bin_invocation(invocation)
+        || stdout
+            .lines()
+            .any(|row| row.starts_with(BIN_OBSERVER_PREFIX))
+    {
+        return Withheld;
+    }
+    let mut lines = stderr
+        .split_inclusive('\n')
+        .filter_map(|row| row.strip_prefix(BIN_OBSERVER_PREFIX));
+    let Some(start) = lines.next() else {
+        return Missing;
+    };
+    if bin_observer_event(start, invocation) != Some("enter") {
+        return Withheld;
+    }
+    match (lines.next(), lines.next()) {
+        (None, None) => ReturnUnobserved,
+        (Some(row), None) => match bin_observer_event(row, invocation) {
+            Some("success") => ReturnedSuccess,
+            Some("nonzero") => ReturnedNonzero,
+            Some("without_code") => ReturnedWithoutCode,
+            Some("status_io") => StatusIoUnknown,
+            _ => Withheld,
+        },
+        _ => Withheld,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn bin_observer_event<'a>(row: &'a str, invocation: &str) -> Option<&'a str> {
+    row.strip_prefix(invocation)?
+        .strip_prefix(':')?
+        .strip_suffix('\n')
 }
 
 fn marker_shape(mut rows: impl Iterator<Item = CaptureMarkerShape>) -> CaptureMarkerShape {
@@ -631,9 +683,7 @@ impl FailedTestObservation {
         if let Some(fixture_assertion::FixtureDetail::BinCaptureMarkers(markers)) =
             &mut self.fixture_detail
         {
-            markers.observer = Some(crate::process_observer_test_runner::bin_observer_boundary(
-                stdout, stderr, invocation,
-            ));
+            markers.observer = Some(bin_observer_boundary(stdout, stderr, invocation));
         }
     }
 

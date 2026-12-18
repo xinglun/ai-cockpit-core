@@ -422,6 +422,8 @@ mod tests {
                 repository: std::path::Path::new("."),
                 host: "x86_64-unknown-linux-gnu",
                 release_source: None,
+                #[cfg(target_os = "linux")]
+                bin_observer_invocation: None,
                 cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
                 groups: &inventory.groups,
                 workers: 2,

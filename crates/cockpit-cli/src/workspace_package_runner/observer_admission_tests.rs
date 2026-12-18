@@ -28,6 +28,8 @@ fn linux_workspace_observer_reserves_all_slots_only_for_exclusive_targets() {
         repository: Path::new("."),
         host: "x86_64-unknown-linux-gnu",
         release_source: None,
+        #[cfg(target_os = "linux")]
+        bin_observer_invocation: None,
         cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
         groups: &command_groups,
         workers: 3,
