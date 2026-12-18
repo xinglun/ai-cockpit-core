@@ -827,6 +827,13 @@ fn linked_worktrees_share_exact_delivery_lock_without_blocking_another_wi() {
     let repository = local_delivery_repository();
     let other_home = tempfile::tempdir().unwrap();
     let linked = other_home.path().join("linked");
+    assert_eq!(repository.path().parent(), other_home.path().parent());
+    let sibling = other_home
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("generated temporary sibling name");
+    let linked_operand = format!("../{sibling}/linked");
     let git = |arguments: &[&std::ffi::OsStr]| {
         let result = std::process::Command::new("git")
             .arg("-C")
@@ -852,7 +859,7 @@ fn linked_worktrees_share_exact_delivery_lock_without_blocking_another_wi() {
         "worktree".as_ref(),
         "add".as_ref(),
         "--detach".as_ref(),
-        linked.as_os_str(),
+        linked_operand.as_ref(),
     ]);
     let id = "WI-LINKED-OUTCOME";
     let delivery = delivery_named(id);

@@ -243,6 +243,7 @@ fn run(request: Request) -> Result<Value> {
             .context("verifier tool root not UTF-8")?
             .into(),
         format!("sha256:{}", request.verus_sha256),
+        format!("sha256:{}", request.rustup_sha256),
     ];
     let proofs = owned_capture(
         &request,

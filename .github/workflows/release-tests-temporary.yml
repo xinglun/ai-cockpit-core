@@ -1,17 +1,12 @@
-name: C8 Intel package-owned case differential
-run-name: C8 Intel package case differential (not workspace parity)
+name: Native Intel Mac complete candidate preflight
 on:
   push:
     branches: [validation/release-native-20261217]
     paths: [.github/workflows/release-tests-temporary.yml]
 permissions:
   contents: read
-env:
-  APPROVED_PREVIOUS_TEMP_HEAD: '694a4ef1818f1ab25c746d553b962ff29d28d8e4'
-  RELEASE_TEST_HEAD: '92da48552dff5623130290ae73cbbfec94663e75'
-  RELEASE_TEST_TREE: '1750203b840bf028018753fe4241edd73fd972f3'
 jobs:
-  repository_case:
+  preflight:
     if: >-
       github.event_name == 'push' &&
       github.repository == 'xinglun/ai-cockpit-core' &&
@@ -19,128 +14,156 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.workflow_sha == github.sha &&
-      github.run_attempt == 1
+      github.run_attempt == '1'
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 150
+    env:
+      PRIOR: '5822dacaf52a0ca5913cd4cc88eae65e5c87e3be'
+      C: 'aa84298a763d5e786658b9bdca7d7dca0ab8c358'
+      TREE: 'e82a3cafcd60c6745d448dc89f4718ee7a449c31'
+      B: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
     steps:
-      - name: Check out exact controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.workflow_sha }}
           path: controller
           fetch-depth: 0
           persist-credentials: false
-      - name: Check out exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.RELEASE_TEST_HEAD }}
+          ref: ${{ env.C }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
-      - name: Install pinned native Rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Exact package-owned diagnostic
+          components: rustfmt, clippy, llvm-tools-preview
+      - name: Run unmodified candidate preflight and reconcile finite evidence
+        working-directory: candidate
         shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
         run: |
           set -euo pipefail
-          export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
-          test "$GITHUB_REPOSITORY_ID" = 1491922359
-          test "$GITHUB_ACTOR_ID" = 7902093
-          test "$RUNNER_OS" = macOS && test "$RUNNER_ARCH" = X64
-          test "$(/usr/sbin/sysctl -in sysctl.proc_translated)" != 1
-          controller="$(cd "$GITHUB_WORKSPACE/controller" && pwd -P)"
-          candidate="$(cd "$GITHUB_WORKSPACE/candidate" && pwd -P)"
-          private="$(mktemp -d "$RUNNER_TEMP/c8-package.XXXXXXXX")"
-          private="$(cd "$private" && pwd -P)"
-          prep="$private/prep"
-          tool="$(rustc --print sysroot)/bin"
-          cargo="$tool/cargo"
-          rust="$tool/rustc"
-          rust_verbose="$("$rust" -vV)" || exit 1
-          rust_version="$("$rust" --version)" || exit 1
-          cargo_version="$("$cargo" --version)" || exit 1
-          rust_host=
-          while [[ -n "$rust_verbose" ]]; do
-            line="${rust_verbose%%$'\n'*}"
-            if [[ "$rust_verbose" == *$'\n'* ]]; then
-              rust_verbose="${rust_verbose#*$'\n'}"
-            else
-              rust_verbose=
-            fi
-            case "$line" in
-              'host: '*)
-                test -z "$rust_host" || exit 1
-                rust_host="$line"
-                ;;
-            esac
-          done
-          test "$rust_host" = 'host: x86_64-apple-darwin' || exit 1
-          [[ "$rust_version" == 'rustc 1.100.1 '* && "$rust_version" != *$'\n'* ]] || exit 1
-          [[ "$cargo_version" == 'cargo 1.100.1 '* && "$cargo_version" != *$'\n'* ]] || exit 1
-          candidate_source() {
-            test "$(git -C "$candidate" rev-parse HEAD)" = "$RELEASE_TEST_HEAD"
-            test "$(git -C "$candidate" rev-parse 'HEAD^{tree}')" = "$RELEASE_TEST_TREE"
-            test -z "$(git -C "$candidate" --no-optional-locks status --porcelain=v1 --untracked-files=all)"
-          }
-          actual="$(git -C "$controller" rev-parse HEAD)"
-          test "$actual" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git -C "$controller" rev-list --parents --max-count=1 "$actual")" = "$actual $RELEASE_TEST_HEAD $APPROVED_PREVIOUS_TEMP_HEAD"
-          expected="$private/delta.expected"
-          cat > "$expected" <<'DELTA'
-          A	.github/workflows/release-tests-temporary.yml
-          A	crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_observer_checkpoint.rs
-          M	crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs
-          M	crates/cockpit-cli/src/native_gate_execution/release_test_only/platform_suite.rs
-          M	crates/cockpit-cli/src/no_warnings.rs
-          M	tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/bounded_child.rs
-          M	tests/ci/gate-plan-artifact/src/build_warning_runner.rs
-          M	tests/ci/gate-plan-artifact/src/macos_child_receiver.rs
-          M	tests/ci/gate-plan-artifact/src/macos_lane_receipt.rs
-          M	tests/ci/workflow-tools.rs
-          M	tests/ci/workflow-tools/mac_parallel.rs
-          DELTA
-          LC_ALL=C sort "$expected" -o "$expected"
-          git -C "$controller" -c core.quotePath=false diff --no-renames --name-status "$RELEASE_TEST_HEAD" "$actual" -- | LC_ALL=C sort > "$private/delta.actual"
-          cmp -s "$expected" "$private/delta.actual"
-          while read -r sha gitblob path; do
-            test "$(git -C "$controller" hash-object "$path")" = "$gitblob"
-            test "$(/usr/bin/shasum -a 256 "$controller/$path" | cut -d' ' -f1)" = "$sha"
-          done <<'PINS'
-          4c8bbc4744b4595fffe23b79e2416cdfd53b6af5bf99f4f180857362ac151576 5392ab45ad1be42f14b1c74fa5e8e996e88edf70 crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_observer_checkpoint.rs
-          ac5e91d3094c3cd40aea2e9386643a31bcb37ad830d5852a9f5a2362b62c8f3e 0545df4bae84be88696f4730001f687368f3e5e3 crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs
-          a6406185026bdc54a09d1447099c1711d53ce811483d314bc5157e12a2a97f45 2e1cffe0d2e789b4754d4071c1fa9ef205bd32f0 crates/cockpit-cli/src/native_gate_execution/release_test_only/platform_suite.rs
-          84a311fcc8e7a0047b3a07b2fef1662c1fdb9db174eed892ebaa46d51edc1de9 feed7fe2e743f123e32afbbb421c7b1443cdb7f6 crates/cockpit-cli/src/no_warnings.rs
-          b748bc7c98c64bdaf6aa0da0197b8c36630649210d34c558ed0c7d0d2a03b4aa a1bd98121b993d9696895b5b51ac87a14ebfad39 tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/bounded_child.rs
-          3440478764cfef117d248e1e49a33153432d988f0f646fd94dcd1c8ce55e3ea0 54dc43363db781077034796b25a8a9a6c0f95ffb tests/ci/gate-plan-artifact/src/build_warning_runner.rs
-          d41d20692156e3f1cb4eb787d96ecb55f18b25c82509d4621fa5d827b723923b bb747bd3045f2d8674f72664660c249e7db7dbc7 tests/ci/gate-plan-artifact/src/macos_child_receiver.rs
-          58f504262f105ee38fc6a7cf44dd5589e5c59764ef383cd650d461a9d04e6dc2 4156990e0287c37c3c32b17667863c9201189fa4 tests/ci/gate-plan-artifact/src/macos_lane_receipt.rs
-          e4921fb6126a391449c25050108231e9a5a8bd27fcb4fff7f495d7993502171a 4f00f6d4bf668082fb2c5e4942ade05cc97a18e4 tests/ci/workflow-tools.rs
-          a19287b719d8baf7d9f8bd0937f1e749642b6347ac556837bb60b003dff4415b 1bd88e52ae326efc77f7409560df7e15d8f7219c tests/ci/workflow-tools/mac_parallel.rs
+          stage=admission
+          trap 'code=$?; if [ "$code" -ne 0 ]; then printf "hosted_intel_preflight state=blocked stage=%s exit=%s\n" "$stage" "$code"; fi' EXIT
+          test "$GITHUB_REPOSITORY_ID/$GITHUB_ACTOR_ID" = 1491922359/7902093
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/X64
+          test "$BEFORE" = "$PRIOR"
+          test "$AFTER" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$(git -C ../controller rev-list --parents -n 1 HEAD)" = "$GITHUB_WORKFLOW_SHA $PRIOR"
+          test "$(git -C ../controller diff --name-only "$C" HEAD)" = .github/workflows/release-tests-temporary.yml
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          fence() {
+            test "$(git rev-parse HEAD)" = "$C" &&
+            test "$(git rev-parse HEAD^{tree})" = "$TREE" &&
+            test "$(git merge-base HEAD refs/remotes/origin/main)" = "$B" &&
+            test -z "$(git status --porcelain --untracked-files=all)" &&
+            shasum -a 256 -c <<'PINS'
+          c878187e2e02ca29f68f7bec5afb3fc931887c51929109900c847fa1f4496acd  tests/ci/repository_gate_manifest.json
+          fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85  Cargo.lock
           PINS
-          candidate_source
-          manifest=tests/ci/gate-plan-artifact/Cargo.toml
-          for path in Cargo.lock "$manifest" tests/ci/gate-plan-artifact/Cargo.lock; do
-            cmp -s "$controller/$path" "$candidate/$path"
-          done
-          cd "$candidate"
-          mkdir "$private/runtime" "$private/target"
-          if ! "$cargo" fetch --quiet --locked --target x86_64-apple-darwin >"$prep" 2>&1 ||
-             ! "$cargo" fetch --quiet --locked --target x86_64-apple-darwin --manifest-path "$controller/$manifest" >>"$prep" 2>&1 ||
-             ! CARGO_TARGET_DIR="$private/tools" RUSTC="$rust" RUSTFLAGS="-D warnings" "$cargo" build --quiet --locked --offline --release --jobs 2 --manifest-path "$controller/$manifest" --bin cockpit-ci-build-warning-runner --bin cockpit-macos-cargo-child-observer >>"$prep" 2>&1; then
-            echo 'mac_c8_package_owner outcome=preparation_failed formal=false complete=false'
-            exit 1
-          fi
-          rm -f "$prep"
-          candidate_source
-          observer="$private/tools/release/cockpit-macos-cargo-child-observer"
-          runner="$private/tools/release/cockpit-ci-build-warning-runner"
+          }
+          fence
+          stage=scratch
+          root="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/intel-preflight.XXXXXXXX")"
+          chmod 700 "$root"
+          mkdir "$root"/{cargo,target,tmp,home}
+          stage=tool_resolution
+          cargo="$(rustup which --toolchain 1.100.1 cargo)"
+          rustc="$(rustup which --toolchain 1.100.1 rustc)"
+          rustdoc="$(rustup which --toolchain 1.100.1 rustdoc)"
+          bin="$(dirname "$cargo")"
+          stage=tool_layout
+          test "$(dirname "$rustc")" = "$bin"
+          test "$(dirname "$rustdoc")" = "$bin"
+          test "$("$rustc" --print sysroot)/bin" = "$bin"
+          stage=untranslated_native_host
+          test "$(uname -m)" = x86_64
+          translated="$(/usr/sbin/sysctl -in sysctl.proc_translated)"
+          test -z "$translated" || test "$translated" = 0
+          stage=compiler_identity
+          "$rustc" -vV | grep -Fx 'host: x86_64-apple-darwin' >/dev/null
+          "$cargo" --version | grep -E '^cargo 1\.100\.1 ' >/dev/null
+          "$rustc" --version | grep -E '^rustc 1\.100\.1 ' >/dev/null
+          "$rustdoc" --version | grep -E '^rustdoc 1\.100\.1 ' >/dev/null
+          stage=isolated_cargo_environment
+          export HOME="$root/home" CARGO_HOME="$root/cargo" CARGO_TARGET_DIR="$root/target" TMPDIR="$root/tmp"
+          export RUSTC="$rustc" RUSTDOC="$rustdoc" RUSTFLAGS='-D warnings' RUSTUP_AUTO_INSTALL=0
+          export PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin"
+          export CARGO_NET_OFFLINE=false
+          prepare() {
+            stage="$1"; shift
+            if (ulimit -f 65536; exec "$@") >"$root/$stage.out" 2>"$root/$stage.err"; then
+              printf 'hosted_intel_preflight preparation=%s state=observed\n' "$stage"
+            else
+              code=$?
+              # Fixed diagnostic families, at most eight distinct Rust error codes;
+              # neither matched lines nor arbitrary child strings are reported.
+              LC_ALL=C awk '
+                /^error\[E[0-9][0-9][0-9][0-9]\]:/ { n=substr($0,7,5); if(!seen[n]++ && ++count<=8) codes=codes (codes?",":"") n }
+                /^error: .*lock file .*needs to be updated/ { lock=1 }
+                /^error: failed to download / || /^error: failed to get .* as a dependency/ { fetch=1 }
+                /^error: could not compile / { compile=1 }
+                /^error: linker .* not found/ || /^error: linking with .* failed/ { link=1 }
+                END { printf "hosted_intel_preflight cargo_error_markers rust_codes=%s lock=%d fetch=%d compile=%d linker=%d\n", (codes?codes:"none"),lock,fetch,compile,link }
+              ' "$root/$stage.err"
+              return "$code"
+            fi
+          }
+          prepare fetch_workspace "$cargo" fetch --locked --target x86_64-apple-darwin
+          prepare fetch_gate_tools "$cargo" fetch --locked --target x86_64-apple-darwin --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
+          prepare build_runtime "$cargo" build --locked --offline -p cockpit-cli --bin ai-cockpit
+          stage=runtime_identity
+          export CARGO_NET_OFFLINE=true
+          runtime="$root/target/debug/ai-cockpit"
+          test -f "$runtime" && test ! -L "$runtime"
+          shasum -a 256 "$runtime" "$cargo" "$rustc" "$rustdoc" > "$root/tool-pins"
+          stage=preflight
+          fence
+          printf 'hosted_intel_preflight state=started run=%s attempt=%s job=%s workflow=%s base=%s head=%s tree=%s target=x86_64-apple-darwin\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB" "$GITHUB_WORKFLOW_SHA" "$B" "$C" "$TREE"
           set +e
-          env -i GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 PATH="$tool:$(dirname "$(command -v git)"):/usr/bin:/bin" HOME="$private/runtime" TMPDIR="$private/runtime" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUNNER_TEMP="$RUNNER_TEMP" GITHUB_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" RUSTC="$rust" "$runner" observe-c8-repository-package "$observer" "$cargo" "$private/target"
+          (ulimit -f 65536; exec "$runtime" __source-repository-prechecks --repo "$(pwd -P)" --candidate-base "$B" --expected-head "$C" --candidate-cargo "$cargo") >"$root/stdout" 2>"$root/stderr"
           rc=$?
           set -e
-          candidate_source
-          test "$rc" = 86 || exit 1
-          # Deliberately not an ordinary CI/Release green status.
-          exit 86
+          stage=source_fence
+          fence
+          shasum -a 256 -c "$root/tool-pins" >/dev/null
+          stage=typed_evidence
+          python3 - "$root/stdout" "$rc" <<'PY'
+          import json, os, re, sys
+          p, raw_rc = sys.argv[1:]
+          rc = int(raw_rc)
+          headings = {
+              "candidate pre-CI interrupted evidence (not handoff): ": "interrupted",
+              "candidate pre-CI local evidence (required evidence pending): ": "pending",
+              "candidate pre-CI verified evidence: ": "verified",
+          }
+          terminal = []
+          verified = set()
+          with open(p, encoding="utf-8", errors="replace") as stream:
+              for line in stream:
+                  if m := re.fullmatch(r"candidate gate passed: ([a-z][a-z0-9_]{0,95})\n", line):
+                      verified.add(m[1])
+                  for prefix, state in headings.items():
+                      if line.startswith(prefix):
+                          try:
+                              result = json.loads(line[len(prefix):])
+                              if (result["baseRevision"], result["headRevision"]) != (os.environ["B"], os.environ["C"]):
+                                  raise ValueError()
+                              counts = [len(result[k]) for k in ("locallyVerifiedGateIds", "pendingGateIds", "requiredNativeEvidence", "requiredBehaviorEvidence", "missingLocalBehaviorCheckIds", "unmappedBehaviorInputs") if isinstance(result[k], list)]
+                              if len(counts) != 6 or any(n > 10000 for n in counts):
+                                  raise ValueError()
+                              terminal.append((state, counts))
+                          except (ValueError, KeyError, TypeError):
+                              terminal.append(("invalid", []))
+          if len(terminal) == 1 and terminal[0][0] != "invalid":
+              state, counts = terminal[0]
+              print(f"hosted_intel_preflight typed_terminal={state} rc={rc} verified={counts[0]} pending={counts[1]} native_obligations={counts[2]} behavior_obligations={counts[3]} missing_local={counts[4]} unmapped={counts[5]} cleanup_attestation=false")
+              sys.exit(0 if rc == 0 and state in {"verified","pending"} and not counts[4] and not counts[5] else 1)
+          print(f"hosted_intel_preflight typed_terminal=missing_or_invalid rc={rc} bounded_progress_gate_count={len(verified)} cleanup_attestation=false")
+          sys.exit(1)
+          PY

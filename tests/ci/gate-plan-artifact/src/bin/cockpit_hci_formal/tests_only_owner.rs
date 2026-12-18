@@ -7,6 +7,7 @@ use terminal_ledger::{Ledger, Row};
 struct ManagedVerificationTool<'a> {
     executable: &'a Path,
     tool_root: &'a Path,
+    rustup_digest: &'a str,
 }
 
 fn observe_actual_registered_proofs(
@@ -46,6 +47,10 @@ fn observe_actual_registered_proofs(
 
     let tools = observe_local_proof_tools(tool, deadline)?;
     let tool_path = std::env::join_paths([
+        tools
+            .rustup
+            .parent()
+            .context("private proof Rustup parent")?,
         tools.rust_bin.as_path(),
         Path::new("/usr/bin"),
         Path::new("/bin"),
@@ -102,6 +107,7 @@ fn observe_actual_registered_proofs(
 #[derive(Debug, PartialEq, Eq)]
 struct ObservedLocalProofTools {
     rust_bin: PathBuf,
+    rustup: PathBuf,
     verifier: String,
     solver: PathBuf,
     solver_digest: String,
@@ -165,8 +171,11 @@ fn observe_local_proof_tools(
     };
     check_version(&cargo, "cargo")?;
     check_version(&rustc, "rustc")?;
+    let rustup = proof_rustup::validate(tool.tool_root, tool.rustup_digest)?;
+    proof_rustup::require_installed(tool.tool_root, &rustup, &LINUX, &rust_bin, deadline)?;
     Ok(ObservedLocalProofTools {
         rust_bin,
+        rustup,
         verifier,
         solver,
         solver_digest,
@@ -185,6 +194,7 @@ struct LocalArguments {
     executable: PathBuf,
     tool_root: PathBuf,
     executable_digest: String,
+    rustup_digest: String,
 }
 
 impl LocalArguments {
@@ -200,6 +210,7 @@ impl LocalArguments {
             executable,
             tool_root,
             executable_digest,
+            rustup_digest,
         ] = args.as_slice()
         else {
             bail!(
@@ -222,6 +233,7 @@ impl LocalArguments {
             executable: PathBuf::from(executable),
             tool_root: PathBuf::from(tool_root),
             executable_digest: text(executable_digest)?,
+            rustup_digest: text(rustup_digest)?,
         };
         ensure!(
             [&requested.base, &requested.head, &requested.tree]
@@ -230,7 +242,8 @@ impl LocalArguments {
                 && [
                     &requested.manifest,
                     &requested.lock,
-                    &requested.executable_digest
+                    &requested.executable_digest,
+                    &requested.rustup_digest,
                 ]
                 .iter()
                 .all(|digest| {
@@ -347,6 +360,7 @@ fn observe_local(args: impl Iterator<Item = std::ffi::OsString>) -> Result<(bool
     let tool = ManagedVerificationTool {
         executable: &scope.executable,
         tool_root: &scope.tool_root,
+        rustup_digest: &scope.rustup_digest,
     };
     let ledger = observe_actual_registered_proofs(
         &scope.source,
@@ -422,4 +436,34 @@ fn tests_only_owner_is_not_a_formal_entry_and_preserves_release_proof_selection(
     let rows = ledger.into_rows();
     assert!(matches!(rows[0].1, Row::Failed("no terminal")));
     assert!(matches!(rows[1].1, Row::NotRun("earlier proof rejected")));
+}
+
+#[test]
+fn stock_proof_arguments_require_approved_rustup_digest() {
+    let object = "a".repeat(40);
+    let pin = format!("sha256:{}", "b".repeat(64));
+    let caller = [
+        "/candidate",
+        &object,
+        &object,
+        &object,
+        &pin,
+        &pin,
+        "/proof/verus",
+        "/proof",
+        &pin,
+        &pin,
+    ];
+    assert!(LocalArguments::parse(caller.into_iter().map(Into::into)).is_ok());
+    assert!(LocalArguments::parse(caller[..9].iter().copied().map(Into::into)).is_err());
+    assert!(
+        LocalArguments::parse(
+            caller[..9]
+                .iter()
+                .copied()
+                .chain(["unbound"])
+                .map(Into::into)
+        )
+        .is_err()
+    );
 }
