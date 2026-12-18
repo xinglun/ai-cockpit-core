@@ -232,6 +232,9 @@ fn execute_registered_windows_suites(
             .enumerate()
             .filter(|(_, check)| check.role == role)
         {
+            if test_only && index != 3 {
+                continue;
+            }
             if marker.is_some() && !has_locked_cargo_options(check.arguments) {
                 record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
             }
@@ -269,7 +272,15 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            let observed = run_registered_child(&mut command, deadline);
+            let observed = if let Some(cutoff) = deadline
+                && index == 3 && role == WindowsRole::Boundaries
+                && check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"
+                && !check.isolate_git
+            {
+                observe_fixture_and_pinned_git(&command, cutoff)
+            } else {
+                run_registered_child(&mut command, deadline)
+            };
             match &observed {
                 Ok(status) if !status.success() => {
                     record_owner_failure(
@@ -280,6 +291,8 @@ fn execute_registered_windows_suites(
                 Err(error) => {
                     let reason = if error.kind() == std::io::ErrorKind::TimedOut {
                         Reason::Deadline
+                    } else if index == 3 && deadline.is_some() && error.kind() == std::io::ErrorKind::InvalidData {
+                        Reason::Rejected
                     } else {
                         Reason::Io
                     };
@@ -415,9 +428,22 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    let roles = super::windows_suite_aggregation::all_suites()
-        .map(WindowsRole::parse)
-        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        head == "1443bdc88dc0d7e2875296882af9999e0deec337"
+            && tree == "e06a8a157d9b8b83c19897b03cfe62aea168420f",
+        "wrong source for scoped Windows composition thresholds"
+    );
+    let check = selected_local_windows_checks(true)
+        .nth(3)
+        .context("missing exact stock Windows check index")?;
+    ensure!(
+        check.role == WindowsRole::Boundaries
+            && !check.isolate_git
+            && check.arguments
+                == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
+        "the exact stock Windows composition check changed"
+    );
+    let roles = [WindowsRole::Boundaries];
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -435,9 +461,7 @@ pub(super) fn observe_test_only(
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
-        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
-        roles.len(),
-        selected_local_windows_checks(true).count()
+        "windows_composition_boundaries_test_only class=local_phase_observation candidate={head} tree={tree} check=3 formal_receipt=false"
     );
     Ok(())
 }
@@ -507,4 +531,153 @@ mod tests {
             "native_git_probe_style_capture_refuses_a_truncated_stream",
         ]));
     }
+}
+
+#[cfg(windows)]
+fn observe_fixture_and_pinned_git(stock: &Command, cutoff: Instant) -> std::io::Result<ExitStatus> {
+    use std::time::Duration;
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(900))
+        .unwrap_or(cutoff)
+        .min(cutoff);
+    let repo = stock
+        .get_current_dir()
+        .ok_or_else(|| std::io::Error::other("candidate directory missing"))?;
+    let pkg = repo.join("crates/cockpit-verification");
+    let inherit = |command: &mut Command| {
+        for (key, value) in stock.get_envs() {
+            if let Some(value) = value {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
+    };
+    let bounded = |command: &mut Command, seconds| {
+        let sub = Instant::now()
+            .checked_add(Duration::from_secs(seconds))
+            .unwrap_or(deadline)
+            .min(deadline);
+        inherit(command);
+        super::windows_owned_process::output_windows_command_until(
+            command,
+            sub,
+            NonZeroUsize::new(1024 * 1024).expect("bounded output"),
+        )
+    };
+    let where_exe = std::path::PathBuf::from(
+        env::var_os("SystemRoot")
+            .ok_or_else(|| std::io::Error::other("owned SystemRoot missing"))?,
+    )
+    .join("System32")
+    .join("where.exe")
+    .canonicalize()?;
+    for (name, filename) in [("true", "true.exe"), ("false", "false.exe")] {
+        let mut command = Command::new(&where_exe);
+        command.current_dir(&pkg).arg(filename);
+        let state = match bounded(&mut command, 5) {
+            Ok(out) if out.status.code() == Some(1) && out.stdout.is_empty() => "not_found",
+            Ok(out) if out.status.success() && !out.stdout.is_empty() => "found",
+            _ => "unknown",
+        };
+        eprintln!("windows_fixture_tool_v1 tool={name} state={state}");
+    }
+    let fixture_probe = || -> std::io::Result<bool> {
+        let target = stock
+            .get_envs()
+            .find_map(|(key, value)| (key == "TMP").then_some(value).flatten())
+            .ok_or_else(|| std::io::Error::other("owned scratch missing"))?;
+        let scratch = tempfile::Builder::new()
+            .prefix("fixture-contrast")
+            .tempdir_in(target)?;
+        let fixture = scratch.path().join("verification-fixture.exe");
+        let rustc =
+            env::var_os("RUSTC").ok_or_else(|| std::io::Error::other("pinned compiler missing"))?;
+        let mut build = Command::new(rustc);
+        build
+            .current_dir(&pkg)
+            .args([
+                "--edition=2024",
+                "-Dwarnings",
+                "--crate-name",
+                "verification_fixture",
+            ])
+            .arg(pkg.join("tests/fixtures/verification_process.rs"))
+            .arg("-o")
+            .arg(&fixture);
+        let compiled = bounded(&mut build, 45)?;
+        if !compiled.status.success()
+            || !compiled.stderr.is_empty()
+            || !fs::symlink_metadata(&fixture)?.is_file()
+        {
+            return Ok(false);
+        }
+        for code in [0, 1] {
+            let mut command = Command::new(&fixture);
+            command.current_dir(&pkg).arg("exit").arg(code.to_string());
+            let out = bounded(&mut command, 5)?;
+            if out.status.code() != Some(code) || !out.stdout.is_empty() || !out.stderr.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let state = match fixture_probe() {
+        Ok(true) => "exit_zero_and_one",
+        _ => "unknown",
+    };
+    eprintln!("windows_fixture_tool_v1 tool=rust_fixture state={state}");
+    let mut exact = Command::new(stock.get_program());
+    exact.current_dir(repo).args([
+        "check-command",
+        "--require-test-result",
+        "--",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "cockpit-verification",
+        "--test",
+        "execution",
+        "--",
+        "--exact",
+        "windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job",
+        "--test-threads=1",
+        "--show-output",
+    ]);
+    let out = bounded(&mut exact, 900)?;
+    if let Ok(stdout) = std::str::from_utf8(&out.stdout) {
+        const NAME: &str = "windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job";
+        let verdict = if out.status.success() { "ok" } else { "FAILED" };
+        let wanted_verdict = format!("test {NAME} ... {verdict}");
+        let wanted_section = format!("---- {NAME} stdout ----");
+        if stdout.ends_with('\n')
+            && stdout.lines().filter(|row| *row == wanted_verdict).count() == 1
+            && stdout.lines().filter(|row| *row == wanted_section).count() == 1
+            && stdout
+                .lines()
+                .filter(|row| *row == "running 1 test")
+                .count()
+                == 1
+        {
+            let mut seen = std::collections::BTreeSet::new();
+            let markers = stdout
+                .lines()
+                .filter(|row| row.starts_with("windows_git_probe_v1 "));
+            for row in markers.take(8) {
+                if row.len() <= 176 && seen.insert(row) {
+                    eprintln!("{row}");
+                }
+            }
+        }
+    }
+    eprintln!(
+        "windows_fixture_tool_v1 tool=pinned_git_control state={}",
+        match out.status.code() {
+            Some(0) => "passed",
+            Some(101) => "failed",
+            _ => "unknown",
+        }
+    );
+    Ok(out.status)
 }

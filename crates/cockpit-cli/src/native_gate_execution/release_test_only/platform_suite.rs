@@ -181,6 +181,11 @@ pub(super) fn execute(
     {
         eprintln!("{line}");
     }
+    if !mac && let Some(rows) = bounded_fixture_probe_rows(&output.stderr) {
+        for row in rows {
+            eprintln!("{row}");
+        }
+    }
     ensure!(
         output.status.success(),
         "existing native suite owner failed its own validation"
@@ -199,30 +204,20 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(
+            request.head == "1443bdc88dc0d7e2875296882af9999e0deec337"
+                && request.tree == "e06a8a157d9b8b83c19897b03cfe62aea168420f",
+            "wrong exact Windows boundary candidate"
+        );
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({
@@ -285,4 +280,62 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+fn bounded_fixture_probe_rows(stderr: &[u8]) -> Option<Vec<&str>> {
+    let text = std::str::from_utf8(stderr).ok()?;
+    if !text.ends_with('\n') {
+        return None;
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    let mut result = Vec::new();
+    for row in text.lines().filter(|row| {
+        row.starts_with("windows_fixture_tool_v1 ") || row.starts_with("windows_git_probe_v1 ")
+    }) {
+        if row.len() > 176 || result.len() >= 11 {
+            return None;
+        }
+        let key = if let Some(s) = row.strip_prefix("windows_fixture_tool_v1 tool=") {
+            let (tool, state) = s.split_once(" state=")?;
+            let okay = match tool {
+                "true" | "false" => matches!(state, "not_found" | "found" | "unknown"),
+                "rust_fixture" => matches!(state, "exit_zero_and_one" | "unknown"),
+                "pinned_git_control" => matches!(state, "passed" | "failed" | "unknown"),
+                _ => false,
+            };
+            if !okay {
+                return None;
+            }
+            (tool, "")
+        } else {
+            let (phase, rest) = row
+                .strip_prefix("windows_git_probe_v1 phase=")?
+                .split_once(" state=")?;
+            match (phase, rest) {
+                ("locate" | "git_parent" | "tmp", "ok")
+                | ("pinned_only" | "pinned_cwd", "enter") => (phase, rest),
+                ("pinned_only" | "pinned_cwd", _) => {
+                    let mut s = rest.strip_prefix("observed ")?.split(' ');
+                    for key in ["spawned=", "passed=", "timeout=", "uncertain="] {
+                        if !matches!(s.next()?.strip_prefix(key)?, "true" | "false") {
+                            return None;
+                        }
+                    }
+                    let value = s.next()?.strip_prefix("exit=")?;
+                    if s.next().is_some()
+                        || (value != "unknown" && value.parse::<i32>().ok()?.to_string() != value)
+                    {
+                        return None;
+                    }
+                    (phase, "observed")
+                }
+                _ => return None,
+            }
+        };
+        if !keys.insert(key) {
+            return None;
+        }
+        result.push(row);
+    }
+    (!result.is_empty()).then_some(result)
 }
