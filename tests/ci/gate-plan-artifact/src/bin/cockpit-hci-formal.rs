@@ -43,8 +43,6 @@ use blob_custody::bind_blob_command;
 mod bounded_child;
 #[path = "cockpit_hci_formal/phase_report.rs"]
 mod phase_report;
-#[path = "cockpit_hci_formal/proof_rustup.rs"]
-mod proof_rustup;
 #[path = "cockpit_hci_formal/proof_schedule.rs"]
 mod proof_schedule;
 #[path = "cockpit_hci_formal/run.rs"]
@@ -1304,15 +1302,6 @@ fn check_inventory(
 }
 
 fn provision(root: &Path, verifier: &Verifier, deadline: Deadline) -> Result<PathBuf> {
-    provision_with_rustup(root, verifier, deadline, Path::new("rustup"))
-}
-
-fn provision_with_rustup(
-    root: &Path,
-    verifier: &Verifier,
-    deadline: Deadline,
-    rustup_executable: &Path,
-) -> Result<PathBuf> {
     let archive = root.join("verus.zip");
     let url = format!(
         "https://github.com/verus-lang/verus/releases/download/release%2F{VERUS_RELEASE}/verus-{VERUS_RELEASE}-{}.zip",
@@ -1403,7 +1392,7 @@ fn provision_with_rustup(
             )?;
         }
     }
-    let mut rustup = Command::new(rustup_executable);
+    let mut rustup = Command::new("rustup");
     isolated_rust(&mut rustup, root);
     rustup.env_remove("RUSTUP_TOOLCHAIN").args([
         "toolchain",
