@@ -322,6 +322,36 @@ fn submission_outcome(value: &QualifiedLocalRuleSubmission) -> Outcome {
     }
 }
 
+fn ordinary_submission_outcome(value: &QualifiedLocalRuleSubmission) -> Outcome {
+    use crate::final_effect_authority::FinalEffectAuthorityRefusal;
+    use QualifiedLocalRuleRefusal as Reason;
+    let QualifiedLocalRuleSubmission::Refused(reason) = value else {
+        return submission_outcome(value);
+    };
+    match reason {
+        Reason::MissingSubmissionScope => Outcome::RefusedMissingSubmissionScope,
+        Reason::CandidateGateUnavailable => Outcome::RefusedCandidateGateUnavailable,
+        Reason::ProjectCannotControlRuleMaintenance => Outcome::RefusedReservedMaintenance,
+        Reason::BudgetOriginUnverified => Outcome::RefusedBudgetOriginUnverified,
+        Reason::BudgetEffectUnavailable => Outcome::RefusedBudgetEffectUnavailable,
+        Reason::BudgetExhausted => Outcome::RefusedBudgetExhausted,
+        Reason::CurrentConfiguredTargetUnavailable => {
+            Outcome::RefusedCurrentConfiguredTargetUnavailable
+        }
+        Reason::LocalCommitUnavailable => Outcome::RefusedLocalCommitUnavailable,
+        Reason::NativeRuleCommitDeclined(_) => Outcome::RefusedNativeRuleCommitDeclined,
+        Reason::FinalCommitUnverified => Outcome::RefusedFinalCommitUnverified,
+        Reason::AttemptJournalUnavailable => Outcome::RefusedAttemptJournalUnavailable,
+        Reason::DestinationChanged => Outcome::RefusedDestinationChanged,
+        Reason::CurrentAuthority(FinalEffectAuthorityRefusal::Unavailable) => {
+            Outcome::RefusedCurrentAuthorityUnavailable
+        }
+        Reason::CurrentAuthority(FinalEffectAuthorityRefusal::Changed) => {
+            Outcome::RefusedCurrentAuthorityChanged
+        }
+    }
+}
+
 #[test]
 fn changed_ordinary_contract_at_transport_refuses_without_sending() {
     let fixture = capacity_fixture_process(
@@ -390,7 +420,7 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
         trace.classified(
             Stage::Submission,
             || submit(&work, WI, &runtime, None),
-            submission_outcome
+            ordinary_submission_outcome
         ),
         QualifiedLocalRuleSubmission::AwaitingObservation
     );
@@ -457,7 +487,7 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
     let issued = trace.classified(
         Stage::Bootstrap,
         || submit(&issuer, "WI-ISSUER", &runtime, None),
-        submission_outcome,
+        ordinary_submission_outcome,
     );
     let QualifiedLocalRuleSubmission::Published(armed_tip) = issued else {
         panic!("bootstrap refused: {issued:?}")

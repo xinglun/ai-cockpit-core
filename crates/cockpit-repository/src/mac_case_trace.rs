@@ -43,6 +43,20 @@ pub(crate) enum Outcome {
     Err,
     Published,
     Refused,
+    RefusedMissingSubmissionScope,
+    RefusedCandidateGateUnavailable,
+    RefusedReservedMaintenance,
+    RefusedBudgetOriginUnverified,
+    RefusedBudgetEffectUnavailable,
+    RefusedBudgetExhausted,
+    RefusedCurrentConfiguredTargetUnavailable,
+    RefusedLocalCommitUnavailable,
+    RefusedNativeRuleCommitDeclined,
+    RefusedFinalCommitUnverified,
+    RefusedAttemptJournalUnavailable,
+    RefusedDestinationChanged,
+    RefusedCurrentAuthorityUnavailable,
+    RefusedCurrentAuthorityChanged,
     Awaiting,
     Authorized,
     Denied,
@@ -57,6 +71,22 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
+    const REFUSAL_DETAILS: [Self; 14] = [
+        Self::RefusedMissingSubmissionScope,
+        Self::RefusedCandidateGateUnavailable,
+        Self::RefusedReservedMaintenance,
+        Self::RefusedBudgetOriginUnverified,
+        Self::RefusedBudgetEffectUnavailable,
+        Self::RefusedBudgetExhausted,
+        Self::RefusedCurrentConfiguredTargetUnavailable,
+        Self::RefusedLocalCommitUnavailable,
+        Self::RefusedNativeRuleCommitDeclined,
+        Self::RefusedFinalCommitUnverified,
+        Self::RefusedAttemptJournalUnavailable,
+        Self::RefusedDestinationChanged,
+        Self::RefusedCurrentAuthorityUnavailable,
+        Self::RefusedCurrentAuthorityChanged,
+    ];
     const VALUES: [Self; 15] = [
         Self::Ok,
         Self::Err,
@@ -262,8 +292,14 @@ fn child_frames(case: Case, role: Role, raw: &[u8]) -> Option<Vec<(Stage, Option
                 None
             }
             "returned" if activity.get(&stage) == Some(&false) => {
+                let details: &[Outcome] = match (case, role, stage) {
+                    (Case::Ordinary, Role::Native, Submission)
+                    | (Case::Capacity, Role::Native, Bootstrap) => &Outcome::REFUSAL_DETAILS,
+                    _ => &[],
+                };
                 let outcome = *Outcome::VALUES
                     .iter()
+                    .chain(details)
                     .find(|candidate| format!("{candidate:?}") == value)?;
                 activity.insert(stage, true);
                 Some(outcome)
