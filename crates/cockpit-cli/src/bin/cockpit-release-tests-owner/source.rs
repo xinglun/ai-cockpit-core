@@ -358,12 +358,16 @@ pub(super) fn verify_proof_tool_inputs(request: &Request, published_toolchain: &
         (rust.join("cargo"), &request.proof_cargo_sha256),
         (rust.join("rustc"), &request.proof_rustc_sha256),
         (request.verus.with_file_name("z3"), &request.solver_sha256),
+        (
+            request.verus_tool_root.join("rustup-bin/rustup"),
+            &request.rustup_sha256,
+        ),
     ] {
         require_outside(&path, request, false)?;
         ensure!(
             path.starts_with(&request.verus_tool_root)
                 && cockpit_release::manifest::sha256_file(&path)? == *approved_digest,
-            "independently approved proof compiler or solver is missing or changed"
+            "independently approved proof compiler, solver or Rustup is missing or changed"
         );
     }
     Ok(())
