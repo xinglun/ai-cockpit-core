@@ -41,6 +41,16 @@ fn cli(repo: &Path, args: &[&str]) -> Value {
             (
                 Some(
                     value @ ("declared_contract"
+                    | "filter_capture_failed"
+                    | "filter_lookup_invalid"
+                    | "filter_present_system"
+                    | "filter_present_global"
+                    | "filter_present_local"
+                    | "filter_present_multiple"
+                    | "filter_present_scope_unknown"
+                    | "index_capture_failed"
+                    | "index_query_failed"
+                    | "index_gitlink"
                     | "snapshot_discover"
                     | "snapshot_helpers"
                     | "snapshot_capture"

@@ -691,7 +691,6 @@ fn current_snapshot(
         .map_err(convert)?;
     repository
         .require_observation_without_project_helpers()
-        .inspect_err(|_| phase("snapshot_helpers"))
         .map_err(convert)?;
     let snapshot = repository
         .snapshot()
