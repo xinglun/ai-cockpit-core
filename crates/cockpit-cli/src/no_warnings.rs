@@ -221,13 +221,34 @@ pub(crate) fn finish_spawned_command(
             .as_ref()
             .ok()
             .and_then(|result| result.as_ref().ok());
+        let reason = if std::env::var_os("CI_MAC_ARM_HARNESS_EVIDENCE").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            match stdout_cases.map(|(_, _, _, _, evidence)| evidence.failed_footers) {
+                Some(1) => "command_failed_libtest_footer",
+                Some(0)
+                    if stderr_result
+                        .as_ref()
+                        .ok()
+                        .and_then(|result| result.as_ref().ok())
+                        .is_some_and(|(_, _, _, _, evidence)| evidence.cargo_compile_marker) =>
+                {
+                    "command_failed_compile_marker"
+                }
+                Some(0) => "command_failed_no_libtest_footer",
+                Some(_) => "command_failed_multiple_libtest_footers",
+                None => "command_failed_capture_unavailable",
+            }
+        } else {
+            "command_failed"
+        };
         ci_failure_record::record(
             "quality_command",
             None,
-            "command_failed",
+            reason,
             status.code(),
-            stdout_cases.map_or(&[], |(_, _, cases, _)| cases.as_slice()),
-            stdout_cases.is_some_and(|(_, _, _, truncated)| *truncated),
+            stdout_cases.map_or(&[], |(_, _, cases, _, _)| cases.as_slice()),
+            stdout_cases.is_some_and(|(_, _, _, truncated, _)| *truncated),
         );
         return child_code;
     }
@@ -235,7 +256,7 @@ pub(crate) fn finish_spawned_command(
     let mut relay_failed = false;
     for (index, result) in [stdout_result, stderr_result].into_iter().enumerate() {
         match result {
-            Ok(Ok((mut found, test_result, _, _))) => {
+            Ok(Ok((mut found, test_result, _, _, _))) => {
                 diagnostics.append(&mut found);
                 if index == 0 && require_test_result && !test_result {
                     eprintln!(
@@ -269,6 +290,50 @@ pub(crate) fn finish_spawned_command(
     0
 }
 
+#[derive(Default)]
+struct RelayFailureEvidence {
+    failed_footers: u8,
+    cargo_compile_marker: bool,
+}
+
+fn failed_test_footer(line: &str) -> bool {
+    let Some(mut remainder) = line.strip_prefix("test result: FAILED. ") else {
+        return false;
+    };
+    let mut counts = [0_usize; 5];
+    for (index, suffix) in [
+        " passed; ",
+        " failed; ",
+        " ignored; ",
+        " measured; ",
+        " filtered out; finished in ",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some((count, tail)) = remainder.split_once(suffix) else {
+            return false;
+        };
+        let Ok(count) = count.parse::<usize>() else {
+            return false;
+        };
+        counts[index] = count;
+        remainder = tail;
+    }
+    counts[1] > 0
+        && remainder
+            .strip_suffix('s')
+            .and_then(|value| value.split_once('.'))
+            .is_some_and(|(seconds, fraction)| {
+                !seconds.is_empty()
+                    && !fraction.is_empty()
+                    && seconds
+                        .bytes()
+                        .chain(fraction.bytes())
+                        .all(|byte| byte.is_ascii_digit())
+            })
+}
+
 fn failed_case(line: &str) -> Option<&str> {
     let name = line
         .trim()
@@ -289,13 +354,14 @@ fn relay<R: Read, W: Write>(
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
-) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
+) -> io::Result<(Vec<String>, bool, Vec<String>, bool, RelayFailureEvidence)> {
     let mut diagnostics = Vec::new();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
     let mut final_test_result = false;
     let mut unexpected_test_record = false;
     let mut failed_cases = Vec::new();
     let mut truncated = false;
+    let mut relay_evidence = RelayFailureEvidence::default();
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
@@ -307,6 +373,10 @@ fn relay<R: Read, W: Write>(
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         diagnostics.extend(warning_diagnostics(line));
+        if failed_test_footer(line.trim()) {
+            relay_evidence.failed_footers = relay_evidence.failed_footers.saturating_add(1);
+        }
+        relay_evidence.cargo_compile_marker |= line.starts_with("error: could not compile ");
         if let Some(name) = failed_case(line)
             && !failed_cases.iter().any(|case| case == name)
         {
@@ -347,6 +417,7 @@ fn relay<R: Read, W: Write>(
         final_test_result && !unexpected_test_record,
         failed_cases,
         truncated,
+        relay_evidence,
     ))
 }
 
@@ -506,7 +577,7 @@ mod tests {
             let output = format!(
                 "{lines}test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
             );
-            let (_, complete, _, _) = super::relay(
+            let (_, complete, _, _, _) = super::relay(
                 std::io::BufReader::new(output.as_bytes()),
                 std::io::sink(),
                 true,

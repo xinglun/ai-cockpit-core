@@ -1,0 +1,299 @@
+name: Mac ARM64 stock workspace lane differential
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  mac_arm_stock:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      APPROVED_PREVIOUS_TEMP_HEAD: '59bf8241d002fa341810ecb029f113f0e02d0120'
+      APPROVED_REPO_ID: '1491922359'
+      APPROVED_OWNER_ID: '7902093'
+      RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+      RELEASE_TEST_HEAD: '5bf0030a2928467f2ca907784c864754cb6a0887'
+      RELEASE_TEST_TREE: '70f0547c2e26ecf279aef8af4e42e6d2cc26b063'
+      RELEASE_TEST_TARGET: aarch64-apple-darwin
+    steps:
+      - name: Bind owner event and exact predecessor
+        env:
+          APPROVED_EVENT_BEFORE: ${{ github.event.before }}
+          APPROVED_EVENT_AFTER: ${{ github.event.after }}
+        run: |
+          test "$GITHUB_REPOSITORY_ID" = "$APPROVED_REPO_ID"
+          test "$GITHUB_ACTOR_ID" = "$APPROVED_OWNER_ID"
+          test "$APPROVED_EVENT_BEFORE" = "$APPROVED_PREVIOUS_TEMP_HEAD"
+          test "$APPROVED_EVENT_AFTER" = "$GITHUB_WORKFLOW_SHA"
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+      - name: Checkout exact bounded controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Checkout exact diagnostic source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.RELEASE_TEST_HEAD }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Check immutable source scope
+        working-directory: candidate
+        run: |
+          controller="$GITHUB_WORKSPACE/controller"
+          test "$(/usr/bin/git -C "$controller" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test "$(/usr/bin/git -C "$controller" rev-list --parents -1 HEAD)" = "$GITHUB_WORKFLOW_SHA $RELEASE_TEST_HEAD $APPROVED_PREVIOUS_TEMP_HEAD"
+          test -z "$(/usr/bin/git -C "$controller" status --porcelain --untracked-files=all)"
+          expected=$'A\t.github/workflows/release-tests-temporary.yml\nM\tcrates/cockpit-cli/src/no_warnings.rs\nM\ttests/ci/gate-plan-artifact/src/macos_child_receiver.rs\nM\ttests/ci/workflow-tools/mac_parallel.rs'
+          actual="$(/usr/bin/git -C "$controller" diff --no-renames --name-status "$RELEASE_TEST_HEAD" HEAD --)"
+          test "$actual" = "$expected"
+          test "$(/usr/bin/git -C "$controller" hash-object tests/ci/workflow-tools/mac_parallel.rs)" = 'a04bbce059e16f50bbed6ea93f7fca9df385851e'
+          test "$(/usr/bin/shasum -a 256 "$controller/tests/ci/workflow-tools/mac_parallel.rs" | cut -d ' ' -f1)" = '7c7091077bf3d634f2e8e5f3418f8889b17a73829ecb3af774faf3573c6c31e6'
+          test "$(/usr/bin/git -C "$controller" hash-object tests/ci/gate-plan-artifact/src/macos_child_receiver.rs)" = '24aa9744f3c92b03b2c42a6a26d8a73bb85246a3'
+          test "$(/usr/bin/git -C "$controller" hash-object crates/cockpit-cli/src/no_warnings.rs)" = 'cee6c9d962f1493339eefcb359125a6c52c09138'
+          test "$(/usr/bin/git rev-parse HEAD)" = "$RELEASE_TEST_HEAD"
+          test "$(/usr/bin/git rev-parse HEAD^{tree})" = "$RELEASE_TEST_TREE"
+          test "$(/usr/bin/git merge-base HEAD refs/remotes/origin/main)" = "$RELEASE_TEST_BASE"
+          test -z "$(/usr/bin/git status --porcelain --untracked-files=all)"
+          shasum -a 256 -c <<'PINS'
+          c95f6544c9027a822ef51d786e100f6e3726fb5b1094ad6154c680deec2bda02  tests/ci/repository_gate_manifest.json
+          fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85  Cargo.lock
+          20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180  tests/ci/gate-plan-artifact/Cargo.lock
+          ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678  tests/ci/gate-plan-artifact/Cargo.toml
+          PINS
+      - name: Install pinned native Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Build exact stock tools and run owned workspace
+        working-directory: candidate
+        shell: bash
+        run: |
+          source="$(pwd -P)"
+          controller="$GITHUB_WORKSPACE/controller"
+          owner="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/stock-arm.XXXXXXXX")"
+          mkdir "$owner"/{home,tools,scratch,cargo}
+          tool_bin="$(dirname "$(rustup which --toolchain 1.100.1 rustc)")"
+          cargo="$tool_bin/cargo"
+          rustc="$tool_bin/rustc"
+          for tool in cargo rustc rustdoc; do
+            test -f "$tool_bin/$tool" && test ! -L "$tool_bin/$tool"
+          done
+          work="$owner/tools"
+          touch "$owner/tool-env" "$owner/tool-path"
+          if ! {
+            "$rustc" --edition=2024 -D warnings --check-cfg 'cfg(test)' --check-cfg 'cfg(cockpit_arm_typed_status)' --cfg cockpit_arm_typed_status "$controller/tests/ci/workflow-tools.rs" -o "$work/ci-workflow-tools" &&
+            GITHUB_ENV="$owner/tool-env" GITHUB_PATH="$owner/tool-path" RELEASE_TEST_TARGET="$RELEASE_TEST_TARGET" "$work/ci-workflow-tools" release-test-native-toolchain &&
+            grep -Fxq "REVIEWED_NATIVE_CARGO=$cargo" "$owner/tool-env" &&
+            export PATH="$tool_bin:/usr/bin:/bin:/usr/sbin" &&
+            CARGO_HOME="$owner/cargo" "$cargo" fetch --locked --target "$RELEASE_TEST_TARGET" &&
+            CARGO_HOME="$owner/cargo" "$cargo" fetch --locked --target "$RELEASE_TEST_TARGET" --manifest-path "$controller/tests/ci/gate-plan-artifact/Cargo.toml" &&
+            CARGO_HOME="$owner/cargo" CARGO_TARGET_DIR="$work" RUSTC="$rustc" RUSTFLAGS='-D warnings' "$cargo" build --release --locked --offline --manifest-path "$controller/tests/ci/gate-plan-artifact/Cargo.toml" \
+              --bin cockpit-ci-build-warning-runner --bin cockpit-macos-cargo-child-observer \
+              --bin cockpit-macos-cargo-observation-plan --bin cockpit-macos-rustdoc-population
+          } >"$owner/prepare.out" 2>&1; then
+            echo 'mac_arm_stock stage=prepare state=failed'
+            exit 1
+          fi
+          test "$(/usr/bin/git rev-parse HEAD^{tree})" = "$RELEASE_TEST_TREE"
+          test -z "$(/usr/bin/git status --porcelain --untracked-files=all)"
+          set +e
+          env -i PATH="$tool_bin:/usr/bin:/bin:/usr/sbin" HOME="$owner/home" \
+            TMPDIR="$owner/scratch" TMP="$owner/scratch" TEMP="$owner/scratch" \
+            USERPROFILE="$owner/home" CARGO_HOME="$owner/cargo" RUSTC="$rustc" CARGO_NET_OFFLINE=true \
+            GITHUB_WORKSPACE="$source" RUNNER_TEMP="$owner/scratch" \
+            GITHUB_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            COCKPIT_MAC_ARM_LANE_DIAGNOSTIC=1 \
+            CI_MAC_CARGO="$cargo" CI_MAC_WARNING_RUNNER="$work/release/cockpit-ci-build-warning-runner" \
+            CI_MAC_CHILD_OBSERVER="$work/release/cockpit-macos-cargo-child-observer" \
+            CI_MAC_PLAN="$work/release/cockpit-macos-cargo-observation-plan" \
+            CI_MAC_POPULATION="$work/release/cockpit-macos-rustdoc-population" \
+            "$work/ci-workflow-tools" mac-observe-native-test-only "$RELEASE_TEST_HEAD" "$RELEASE_TEST_TREE" "$RELEASE_TEST_TARGET" \
+            >"$owner/native.out" 2>"$owner/native.err"
+          rc=$?
+          set -e
+          expected="mac_native_test_only class=local_phase_observation candidate=$RELEASE_TEST_HEAD tree=$RELEASE_TEST_TREE target=$RELEASE_TEST_TARGET phases=6 formal_receipt=false"
+          LC_ALL=C awk -v terminal="$expected" -v rc="$rc" '
+            BEGIN { split("precompile plan scanner roles cleanup aggregate", phase) }
+            /^mac_native_test_only phase=/ {
+              n++; prefix="mac_native_test_only phase=" phase[n] " exit="
+              code=substr($0,length(prefix)+1)
+              if (n>6 || stopped || index($0,prefix)!=1 || code !~ /^[0-9]{1,3}$/ || code+0>255) { bad=1; next }
+              print prefix code
+              if (code+0!=0) stopped=1
+            }
+            $0==terminal { seals++ }
+            END {
+              if (bad || seals>1 || (rc==0 && (n!=6 || stopped || seals!=1)) || (rc!=0 && seals)) exit 2
+              if (rc==0) print terminal
+              else print "mac_arm_stock stage=native state=incomplete child_exit=" rc
+            }
+          ' "$owner/native.out"
+          wire="$owner/scratch/mac-arm-typed-status"
+          if [ "$rc" -ne 0 ] && [ -f "$wire" ] && [ ! -L "$wire" ] && [ "$(wc -c <"$wire")" -le 240 ]; then
+            LC_ALL=C awk '
+              NF==10 && $1=="mac_arm_stock_failure" &&
+                $2 ~ /^phase=(precompile|plan|scanner|roles|cleanup|aggregate)$/ &&
+                $3 ~ /^substage=(source_precheck|source_postcheck|phase_error|phase_child|roles_setup|role_prepare|role_dispatch|role_child|role_promotion|role_cleanup|observer_dispatch|observer_child|lane_plan_copy)$/ &&
+                $4 ~ /^count=[1-4]$/ &&
+                $5 ~ /^first_role=(none|libraries-docs|harness-a|harness-b)$/ &&
+                $6 ~ /^first_lane=(none|libraries|rustdoc|harness-a|harness-b)$/ &&
+                $7 ~ /^terminal=(exit|signal|unknown)$/ &&
+                $8 ~ /^value=(0|[1-9][0-9]?[0-9]?)$/ &&
+                $9=="formal=false" && $10=="complete=false" {
+                  v=substr($8,7)+0; ro=substr($5,12); la=substr($6,12)
+                  if (($7 == "terminal=exit" && v <= 255) ||
+                      ($7 == "terminal=signal" && v >= 1 && v <= 64) ||
+                      ($7 == "terminal=unknown" && v == 0)) {
+                    if ((ro == "none" && la == "none") ||
+                        (ro == "libraries-docs" && (la == "none" || la == "libraries" || la == "rustdoc")) ||
+                        (ro == "harness-a" && (la == "none" || la == "harness-a")) ||
+                        (ro == "harness-b" && (la == "none" || la == "harness-b"))) {
+                      key=$0; matched++
+                    }
+                  }
+              }
+              END { if (NR!=1 || matched!=1) exit 2; print key }
+            ' "$wire"
+          fi
+          for pair in libraries-docs/libraries libraries-docs/rustdoc harness-a/harness-a harness-b/harness-b; do
+            role="${pair%/*}"; lane="${pair#*/}"
+            failed="$owner/scratch/mac-role-work/$role/mac-role-result/$lane.arm-evidence"
+            promoted="$owner/scratch/mac-role-$role/$lane.arm-evidence"
+            if [ -e "$failed" ] && [ -e "$promoted" ]; then exit 2; fi
+            wire="$failed"; if [ -e "$promoted" ]; then wire="$promoted"; fi
+            if [ -e "$wire" ]; then
+              test -f "$wire" && test ! -L "$wire" && test "$(wc -c <"$wire")" -le 720 || exit 2
+              LC_ALL=C awk -v expected_lane="$lane" '
+                function count(x) { return x ~ /^(0|[1-9][0-9]?[0-9]?[0-9]?)$/ && x+0 <= 4096 }
+                function hex64(x) { return length(x)==64 && x !~ /[^0123456789abcdef]/ }
+                function id(x) { return length(x)<=128 && x ~ /^[A-Za-z0-9_-]+$/ }
+                NF==18 && $1=="mac_arm_lane" && $2=="lane=" expected_lane &&
+                  $3 ~ /^collection=(complete|unavailable)$/ &&
+                  $4 ~ /^cargo_wrapper_exit=/ && $5 ~ /^planned=/ && $6 ~ /^received=/ &&
+                  $7 ~ /^matched=/ && $8 ~ /^invalid=/ && $9 ~ /^failed=/ && $10 ~ /^ordinal=/ &&
+                  $11 ~ /^package=/ && $12 ~ /^target=/ && $13 ~ /^binary=/ && $14 ~ /^terminal=/ &&
+                  $15 ~ /^value=/ && $16 ~ /^plan=/ && $17=="formal=false" && $18=="complete=false" {
+                    e=substr($4,20); p=substr($5,9); r=substr($6,10); m=substr($7,9)
+                    i=substr($8,9); f=substr($9,8); o=substr($10,9); k=substr($11,9)
+                    t=substr($12,8); b=substr($13,8); q=substr($14,10); v=substr($15,7)
+                    if (count(e) && e+0<=255 && count(p) && p+0>0 && count(r) && r+0<=p+0 &&
+                        count(m) && count(i) && m+i==r+0 && count(f) && f+0<=m+0 &&
+                        count(o) && o+0<=p+0 && count(v) && hex64(substr($16,6)) &&
+                        ($3=="collection=complete" || r+0==0) &&
+                        ((f+0==0 && o=="0" && k=="none" && t=="none" && b=="none" && q=="unknown" && v=="0") ||
+                          (f+0>0 && o+0>0 && id(k) && id(t) && hex64(b) &&
+                            ((q=="exit" && v+0>=1 && v+0<=255) || (q=="signal" && v+0>=1 && v+0<=64))))) {
+                      key=$0; good++
+                    }
+                }
+                END { if (NR!=1 || good!=1) exit 2; print key }
+              ' "$wire"
+            else
+              echo "mac_arm_lane lane=$lane evidence=unavailable formal=false complete=false"
+            fi
+          done
+          python3 - "$owner/scratch" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'PY'
+          import json, os, re, stat, sys
+          from pathlib import Path
+
+          scratch, workflow, run, attempt = sys.argv[1:]
+          identities = {
+              "harness-a": "repository_prechecks_regression",
+              "harness-b": "collaboration_scenario_matrix",
+          }
+          cases_allowed = {"collaboration_scenario_matrix": ["cli_and_mcp_composition_share_exact_runtime_supervisor_and_outcomes", "cli_and_mcp_track_unconfirmed_termination_without_releasing_protection", "cli_can_pause_unknown_composition_and_mcp_reopens_the_same_receipt", "cli_composition_retry_uses_the_preserved_attempt_and_mcp_rejects_replay", "cli_tracks_running_attempt_and_mcp_reuses_pending_request", "collaboration_matrix_fixture_preserves_outcome_semantics_through_cli_and_mcp_stdio", "finalization_cases_keep_typed_next_action_equal_across_cli_mcp_views_and_locales", "finalization_diagnostic_is_visible_before_libtest_operation_completes", "parallel_handoff::cleanup_observation_diagnostic_keeps_only_bounded_host_facts", "parallel_handoff::parallel_composition_handoff_waits_then_isolates_unconfirmed_cleanup", "pause_unknown::mcp_pause_refuses_an_unconfirmed_or_obsolete_composition_without_releasing_anything", "track_unknown::mcp_tracks_only_the_current_unresolved_composition_without_execution", "unknown_finalization_case_is_explicitly_unavailable_in_the_matrix"], "repository_prechecks_regression": ["actual_managed_entry_rejects_missing_contract_without_writes", "admitted_managed_entry_stops_at_missing_source_precheck_without_evidence", "candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff", "candidate_evidence_precheck::committed_source_policy_runs_before_candidate_selection_and_cargo", "candidate_evidence_precheck::real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gates", "candidate_evidence_precheck::unregistered_behavior_input_blocks_real_candidate_handoff_before_running_cargo", "controls_validate_acceptance_id_before_recording_unverified_plan_without_python", "managed_verification_rejects_duplicate_repository_argument", "managed_verification_rejects_unknown_and_incomplete_arguments", "plan_only_forwards_only_the_verification_request", "production_prechecks_preserve_order_first_failure_and_source_root", "production_workflow_failure_stops_prechecks_in_cold_and_prebuilt_routes", "source_precheck_binds_exact_cargo_evidence_to_its_own_suite", "source_precheck_runs_workflow_convergence_without_python", "source_precheck_stops_after_the_first_workflow_command_fails", "source_precheck_uses_one_git_query_and_preserves_both_root_checks"]}
+          allowed_reasons = {
+              "command_failed_libtest_footer": "failed_footer",
+              "command_failed_no_libtest_footer": "no_failed_footer",
+              "command_failed_capture_unavailable": "stdout_unavailable",
+              "command_failed_multiple_libtest_footers": "ambiguous_footers",
+              "command_failed_compile_marker": "compile_marker",
+          }
+
+          def bounded(path, ceiling):
+              try:
+                  marker = path.lstat()
+                  if not stat.S_ISREG(marker.st_mode) or marker.st_nlink != 1 or not 0 < marker.st_size <= ceiling:
+                      return None
+                  with path.open("rb") as stream:
+                      data = stream.read(ceiling+1)
+                  return data.decode("ascii") if len(data) == marker.st_size else None
+              except (OSError, UnicodeError):
+                  return None
+
+          for lane, expected_target in identities.items():
+              root = Path(scratch) / "mac-role-work" / lane / "mac-role-result"
+              record_path = root / f"{lane}.case-evidence" / f"macos-{lane}-quality_command.json"
+              wire = bounded(root / f"{lane}.arm-evidence", 720)
+              if wire is None:
+                  continue
+              expected = (r"mac_arm_lane lane="+lane+r" collection=complete cargo_wrapper_exit=101 "
+                          r"planned=([1-9][0-9]{0,3}) received=([0-9]{1,4}) matched=([0-9]{1,4}) "
+                          r"invalid=0 failed=(0|1) ordinal=([0-9]{1,4}) "
+                          r"package=([A-Za-z0-9_-]{1,128}) target=([A-Za-z0-9_-]{1,128}) "
+                          r"binary=([0-9a-f]{64}|none) terminal=(exit|unknown) "
+                          r"value=(101|0) plan=([0-9a-f]{64}) formal=false complete=false\n")
+              match = re.fullmatch(expected, wire)
+              if match is None:
+                  continue
+              planned, received, matched_count, failed, ordinal = map(int, match.groups()[:5])
+              package, target, binary, terminal, value, plan = match.groups()[5:]
+              if not 0 <= matched_count == received <= planned <= 4096:
+                  continue
+              capture = bounded(record_path, 8192)
+              try:
+                  row = json.loads(capture) if capture is not None else {}
+              except (ValueError, TypeError):
+                  row = {}
+              if type(row) is not dict:
+                  continue
+              if (row.get("schemaVersion") != 1 or row.get("kind") != "ci_failure_diagnostic" or
+                  row.get("workflowSha") != workflow or type(row.get("runId")) is not int or
+                  row.get("runId") != int(run) or type(row.get("attempt")) is not int or
+                  row.get("attempt") != int(attempt) or row.get("stage") != "quality_command" or
+                  row.get("scope") != "macos-"+lane or row.get("complete") is not False or
+                  row.get("coverageClaimed") is not False or row.get("exitCode") != 101):
+                  continue
+              reason = row.get("reason")
+              if type(reason) is not str or reason not in allowed_reasons:
+                  continue
+              capture_state = allowed_reasons[reason]
+              if (failed, ordinal, package, target, binary, terminal, value) == (0, 0, "none", "none", "none", "unknown", "0"):
+                  print(f"mac_arm_harness_case lane={lane} evidence=no_verified_failing_child capture={capture_state} plan={plan} formal=false complete=false")
+                  continue
+              if (failed != 1 or not 1 <= ordinal <= planned or package != "cockpit-cli" or
+                  target != expected_target or len(binary) != 64 or terminal != "exit" or value != "101"):
+                  continue
+              names = row.get("failedCases")
+              exact = (capture_state == "failed_footer" and row.get("failedCasesTruncated") is False and
+                       type(names) is list and 0 < len(names) <= 16 and
+                       all(type(name) is str and name in cases_allowed[target] for name in names) and
+                       len(set(names)) == len(names))
+              count = len(names) if exact else 0
+              print(f"mac_arm_harness_case lane={lane} evidence=verified_failing_child capture={capture_state} ordinal={ordinal} package={package} target={target} binary={binary} plan={plan} named={count} formal=false complete=false")
+              if exact:
+                  for name in sorted(names):
+                      print(f"mac_arm_harness_case_id lane={lane} ordinal={ordinal} id={name} formal=false complete=false")
+          PY
+          echo "mac_arm_stock run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT workflow=$GITHUB_WORKFLOW_SHA source=$RELEASE_TEST_HEAD evidence=diagnostic_only"
+          exit "$rc"
