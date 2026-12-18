@@ -186,6 +186,34 @@ pub(super) fn execute(
         "existing native suite owner failed its own validation"
     );
     let stdout = std::str::from_utf8(&output.stdout)?;
+    if !mac
+        && request.head == "d9ba2d052878b703d9e98b01b5a163eeeea799b8"
+        && request.tree == "4a297adc7de11565daf1601dde1f3912d14d2a64"
+    {
+        let prefix = format!(
+            "windows_agent_owner_v3 candidate={} tree={} role=boundaries check=2 ",
+            request.head, request.tree
+        );
+        let mut records = stdout.lines().filter(|line| {
+            line.starts_with(&prefix)
+                && line.len() < 4096
+                && line
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" _-=,:".contains(&b))
+                && line.ends_with(" cleanup=not_attested formal=false")
+        });
+        let line = records
+            .next()
+            .context("missing scoped Windows agent result")?;
+        ensure!(
+            records.next().is_none(),
+            "ambiguous scoped Windows agent result"
+        );
+        verify()?;
+        // A scoped diagnostic must never be accepted as the ordinary native suite receipt.
+        eprintln!("{line}");
+        anyhow::bail!("scoped Windows agent diagnostic completed without formal suite acceptance");
+    }
     let (component, terminal) = if mac {
         let expected = format!(
             "mac_native_test_only class=local_phase_observation candidate={} tree={} target={} phases=6 formal_receipt=false",
