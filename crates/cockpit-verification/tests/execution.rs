@@ -78,17 +78,58 @@ fn windows_git_version_exits_inside_owned_job() {
 #[cfg(windows)]
 #[test]
 fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
-    let found = std::process::Command::new("where.exe")
-        .arg("git")
-        .output()
-        .expect("locate Git using the runner PATH");
+    fn observe_io<T>(phase: &str, result: &std::io::Result<T>) {
+        match result {
+            Ok(_) => eprintln!("windows_git_probe_v2 phase={phase} state=ok"),
+            Err(error) => {
+                let code = error
+                    .raw_os_error()
+                    .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+                eprintln!("windows_git_probe_v2 phase={phase} state=io code={code}");
+            }
+        }
+    }
+    eprintln!("windows_git_probe_v2 phase=locate state=enter");
+    let found = std::process::Command::new("where.exe").arg("git").output();
+    observe_io("locate", &found);
+    let found = found.expect("locate Git using the runner PATH");
+    let code = found
+        .status
+        .code()
+        .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+    eprintln!("windows_git_probe_v2 phase=locate_exit state=exit code={code}");
     assert!(found.status.success(), "where git: {found:?}");
-    let paths = String::from_utf8(found.stdout).expect("where git UTF-8 output");
-    let executable = std::path::PathBuf::from(paths.lines().next().expect("Git executable path"));
-    let pinned_parent = std::fs::canonicalize(executable.parent().expect("Git parent"))
-        .expect("canonical Git parent");
-    let pinned = pinned_parent.join(executable.file_name().expect("Git file name"));
-    let cwd = std::fs::canonicalize(std::env::temp_dir()).expect("canonical current directory");
+    let paths = String::from_utf8(found.stdout);
+    eprintln!(
+        "windows_git_probe_v2 phase=utf8 state={}",
+        if paths.is_ok() { "ok" } else { "invalid" }
+    );
+    let paths = paths.expect("where git UTF-8 output");
+    let first = paths.lines().next();
+    eprintln!(
+        "windows_git_probe_v2 phase=first_path state={}",
+        if first.is_some() { "ok" } else { "missing" }
+    );
+    let executable = std::path::PathBuf::from(first.expect("Git executable path"));
+    let parent = executable.parent();
+    eprintln!(
+        "windows_git_probe_v2 phase=parent_input state={}",
+        if parent.is_some() { "ok" } else { "missing" }
+    );
+    eprintln!("windows_git_probe_v2 phase=git_parent state=enter");
+    let pinned_parent = std::fs::canonicalize(parent.expect("Git parent"));
+    observe_io("git_parent", &pinned_parent);
+    let pinned_parent = pinned_parent.expect("canonical Git parent");
+    let basename = executable.file_name();
+    eprintln!(
+        "windows_git_probe_v2 phase=basename state={}",
+        if basename.is_some() { "ok" } else { "missing" }
+    );
+    let pinned = pinned_parent.join(basename.expect("Git file name"));
+    eprintln!("windows_git_probe_v2 phase=tmp state=enter");
+    let cwd = std::fs::canonicalize(std::env::temp_dir());
+    observe_io("tmp", &cwd);
+    let cwd = cwd.expect("canonical current directory");
 
     let pinned_only = always_command(
         "git-pinned",
@@ -103,8 +144,46 @@ fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
     )
     .with_current_dir(cwd)
     .with_timeout_seconds(15);
-    let first = execute_bounded_at(vec![pinned_only], 1, NOW).expect("execute pinned Git");
-    let second = execute_bounded_at(vec![pinned_cwd], 1, NOW).expect("execute pinned Git in cwd");
+    eprintln!("windows_git_probe_v2 phase=pinned_only state=enter");
+    let first = execute_bounded_at(vec![pinned_only], 1, NOW);
+    if first.is_err() {
+        eprintln!("windows_git_probe_v2 phase=pinned_only state=executor_error");
+    }
+    let first = first.expect("execute pinned Git");
+    if let Some(record) = first.execution_records.first() {
+        eprintln!(
+            "windows_git_probe_v2 phase=pinned_only state=observed spawned={} passed={} timeout={} uncertain={} code={}",
+            record.spawned,
+            record.passed,
+            record.timed_out,
+            record.cleanup_uncertainty.is_some(),
+            record
+                .exit_code
+                .map_or_else(|| "unknown".to_owned(), |n| n.to_string())
+        );
+    } else {
+        eprintln!("windows_git_probe_v2 phase=pinned_only state=no_record");
+    }
+    eprintln!("windows_git_probe_v2 phase=pinned_cwd state=enter");
+    let second = execute_bounded_at(vec![pinned_cwd], 1, NOW);
+    if second.is_err() {
+        eprintln!("windows_git_probe_v2 phase=pinned_cwd state=executor_error");
+    }
+    let second = second.expect("execute pinned Git in cwd");
+    if let Some(record) = second.execution_records.first() {
+        eprintln!(
+            "windows_git_probe_v2 phase=pinned_cwd state=observed spawned={} passed={} timeout={} uncertain={} code={}",
+            record.spawned,
+            record.passed,
+            record.timed_out,
+            record.cleanup_uncertainty.is_some(),
+            record
+                .exit_code
+                .map_or_else(|| "unknown".to_owned(), |n| n.to_string())
+        );
+    } else {
+        eprintln!("windows_git_probe_v2 phase=pinned_cwd state=no_record");
+    }
     assert!(
         first.execution_records[0].passed && second.execution_records[0].passed,
         "pinned Git: {:?}; pinned Git with canonical cwd: {:?}",
