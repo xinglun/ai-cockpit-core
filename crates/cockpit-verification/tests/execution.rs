@@ -76,15 +76,19 @@ fn windows_git_version_exits_inside_owned_job() {
 }
 
 #[cfg(windows)]
+fn fixture_git_candidates(path: &std::ffi::OsStr) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    std::env::split_paths(path)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join("git.exe"))
+}
+
+#[cfg(windows)]
 #[test]
 fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
-    let found = std::process::Command::new("where.exe")
-        .arg("git")
-        .output()
-        .expect("locate Git using the runner PATH");
-    assert!(found.status.success(), "where git: {found:?}");
-    let paths = String::from_utf8(found.stdout).expect("where git UTF-8 output");
-    let executable = std::path::PathBuf::from(paths.lines().next().expect("Git executable path"));
+    let path = std::env::var_os("PATH").expect("Git fixture requires the runner PATH");
+    let executable = fixture_git_candidates(&path)
+        .find(|candidate| candidate.is_file())
+        .expect("no git.exe in the absolute runner PATH directories");
     let pinned_parent = std::fs::canonicalize(executable.parent().expect("Git parent"))
         .expect("canonical Git parent");
     let pinned = pinned_parent.join(executable.file_name().expect("Git file name"));
