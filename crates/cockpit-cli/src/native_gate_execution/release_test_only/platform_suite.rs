@@ -180,6 +180,61 @@ pub(super) fn execute(
         && let Some(line) = record.line()
     {
         eprintln!("{line}");
+        if matches!(record, cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Failure::Check(
+            3, cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Reason::Exit(Some(_))
+        )) && request.head == "5bf0030a2928467f2ca907784c864754cb6a0887"
+        {
+            let proof = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_compiler_artifact "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 100 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b'_')
+                })).then_some(line)
+            });
+            if let Some(proof) = proof {
+                eprintln!("windows_composition_compiler_artifact {proof}");
+            }
+            let refusal = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_owner_refusal "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 260 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b'_')
+                })).then_some(line)
+            });
+            if let Some(refusal) = refusal {
+                eprintln!("windows_composition_owner_refusal {refusal}");
+            }
+            let owner = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_harness "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 100 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b'_')
+                })).then_some(line)
+            });
+            if let Some(owner) = owner {
+                eprintln!("windows_composition_harness {owner}");
+            }
+            let stage = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_stage "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 208 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b'_')
+                })).then_some(line)
+            });
+            if let Some(stage) = stage {
+                eprintln!("windows_composition_stage {stage}");
+            }
+            let marker = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_stock_failure "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 1210 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b':' | b'_' | b',')
+                })).then_some(line)
+            });
+            if let Some(marker) = marker {
+                eprintln!("windows_composition_stock_failure {marker}");
+            }
+        }
     }
     ensure!(
         output.status.success(),
@@ -199,30 +254,15 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        let expected = format!(
+            "windows_native_test_only class=local_composition_prefix_observation candidate={} tree={} roles=1 checks=4 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated Windows composition prefix terminal"
+        );
+        ("windows_composition_prefix", expected)
     };
     verify()?;
     Ok(serde_json::json!({
