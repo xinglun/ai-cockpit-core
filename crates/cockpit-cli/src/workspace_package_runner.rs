@@ -920,7 +920,7 @@ fn execute_inner_until(
                 let stdout = std::str::from_utf8(&stdout).ok()?;
                 let stderr = std::str::from_utf8(&stderr).ok()?;
                 let mut observation = progress::failure_observation(stdout, stderr);
-                observation.attach_cross_wi_refusal(progress::CompletedFailureCapture {
+                observation.attach_known_failure_details(progress::CompletedFailureCapture {
                     group: &group.id,
                     reason: failure_reason,
                     timed_out,

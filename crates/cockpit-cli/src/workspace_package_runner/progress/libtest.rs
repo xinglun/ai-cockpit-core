@@ -1,3 +1,5 @@
+pub(super) mod dispatch_assertion;
+
 pub(super) fn pending_case(stdout: &str) -> Option<&str> {
     let mut lines = stdout.lines().filter(|line| !line.is_empty());
     let header = lines.next()?.strip_prefix("running ")?;

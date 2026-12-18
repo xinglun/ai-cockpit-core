@@ -617,6 +617,7 @@ mod tests {
                     reported_failed_case: Some(CASE.into()),
                     fork_join_stage: None,
                     git_identity_missing: false,
+                    dispatch_fixture_phase: None,
                     cross_wi_refusal: Some(RefusalDiagnostic {
                         fixture: Fixture::Reusable,
                         phase: Phase::Recovered,

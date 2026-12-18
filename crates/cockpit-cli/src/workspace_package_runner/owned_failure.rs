@@ -1,4 +1,7 @@
-use super::progress::{FailedTestObservation, valid_failed_case, valid_fork_join_observation};
+use super::progress::{
+    FailedTestObservation, matches_dispatch_fixture_terminal, valid_failed_case,
+    valid_fork_join_observation,
+};
 use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,6 +111,17 @@ impl OwnedWorkspaceFailure {
                     && test_observation
                         .as_ref()
                         .is_none_or(valid_fork_join_observation)
+                    && test_observation.as_ref().is_none_or(|obs| {
+                        obs.dispatch_fixture_phase.is_none()
+                            || matches_dispatch_fixture_terminal(
+                                id,
+                                *timed_out,
+                                Some(*reason),
+                                *exit_code,
+                                *signal,
+                                obs,
+                            )
+                    })
                     && valid_cross_wi_refusal(
                         id,
                         *timed_out,
@@ -213,6 +227,18 @@ pub(super) fn failed_groups(
         {
             observation.cross_wi_refusal = None;
         }
+        if let Some(observation) = &mut test_observation
+            && (!matches_dispatch_fixture_terminal(
+                &known.id,
+                timed_out,
+                Some(reason),
+                exit_code,
+                signal,
+                observation,
+            ) || !group["terminationSignal"].is_null())
+        {
+            observation.dispatch_fixture_phase = None;
+        }
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
             timed_out,
@@ -249,6 +275,7 @@ mod tests {
                 reported_failed_case: Some(CASE.into()),
                 fork_join_stage: None,
                 git_identity_missing: false,
+                dispatch_fixture_phase: None,
                 cross_wi_refusal: Some(RefusalDiagnostic {
                     fixture: Fixture::Reusable,
                     phase: Phase::Recovered,
@@ -279,6 +306,46 @@ mod tests {
         let mut malformed = value;
         malformed["test_observation"]["crossWiRefusal"]["kind"] = json!("private detail");
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
+    }
+
+    #[test]
+    fn dispatch_assertion_phase_requires_exact_completed_fixture_failure() {
+        let row = json!({
+            "phase": "group",
+            "id": "cockpit-cli/test/verification_dispatch_contract",
+            "timed_out": false,
+            "reason": "command_failed",
+            "exit_code": 101,
+            "signal": null,
+            "test_observation": {
+                "cargoFinishedMs": 1420,
+                "libtestFinishedMs": 2270,
+                "reportedFailedCase": "real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic",
+                "dispatchFixturePhase": "positive_receipt"
+            }
+        });
+        let valid = OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).expect("closed frame");
+        assert_eq!(serde_json::to_value(valid).unwrap(), row);
+        for (key, value) in [
+            ("id", json!("cockpit-cli/test/foreign")),
+            ("timed_out", json!(true)),
+            ("reason", json!("timeout")),
+            ("exit_code", json!(0)),
+            ("signal", json!(9)),
+        ] {
+            let mut other = row.clone();
+            other[key] = value;
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{other}")).is_none());
+        }
+        for (key, value) in [
+            ("reportedFailedCase", json!("foreign_case")),
+            ("libtestFinishedMs", serde_json::Value::Null),
+            ("dispatchFixturePhase", json!("unchecked detail")),
+        ] {
+            let mut other = row.clone();
+            other["test_observation"][key] = value;
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{other}")).is_none());
+        }
     }
 
     #[test]

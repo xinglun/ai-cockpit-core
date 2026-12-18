@@ -470,6 +470,8 @@ pub(crate) struct FailedTestObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cross_wi_refusal:
         Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalDiagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dispatch_fixture_phase: Option<libtest::dispatch_assertion::DispatchFixturePhase>,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -490,6 +492,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
             .any(|line| line == "Author identity unknown"),
         reported_failed_case,
         cross_wi_refusal: None,
+        dispatch_fixture_phase: None,
     }
 }
 
@@ -504,7 +507,7 @@ pub(super) struct CompletedFailureCapture<'a> {
 }
 
 impl FailedTestObservation {
-    pub(super) fn attach_cross_wi_refusal(&mut self, capture: CompletedFailureCapture<'_>) {
+    pub(super) fn attach_known_failure_details(&mut self, capture: CompletedFailureCapture<'_>) {
         use cockpit_cli::cross_wi_acceptance::refusal_diagnostic::{CASE, GROUP};
         if capture.group == GROUP
             && capture.reason == Some(super::GroupFailureReason::CommandFailed)
@@ -518,7 +521,36 @@ impl FailedTestObservation {
         {
             self.cross_wi_refusal = libtest::cross_wi_refusal(capture.stdout, capture.stderr);
         }
+        if matches_dispatch_fixture_terminal(
+            capture.group,
+            capture.timed_out,
+            capture.reason,
+            capture.exit_code,
+            capture.signal,
+            self,
+        ) {
+            self.dispatch_fixture_phase =
+                libtest::dispatch_assertion::completed_dispatch_assertion(capture.stdout);
+        }
     }
+}
+
+pub(super) fn matches_dispatch_fixture_terminal(
+    group: &str,
+    timed_out: bool,
+    reason: Option<super::GroupFailureReason>,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: &FailedTestObservation,
+) -> bool {
+    use libtest::dispatch_assertion::{CASE, GROUP};
+    group == GROUP
+        && reason == Some(super::GroupFailureReason::CommandFailed)
+        && !timed_out
+        && exit_code == Some(101)
+        && signal.is_none()
+        && observation.reported_failed_case.as_deref() == Some(CASE)
+        && observation.libtest_finished_ms.is_some()
 }
 
 #[cfg(any(target_os = "linux", test))]
