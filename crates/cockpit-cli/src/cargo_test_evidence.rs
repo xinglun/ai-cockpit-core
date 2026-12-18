@@ -41,6 +41,68 @@ pub(crate) fn exact_selector_registered(command: &[String]) -> bool {
         .is_none_or(|(_, harness)| crate::no_warnings::exact_harness_selectors(harness).is_ok())
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum CargoFailureDiagnostic {
+    CargoCompileFailure,
+    RegisteredLibtestFailure { failed_selectors: Vec<String> },
+}
+
+pub(crate) fn report_failed_cargo(
+    command: &[String],
+    stdout: &str,
+    stderr: &str,
+) -> Option<CargoFailureDiagnostic> {
+    const MAX_BYTES: usize = 64 * 1024;
+    const MAX_SELECTORS: usize = 16;
+    if stdout.len() > MAX_BYTES || stderr.len() > MAX_BYTES {
+        return None;
+    }
+    let (cargo, harness) = cargo_test_harness(command)?;
+    if cargo.iter().any(|arg| arg == "--no-run") {
+        return None;
+    }
+    let selected = crate::no_warnings::exact_harness_selectors(harness).ok()??;
+    if selected.len() > MAX_SELECTORS
+        || selected.iter().any(|name| {
+            name.len() > 256
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_:.-".contains(&byte))
+        })
+    {
+        return None;
+    }
+    let stderr = crate::no_warnings::strip_ansi_csi(stderr);
+    let runner = stderr.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("Running unittests ") || line.starts_with("Running tests/")
+    });
+    let failed_suite = stderr
+        .lines()
+        .any(|line| line.starts_with("error: test failed, to rerun pass "));
+    let compile = stderr
+        .lines()
+        .any(|line| line.starts_with("error: could not compile "));
+    match (runner, failed_suite, compile) {
+        (false, false, true) if stdout.trim().is_empty() => {
+            Some(CargoFailureDiagnostic::CargoCompileFailure)
+        }
+        (true, true, false) => {
+            let failed_selectors =
+                cockpit_verification::cargo_suite_evidence::registered_failed_selectors(
+                    stdout, &selected,
+                )?;
+            Some(CargoFailureDiagnostic::RegisteredLibtestFailure { failed_selectors })
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn require_execution(
     gate_id: &str,
     command: &[String],

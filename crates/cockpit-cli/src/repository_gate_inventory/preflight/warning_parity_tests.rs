@@ -73,6 +73,7 @@ fn shared_behavior_rejects_warning_output_after_successful_cargo_tests() {
             id,
             fixture.path(),
             std::slice::from_ref(native),
+            &native.command_digest,
             900,
             Some(command),
             true,
@@ -116,4 +117,138 @@ fn shared_behavior_rejects_warning_output_after_successful_cargo_tests() {
     assert!(warning.get("captureComplete").is_none());
     assert!(warning.get("diagnostic").is_none());
     assert!(!warning.to_string().contains("warning: fixture"));
+}
+
+#[test]
+fn candidate_failure_adds_only_capture_bound_registered_cargo_diagnostics() {
+    let manifest = cockpit_verification::gate_plan::load_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let regression = manifest
+        .pre_push_regressions
+        .iter()
+        .find(|row| row.id == "candidate_preflight_registration_growth")
+        .unwrap();
+    let selector = format!(
+        "{}::candidate_failure_adds_only_capture_bound_registered_cargo_diagnostics",
+        module_path!()
+    );
+    let selector = selector.split_once("::").unwrap().1;
+    assert!(regression.exact_tests.iter().any(|name| name == selector));
+    let fixture = tempfile::tempdir().unwrap();
+    let id = "registered-cargo-fixture";
+    let (stdout, stderr) = task_output_capture_paths(fixture.path(), id);
+    let registered = "running 1 test\ntest observed ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    let run = |captured: &str,
+               diagnostic: &str,
+               name: &str,
+               complete: bool,
+               authentic: bool,
+               expected: &str| {
+        let stream = |bytes: &[u8]| CapturedOutputStream {
+            bytes_written: bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            complete,
+            failure: None,
+        };
+        fs::write(&stdout, captured).unwrap();
+        fs::write(&stderr, diagnostic).unwrap();
+        let mut record: cockpit_verification::VerificationExecutionRecord =
+            serde_json::from_value(serde_json::json!({
+                "nodeId": if authentic { id } else { "foreign" }, "commandDigest": "fixture identity",
+                "spawned": true, "passed": false, "exitCode": 101, "stdout": "", "stderr": "",
+                "stdoutTruncated": false, "stderrTruncated": false, "timedOut": false,
+                "elapsedMs": 14
+            })).unwrap();
+        record.task_output_capture = Some(TaskOutputCaptureRecord {
+            max_bytes: 4096,
+            stdout: stream(captured.as_bytes()),
+            stderr: stream(diagnostic.as_bytes()),
+            complete,
+        });
+        let argv = ["cargo", "test", "--lib", "--", "--exact", name].map(str::to_owned);
+        let failure = captured_result::observe_result(
+            id,
+            fixture.path(),
+            &[record],
+            expected,
+            900,
+            Some(argv.to_vec()),
+            true,
+        )
+        .and_then(CheckObservation::require_pass)
+        .unwrap_err();
+        serde_json::to_value(failure.downcast_ref::<CandidateCheckFailure>().unwrap()).unwrap()
+    };
+    let stderr = "     Running unittests src/lib.rs (/private/sensitive/path)\nerror: test failed, to rerun pass --lib\n";
+    let value = run(
+        registered,
+        stderr,
+        "observed",
+        true,
+        true,
+        "fixture identity",
+    );
+    assert_eq!(value["phase"], "child_nonzero");
+    assert_eq!(value["diagnostic"]["kind"], "registered_libtest_failure");
+    assert_eq!(
+        value["diagnostic"]["failedSelectors"],
+        serde_json::json!(["observed"])
+    );
+    assert!(!value.to_string().contains("/private"));
+    let compile = run(
+        "",
+        "error: could not compile fixture due to one previous error\n",
+        "observed",
+        true,
+        true,
+        "fixture identity",
+    );
+    assert_eq!(compile["diagnostic"]["kind"], "cargo_compile_failure");
+    for bad in [
+        run(
+            registered,
+            stderr,
+            "foreign",
+            true,
+            true,
+            "fixture identity",
+        ),
+        run(
+            registered,
+            stderr,
+            "observed",
+            false,
+            true,
+            "fixture identity",
+        ),
+        run(
+            registered,
+            stderr,
+            "observed",
+            true,
+            false,
+            "fixture identity",
+        ),
+        run(registered, stderr, "observed", true, true, "foreign digest"),
+        run(
+            &format!("{registered}{registered}"),
+            stderr,
+            "observed",
+            true,
+            true,
+            "fixture identity",
+        ),
+        run(
+            "test observed ... FAILED\n",
+            "",
+            "observed",
+            true,
+            true,
+            "fixture identity",
+        ),
+    ] {
+        assert!(bad.get("diagnostic").is_none(), "{bad}");
+    }
 }

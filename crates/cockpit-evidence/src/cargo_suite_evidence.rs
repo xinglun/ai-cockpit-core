@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct CargoTestSuite {
@@ -141,23 +141,23 @@ fn suites_with_terminal(
     (suites, malformed)
 }
 
-pub fn single_reported_failed_suite(stdout: &str) -> bool {
+fn complete_failed_suites(stdout: &str) -> Option<Vec<CargoTestSuite>> {
     const MAX_BYTES: usize = 64 * 1024;
     const MAX_LINES: usize = 1024;
     const MAX_LINE_BYTES: usize = 2048;
     const MAX_VERDICTS: usize = 256;
     if stdout.len() > MAX_BYTES {
-        return false;
+        return None;
     }
     let mut verdicts = 0;
     for (index, line) in stdout.lines().enumerate() {
         if index >= MAX_LINES || line.len() > MAX_LINE_BYTES {
-            return false;
+            return None;
         }
         if libtest_verdict(line).is_some() {
             verdicts += 1;
             if verdicts > MAX_VERDICTS {
-                return false;
+                return None;
             }
         }
     }
@@ -175,14 +175,10 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .rfind(|line| !line.trim().is_empty())
             .is_some_and(|line| failure_terminal(line).is_some())
     {
-        return false;
+        return None;
     }
-    let Some((last, earlier)) = suites.split_last() else {
-        return false;
-    };
-    let Some(terminal) = last.terminal.as_ref() else {
-        return false;
-    };
+    let (last, earlier) = suites.split_last()?;
+    let terminal = last.terminal.as_ref()?;
     let count = |status| {
         last.verdicts
             .values()
@@ -190,7 +186,7 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .filter(|verdict| **verdict == status)
             .count()
     };
-    earlier.iter().all(|suite| {
+    let consistent = earlier.iter().all(|suite| {
         suite_has_consistent_successful_terminal(suite)
             && suite
                 .verdicts
@@ -204,7 +200,33 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .verdicts
             .values()
             .all(|observations| observations.len() == 1)
-        && last.verdicts.len() == last.declared
+        && last.verdicts.len() == last.declared;
+    consistent.then_some(suites)
+}
+
+pub fn single_reported_failed_suite(stdout: &str) -> bool {
+    complete_failed_suites(stdout).is_some()
+}
+
+pub fn registered_failed_selectors(
+    stdout: &str,
+    expected: &BTreeSet<String>,
+) -> Option<Vec<String>> {
+    let suites = complete_failed_suites(stdout)?;
+    let [suite] = suites.as_slice() else {
+        return None;
+    };
+    if !suite.verdicts.keys().eq(expected.iter()) {
+        return None;
+    }
+    Some(
+        suite
+            .verdicts
+            .iter()
+            .filter(|(_, verdicts)| verdicts.as_slice() == [TestVerdict::Failed])
+            .map(|(name, _)| name.clone())
+            .collect(),
+    )
 }
 
 pub fn suite_has_consistent_successful_terminal(suite: &CargoTestSuite) -> bool {

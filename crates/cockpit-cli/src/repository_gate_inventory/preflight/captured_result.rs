@@ -1,4 +1,5 @@
 use super::*;
+use crate::cargo_test_evidence::{CargoFailureDiagnostic, report_failed_cargo};
 use cockpit_verification::{TaskOutputCaptureRecord, VerificationExecutionRecord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -32,6 +33,8 @@ pub(crate) struct CandidateCheckFailure {
     elapsed_ms: Option<u128>,
     timeout_seconds: u64,
     capture_reported_complete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<CargoFailureDiagnostic>,
 }
 
 impl CandidateCheckFailure {
@@ -43,6 +46,7 @@ impl CandidateCheckFailure {
     ) -> Self {
         Self {
             gate_id: id.to_owned(),
+            diagnostic: None,
             phase,
             child_exit_code: record.and_then(|record| record.exit_code),
             child_signal: record.and_then(|record| record.termination_signal),
@@ -127,6 +131,7 @@ pub(super) fn observe_result(
     id: &str,
     directory: &Path,
     records: &[VerificationExecutionRecord],
+    expected_command_digest: &str,
     timeout: u64,
     contract: Option<Vec<String>>,
     shared_warning_policy: bool,
@@ -162,7 +167,7 @@ pub(super) fn observe_result(
         anyhow::anyhow!("could not start candidate check {id}")
             .context(failure(Phase::ChildNotSpawned))
     );
-    let result = finish(
+    let (code, summary, diagnostic) = finish(
         id,
         directory,
         record.task_output_capture.as_ref(),
@@ -177,14 +182,24 @@ pub(super) fn observe_result(
             .unwrap_or(Phase::CaptureFenceRejected);
         error.context(failure(phase))
     })?;
-    let failure = (result.0 != 0).then(|| {
-        failure(match (record.exit_code, record.termination_signal) {
+    let failure = (code != 0).then(|| {
+        let mut failure = failure(match (record.exit_code, record.termination_signal) {
             (Some(0), None) => Phase::SuiteMatchRejected,
             (Some(_), None) | (None, Some(_)) => Phase::ChildNonzero,
             _ => Phase::ChildTerminalUnproved,
-        })
+        });
+        if record.command_digest == expected_command_digest
+            && record.exit_code == Some(101)
+            && record.termination_signal.is_none()
+        {
+            failure.diagnostic = diagnostic;
+        }
+        failure
     });
-    Ok(CheckObservation { result, failure })
+    Ok(CheckObservation {
+        result: (code, summary),
+        failure,
+    })
 }
 
 pub(super) fn finish(
@@ -194,21 +209,21 @@ pub(super) fn finish(
     code: i32,
     contract: Option<Vec<String>>,
     shared_warning_policy: bool,
-) -> Result<(i32, String)> {
+) -> Result<(i32, String, Option<CargoFailureDiagnostic>)> {
     let capture_record = capture_record
         .filter(|value| value.complete)
         .context("candidate check output capture is incomplete")?;
     let (stdout, stderr) = task_output_capture_paths(directory, id);
-    let captured_tests = if let Some(contract) = contract {
+    let captured_tests = if let Some(contract) = contract.as_ref() {
         let content = crate::native_gate_execution::read_capture(
             &stdout,
             &capture_record.stdout,
             capture_record.max_bytes,
         )?;
         if code == 0
-            && let Err(reason) = require_captured_cargo_tests(id, &contract, &content)
+            && let Err(reason) = require_captured_cargo_tests(id, contract, &content)
         {
-            return Ok((1, reason.to_string()));
+            return Ok((1, reason.to_string(), None));
         }
         (code != 0 || shared_warning_policy).then_some(content)
     } else {
@@ -231,7 +246,16 @@ pub(super) fn finish(
         require_clean(captured_tests.as_deref(), &bytes)
             .context(CandidateCheckPhase::WarningPolicyRejected)?;
     }
-    Ok((code, failure_summary(&bytes, &failed_tests)))
+    let diagnostic = if code == 101 {
+        contract
+            .as_deref()
+            .zip(failed_stdout.as_deref())
+            .zip(std::str::from_utf8(&bytes).ok())
+            .and_then(|((command, stdout), stderr)| report_failed_cargo(command, stdout, stderr))
+    } else {
+        None
+    };
+    Ok((code, failure_summary(&bytes, &failed_tests), diagnostic))
 }
 
 fn require_clean(stdout: Option<&[u8]>, stderr: &[u8]) -> Result<()> {

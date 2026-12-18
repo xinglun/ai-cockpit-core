@@ -331,6 +331,7 @@ fn run_check_with_evidence(
             .with_current_dir(repo)
             .with_timeout_seconds(timeout)
             .with_environment(environment);
+    let expected_command_digest = command.command_digest();
     let result = crate::native_gate_execution::run_supervised_command(command, capture.path())
         .with_context(|| {
             CandidateCheckFailure::new(
@@ -344,6 +345,7 @@ fn run_check_with_evidence(
         id,
         capture.path(),
         &result.execution_records,
+        &expected_command_digest,
         timeout,
         contract,
         shared_warning_policy,
