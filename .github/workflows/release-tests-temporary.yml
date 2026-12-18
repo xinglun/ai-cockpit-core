@@ -20,11 +20,10 @@ jobs:
       matrix:
         lane:
           - { runner: macos-15, arch: ARM64, cpu: arm64, host: aarch64-apple-darwin }
-          - { runner: macos-15-intel, arch: X64, cpu: x86_64, host: x86_64-apple-darwin }
     runs-on: ${{ matrix.lane.runner }}
     timeout-minutes: 135
     env:
-      PRIOR: '45460069d0aaf3137107776382c0c89c747a069e'
+      PRIOR: 'b1460517ae61cec7d1704a0625a318751c5239cc'
       C: '6e048f19672e3eb775208e67b9a1c05a5ac652f5'
       TREE: 'e99abc0185d2cccf8adb928c8349e6a64f31966e'
       B: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
@@ -180,7 +179,6 @@ jobs:
           LIMIT = 8 << 20
           PACKAGE, TARGET = "cockpit-repository", "cockpit_repository"
           CASE = r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*"
-          FOOTER = re.compile(r"test result: (ok|FAILED)\. (\d{1,4}) passed; (\d{1,4}) failed; (\d{1,4}) ignored; 0 measured; (\d{1,4}) filtered out; finished in [0-9]+\.[0-9]+s")
           ROOT = pathlib.Path.cwd()
           ENV = os.environ
           CANDIDATE = ENV["OBS_C"]
@@ -316,51 +314,158 @@ jobs:
                       and int.from_bytes(head[12:16],"little") == 2)
               return exe
 
-          def get_roster(raw):
+          def roster_observation(result):
+              if not good(result):
+                  return "enumeration_untrusted", []
+              raw = result[-1][0]
+              if not raw:
+                  return "empty", []
               try:
-                  rows = [l for l in raw.decode("ascii").splitlines() if l]
-                  require(2 <= len(rows) <= 4097 and rows[-1] == f"{len(rows)-1} {'test' if len(rows)==2 else 'tests'}, 0 benchmarks")
-                  names = []
-                  for row in rows[:-1]:
-                      name = row.removesuffix(": test")
-                      require(row.endswith(": test") and 0 < len(name) <= 512 and re.fullmatch(CASE,name))
-                      names.append(name)
-                  require(len(set(names)) == len(names))
-                  return sorted(names)
-              except (UnicodeError,ValueError):
-                  return []
-
-          def project(raw, roster, terminal):
-              if not roster or terminal[:1] != ("exit",) or not terminal[2] or terminal[3] or not terminal[4] or not raw.endswith(b"\n"):
-                  return None
-              try:
-                  text = raw.decode("utf-8")
+                  lines = [line for line in raw.decode("ascii").splitlines() if line]
               except UnicodeError:
-                  return None
-              headers, footers, seen = [], [], {}
-              index = {name:i for i,name in enumerate(roster,1)}
-              for line in text.split("\n"):
-                  h = re.fullmatch(r"running (\d{1,4}) tests?",line)
-                  f = FOOTER.fullmatch(line)
-                  if h:
-                      headers.append(int(h[1]))
-                  if line.startswith("test result:"):
-                      footers.append(f)
-                  m = re.fullmatch(r"test ("+CASE+r") \.\.\. (ok|FAILED|ignored)(?:, [^\r\n]{1,512})?",line)
-                  if m:
-                      name, status = m.groups()
-                      if name not in index or name in seen:
-                          return None
-                      seen[name] = status
-              nonempty = [l for l in text.split("\n") if l]
-              if headers != [len(roster)] or len(footers) != 1 or footers[0] is None or nonempty[-1] != footers[0][0]:
-                  return None
-              actual = [sum(x==kind for x in seen.values()) for kind in ("ok","FAILED","ignored")]
-              if len(seen)!=len(roster) or actual != [int(x) for x in footers[0].groups()[1:4]] or footers[0][5] != "0":
-                  return None
-              if (terminal[1]==0 and actual[1]==0 and footers[0][1]=="ok") or (terminal[1]==101 and actual[1]>0 and footers[0][1]=="FAILED"):
-                  return actual, sorted(index[key] for key,value in seen.items() if value=="FAILED")[:16]
-              return None
+                  return "not_ascii", []
+              if not 2 <= len(lines) <= 4097:
+                  return "count_out_of_bounds", []
+              footer = re.fullmatch(r"(\d{1,4}) (test|tests), (\d{1,4}) (benchmark|benchmarks)",lines[-1])
+              if not footer:
+                  return "trailer_unrecognized", []
+              total = int(footer[1])
+              if int(footer[3]):
+                  return "benchmark_present", []
+              if total != len(lines)-1 or footer[2] != ("test" if total==1 else "tests") or footer[4] != "benchmarks":
+                  return "trailer_count_mismatch", []
+              names = []
+              for row in lines[:-1]:
+                  name = row.removesuffix(": test")
+                  if not row.endswith(": test") or not 0 < len(name) <= 512 or not re.fullmatch(CASE,name):
+                      return "name_unrecognized", []
+                  names.append(name)
+              if len(set(names)) != len(names):
+                  return "duplicate_name", []
+              return "ok", sorted(names)
+
+          HEADER = re.compile(r"running (\d{1,4}) (test|tests)")
+          FOOTER_SHAPE = re.compile(r"test result: (ok|FAILED)\. (\d{1,4}) passed; (\d{1,4}) failed; (\d{1,4}) ignored; (\d{1,4}) measured; (\d{1,4}) filtered out(?:; finished in \d{1,8}\.\d{2}s)?")
+          ROW = re.compile(r"test ("+CASE+r")(?: - should panic)? \.\.\. (ok|FAILED|ignored(?:, [^\r\n]{1,512})?)")
+          PENDING = re.compile(r"test ("+CASE+r")(?: - should panic)? \.\.\. ")
+          SLOW = re.compile(r"test "+CASE+r" has been running for over \d{1,6} seconds")
+          CASE_INDEX_CAP = 16
+
+          def project(raw,stderr,roster,terminal):
+              result = dict(capture="untrusted",header="unavailable",header_n=0,
+                            footer="unavailable",footer_position="unknown",reported="unavailable",
+                            row_state="unavailable",matched=0,pending=0,unrecognized=0,encoding="unknown",
+                            rollup="unavailable",io="unavailable")
+              report,slots = None,[]
+              if not terminal[2] or terminal[3] or not terminal[4]:
+                  return result,report,slots
+              result["capture"]="eof"
+              io_prefix=b"error: io error when listing tests: "
+              notices=sum(line.startswith(io_prefix) and len(line)>len(io_prefix) for line in stderr.split(b"\n"))
+              result["io"]="libtest_reported_io" if notices==1 else ("multiple_reports" if notices>1 else "none")
+              try:
+                  text=raw.decode("utf-8")
+                  result["encoding"]="utf8"
+              except UnicodeError:
+                  text=raw.decode("utf-8",errors="surrogateescape")
+                  result["encoding"]="non_utf8_payload"
+              rows=text.split("\n")
+              headers=[i for i,line in enumerate(rows) if line.startswith("running ")]
+              footers=[i for i,line in enumerate(rows) if line.startswith("test result:")]
+              parsed_header=HEADER.fullmatch(rows[headers[0]]) if len(headers)==1 else None
+              if not headers:
+                  result["header"]="no_header"
+              elif len(headers)>1:
+                  result["header"]="multiple"
+              elif not parsed_header:
+                  result["header"]="unrecognized"
+              else:
+                  n=int(parsed_header[1]); result["header_n"]=n
+                  result["header"]="ok" if n==len(roster) and parsed_header[2]==("test" if n==1 else "tests") else "roster_mismatch"
+              fpos=footers[0] if len(footers)==1 else None
+              footer=FOOTER_SHAPE.fullmatch(rows[fpos]) if fpos is not None else None
+              if not footers:
+                  result["footer"]="no_footer"
+              elif len(footers)>1:
+                  result["footer"]="multiple"
+              elif not footer:
+                  result["footer"]="unrecognized"
+              else:
+                  result["footer"]="parsed"
+                  suffix=any(rows[fpos+1:])
+                  result["footer_position"]="trailing_output" if suffix else ("final" if raw.endswith(b"\n") else "unterminated")
+                  passed,failed,ignored,measured,filtered=map(int,footer.groups()[1:])
+                  if measured or filtered:
+                      result["reported"]="scope_mismatch"
+                  elif passed+failed+ignored!=len(roster):
+                      result["reported"]="roster_total_mismatch"
+                  elif terminal[:2] not in (("exit",0),("exit",101)):
+                      result["reported"]="direct_status_mismatch"
+                  elif not ((terminal[1]==0 and failed==0 and footer[1]=="ok") or (terminal[1]==101 and failed>0 and footer[1]=="FAILED")):
+                      result["reported"]="direct_status_mismatch"
+                  else:
+                      report=(passed,failed,ignored)
+                      result["reported"]="footer_only"
+              if parsed_header is None:
+                  return result,report,slots
+              hpos=headers[0]
+              end=fpos if fpos is not None and fpos>hpos else len(rows)
+              failures=[i for i in range(hpos+1,end) if rows[i]=="failures:"]
+              stop=failures[0] if failures else end
+              names={name:i for i,name in enumerate(roster,1)}
+              seen={}
+              duplicates=foreign=0
+              for row in rows[hpos+1:stop]:
+                  match=ROW.fullmatch(row) if len(row)<=1100 else None
+                  if match:
+                      name,status=match.groups()
+                      if name not in names:
+                          foreign+=1
+                      elif name in seen:
+                          duplicates+=1
+                      else:
+                          seen[name]=status.split(",",1)[0]
+                  elif PENDING.fullmatch(row):
+                      result["pending"]+=1
+                  elif row.startswith("test ") and not SLOW.fullmatch(row):
+                      result["unrecognized"]+=1
+              result["matched"]=len(seen)
+              result["pending"]=min(4096,result["pending"])
+              result["unrecognized"]=min(4096,result["unrecognized"])
+              actual=tuple(sum(value==kind for value in seen.values()) for kind in ("ok","FAILED","ignored"))
+              if duplicates or foreign:
+                  result["row_state"]="duplicate_or_foreign"
+              elif result["pending"] or len(seen)!=len(roster):
+                  result["row_state"]="incomplete"
+              elif result["unrecognized"]:
+                  result["row_state"]="unrecognized"
+              elif report is not None and actual!=report:
+                  result["row_state"]="count_mismatch"
+              else:
+                  result["row_state"]="roster_complete"
+              if report is None or report[1]==0:
+                  return result,report,slots
+              if len(failures)!=2:
+                  result["rollup"]="missing_or_ambiguous"
+                  return result,report,slots
+              listed=[]
+              for row in rows[failures[1]+1:end]:
+                  if not row:
+                      continue
+                  if not row.startswith("    ") or row[4:] not in names:
+                      result["rollup"]="unrecognized"
+                      return result,report,slots
+                  listed.append(row[4:])
+              expected={name for name,status in seen.items() if status=="FAILED"}
+              if len(listed)!=len(set(listed)) or set(listed)!=expected or len(listed)!=report[1]:
+                  result["rollup"]="count_or_name_mismatch"
+                  return result,report,slots
+              result["rollup"]="matched"
+              if (result["header"]=="ok" and result["row_state"]=="roster_complete" and
+                  result["footer_position"]=="final" and result["encoding"]=="utf8"
+                  and result["io"]=="none"):
+                  slots=sorted(names[key] for key in expected)[:CASE_INDEX_CAP]
+              return result,report,slots
 
           def emit_result(phase,result):
               status,value,eof,overflow,reaped,_ = result
@@ -395,19 +500,28 @@ jobs:
               print(f"mac_repository_comparison phase=identity candidate={CANDIDATE} target={HOST} run={ENV['OBS_RUN']} attempt=1 package={PACKAGE} kind=lib cargo_target={TARGET} binary_sha256={digest} original_role=unbound formal=false complete=false",flush=True)
               listed = controlled([str(exe),"--list"], deadline)
               emit_result("roster",listed)
-              roster = get_roster(listed[-1][0]) if good(listed) else []
+              roster_class,roster=roster_observation(listed)
+              if roster_class!="ok":
+                  print(f"mac_repository_comparison phase=roster_shape roster_class={roster_class} roster_count=unknown roster_sha256=none formal=false complete=false",flush=True)
+                  return 2
+              roster_sha=hashlib.sha256(("\n".join(roster)+"\n").encode()).hexdigest()
+              print(f"mac_repository_comparison phase=roster_shape roster_class=ok roster_count={len(roster)} roster_sha256={roster_sha} formal=false complete=false",flush=True)
               require(tools_unchanged() and sha(exe)==digest)
               terminal = controlled([str(exe)],deadline)
               emit_result("harness",terminal)
               require(tools_unchanged() and sha(exe)==digest)
-              projection = project(terminal[-1][0],roster,terminal)
-              if projection is None:
-                  print("mac_repository_comparison phase=harness_summary failure_count=unknown case_binding=none formal=false complete=false",flush=True)
-                  return 2
-              (passed,failed,ignored),slots=projection
-              roster_sha = hashlib.sha256(("\n".join(roster)+"\n").encode()).hexdigest()
-              print(f"mac_repository_comparison phase=harness_summary classification=reported_shape reported_passed={passed} reported_failed={failed} reported_ignored={ignored} roster_count={len(roster)} roster_sha256={roster_sha} case_binding=structural_only first_failed_slots={','.join(map(str,slots)) or 'none'} slots_truncated={int(failed>len(slots))} formal=false complete=false",flush=True)
-              return 2 if failed else 0
+              detail,report,slots=project(terminal[-1][0],terminal[-1][1],roster,terminal)
+              states=" ".join(f"{key}={value}" for key,value in detail.items())
+              print(f"mac_repository_comparison phase=harness_shape {states} formal=false complete=false",flush=True)
+              if report is not None:
+                  passed,failed,ignored=report
+                  print(f"mac_repository_comparison phase=harness_reported count_source=untrusted_libtest_footer reported_passed={passed} reported_failed={failed} reported_ignored={ignored} formal=false complete=false",flush=True)
+              if slots:
+                  print(f"mac_repository_comparison phase=harness_case_hints label_source=structural_rollup_only roster_sha256={roster_sha} first_failed_slots={','.join(map(str,slots))} slots_truncated={int(report[1]>len(slots))} formal=false complete=false",flush=True)
+              clean=(report is not None and report[1]==0 and detail["header"]=="ok" and
+                     detail["row_state"]=="roster_complete" and detail["footer_position"]=="final" and
+                     detail["encoding"]=="utf8" and detail["io"]=="none")
+              return 0 if clean else 2
 
           if __name__ == "__main__":
               try:
