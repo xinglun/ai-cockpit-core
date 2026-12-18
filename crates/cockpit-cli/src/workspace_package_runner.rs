@@ -448,20 +448,23 @@ pub(crate) fn run_owned_complete_workspace(
         release_source,
     )
     .with_context(|| failure(Failure::Runner))?;
-    anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
-    if let Some(failures) = owned_failure::failed_groups(&report, &expected.groups) {
-        for group in &failures.groups {
-            eprintln!(
-                "Linux workspace red group: {}",
-                serde_json::to_string(group)?
-            );
-        }
-        if failures.truncated {
-            eprintln!("Linux workspace red group list truncated");
-        }
-        let first = failures.groups[0].clone();
-        return Err(anyhow::Error::new(first).context(failures));
-    }
+    owned_failure::finish_workspace_failures(
+        &report,
+        &expected,
+        std::time::Instant::now() >= deadline,
+        |failures| {
+            for group in &failures.groups {
+                eprintln!(
+                    "Linux workspace red group: {}",
+                    serde_json::to_string(group)?
+                );
+            }
+            if failures.truncated {
+                eprintln!("Linux workspace red group list truncated");
+            }
+            Ok(())
+        },
+    )?;
     let groups = report["groups"]
         .as_array()
         .context(Failure::EvidenceUnavailable)?;

@@ -1,7 +1,12 @@
+#[cfg(all(target_os = "linux", test))]
+mod deadline_tests;
+
 use super::progress::{
     FailedTestObservation, matches_dispatch_fixture_terminal, valid_failed_case,
     valid_fork_join_observation,
 };
+#[cfg(target_os = "linux")]
+use super::target_plan::TargetPlan;
 use super::{GroupFailureReason, TestGroup, valid_package_name, valid_target_name};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -191,9 +196,21 @@ pub(super) fn failed_groups(
     report: &Value,
     expected: &[TestGroup],
 ) -> Option<OwnedWorkspaceFailures> {
+    select_failed_groups(report, expected, |_| true)
+}
+
+fn select_failed_groups(
+    report: &Value,
+    expected: &[TestGroup],
+    include: impl Fn(&Value) -> bool,
+) -> Option<OwnedWorkspaceFailures> {
     let groups = report["groups"].as_array()?;
     let mut failed = groups.iter().zip(expected).filter_map(|(group, known)| {
-        if group["id"] != known.id || !valid_id(&known.id) || group["state"] != "failed" {
+        if group["id"] != known.id
+            || !valid_id(&known.id)
+            || group["state"] != "failed"
+            || !include(group)
+        {
             return None;
         }
         let timed_out = group["timedOut"].as_bool()?;
@@ -253,6 +270,80 @@ pub(super) fn failed_groups(
     (!groups.is_empty()).then_some(OwnedWorkspaceFailures { groups, truncated })
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn finish_workspace_failures(
+    report: &Value,
+    expected: &TargetPlan,
+    deadline_reached: bool,
+    emit: impl FnOnce(&OwnedWorkspaceFailures) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if deadline_reached {
+        if let Some(failures) = completed_failures_before_cutoff(report, expected) {
+            let _ = emit(&failures);
+        }
+        return Err(OwnedWorkspaceFailure::Deadline.into());
+    }
+    if let Some(failures) = failed_groups(report, &expected.groups) {
+        emit(&failures)?;
+        let first = failures.groups[0].clone();
+        return Err(anyhow::Error::new(first).context(failures));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn completed_failures_before_cutoff(
+    report: &Value,
+    expected: &TargetPlan,
+) -> Option<OwnedWorkspaceFailures> {
+    let groups = report["groups"].as_array()?;
+    let timings = report["timing"]["groups"].as_array()?;
+    if report["schemaVersion"] != 1
+        || report["state"] != "failed"
+        || report["complete"] != false
+        || report["planned"] != serde_json::json!(expected.packages)
+        || report["metadataDigest"] != expected.metadata_digest
+        || report["groupMetadataDigest"] != expected.metadata_digest
+        || report["targetInventory"] != serde_json::json!(expected.inventory)
+        || report["verificationReceiptState"] != "not_provided"
+        || report["executedByHostedRuntime"] != serde_json::json!([])
+        || groups.len() != expected.groups.len()
+        || timings.len() > groups.len()
+        || report["processesSpawned"].as_u64()? != timings.len() as u64
+    {
+        return None;
+    }
+    let mut bound_ids = std::collections::BTreeSet::new();
+    for (row, planned) in groups.iter().zip(&expected.groups) {
+        if !valid_id(&planned.id)
+            || !bound_ids.insert(planned.id.as_str())
+            || row["id"] != planned.id
+            || row["package"] != planned.package
+            || row["kind"] != planned.kind
+            || row["name"] != planned.name
+            || row["args"] != serde_json::json!(planned.args)
+        {
+            return None;
+        }
+    }
+    let mut spawned = std::collections::BTreeSet::new();
+    for row in timings {
+        let id = row["id"].as_str()?;
+        if !bound_ids.contains(id) || !spawned.insert(id) || row["elapsedMs"].as_u64().is_none() {
+            return None;
+        }
+    }
+    select_failed_groups(report, &expected.groups, |row| {
+        row["timedOut"] == false
+            && row["failureReason"] == "command_failed"
+            && row.get("terminationSignal").is_some_and(Value::is_null)
+            && row["processExitCode"]
+                .as_i64()
+                .is_some_and(|code| (1..=255).contains(&code))
+            && row["id"].as_str().is_some_and(|id| spawned.contains(id))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +397,11 @@ mod tests {
         let mut malformed = value;
         malformed["test_observation"]["crossWiRefusal"]["kind"] = json!("private detail");
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
+        #[cfg(target_os = "linux")]
+        {
+            deadline_tests::completed_case_and_aggregate_deadline_are_both_retained();
+            deadline_tests::no_incomplete_cancelled_or_unbound_row_can_be_a_completed_failure();
+        }
     }
 
     #[test]
