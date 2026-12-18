@@ -346,6 +346,29 @@ fn single_terminal_with_execution_checkpoints(
 }
 
 #[cfg(not(target_os = "macos"))]
+const RECEIPT_PROCESS_ARGS: [&str; 4] = ["run", "--locked", "--offline", "--quiet"];
+
+#[cfg(not(target_os = "macos"))]
+fn commit_mcp_receipt_process_project(root: &Path, package: &str) {
+    fs::create_dir(root.join("src")).expect("fixture source directory");
+    let manifest =
+        format!("[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    let lock = format!("version = 4\n\n[[package]]\nname = {package:?}\nversion = \"0.1.0\"\n");
+    for (relative, contents) in [
+        (".gitignore", "/target/\n"),
+        ("Cargo.toml", &manifest),
+        ("Cargo.lock", &lock),
+    ] {
+        fs::write(root.join(relative), contents).expect("fixture project file");
+    }
+    commit_test_source(
+        root,
+        &[".gitignore", "Cargo.toml", "Cargo.lock"],
+        "verification fixture project",
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn repository_bound_verify_persists_execution_attempt_when_receipt_recording_fails() {
     let directory = TestTempDir::new("cockpit-mcp-receipt-rejection");
@@ -355,6 +378,7 @@ fn repository_bound_verify_persists_execution_attempt_when_receipt_recording_fai
         .status()
         .expect("git init");
     commit_empty_baseline(directory.path());
+    commit_mcp_receipt_process_project(directory.path(), "mcp-receipt-rejection-fixture");
     cockpit_repository::attach(directory.path()).expect("attach");
     let work_item_id = "WI-MCP-RECEIPT-REJECTION";
     cockpit_repository::start_work_item_with_options(
@@ -362,25 +386,36 @@ fn repository_bound_verify_persists_execution_attempt_when_receipt_recording_fai
         work_item_id,
         "preserve MCP execution results when formal receipt recording fails",
         "record the successful process result even when lifecycle evidence is rejected",
-        &["verify.js".into()],
+        &["src/main.rs".into()],
         &cockpit_repository::WorkItemStartOptions {
             authority: "authorized".into(),
             ..Default::default()
         },
     )
     .expect("start");
-    let summary_path = directory
-        .path()
-        .join(format!(".ai/work-items/active/{work_item_id}.summary.json"));
-    let script_path = directory.path().join("verify.js");
+    let summary_relative = format!(".ai/work-items/active/{work_item_id}.summary.json");
+    let summary_path = directory.path().join(&summary_relative);
     fs::write(
-        &script_path,
+        directory.path().join("src/main.rs"),
         format!(
-            "const fs = require('fs');\nconst p = {summary_path:?};\nconst summary = JSON.parse(fs.readFileSync(p));\nsummary.state = 'invalid-during-verification';\nfs.writeFileSync(p, JSON.stringify(summary));\n"
+            r##"fn main() {{
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join({summary_relative:?});
+    let summary = std::fs::read_to_string(&path).expect("fixture summary");
+    let markers = [r#""state": "checkpointed""#, r#""state":"checkpointed""#];
+    assert_eq!(markers.iter().map(|marker| summary.matches(*marker).count()).sum::<usize>(), 1);
+    let marker = markers.into_iter().find(|marker| summary.contains(*marker)).unwrap();
+    let changed = summary.replacen(marker, r#""state":"invalid-during-verification""#, 1);
+    std::fs::write(path, changed).expect("fixture summary write");
+}}
+"##
         ),
     )
-    .expect("verification script");
-    commit_test_source(directory.path(), &["verify.js"], "verification script");
+    .expect("verification fixture source");
+    commit_test_source(
+        directory.path(),
+        &["src/main.rs"],
+        "verification fixture source",
+    );
     let contract_path = directory.path().join(format!(
         ".ai/work-items/active/{work_item_id}.contract.json"
     ));
@@ -395,8 +430,8 @@ fn repository_bound_verify_persists_execution_attempt_when_receipt_recording_fai
             "params":{
                 "name":"verify",
                 "arguments":{
-                    "command":"node",
-                    "args":["verify.js"],
+                    "command":"cargo",
+                    "args":RECEIPT_PROCESS_ARGS,
                     "workItemId":work_item_id
                 }
             }
@@ -441,6 +476,7 @@ fn repository_bound_verify_persists_execution_attempt_when_receipt_recording_fai
             .exists()
     );
 
+    assert_eq!(summary_state_class, "injected_invalid");
     let attempt = single_terminal_with_execution_checkpoints(directory.path(), work_item_id);
     assert_eq!(attempt["state"], "formal_receipt_rejected");
     assert_eq!(attempt["passed"], true);
@@ -492,6 +528,7 @@ fn repository_bound_verify_persists_failed_execution_as_non_reusable_attempt() {
         .status()
         .expect("git init");
     commit_empty_baseline(directory.path());
+    commit_mcp_receipt_process_project(directory.path(), "mcp-receipt-failure-fixture");
     cockpit_repository::attach(directory.path()).expect("attach");
     let work_item_id = "WI-MCP-FAILED-EXECUTION";
     cockpit_repository::start_work_item_with_options(
@@ -499,20 +536,29 @@ fn repository_bound_verify_persists_failed_execution_as_non_reusable_attempt() {
         work_item_id,
         "preserve failed verification attempts",
         "keep failed process evidence without treating it as completion",
-        &["fail.js".into()],
+        &["src/main.rs".into()],
         &cockpit_repository::WorkItemStartOptions {
             authority: "authorized".into(),
             ..Default::default()
         },
     )
     .expect("start");
-    let script_path = directory.path().join("fail.js");
     fs::write(
-        &script_path,
-        "process.stderr.write('warning: duplicate diagnostic\\n   = note: #[warn(clippy::needless_borrow)] on by default\\nwarning: duplicate diagnostic\\n   = note: #[warn(clippy::needless_borrow)] on by default\\n'); process.exit(7);\n",
+        directory.path().join("src/main.rs"),
+        r#"fn main() {
+    for _ in 0..2 {
+        eprintln!("warning: duplicate diagnostic\n   = note: #[warn(clippy::needless_borrow)] on by default");
+    }
+    std::process::exit(7);
+}
+"#,
     )
-    .expect("failure script");
-    commit_test_source(directory.path(), &["fail.js"], "failed verification script");
+    .expect("failure fixture source");
+    commit_test_source(
+        directory.path(),
+        &["src/main.rs"],
+        "failed verification fixture source",
+    );
     let contract_path = directory.path().join(format!(
         ".ai/work-items/active/{work_item_id}.contract.json"
     ));
@@ -527,8 +573,8 @@ fn repository_bound_verify_persists_failed_execution_as_non_reusable_attempt() {
             "params":{
                 "name":"verify",
                 "arguments":{
-                    "command":"node",
-                    "args":["fail.js"],
+                    "command":"cargo",
+                    "args":RECEIPT_PROCESS_ARGS,
                     "workItemId":work_item_id
                 }
             }
