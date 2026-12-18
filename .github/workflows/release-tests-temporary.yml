@@ -1,5 +1,5 @@
-name: Linux x64 exact ARM-case comparator (non-release)
-run-name: Linux x64 exact ARM-case comparator
+name: ARM64 exact fixture Rustup-home differential (non-release)
+run-name: ARM64 exact fixture Rustup-home differential
 on:
   push:
     branches: [validation/release-native-20261217]
@@ -11,14 +11,14 @@ env:
   EXPECTED_OWNER: '7902093'
   CANDIDATE: 'cd5671518a24df6386a288797ac3d4f91da77b36'
   CANDIDATE_TREE: '54b90e2a5a27a445f9fca454b314734bd51cf0d9'
-  PREVIOUS_W: '4b69c2318ad0b47ae157a23ec006dfadcd80a8f3'
+  PREVIOUS_W: '52a9266c5e633d6b31e1202951310c3defeebc6d'
   CANDIDATE_LOCK: 'fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
-  LAUNCHER_BLOB: '2488bbe2b52c4a6fffa0b83419da2bc62b0dc229'
-  LAUNCHER_SHA256: 'd11693c66f93797320279309c4f7e8b9e4e91c8e2e6a5f80341bb19bf4d4e38b'
-  FRAMES_BLOB: '4b23dad13085886e9a8c89461d680faff35a5f21'
-  FRAMES_SHA256: 'de53e575c81df51140639c8d2e282251437b17fbd1d6b8bd741362a4a2798d38'
+  LAUNCHER_BLOB: 'c18398f8cadeee9fd5f7d8849f67bae6db40330e'
+  LAUNCHER_SHA256: '1bd84e9ad4dbc03fd2c90f78823b6c126501d17bafe4bd4ce40bf5d97fdc8f80'
+  FRAMES_BLOB: 'e65e582b373040e7e73f7d5db324447ba11a7b62'
+  FRAMES_SHA256: '12c94bee9a3377460e97f10e51df946164600f7c8728c244a51e8c09b154bff0'
 jobs:
-  x64_parity_comparator:
+  arm_differential:
     if: >-
       github.event_name == 'push' &&
       github.repository == 'xinglun/ai-cockpit-core' &&
@@ -27,7 +27,7 @@ jobs:
       github.triggering_actor == github.repository_owner &&
       github.workflow_sha == github.sha &&
       github.run_attempt == 1
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     defaults:
       run:
@@ -59,19 +59,19 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-      - name: Run isolated x64 exact case comparator
+      - name: Run isolated ARM64 harness differential
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
           $stage = 'prepare'
           $providerLinks = $null
-          $target = 'x86_64-unknown-linux-gnu'
-          $launcherPath = 'crates/cockpit-cli/src/bin/cockpit-x64-arm-parity-w.rs'
-          $framesPath = 'crates/cockpit-cli/src/bin/cockpit-x64-arm-parity-w/frames.rs'
+          $target = 'aarch64-unknown-linux-gnu'
+          $launcherPath = 'crates/cockpit-cli/src/bin/cockpit-arm64-differential-w.rs'
+          $framesPath = 'crates/cockpit-cli/src/bin/cockpit-arm64-differential-w/frames.rs'
           $workflowPath = '.github/workflows/release-tests-temporary.yml'
           $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
           $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
-          $scratch = Join-Path $env:RUNNER_TEMP 'x64-arm-case-differential'
+          $scratch = Join-Path $env:RUNNER_TEMP 'arm64-harness-differential'
           function Hash([string]$File) {
             $item = Get-Item -LiteralPath $File
             if ($item.PSIsContainer -or $item.LinkType -or !$item.Exists) { throw 'identity' }
@@ -79,7 +79,7 @@ jobs:
           }
           function HashCarrierExecutable([string]$File,[string]$Name,[ref]$Phase) {
             $Phase.Value = 'carrier_artifact_identity'
-            if ($Name -cnotin @('ai-cockpit','cockpit-x64-arm-parity-w')) { throw 'unknown provider role' }
+            if ($Name -cnotin @('ai-cockpit','cockpit-arm64-differential-w')) { throw 'unknown provider role' }
             $expected = Join-Path $build "release/$Name"
             if ($File -cne $expected -or ![IO.Path]::IsPathFullyQualified($File) -or [IO.Path]::GetFullPath($File) -cne $File) { throw 'foreign provider path' }
             $current = Split-Path -Parent $File
@@ -209,7 +209,7 @@ jobs:
           }
           try {
             if ($env:GITHUB_REPOSITORY_ID -cne $env:EXPECTED_REPO -or $env:GITHUB_ACTOR_ID -cne $env:EXPECTED_OWNER -or
-                $env:RUNNER_ARCH -cne 'X64' -or $env:RUNNER_OS -cne 'Linux' -or
+                $env:RUNNER_ARCH -cne 'ARM64' -or $env:RUNNER_OS -cne 'Linux' -or
                 (Test-Path -LiteralPath $scratch)) { throw 'runner identity' }
             $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
             if ($event.before -cne $env:PREVIOUS_W -or $event.after -cne $env:GITHUB_WORKFLOW_SHA) { throw 'event' }
@@ -251,7 +251,7 @@ jobs:
             $fetched = InvokeClean $cargo @('fetch','--locked','--target',$target) $source $true
             if ($fetched.code -ne 0) { throw 'locked fetch' }
             $stage = 'carrier_build_launch'
-            $built = InvokeClean $cargo @('build','--locked','--offline','--release','-p','cockpit-cli','--bin','ai-cockpit','--bin','cockpit-x64-arm-parity-w','--message-format=json') $controller $false $true
+            $built = InvokeClean $cargo @('build','--locked','--offline','--release','-p','cockpit-cli','--bin','ai-cockpit','--bin','cockpit-arm64-differential-w','--message-format=json') $controller $false $true
             $stage = 'carrier_build_protocol'
             if ($built.status -ceq 'timeout') { $stage = 'carrier_build_timeout'; throw 'build deadline' }
             if ($built.status -ceq 'capture_limit') { $stage = 'carrier_build_capture_limit'; throw 'capture budget' }
@@ -266,7 +266,7 @@ jobs:
             $packagePrefix = "path+file://$expectedPackageRoot"
             $expectedSources = @{
               'ai-cockpit' = (Join-Path $expectedPackageRoot 'src/main.rs')
-              'cockpit-x64-arm-parity-w' = (Join-Path $controller $launcherPath)
+              'cockpit-arm64-differential-w' = (Join-Path $controller $launcherPath)
             }
             if ($built.stdout.Length -gt 0 -and !$built.stdout.EndsWith([char]10)) { throw 'partial build stream' }
             $rows = @($built.stdout -split '\r?\n' | Where-Object { $_ -cne '' })
@@ -312,10 +312,10 @@ jobs:
             $stage = 'carrier_artifact_lookup'
             if ($namedArtifacts.Count -ne 2) { throw 'expected build artifacts unavailable' }
             $supervisor = $namedArtifacts['ai-cockpit']
-            $launcher = $namedArtifacts['cockpit-x64-arm-parity-w']
+            $launcher = $namedArtifacts['cockpit-arm64-differential-w']
             $stage = 'carrier_artifact_identity'
             $supervisorIdentity = HashCarrierExecutable $supervisor 'ai-cockpit' ([ref]$stage)
-            $launcherIdentity = HashCarrierExecutable $launcher 'cockpit-x64-arm-parity-w' ([ref]$stage)
+            $launcherIdentity = HashCarrierExecutable $launcher 'cockpit-arm64-differential-w' ([ref]$stage)
             $stage = 'custody'
             AssertCustody
             if ((Hash $cargo) -cne $cargoHash -or (Hash $rustc) -cne $rustcHash) { throw 'altered toolchain' }
@@ -323,7 +323,7 @@ jobs:
             $result = InvokeClean $launcher @($source,$cargo,$cargoHome,(Join-Path $scratch 'native')) $scratch $false
             $stage = 'custody'
             AssertCustody
-            $launcherAfter = HashCarrierExecutable $launcher 'cockpit-x64-arm-parity-w' ([ref]$stage)
+            $launcherAfter = HashCarrierExecutable $launcher 'cockpit-arm64-differential-w' ([ref]$stage)
             $supervisorAfter = HashCarrierExecutable $supervisor 'ai-cockpit' ([ref]$stage)
             if ($launcherAfter.sha256 -cne $launcherIdentity.sha256 -or $supervisorAfter.sha256 -cne $supervisorIdentity.sha256 -or
                 $launcherAfter.kind -cne $launcherIdentity.kind -or $supervisorAfter.kind -cne $supervisorIdentity.kind) { throw 'altered provider' }
@@ -331,44 +331,52 @@ jobs:
             if ((Hash $cargo) -cne $cargoHash -or (Hash $rustc) -cne $rustcHash) { throw 'altered tools' }
             $providerLinks = "$($supervisorIdentity.kind)/$($launcherIdentity.kind)"
             $stage = 'readback'
-            if ($result.code -eq 2 -and !$result.stdout -and $result.stderr.TrimEnd([char[]]@(13,10)) -cmatch '^Linux x64 parity withheld: stage=(prepare|compile|compile_timeout|artifact|roster|roster_timeout|direct_evidence|direct_timeout|exact_differential), no admissible terminal$') {
+            if ($result.code -eq 2 -and !$result.stdout -and $result.stderr.TrimEnd([char[]]@(13,10)) -cmatch '^ARM differential withheld: stage=(prepare|compile|compile_timeout|artifact|roster|roster_timeout|direct_evidence|direct_timeout|exact_differential|exact_case), no admissible terminal$') {
               $stage = $Matches[1]
               throw 'withheld'
             }
-            if ($result.code -cnotin @(0,1) -or $result.stderr -or $result.stdout.Length -gt 2048) { throw 'unexpected terminal' }
+            if ($result.code -ne 1 -or $result.stderr -or $result.stdout.Length -gt 2048) { throw 'unexpected terminal' }
             $terminal = $result.stdout | ConvertFrom-Json -AsHashtable
-            $expectedCase = 'local_repository_gates::hosted::release_tests_source::real_common_registered_cargo_runs_exact_fixture_and_refuses_zero_selected'
-            if ($terminal.Count -ne 9 -or $terminal.class -cne 'isolated_gnu_x64_arm_parity_exact_case' -or
+            if ($terminal.class -cne 'isolated_arm64_rustup_home_exact_case_differential' -or
                 $terminal.source -cne $env:CANDIDATE -or $terminal.tree -cne $env:CANDIDATE_TREE -or
                 $terminal.target -cne $target -or $terminal.formalGateEvidence -isnot [bool] -or $terminal.formalGateEvidence -or
-                $terminal.elfSha256 -cnotmatch '^[0-9a-f]{64}$' -or $terminal.case -cne $expectedCase -or
-                $terminal.rustupHome -cne 'absent' -or $terminal.attempts -isnot [array] -or $terminal.attempts.Count -ne 2) {
-              throw 'foreign comparator'
-            }
-            $green = 0
-            foreach ($row in $terminal.attempts) {
-              if ($row.Count -ne 3) { throw 'foreign row' }
-              $numeric = $row.exit -is [int] -or $row.exit -is [long]
-              $valid = switch -CaseSensitive ($row.terminal) {
-                'observed_exact' { $green += 1; $numeric -and $row.exit -eq 0 -and $row.detail -ceq 'none' }
-                'native_exit_101' { $numeric -and $row.exit -eq 101 -and $row.detail -cin @('unknown','owned_rustup_home_not_found') }
-                { $_ -cin @('artifact_changed','scope_unconfirmed','deadline','selection_unconfirmed','selection_mismatch','exact_verdict_unconfirmed','other_terminal') } {
-                  $null -eq $row.exit -and $row.detail -ceq 'unknown'
-                }
-                default { $false }
+                $terminal.armElfSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                $terminal.profiles -isnot [array] -or $terminal.profiles.Count -ne 4) { throw 'foreign phase comparison' }
+            $expectedProfiles = @('baseline_parent','baseline_helper','bound_parent','bound_helper')
+            $boundedProfiles = @()
+            for ($i=0; $i -lt 4; $i++) {
+              $q = $terminal.profiles[$i]
+              if ($q.profile -cne $expectedProfiles[$i] -or $q.rustupHomeBound -isnot [bool] -or $q.rustupHomeBound -ne ($i -ge 2) -or
+                  $q.status -cnotin @('owner_unconfirmed','other_terminal','zero_without_required_witness','all_parent_assertions_passed','all_helper_assertions_witnessed',
+                    'output_unbound','ambiguous_panic','panic_unbound','source_assertion_unclassified','parent_child_launch','parent_child_nonzero',
+                    'parent_terminal_missing','pinned_cargo_resolve','rustup_home_not_found','rustup_home_resolve','lease_establish','executable_paths',
+                    'positive_gate','positive_observed_state','positive_dispatch_marker','zero_selector_refusal','source_custody','ancestor_config_refusal',
+                    'ancestor_refusal_side_effect','committed_config_refusal','helper_argument_contract','fixture_git')) { throw 'unbound profile' }
+              if (($null -ne $q.exitCode -and (($q.exitCode -isnot [int] -and $q.exitCode -isnot [long]) -or $q.exitCode -lt 0 -or $q.exitCode -gt 255)) -or
+                  ($null -ne $q.signal -and (($q.signal -isnot [int] -and $q.signal -isnot [long]) -or $q.signal -lt 1 -or $q.signal -gt 64)) -or
+                  ($q.status -ceq 'owner_unconfirmed') -ne ($null -eq $q.exitCode -and $null -eq $q.signal) -or
+                  ($null -ne $q.exitCode -and $null -ne $q.signal)) { throw 'unbound direct terminal' }
+              if (($q.status -ceq 'all_parent_assertions_passed' -and ($i % 2 -ne 0 -or $q.exitCode -ne 0)) -or
+                  ($q.status -ceq 'all_helper_assertions_witnessed' -and ($i % 2 -ne 1 -or $q.exitCode -ne 0)) -or
+                  ($null -ne $q.line -and ($q.exitCode -ne 101 -or ($q.line -isnot [int] -and $q.line -isnot [long]) -or $q.line -lt 1 -or $q.line -gt 2000))) {
+                throw 'invalid assertion receipt'
               }
-              if ($valid -ne $true) { throw 'unbound terminal row' }
+              if ($null -ne $q.nestedPhase -and ($i % 2 -ne 1 -or $q.status -cne 'positive_gate' -or $q.line -ne 1687 -or
+                  $q.nestedPhase -cnotin @('pre_dispatch_configuration','observer_route','owned_capture_unknown','post_dispatch_configuration','child_nonzero',
+                    'required_output_missing','child_timeout','child_signal','cleanup_uncertain','interrupted','child_terminal_unknown','event_metadata',
+                    'warning_stream','test_execution_unconfirmed'))) { throw 'foreign nested phase' }
+              $boundedProfiles += [ordered]@{profile=$q.profile; rustupHomeBound=$q.rustupHomeBound; exitCode=$q.exitCode; signal=$q.signal
+                status=$q.status; line=$q.line; nestedPhase=$q.nestedPhase}
             }
-            if (($green -eq 2) -ne ($result.code -eq 0)) { throw 'unbound terminal code' }
             $verified = [ordered]@{
               class=$terminal.class; source=$env:CANDIDATE; tree=$env:CANDIDATE_TREE; target=$target
-              formalGateEvidence=$false; elfSha256=$terminal.elfSha256; supervisorSha256=$supervisorIdentity.sha256
-              providerLinks=$providerLinks; case=$expectedCase; rustupHome='absent'; attempts=$terminal.attempts
+              formalGateEvidence=$false; armElfSha256=$terminal.armElfSha256; supervisorSha256=$supervisorIdentity.sha256; providerLinks=$providerLinks
+              profiles=$boundedProfiles
             }
-            Write-Output ($verified | ConvertTo-Json -Compress)
+            Write-Output ($verified | ConvertTo-Json -Compress -Depth 4)
             exit $result.code
           } catch {
-            if ($providerLinks) { Write-Output "Linux x64 parity withheld: stage=$stage providerLinks=$providerLinks" }
-            else { Write-Output "Linux x64 parity withheld: stage=$stage" }
+            if ($providerLinks) { Write-Output "ARM differential withheld: stage=$stage providerLinks=$providerLinks" }
+            else { Write-Output "ARM differential withheld: stage=$stage" }
             exit 1
           }

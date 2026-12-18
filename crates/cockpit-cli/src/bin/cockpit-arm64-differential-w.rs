@@ -16,14 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "cockpit-x64-arm-parity-w/frames.rs"]
+#[path = "cockpit-arm64-differential-w/frames.rs"]
 mod frames;
 
-const NATIVE: &str = "x86_64-unknown-linux-gnu";
+const NATIVE: &str = "aarch64-unknown-linux-gnu";
 const SOURCE: &str = "cd5671518a24df6386a288797ac3d4f91da77b36";
 const TREE: &str = "54b90e2a5a27a445f9fca454b314734bd51cf0d9";
-const CASE: &str = "local_repository_gates::hosted::release_tests_source::real_common_registered_cargo_runs_exact_fixture_and_refuses_zero_selected";
-const INNER: &str = "local_repository_gates::hosted::release_tests_source::owned_common_cargo_fixture";
 const CAPTURE: u64 = 8 * 1024 * 1024;
 const COMPILE: &[&str] = &[
     "test",
@@ -98,10 +96,10 @@ fn profile_artifact(rows: &[u8], root: &Path) -> Result<PathBuf> {
     found.context("missing exact test artifact")
 }
 
-fn x64_elf(header: &[u8; 20]) -> bool {
+fn arm_elf(header: &[u8; 20]) -> bool {
     header[..7] == *b"\x7fELF\x02\x01\x01"
         && matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-        && u16::from_le_bytes([header[18], header[19]]) == 62
+        && u16::from_le_bytes([header[18], header[19]]) == 183
 }
 
 fn artifact_layout(path: &Path, target: &Path) -> Result<()> {
@@ -133,7 +131,7 @@ fn artifact_digest(path: &Path, target: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut header = [0; 20];
     file.read_exact(&mut header)?;
-    ensure!(x64_elf(&header));
+    ensure!(arm_elf(&header));
     let mut digest = Sha256::new();
     digest.update(header);
     io::copy(&mut file, &mut digest)?;
@@ -177,9 +175,9 @@ fn launch(
     cwd: &Path,
     phase: &mut PhaseOwner<'_>,
 ) -> Result<(VerificationExecutionRecord, PathBuf)> {
-    let timeout = if id == "exact_compile" {
+    let timeout = if id == "arm_compile" {
         "compile_timeout"
-    } else if id == "exact_roster" {
+    } else if id == "arm_roster" {
         "roster_timeout"
     } else {
         "direct_timeout"
@@ -227,19 +225,24 @@ fn launch(
         *phase.stage = timeout;
     }
     ensure!(record.node_id == id && record.command_digest == digest);
-    if id != "exact_roster" {
+    if id != "arm_roster" {
         ensure!(complete(record, id, &digest));
     }
     Ok((record.clone(), capture))
 }
 
-fn captured_stdout(record: &VerificationExecutionRecord, capture: &Path) -> Result<Vec<u8>> {
-    let (path, _) = task_output_capture_paths(capture, &record.node_id);
-    let capture = &record
-        .task_output_capture
-        .as_ref()
-        .context("capture")?
-        .stdout;
+fn captured_stream(
+    record: &VerificationExecutionRecord,
+    capture: &Path,
+    stderr: bool,
+) -> Result<Vec<u8>> {
+    let (stdout_path, stderr_path) = task_output_capture_paths(capture, &record.node_id);
+    let record_capture = record.task_output_capture.as_ref().context("capture")?;
+    let (path, capture) = if stderr {
+        (stderr_path, &record_capture.stderr)
+    } else {
+        (stdout_path, &record_capture.stdout)
+    };
     regular(&path)?;
     ensure!(fs::metadata(&path)?.len() == capture.bytes_written);
     let mut bytes = Vec::new();
@@ -254,7 +257,7 @@ fn captured_stdout(record: &VerificationExecutionRecord, capture: &Path) -> Resu
                 .strip_prefix("sha256:")
                 .unwrap_or(&capture.sha256)
                 == digest
-            && (record.node_id == "exact_roster" || bytes.ends_with(b"\n"))
+            && (stderr || record.node_id != "arm_compile" || bytes.ends_with(b"\n"))
     );
     Ok(bytes)
 }
@@ -264,6 +267,7 @@ struct ExactContext<'a> {
     target: &'a Path,
     hash: &'a str,
     package: &'a Path,
+    source: &'a Path,
     environment: &'a [(OsString, OsString)],
     scratch: &'a Path,
     deadline: Instant,
@@ -274,174 +278,129 @@ impl ExactContext<'_> {
         artifact_digest(self.executable, self.target).is_ok_and(|hash| hash == self.hash)
     }
 
-    fn probe(&self, step: usize) -> Observation {
-        if !self.bound() {
-            return Observation::hold("artifact_changed");
-        }
-        if OwnerInterruptionGuard::received_signal().is_some() {
-            return Observation::hold("scope_unconfirmed");
-        }
-        match self.probe_owned(step) {
-            Ok(terminal) => terminal,
-            Err(_) => Observation::hold("scope_unconfirmed"),
-        }
-    }
-
-    fn probe_owned(&self, step: usize) -> Result<Observation> {
-        let scope = self.scratch.join(format!("exact-{step:02}"));
+    fn exact_profile(&self, label: &str, case: &str, rustup: Option<&Path>) -> Result<Value> {
+        ensure!(self.bound());
+        let scope = self.scratch.join(label);
         fs::create_dir(&scope)?;
         let home = scope.join("home");
         let temp = scope.join("tmp");
-        let nested_target = scope.join("nested-target");
-        for path in [&home, &temp, &nested_target] {
+        let target = scope.join("nested-target");
+        for path in [&home, &temp, &target] {
             fs::create_dir(path)?;
         }
-        let environment = self
+        ensure!(
+            !home.join(".rustup").exists()
+                && !self.environment.iter().any(|(key, _)| key == "RUSTUP_HOME")
+        );
+        let mut environment = self
             .environment
             .iter()
             .map(|(key, value)| {
-                let scoped = match key.to_str() {
+                let value = match key.to_str() {
                     Some("HOME") => home.as_os_str().to_owned(),
                     Some("TMPDIR" | "TMP" | "TEMP") => temp.as_os_str().to_owned(),
-                    Some("CARGO_TARGET_DIR") => nested_target.as_os_str().to_owned(),
+                    Some("CARGO_TARGET_DIR") => target.as_os_str().to_owned(),
                     _ => value.clone(),
                 };
-                (key.clone(), scoped)
+                (key.clone(), value)
             })
             .collect::<Vec<_>>();
-        ensure!(!environment.iter().any(|(key, _)| key == "RUSTUP_HOME"));
-        absent(&home.join(".rustup"))?;
-        let mut stage = "selection";
-        let mut owner = PhaseOwner {
+        if let Some(path) = rustup {
+            environment.push(("RUSTUP_HOME".into(), path.as_os_str().to_owned()));
+        }
+        let mut phase = "exact_case_selection";
+        let mut scope_owner = PhaseOwner {
             environment: &environment,
             scratch: &scope,
             deadline: self.deadline.min(Instant::now() + Duration::from_secs(15)),
-            stage: &mut stage,
+            stage: &mut phase,
         };
-        let list_args = ["--exact", "--list", "--format", "terse"]
-            .into_iter()
-            .chain([CASE])
-            .map(str::to_owned)
-            .collect();
-        let listing = launch(
+        let (listed, listed_capture) = launch(
             "exact_list",
             self.executable,
-            list_args,
+            ["--exact", "--list", "--format", "terse", case]
+                .map(str::to_owned)
+                .to_vec(),
             self.package,
-            &mut owner,
+            &mut scope_owner,
+        )?;
+        let listed_bytes = captured_stream(&listed, &listed_capture, false)?;
+        ensure!(
+            listed.exit_code == Some(0)
+                && listed.passed
+                && frames::roster(&listed_bytes) == Ok(vec![case])
+                && self.bound()
         );
-        let (listed, list_capture) = match listing {
-            Ok(terminal) => terminal,
-            Err(_) if stage == "direct_timeout" => return Ok(Observation::hold("deadline")),
-            Err(_) => return Ok(Observation::hold("selection_unconfirmed")),
-        };
-        let listing_bytes = captured_stdout(&listed, &list_capture).ok();
-        if listed.exit_code != Some(0)
-            || !listed.passed
-            || !listing_bytes
-                .as_deref()
-                .and_then(|bytes| frames::roster(bytes).ok())
-                .is_some_and(|observed| observed == [CASE])
-        {
-            return Ok(Observation::hold("selection_mismatch"));
-        }
-        if !self.bound() {
-            return Ok(Observation::hold("artifact_changed"));
-        }
-        let mut stage = "subset";
-        let mut owner = PhaseOwner {
+        let mut phase = "exact_case";
+        let mut scope_owner = PhaseOwner {
             environment: &environment,
             scratch: &scope,
             deadline: self.deadline,
-            stage: &mut stage,
+            stage: &mut phase,
         };
-        let args = ["--exact", "--test-threads=1"]
-            .into_iter()
-            .chain([CASE])
-            .map(str::to_owned)
-            .collect();
-        let output = launch("exact_run", self.executable, args, self.package, &mut owner);
-        if !self.bound() {
-            return Ok(Observation::hold("artifact_changed"));
-        }
-        absent(&home.join(".rustup"))?;
-        if OwnerInterruptionGuard::received_signal().is_some() {
-            return Ok(Observation::hold("scope_unconfirmed"));
-        }
-        Ok(match output {
-            Ok((record, capture)) if record.exit_code == Some(101) => {
-                let detail = captured_stdout(&record, &capture)
-                    .ok()
-                    .filter(|bytes| confirms_missing_rustup_home(bytes))
-                    .map_or("unknown", |_| "owned_rustup_home_not_found");
-                Observation { terminal: "native_exit_101", detail, code: Some(101) }
+        let arguments = if case == frames::HELPER {
+            ["--exact", case, "--ignored", "--nocapture"]
+                .map(str::to_owned)
+                .to_vec()
+        } else {
+            ensure!(case == frames::PARENT);
+            ["--exact", "--test-threads=1", case]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        let (record, capture) = launch(
+            "exact_owned",
+            self.executable,
+            arguments,
+            self.package,
+            &mut scope_owner,
+        )?;
+        ensure!(self.bound() && OwnerInterruptionGuard::received_signal().is_none());
+        let stdout = captured_stream(&record, &capture, false)?;
+        let stderr = captured_stream(&record, &capture, true)?;
+        let evidence = match record.exit_code {
+            Some(101) => frames::exact_assertion(case, &stdout, &stderr, self.source),
+            Some(0) if record.passed && case == frames::PARENT => {
+                frames::withheld("all_parent_assertions_passed")
             }
-            Ok((record, capture)) if record.exit_code == Some(0) && record.passed => {
-                let exact = captured_stdout(&record, &capture)
-                    .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .is_some_and(|stdout| cockpit_verification::cargo_suite_evidence::single_exact_success(&stdout, CASE).is_some());
-                if exact {
-                    Observation { terminal: "observed_exact", detail: "none", code: Some(0) }
-                } else {
-                    Observation::hold("exact_verdict_unconfirmed")
-                }
+            Some(0) if record.passed && frames::witnessed_helper(&stdout) => {
+                frames::withheld("all_helper_assertions_witnessed")
             }
-            Ok(_) => Observation::hold("other_terminal"),
-            Err(_) if stage == "direct_timeout" => Observation::hold("deadline"),
-            Err(_) => Observation::hold("scope_unconfirmed"),
-        })
+            Some(0) => frames::withheld("zero_without_required_witness"),
+            _ => frames::withheld("other_terminal"),
+        };
+        Ok(
+            json!({"profile":label,"rustupHomeBound":rustup.is_some(),"exitCode":record.exit_code,
+            "signal":record.termination_signal,"status":evidence.status,"line":evidence.line,"nestedPhase":evidence.nested_phase}),
+        )
     }
 }
 
-fn absent(path: &Path) -> Result<()> {
-    ensure!(matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound));
-    Ok(())
-}
-
-struct Observation {
-    terminal: &'static str,
-    detail: &'static str,
-    code: Option<i32>,
-}
-
-impl Observation {
-    fn hold(terminal: &'static str) -> Self {
-        Self { terminal, detail: "unknown", code: None }
+fn pinned_rustup(cargo: &Path) -> Result<&Path> {
+    let bin = cargo.parent().context("pinned cargo bin")?;
+    let toolchain = bin.parent().context("pinned toolchain")?;
+    let toolchains = toolchain.parent().context("pinned toolchain root")?;
+    let root = toolchains.parent().context("pinned rustup home")?;
+    ensure!(
+        bin.file_name().is_some_and(|name| name == "bin")
+            && toolchain
+                .file_name()
+                .is_some_and(|name| name == "1.100.1-aarch64-unknown-linux-gnu")
+            && toolchains
+                .file_name()
+                .is_some_and(|name| name == "toolchains")
+    );
+    for path in [bin, toolchain, toolchains, root] {
+        directory(path)?;
     }
-
-    fn json(&self) -> Value {
-        json!({"terminal":self.terminal,"detail":self.detail,"exit":self.code})
-    }
-}
-
-fn confirms_missing_rustup_home(bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else { return false; };
-    if bytes.len() > 64 * 1024 || !text.ends_with('\n') {
-        return false;
-    }
-    let outer_verdict = format!("test {CASE} ... FAILED");
-    let outer_header = format!("---- {CASE} stdout ----");
-    let inner_thread = format!("thread '{INNER}' (");
-    let mut anchor = text.lines().zip(text.lines().skip(1)).filter(|(line, next)| {
-        line.strip_prefix(&inner_thread)
-            .and_then(|v| v.strip_suffix(") panicked at crates/cockpit-cli/src/local_repository_gates/hosted/release_tests_source.rs:1658:10:"))
-            .is_some_and(|tid| !tid.is_empty() && tid.len() <= 20 && tid.bytes().all(|b| b.is_ascii_digit()))
-            && *next == "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: \"No such file or directory\" }"
-    });
-    text.lines().filter(|line| *line == outer_verdict).count() == 1
-        && text.lines().filter(|line| *line == outer_header).count() == 1
-        && anchor.next().is_some()
-        && anchor.next().is_none()
-        && text.lines().rfind(|line| !line.trim().is_empty()).is_some_and(|last| {
-            last.starts_with("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; ")
-        })
+    regular(&bin.join("rustc"))?;
+    Ok(root)
 }
 
 fn run(stage: &mut &'static str) -> Result<i32> {
     ensure!(cfg!(all(
         target_os = "linux",
-        target_arch = "x86_64",
+        target_arch = "aarch64",
         target_env = "gnu"
     )));
     let args = env::args_os()
@@ -497,7 +456,7 @@ fn run(stage: &mut &'static str) -> Result<i32> {
     };
     *phases.stage = "compile";
     let (build, output) = launch(
-        "exact_compile",
+        "arm_compile",
         cargo,
         COMPILE.iter().map(|arg| (*arg).into()).collect(),
         source,
@@ -505,31 +464,40 @@ fn run(stage: &mut &'static str) -> Result<i32> {
     )?;
     ensure!(guard.signal().is_none() && build.exit_code == Some(0) && build.passed);
     *phases.stage = "artifact";
-    let executable = profile_artifact(&captured_stdout(&build, &output)?, source)?;
+    let executable = profile_artifact(&captured_stream(&build, &output, false)?, source)?;
     let sha = artifact_digest(&executable, &target)?;
+    *phases.stage = "exact_case";
     let package = source.join("crates/cockpit-cli");
-    let absolute = phases.deadline;
-    *phases.stage = "exact_differential";
+    let rustup = pinned_rustup(cargo)?;
     let check = ExactContext {
         executable: &executable,
         target: &target,
         hash: &sha,
         package: &package,
+        source,
         environment: &environment,
         scratch: scratch.path(),
-        deadline: absolute,
+        deadline: phases.deadline,
     };
-    let results = [check.probe(1), check.probe(2)];
+    let mut observations = Vec::new();
+    for (label, case, profile) in [
+        ("baseline_parent", frames::PARENT, None),
+        ("baseline_helper", frames::HELPER, None),
+        ("bound_parent", frames::PARENT, Some(rustup)),
+        ("bound_helper", frames::HELPER, Some(rustup)),
+    ] {
+        observations.push(check.exact_profile(label,case,profile).unwrap_or_else(|_| {
+            json!({"profile":label,"rustupHomeBound":profile.is_some(),"exitCode":null,"signal":null,
+                "status":"owner_unconfirmed","line":null,"nestedPhase":null})
+        }));
+    }
     ensure!(guard.signal().is_none() && check.bound());
     println!(
         "{}",
-        json!({
-            "class":"isolated_gnu_x64_arm_parity_exact_case", "source": SOURCE, "tree": TREE,
-            "elfSha256": sha, "target": NATIVE, "formalGateEvidence": false, "case": CASE,
-            "rustupHome":"absent", "attempts":[results[0].json(), results[1].json()]
-        })
+        json!({"class":"isolated_arm64_rustup_home_exact_case_differential","source":SOURCE,"tree":TREE,
+        "target":NATIVE,"armElfSha256":sha,"formalGateEvidence":false,"profiles":observations})
     );
-    Ok(i32::from(!results.iter().all(|row| row.code == Some(0))))
+    Ok(1)
 }
 
 fn main() {
@@ -537,7 +505,7 @@ fn main() {
     match run(&mut stage) {
         Ok(code) => std::process::exit(code),
         Err(_) => {
-            eprintln!("Linux x64 parity withheld: stage={stage}, no admissible terminal");
+            eprintln!("ARM differential withheld: stage={stage}, no admissible terminal");
             std::process::exit(2);
         }
     }
@@ -577,7 +545,7 @@ mod tests {
     #[test]
     fn missing_foreign_or_incomplete_terminal_cannot_be_reported() {
         let record: VerificationExecutionRecord = serde_json::from_value(json!({
-            "nodeId":"exact_harness","commandDigest":"bound","spawned":true,"passed":false,
+            "nodeId":"arm_harness","commandDigest":"bound","spawned":true,"passed":false,
             "exitCode":101,"terminationSignal":null,"stdout":"","stderr":"",
             "stdoutTruncated":false,"stderrTruncated":false,"timedOut":false,"elapsedMs":1,
             "taskOutputCapture":{"maxBytes":CAPTURE,"complete":true,
@@ -585,15 +553,15 @@ mod tests {
                 "stderr":{"bytesWritten":0,"sha256":"synthetic","complete":true}}
         }))
         .unwrap();
-        assert!(complete(&record, "exact_harness", "bound"));
-        assert!(!complete(&record, "exact_compile", "bound"));
-        assert!(!complete(&record, "exact_harness", "foreign"));
+        assert!(complete(&record, "arm_harness", "bound"));
+        assert!(!complete(&record, "arm_compile", "bound"));
+        assert!(!complete(&record, "arm_harness", "foreign"));
         let mut absent = record.clone();
         absent.exit_code = None;
-        assert!(!complete(&absent, "exact_harness", "bound"));
+        assert!(!complete(&absent, "arm_harness", "bound"));
         let mut timed = record.clone();
         timed.timed_out = true;
-        assert!(!complete(&timed, "exact_harness", "bound"));
+        assert!(!complete(&timed, "arm_harness", "bound"));
         let mut incomplete = record;
         incomplete
             .task_output_capture
@@ -601,7 +569,7 @@ mod tests {
             .unwrap()
             .stdout
             .complete = false;
-        assert!(!complete(&incomplete, "exact_harness", "bound"));
+        assert!(!complete(&incomplete, "arm_harness", "bound"));
     }
 
     #[test]
@@ -631,12 +599,12 @@ mod tests {
         let mut bytes = [0; 20];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
         bytes[16] = 3;
-        bytes[18] = 62;
-        assert!(x64_elf(&bytes));
         bytes[18] = 183;
-        assert!(!x64_elf(&bytes));
+        assert!(arm_elf(&bytes));
         bytes[18] = 62;
+        assert!(!arm_elf(&bytes));
+        bytes[18] = 183;
         bytes[5] = 2;
-        assert!(!x64_elf(&bytes));
+        assert!(!arm_elf(&bytes));
     }
 }
