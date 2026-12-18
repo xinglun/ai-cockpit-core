@@ -3039,7 +3039,7 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 output.status.code(),
                 Some(code),
                 "archive_timing phase=hosted_child scenario={fixture} report_fact={}",
-                archive_timing_report_fact(&gate_report, &output.stderr)
+                archive_timing_report_fact(&gate_report, &report, &output.stderr)
             );
             let governance_bytes = fs::read(&report).unwrap_or_else(|_| {
                 panic!("archive_timing phase=governance_report_read scenario={fixture}")
@@ -3836,7 +3836,7 @@ mod historical_and_route_parity;
 #[path = "native_local_gate_dispatch/rule_publication_receipt.rs"]
 mod rule_publication_receipt;
 
-fn archive_timing_report_fact(report: &std::path::Path, stderr: &[u8]) -> &'static str {
+fn archive_timing_report_fact(report: &std::path::Path, governance: &std::path::Path, stderr: &[u8]) -> &'static str {
     use std::io::Read;
     let fallback = || {
         let first = stderr.split(|byte| *byte == b'\n').next().unwrap_or_default();
@@ -3915,11 +3915,102 @@ fn archive_timing_report_fact(report: &std::path::Path, stderr: &[u8]) -> &'stat
                 "execution_root_unknown"
             } else if roots.iter().skip(1).any(|root| classify(root) != first) {
                 "execution_multiple_known_roots"
+            } else if first == "docs_quality_failed" {
+                archive_timing_governance_fact(&report, governance)
             } else {
                 first
             }
         }
         (None, Some(roots)) if !roots.is_empty() => "gate_result_failed",
         _ => "report_unknown",
+    }
+}
+
+fn archive_timing_governance_fact(gate_report: &serde_json::Value, report: &std::path::Path) -> &'static str {
+    use std::io::Read;
+    let Some(gates) = gate_report["gates"].as_array() else { return "gov_gate_missing" };
+    let [gate] = gates.as_slice() else { return "gov_gate_missing" };
+    if gate["id"] != "docs_governance_integrity" || gate["state"] != "failed" {
+        return "gov_gate_missing";
+    }
+    if gate["processExitCode"] == 0 {
+        return "gov_gate_zero_postcheck";
+    }
+    if gate["exitCode"] != 1 {
+        return "gov_gate_exit_unknown";
+    }
+    let read = |path: &std::path::Path| -> std::io::Result<Vec<u8>> {
+        let before = std::fs::symlink_metadata(path)?;
+        let rejected = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        if !before.file_type().is_file() || before.len() > 65_536 {
+            return Err(rejected());
+        }
+        let file = std::fs::File::open(path)?;
+        let opened = file.metadata()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
+                return Err(rejected());
+            }
+        }
+        if !opened.is_file() || opened.len() > 65_536 {
+            return Err(rejected());
+        }
+        let mut bytes = Vec::new();
+        file.take(65_537).read_to_end(&mut bytes)?;
+        if bytes.len() <= 65_536 { Ok(bytes) } else { Err(rejected()) }
+    };
+    let native = match read(report) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let Some(target) = report.parent() else { return "gov_no_report_other" };
+            let expected = target.join("repository-gate-diagnostics/docs_governance_integrity.log");
+            let (Some(path), Some(true)) = (gate["diagnosticPath"].as_str(), gate["diagnosticTruncated"].as_bool().map(|truncated| !truncated)) else { return "gov_no_report_other" };
+            if std::path::Path::new(path) != expected && std::path::Path::new(path) != std::path::Path::new("target/repository-gate-diagnostics/docs_governance_integrity.log") {
+                return "gov_no_report_other";
+            }
+            let Ok(log) = read(&expected) else { return "gov_no_report_other" };
+            let Ok(log) = std::str::from_utf8(&log) else { return "gov_no_report_other" };
+            let first = log.lines().next().unwrap_or_default();
+            return match first {
+                "hosted governance requires the executor's validated route binding"
+                | "governance scope does not match the validated route stage"
+                | "hosted governance requires its bound route receipt" => "gov_no_report_route_binding",
+                "hosted governance requires its matching Contract report"
+                | "hosted governance Contract report or route changed after validation" => "gov_no_report_contract_binding",
+                "hosted active governance requires its verification repository"
+                | "hosted active governance requires its same-job orchestration"
+                | "hosted active governance requires its same-job receipt"
+                | "hosted active governance requires the canonical same-job receipt"
+                | "hosted active governance requires a validated same-job receipt" => "gov_no_report_verification_binding",
+                line if line.starts_with("read attached archive governance inventory: ") => "gov_no_report_inventory_read",
+                line if line.starts_with("write governance integrity report: ") => "gov_no_report_publication",
+                _ => "gov_no_report_other",
+            };
+        }
+        Err(_) => return "gov_report_unreadable",
+    };
+    let Ok(native) = serde_json::from_slice::<serde_json::Value>(&native) else { return "gov_report_unreadable" };
+    if native["schemaVersion"] != 1 {
+        return "gov_report_unreadable";
+    }
+    if native["state"] == "passed" {
+        return "gov_report_passed_gate_nonzero";
+    }
+    if native["state"] != "failed" {
+        return "gov_report_unreadable";
+    }
+    if native.get("metadataError").is_some() {
+        return "gov_report_metadata_error";
+    }
+    let Some(findings) = native["findings"].as_array() else { return "gov_report_unreadable" };
+    let [finding] = findings.as_slice() else { return "gov_report_multiple" };
+    match finding["code"].as_str() {
+        Some("archive_evidence_unavailable") => "gov_report_archive_unavailable",
+        Some("invalid_documentation_policy") => "gov_report_policy_invalid",
+        Some("unknown_problem") => "gov_report_unknown_problem",
+        Some("missing_terminal_decision") => "gov_report_missing_terminal",
+        _ => "gov_report_other_finding",
     }
 }
