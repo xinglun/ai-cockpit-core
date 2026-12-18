@@ -1,25 +1,12 @@
-name: Linux GNU strict Workspace checks (diagnostic only)
-run-name: Linux GNU fixed-candidate strict Workspace Gates
+name: Mac ARM64 stock workspace diagnostic
 on:
   push:
     branches: [validation/release-native-20261217]
     paths: [.github/workflows/release-tests-temporary.yml]
 permissions:
   contents: read
-env:
-  APPROVED_REPO_ID: '1491922359'
-  APPROVED_OWNER_ID: '7902093'
-  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
-  RELEASE_TEST_HEAD: 'd21ede08ef168f6238e029d4b5461a40133f0444'
-  RELEASE_TEST_TREE: 'da6cf9e9c63491de1e4718be568acb7474f274a9'
-  RELEASE_TEST_MANIFEST: 'sha256:f30643f9eb236baab8cb620c58dba3e0f7ad22c6944eae29c404da6da642aede'
-  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
-  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
-  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
-  APPROVED_PREVIOUS_TEMP_HEAD: '969747e7504666d82d12f8f7c7951e68002c3e3c'
-  RELEASE_TEST_JOB_MINUTES: '75'
 jobs:
-  release_tests:
+  mac_arm_stock:
     if: >-
       github.event_name == 'push' &&
       github.repository == 'xinglun/ai-cockpit-core' &&
@@ -27,327 +14,117 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.workflow_sha == github.sha &&
-      github.run_attempt == 1
-    name: Exact strict Workspace Gate (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04-arm
-            arch: ARM64
-            target: aarch64-unknown-linux-gnu
-          - runner: ubuntu-24.04
-            arch: X64
-            target: x86_64-unknown-linux-gnu
+      github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 120
     env:
-      RELEASE_TEST_TARGET: ${{ matrix.target }}
-      APPROVED_RUNNER_ARCH: ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
-    defaults:
-      run:
-        shell: pwsh
+      APPROVED_PREVIOUS_TEMP_HEAD: '985a3a6f7a2de81f70e3e07646111a4165957503'
+      APPROVED_REPO_ID: '1491922359'
+      APPROVED_OWNER_ID: '7902093'
+      RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+      RELEASE_TEST_HEAD: 'd21ede08ef168f6238e029d4b5461a40133f0444'
+      RELEASE_TEST_TREE: 'da6cf9e9c63491de1e4718be568acb7474f274a9'
+      RELEASE_TEST_TARGET: aarch64-apple-darwin
     steps:
-      - name: Checkout immutable controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Bind owner event and exact predecessor
         env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: controller
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Checkout exact candidate
+          APPROVED_EVENT_BEFORE: ${{ github.event.before }}
+          APPROVED_EVENT_AFTER: ${{ github.event.after }}
+        run: |
+          test "$GITHUB_REPOSITORY_ID" = "$APPROVED_REPO_ID"
+          test "$GITHUB_ACTOR_ID" = "$APPROVED_OWNER_ID"
+          test "$APPROVED_EVENT_BEFORE" = "$APPROVED_PREVIOUS_TEMP_HEAD"
+          test "$APPROVED_EVENT_AFTER" = "$GITHUB_WORKFLOW_SHA"
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+      - name: Checkout exact diagnostic source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
         with:
-          repository: ${{ github.repository }}
           ref: ${{ env.RELEASE_TEST_HEAD }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Check immutable source scope
+        working-directory: candidate
+        run: |
+          test "$(/usr/bin/git rev-parse HEAD)" = "$RELEASE_TEST_HEAD"
+          test "$(/usr/bin/git rev-parse HEAD^{tree})" = "$RELEASE_TEST_TREE"
+          test "$(/usr/bin/git merge-base HEAD refs/remotes/origin/main)" = "$RELEASE_TEST_BASE"
+          test -z "$(/usr/bin/git status --porcelain --untracked-files=all)"
+          shasum -a 256 -c <<'PINS'
+          f30643f9eb236baab8cb620c58dba3e0f7ad22c6944eae29c404da6da642aede  tests/ci/repository_gate_manifest.json
+          fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85  Cargo.lock
+          20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180  tests/ci/gate-plan-artifact/Cargo.lock
+          ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678  tests/ci/gate-plan-artifact/Cargo.toml
+          PINS
       - name: Install pinned native Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
-      - name: Prepare locked native test dependencies
+      - name: Build exact stock tools and run owned workspace
+        working-directory: candidate
+        shell: bash
         run: |
-          if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
-            throw 'Wrong reviewed repository or owner'
-          }
-          $nativeTarget = switch -CaseSensitive ($env:RUNNER_ARCH) {
-            'ARM64' { 'aarch64-unknown-linux-gnu' }
-            'X64' { 'x86_64-unknown-linux-gnu' }
-            default { '' }
-          }
-          if ($env:RUNNER_OS -cne 'Linux' -or $env:RUNNER_ARCH -cne $env:APPROVED_RUNNER_ARCH -or
-              $nativeTarget -ceq '' -or $env:RELEASE_TEST_TARGET -cne $nativeTarget) {
-            throw 'Exact native Linux Workspace lane required'
-          }
-          $predecessorEvent = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
-          if ($predecessorEvent.before -cne $env:APPROVED_PREVIOUS_TEMP_HEAD -or $predecessorEvent.after -cne $env:GITHUB_WORKFLOW_SHA) {
-            throw 'Wrong reviewed temporary event'
-          }
-          $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
-          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
-          if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
-          $null = New-Item -ItemType Directory -Path $pinsRoot
-          foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp','suite')) {
-            $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
-          }
-          function Resolve-RunnerApplication([string]$Name) {
-            $application = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
-            if ($null -eq $application -or ![IO.Path]::IsPathFullyQualified($application.Source) -or ![IO.File]::Exists($application.Source)) {
-              throw "Missing native runner application: $Name"
+          source="$(pwd -P)"
+          owner="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/stock-arm.XXXXXXXX")"
+          mkdir "$owner"/{home,tools,scratch,cargo}
+          tool_bin="$(dirname "$(rustup which --toolchain 1.100.1 rustc)")"
+          cargo="$tool_bin/cargo"
+          rustc="$tool_bin/rustc"
+          for tool in cargo rustc rustdoc; do
+            test -f "$tool_bin/$tool" && test ! -L "$tool_bin/$tool"
+          done
+          work="$owner/tools"
+          touch "$owner/tool-env" "$owner/tool-path"
+          if ! {
+            "$rustc" --edition=2024 -D warnings tests/ci/workflow-tools.rs -o "$work/ci-workflow-tools" &&
+            GITHUB_ENV="$owner/tool-env" GITHUB_PATH="$owner/tool-path" RELEASE_TEST_TARGET="$RELEASE_TEST_TARGET" "$work/ci-workflow-tools" release-test-native-toolchain &&
+            grep -Fxq "REVIEWED_NATIVE_CARGO=$cargo" "$owner/tool-env" &&
+            export PATH="$tool_bin:/usr/bin:/bin:/usr/sbin" &&
+            CARGO_HOME="$owner/cargo" "$cargo" fetch --locked --target "$RELEASE_TEST_TARGET" &&
+            CARGO_HOME="$owner/cargo" "$cargo" fetch --locked --target "$RELEASE_TEST_TARGET" --manifest-path tests/ci/gate-plan-artifact/Cargo.toml &&
+            CARGO_HOME="$owner/cargo" CARGO_TARGET_DIR="$work" RUSTC="$rustc" RUSTFLAGS='-D warnings' "$cargo" build --release --locked --offline --manifest-path tests/ci/gate-plan-artifact/Cargo.toml \
+              --bin cockpit-ci-build-warning-runner --bin cockpit-macos-cargo-child-observer \
+              --bin cockpit-macos-cargo-observation-plan --bin cockpit-macos-rustdoc-population
+          } >"$owner/prepare.out" 2>&1; then
+            echo 'mac_arm_stock stage=prepare state=failed'
+            exit 1
+          fi
+          test "$(/usr/bin/git rev-parse HEAD^{tree})" = "$RELEASE_TEST_TREE"
+          test -z "$(/usr/bin/git status --porcelain --untracked-files=all)"
+          set +e
+          env -i PATH="$tool_bin:/usr/bin:/bin:/usr/sbin" HOME="$owner/home" \
+            TMPDIR="$owner/scratch" TMP="$owner/scratch" TEMP="$owner/scratch" \
+            USERPROFILE="$owner/home" CARGO_HOME="$owner/cargo" RUSTC="$rustc" CARGO_NET_OFFLINE=true \
+            GITHUB_WORKSPACE="$source" RUNNER_TEMP="$owner/scratch" \
+            GITHUB_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            CI_MAC_CARGO="$cargo" CI_MAC_WARNING_RUNNER="$work/release/cockpit-ci-build-warning-runner" \
+            CI_MAC_CHILD_OBSERVER="$work/release/cockpit-macos-cargo-child-observer" \
+            CI_MAC_PLAN="$work/release/cockpit-macos-cargo-observation-plan" \
+            CI_MAC_POPULATION="$work/release/cockpit-macos-rustdoc-population" \
+            "$work/ci-workflow-tools" mac-observe-native-test-only "$RELEASE_TEST_HEAD" "$RELEASE_TEST_TREE" "$RELEASE_TEST_TARGET" \
+            >"$owner/native.out" 2>"$owner/native.err"
+          rc=$?
+          set -e
+          expected="mac_native_test_only class=local_phase_observation candidate=$RELEASE_TEST_HEAD tree=$RELEASE_TEST_TREE target=$RELEASE_TEST_TARGET phases=6 formal_receipt=false"
+          LC_ALL=C awk -v terminal="$expected" -v rc="$rc" '
+            BEGIN { split("precompile plan scanner roles cleanup aggregate", phase) }
+            /^mac_native_test_only phase=/ {
+              n++; prefix="mac_native_test_only phase=" phase[n] " exit="
+              code=substr($0,length(prefix)+1)
+              if (n>6 || stopped || index($0,prefix)!=1 || code !~ /^[0-9]{1,3}$/ || code+0>255) { bad=1; next }
+              print prefix code
+              if (code+0!=0) stopped=1
             }
-            return ([IO.FileInfo]::new($application.Source)).FullName
-          }
-          function Read-PinnedNativePath([string]$Exe, [string[]]$Arguments) {
-            $rows = @(& $Exe @Arguments)
-            if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($rows[0])) {
-              throw "Pinned Rust path observation failed: $($Arguments -join ' ')"
+            $0==terminal { seals++ }
+            END {
+              if (bad || seals>1 || (rc==0 && (n!=6 || stopped || seals!=1)) || (rc!=0 && seals)) exit 2
+              if (rc==0) print terminal
+              else print "mac_arm_stock stage=native state=incomplete child_exit=" rc
             }
-            return [IO.Path]::GetFullPath($rows[0])
-          }
-          $git = Resolve-RunnerApplication 'git'
-          $rustup = Resolve-RunnerApplication 'rustup'
-          $cargo = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','cargo')
-          $rustc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustc')
-          $rustdoc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustdoc')
-          if (![IO.File]::Exists($cargo) -or ![IO.File]::Exists($rustc) -or ![IO.File]::Exists($rustdoc)) { throw 'Pinned Cargo, rustc or rustdoc file missing' }
-          $sysroot = [IO.DirectoryInfo]::new((Read-PinnedNativePath $rustc @('--print','sysroot')))
-          $toolchains = $sysroot.Parent
-          $pathComparison = [StringComparison]::Ordinal
-          $toolchainBin = [IO.Path]::Combine($sysroot.FullName,'bin')
-          if (!$sysroot.Exists -or $null -eq $toolchains -or $toolchains.Name -cne 'toolchains' -or $null -eq $toolchains.Parent -or !$toolchains.Parent.Exists -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($cargo), $toolchainBin, $pathComparison) -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($rustc), $toolchainBin, $pathComparison) -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($rustdoc), $toolchainBin, $pathComparison)) {
-            throw 'Pinned Rust binaries do not share the observed rustup toolchain sysroot'
-          }
-          $toolchainHome = $toolchains.Parent.FullName
-          if ($env:RUSTUP_HOME -and ![string]::Equals([IO.Path]::GetFullPath($env:RUSTUP_HOME), $toolchainHome, $pathComparison)) {
-            throw 'Pin-derived rustup home disagrees with the installed action environment'
-          }
-          $gitSHA = (Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant()
-          $cargoSHA = (Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant()
-          $rustcSHA = (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant()
-          $rustdocSHA = (Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant()
-          $docVersion = (& $rustdoc --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0 -or $docVersion -cnotmatch '^rustdoc 1\.100\.1 ') { throw 'Installed rustdoc does not match the existing Rust 1.100.1 pin' }
-          $rustVersion = (& $rustc --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $cargoVersion = (& $cargo --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0 -or $rustVersion -cnotmatch '^rustc 1\.100\.1 ' -or $cargoVersion -cnotmatch '^cargo 1\.100\.1 ') {
-            throw 'Installed native tools do not match the existing Rust 1.100.1 pin'
-          }
-          $boundedMinutes = [int]$env:RELEASE_TEST_JOB_MINUTES
-          if ($boundedMinutes -lt 1 -or $boundedMinutes -gt 120) { throw 'Missing reviewed job time budget' }
-          $expires = [DateTimeOffset]::UtcNow.AddMinutes($boundedMinutes).ToUnixTimeSeconds()
-          $nativeHost = (& $rustc -vV | Select-String '^host: ').Line
-          if ($LASTEXITCODE -ne 0 -or $nativeHost -cne "host: $env:RELEASE_TEST_TARGET") { throw 'Runner compiler host is not the exact reviewed target' }
-          $checkoutW = ((& $git -C $controller rev-parse --verify HEAD) -join '').Trim()
-          $checkoutC = ((& $git -C $source rev-parse --verify HEAD) -join '').Trim()
-          $treeC = ((& $git -C $source rev-parse --verify 'HEAD^{tree}') -join '').Trim()
-          $oldTip = $env:APPROVED_PREVIOUS_TEMP_HEAD
-          if ($oldTip -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing previously observed temporary branch tip' }
-          $controllerParent = ((& $git -C $controller rev-list --parents -n 1 $checkoutW) -join '').Trim()
-          if ($LASTEXITCODE -ne 0 -or $controllerParent -cne "$checkoutW $checkoutC $oldTip") {
-            throw 'Reviewed W must bind exact candidate first and verified temporary tip second'
-          }
-          & $git -C $controller merge-base --is-ancestor $checkoutC $oldTip
-          if ($LASTEXITCODE -ne 1) { throw 'Reviewed dual-parent candidate enrollment is no longer applicable' }
-          $changes = @(& $git -C $controller diff --name-only $checkoutC $checkoutW --)
-          if ($LASTEXITCODE -ne 0 -or
-              $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -ceq $checkoutC -or
-              $checkoutC -cne $env:RELEASE_TEST_HEAD -or $treeC -cne $env:RELEASE_TEST_TREE -or
-              $changes.Count -ne 1 -or $changes[0] -cne '.github/workflows/release-tests-temporary.yml') {
-            throw 'W must differ from the detached candidate C only by the reviewed workflow'
-          }
-          & $git -C $source symbolic-ref --quiet HEAD
-          if ($LASTEXITCODE -ne 1) { throw 'Candidate C was not checked out detached' }
-          & $git -C $source merge-base --is-ancestor $env:RELEASE_TEST_BASE $checkoutC
-          if ($LASTEXITCODE -ne 0) { throw 'Reviewed B is not an ancestor of C' }
-          foreach ($pair in @(
-            @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
-            @('Cargo.lock', $env:RELEASE_TEST_LOCK),
-            @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
-            @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
-          )) {
-            $expected = $pair[1]
-            $file = $pair[0]
-            $live = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $file) -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($expected -cnotmatch '^sha256:[0-9a-f]{64}$') { throw "Missing reviewed source SHA-256: $file" }
-            if ($live -cne $expected) { throw "Wrong reviewed source input: $file (expected $expected, observed $live)" }
-          }
-          $env:CARGO_HOME = Join-Path $pinsRoot 'cargo-home'
-          $env:CARGO_TARGET_DIR = Join-Path $pinsRoot 'build'
-          $env:RUSTC = $rustc
-          $env:RUSTDOC = $rustdoc
-          $env:RUSTUP_AUTO_INSTALL = '0'
-          $env:PATH = $toolchainBin + [IO.Path]::PathSeparator + $env:PATH
-          & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path (Join-Path $controller 'Cargo.toml')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-cli --bin ai-cockpit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $artifactManifestRelative = 'tests/ci/gate-plan-artifact/Cargo.toml'
-          $artifactManifest = Join-Path $source $artifactManifestRelative
-          $registered = Get-Content -LiteralPath (Join-Path $source 'tests/ci/repository_gate_manifest.json') -Raw | ConvertFrom-Json
-          $nativePlatform = $env:RUNNER_OS.ToLowerInvariant()
-          $nativeWorkspace = @($registered.gates | Where-Object {
-            $gate = $_
-            $native = @($gate.nativeEvidence | Where-Object { $_.platform -ceq $nativePlatform }).Count -gt 0
-            $command = @($gate.command)
-            if (!$native -or $command.Count -lt 2 -or $command[0] -cne 'cargo' -or $command[1] -cne 'test') { return $false }
-            for ($index = 2; $index -lt $command.Count -and $command[$index] -cne '--'; $index++) {
-              if ($command[$index] -ceq "--manifest-path=$artifactManifestRelative" -or
-                  ($command[$index] -ceq '--manifest-path' -and $index + 1 -lt $command.Count -and $command[$index + 1] -ceq $artifactManifestRelative)) { return $true }
-            }
-            return $false
-          }).Count -gt 0
-          if ($nativeWorkspace) {
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK state=started"
-            & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path $artifactManifest
-            $fetchResult = $LASTEXITCODE
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK exit=$fetchResult"
-            if ($fetchResult -ne 0) { exit $fetchResult }
-            foreach ($pin in @(
-              @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
-              @($artifactManifestRelative, $env:RELEASE_TEST_ARTIFACT_MANIFEST)
-            )) {
-              $observed = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $pin[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($observed -cne $pin[1]) { throw 'Independent artifact workspace files changed during locked fetch' }
-            }
-          }
-          $executionTools = Join-Path $pinsRoot 'build/release'
-          $runtimeSHA = (Get-FileHash -LiteralPath (Join-Path $executionTools 'ai-cockpit') -Algorithm SHA256).Hash.ToLowerInvariant()
-          @(
-            "REVIEWED_RELEASE_RUNTIME_DIR=$executionTools",
-            "REVIEWED_RELEASE_GIT=$git",
-            "REVIEWED_RELEASE_CARGO=$cargo",
-            "REVIEWED_RELEASE_RUSTC=$rustc", "REVIEWED_RELEASE_RUSTDOC=$rustdoc",
-            "STAGED_RELEASE_GIT_SHA=$gitSHA", "STAGED_RELEASE_CARGO_SHA=$cargoSHA",
-            "STAGED_RELEASE_RUSTC_SHA=$rustcSHA", "STAGED_RELEASE_RUSTDOC_SHA=$rustdocSHA",
-            "STAGED_RELEASE_RUNTIME_SHA=$runtimeSHA", "STAGED_RELEASE_EXPIRES=$expires"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Run only the enrolled strict native Workspace Gate
-        run: |
-          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
-          $native = $env:REVIEWED_RELEASE_RUNTIME_DIR
-          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
-          $scratch = Join-Path $pinsRoot 'native-scratch'
-          $runtime = Join-Path $native 'ai-cockpit'
-          $cargo = $env:REVIEWED_RELEASE_CARGO
-          $git = $env:REVIEWED_RELEASE_GIT
-          $cargoHome = Join-Path $pinsRoot 'cargo-home'
-          if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUNTIME_SHA) {
-            throw 'Candidate Runtime is not the independently approved binary'
-          }
-          $rustdoc = $env:REVIEWED_RELEASE_RUSTDOC
-          function Invoke-Reviewed([string]$Exe, [string[]]$Arguments, [hashtable]$Extra = @{}, [string]$InputText = '', [switch]$StrictWorkspaceEnvironment) {
-            if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-              throw 'Pinned rustdoc changed before owned test worker'
-            }
-            $proc = [System.Diagnostics.Process]::new()
-            try {
-              $proc.StartInfo.FileName = $Exe
-              $proc.StartInfo.WorkingDirectory = $source
-              $proc.StartInfo.UseShellExecute = $false
-              $proc.StartInfo.RedirectStandardOutput = $true
-              $proc.StartInfo.RedirectStandardInput = $InputText.Length -gt 0
-              if ($InputText.Length -gt 0) { $proc.StartInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false) }
-              $proc.StartInfo.Environment.Clear()
-              $cleanPath = "$(Split-Path $cargo):$(Split-Path $git):/usr/bin:/bin"
-              $ownedEnv = @{
-                PATH = $cleanPath; HOME = $scratch; CARGO_HOME = $cargoHome;
-                TMPDIR = (Join-Path $scratch 'tmp'); TMP = (Join-Path $scratch 'tmp'); TEMP = (Join-Path $scratch 'tmp');
-                CARGO_TARGET_DIR = (Join-Path $scratch 'target'); CARGO_NET_OFFLINE = 'true';
-                RUSTC = $env:REVIEWED_RELEASE_RUSTC; RUSTFLAGS = '-D warnings'
-              }
-              if (!$StrictWorkspaceEnvironment) { $ownedEnv.RUSTDOC = $rustdoc }
-              foreach ($entry in $Extra.GetEnumerator()) { $ownedEnv[$entry.Key] = $entry.Value }
-              if ($StrictWorkspaceEnvironment -and ($ownedEnv.ContainsKey('RUSTUP_HOME') -or
-                  (Test-Path -LiteralPath (Join-Path $scratch '.rustup')))) {
-                throw 'Strict native Workspace requires an isolated HOME without Rustup injection'
-              }
-              foreach ($entry in $ownedEnv.GetEnumerator()) { $proc.StartInfo.Environment[$entry.Key] = $entry.Value }
-              foreach ($argument in $Arguments) { $proc.StartInfo.ArgumentList.Add($argument) }
-              if (!$proc.Start()) { throw 'Reviewed test worker failed to start' }
-              $read = $proc.StandardOutput.ReadToEndAsync()
-              if ($InputText.Length -gt 0) {
-                if ($InputText.Length -gt 524288 -or !$proc.StandardInput.WriteAsync($InputText).Wait(2000)) {
-                  $proc.Kill($true)
-                  throw 'Source terminal transfer exceeded its local bound'
-                }
-                $proc.StandardInput.Close()
-              }
-              $remaining = [Math]::Max(0, [DateTimeOffset]::FromUnixTimeSeconds([long]$env:STAGED_RELEASE_EXPIRES).Subtract([DateTimeOffset]::UtcNow).TotalMilliseconds)
-              if (!$proc.WaitForExit([int][Math]::Min($remaining, 7200000))) {
-                $proc.Kill($true)
-                throw 'Reviewed test worker exhausted its bounded W window'
-              }
-              if (!$read.Wait(2000) -or $read.Result.Length -gt 8388608) { throw 'Reviewed terminal stream incomplete or out of bound' }
-              if ($proc.ExitCode -ne 0) { throw "Reviewed test worker exit $($proc.ExitCode)" }
-              if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-                throw 'Pinned rustdoc changed during owned test worker'
-              }
-              return $read.Result
-            } finally {
-              $proc.Dispose()
-            }
-          }
-          $scope = @(
-            '--repo', $source, '--base', $env:RELEASE_TEST_BASE, '--head', $env:RELEASE_TEST_HEAD,
-            '--tree', $env:RELEASE_TEST_TREE, '--target', $env:RELEASE_TEST_TARGET,
-            '--manifest-digest', $env:RELEASE_TEST_MANIFEST, '--lock-digest', $env:RELEASE_TEST_LOCK,
-            '--git', $git, '--git-sha256', $env:STAGED_RELEASE_GIT_SHA,
-            '--cargo', $cargo, '--cargo-sha256', $env:STAGED_RELEASE_CARGO_SHA,
-            '--rustc-sha256', $env:STAGED_RELEASE_RUSTC_SHA,
-            '--cargo-home', $cargoHome, '--scratch', $scratch
-          )
-          $nativeCommand = @('__repository-gate-execute','--release-tests-native-local') + $scope
-          $indexOutput = Invoke-Reviewed $runtime ($nativeCommand + @('--native-index'))
-          $index = $indexOutput | ConvertFrom-Json
-          if ($index.kind -cne 'release_tests_native_index' -or $index.providerVerified -or $index.complete -or $index.formalAcceptance -or
-              $index.base -cne $env:RELEASE_TEST_BASE -or $index.head -cne $env:RELEASE_TEST_HEAD -or
-              $index.tree -cne $env:RELEASE_TEST_TREE -or $index.target -cne $env:RELEASE_TEST_TARGET -or
-              $index.manifestDigest -cne $env:RELEASE_TEST_MANIFEST -or $index.lockDigest -cne $env:RELEASE_TEST_LOCK -or
-              $index.registeredRows.Count -lt 1 -or [string]::IsNullOrEmpty($index.gatePlanDigest)) {
-            throw 'Wrong or empty native Gate index'
-          }
-          $selected = @($index.registeredRows | Where-Object { $_.id -ceq 'workspace_package_tests' })
-          if ($selected.Count -ne 1 -or $selected[0].producer -cne 'linux_owned_workspace') {
-            throw 'Exact Workspace Gate absent or ambiguous in authentic native index'
-          }
-          $expectedIds = @($index.registeredRows | ForEach-Object { $_.id })
-          $gateTimer = [Diagnostics.Stopwatch]::StartNew()
-          try {
-            $gateOutput = Invoke-Reviewed $runtime ($nativeCommand + @('--gate','workspace_package_tests','--workspace-suite-seconds','2700')) -StrictWorkspaceEnvironment
-            $gate = $gateOutput | ConvertFrom-Json
-            if ($gate.kind -cne 'release_tests_native_diagnostic_component' -or $gate.gate -cne 'workspace_package_tests' -or
-                $gate.head -cne $index.head -or $gate.tree -cne $index.tree -or $gate.base -cne $index.base -or
-                $gate.target -cne $index.target -or $gate.lockDigest -cne $index.lockDigest -or
-                $gate.schemaVersion -ne 1 -or $gate.identityClass -cne 'local_observed_child' -or
-                $gate.terminal.class -cne 'local_linux_owned_workspace_observation' -or
-                $gate.terminal.source -cne $index.head -or $gate.terminal.sourceTree -cne $index.tree -or
-                $gate.terminal.manifestDigest -cne $index.manifestDigest -or $gate.terminal.target -cne $index.target -or
-                $gate.terminal.fullReleaseRouteDigest -cne $index.gatePlanDigest -or
-                $gate.terminal.workspaceReportSha256 -cnotmatch '^sha256:[0-9a-f]{64}$' -or
-                ($gate.requiredNativeGateIds -join [char]0) -cne ($expectedIds -join [char]0) -or
-                $gate.complete -isnot [bool] -or $gate.complete -or
-                $gate.formalAcceptance -isnot [bool] -or $gate.formalAcceptance -or
-                $gate.providerVerified -isnot [bool] -or $gate.providerVerified) {
-              throw 'Workspace Gate terminal did not match its existing owner scope'
-            }
-          } catch {
-            Write-Host "release_tests_native_gate_failed gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET elapsed_ms=$($gateTimer.ElapsedMilliseconds)"
-            throw
-          }
-          Write-Output "release_tests_native_scoped_gate_verified gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD count=1 formal=false report=$($gate.terminal.workspaceReportSha256)"
+          ' "$owner/native.out"
+          echo "mac_arm_stock run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT workflow=$GITHUB_WORKFLOW_SHA source=$RELEASE_TEST_HEAD evidence=diagnostic_only"
+          exit "$rc"
