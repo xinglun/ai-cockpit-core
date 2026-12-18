@@ -1203,6 +1203,48 @@ fn exact_composition_uses_real_linked_worktree_and_finds_interface_error() {
     }
 }
 
+#[cfg(windows)]
+fn emit_composition_boundary(
+    case: &str,
+    attempt: Option<&cockpit_verification::CompositionAttempt>,
+) {
+    let Some(attempt) = attempt else {
+        eprintln!(
+            "windows_composition_boundary_v1 case={case} phase=attempt_unavailable worktree=false spawned=0 records=0 node_spawned=false exit=unknown evidence=false cleanup=unknown"
+        );
+        return;
+    };
+    let phase = match attempt.failure.as_deref() {
+        Some(reason) if reason.starts_with("precondition_failed:") => "precondition",
+        Some(reason) if reason.starts_with("worktree_add_failed:") => "worktree_add",
+        Some("text_conflict_or_merge_failure") => "merge",
+        Some("composition_executable_unbound") => "executable_binding",
+        _ => "other",
+    };
+    let cleanup = match attempt.cleanup_disposition {
+        cockpit_verification::CompositionCleanupDisposition::Cleaned => "cleaned",
+        cockpit_verification::CompositionCleanupDisposition::Deferred => "deferred",
+        cockpit_verification::CompositionCleanupDisposition::Retained => "retained",
+        cockpit_verification::CompositionCleanupDisposition::Failed => "failed",
+        cockpit_verification::CompositionCleanupDisposition::Unknown => "unknown",
+    };
+    let node = match attempt.execution_records.as_slice() {
+        [node] => Some(node),
+        _ => None,
+    };
+    let exit = node
+        .and_then(|node| node.exit_code)
+        .map_or_else(|| "unknown".to_owned(), |code| code.to_string());
+    eprintln!(
+        "windows_composition_boundary_v1 case={case} phase={phase} worktree={} spawned={} records={} node_spawned={} exit={exit} evidence={} cleanup={cleanup}",
+        !attempt.isolated_worktree.is_empty(),
+        attempt.processes_spawned.min(99),
+        attempt.execution_records.len().min(99),
+        node.is_some_and(|node| node.spawned),
+        attempt.execution_evidence_complete,
+    );
+}
+
 #[test]
 fn failed_precondition_spawns_zero_expensive_processes_and_persists_attempt() {
     let root = repository();
@@ -1222,8 +1264,13 @@ fn failed_precondition_spawns_zero_expensive_processes_and_persists_attempt() {
             "dependency-ready",
             "dependency impact is unresolved",
         )],
-    ))
-    .expect("precondition attempt");
+    ));
+    #[cfg(windows)]
+    emit_composition_boundary(
+        "failed_precondition_spawns_zero_expensive_processes_and_persists_attempt",
+        attempt.as_ref().ok(),
+    );
+    let attempt = attempt.expect("precondition attempt");
     assert!(!attempt.passed);
     assert_eq!(attempt.processes_spawned, 0);
     assert!(attempt.execution_records.is_empty());
@@ -1245,8 +1292,13 @@ fn attempt_record_filename_is_portable_and_preserves_logical_identity() {
         binding(&base.clone(), vec![base.clone(), base]),
         vec![portable_name_command],
         vec![CompositionPrecondition::satisfied("identity-bound")],
-    ))
-    .expect("composition attempt");
+    ));
+    #[cfg(windows)]
+    emit_composition_boundary(
+        "attempt_record_filename_is_portable_and_preserves_logical_identity",
+        attempt.as_ref().ok(),
+    );
+    let attempt = attempt.expect("composition attempt");
 
     #[cfg(target_os = "macos")]
     assert_reuse_execution_or_macos_observer_unknown(
