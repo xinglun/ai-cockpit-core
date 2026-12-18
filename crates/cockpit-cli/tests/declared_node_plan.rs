@@ -10,6 +10,25 @@ const BINARY: &str = env!("CARGO_BIN_EXE_ai-cockpit");
 const ITEM: &str = "WI-DECLARED-PLAN";
 const NODE: &str = "cargo check --target-dir <repo>";
 
+fn fixture_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_CONFIG_SYSTEM")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        );
+    command
+}
+
 fn cli_output(repo: &Path, args: &[&str]) -> std::process::Output {
     let command_words = if matches!(args[0], "work-item" | "profile") {
         2
@@ -17,7 +36,7 @@ fn cli_output(repo: &Path, args: &[&str]) -> std::process::Output {
         1
     };
     let (command, options) = args.split_at(command_words);
-    Command::new(BINARY)
+    fixture_command(BINARY)
         .args(command)
         .arg("--repo")
         .arg(repo)
@@ -39,7 +58,7 @@ fn cli(repo: &Path, args: &[&str]) -> Value {
 }
 
 fn mcp(repo: &Path, arguments: Value) -> Value {
-    let mut child = Command::new(BINARY)
+    let mut child = fixture_command(BINARY)
         .args(["mcp", "--repo"])
         .arg(repo)
         .stdin(Stdio::piped())
@@ -60,7 +79,7 @@ fn mcp(repo: &Path, arguments: Value) -> Value {
 
 fn git(repo: &Path, args: &[&str]) {
     assert!(
-        Command::new("git")
+        fixture_command("git")
             .current_dir(repo)
             .args(args)
             .status()
@@ -253,6 +272,12 @@ fn cli_and_mcp_share_a_read_only_plan_and_unauthorized_execution_only_records_re
             "fixture-helper-must-not-start",
         ],
     );
+    let filtered_cli = cli_output(
+        &repo,
+        &["verify", "--work-item", ITEM, "--node", NODE, "--plan-only"],
+    );
+    assert!(!filtered_cli.status.success());
+    assert!(String::from_utf8_lossy(&filtered_cli.stderr).contains("does not support Git filters"));
     let filtered = mcp(
         &repo,
         json!({"workItemId":ITEM,"nodeId":NODE,"planOnly":true}),
