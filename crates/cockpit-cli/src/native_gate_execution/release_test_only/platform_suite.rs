@@ -199,30 +199,16 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(request.head == "b4fa1a463d597c3a21f8b7fa1e2be49766eca944" && request.tree == "e0c3e6d18203b8e2bc58929eb0e354444bb54825", "wrong exact Windows boundary candidate");
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({

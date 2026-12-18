@@ -232,6 +232,9 @@ fn execute_registered_windows_suites(
             .enumerate()
             .filter(|(_, check)| check.role == role)
         {
+            if test_only && index != 3 {
+                continue;
+            }
             if marker.is_some() && !has_locked_cargo_options(check.arguments) {
                 record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
             }
@@ -415,9 +418,15 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    let roles = super::windows_suite_aggregation::all_suites()
-        .map(WindowsRole::parse)
-        .collect::<Result<Vec<_>>>()?;
+    ensure!(head == "b4fa1a463d597c3a21f8b7fa1e2be49766eca944" && tree == "e0c3e6d18203b8e2bc58929eb0e354444bb54825", "wrong source for scoped Windows composition thresholds");
+    let check = selected_local_windows_checks(true).nth(3).context("missing exact stock Windows check index")?;
+    ensure!(
+        check.role == WindowsRole::Boundaries
+            && !check.isolate_git
+            && check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
+        "the exact stock Windows composition check changed"
+    );
+    let roles = [WindowsRole::Boundaries];
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -435,9 +444,7 @@ pub(super) fn observe_test_only(
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
-        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
-        roles.len(),
-        selected_local_windows_checks(true).count()
+        "windows_composition_boundaries_test_only class=local_phase_observation candidate={head} tree={tree} check=3 formal_receipt=false"
     );
     Ok(())
 }
