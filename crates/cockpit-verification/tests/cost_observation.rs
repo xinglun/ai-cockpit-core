@@ -147,11 +147,14 @@ fn unknown_cost_confidence_never_becomes_governance_green() {
 fn protected_nodes_remain_executed_when_cost_is_observed() {
     let command = VerificationCommand::new(
         "scope",
-        "true",
-        vec![],
+        env!("CARGO_BIN_EXE_cockpit-verification-process-fixture"),
+        vec!["exit".into(), "0".into()],
         VerificationReusePolicy::Protected(cockpit_verification::ProtectedGateClass::Scope),
     );
     let receipt = execute_bounded_at(vec![command], 1, NOW).expect("protected execute");
+    assert!(receipt.passed);
+    assert_eq!(receipt.processes_spawned, 1);
+    assert_eq!(receipt.execution_records[0].exit_code, Some(0));
     assert_eq!(receipt.protected_nodes_executed, 1);
     assert_eq!(receipt.nodes_executed, 1);
     assert_eq!(receipt.cost_observation().nodes_executed, 1);
@@ -162,14 +165,17 @@ fn forged_cached_cost_observation_is_not_authoritative() {
     let mut receipt = execute_bounded_at(
         vec![VerificationCommand::new(
             "ordinary",
-            "true",
-            vec![],
+            env!("CARGO_BIN_EXE_cockpit-verification-process-fixture"),
+            vec!["exit".into(), "0".into()],
             VerificationReusePolicy::NeverReuse,
         )],
         1,
         NOW,
     )
     .expect("execution");
+    assert!(receipt.passed);
+    assert_eq!(receipt.processes_spawned, 1);
+    assert_eq!(receipt.execution_records[0].exit_code, Some(0));
     receipt.repository_id = Some(digest('a'));
     receipt.runtime_version = Some("0.2.16".into());
     receipt.runtime_digest = Some(digest('b'));

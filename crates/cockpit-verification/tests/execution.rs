@@ -115,7 +115,7 @@ fn windows_pinned_git_version_with_canonical_cwd_exits_inside_owned_job() {
 
 #[test]
 fn timeout_is_bound_into_command_and_execution_receipt_identity() {
-    let default = always_command("timeout-default", "true", vec![]);
+    let default = fixture_exit("timeout-default", 0, VerificationReusePolicy::NeverReuse);
     let override_command = default.clone().with_timeout_seconds(1);
 
     assert_eq!(default.timeout_seconds(), DEFAULT_EXECUTION_SECONDS);
@@ -130,7 +130,7 @@ fn timeout_is_bound_into_command_and_execution_receipt_identity() {
 
 #[test]
 fn timeout_above_runtime_cap_is_rejected_before_spawn() {
-    let command = always_command("too-long", "true", vec![])
+    let command = fixture_exit("too-long", 0, VerificationReusePolicy::NeverReuse)
         .with_timeout_seconds(MAX_ALLOWED_EXECUTION_SECONDS + 1);
 
     assert!(matches!(
@@ -201,6 +201,15 @@ fn signal_termination_is_recorded_and_never_becomes_reusable_success() {
 
 const PROCESS_FIXTURE: &str = env!("CARGO_BIN_EXE_cockpit-verification-process-fixture");
 
+fn fixture_exit(id: &str, code: u8, policy: VerificationReusePolicy) -> VerificationCommand {
+    VerificationCommand::new(
+        id,
+        PROCESS_FIXTURE,
+        vec!["exit".into(), code.to_string()],
+        policy,
+    )
+}
+
 fn diagnostic_command() -> VerificationCommand {
     always_command("diagnostic", PROCESS_FIXTURE, vec!["diagnostic".into()])
 }
@@ -240,8 +249,8 @@ fn pinned_execution_paths_do_not_change_the_logical_command_identity() {
 fn bounded_execution_reports_plan_and_process_telemetry() {
     let receipt = execute_bounded(
         vec![
-            always_command("one", "true", vec![]),
-            always_command("two", "true", vec![]),
+            fixture_exit("one", 0, VerificationReusePolicy::NeverReuse),
+            fixture_exit("two", 0, VerificationReusePolicy::NeverReuse),
         ],
         2,
     )
@@ -293,13 +302,14 @@ fn execution_receipt_preserves_command_identity_exit_status_and_bounded_logs() {
 
 #[test]
 fn resource_budget_rejects_zero_and_overweight_commands_fail_closed() {
-    let zero = always_command("zero", "true", vec![]).with_resource_weight(0);
+    let zero = fixture_exit("zero", 0, VerificationReusePolicy::NeverReuse).with_resource_weight(0);
     assert!(matches!(
         execute_bounded_with_resource_budget(vec![zero], 1, 1),
         Err(ExecutionError::CommandExceedsResourceBudget(id)) if id == "zero"
     ));
 
-    let overweight = always_command("heavy", "true", vec![]).with_resource_weight(2);
+    let overweight =
+        fixture_exit("heavy", 0, VerificationReusePolicy::NeverReuse).with_resource_weight(2);
     assert!(matches!(
         execute_bounded_with_resource_budget(vec![overweight], 2, 1),
         Err(ExecutionError::CommandExceedsResourceBudget(id)) if id == "heavy"
@@ -308,8 +318,10 @@ fn resource_budget_rejects_zero_and_overweight_commands_fail_closed() {
 
 #[test]
 fn resource_budget_allows_weighted_commands_within_bound() {
-    let first = always_command("first", "true", vec![]).with_resource_weight(2);
-    let second = always_command("second", "true", vec![]).with_resource_weight(1);
+    let first =
+        fixture_exit("first", 0, VerificationReusePolicy::NeverReuse).with_resource_weight(2);
+    let second =
+        fixture_exit("second", 0, VerificationReusePolicy::NeverReuse).with_resource_weight(1);
     let result = execute_bounded_with_resource_budget(vec![first, second], 2, 2)
         .expect("weighted execution");
     assert!(result.passed);
@@ -339,10 +351,15 @@ fn single_flight_coalesces_same_repository_work_item_and_runtime_identity() {
                 coordinator.execute(key, || {
                     calls.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(30));
-                    Ok(
-                        execute_bounded(vec![always_command("check", "true", vec![])], 1)
-                            .expect("receipt"),
+                    Ok(execute_bounded(
+                        vec![fixture_exit(
+                            "check",
+                            0,
+                            VerificationReusePolicy::NeverReuse,
+                        )],
+                        1,
                     )
+                    .expect("receipt"))
                 })
             }));
         }
@@ -350,6 +367,9 @@ fn single_flight_coalesces_same_repository_work_item_and_runtime_identity() {
         let first = handles.remove(0).join().expect("first").expect("result");
         let second = handles.remove(0).join().expect("second").expect("result");
         assert!(Arc::ptr_eq(&first, &second));
+        assert!(first.passed);
+        assert_eq!(first.processes_spawned, 1);
+        assert_eq!(first.execution_records[0].exit_code, Some(0));
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(coordinator.active_count().expect("count"), 0);
@@ -372,7 +392,7 @@ fn single_flight_rejects_unbound_repository_identity() {
 
 #[test]
 fn fresh_typed_receipt_skips_the_actual_failing_process() {
-    let command = reusable_command("tests", "false", vec![]);
+    let command = fixture_exit("tests", 1, VerificationReusePolicy::Reusable);
     let current = context(command.command_digest());
     let candidate = receipt("tests", &current);
     let command = command.with_reuse_candidate(Some(candidate), current);
@@ -401,14 +421,14 @@ fn fresh_typed_receipt_skips_the_actual_failing_process() {
 
 #[test]
 fn stale_and_missing_receipts_execute_and_report_rerun_state() {
-    let stale_command = reusable_command("stale", "true", vec![]);
+    let stale_command = fixture_exit("stale", 0, VerificationReusePolicy::Reusable);
     let bound = context(stale_command.command_digest());
     let candidate = receipt("stale", &bound);
     let mut current = bound;
     current.environment_digest = digest('9');
     let stale_command = stale_command.with_reuse_candidate(Some(candidate), current);
 
-    let missing_command = reusable_command("missing", "true", vec![]);
+    let missing_command = fixture_exit("missing", 0, VerificationReusePolicy::Reusable);
     let missing_context = context(missing_command.command_digest());
     let missing_command = missing_command.with_reuse_candidate(None, missing_context);
 
@@ -423,10 +443,9 @@ fn stale_and_missing_receipts_execute_and_report_rerun_state() {
 
 #[test]
 fn protected_fresh_candidate_executes_and_cannot_be_reported_skipped() {
-    let command = VerificationCommand::new(
+    let command = fixture_exit(
         "scope",
-        "false",
-        vec![],
+        1,
         VerificationReusePolicy::Protected(ProtectedGateClass::Scope),
     );
     let current = context(command.command_digest());
@@ -437,6 +456,8 @@ fn protected_fresh_candidate_executes_and_cannot_be_reported_skipped() {
     assert_eq!(receipt.nodes_reused, 0);
     assert_eq!(receipt.nodes_executed, 1);
     assert_eq!(receipt.protected_nodes_executed, 1);
+    assert_eq!(receipt.processes_spawned, 1);
+    assert_eq!(receipt.execution_records[0].exit_code, Some(1));
     assert_eq!(receipt.protected_nodes_skipped, 0);
     assert_eq!(receipt.rerun_unknown, 1);
     assert!(!receipt.passed, "the protected failing command must run");
@@ -444,7 +465,7 @@ fn protected_fresh_candidate_executes_and_cannot_be_reported_skipped() {
 
 #[test]
 fn never_reuse_policy_cannot_be_overridden_by_a_fresh_candidate() {
-    let command = always_command("required", "false", vec![]);
+    let command = fixture_exit("required", 1, VerificationReusePolicy::NeverReuse);
     let current = context(command.command_digest());
     let candidate = receipt("required", &current);
     let command = command.with_reuse_candidate(Some(candidate), current);
@@ -453,20 +474,21 @@ fn never_reuse_policy_cannot_be_overridden_by_a_fresh_candidate() {
 
     assert_eq!(receipt.nodes_reused, 0);
     assert_eq!(receipt.processes_spawned, 1);
+    assert_eq!(receipt.execution_records[0].exit_code, Some(1));
     assert!(!receipt.passed, "typed NeverReuse policy must win");
 }
 
 #[test]
 fn dependency_rerun_forces_an_otherwise_fresh_downstream_command_to_execute() {
-    let upstream = reusable_command("upstream", "true", vec![]);
+    let upstream = fixture_exit("upstream", 0, VerificationReusePolicy::Reusable);
     let upstream_bound = context(upstream.command_digest());
     let upstream_receipt = receipt("upstream", &upstream_bound);
     let mut upstream_current = upstream_bound;
     upstream_current.content_digest = digest('9');
     let upstream = upstream.with_reuse_candidate(Some(upstream_receipt), upstream_current);
 
-    let downstream =
-        reusable_command("downstream", "false", vec![]).with_dependencies(vec!["upstream".into()]);
+    let downstream = fixture_exit("downstream", 1, VerificationReusePolicy::Reusable)
+        .with_dependencies(vec!["upstream".into()]);
     let downstream_current = context(downstream.command_digest());
     let downstream_receipt = receipt("downstream", &downstream_current);
     let downstream = downstream.with_reuse_candidate(Some(downstream_receipt), downstream_current);
@@ -476,20 +498,43 @@ fn dependency_rerun_forces_an_otherwise_fresh_downstream_command_to_execute() {
     assert_eq!(receipt.nodes_executed, 2);
     assert_eq!(receipt.nodes_reused, 0);
     assert_eq!(receipt.rerun_stale, 2);
-    assert!(!receipt.passed, "downstream false must have executed");
+    assert_eq!(receipt.processes_spawned, 2);
+    for (id, code) in [("upstream", 0), ("downstream", 1)] {
+        let record = receipt
+            .execution_records
+            .iter()
+            .find(|record| record.node_id == id)
+            .expect("executed node");
+        assert!(record.spawned);
+        assert_eq!(record.exit_code, Some(code));
+    }
+    assert!(
+        !receipt.passed,
+        "the downstream exit-1 fixture must have executed"
+    );
 }
 
 #[test]
 fn planner_derives_identity_from_the_final_actual_command() {
-    let command = reusable_command("tests", "true", vec![]);
+    let fixture_directory = tempfile::tempdir().expect("private planned program directory");
+    let prior_program = fixture_directory
+        .path()
+        .join(["planned-verification-fixture", std::env::consts::EXE_SUFFIX].concat());
+    std::fs::copy(PROCESS_FIXTURE, &prior_program).expect("copy trusted planned program");
+    let command = reusable_command(
+        "tests",
+        prior_program.to_str().expect("UTF-8 planned program path"),
+        vec!["exit".into(), "1".into()],
+    );
     let current = context(command.command_digest());
     let candidate = receipt("tests", &current);
     let mut command = command.with_reuse_candidate(Some(candidate), current);
-    command.program = "false".into();
+    command.program = PROCESS_FIXTURE.into();
 
     let receipt = execute_bounded_at(vec![command], 1, NOW).expect("execute changed command");
     assert_eq!(receipt.rerun_stale, 1);
     assert_eq!(receipt.processes_spawned, 1);
+    assert_eq!(receipt.execution_records[0].exit_code, Some(1));
     assert!(
         !receipt.passed,
         "changed actual command must not reuse evidence"
@@ -498,17 +543,33 @@ fn planner_derives_identity_from_the_final_actual_command() {
 
 #[test]
 fn planner_includes_actual_arguments_in_command_identity() {
-    let command = reusable_command("tests", "true", vec![]);
+    let command = reusable_command(
+        "tests",
+        PROCESS_FIXTURE,
+        vec!["print-line".into(), "before".into()],
+    );
     let current = context(command.command_digest());
     let candidate = receipt("tests", &current);
     let mut command = command.with_reuse_candidate(Some(candidate), current);
-    command.args.push("changed-argument".into());
+    command.args[1] = "changed-argument".into();
 
     let receipt = execute_bounded_at(vec![command], 1, NOW).expect("execute changed arguments");
 
     assert_eq!(receipt.rerun_stale, 1);
     assert_eq!(receipt.processes_spawned, 1);
-    assert!(receipt.passed, "true accepts the changed argument");
+    assert!(
+        receipt.passed,
+        "the native fixture accepts the changed argument"
+    );
+    assert_eq!(receipt.execution_records[0].exit_code, Some(0));
+    let expected_output = b"changed-argument"
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let suffix = receipt.execution_records[0]
+        .stdout_hex
+        .strip_prefix(&expected_output);
+    assert!(matches!(suffix, Some("0a" | "0d0a")));
 }
 
 #[test]
@@ -581,7 +642,7 @@ fn failed_dependency_is_reported_without_running_dependents_or_blocking_independ
     ));
     let _ = std::fs::remove_file(&marker);
 
-    let upstream = always_command("upstream", "false", vec![]);
+    let upstream = fixture_exit("upstream", 1, VerificationReusePolicy::NeverReuse);
     let dependent = always_command(
         "dependent",
         PROCESS_FIXTURE,
@@ -593,7 +654,7 @@ fn failed_dependency_is_reported_without_running_dependents_or_blocking_independ
         ],
     )
     .with_dependencies(vec!["upstream".into()]);
-    let independent = always_command("independent", "true", vec![]);
+    let independent = fixture_exit("independent", 0, VerificationReusePolicy::NeverReuse);
 
     let receipt = execute_bounded_at(vec![dependent, independent, upstream], 2, NOW)
         .expect("failed dependency must terminate the schedule");
@@ -715,7 +776,7 @@ fn successful_reusable_execution_returns_an_output_bound_receipt_candidate() {
 fn failed_spawn_nonzero_exit_and_truncated_output_create_no_passed_candidate() {
     let cases = [
         reusable_command("spawn", "command-that-does-not-exist-wi33", vec![]),
-        reusable_command("exit", "false", vec![]),
+        fixture_exit("exit", 1, VerificationReusePolicy::Reusable),
         reusable_command(
             "truncated",
             PROCESS_FIXTURE,
@@ -735,6 +796,20 @@ fn failed_spawn_nonzero_exit_and_truncated_output_create_no_passed_candidate() {
 
     let result = execute_bounded_at(commands, 3, NOW).expect("execute failures");
 
+    let spawn = result
+        .execution_records
+        .iter()
+        .find(|record| record.node_id == "spawn")
+        .expect("failed spawn");
+    assert!(!spawn.spawned);
+    assert_eq!(spawn.exit_code, None);
+    let exit = result
+        .execution_records
+        .iter()
+        .find(|record| record.node_id == "exit")
+        .expect("actual nonzero exit");
+    assert!(exit.spawned);
+    assert_eq!(exit.exit_code, Some(1));
     assert!(result.receipt_candidates.is_empty());
     assert!(
         result
