@@ -188,10 +188,26 @@ fn run_command(
     };
     finish_spawned_command(process, require_test_result, exact_selectors)
 }
+pub(crate) enum CommandBoundary {
+    WaitEnter,
+    WaitExit,
+    RelayEnter,
+    RelayExit,
+}
+
 pub(crate) fn finish_spawned_command(
+    process: std::process::Child,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> i32 {
+    finish_spawned_command_observed(process, require_test_result, exact_selectors, |_, _| {})
+}
+
+pub(crate) fn finish_spawned_command_observed(
     mut process: std::process::Child,
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
+    observe: impl Fn(CommandBoundary, Option<i32>),
 ) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
@@ -205,17 +221,27 @@ pub(crate) fn finish_spawned_command(
     });
     let stderr_thread =
         thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false, None));
+    observe(CommandBoundary::WaitEnter, None);
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
+            observe(CommandBoundary::WaitExit, None);
             ci_failure_record::record("quality_command", None, "wait_failed", None, &[], false);
             eprintln!("wait for quality command: {error}");
             return 1;
         }
     };
+    let child_code = child_exit_code(&status);
+    observe(CommandBoundary::WaitExit, Some(child_code));
+    observe(CommandBoundary::RelayEnter, None);
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
-    let child_code = child_exit_code(&status);
+    observe(
+        CommandBoundary::RelayExit,
+        (stdout_result.as_ref().is_ok_and(Result::is_ok)
+            && stderr_result.as_ref().is_ok_and(Result::is_ok))
+        .then_some(0),
+    );
     if child_code != 0 {
         let stdout_cases = stdout_result
             .as_ref()

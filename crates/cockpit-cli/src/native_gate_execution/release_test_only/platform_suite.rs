@@ -375,6 +375,133 @@ mod mac_live_progress {
         Ok(Some((elapsed, class, code)))
     }
 
+    const ROLE_TRACKS: [(&str, &str, &[&str]); 12] = [
+        ("batch", "all", &["role_join", "short_root_cleanup"]),
+        (
+            "role",
+            "libraries-docs",
+            &["setup", "wrapper_wait", "receipt_install"],
+        ),
+        (
+            "role",
+            "harness-a",
+            &["setup", "wrapper_wait", "receipt_install"],
+        ),
+        (
+            "role",
+            "harness-b",
+            &["setup", "wrapper_wait", "receipt_install"],
+        ),
+        ("dispatch", "libraries", &["observer_wait", "receipt_copy"]),
+        ("dispatch", "rustdoc", &["observer_wait", "receipt_copy"]),
+        ("dispatch", "harness-a", &["observer_wait", "receipt_copy"]),
+        ("dispatch", "harness-b", &["observer_wait", "receipt_copy"]),
+        ("cargo", "libraries", CARGO_STAGES),
+        ("cargo", "rustdoc", CARGO_STAGES),
+        ("cargo", "harness-a", CARGO_STAGES),
+        ("cargo", "harness-b", CARGO_STAGES),
+    ];
+
+    const CARGO_STAGES: &[&str] = &[
+        "spawn_handshake",
+        "failed_child_reap",
+        "cargo_wait",
+        "relay_drain",
+        "receipt_join",
+        "receipt_validation",
+        "receipt_seal",
+    ];
+
+    struct RoleStage {
+        scope: &'static str,
+        lane: &'static str,
+        stage: &'static str,
+        state: RoleStageState,
+    }
+
+    enum RoleStageState {
+        New,
+        Entered(u64),
+        Complete,
+    }
+
+    fn role_stages() -> Vec<RoleStage> {
+        ROLE_TRACKS
+            .iter()
+            .flat_map(|&(scope, lane, stages)| {
+                stages.iter().map(move |&stage| RoleStage {
+                    scope,
+                    lane,
+                    stage,
+                    state: RoleStageState::New,
+                })
+            })
+            .collect()
+    }
+
+    struct Scope<'a> {
+        candidate: &'a str,
+        target: &'a str,
+        run: u64,
+        attempt: u32,
+    }
+
+    impl RoleStage {
+        fn emit(&self, bound: &Scope<'_>, event: &str, elapsed: u64, code: Option<u8>) {
+            let Scope {
+                candidate,
+                target,
+                run,
+                attempt,
+            } = bound;
+            let Self {
+                scope, lane, stage, ..
+            } = self;
+            let status = code.map_or_else(|| "none".to_owned(), |code| code.to_string());
+            eprintln!(
+                "release_tests_mac_role_progress candidate={candidate} target={target} run={run} attempt={attempt} scope={scope} lane={lane} stage={stage} event={event} clock=producer_elapsed elapsed_ms={elapsed} code={status} formal=false"
+            );
+        }
+
+        fn poll(&mut self, directory: &Path, bound: &Scope<'_>, stopping: bool) {
+            loop {
+                let (leave, previous) = match self.state {
+                    RoleStageState::New => (false, 0),
+                    RoleStageState::Entered(elapsed) => (true, elapsed),
+                    RoleStageState::Complete => break,
+                };
+                let Self {
+                    scope, lane, stage, ..
+                } = self;
+                let suffix = if leave { "leave" } else { "enter" };
+                let path = directory.join(format!("{scope}.{lane}.{stage}.{suffix}"));
+                match record(&path, leave, previous) {
+                    Ok(Some((elapsed, event, code))) => {
+                        self.emit(bound, event, elapsed, (event == "exit").then_some(code));
+                        self.state = if leave {
+                            RoleStageState::Complete
+                        } else {
+                            RoleStageState::Entered(elapsed)
+                        };
+                    }
+                    Ok(None) => {
+                        if stopping && leave {
+                            self.emit(bound, "unmatched", previous, None);
+                        } else if stopping && *scope == "role" && *stage == "setup" {
+                            self.emit(bound, "not_observed", 0, None);
+                        }
+                        break;
+                    }
+                    Err(_) => {
+                        self.emit(bound, "observation_rejected", previous, None);
+                        self.state = RoleStageState::Complete;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn watch<T>(
         scratch: &Path,
         candidate: &str,
@@ -390,11 +517,19 @@ mod mac_live_progress {
         let (stop, stopped) = mpsc::channel();
         std::thread::scope(move |scope| {
             let watcher = std::thread::Builder::new().spawn_scoped(scope, move || {
+                let scope = Scope { candidate, target, run, attempt };
+                let mut roles = role_stages();
+                let mut role_window = false;
                 let mut phase = 0;
                 let mut leave = false;
                 let mut last_elapsed = 0;
                 let mut stopping = false;
                 loop {
+                    if role_window {
+                        for stage in &mut roles {
+                            stage.poll(&directory, &scope, false);
+                        }
+                    }
                     let Some(name) = PHASES.get(phase) else { break; };
                     let suffix = if leave { "leave" } else { "enter" };
                     match record(&directory.join(format!("{name}.{suffix}")), leave, last_elapsed) {
@@ -402,6 +537,7 @@ mod mac_live_progress {
                             let status = if class == "exit" { code.to_string() } else { "none".to_owned() };
                             eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event={class} elapsed_ms={elapsed} code={status} formal=false");
                             last_elapsed = elapsed;
+                            if *name == "roles" && !leave { role_window = true; }
                             if leave {
                                 if class == "error" || code != 0 { break; }
                                 phase += 1;
@@ -424,6 +560,11 @@ mod mac_live_progress {
                             eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event=observation_rejected elapsed_ms={last_elapsed} code=none formal=false");
                             break;
                         }
+                    }
+                }
+                if role_window {
+                    for stage in &mut roles {
+                        stage.poll(&directory, &scope, true);
                     }
                 }
             });

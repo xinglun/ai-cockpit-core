@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+#[path = "../../workflow-tools/mac_role_progress.rs"]
+mod mac_role_progress;
+#[cfg(target_os = "macos")]
 mod macos_child_receiver;
 #[cfg(target_os = "macos")]
 mod macos_comparison;

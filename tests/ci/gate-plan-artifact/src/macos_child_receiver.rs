@@ -205,6 +205,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     } else {
         "native"
     };
+    let receipt_args_scope = receipt_args.as_ref().map(|(lane, _, _)| lane.clone());
     let raw = super::macos_lane_receipt::read(&template)?;
     let mut plan = read_json(raw.as_slice(), PLAN_LIMIT)?;
     let pending = receipt_args
@@ -269,31 +270,60 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
             format!("{launcher} native"),
         );
     }
+    let marks = receipt_args_scope
+        .and_then(|lane| env::var_os("RUNNER_TEMP").map(|root| (lane, root)))
+        .map(|(lane, root)| {
+            super::mac_role_progress::Marks::scoped(Path::new(&root), "cargo", &lane)
+        })
+        .unwrap_or_else(super::mac_role_progress::Marks::disabled);
     let started = Instant::now();
-    let mut child = launch.spawn()?;
+    marks.enter("spawn_handshake");
+    let mut child = match launch.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            marks.leave("spawn_handshake", false);
+            return Err(error.into());
+        }
+    };
     plan["parent"] = child.id().into();
     let mut handshake = child
         .stdin
         .take()
-        .context("missing Mac Cargo launch pipe")?;
+        .context("missing Mac Cargo launch pipe")
+        .inspect_err(|_| marks.leave("spawn_handshake", false))?;
     let initialized = (|| -> Result<()> {
         serde_json::to_writer(File::create_new(&plan_path)?, &plan)?;
         handshake.write_all(&[1])?;
         Ok(())
     })();
     drop(handshake);
+    marks.leave("spawn_handshake", initialized.is_ok());
     if let Err(error) = initialized {
+        marks.enter("failed_child_reap");
         let _ = child.kill();
-        let _ = child.wait();
+        let reaped = child.wait();
+        marks.leave("failed_child_reap", reaped.is_ok());
         return Err(error);
     }
     let done = Arc::new(AtomicBool::new(false));
     let receiver_done = Arc::clone(&done);
     let maximum = expected.len();
     let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
-    let exit = super::no_warnings::finish_spawned_command(child, false, None);
+    use super::no_warnings::CommandBoundary;
+    let exit =
+        super::no_warnings::finish_spawned_command_observed(child, false, None, |event, code| {
+            match event {
+                CommandBoundary::WaitEnter => marks.enter("cargo_wait"),
+                CommandBoundary::WaitExit => marks.code("cargo_wait", code),
+                CommandBoundary::RelayEnter => marks.enter("relay_drain"),
+                CommandBoundary::RelayExit => marks.code("relay_drain", code),
+            }
+        });
     done.store(true, Ordering::Release);
-    let observed = match receiver.join() {
+    marks.enter("receipt_join");
+    let joined = receiver.join();
+    marks.leave("receipt_join", joined.as_ref().is_ok_and(Result::is_ok));
+    let observed = match joined {
         Ok(Ok(observed)) => observed,
         result => {
             super::ci_failure_record::record(
@@ -309,7 +339,9 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
                 .map(|_| exit);
         }
     };
-    let checked = check(&plan, mode, &expected, observed);
+    let checked = marks.wrap("receipt_validation", || {
+        check(&plan, mode, &expected, observed)
+    });
     if let Err(error) = checked {
         super::ci_failure_record::record(
             "macos_child_observation",
@@ -329,7 +361,7 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
         return Ok(exit);
     }
     if let Some(pending) = pending {
-        pending.success()?;
+        marks.wrap("receipt_seal", || pending.success())?;
     }
     super::macos_comparison::retain(&plan, mode, started.elapsed(), expected.len());
     eprintln!("Mac observed {} exact child completions", expected.len());

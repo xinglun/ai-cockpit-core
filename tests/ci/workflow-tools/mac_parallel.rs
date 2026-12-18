@@ -338,10 +338,13 @@ pub(super) fn role() -> Result<i32> {
     let receipt = temp.join("mac-role-result");
     fs::create_dir(&receipt)?;
     for lane in roles {
+        let progress = mac_role_progress::Marks::scoped(&temp, "dispatch", lane);
         let original = local.join(format!("{lane}.json"));
         let result = receipt.join(format!("{lane}.receipt.json"));
+        let warning_runner = path("CI_MAC_WARNING_RUNNER")?;
+        progress.enter("observer_wait");
         let code = status(
-            Command::new(path("CI_MAC_WARNING_RUNNER")?)
+            Command::new(warning_runner)
                 .current_dir(&source)
                 .arg("observe-macos-cargo-plan")
                 .arg(&original)
@@ -349,11 +352,15 @@ pub(super) fn role() -> Result<i32> {
                 .arg(lane)
                 .arg(local.join("inventory.json"))
                 .arg(&result),
-        )?;
+        );
+        progress.code("observer_wait", code.as_ref().ok().copied());
+        let code = code?;
         if code != 0 {
             return Ok(code);
         }
-        fs::copy(original, receipt.join(format!("{lane}.plan.json")))?;
+        progress.wrap("receipt_copy", || {
+            fs::copy(original, receipt.join(format!("{lane}.plan.json")))
+        })?;
     }
     Ok(0)
 }
@@ -414,19 +421,31 @@ pub(super) fn local_roles() -> Result<i32> {
     let scratch = root.join("mac-role-work");
     let short_root = create_short_root(Path::new("/tmp"))?;
     fs::create_dir(&scratch)?;
+    let batch = mac_role_progress::Marks::scoped(&root, "batch", "all");
     let run_role = |role: &&str| -> Option<String> {
+        let progress = mac_role_progress::Marks::scoped(&root, "role", role);
         let run = || -> Result<()> {
             let work = scratch.join(role);
-            fs::create_dir(&work)?;
             let tmp = short_root.join(role);
-            fs::create_dir(&tmp)?;
-            require_success(&mut role_command(
+            progress.wrap("setup", || {
+                fs::create_dir(&work)?;
+                fs::create_dir(&tmp)
+            })?;
+            progress.enter("wrapper_wait");
+            let child = status(&mut role_command(
                 &workflow, &work, &tmp, &sealed, role, &jobs,
-            ))?;
-            fs::rename(
-                work.join("mac-role-result"),
-                root.join(format!("mac-role-{role}")),
-            )?;
+            ));
+            progress.code("wrapper_wait", child.as_ref().ok().copied());
+            let code = child?;
+            if code != 0 {
+                return Err(format!("Mac workflow-owned phase failed: {code}").into());
+            }
+            progress.wrap("receipt_install", || {
+                fs::rename(
+                    work.join("mac-role-result"),
+                    root.join(format!("mac-role-{role}")),
+                )
+            })?;
             Ok(())
         };
         let started = Instant::now();
@@ -439,11 +458,13 @@ pub(super) fn local_roles() -> Result<i32> {
         );
         result.err().map(|error| format!("{role}: {error}"))
     };
+    batch.enter("role_join");
     let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    fs::remove_dir_all(&short_root)?;
+    batch.leave("role_join", failed.is_empty());
+    batch.wrap("short_root_cleanup", || fs::remove_dir_all(&short_root))?;
     if failed.is_empty() {
         Ok(0)
     } else {

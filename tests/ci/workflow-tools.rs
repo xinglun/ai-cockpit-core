@@ -2,6 +2,8 @@
 mod local_role_batch;
 #[path = "workflow-tools/mac_parallel.rs"]
 mod mac_parallel;
+#[path = "workflow-tools/mac_role_progress.rs"]
+mod mac_role_progress;
 #[path = "workflow-tools/mac_rust_tools.rs"]
 mod mac_rust_tools;
 #[path = "workflow-tools/quality_summary.rs"]
