@@ -238,7 +238,7 @@ fn run_command(
             .map(OsString::as_os_str)
             .eq(exact.map(std::ffi::OsStr::new))
     {
-        finish_with_agent_failure_phase(process, require_test_result, exact_selectors, true)
+        finish_with_agent_failure_phase(process, require_test_result, exact_selectors, true, None)
     } else {
         finish_spawned_command(process, require_test_result, exact_selectors)
     }
@@ -248,7 +248,23 @@ pub(crate) fn finish_spawned_command(
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
 ) -> i32 {
-    finish_with_agent_failure_phase(process, require_test_result, exact_selectors, false)
+    finish_spawned_command_with_status(process, require_test_result, exact_selectors).0
+}
+
+pub(crate) fn finish_spawned_command_with_status(
+    process: std::process::Child,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> (i32, Option<std::process::ExitStatus>) {
+    let mut direct = None;
+    let code = finish_with_agent_failure_phase(
+        process,
+        require_test_result,
+        exact_selectors,
+        false,
+        Some(&mut direct),
+    );
+    (code, direct)
 }
 
 fn finish_with_agent_failure_phase(
@@ -256,6 +272,7 @@ fn finish_with_agent_failure_phase(
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
     observe_agent_failure: bool,
+    direct: Option<&mut Option<std::process::ExitStatus>>,
 ) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
@@ -285,6 +302,9 @@ fn finish_with_agent_failure_phase(
             return 1;
         }
     };
+    if let Some(direct) = direct {
+        *direct = Some(status);
+    }
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
     let child_code = child_exit_code(&status);
