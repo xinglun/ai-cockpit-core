@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 use std::{env, fs, thread};
 
+#[path = "windows_agent_boundaries_observation.rs"]
+mod agent_boundaries_observation;
+
 impl WindowsRole {
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -161,6 +164,7 @@ pub(super) fn run() -> Result<()> {
         &roles,
         None,
         None,
+        None,
     )?;
     ensure_current_git_source(&repo)?;
     let current = super::windows_suite_aggregation::current_local_binding(&target)
@@ -217,6 +221,7 @@ fn execute_registered_windows_suites(
     roles: &[WindowsRole],
     deadline: Option<Instant>,
     marker: Option<&AtomicI32>,
+    agent_boundaries_observation: Option<&AtomicI32>,
 ) -> Result<()> {
     let test_only = deadline.is_some();
     let cpu = thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -269,7 +274,14 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            let observed = run_registered_child(&mut command, deadline);
+            let observed = if let Some((deadline, observation)) =
+                deadline.zip(agent_boundaries_observation)
+                && agent_boundaries_observation::selected(index, check)
+            {
+                agent_boundaries_observation::capture(&mut command, deadline, observation)
+            } else {
+                run_registered_child(&mut command, deadline)
+            };
             match &observed {
                 Ok(status) if !status.success() => {
                     record_owner_failure(
@@ -418,7 +430,8 @@ pub(super) fn observe_test_only(
     let roles = super::windows_suite_aggregation::all_suites()
         .map(WindowsRole::parse)
         .collect::<Result<Vec<_>>>()?;
-    execute_registered_windows_suites(
+    let phase = AtomicI32::new(0);
+    let scheduled = execute_registered_windows_suites(
         &repo,
         scratch.path(),
         &scratch.path().join("diagnostics"),
@@ -426,7 +439,23 @@ pub(super) fn observe_test_only(
         &roles,
         Some(deadline),
         Some(marker),
-    )?;
+        agent_boundaries_observation::source_matches(head, tree).then_some(&phase),
+    );
+    if scheduled.is_err()
+        && Failure::decode(marker.load(Ordering::Relaxed))
+            == Some(Failure::Check(2, Reason::Exit(Some(101))))
+        && let Some(status) = Failure::decode(phase.load(Ordering::Relaxed))
+        && matches!(
+            status,
+            Failure::AgentBoundariesCargo101(_) | Failure::AgentBoundariesFailedSuite { .. }
+        )
+        && verify().is_ok()
+        && Instant::now() < deadline
+        && let Some(code) = status.encode()
+    {
+        marker.store(code, Ordering::Relaxed);
+    }
+    scheduled?;
     observe_phase(marker, Stage::After, verify())?;
     observe_phase(marker, Stage::Cleanup, scratch.close().map_err(Into::into))?;
     let within_deadline = Instant::now() < deadline;

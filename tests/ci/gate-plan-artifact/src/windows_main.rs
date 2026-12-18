@@ -11,6 +11,10 @@ mod windows_native_checks;
 #[cfg(any(target_os = "windows", test))]
 mod windows_native_runner;
 
+#[cfg(any(target_os = "windows", test))]
+#[path = "../../../../crates/cockpit-evidence/src/cargo_suite_evidence.rs"]
+pub mod cargo_suite_evidence;
+
 #[cfg(target_os = "windows")]
 #[path = "../../../../crates/cockpit-verification/src/execution/windows_owned_process.rs"]
 pub mod windows_owned_process;

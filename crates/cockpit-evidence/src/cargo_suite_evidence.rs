@@ -142,22 +142,26 @@ fn suites_with_terminal(
 }
 
 pub fn single_reported_failed_suite(stdout: &str) -> bool {
+    reported_final_failed_suite(stdout).is_some()
+}
+
+pub(crate) fn reported_final_failed_suite(stdout: &str) -> Option<(usize, usize)> {
     const MAX_BYTES: usize = 64 * 1024;
     const MAX_LINES: usize = 1024;
     const MAX_LINE_BYTES: usize = 2048;
     const MAX_VERDICTS: usize = 256;
     if stdout.len() > MAX_BYTES {
-        return false;
+        return None;
     }
     let mut verdicts = 0;
     for (index, line) in stdout.lines().enumerate() {
         if index >= MAX_LINES || line.len() > MAX_LINE_BYTES {
-            return false;
+            return None;
         }
         if libtest_verdict(line).is_some() {
             verdicts += 1;
             if verdicts > MAX_VERDICTS {
-                return false;
+                return None;
             }
         }
     }
@@ -175,13 +179,13 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .rfind(|line| !line.trim().is_empty())
             .is_some_and(|line| failure_terminal(line).is_some())
     {
-        return false;
+        return None;
     }
     let Some((last, earlier)) = suites.split_last() else {
-        return false;
+        return None;
     };
     let Some(terminal) = last.terminal.as_ref() else {
-        return false;
+        return None;
     };
     let count = |status| {
         last.verdicts
@@ -190,7 +194,7 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .filter(|verdict| **verdict == status)
             .count()
     };
-    earlier.iter().all(|suite| {
+    (earlier.iter().all(|suite| {
         suite_has_consistent_successful_terminal(suite)
             && suite
                 .verdicts
@@ -204,7 +208,8 @@ pub fn single_reported_failed_suite(stdout: &str) -> bool {
             .verdicts
             .values()
             .all(|observations| observations.len() == 1)
-        && last.verdicts.len() == last.declared
+        && last.verdicts.len() == last.declared)
+        .then_some((suites.len(), terminal.failed))
 }
 
 pub fn suite_has_consistent_successful_terminal(suite: &CargoTestSuite) -> bool {
