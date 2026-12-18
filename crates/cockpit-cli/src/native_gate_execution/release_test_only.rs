@@ -281,6 +281,7 @@ fn run_linux_owned_workspace<'a>(
     checkout: &Path,
     private_scratch: &tempfile::TempDir,
     deadline: std::time::Instant,
+    boundary_trace: Option<cockpit_verification::workspace_trace::WorkspaceTrace>,
 ) -> Result<LocalLinuxWorkspaceObservation<'a>> {
     use crate::workspace_package_runner as owner;
     ensure!(
@@ -315,6 +316,7 @@ fn run_linux_owned_workspace<'a>(
         roles.source,
         deadline,
         Some(cockpit_verification::workflow_structure::ReleaseSourceWorkspaceProfile),
+        boundary_trace,
     )?;
     ensure!(
         std::time::Instant::now() < deadline,

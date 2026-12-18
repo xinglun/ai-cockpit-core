@@ -212,6 +212,7 @@ fn receive_owned(bytes: &[u8]) -> Result<WorkspaceObservation> {
                 &binding.tested_revision,
                 deadline,
                 None,
+                None,
             )
         },
     )

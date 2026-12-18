@@ -407,6 +407,7 @@ pub(crate) fn run_owned_complete_workspace(
     tested_revision: &str,
     deadline: std::time::Instant,
     release_source: Option<ReleaseSourceWorkspaceProfile>,
+    boundary_trace: Option<cockpit_verification::workspace_trace::WorkspaceTrace>,
 ) -> Result<Vec<u8>> {
     use owned_failure::OwnedWorkspaceFailure as Failure;
     let failure = |otherwise| {
@@ -439,7 +440,11 @@ pub(crate) fn run_owned_complete_workspace(
             timeout_seconds: None,
         },
         None,
-        Some((deadline, tested_revision)),
+        Some(OwnedWorkspaceRun {
+            deadline,
+            tested_revision,
+            boundary_trace,
+        }),
         release_source,
     )
     .with_context(|| failure(Failure::Runner))?;
@@ -628,13 +633,20 @@ fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) 
     execute_inner_until(arguments, coverage, None, None)
 }
 
+struct OwnedWorkspaceRun<'a> {
+    deadline: Instant,
+    tested_revision: &'a str,
+    #[cfg(target_os = "linux")]
+    boundary_trace: Option<cockpit_verification::workspace_trace::WorkspaceTrace>,
+}
+
 fn execute_inner_until(
     arguments: Arguments,
     coverage: Option<AuthenticatedCoverage>,
-    ownership: Option<(Instant, &str)>,
+    ownership: Option<OwnedWorkspaceRun<'_>>,
     release_source: Option<ReleaseSourceWorkspaceProfile>,
 ) -> Result<Value> {
-    let owner_deadline = ownership.map(|(deadline, _)| deadline);
+    let owner_deadline = ownership.as_ref().map(|owner| owner.deadline);
     let planning_started = Instant::now();
     if coverage.is_none() {
         require_local_package_context()?;
@@ -758,8 +770,8 @@ fn execute_inner_until(
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule);
     let ids = commands.iter().map(|command| command.id.clone());
-    let progress = if let Some((_, tested_revision)) = ownership {
-        progress::Progress::for_owned(&repository, tested_revision, ids)
+    let progress = if let Some(owner) = &ownership {
+        progress::Progress::for_owned(&repository, owner.tested_revision, ids)
     } else {
         progress::Progress::for_hosted(&repository, &arguments.report, ids)
     };
@@ -778,6 +790,15 @@ fn execute_inner_until(
     );
     #[cfg(target_os = "linux")]
     let supervisor = supervisor.with_ordered_full_budget_reservations();
+    #[cfg(target_os = "linux")]
+    let supervisor = if let Some(trace) = ownership
+        .as_ref()
+        .and_then(|owner| owner.boundary_trace.clone())
+    {
+        supervisor.with_workspace_trace(trace)
+    } else {
+        supervisor
+    };
     #[cfg(unix)]
     let supervisor = if let Some(deadline) = owner_deadline {
         anyhow::ensure!(

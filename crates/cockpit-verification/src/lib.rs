@@ -29,6 +29,8 @@ mod timeout_cleanup_reconciliation_rule;
 pub mod toml_source_comments;
 mod workflow_launch;
 pub mod workflow_structure;
+#[cfg(target_os = "linux")]
+pub mod workspace_trace;
 pub mod yaml_source_comments;
 
 pub use composition::{

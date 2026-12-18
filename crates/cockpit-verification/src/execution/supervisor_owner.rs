@@ -18,6 +18,31 @@ pub(super) fn execute_supervised_captured(
     process_start_gate: Option<&ProcessStartGate>,
     supervisor: &VerificationSupervisorLaunch,
 ) -> ExecutionOutcome {
+    #[cfg(target_os = "linux")]
+    use crate::workspace_trace::{Phase, Status};
+    #[cfg(target_os = "linux")]
+    let observe = |phase, status| {
+        if let Some(trace) = &supervisor.workspace_trace {
+            trace.observe(&command.id, phase, status);
+        }
+    };
+    macro_rules! reap {
+        ($operation:expr, $observed:expr) => {{
+            #[cfg(target_os = "linux")]
+            observe(Phase::Reap, Status::Enter);
+            let result = $operation;
+            #[cfg(target_os = "linux")]
+            observe(
+                Phase::Reap,
+                if ($observed)(&result) {
+                    Status::Reaped
+                } else {
+                    Status::Unobserved
+                },
+            );
+            result
+        }};
+    }
     let started = Instant::now();
     let timeout_seconds = command.timeout_seconds;
     let timeout = command.timeout();
@@ -35,8 +60,10 @@ pub(super) fn execute_supervised_captured(
             return Err("verification supervisor owner deadline expired before spawn".into());
         }
         launch_attempted = true;
+        #[cfg(target_os = "linux")]
+        observe(Phase::Spawn, Status::Enter);
         #[cfg(windows)]
-        {
+        let spawn_result = {
             spawn_verification_supervisor(
                 command,
                 supervisor,
@@ -46,9 +73,9 @@ pub(super) fn execute_supervised_captured(
                 &mut initial_message,
                 &mut windows_tree,
             )
-        }
+        };
         #[cfg(not(windows))]
-        {
+        let spawn_result = {
             spawn_verification_supervisor(
                 command,
                 supervisor,
@@ -57,12 +84,37 @@ pub(super) fn execute_supervised_captured(
                 &mut message_receiver,
                 &mut initial_message,
             )
-        }
+        };
+        #[cfg(target_os = "linux")]
+        observe(
+            Phase::Spawn,
+            if spawn_result.is_ok() {
+                Status::Ok
+            } else {
+                Status::SpawnFailed
+            },
+        );
+        spawn_result
     };
+    #[cfg(target_os = "linux")]
+    observe(Phase::Admission, Status::Enter);
     let worker = match process_start_gate {
         Some(gate) => gate(&command.id, &mut spawn),
         None => spawn(),
     };
+    #[cfg(target_os = "linux")]
+    observe(
+        Phase::Admission,
+        if worker.is_ok() {
+            Status::Ok
+        } else if launch_attempted {
+            Status::SpawnFailed
+        } else if absolute_deadline.is_some_and(|d| Instant::now() >= d) {
+            Status::Deadline
+        } else {
+            Status::Rejected
+        },
+    );
     let mut worker = match worker {
         Ok(worker) => worker,
         Err(error) => {
@@ -91,13 +143,16 @@ pub(super) fn execute_supervised_captured(
         {
             close_supervisor_input(&mut worker);
             let mut forced = false;
-            let status = wait_supervisor_cleanup_recording(
-                &mut worker,
-                worker_id,
-                SUPERVISOR_PARENT_CLEANUP_GRACE,
-                &mut forced,
-                message_receiver.as_ref(),
-                &mut parent_group_signal_diagnostic,
+            let status = reap!(
+                wait_supervisor_cleanup_recording(
+                    &mut worker,
+                    worker_id,
+                    SUPERVISOR_PARENT_CLEANUP_GRACE,
+                    &mut forced,
+                    message_receiver.as_ref(),
+                    &mut parent_group_signal_diagnostic,
+                ),
+                Option::is_some
             );
             join_startup_reader(&mut startup_reader);
             let mut outcome = match ExecutionOutcome::try_from(*wire) {
@@ -142,11 +197,14 @@ pub(super) fn execute_supervised_captured(
             outcome.output_digest = execution_outcome_digest(&outcome);
             return outcome;
         }
-        let forced = terminate_supervisor_worker(
-            &mut worker,
-            worker_id,
-            SUPERVISOR_PARENT_CLEANUP_GRACE,
-            message_receiver.as_ref(),
+        let forced = reap!(
+            terminate_supervisor_worker(
+                &mut worker,
+                worker_id,
+                SUPERVISOR_PARENT_CLEANUP_GRACE,
+                message_receiver.as_ref(),
+            ),
+            |_| false
         );
         join_startup_reader(&mut startup_reader);
         return if forced {
@@ -172,11 +230,14 @@ pub(super) fn execute_supervised_captured(
         && let Err(error) = observer(&command.id, target_id, true)
     {
         close_supervisor_input(&mut worker);
-        let forced = terminate_supervisor_worker(
-            &mut worker,
-            worker_id,
-            SUPERVISOR_PARENT_CLEANUP_GRACE,
-            message_receiver.as_ref(),
+        let forced = reap!(
+            terminate_supervisor_worker(
+                &mut worker,
+                worker_id,
+                SUPERVISOR_PARENT_CLEANUP_GRACE,
+                message_receiver.as_ref(),
+            ),
+            |_| false
         );
         join_startup_reader(&mut startup_reader);
         let _ = observer(&command.id, target_id, false);
@@ -211,6 +272,8 @@ pub(super) fn execute_supervised_captured(
     let protocol_error: Option<String> = None;
     #[cfg(unix)]
     let mut terminal_close_deadline = None;
+    #[cfg(target_os = "linux")]
+    observe(Phase::Wait, Status::Enter);
     let worker_status = loop {
         #[cfg(unix)]
         if let Some(messages) = message_receiver.as_ref() {
@@ -218,13 +281,16 @@ pub(super) fn execute_supervised_captured(
                 protocol_error = Some(error);
                 close_supervisor_input(&mut worker);
                 cleanup_forced_termination = true;
-                break wait_supervisor_cleanup_recording(
-                    &mut worker,
-                    worker_id,
-                    SUPERVISOR_PROTOCOL_CLOSE_GRACE,
-                    &mut cleanup_forced_termination,
-                    message_receiver.as_ref(),
-                    &mut parent_group_signal_diagnostic,
+                break reap!(
+                    wait_supervisor_cleanup_recording(
+                        &mut worker,
+                        worker_id,
+                        SUPERVISOR_PROTOCOL_CLOSE_GRACE,
+                        &mut cleanup_forced_termination,
+                        message_receiver.as_ref(),
+                        &mut parent_group_signal_diagnostic,
+                    ),
+                    Option::is_some
                 );
             }
             if messages.owner_retained() {
@@ -264,26 +330,32 @@ pub(super) fn execute_supervised_captured(
             protocol_error = Some("verification supervisor did not reach natural control EOF and exit within its close deadline".into());
             close_supervisor_input(&mut worker);
             cleanup_forced_termination = true;
-            break wait_supervisor_cleanup_recording(
-                &mut worker,
-                worker_id,
-                SUPERVISOR_PROTOCOL_CLOSE_GRACE,
-                &mut cleanup_forced_termination,
-                message_receiver.as_ref(),
-                &mut parent_group_signal_diagnostic,
+            break reap!(
+                wait_supervisor_cleanup_recording(
+                    &mut worker,
+                    worker_id,
+                    SUPERVISOR_PROTOCOL_CLOSE_GRACE,
+                    &mut cleanup_forced_termination,
+                    message_receiver.as_ref(),
+                    &mut parent_group_signal_diagnostic,
+                ),
+                Option::is_some
             );
         }
         match worker_poll {
             Ok(Some(status)) => break Some(status),
             Ok(None) if composition::owner_interruption_signal().is_some() => {
                 close_supervisor_input(&mut worker);
-                break wait_supervisor_cleanup_recording(
-                    &mut worker,
-                    worker_id,
-                    SUPERVISOR_PARENT_CLEANUP_GRACE,
-                    &mut cleanup_forced_termination,
-                    message_receiver.as_ref(),
-                    &mut parent_group_signal_diagnostic,
+                break reap!(
+                    wait_supervisor_cleanup_recording(
+                        &mut worker,
+                        worker_id,
+                        SUPERVISOR_PARENT_CLEANUP_GRACE,
+                        &mut cleanup_forced_termination,
+                        message_receiver.as_ref(),
+                        &mut parent_group_signal_diagnostic,
+                    ),
+                    Option::is_some
                 );
             }
             Ok(None) if Instant::now() < cancel_at => {
@@ -295,13 +367,16 @@ pub(super) fn execute_supervised_captured(
             Ok(None) if !parent_timed_out => {
                 parent_timed_out = true;
                 close_supervisor_input(&mut worker);
-                match wait_supervisor_cleanup_recording(
-                    &mut worker,
-                    worker_id,
-                    SUPERVISOR_PARENT_CLEANUP_GRACE,
-                    &mut cleanup_forced_termination,
-                    message_receiver.as_ref(),
-                    &mut parent_group_signal_diagnostic,
+                match reap!(
+                    wait_supervisor_cleanup_recording(
+                        &mut worker,
+                        worker_id,
+                        SUPERVISOR_PARENT_CLEANUP_GRACE,
+                        &mut cleanup_forced_termination,
+                        message_receiver.as_ref(),
+                        &mut parent_group_signal_diagnostic,
+                    ),
+                    Option::is_some
                 ) {
                     Some(status) => break Some(status),
                     None => break None,
@@ -310,13 +385,18 @@ pub(super) fn execute_supervised_captured(
             Ok(None) => break None,
             Err(error) => {
                 close_supervisor_input(&mut worker);
-                let _ = terminate_supervisor_worker(
-                    &mut worker,
-                    worker_id,
-                    SUPERVISOR_PARENT_CLEANUP_GRACE,
-                    message_receiver.as_ref(),
+                let _ = reap!(
+                    terminate_supervisor_worker(
+                        &mut worker,
+                        worker_id,
+                        SUPERVISOR_PARENT_CLEANUP_GRACE,
+                        message_receiver.as_ref(),
+                    ),
+                    |_| false
                 );
                 join_startup_reader(&mut startup_reader);
+                #[cfg(target_os = "linux")]
+                observe(Phase::Wait, Status::WaitFailed);
                 #[cfg(windows)]
                 drop(windows_tree);
                 return failed_cleanup_uncertain_outcome(
@@ -330,6 +410,19 @@ pub(super) fn execute_supervised_captured(
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    observe(
+        Phase::Wait,
+        if parent_timed_out {
+            Status::Deadline
+        } else if worker_status.is_some() {
+            Status::Reaped
+        } else if retained_owner {
+            Status::Retained
+        } else {
+            Status::Unobserved
+        },
+    );
     close_supervisor_input(&mut worker);
     #[cfg(windows)]
     drop(windows_tree);

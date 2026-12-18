@@ -106,6 +106,8 @@ pub struct VerificationSupervisorLaunch {
     pub(super) task_output_capture: Option<TaskOutputCaptureConfig>,
     pub(super) owner_deadline: Option<Instant>,
     order_full_budget_reservations: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) workspace_trace: Option<crate::workspace_trace::WorkspaceTrace>,
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) extra_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
 }
@@ -119,6 +121,8 @@ impl VerificationSupervisorLaunch {
             task_output_capture: None,
             owner_deadline: None,
             order_full_budget_reservations: false,
+            #[cfg(target_os = "linux")]
+            workspace_trace: None,
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
             extra_environment: Vec::new(),
         }
@@ -140,6 +144,12 @@ impl VerificationSupervisorLaunch {
 
     pub fn with_ordered_full_budget_reservations(mut self) -> Self {
         self.order_full_budget_reservations = true;
+        self
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn with_workspace_trace(mut self, trace: crate::workspace_trace::WorkspaceTrace) -> Self {
+        self.workspace_trace = Some(trace);
         self
     }
 
@@ -451,12 +461,32 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
                 let Some(command) = command else {
                     return Ok(());
                 };
+                #[cfg(target_os = "linux")]
+                let trace = process_supervisor
+                    .as_ref()
+                    .and_then(|s| s.workspace_trace.as_ref());
+                #[cfg(target_os = "linux")]
+                if let Some(trace) = trace {
+                    trace.observe(
+                        &command.id,
+                        crate::workspace_trace::Phase::Dispatch,
+                        crate::workspace_trace::Status::Enter,
+                    );
+                }
                 let outcome = execute_captured_with_supervisor(
                     &command,
                     process_observer.as_ref(),
                     process_start_gate.as_ref(),
                     process_supervisor.as_ref(),
                 );
+                #[cfg(target_os = "linux")]
+                let trace_outcome = if outcome.timed_out {
+                    crate::workspace_trace::Status::TimedOut
+                } else if outcome.passed {
+                    crate::workspace_trace::Status::Ok
+                } else {
+                    crate::workspace_trace::Status::ChildFailed
+                };
                 let (lock, ready) = &*scheduler;
                 let mut state = lock.lock().map_err(|_| ExecutionError::WorkerPoisoned)?;
                 state.complete(
@@ -466,6 +496,15 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
                     outcome,
                 );
                 ready.notify_all();
+                drop(state);
+                #[cfg(target_os = "linux")]
+                if let Some(trace) = trace {
+                    trace.observe(
+                        &command.id,
+                        crate::workspace_trace::Phase::Dispatch,
+                        trace_outcome,
+                    );
+                }
             }
         }));
     }

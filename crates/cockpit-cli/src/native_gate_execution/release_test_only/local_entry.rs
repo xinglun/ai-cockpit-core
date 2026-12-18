@@ -75,6 +75,16 @@ struct LocalNativeRequest {
     #[cfg(target_os = "linux")]
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=2700))]
     workspace_suite_seconds: Option<u64>,
+    #[cfg(target_os = "linux")]
+    #[arg(
+        long,
+        requires_all = ["gate", "workspace_suite_seconds"],
+        conflicts_with = "workspace_boundary_summary"
+    )]
+    workspace_boundary_trace: bool,
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "gate")]
+    workspace_boundary_summary: bool,
 }
 
 #[cfg(windows)]
@@ -335,6 +345,22 @@ fn run_local_native(
     )?;
     let applicable = registered_full_release_native_gates(&manifest, &route, lane.os())
         .map_err(|error| anyhow!("{error:?}"))?;
+    #[cfg(target_os = "linux")]
+    if request.workspace_boundary_summary || request.workspace_boundary_trace {
+        ensure!(
+            request.gate.as_deref()
+                == Some(crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID)
+                && applicable
+                    .iter()
+                    .any(|gate| Some(gate.id.as_str()) == request.gate.as_deref()),
+            "Workspace boundary observation requires the existing exact native Gate"
+        );
+        if request.workspace_boundary_summary {
+            let scope = request.scratch.canonicalize()?;
+            return cockpit_verification::workspace_trace::project(&scope, &request.head)
+                .context("read bounded Workspace boundary evidence");
+        }
+    }
     if request.native_index {
         let rows = applicable
             .iter()
@@ -452,12 +478,43 @@ fn run_local_native(
                     }),
                 "Linux workspace launcher environment does not match the pinned tools and isolated cache"
             );
-            serde_json::to_value(run_linux_owned_workspace(
+            use cockpit_verification::workspace_trace::{Phase, Status, WorkspaceTrace};
+            let trace = if request.workspace_boundary_trace {
+                let scratch = request.scratch.canonicalize()?;
+                match WorkspaceTrace::create(&scratch, &request.head) {
+                    Ok(trace) => Some(trace),
+                    Err(_) => {
+                        eprintln!("Linux Workspace boundary trace unavailable");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(trace) = &trace {
+                trace.observe(gate_id, Phase::WorkspaceOwner, Status::Enter);
+            }
+            let outcome = run_linux_owned_workspace(
                 &roles,
                 &request.repo,
                 &phase_root,
                 deadline,
-            )?)?
+                trace.clone(),
+            );
+            if let Some(trace) = &trace {
+                trace.observe(
+                    gate_id,
+                    Phase::WorkspaceOwner,
+                    if outcome.is_ok() {
+                        Status::Ok
+                    } else if Instant::now() >= deadline {
+                        Status::Deadline
+                    } else {
+                        Status::ChildFailed
+                    },
+                );
+            }
+            serde_json::to_value(outcome?)?
         } else {
             serde_json::to_value(run_local_registered_cargo_gate(
                 &roles,
