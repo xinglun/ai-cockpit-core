@@ -374,11 +374,6 @@ const LINUX: Verifier = Verifier {
 mod tests_only_tool_lease;
 
 fn main() {
-    if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--observe-release-test-only-first-root-rustup-ab"))
-    {
-        std::process::exit(tests_only_owner::first_root_rustup_ab::run_ab(env::args_os().skip(2)));
-    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--observe-release-test-only"))
     {
         std::process::exit(tests_only_owner::run_local(env::args_os().skip(2)));

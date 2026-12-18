@@ -423,6 +423,3 @@ fn tests_only_owner_is_not_a_formal_entry_and_preserves_release_proof_selection(
     assert!(matches!(rows[0].1, Row::Failed("no terminal")));
     assert!(matches!(rows[1].1, Row::NotRun("earlier proof rejected")));
 }
-
-#[path = "first_root_rustup_ab.rs"]
-pub(crate) mod first_root_rustup_ab;
