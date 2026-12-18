@@ -24,7 +24,7 @@ jobs:
     runs-on: ${{ matrix.lane.runner }}
     timeout-minutes: 135
     env:
-      PRIOR: '6ee4344f5ae508d7c21cfcbc15a29e7ebaa2985d'
+      PRIOR: '45460069d0aaf3137107776382c0c89c747a069e'
       C: '6e048f19672e3eb775208e67b9a1c05a5ac652f5'
       TREE: 'e99abc0185d2cccf8adb928c8349e6a64f31966e'
       B: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
@@ -111,55 +111,48 @@ jobs:
           versions='^1\.100\.1 '
           [[ "${cargo_info#cargo }" =~ $versions && "${rustc_version#rustc }" =~ $versions && "${rustdoc_version#rustdoc }" =~ $versions ]] || exit 1
           for tool in "$cargo" "$rustc" "$rustdoc"; do test -f "$tool" && test ! -L "$tool" || exit 1; done
-          case "$ARCH/$CPU" in
-            X64/x86_64) python_arch=x64 ;;
-            ARM64/arm64) python_arch=arm64 ;;
-            *) exit 1 ;;
-          esac
-          python_version=3.14.11
-          python_cache=/Users/runner/hostedtoolcache
-          python_dir="$python_cache/Python/$python_version/$python_arch"
-          python="$python_dir/bin/python3.14"
-          if [[ "${RUNNER_TOOL_CACHE:-}" != "$python_cache" ||
-                ! -f "$python_dir.complete" || -L "$python_dir.complete" ||
-                ! -d "$python_dir" || ! -x "$python" ]] ||
-             [[ "$(cd "$python_dir" && pwd -P)" != "$python_dir" ]]; then
-            echo 'mac_repository_comparison phase=python_admission outcome=cache_pin_unavailable formal=false complete=false'
+          python=/usr/bin/python3
+          if [[ ! -x "$python" ]]; then
+            echo 'mac_repository_comparison phase=python_admission outcome=interpreter_missing formal=false complete=false'
             exit 1
           fi
-          if ! env -i PATH=/usr/bin:/bin "$python" -I -B - "$CPU" "$python_dir" "$python_version" >/dev/null 2>&1 <<'PY_ADMIT'
-          import os, pathlib, platform, subprocess, sys, time
-          cpu, root, version = sys.argv[1:]
-          if sys.platform != "darwin" or platform.machine() != cpu or platform.python_version() != version:
+          outcome=probe_runtime_error
+          if observed="$(env -i PATH=/usr/bin:/bin "$python" -I -B - "$CPU" 2>/dev/null <<'PY_ADMIT'
+          import platform, subprocess, sys
+          if sys.platform != "darwin" or platform.machine() != sys.argv[1]:
+              print("wrong_arch")
               raise SystemExit(2)
-          if not pathlib.Path(sys.executable).resolve(strict=True).is_relative_to(pathlib.Path(root).resolve(strict=True)):
-              raise SystemExit(2)
-          symbols = ("waitid","P_PID","WEXITED","WNOHANG","WNOWAIT","CLD_EXITED","CLD_KILLED","CLD_DUMPED")
-          if not all(hasattr(os, name) for name in symbols):
-              raise SystemExit(2)
-          p = subprocess.Popen([sys.executable,"-I","-B","-c","raise SystemExit(7)"],
-                               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-          result = None
           try:
-              stop = time.monotonic() + 2
-              while result is None and time.monotonic() < stop:
-                  result = os.waitid(os.P_PID,p.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
-                  if result is None:
-                      time.sleep(0.01)
-              if result is None or result.si_pid != p.pid or result.si_code != os.CLD_EXITED or result.si_status != 7:
-                  raise SystemExit(2)
-              if p.wait(timeout=1) != 7:
-                  raise SystemExit(2)
-          finally:
-              if p.returncode is None:
-                  p.kill()
-                  p.wait(timeout=1)
+              p = subprocess.Popen([sys.executable,"-I","-B","-c","raise SystemExit(7)"],
+                                   stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          except OSError:
+              print("child_spawn_error")
+              raise SystemExit(2)
+          try:
+              result = p.wait(timeout=2)
+          except subprocess.TimeoutExpired:
+              try:
+                  if p.poll() is None:
+                      p.kill()
+                  p.wait(timeout=.5)
+              except (OSError, subprocess.TimeoutExpired):
+                  pass
+              print("child_status_timeout")
+              raise SystemExit(2)
+          if result != 7:
+              print("child_status_mismatch")
+              raise SystemExit(2)
+          print("ok")
           PY_ADMIT
-          then
-            echo 'mac_repository_comparison phase=python_admission outcome=native_waitid_unavailable formal=false complete=false'
-            exit 1
+          )" && [[ "$observed" == ok ]]; then
+            outcome=ok
+          else
+            case "$observed" in
+              wrong_arch|child_spawn_error|child_status_timeout|child_status_mismatch) outcome="$observed" ;;
+            esac
           fi
-          printf 'mac_repository_comparison phase=python_admission kind=hosted_cache version=%s arch=%s native_waitid=true formal=false complete=false\n' "$python_version" "$python_arch"
+          printf 'mac_repository_comparison phase=python_admission source=system outcome=%s formal=false complete=false\n' "$outcome"
+          [[ "$outcome" == ok ]]
           root="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/repository-library.XXXXXXXX")"
           chmod 700 "$root"
           [[ "$root" = "$(cd "$RUNNER_TEMP" && pwd -P)"/repository-library.???????? ]]
@@ -182,7 +175,7 @@ jobs:
             PINNED_CARGO="$cargo" OBS_TOOL_SHA="$tools_sha" OBS_C="$C" OBS_HOST="$NATIVE" \
             OBS_RUN="$GITHUB_RUN_ID" OBS_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
             OBS_WORKFLOW="$GITHUB_WORKFLOW_SHA" OBS_EXPIRES="$EXPIRES" "$python" -I -B - <<'PY'
-          import hashlib, json, os, pathlib, platform, re, selectors, signal, stat, subprocess, sys, time
+          import hashlib, json, os, pathlib, platform, re, selectors, stat, subprocess, sys, time
 
           LIMIT = 8 << 20
           PACKAGE, TARGET = "cockpit-repository", "cockpit_repository"
@@ -212,7 +205,6 @@ jobs:
           def setup():
               expected = {"x86_64-apple-darwin": "x86_64", "aarch64-apple-darwin": "arm64"}
               require(sys.platform == "darwin" and expected.get(HOST) == platform.machine())
-              require(all(hasattr(os, k) for k in ("waitid", "WNOWAIT", "CLD_EXITED", "CLD_KILLED", "CLD_DUMPED")))
               require(re.fullmatch(r"[0-9a-f]{40}", CANDIDATE) and re.fullmatch(r"[0-9a-f]{40}", ENV["OBS_WORKFLOW"]))
               require(re.fullmatch(r"[1-9][0-9]{0,18}", ENV["OBS_RUN"]) and ENV["OBS_ATTEMPT"] == "1")
               require(tools_unchanged())
@@ -237,7 +229,7 @@ jobs:
               direct = None
               drain_until = None
               eof = False
-              cleanup = False
+              processed_cleanup = False
               try:
                   with selectors.DefaultSelector() as mux:
                       for n, pipe in enumerate((p.stdout, p.stderr)):
@@ -245,7 +237,7 @@ jobs:
                           mux.register(pipe, selectors.EVENT_READ, n)
                       while time.monotonic() < deadline:
                           if direct is None:
-                              direct = os.waitid(os.P_PID,p.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+                              direct = p.poll()
                               if direct is not None:
                                   drain_until = time.monotonic() + 2
                           if direct is not None and (not mux.get_map() or time.monotonic() >= drain_until):
@@ -264,38 +256,27 @@ jobs:
                                   mux.unregister(key.fileobj)
                       eof = not mux.get_map()
               finally:
-                  terminate = not eof or direct is None
-                  group_signal_error = False
-                  if terminate:
-                      try:
-                          os.killpg(p.pid, signal.SIGKILL)
-                      except ProcessLookupError:
-                          pass
-                      except PermissionError:
-                          group_signal_error = True
-                          if direct is None:
-                              try:
-                                  p.kill()
-                              except ProcessLookupError:
-                                  pass
                   p.stdout.close()
                   p.stderr.close()
-                  try:
-                      code = p.wait(timeout=.5)
-                      cleanup = True
-                  except subprocess.TimeoutExpired:
-                      code = None
-              if group_signal_error and not cleanup:
-                  status, value = "cleanup_unconfirmed", 0
-              elif direct is None:
-                  status, value = "deadline", 0
-              elif direct.si_code == os.CLD_EXITED and code == direct.si_status:
-                  status,value = "exit",code
-              elif direct.si_code in (os.CLD_KILLED,os.CLD_DUMPED) and code == -direct.si_status:
-                  status,value = "signal",-code
+                  if direct is None:
+                      direct = p.poll()
+                  if direct is not None:
+                      processed_cleanup = True
+                  else:
+                      try:
+                          p.kill()
+                          p.wait(timeout=.5)
+                          processed_cleanup = True
+                      except (OSError,subprocess.TimeoutExpired):
+                          pass
+              if direct is None:
+                  status,value = "deadline",0
+              elif direct < 0:
+                  status,value = "signal",-direct
               else:
-                  status,value = "terminal_unconfirmed",0
-              return (status,value,eof,overflow,cleanup,(bytes(data[0]),bytes(data[1])))
+                  status,value = "exit",direct
+              return (status,value,eof,overflow,processed_cleanup,(bytes(data[0]),bytes(data[1])))
+
 
           def good(result):
               return result[:5] == ("exit",0,True,False,True)
@@ -310,10 +291,14 @@ jobs:
               require(len(targets) == 1 and targets[0]["src_path"] == str(base / "src/lib.rs"))
               return package["id"], targets[0]["src_path"]
 
+          class CompilerWarning(ValueError):
+              pass
+
           def find_binary(raw, package_id, source, target_dir, host):
               require(raw.endswith(b"\n"))
               records = [json.loads(line) for line in raw.splitlines()]
-              require(not any(m["reason"] == "compiler-message" and m["message"]["level"] == "warning" for m in records))
+              if any(m["reason"] == "compiler-message" and m["message"]["level"] == "warning" for m in records):
+                  raise CompilerWarning()
               finished = [m for m in records if m["reason"] == "build-finished"]
               require(len(finished) == 1 and records[-1] == finished[0] and finished[0]["success"] is True)
               rows = [m for m in records if m["reason"] == "compiler-artifact" and m["package_id"] == package_id
@@ -379,7 +364,7 @@ jobs:
 
           def emit_result(phase,result):
               status,value,eof,overflow,reaped,_ = result
-              print(f"mac_repository_comparison phase={phase} direct={status} value={value} pipe_eof={int(eof)} output_limited={int(overflow)} direct_reaped={int(reaped)} formal=false complete=false",flush=True)
+              print(f"mac_repository_comparison phase={phase} direct={status} value={value} pipe_eof={int(eof)} output_limited={int(overflow)} direct_reaped={int(reaped)} descendants_cleanup=unverified formal=false complete=false",flush=True)
 
           def main():
               owner = setup()
@@ -396,8 +381,16 @@ jobs:
               built = controlled(args,deadline)
               emit_result("precompile",built)
               require(good(built) and tools_unchanged())
-              require(not re.search(rb"(?m)^warning(?:\[[A-Za-z0-9_]+\])?:",built[-1][1]))
-              exe = find_binary(built[-1][0],pkg,src,pathlib.Path(ENV["CARGO_TARGET_DIR"]).resolve(strict=True),HOST)
+              try:
+                  if re.search(rb"(?m)^warning(?:\[[A-Za-z0-9_]+\])?:",built[-1][1]):
+                      raise CompilerWarning()
+                  exe = find_binary(built[-1][0],pkg,src,pathlib.Path(ENV["CARGO_TARGET_DIR"]).resolve(strict=True),HOST)
+              except CompilerWarning:
+                  print("mac_repository_comparison phase=precompile outcome=compiler_warning formal=false complete=false",flush=True)
+                  return 2
+              except (ValueError,KeyError,OSError,TypeError):
+                  print("mac_repository_comparison phase=target_binding outcome=target_unverified formal=false complete=false",flush=True)
+                  return 2
               digest = sha(exe)
               print(f"mac_repository_comparison phase=identity candidate={CANDIDATE} target={HOST} run={ENV['OBS_RUN']} attempt=1 package={PACKAGE} kind=lib cargo_target={TARGET} binary_sha256={digest} original_role=unbound formal=false complete=false",flush=True)
               listed = controlled([str(exe),"--list"], deadline)
