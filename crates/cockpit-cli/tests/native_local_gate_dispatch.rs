@@ -3018,6 +3018,8 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 .arg("--report")
                 .arg(&gate_report)
                 .env("PATH", &tools)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GITHUB_ACTIONS", "true")
                 .env("GITHUB_EVENT_NAME", event)
                 .env("GITHUB_EVENT_PATH", repo.join(event_rel))
