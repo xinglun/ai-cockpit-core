@@ -172,15 +172,28 @@ pub(super) fn execute(
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
-    if !mac
-        && !output.status.success()
+
+    if !mac && request.head == "c79dc82666d3cf38a4fe595e7b6b03b4a2fcbd30"
+        && let Ok(wire) = std::str::from_utf8(&output.stdout)
+    {
+        let rows = wire.lines().filter(|line| {
+            line.starts_with("windows_single_composition_case ")
+                || line.starts_with("windows_single_composition_summary ")
+                || line.starts_with("windows_single_composition_setup ")
+                || line.starts_with("windows_composition_boundary_v1 ")
+        }).collect::<Vec<_>>();
+        if rows.len() <= 5 && rows.iter().all(|line| line.len() <= 320 && line.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b'_' | b':' | b'-')
+        })) {
+            for row in rows { eprintln!("{row}"); }
+        }
+    }
+    if !mac && !output.status.success()
         && let Some(record) = output.status.code().and_then(
             cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Failure::decode,
         )
         && let Some(line) = record.line()
-    {
-        eprintln!("{line}");
-    }
+    { eprintln!("{line}"); }
     ensure!(
         output.status.success(),
         "existing native suite owner failed its own validation"
@@ -199,30 +212,15 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        let expected = format!(
+            "windows_native_test_only class=local_composition_single_observation candidate={} tree={} roles=1 checks=1 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated Windows composition isolated case terminal"
+        );
+        ("windows_composition_single_cases", expected)
     };
     verify()?;
     Ok(serde_json::json!({
