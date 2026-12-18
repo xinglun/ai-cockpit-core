@@ -1,0 +1,353 @@
+name: Windows owned pipe diagnostic control (test only)
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  CANDIDATE: '69df80fa15438433dfd5718689d338da88d8ecd4'
+  TREE: '870c4821e285d6c6236538e4ffb22d2535af84cc'
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  APPROVED_PREVIOUS_TEMP_HEAD: 'a79065b389de9357fe39937e0a2f8d8b702d122d'
+  REVIEWED_FIXTURE_SHA: '35a0ba06968db9095fb0a12c7ccb84a37f05ac6348c2ba704f469313bbc33e62'
+  ARTIFACT_MANIFEST_SHA: 'ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  ARTIFACT_LOCK_SHA: '20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  ORIGINAL_STOCK_WINDOWS_MAIN_SHA: '7a0b3940099f3e5db087f96527ecc96b9989e09583bcd7066f656f247292bda8'
+  STOCK_OWNER_SHA: '34dc650ec228add0f289fc8213c0ca090fd6dfdd477e1090a71f63bbc20c8854'
+jobs:
+  known_windows_child:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.event.before == 'a79065b389de9357fe39937e0a2f8d8b702d122d' &&
+      !github.event.deleted &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout immutable known-control owner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Run exactly one known-failure native Windows owner control
+        working-directory: candidate
+        run: |
+          $ErrorActionPreference='Stop'
+          function Run-KnownWindowsStartupPhase([string]$Phase,[scriptblock]$Check) {
+            Write-Output "windows_known_startup phase=$Phase state=enter"
+            try { & $Check; Write-Output "windows_known_startup phase=$Phase state=passed" }
+            catch { Write-Output "windows_known_startup phase=$Phase state=blocked"; throw "Known Windows startup stopped at $Phase" }
+          }
+
+          function Read-KnownWindowsGit([string]$Directory,[string[]]$Arguments) {
+            $rows=@(& git -C $Directory @Arguments 2>$null)
+            if ($LASTEXITCODE -ne 0) {throw 'Git observation failed'}
+            return $rows
+          }
+
+          function Confirm-KnownWindowsDetachedClean([string]$Directory) {
+            $item=Get-Item -LiteralPath $Directory
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'Checkout must be a regular isolated directory'}
+            $null=& git -C $Directory symbolic-ref --quiet HEAD 2>$null
+            if ($LASTEXITCODE -ne 1) {throw 'Checkout must be detached'}
+            if (@(Read-KnownWindowsGit $Directory @('status','--porcelain=v1','--untracked-files=all')).Count -ne 0) {throw 'Checkout must be clean'}
+          }
+
+          function Confirm-KnownWindowsStartup([string]$Source,[string]$Controller) {
+            Run-KnownWindowsStartupPhase 'native_scope' {
+              if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+                  $env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID -or
+                  ($env:GITHUB_REPOSITORY -cne 'xinglun/ai-cockpit-core') -or $env:GITHUB_ACTOR -cne $env:GITHUB_REPOSITORY_OWNER -or
+                  $env:GITHUB_TRIGGERING_ACTOR -cne $env:GITHUB_REPOSITORY_OWNER -or $env:GITHUB_RUN_ATTEMPT -cne '1') {
+                throw 'Wrong native diagnostic scope'
+              }
+            }
+            Run-KnownWindowsStartupPhase 'push_event' {
+              if ($env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/validation/release-native-20261217' -or
+                  $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_SHA -cne $env:GITHUB_WORKFLOW_SHA -or
+                  $env:APPROVED_PREVIOUS_TEMP_HEAD -cnotmatch '^[0-9a-f]{40}$') {throw 'Wrong event identity'}
+              $eventFile=Get-Item -LiteralPath $env:GITHUB_EVENT_PATH
+              if ($eventFile.PSIsContainer -or ($eventFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                  $eventFile.Length -gt 1048576) {throw 'Wrong event input'}
+              $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json -AsHashtable
+              if ($event.before -cne $env:APPROVED_PREVIOUS_TEMP_HEAD -or $event.after -cne $env:GITHUB_WORKFLOW_SHA -or
+                  $event.ref -cne $env:GITHUB_REF -or $event.deleted -isnot [bool] -or $event.deleted) {throw 'Wrong exact push event'}
+            }
+            Run-KnownWindowsStartupPhase 'candidate_checkout' {
+              Confirm-KnownWindowsDetachedClean $Source
+              if ((Read-KnownWindowsGit $Source @('rev-parse','HEAD')) -cne $env:CANDIDATE -or
+                  (Read-KnownWindowsGit $Source @('rev-parse','HEAD^{tree}')) -cne $env:TREE -or
+                  (Get-Location).ProviderPath -cne (Get-Item -LiteralPath $Source).FullName) {throw 'Wrong candidate checkout'}
+            }
+            Run-KnownWindowsStartupPhase 'controller_checkout' {
+              Confirm-KnownWindowsDetachedClean $Controller
+              if ((Read-KnownWindowsGit $Controller @('rev-parse','HEAD')) -cne $env:GITHUB_WORKFLOW_SHA) {throw 'Wrong controller checkout'}
+            }
+            Run-KnownWindowsStartupPhase 'ordered_parents' {
+              $parent=Read-KnownWindowsGit $Controller @('show','-s','--format=%P',$env:GITHUB_WORKFLOW_SHA)
+              if ($parent -cne "$env:CANDIDATE $env:APPROVED_PREVIOUS_TEMP_HEAD") {throw 'Wrong owner parents'}
+            }
+            Run-KnownWindowsStartupPhase 'candidate_to_carrier_fence' {
+              $changes=@(Read-KnownWindowsGit $Controller @('diff','--no-ext-diff','--name-status',$env:CANDIDATE,$env:GITHUB_WORKFLOW_SHA,'--'))
+              if ($changes.Count -ne 1 -or $changes[0] -cne "A`t.github/workflows/release-tests-temporary.yml") {
+                throw 'Known Windows diagnostic scope contains additional changes'
+              }
+            }
+          }
+
+          $source=Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $controller=Join-Path $env:GITHUB_WORKSPACE 'controller'
+          Confirm-KnownWindowsStartup $source $controller
+          $stockMain='tests/ci/gate-plan-artifact/src/windows_main.rs'
+          $stockOwner='crates/cockpit-verification/src/execution/windows_owned_process.rs'
+          $manifest='tests/ci/gate-plan-artifact/Cargo.toml'
+          $lock='tests/ci/gate-plan-artifact/Cargo.lock'
+          Run-KnownWindowsStartupPhase 'source_pins' {
+            foreach ($pair in @(@($stockMain,$env:ORIGINAL_STOCK_WINDOWS_MAIN_SHA),@($stockOwner,$env:STOCK_OWNER_SHA),@($manifest,$env:ARTIFACT_MANIFEST_SHA),@($lock,$env:ARTIFACT_LOCK_SHA))) {
+              if ((Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pair[1]) { throw 'Known Windows control source pin mismatch' }
+            }
+          }
+          Write-Output 'windows_known_startup phase=native_tools state=enter'
+          try {
+            $cargo=@(& rustup which --toolchain 1.100.1 cargo)
+            $cargoExit=$LASTEXITCODE
+            $rustc=@(& rustup which --toolchain 1.100.1 rustc)
+            if ($LASTEXITCODE -ne 0 -or $cargoExit -ne 0 -or $cargo.Count -ne 1 -or $rustc.Count -ne 1 -or
+                ![IO.Path]::IsPathFullyQualified($cargo[0]) -or ![IO.Path]::IsPathFullyQualified($rustc[0]) -or
+                (Split-Path $cargo[0]) -cne (Split-Path $rustc[0])) {throw 'Pinned native compiler unavailable'}
+            $hostFacts=@(& $rustc[0] -vV)
+            if ($LASTEXITCODE -ne 0 -or $hostFacts -cnotcontains 'host: x86_64-pc-windows-msvc' -or
+                $hostFacts -cnotcontains 'release: 1.100.1') {throw 'Wrong native toolchain host'}
+            Write-Output 'windows_known_startup phase=native_tools state=passed'
+          } catch { Write-Output 'windows_known_startup phase=native_tools state=blocked'; throw 'Known Windows native tool check failed' }
+          Write-Output 'windows_known_startup phase=owned_fixture state=enter'
+          try {
+          $code=@'
+          use super::windows_owned_process::wait_windows_command_until;
+          use std::{
+              env,
+              io::{self, PipeWriter, Read, Write},
+              process::{Command, ExitStatus, Stdio},
+              sync::mpsc::{self, Receiver},
+              thread,
+              time::{Duration, Instant},
+          };
+
+          const FIXTURE: &str = "COCKPIT_WINDOWS_TAP_KNOWN_FIXTURE";
+
+          #[derive(Debug)]
+          struct Capture {
+              prefix: Vec<u8>,
+              omitted: bool,
+              eof: bool,
+          }
+
+          fn stream(limit: usize) -> io::Result<(PipeWriter, Receiver<Capture>)> {
+              let (mut reader, writer) = io::pipe()?;
+              let (send, receive) = mpsc::sync_channel(1);
+              thread::Builder::new().spawn(move || {
+                  let mut out = Capture {prefix:Vec::new(),omitted:false,eof:false};
+                  let mut bytes=[0_u8;4096];
+                  loop {
+                      match reader.read(&mut bytes) {
+                          Ok(0) => {out.eof=true;break;}
+                          Ok(n) => {
+                              let keep=limit.saturating_sub(out.prefix.len()).min(n);
+                              out.prefix.extend_from_slice(&bytes[..keep]);
+                              out.omitted|=keep<n;
+                          }
+                          Err(error) if error.kind()==io::ErrorKind::Interrupted => (),
+                          Err(_) => break,
+                      }
+                  }
+                  let _=send.send(out);
+              })?;
+              Ok((writer,receive))
+          }
+
+          struct Observation {
+              original: io::Result<ExitStatus>,
+              stdout: Option<Capture>,
+              stderr: Option<Capture>,
+          }
+
+          fn observed(
+              mut command: Command,
+              deadline: Instant,
+              receipt_deadline: Instant,
+              keep: usize,
+              lose_receipt: bool,
+          ) -> io::Result<Observation> {
+              let (out, stdout) = stream(keep)?;
+              let (err, stderr) = stream(keep)?;
+              command.stdout(Stdio::from(out)).stderr(Stdio::from(err));
+              let result=wait_windows_command_until(&mut command,deadline);
+              drop(command);
+              let left=||receipt_deadline.saturating_duration_since(Instant::now());
+              if lose_receipt {
+                  drop(stdout);
+                  drop(stderr);
+                  return Ok(Observation{original:result,stdout:None,stderr:None});
+              }
+              Ok(Observation{original:result,stdout:stdout.recv_timeout(left()).ok(),stderr:stderr.recv_timeout(left()).ok()})
+          }
+
+          fn process(mode: &str) -> Command {
+              let mut cmd=Command::new(env::current_exe().expect("test fixture binary"));
+              cmd.args(["--exact","windows_transport_known_fixture::fixture_process","--nocapture"]);
+              cmd.env(FIXTURE,mode);
+              cmd
+          }
+
+          #[test]
+          fn fixture_process() {
+              match env::var(FIXTURE).as_deref() {
+                  Ok("short") => {
+                      io::stdout().write_all(b"windows_known_short_stdout\n").unwrap();
+                      io::stderr().write_all(b"windows_known_short_stderr\n").unwrap();
+                      io::stdout().flush().unwrap();
+                      io::stderr().flush().unwrap();
+                      std::process::exit(101);
+                  }
+                  Ok("overflow") => {
+                      io::stdout().write_all(&[b'x';262_144]).unwrap();
+                      io::stderr().write_all(&[b'y';262_144]).unwrap();
+                      io::stdout().flush().unwrap();
+                      io::stderr().flush().unwrap();
+                      std::process::exit(101);
+                  }
+                  Ok("leader") => {
+                      let mut child=process("holder").spawn().expect("spawn known finite descendant");
+                      let _=child.wait().expect("wait for known descendant");
+                  }
+                  Ok("holder") => {
+                      println!("windows_known_descendant_owned_pipe_entered");
+                      io::stdout().flush().unwrap();
+                      thread::sleep(Duration::from_secs(30));
+                  }
+                  _ => (),
+              }
+          }
+
+          #[test]
+          fn native_known_failure_transport_preserves_stock_boundary() {
+              println!("windows_native_known_tap_v1 case=short event=enter");
+              let regular=||Instant::now()+Duration::from_secs(10);
+              let mut untreated=process("short");
+              untreated.stdout(Stdio::null()).stderr(Stdio::null());
+              let control=wait_windows_command_until(&mut untreated,regular()).expect("stock wait short process");
+              assert_eq!(control.code(),Some(101));
+              let short=observed(process("short"),regular(),regular(),1024,false).expect("short original and capture");
+              assert_eq!(short.original.unwrap().code(),control.code());
+              let stdout=short.stdout.unwrap();let stderr=short.stderr.unwrap();
+              assert!(stdout.eof&&stderr.eof&&!stdout.omitted&&!stderr.omitted);
+              assert!(stdout.prefix.windows(b"windows_known_short_stdout".len()).any(|x|x==b"windows_known_short_stdout"));
+              assert!(stderr.prefix.windows(b"windows_known_short_stderr".len()).any(|x|x==b"windows_known_short_stderr"));
+              println!("windows_native_known_tap_v1 case=short original_exit=101 eof=both");
+
+              println!("windows_native_known_tap_v1 case=overflow event=enter");
+              let overflow=observed(process("overflow"),regular(),regular(),1024,false).expect("bounded overflow still owned");
+              assert_eq!(overflow.original.unwrap().code(),control.code());
+              let stdout=overflow.stdout.unwrap();let stderr=overflow.stderr.unwrap();
+              assert!(stdout.eof&&stderr.eof&&stdout.omitted&&stderr.omitted);
+              assert_eq!(stdout.prefix.len(),1024);
+              assert_eq!(stderr.prefix.len(),1024);
+              println!("windows_native_known_tap_v1 case=overflow original_exit=101 eof=both omitted=both");
+
+              println!("windows_native_known_tap_v1 case=missing event=enter");
+              let gone=observed(process("short"),regular(),regular(),1024,true).expect("receipt deliberately withheld");
+              assert_eq!(gone.original.unwrap().code(),control.code());
+              assert!(gone.stdout.is_none()&&gone.stderr.is_none());
+              println!("windows_native_known_tap_v1 case=missing original_exit=101 evidence=missing");
+
+              println!("windows_native_known_tap_v1 case=owned_cut event=enter");
+              let start=Instant::now();
+              let stopped=observed(process("leader"),start+Duration::from_secs(4),start+Duration::from_secs(7),4096,false)
+                  .expect("read owned timeout and observer evidence");
+              assert_eq!(stopped.original.unwrap_err().kind(),io::ErrorKind::TimedOut);
+              let stdout=stopped.stdout.unwrap();let stderr=stopped.stderr.unwrap();
+              assert!(stdout.eof&&stderr.eof);
+              assert!(stdout.prefix.windows(b"windows_known_descendant_owned_pipe_entered".len()).any(|x|x==b"windows_known_descendant_owned_pipe_entered"));
+              assert!(start.elapsed()<Duration::from_secs(12),"known descendant natural exit was 30 seconds");
+              println!("windows_native_known_tap_v1 case=owned_cut original=deadline descendant_reached=true eof=both");
+          }
+          '@
+          $code=$code.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($code)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne $env:REVIEWED_FIXTURE_SHA) {throw 'Exact known fixture digest mismatch'}
+          $fixture=Join-Path (Split-Path $stockMain) 'windows_transport_known_fixture.rs'
+          $handle=[IO.File]::Open($fixture,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $handle.Write($bytes,0,$bytes.Length) } finally { $handle.Dispose() }
+          [IO.File]::AppendAllText([IO.Path]::GetFullPath($stockMain),"`n#[cfg(all(windows, test))]`nmod windows_transport_known_fixture;`n",[Text.UTF8Encoding]::new($false,$true))
+          Write-Output 'windows_known_startup phase=owned_fixture state=passed'
+          } catch { Write-Output 'windows_known_startup phase=owned_fixture state=blocked'; throw 'Known Windows fixture setup failed' }
+          $env:RUSTC=$rustc[0]
+          $env:RUSTFLAGS='-D warnings'
+          $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP 'win-known-transport-private-target'
+          $env:CARGO_INCREMENTAL='0'
+          $env:CARGO_PROFILE_TEST_DEBUG='0'
+          $ProgressPreference='SilentlyContinue'
+          Write-Output 'windows_known_control phase=locked_fetch event=enter'
+          $lines=@(& $cargo[0] fetch --locked --target x86_64-pc-windows-msvc --manifest-path $manifest 2>&1)
+          $fetch=$LASTEXITCODE
+          Write-Output "windows_known_control phase=locked_fetch event=leave exit=$fetch"
+          if ($fetch -ne 0) {exit $fetch}
+          $selector='windows_transport_known_fixture::native_known_failure_transport_preserves_stock_boundary'
+          Write-Output 'windows_known_control phase=exact_cargo event=enter'
+          $raw=@(& $cargo[0] test --locked --offline --manifest-path $manifest --bin cockpit-windows-suite-aggregate -- $selector --exact --nocapture 2>&1)
+          $code=$LASTEXITCODE
+          Write-Output "windows_known_control phase=exact_cargo event=leave exit=$code"
+          $lines=@($raw|ForEach-Object{[string]$_})
+          $known=@(
+            'windows_native_known_tap_v1 case=short event=enter',
+            'windows_native_known_tap_v1 case=short original_exit=101 eof=both',
+            'windows_native_known_tap_v1 case=overflow event=enter',
+            'windows_native_known_tap_v1 case=overflow original_exit=101 eof=both omitted=both',
+            'windows_native_known_tap_v1 case=missing event=enter',
+            'windows_native_known_tap_v1 case=missing original_exit=101 evidence=missing',
+            'windows_native_known_tap_v1 case=owned_cut event=enter',
+            'windows_native_known_tap_v1 case=owned_cut original=deadline descendant_reached=true eof=both'
+          )
+          $prefix="test $selector ... "
+          $observed=@(foreach ($line in $lines) {
+            if ($line.StartsWith($prefix,[StringComparison]::Ordinal)) {$line=$line.Substring($prefix.Length)}
+            if ($known -ccontains $line) {$line}
+          })
+          foreach ($line in $observed) {Write-Output $line}
+          if ($code -ne 0) {exit $code}
+          if ($observed.Count -ne $known.Count -or ($observed -join ',') -cne ($known -join ',') -or
+              @($lines|Where-Object {$_ -cmatch '^running 1 test$'}).Count -ne 1 -or
+              @($lines|Where-Object {$_ -cmatch '^test result: ok[.] 1 passed; 0 failed; 0 ignored;'}).Count -ne 1) {
+            throw 'Exact Windows control process produced incomplete evidence'
+          }
+          if ((Get-FileHash -LiteralPath $stockOwner -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STOCK_OWNER_SHA) {throw 'Original Job Object owner changed'}
+          Write-Output 'windows_known_control exact_native_control=passed count=1 release_evidence=false'
