@@ -1,28 +1,12 @@
-name: Release full tests (diagnostic only)
-run-name: Release tests only (x86_64-pc-windows-msvc)
+name: Mac cockpit repository library isolated comparison (diagnostic only)
 on:
   push:
     branches: [validation/release-native-20261217]
     paths: [.github/workflows/release-tests-temporary.yml]
 permissions:
   contents: read
-env:
-  APPROVED_REPO_ID: '1491922359'
-  APPROVED_OWNER_ID: '7902093'
-  RELEASE_TEST_BASE: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
-  RELEASE_TEST_HEAD: '69df80fa15438433dfd5718689d338da88d8ecd4'
-  RELEASE_TEST_TREE: '870c4821e285d6c6236538e4ffb22d2535af84cc'
-  RELEASE_TEST_MANIFEST: 'sha256:039265f8ccdaa91ee96649d66f54f7d74d279e0dd42787448d0481b4352a2574'
-  RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
-  RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
-  RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
-  RELEASE_TEST_WINDOWS_RELAY_SHA: '188abbd46739dde52a573a6b0eaf2e4808782b99b80157426ac945e639776369'
-  RELEASE_TEST_WINDOWS_CI_WORKFLOW: 'sha256:d2aa801fa16c5adab548a3b920852c2c7e831f0cfbd2a61818c4e827f700d8e6'
-  RELEASE_TEST_TARGET: 'x86_64-pc-windows-msvc'
-  APPROVED_PREVIOUS_TEMP_HEAD: 'ed04774f3adac69babdbbb4a44cd50d91cee9141'
-  RELEASE_TEST_JOB_MINUTES: '85'
 jobs:
-  release_tests:
+  repository_library_comparison:
     if: >-
       github.event_name == 'push' &&
       github.repository == 'xinglun/ai-cockpit-core' &&
@@ -30,816 +14,1014 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.workflow_sha == github.sha &&
-      github.event.before == 'ed04774f3adac69babdbbb4a44cd50d91cee9141' && !github.event.deleted &&
-      github.run_attempt == 1
-    name: Release tests only (x86_64-pc-windows-msvc)
-    runs-on: windows-2025
-    timeout-minutes: 85
-    defaults:
-      run:
-        shell: pwsh
+      github.run_attempt == '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        lane:
+          - { runner: macos-15, arch: ARM64, cpu: arm64, host: aarch64-apple-darwin }
+    runs-on: ${{ matrix.lane.runner }}
+    timeout-minutes: 135
+    env:
+      PRIOR: 'df6744c81761a03c73a186612dbd8cce6270ae64'
+      C: '69df80fa15438433dfd5718689d338da88d8ecd4'
+      TREE: '870c4821e285d6c6236538e4ffb22d2535af84cc'
+      B: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
     steps:
-      - name: Checkout immutable controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
+      - name: Arm reviewed Mac observation window
+        shell: bash
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          printf 'ARMED=%s\nEXPIRES=%s\n' "$now" "$((now+8040))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.workflow_sha }}
           path: controller
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout exact candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
+          lfs: false
+          submodules: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: ${{ github.repository }}
-          ref: ${{ env.RELEASE_TEST_HEAD }}
+          ref: ${{ env.C }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
-      - name: Install pinned native Rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+          lfs: false
+          submodules: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.100.1
-          components: rustfmt, clippy
-      - name: Prepare locked native test dependencies
+      - name: Observe only the newly built cockpit_repository library harness
+        working-directory: candidate
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          ARCH: ${{ matrix.lane.arch }}
+          CPU: ${{ matrix.lane.cpu }}
+          NATIVE: ${{ matrix.lane.host }}
+          OBS_LABELS: >-
+            a_missing_archive_is_a_safe_no_action_plan a_report_from_a_different_source_or_contract_is_not_reused
+            abbreviated_observation_requires_exactly_one_matching_object
+            abrupt_exit_before_close_is_pending_and_retry_completes
+            abrupt_exit_matrix_preserves_canonical_bytes_and_exact_primitive_retry absent_committed_page_is_not_an_empty_queue
+            absent_stage_uses_the_shared_task_default activation_history_timeout_before_spawn_retains_prior_execution_facts
+            activation_owner_can_read_its_uncommitted_start_transaction
+            active_query_cannot_fall_back_to_unbound_governance_reads
+            actual_dependency_graph_success_is_not_upstream_reuse_proof actual_sync_setup_failure_is_not_reported_as_success
+            actual_write_failure_cleans_temporary_data_and_fails
+            admitted_parent_identity_keeps_the_original_spawn_and_full_event_budget
+            admitted_verification_does_not_reopen_an_ordinary_preflight_decision
+            advisory_attempt_unavailable_preserves_verified_finish_but_not_missing_evidence
+            advisory_is_localized_and_never_changes_the_governance_signal already_started_outcome_read_keeps_its_precommit_view
+            amended_archive_accepts_only_the_exact_predecessor_and_successor_chain
+            amendment_fixture_without_committed_head_keeps_checkpoint_blocked
+            amendment_recovers_exactly_once_at_every_durable_boundary
+            amendment_review_projection_keeps_invalid_receipt_blocking_facts
+            amendment_review_projection_keeps_missing_receipt_blocking_facts
+            an_observed_node_slot_conflict_is_local_only_when_activity_is_excluded
+            an_out_of_scope_match_or_unknown_still_denies_membership archive_delivery_segments_reassemble_without_truncation
+            archive_install_failure_restores_prior_split_artifacts
+            archive_unavailable_usage_capture_rejects_post_plan_report_substitution
+            archived_finalization_status_distinguishes_held_history_from_ordinary_closeout
+            archived_unclosed_recommends_close_decision attached_checkout_reports_old_debt_and_new_sizes_without_blocking
+            audited_legacy_recipe_projection_pairs_keep_distinct_formats backfill_loses_authority_at_the_real_marker_rename
+            backfill_missing_generation_cannot_cross_first_commit_or_a_replaced_directory
+            backfill_process_interruption_keeps_v1_marker_atomic_and_reopens both_distinct_workers_are_required_to_release
+            bound_attempt_original_and_recovery_cuts_preserve_one_recording_without_running
+            bound_execution_result_survives_deferred_cleanup_but_is_not_reusable
+            bounded_encoder_keeps_exact_limit_and_never_truncates bytes_writer_rejects_the_wrong_guard_before_parsing_input
+            caller_input_fifo_is_rejected_without_blocking canonical_clean_comparison_discharge_keeps_exact_proof_boundaries
+            canonical_close_vocabulary_remains_explicit_and_finite
+            capture_preserves_index_and_worktree_separately_without_mutating_anything
+            captured_aggregate_requires_current_original_bytes_and_parent_identity
+            captured_direct_receipt_survives_input_path_deletion
+            captured_input_still_requires_current_identity_and_git_bindings
+            captured_parent_replacement_is_rejected_without_deleting_old_bytes
+            cargo_executable_case_variant_keeps_package_deadline_and_target_isolation
+            cargo_package_selection_uses_one_timeout_policy_without_changing_argv
+            cargo_package_selection_workspace_planner_preserves_transport_args
+            cargo_verification_defaults_to_checkout_specific_home_target_when_not_declared
+            cargo_verification_preserves_explicit_non_incremental_target
+            changed_close_stops_only_the_remaining_real_git_cleanup_effect
+            changed_contract_or_hidden_index_flags_never_reuse_review
+            changed_ordinary_contract_at_transport_refuses_without_sending
+            checkout_source_open_refuses_parent_directory_junctions
+            checkout_source_open_refuses_symlinks_and_does_not_block_on_fifo checks_archive_manifests_and_exact_record_bytes
+            ci_admission_archive_aggregate_expansion_and_node_claim_limits_are_not_ignored
+            ci_admission_archive_count_and_offsets_reject_before_decoder
+            ci_admission_archive_declared_expansion_and_ratio_are_checked_before_decoder
+            ci_admission_archive_duplicate_json_missing_records_and_producer_reuse_remain_rejected
+            ci_admission_archive_exact_manifest_inventory_and_member_digest_are_mandatory
+            ci_admission_archive_manifest_dto_is_strict_and_cannot_claim_authentication
+            ci_admission_archive_native_dto_preserves_current_wire_without_authentication
+            ci_admission_archive_native_failure_timeout_truncation_and_accounting_are_not_success
+            ci_admission_archive_paths_aliases_duplicates_and_special_files_are_rejected
+            ci_admission_archive_raw_limit_boundaries_need_no_large_allocation
+            ci_admission_archive_receipt_digest_and_identity_mismatch_are_rejected
+            ci_admission_archive_truncation_crc_and_directory_local_name_conflict_are_rejected
+            ci_admission_archive_valid_deflate_has_the_same_untrusted_semantics
+            ci_admission_archive_valid_stored_native_is_only_untrusted_structure
+            ci_admission_archive_wrong_digest_never_enters_decoder
+            ci_admission_archive_zip64_multidisk_encryption_and_method_are_unsupported
+            ci_admission_c16_portable_complete_forged_graph_and_source_flags_stay_unverified
+            ci_admission_c16_portable_duplicate_deep_keys_and_unknown_authority_fields_refuse
+            ci_admission_c16_portable_failed_claim_is_viewable_but_cannot_skip_work
+            ci_admission_c16_portable_inspection_needs_no_wi_or_execution_authority
+            ci_admission_c16_portable_plan_digest_binds_exact_input_and_runtime
+            ci_admission_c16_portable_view_rejects_nonregular_and_oversize_before_read
+            ci_admission_c18_portable_archive_binds_archive_and_exact_portable_byte_digests
+            ci_admission_c18_portable_archive_keeps_checked_zip_crc_offsets_descriptors_and_stream_end
+            ci_admission_c18_portable_archive_preserves_single_member_for_each_supported_encoding
+            ci_admission_c18_portable_archive_rejects_duplicate_json_and_invalid_native_semantics
+            ci_admission_c18_portable_archive_requires_only_the_exact_regular_root_member
+            ci_admission_c18_portable_archive_retains_raw_expansion_ratio_and_json_budgets
+            cleanup_discovery_incrementally_indexes_git_imported_archives
+            cleanup_recheck_binds_only_the_exact_current_retained_remote
+            cleanup_recheck_checkpoint_reopens_the_bound_item_and_never_completes_from_advertisement
+            cleanup_recheck_does_not_advance_past_a_successful_probe cleanup_recheck_does_not_wait_for_a_work_item_writer
+            cleanup_recheck_does_not_wait_for_another_scan_in_the_same_repository
+            cleanup_recheck_ignores_verified_and_active_items cleanup_recheck_pending_record_survives_an_independent_process
+            cleanup_recheck_pending_record_survives_store_reopen_without_claiming_deletion
+            cleanup_recheck_repeated_short_discovery_does_not_starve_archive_suffix
+            cleanup_recheck_runs_only_after_a_successful_checkpoint
+            cleanup_recheck_separates_missing_first_retained_receipt_from_blocked_local_binding
+            cleanup_recheck_shares_the_same_lock_across_linked_worktrees
+            cleanup_summary_lists_evidence_bound_objects_counts_reason_and_action_in_all_languages
+            close_projection_consumes_the_captured_final_report_after_path_replacement
+            closed_item_rejects_conditional_parity_without_a_validated_continuation
+            closed_item_rejects_stale_documentation_even_if_parity_is_missing
+            closeout_projection_only_ignores_exact_local_archive_observation
+            closeout_recovery_preflight_preserves_all_receipt_binding_checks
+            closeout_recovery_preflight_rejects_invalid_sidecars_without_payload_writes
+            closeout_recovery_preflight_rejects_sidecar_symlinks_without_following_them
+            closeout_recovery_receipt_race_after_preflight_still_preserves_pending_evidence
+            cockpit_config_byte_drift_after_prepare_forces_execution command_environment_changes_still_invalidate_exact_reuse
+            committed_activation_transition_is_readable_from_a_detached_clone_but_not_written_there
+            committed_inventory_reconstructs_sorted_blobs_and_rejects_added_or_changed_source
+            committed_profile_transition_must_match_rehashed_prepared_payload
+            comparison_combines_current_review_and_complete_clean_blob
+            composition_conflict_uses_owner_outcome_and_distinguishes_wait_from_handoff
+            composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads
+            composition_drift_never_appends_against_a_replaced_provider_registration
+            composition_seed_fails_closed_for_wrong_generation_duplicate_or_stale_registration
+            composition_seed_reads_one_fresh_projection_and_keeps_the_complete_outcome_set
+            composition_snapshot_accepts_exact_commit_bytes_but_not_a_tree_as_target
+            composition_snapshot_revalidation_rejects_any_registration_or_identity_drift
+            conditional_registration_requires_committed_earlier_work_item_identity
+            configured_budget_origin_cannot_be_replaced_or_dropped_and_no_draft_enrolls
+            consumed_retry_receipt_remains_valid_after_verification
+            continuous_new_pages_do_not_prevent_a_retry_of_old_candidates contract_bound_verification_receipt_child
+            controls_entrypoint_records_through_admission_without_test_pass coordination_lock_child_helper
+            corrupt_conflicting_or_nonregular_observations_never_fall_back_to_success crash_child
+            cross_wi_composition_effect_rechecks_identity_and_budget
+            current_archive_projection_does_not_consume_a_coherent_path_swap_after_outer_digest_checks
+            current_archive_projection_rejects_each_single_artifact_change_before_digest_checks
+            current_archive_projection_uses_the_captured_snapshot_when_each_file_is_swapped_after_outer_checks
+            current_scope_requires_each_participant_current_and_known
+            current_unrecognized_writer_is_not_historical_recipe_authority cursor_continues_at_page_and_offset_after_reopen
+            cursor_persists_across_independent_processes
+            cutoff_after_active_removal_requires_an_exact_protected_archive_settlement
+            cycles_fail_closed_and_raii_clears_failed_queries delayed_cleanup_git_fixture
+            delegated_pending_recovery_rechecks_current_policy_before_more_writes
+            delegated_scope_grant_refuses_protected_paths_without_writes
+            deleted_resolved_or_reintroduced_paths_cannot_keep_the_old_baseline deleted_test_has_no_manual_retirement_route
+            dependency_cycle_projection_walk_budget_does_not_repeat_shared_acyclic_paths
+            dependency_cycle_witness_is_real_and_only_reachable_consumers_are_blocked
+            depth_and_repeated_work_have_independent_query_budgets
+            detached_logical_retirement_rejects_forgery_scope_drift_and_invalid_wire
+            detached_logical_retirement_verifies_only_for_independent_trusted_host
+            detected_destination_addition_preserves_partial_recovery_and_user_file detects_file_and_candidate_set_drift
+            detects_type_and_symlink_target_drift different_work_item_locks_do_not_block_each_other
+            direct_malicious_literal_remains_finding dispatch_without_post_spawn_observation_holds_only_the_exact_node
+            docs_only_successor_scope_covers_the_three_language_projection
+            draft_regression_projects_the_gate_metadata_and_pending_clean_parity_row
+            drift_after_an_initial_fresh_plan_forces_a_real_execution_fallback duplicate_terminal_reply_is_not_ignored
+            durable_armed_claim_isolates_only_conflicts_and_outlives_the_parent_lock
+            durable_parent_fault_distinguishes_no_dispatch_from_unknown_execution
+            empty_home_still_gets_an_absolute_checkout_specific_cargo_target eof_cannot_replace_real_worker_exit
+            evidence_stages_execution_projection_does_not_satisfy_completion
+            evidence_stages_legacy_duplicate_requirement_is_not_silently_satisfied
+            evidence_stages_missing_final_is_allowed_but_supplied_corruption_is_not
+            evidence_stages_prerequisite_faults_remain_fail_closed
+            evidence_stages_supplied_pending_final_is_not_an_integrity_claim
+            evidence_stages_symlink_prerequisite_remains_rejected exact_archive_delta_compares_the_two_selected_commits
+            exact_declared_deadline_stops_authority_at_equality exact_object_export_spawns_outside_the_bound_source
+            exact_observation_is_idempotent_and_new_nonce_supersedes_without_rewriting_old
+            exact_paths_and_directory_prefix_patterns_keep_their_existing_meaning
+            exact_projection_intent_respects_exclusions_without_affecting_other_items
+            exact_receipt_replay_recovers_after_process_exit exact_record_is_consumed_by_both_gates_without_erasing_raw_finding
+            exact_review_inputs_use_the_current_contract_and_canonical_gate_plan
+            exact_reviewed_red_preflight_can_only_be_reevaluated
+            exact_unresolved_started_node_is_held_after_reentry_but_observation_remains_available
+            exclusions_omit_only_proven_empty_intersections executable_path_swap_cannot_change_the_bytes_that_are_executed
+            execution_checkpoint_fault_child explicit_full_capture_recovers_first_record_without_rerunning_verification
+            explicit_supersession_overrides_tied_attempt_digest_order
+            failed_parent_ancestor_also_blocks_a_reused_descendant_view
+            failed_recovery_preserves_installed_payload_for_safe_retry fifo_child
+            fifo_observation_is_rejected_without_waiting_for_a_peer
+            fifo_publication_conflict_is_bounded_and_cleans_temporary_data
+            file_size_report_localizes_blocking_and_unavailable_outcomes
+            file_size_report_localizes_status_and_limits_without_changing_facts
+            final_lifecycle_owner_releases_the_lock_with_a_duplicate_descriptor_still_open
+            finalization_projection_preserves_legacy_raw_reasons_without_claiming_an_error_type
+            finalization_recovery_actions_follow_classified_facts finish_parent_must_be_the_single_direct_predecessor
+            finish_preparation_preserves_native_report_and_event_identity
+            finish_process_projection_rejects_an_unbound_reaped_pid
+            finish_status_observes_real_writer_busy_without_wait_or_cross_item_blocking
+            finish_usage_reference_preserves_mixed_measured_and_estimated_totals
+            finite_activation_policy_rejects_plan_expansion_and_non_exact_csv
+            first_direct_recovery_preserves_classified_input_when_path_is_replaced
+            first_input_read_preserves_the_eight_mib_budget_and_specific_error
+            first_recovery_rejects_leaf_symlinks_without_following_them
+            first_verification_decides_before_publishing_its_receipt
+            fixed_core_budget_tracks_committed_identity_when_checkout_has_no_markers
+            foreign_checkout_cannot_read_an_uncommitted_activation_transaction
+            fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap
+            fresh_plan_with_persistent_executable_drift_executes_and_receipts_new_bytes
+            fresh_receipt_with_unchanged_summary_recovers_after_process_exit
+            github_v4_writer_binds_configured_project_and_exact_development_ref
+            gitlab_finalization_recomputes_post_merge_signed_verification
+            gitlab_finalization_requires_authorized_durable_evidence_at_the_work_item_writer
+            gitlab_v4_writer_uses_configured_upstream_develop_without_widening_authority
+            governance_controls_rechecks_current_admission_in_the_same_contended_call
+            held_finalization_core_rejects_a_different_work_item_guard held_guard_rejects_replaced_root_and_canonical_lock
+            historical_archive_authority_binds_scope_review_action_and_cutoff
+            historical_archive_authority_unavailable_has_no_finalization_command
+            historical_finalization_transition_is_parsed_once_per_observation
+            historical_first_projection_rejects_retry_or_non_admitted_preflight_without_writes
+            history_fifo_is_rejected_without_blocking history_reads_reject_windows_reparse_parent
+            hosted_active_observation_keeps_other_checkout_changes_out
+            hosted_handoff_resume_landing_uses_target_ref_not_review_head_ancestry
+            hosted_handoff_resume_registration_survives_reopen_without_replay_duplicates
+            hosted_handoff_resume_reopens_only_the_current_authorized_binding_without_archive
+            hosted_handoff_resume_replaces_only_exact_predecessor_without_new_page
+            hosted_handoff_resume_replays_after_payload_write_without_published_index
+            hosted_scan_lock_recovers_after_real_contention hosted_scan_lock_skips_expired_and_stops_on_error
+            human_renderer_preserves_blockers_and_unknowns_in_summary
+            immutable_writer_preserves_original_on_replay_and_conflict
+            implementation_digest_is_build_independent_and_source_sensitive incomplete_arrival_never_releases_either_worker
+            incomplete_backfill_leaves_live_lane_available_and_old_generation_visible
+            incomplete_protocol_cannot_hide_an_approved_migration_from_managed_entry
+            indexed_resolution_preserves_canonical_error_precedence injectable_lifecycle_clock_keeps_same_second_order_and_utc
+            injected_clock_drives_real_lifecycle_transitions_and_negative_wall_is_unknown
+            interrupted_first_verification_recovers_at_the_normal_entry interrupted_report_set_selects_one_complete_generation
+            interrupted_summary_write_recovers_only_identical_complete_receipt
+            invalid_captured_input_cannot_be_replaced_with_a_valid_receipt invalid_decision_is_visible_as_unknown
+            invalid_manifest_is_visible_to_relevant_work_without_inventing_a_plan
+            json_pointer_diagnostic_does_not_echo_untrusted_key_names_or_controls
+            json_projection_mismatch_reports_digests_and_safe_pointer_only json_scope_globs_are_not_treated_as_file_references
+            killed_lock_owner_releases_coordination_lock_and_registration_retry_reconciles_event
+            knowledge_scope_advice_ignores_reorder_redundancy_and_replay_without_losing_pending_change
+            knowledge_scope_advisory_failure_and_stale_review_do_not_rebase_scope
+            knowledge_scope_advisory_failure_does_not_block_native_amendment
+            knowledge_scope_only_preflight_write_failure_does_not_block_current_admission
+            known_composition_refusal_is_typed_and_preserves_the_exact_attempt
+            late_child_write_cannot_erase_parent_failure_or_fall_back_to_older_success
+            late_outcome_refresh_failure_restores_previous_generation_and_allows_native_retry
+            legacy_archive_outcome_uses_the_same_fixed_report_bytes_after_path_replacement
+            legacy_evidence_projection_rejects_current_schema_and_malformed_records
+            legacy_lane_rejects_each_current_task_outcome_marker_and_residual_artifact
+            local_inventory_reads_only_candidate_names_and_publishes_bounded_pages
+            local_owner_must_match_the_first_committed_activation_bytes
+            local_shared_clone_from_spaced_source_preserves_isolation lower_historical_json_read_cannot_follow_replaced_parent
+            macos_checkout_alias_proves_the_same_closed_archive_without_following_repo_links
+            malformed_historical_archive_digest_is_rejected_before_git_lookup
+            malformed_json_protocol_is_not_skipped_as_diagnostic_text
+            maps_declared_and_implicit_command_ids_without_losing_context
+            markdown_projection_mismatch_reports_first_line_and_digest_without_content marker_free_legacy_lane_remains_readable
+            material_request_digest_binds_finding_categories
+            material_review_amendment_anchor_requires_adjacent_unique_receipt_edges
+            material_review_amendment_chain_is_contiguous_from_receipt_to_current_contract
+            material_review_amendment_chain_rejects_duplicate_receipt_anchor
+            material_review_cuts_preserve_an_unjournaled_sidecar_and_a_committed_receipt
+            material_review_exact_terminal_retry_clears_only_its_bound_intent
+            material_review_initial_base_anchor_requires_a_unique_origin
+            material_review_receipt_chain_accepts_validated_activation_bridge
+            material_review_receipt_chain_rejects_tampered_activation_bindings material_review_recovery_cut_child
+            material_review_resumes_exact_intent_after_a_real_process_cut
+            merged_observation_is_distinct_and_the_same_observation_preserves_the_receipt
+            metadata_descendant_keeps_binding_but_unmatched_skip_does_not
+            migration_forward_refuses_unowned_historical_directory_without_publishing
+            migration_forward_rejects_unknown_plans_and_external_member_divergence
+            migration_publication_cutpoints_never_report_compatible_without_terminal_confirmation
+            migration_recovery_requires_the_original_approved_intent_and_published_pointer
+            mise_session_metadata_does_not_invalidate_exact_reuse missing_and_directory_inputs_preserve_reader_errors
+            missing_committed_core_manifest_is_advisory_and_never_skips_affected_pre_push_checks
+            missing_or_mismatched_evidence_is_unclassified missing_required_pending_registration_is_an_ordinary_failure
+            missing_work_item_directory_does_not_hide_missing_parity_pages
+            mixed_cleanup_unknown_records_preserve_observed_command_results
+            mixed_governance_cut_requires_the_expected_marker_contents
+            mixed_governance_exact_request_resumes_at_each_real_process_cut
+            mixed_governance_no_intent_cannot_claim_legacy_receipt_or_foreign_prefix
+            mixed_governance_pending_work_item_does_not_block_unrelated_controls_or_retirement
+            mixed_governance_publication_child mixed_governance_receipt_loss_restores_only_the_exact_incomplete_prefix
+            mixed_governance_revoked_caller_cannot_resume_receipt_only_state
+            modern_reopened_finish_recovers_after_required_verification
+            modified_racing_target_and_other_payloads_are_never_unlinked
+            moved_open_contract_rejection_leaves_registration_and_event_bytes_unchanged
+            native_archive_recovery_preserves_unexpected_staged_bytes_before_and_after_commit
+            native_archive_recovery_respects_withdrawal_before_and_after_commit
+            native_archive_restart_preserves_terminal_identity_when_recovery_is_interrupted
+            native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift
+            native_protected_archive_cannot_be_relabelled_as_origin_only
+            native_protected_archive_settlement_recovers_only_from_its_visible_plan
+            native_retirement_transaction_retries_each_persisted_boundary native_retry_summary_accepts_exact_active_states_only
+            native_source_coverage_runs_with_an_isolated_instrumented_build
+            native_superseded_archive_resumes_its_bound_publication natural_worker_exit_is_observed_and_reaped
+            no_positive_witness_for_ambiguous_removed_or_pattern_references
+            no_replace_publication_preserves_hardlink_symlink_and_directory_victims
+            non_cargo_verification_keeps_declared_environment
+            normal_lifecycle_receipts_bind_documentation_and_reject_missing_corrupt_or_foreign_records
+            obligation_enumeration_fails_closed_on_windows_reparse_directories
+            obligation_enumeration_has_a_directory_work_budget observation_binding_tamper_and_orphan_cleanup_are_rejected
+            observation_directory_replacement_is_not_a_successful_publication
+            observed_summary_or_parent_replacement_preserves_other_writers_state
+            occupied_writer_returns_a_scoped_retry_without_touching_the_held_work_item
+            omitted_skipped_failed_or_duplicate_results_cannot_supply_coverage
+            one_manifest_covers_two_exact_workspace_commands_but_no_forged_argv
+            one_query_cannot_validate_two_different_bytes_for_the_same_path
+            one_terminal_and_natural_eof_preserve_the_original_value only_optional_directory_absence_is_empty
+            only_the_protected_action_is_denied_when_enforcement_degrades
+            only_unreviewed_amendment_with_pending_retry_recovers_preflight
+            opened_active_directory_swap_back_is_rejected_without_timestamp_resolution
+            opened_active_directory_swap_back_race_is_rejected opened_active_directory_swap_cannot_redirect_contract_read
+            opened_directory_handles_prevent_swap_back_even_without_timestamp_resolution
+            optional_directory_rejects_symlink_and_fifo_without_opening_them
+            optional_reuse_cache_parent_replacement_keeps_the_open_read_subject
+            optional_reuse_cache_write_error_keeps_execution_and_existing_reuse
+            ordinary_cleanup_effect_rechecks_authority_per_operation_without_replaying
+            ordinary_cleanup_git_proof_cannot_outlive_inherited_budget_or_start_after_expiry
+            ordinary_close_and_existing_v1_recovery_keep_legacy_semantics_and_bytes
+            ordinary_finalize_replay_preserves_the_first_canonical_bytes
+            ordinary_finish_changed_owned_pending_is_invalidated_without_replaying_or_moving_evidence
+            ordinary_finish_rechecks_real_policy_deadline_before_summary_visibility
+            ordinary_finish_recovers_late_process_exit_and_retires_before_replacement
+            ordinary_finish_refuses_every_changed_inspected_predecessor_without_adoption
+            ordinary_impact_keeps_rules_review_required_and_unrelated_docs_narrow
+            ordinary_record_accepts_root_alias_but_rejects_escaping_and_linked_records
+            original_wire_budget_is_checked_before_parsing original_wire_rejects_duplicate_keys_at_every_depth
+            original_wire_rejects_trailing_and_malformed_input outcome_assembly_registers_event_stream_drift
+            outcome_assembly_rejects_a_symlinked_active_contract
+            outcome_assembly_retries_once_after_deterministic_record_change outcome_assembly_stops_after_bounded_record_changes
+            outcome_catalog_continuous_writes_stay_unknown_with_recheck
+            outcome_catalog_does_not_discard_malformed_committed_child outcome_catalog_rechecks_child_published_after_listing
+            outcome_verification_uses_event_bound_bytes_and_digest_bound_contract
+            oversized_diagnostics_are_explicit_publication_failures_without_truncation
+            oversized_parent_identity_is_rejected_before_the_spawn_boundary oversized_ready_is_rejected_instead_of_deserialized
+            owned_child_fixture parallel_historical_checkouts_own_distinct_directories
+            parent_replacement_after_lock_open_cannot_redirect_store_writes
+            parent_replacement_before_or_after_link_is_rejected_without_rollback
+            partial_eof_and_invalid_utf8_are_not_diagnostics_or_empty_success
+            pause_committed_after_initial_admission_blocks_the_process_start_boundary
+            pending_amendment_review_stays_human_required_during_preflight_recovery
+            per_item_status_keeps_outcome_on_the_same_dirty_observation per_item_status_keeps_outcome_on_the_same_observation
+            pinned_cargo_execution_preserves_inherited_target_directory pinned_repository_root_rejects_windows_reparse_alias
+            policy_effective_date_applies_at_the_exact_contract_timestamp
+            post_merge_closeout_keeps_ordinary_delivery_and_provider_finalization_separate
+            post_merge_layout_absent_projection_rejects_existing_pages_parity_and_active_refs
+            post_merge_layout_historical_checkout_pins_byte_preserving_git_configuration
+            post_merge_layout_merge_proof_rejects_wrong_base_extra_content_and_conflict
+            post_merge_layout_nested_checkout_uses_local_paths_with_spaces
+            post_merge_layout_preserves_existing_short_linked_source
+            post_merge_layout_recipe_comparison_accepts_only_platform_line_endings
+            post_merge_layout_recipe_projection_keeps_the_writer_boundary_narrow
+            post_merge_layout_refuses_unbound_historical_object_alternate
+            post_merge_observation_keeps_both_history_reasons_distinct_from_identity_mismatch
+            post_merge_sync_archive_stage_preserves_cutoff_bound_embedded_report_bytes
+            post_merge_sync_archive_stage_rejects_policy_removal_before_finish
+            post_merge_sync_archive_stage_requires_exact_normalized_finish_bytes
+            post_merge_sync_current_archive_must_match_the_selected_archive_commit
+            post_merge_sync_docs_projection_accepts_pending_archive_and_rejects_other_row_changes
+            post_merge_sync_document_projection_preserves_pending_state
+            post_merge_sync_finish_attempt_preserves_spawned_observer_failure_without_exit_code
+            post_merge_sync_finish_attempt_preserves_success_with_truncated_output
+            post_merge_sync_finish_attempt_rejects_passed_non_reused_result_without_execution_record
+            post_merge_sync_finish_attempt_rejects_passed_record_with_nonzero_exit_code
+            post_merge_sync_finish_attempts_bind_contract_snapshot_runtime_and_receipt
+            post_merge_sync_finish_checkpoint_accepts_native_states_without_claiming_success
+            post_merge_sync_finish_checkpoint_rejects_resealed_identity_and_header_forgery
+            post_merge_sync_finish_checkpoint_rejects_resealed_state_and_receipt_forgery
+            post_merge_sync_finish_history_accepts_native_diagnostic_checkpoint_commits
+            post_merge_sync_finish_history_accepts_only_append_only_attempt_commits
+            post_merge_sync_finish_history_rejects_even_reverted_intermediate_product_changes
+            post_merge_sync_historical_json_is_read_from_the_committed_revision
+            post_merge_sync_legacy_archive_stage_normalizes_embedded_report_references
+            post_merge_sync_requires_imported_provider_assurance_without_upgrading_evidence
+            postcommit_reporting_error_preserves_close_marker_for_read_only_recheck
+            postcommit_status_read_failure_reports_commit_without_unlinking_marker
+            pre_push_checks_are_planned_from_registered_impact_inputs
+            pre_push_plan_uses_real_git_changes_and_detects_source_drift
+            preexisting_payload_deleted_before_commit_cannot_leave_close_marker
+            preflight_rechecks_current_admission_in_the_same_contended_call
+            prepared_candidate_retry_hint_needs_exact_nonadvisory_facts
+            prepared_checkpoint_without_current_authority_never_offers_automatic_retry
+            prepared_start_blocked_projection_keeps_preflight_actions
+            prepared_start_preserves_committed_checkpoint_when_status_is_unavailable
+            prepared_start_with_readable_status_preserves_normal_admission
+            present_recovery_reads_only_bounded_regular_repository_sources
+            present_recovery_refuses_both_leaf_and_parent_symlinks
+            private_hook_is_one_shot_and_restores_its_predecessor_on_unwind
+            private_transaction_directory_installs_and_reopens_without_replacing_records
+            probe_summary_adds_only_recorded_evidence_to_all_human_views
+            process_exit_selects_only_committed_verification_outcomes
+            production_attachment_advertises_coordination_and_parallel
+            profile_transition_retries_exactly_once_after_durable_interruptions
+            project_config_byte_drift_after_prepare_forces_execution
+            projection_policy_rejects_unknown_renderer_and_cross_work_item
+            public_finalization_waits_for_the_same_work_item_lifecycle_lock
+            public_help_preparation_appears_from_scope_before_any_command_changes publication_child
+            publication_conflict_keeps_existing_bytes_and_fails
+            publication_failure_retains_in_memory_facts_and_never_claims_durable_unknown
+            publication_rejects_changed_topology_without_granting_or_erasing_a_slot
+            publication_rejects_windows_reparse_parent_before_any_write
+            publish_outcome_observes_consumer_registered_before_locked_append
+            published_conditional_ledger_is_valid_during_review_and_after_resource_close
+            quality_snapshot_metadata_diff_does_not_invalidate_exact_source_review
+            query_pins_root_identity_before_its_first_payload_read query_rejects_same_byte_parent_directory_replacement
+            read_only_status_confirms_archive_or_retirement_when_final_response_was_lost
+            ready_diagnostic_lines_cannot_restart_the_absolute_deadline real_pipe_terminal_requires_natural_eof
+            real_pipe_terminal_then_eof_keeps_exact_json reaped_pid_never_authorizes_late_cleanup_signals
+            receipt_next_action_is_executable_and_retained_action_is_non_destructive
+            recipe_projection_rejects_unsupported_production_and_writer_syntax
+            record_resource_finalization_accepts_tempdir_bound_initial_contract
+            record_resource_finalization_accepts_tempdir_bound_schema_v3_history
+            recording_inventory_excludes_own_later_writes_without_changing_final_identity
+            recording_inventory_never_masks_source_drift_or_unknown_identity
+            recovered_close_is_not_projected_closed_after_only_receipt_disappears
+            recovered_close_is_not_projected_closed_after_payload_disappears
+            recovery_payload_publication_is_immutable_and_replay_safe recovery_rejection_diagnostics_are_bounded
+            recovery_rejection_diagnostics_are_bounded_for_rejected_projection
+            refused_finish_without_verification_still_admits_first_verification
+            registered_provider_requires_committed_verification rejects_stale_revoked_or_mismatched_verification_admission
+            relative_paths_reject_aliases_and_explicit_size_budgets renderer_is_driven_by_in_memory_facts_for_missing_decision
+            renderer_preserves_valid_decision_and_assurance reobserve_action_is_executable_and_repository_bound
+            repeated_prepared_preflight_blockers_exhaust_only_this_work_item replaced_evidence_during_publish_is_not_a_success
+            replaced_lock_fifo_is_rejected_without_blocking replaced_repository_root_cannot_redirect_a_read
+            reports_invalid_registry_without_accepting_unsupported_fields
+            request_binding_accepts_native_resource_binding_before_first_amendment
+            request_binding_rejects_a_rehashed_discontinuous_contract_chain
+            request_binding_rejects_unreviewed_or_otherwise_changed_resource_bridge
+            request_cache_deduplicates_initial_reads_but_refreshes_at_boundary
+            required_origin_and_receipt_reject_invalid_bindings_without_fallback
+            required_proof_loss_before_close_preserves_partial_recovery_and_retry required_recovery_proofs_reject_symlinks
+            requirements_recompute_without_adding_unrelated_documentation
+            resource_binding_after_checkpointed_amendment_keeps_chain_continuous
+            resource_binding_idempotent_replay_rejects_tampered_contract
+            resource_binding_pending_rejects_wrong_pr_without_mutation
+            resource_binding_preserves_existing_capabilities_in_zero_history
+            resource_binding_recovers_after_commitmarked_interruption
+            resource_binding_recovers_after_contract_write_interruption resource_binding_recovers_after_prepared_interruption
+            resource_binding_recovers_after_summaryprojected_interruption
+            resource_binding_rejects_before_finish_without_writing resource_binding_rejects_forged_initial_preflight_digest
+            resource_binding_rejects_forged_preflight_summary_and_review
+            resource_binding_rejects_forged_review_with_matching_new_receipt
+            resource_binding_rejects_invalid_runtime_before_any_write resource_binding_rejects_later_committed_forged_receipt
+            resource_binding_rejects_malformed_before_edit_without_writing
+            resource_binding_rejects_malformed_checkpoint_before_any_write
+            resource_binding_rejects_new_review_without_new_preflight resource_binding_rejects_rehashed_forged_owner_review
+            resource_binding_rejects_unreviewed_predecessor resource_binding_requires_committed_owner_review
+            resource_binding_uncheckpointed_same_context_replay_preserves_history
+            resource_binding_zero_history_requires_new_review resource_facts_are_read_once_and_reused_by_boundary_digests
+            resource_preflight_new_source_gets_new_proof
+            resource_preflight_proof_identity_includes_snapshot_when_raw_decision_matches
+            resource_preflight_proof_reuses_committed_bytes_in_another_checkout resource_retry_recovers_after_commitmarked
+            resource_retry_recovers_after_contract_write resource_retry_recovers_after_prepared
+            resource_retry_recovers_after_summaryprojected resource_retry_rejects_tampered_retry_binding_after_interruption
+            resource_retry_rejects_unrelated_predecessor_even_with_marker
+            restart_before_any_receiver_call_still_keeps_the_irreversible_claim
+            retry_accepts_partial_unbound_projection_but_rejects_partial_bound_finish
+            retry_decision_process_exit_and_resubmission retry_preparation_preserves_state_on_ordinary_precondition_changes
+            retryable_failure_does_not_displace_protective_attempt_observations
+            review_regression_ascii_case_alias_remains_a_canonical_obligation
+            review_regression_io_failures_after_second_canonical_report_unknown_and_preserve_both
+            review_regression_named_predecessor_cannot_waive_invalid_obligation
+            review_regression_resealed_foreign_scope_cannot_hide_invalid_obligation
+            reviewed_count_does_not_discharge_unknown_or_injection revoked_task_cannot_spawn_the_cache_drift_fallback
+            runtime_capability_delta_keeps_inherited_caps_but_never_grants_or_removes_them
+            runtime_error_before_commit_preserves_partial_files_and_retry_completes
+            same_green_summary_does_not_bypass_current_material_review_gate
+            saved_success_then_each_parent_failure_stays_unknown_in_both_consumers
+            schema_v2_deleted_requires_branch_worktree_and_gitdir_absence schema_v2_first_root_must_be_retained
+            schema_v2_retained_requires_exact_local_worktree_identity
+            schema_v3_absent_docs_rejects_page_at_actual_m1_first_parent
+            schema_v3_combined_absent_accepts_self_contained_lifecycle
+            schema_v3_combined_finish_semantics_rejects_resealed_artifacts
+            schema_v3_delegated_provider_base_mismatch_is_rejected_from_raw_bytes
+            schema_v3_layout_rejects_resealed_archive_tamper_foreign_paths_and_attempt_loss
+            schema_v3_layout_rejects_wrong_m1_parent_bindings_and_tampered_tree
+            schema_v3_same_green_finish_requires_valid_material schema_v3_separate_projected_accepts_complete_lifecycle
+            schema_v4_deleted_head_revalidates_retained_remote_observation
+            schema_v4_deleted_transition_preserves_source_selectors_and_appends_remote_selector
+            schema_v4_rejects_source_sync_observation_selector_role_swap
+            schema_v4_requires_explicit_versioned_observation_selectors_and_keeps_v3_closed
+            schema_v4_uses_the_selected_corrected_observation_when_raw_digest_is_ambiguous
+            scope_observation_incomplete_never_becomes_pass_and_keeps_visible_local_paths
+            selected_decision_tree_path_uses_git_separators_and_rejects_other_directories
+            shared_assurance_projection_disables_project_rules_when_execution_downgrades
+            signed_dispatch_is_exact_and_never_counts_as_an_attempt_or_terminal_result
+            signed_dispatch_reader_requires_bounded_exact_regular_committed_json
+            signed_dispatch_stage_accepts_only_the_natively_attested_finish_artifact
+            single_component_filename_pattern_matches_exact_digest_receipts
+            single_component_filename_pattern_rejects_foreign_or_mismatched_paths
+            source_change_during_recovery_preserves_pending_destination_writes
+            staged_page_without_published_marker_is_neither_visible_nor_a_gap
+            stale_authority_handoff_returns_cause_and_remediation_without_request_content
+            stale_backfill_writer_cannot_publish_after_snapshot_aba stalled_composition_target_git_fixture
+            stalled_composition_target_git_is_bounded_and_releases_shared_phase star_is_limited_to_one_path_component
+            status_preserves_originals_and_reports_committed_archive_after_withdrawal
+            strict_classification_rejects_duplicate_keys_unknown_fields_and_malformed_json
+            strict_delegated_reopen_neutral_target_exact_resume_and_drift
+            strict_reopen_preserves_archive_when_captured_artifact_changes_after_final_readback
+            submission_gate_requires_the_same_wi_to_update_a_removed_declared_critical_path
+            successor_publication_process_exit_and_resubmission
+            successor_replay_recovers_an_early_receipt_without_false_success
+            superseded_history_is_not_rendered_as_current_failure
+            supervisor_registration_staging_name_is_portable_without_changing_the_receipt_name
+            supported_retry_restores_each_required_proof_and_accepts_a_recovered_source
+            swap_back_during_registration_leaves_registration_and_event_bytes_unchanged symlink_receipt_cannot_authorize_review
+            synthetic_archive_manifest_rejects_identity_paths_and_close_boundary_tampering
+            synthetic_fixed_outcome_digest_selects_only_the_bound_legacy_receipt
+            synthetic_legacy_markdown_versions_keep_exact_byte_shapes synthetic_retirement_child
+            tampered_receipt_and_later_source_change_remain_blocking
+            tampered_recovery_receipt_cannot_omit_missing_archived_payload terminal_reply_without_natural_eof_is_not_success
+            tied_verification_observations_do_not_claim_a_latest_failed_attempt
+            timezone_handoff_rejects_lifecycle_drift_between_guard_and_audit_read
+            trusted_activation_custody_does_not_retrofit_no_history_or_task_policy
+            trusted_activation_custody_recovers_each_exact_durable_prefix
+            two_legitimate_children_share_one_durable_send_even_if_the_reply_is_lost
+            typed_causes_do_not_turn_missing_or_invalid_evidence_into_reviewable_syntax
+            unchanged_identity_reuses_candidate_after_post_prepare_barrier
+            unfenced_verification_records_stay_out_of_git_inventory
+            unknown_composition_without_supervisor_receipt_does_not_offer_tracking
+            unknown_only_prepare_refuses_before_launching_supervisor
+            unknown_renderer_diagnostic_bounds_and_escapes_untrusted_metadata
+            unread_request_expires_in_the_shared_writer_without_a_reader_thread
+            unrelated_code_scope_does_not_require_documentation_projection
+            unrelated_out_of_scope_prefix_does_not_block_receipt_membership
+            unrelated_request_does_not_finish_a_pending_amendment unresolved_receipt_waits_without_authorizing_a_retry
+            unsafe_or_unsupported_patterns_remain_unknown unsupported_historical_material_has_no_finalization_command
+            unterminated_oversized_frame_fails_without_waiting_for_eof
+            validated_receipt_projection_classifies_deleted_retained_and_unknown_without_guessing
+            verification_restart_admission_timeout_wait_rejects_unconfirmed_or_conflicting_custody
+            verified_execution_and_cleanup_are_distinct_and_reused_zero_spawn_is_not_refused
+            verified_resource_archive_in_a_pull_request_awaits_finalization
+            wall_elapsed_includes_wait_and_rejects_clock_rollback windows_mixed_case_explicit_cargo_target_takes_precedence
+            windows_rename_refusal_code_matrix
+            withdrawn_parallel_acquire_keeps_a_real_pending_generation_and_the_original_recovery_boundary
+            withdrawn_protected_archive_cannot_settle_its_private_journal
+            writer_measurement_distinguishes_held_lock_from_uncontended_acquisition
+            zero_spawn_unknown_and_other_failures_are_not_a_known_pre_execution_refusal
         run: |
-          if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
-            throw 'Wrong reviewed repository or owner'
+          set -euo pipefail
+          export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+          test "$GITHUB_REPOSITORY_ID/$GITHUB_ACTOR_ID" = 1491922359/7902093
+          test "$RUNNER_OS/$RUNNER_ARCH" = "macOS/$ARCH"
+          [[ "$GITHUB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$ARMED" =~ ^[1-9][0-9]{9}$ && "$EXPIRES" =~ ^[1-9][0-9]{9}$ ]]
+          now="$(date +%s)"
+          (( ARMED <= now && now < EXPIRES && EXPIRES == ARMED + 8040 ))
+          test "$BEFORE" = "$PRIOR"
+          test "$AFTER" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$(git -C ../controller rev-list --parents -n 1 HEAD)" = "$GITHUB_WORKFLOW_SHA $PRIOR"
+          git -C ../controller merge-base --is-ancestor "$C" "$GITHUB_WORKFLOW_SHA"
+          test "$(git -C ../controller diff --name-only "$PRIOR" HEAD)" = .github/workflows/release-tests-temporary.yml
+          test "$(git -C ../controller diff --no-renames --name-status "$C" HEAD)" = $'A\t.github/workflows/release-tests-temporary.yml'
+          test -z "$(git -C ../controller status --porcelain --untracked-files=all)"
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          fence() {
+            test "$(git rev-parse HEAD)" = "$C" &&
+            test "$(git rev-parse HEAD^{tree})" = "$TREE" &&
+            git merge-base --is-ancestor "$B" HEAD &&
+            test -z "$(git status --porcelain --untracked-files=all)" &&
+            shasum -a 256 -c >/dev/null <<'PINS'
+          039265f8ccdaa91ee96649d66f54f7d74d279e0dd42787448d0481b4352a2574  tests/ci/repository_gate_manifest.json
+          fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85  Cargo.lock
+          PINS
           }
-          $controller = Join-Path $env:GITHUB_WORKSPACE 'controller'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
-          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
-          if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
-          $null = New-Item -ItemType Directory -Path $pinsRoot
-          foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp','suite')) {
-            $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
-          }
-          function Resolve-RunnerApplication([string]$Name) {
-            $application = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
-            if ($null -eq $application -or ![IO.Path]::IsPathFullyQualified($application.Source) -or ![IO.File]::Exists($application.Source)) {
-              throw "Missing native runner application: $Name"
-            }
-            return ([IO.FileInfo]::new($application.Source)).FullName
-          }
-          function Read-PinnedNativePath([string]$Exe, [string[]]$Arguments) {
-            $rows = @(& $Exe @Arguments)
-            if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($rows[0])) {
-              throw "Pinned Rust path observation failed: $($Arguments -join ' ')"
-            }
-            return [IO.Path]::GetFullPath($rows[0])
-          }
-          $git = Resolve-RunnerApplication 'git'
-          if ($env:RUNNER_OS -ceq 'macOS') {
-            $selectedGit = [IO.FileInfo]::new($git)
-            $gitWasAlias = $null -ne $selectedGit.LinkTarget
-            $gitFile = if ($gitWasAlias) { $selectedGit.ResolveLinkTarget($true) } else { $selectedGit }
-            if ($null -eq $gitFile -or ![IO.Path]::IsPathFullyQualified($gitFile.FullName) -or
-                ![IO.File]::Exists($gitFile.FullName) -or $null -ne $gitFile.LinkTarget) {
-              throw 'Selected Mac Git did not resolve to an independent regular file'
-            }
-            for ($parent = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($gitFile.FullName)); $null -ne $parent; $parent = $parent.Parent) {
-              if ($null -ne $parent.LinkTarget) { throw 'Selected Mac Git retains a linked parent directory' }
-            }
-            $git = $gitFile.FullName
-            foreach ($untrustedRoot in @($controller,$source,$pinsRoot)) {
-              $bound = [IO.Path]::GetFullPath($untrustedRoot) + [IO.Path]::DirectorySeparatorChar
-              if ($git.StartsWith($bound,[StringComparison]::Ordinal)) { throw 'Selected Mac Git is inside a checkout or runner scratch' }
-            }
-            Write-Output "release_tests_mac_git_identity selected_was_alias=$($gitWasAlias.ToString().ToLowerInvariant()) independent_file=true"
-          }
-          $rustup = Resolve-RunnerApplication 'rustup'
-          $cargo = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','cargo')
-          $rustc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustc')
-          $rustdoc = Read-PinnedNativePath $rustup @('which','--toolchain','1.100.1','rustdoc')
-          if (![IO.File]::Exists($cargo) -or ![IO.File]::Exists($rustc) -or ![IO.File]::Exists($rustdoc)) { throw 'Pinned Cargo, rustc or rustdoc file missing' }
-          $sysroot = [IO.DirectoryInfo]::new((Read-PinnedNativePath $rustc @('--print','sysroot')))
-          $toolchains = $sysroot.Parent
-          $pathComparison = if ($env:RUNNER_OS -ceq 'Windows') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-          $toolchainBin = [IO.Path]::Combine($sysroot.FullName,'bin')
-          if (!$sysroot.Exists -or $null -eq $toolchains -or $toolchains.Name -cne 'toolchains' -or $null -eq $toolchains.Parent -or !$toolchains.Parent.Exists -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($cargo), $toolchainBin, $pathComparison) -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($rustc), $toolchainBin, $pathComparison) -or
-              ![string]::Equals([IO.Path]::GetDirectoryName($rustdoc), $toolchainBin, $pathComparison)) {
-            throw 'Pinned Rust binaries do not share the observed rustup toolchain sysroot'
-          }
-          $toolchainHome = $toolchains.Parent.FullName
-          if ($env:RUSTUP_HOME -and ![string]::Equals([IO.Path]::GetFullPath($env:RUSTUP_HOME), $toolchainHome, $pathComparison)) {
-            throw 'Pin-derived rustup home disagrees with the installed action environment'
-          }
-          $gitSHA = (Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant()
-          $cargoSHA = (Get-FileHash -LiteralPath $cargo -Algorithm SHA256).Hash.ToLowerInvariant()
-          $rustcSHA = (Get-FileHash -LiteralPath $rustc -Algorithm SHA256).Hash.ToLowerInvariant()
-          $rustdocSHA = (Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant()
-          $docVersion = (& $rustdoc --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0 -or $docVersion -cnotmatch '^rustdoc 1\.100\.1 ') { throw 'Installed rustdoc does not match the existing Rust 1.100.1 pin' }
-          $rustVersion = (& $rustc --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $cargoVersion = (& $cargo --version | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0 -or $rustVersion -cnotmatch '^rustc 1\.100\.1 ' -or $cargoVersion -cnotmatch '^cargo 1\.100\.1 ') {
-            throw 'Installed native tools do not match the existing Rust 1.100.1 pin'
-          }
-          $boundedMinutes = [int]$env:RELEASE_TEST_JOB_MINUTES
-          if ($boundedMinutes -lt 1 -or $boundedMinutes -gt 120) { throw 'Missing reviewed job time budget' }
-          $expires = [DateTimeOffset]::UtcNow.AddMinutes($boundedMinutes).ToUnixTimeSeconds()
-          $nativeHost = (& $rustc -vV | Select-String '^host: ').Line
-          if ($LASTEXITCODE -ne 0 -or $nativeHost -cne "host: $env:RELEASE_TEST_TARGET") { throw 'Runner compiler host is not the exact reviewed target' }
-          $checkoutW = ((& $git -C $controller rev-parse --verify HEAD) -join '').Trim()
-          $checkoutC = ((& $git -C $source rev-parse --verify HEAD) -join '').Trim()
-          $treeC = ((& $git -C $source rev-parse --verify 'HEAD^{tree}') -join '').Trim()
-          $oldTip = $env:APPROVED_PREVIOUS_TEMP_HEAD
-          if ($oldTip -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing previously observed temporary branch tip' }
-          $parents = (& $git -C $controller show -s --format=%P $checkoutW)
-          if ($LASTEXITCODE -ne 0 -or $parents -cne "$checkoutC $oldTip" -or $oldTip -ceq $checkoutW -or $oldTip -ceq $checkoutC) {
-            throw 'Reviewed W must be an exact fast-forward two-parent diagnostic carrier'
-          }
-          $changes = @(& $git -C $controller diff --no-ext-diff --name-status $checkoutC $checkoutW --)
-          if ($LASTEXITCODE -ne 0 -or
-              $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -ceq $checkoutC -or
-              $checkoutC -cne $env:RELEASE_TEST_HEAD -or $treeC -cne $env:RELEASE_TEST_TREE -or
-              $changes.Count -ne 1 -or $changes[0] -cne "A`t.github/workflows/release-tests-temporary.yml") {
-            throw 'W must differ from the detached candidate C only by the reviewed workflow'
-          }
-          & $git -C $source symbolic-ref --quiet HEAD
-          if ($LASTEXITCODE -ne 1) { throw 'Candidate C was not checked out detached' }
-          & $git -C $source merge-base --is-ancestor $env:RELEASE_TEST_BASE $checkoutC
-          if ($LASTEXITCODE -ne 0) { throw 'Reviewed B is not an ancestor of C' }
-          foreach ($pair in @(
-            @('tests/ci/repository_gate_manifest.json', $env:RELEASE_TEST_MANIFEST),
-            @('Cargo.lock', $env:RELEASE_TEST_LOCK),
-            @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
-            @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
-          )) {
-            $expected = $pair[1]
-            $file = $pair[0]
-            $live = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $file) -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($expected -cnotmatch '^sha256:[0-9a-f]{64}$') { throw "Missing reviewed source SHA-256: $file" }
-            if ($live -cne $expected) { throw "Wrong reviewed source input: $file (expected $expected, observed $live)" }
-          }
-          $env:CARGO_HOME = Join-Path $pinsRoot 'cargo-home'
-          $env:CARGO_TARGET_DIR = Join-Path $pinsRoot 'build'
-          $env:RUSTC = $rustc
-          $env:RUSTDOC = $rustdoc
-          $env:RUSTUP_AUTO_INSTALL = '0'
-          $env:PATH = $toolchainBin + [IO.Path]::PathSeparator + $env:PATH
-          & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path (Join-Path $controller 'Cargo.toml')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-cli --bin ai-cockpit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $sourceOwnerSHA = ''
-          if ($env:RELEASE_TEST_TARGET -ceq 'x86_64-unknown-linux-gnu') {
-            & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-cli --bin cockpit-release-tests-owner
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $sourceOwnerSHA = (Get-FileHash -LiteralPath (Join-Path $pinsRoot 'build/release/cockpit-release-tests-owner') -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
-          $artifactManifestRelative = 'tests/ci/gate-plan-artifact/Cargo.toml'
-          $artifactManifest = Join-Path $source $artifactManifestRelative
-          $buildArtifactTools = $env:RUNNER_OS -ceq 'macOS' -or $env:RUNNER_OS -ceq 'Windows' -or $env:RELEASE_TEST_TARGET -ceq 'x86_64-unknown-linux-gnu'
-          $registered = Get-Content -LiteralPath (Join-Path $source 'tests/ci/repository_gate_manifest.json') -Raw | ConvertFrom-Json
-          $nativePlatform = $env:RUNNER_OS.ToLowerInvariant()
-          $nativeWorkspace = @($registered.gates | Where-Object {
-            $gate = $_
-            $native = @($gate.nativeEvidence | Where-Object { $_.platform -ceq $nativePlatform }).Count -gt 0
-            $command = @($gate.command)
-            if (!$native -or $command.Count -lt 2 -or $command[0] -cne 'cargo' -or $command[1] -cne 'test') { return $false }
-            for ($index = 2; $index -lt $command.Count -and $command[$index] -cne '--'; $index++) {
-              if ($command[$index] -ceq "--manifest-path=$artifactManifestRelative" -or
-                  ($command[$index] -ceq '--manifest-path' -and $index + 1 -lt $command.Count -and $command[$index + 1] -ceq $artifactManifestRelative)) { return $true }
-            }
-            return $false
-          }).Count -gt 0
-          if ($buildArtifactTools -or $nativeWorkspace) {
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK state=started"
-            & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path $artifactManifest
-            $fetchResult = $LASTEXITCODE
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK exit=$fetchResult"
-            if ($fetchResult -ne 0) { exit $fetchResult }
-            foreach ($pin in @(
-              @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
-              @($artifactManifestRelative, $env:RELEASE_TEST_ARTIFACT_MANIFEST)
-            )) {
-              $observed = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $pin[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($observed -cne $pin[1]) { throw 'Independent artifact workspace files changed during locked fetch' }
-            }
-          }
-          if ($buildArtifactTools) {
-            $artifactTargets = if ($env:RUNNER_OS -ceq 'macOS') {
-              @('--bin','cockpit-ci-build-warning-runner','--bin','cockpit-macos-cargo-child-observer','--bin','cockpit-macos-cargo-observation-plan','--bin','cockpit-macos-rustdoc-population')
-            } elseif ($env:RUNNER_OS -ceq 'Windows') {
-              @('--bin','cockpit-ci-build-warning-runner','--bin','cockpit-windows-suite-aggregate')
-            } else {
-              @('--bin','cockpit-hci-formal')
-            }
-            & $cargo build --locked --offline --release --manifest-path $artifactManifest @artifactTargets
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          if ($env:RUNNER_OS -ceq 'macOS') {
-            & $rustc --edition=2024 -D warnings (Join-Path $controller 'tests/ci/workflow-tools.rs') -o (Join-Path $pinsRoot 'build/release/ci-workflow-tools')
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          if ($env:RELEASE_TEST_TARGET -ceq 'x86_64-unknown-linux-gnu') {
-            & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-verification --bin cockpit-runtime-shadow-policy
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $roleOwner = Join-Path $pinsRoot 'role-owner'
-            & /usr/bin/install -d -m 0700 $roleOwner
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $role = Join-Path $roleOwner 'source-role'
-            $env:GIT_CONFIG_NOSYSTEM = '1'
-            $env:GIT_CONFIG_GLOBAL = '/dev/null'
-            $env:GIT_NO_LAZY_FETCH = '1'
-            & $git -C $roleOwner -c protocol.allow=never -c protocol.file.allow=always clone --quiet --local --no-hardlinks --no-checkout --no-tags --reject-shallow '--template=' -- $source $role
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & /bin/chmod 0700 $role
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $git -C $role remote remove origin
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $git -C $role -c core.hooksPath=/dev/null -c core.fsmonitor=false checkout --quiet --detach $checkoutC
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            foreach ($path in @('.git/objects/info/alternates','.git/objects/info/http-alternates','.git/config.worktree','.git/commondir')) {
-              if (Test-Path -LiteralPath (Join-Path $role $path)) { throw 'Source role has foreign Git configuration or object storage' }
-            }
-            $roleGitConfigSHA = (Get-FileHash -LiteralPath (Join-Path $role '.git/config') -Algorithm SHA256).Hash.ToLowerInvariant()
-            $shadowSHA = (Get-FileHash -LiteralPath (Join-Path $pinsRoot 'build/release/cockpit-runtime-shadow-policy') -Algorithm SHA256).Hash.ToLowerInvariant()
-          } else { $role = ''; $roleGitConfigSHA = ''; $shadowSHA = '' }
-          if ($env:RELEASE_TEST_TARGET -ceq 'x86_64-unknown-linux-gnu') {
-            $proof = Join-Path $pinsRoot 'build/release/cockpit-hci-formal'
-            $proofRoot = Join-Path $pinsRoot 'proof'
-            & /usr/bin/install -d -m 0700 $proofRoot
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $prepOutput = & $proof --stage-release-tests-proof-tools $proofRoot $expires
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $prep = $prepOutput | ConvertFrom-Json
-            $proofToolNames = @('verus','z3','proofCargo','proofRustc')
-            if ($prep.kind -cne 'release_tests_prepared_proof_tools' -or $prep.providerVerified -or $prep.formalAcceptance -or
-                $prep.toolRoot -cne $proofRoot -or $prep.tools.Count -ne $proofToolNames.Count) { throw 'Unmatched pinned proof tool staging receipt' }
-            $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            foreach ($tool in $prep.tools) {
-              if (!$seen.Add($tool.id) -or $proofToolNames -cnotcontains $tool.id -or
-                  ('sha256:' + (Get-FileHash -LiteralPath $tool.path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $tool.sha256) {
-                throw 'Unapproved Verus/solver/private proof toolchain pin'
-              }
-            }
-          }
-          $extension = if ($env:RUNNER_OS -ceq 'Windows') { '.exe' } else { '' }
-          $buildBin = Join-Path $pinsRoot 'build/release'
-          $runtimeSHA = (Get-FileHash -LiteralPath (Join-Path $buildBin "ai-cockpit$extension") -Algorithm SHA256).Hash.ToLowerInvariant()
-          $hardenedTools = if ($env:RUNNER_OS -ceq 'macOS') {
-            @('ci-workflow-tools','cockpit-ci-build-warning-runner','cockpit-macos-cargo-child-observer','cockpit-macos-cargo-observation-plan','cockpit-macos-rustdoc-population')
-          } elseif ($env:RUNNER_OS -ceq 'Windows') {
-            @('cockpit-windows-suite-aggregate.exe','cockpit-ci-build-warning-runner.exe')
-          } else { @() }
-          $suiteSHA = ($hardenedTools | ForEach-Object {
-            (Get-FileHash -LiteralPath (Join-Path $buildBin $_) -Algorithm SHA256).Hash.ToLowerInvariant()
-          }) -join ','
-          if ($env:RELEASE_TEST_TARGET -ceq 'x86_64-unknown-linux-gnu') {
-            $formalSHA = (Get-FileHash -LiteralPath (Join-Path $buildBin 'cockpit-hci-formal') -Algorithm SHA256).Hash.ToLowerInvariant()
-            $proofReceipt = Join-Path $pinsRoot 'proof-tools.json'
-            $prep | ConvertTo-Json -Depth 8 -Compress | Out-File -FilePath $proofReceipt -Encoding utf8NoBOM
-            $proofReceiptSHA = (Get-FileHash -LiteralPath $proofReceipt -Algorithm SHA256).Hash.ToLowerInvariant()
-          } else { $formalSHA = ''; $proofReceiptSHA = '' }
-          $windowsCiPath = Join-Path (Join-Path (Join-Path $controller '.github') 'workflows') 'ci.yml'
-          $windowsCiSHA = 'sha256:' + (Get-FileHash -LiteralPath $windowsCiPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($windowsCiSHA -cne $env:RELEASE_TEST_WINDOWS_CI_WORKFLOW) {
-            throw 'Reviewed Windows CI workflow does not match the exact candidate blob'
-          }
-          $executionTools = Join-Path $pinsRoot 'build/release'
-          @(
-            "REVIEWED_RELEASE_RUNTIME_DIR=$executionTools",
-            "REVIEWED_RELEASE_GIT=$git",
-            "REVIEWED_RELEASE_CARGO=$cargo",
-            "REVIEWED_RELEASE_RUSTC=$rustc", "REVIEWED_RELEASE_RUSTDOC=$rustdoc",
-            "REVIEWED_RELEASE_RUSTUP_HOME=$toolchainHome",
-            "STAGED_RELEASE_GIT_SHA=$gitSHA", "STAGED_RELEASE_CARGO_SHA=$cargoSHA",
-            "STAGED_RELEASE_RUSTC_SHA=$rustcSHA", "STAGED_RELEASE_RUSTDOC_SHA=$rustdocSHA",
-            "STAGED_RELEASE_RUNTIME_SHA=$runtimeSHA",
-            "STAGED_RELEASE_SUITE_SHA=$suiteSHA", "STAGED_RELEASE_FORMAL_SHA=$formalSHA",
-            "STAGED_WINDOWS_CI_SHA=$windowsCiSHA", "STAGED_RELEASE_EXPIRES=$expires", "STAGED_PROOF_RECEIPT_SHA=$proofReceiptSHA", "STAGED_RELEASE_ROLE=$role",
-            "STAGED_RELEASE_ROLE_CONFIG_SHA=$roleGitConfigSHA", "STAGED_RELEASE_SHADOW_SHA=$shadowSHA", "STAGED_SOURCE_OWNER_SHA=$sourceOwnerSHA"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Stage bounded Windows observation relay
-        run: |
-          $relayRoot=Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
-          $relayPath=Join-Path $relayRoot 'observed-windows-stock.ps1'
-          $rootItem=Get-Item -LiteralPath $relayRoot
-          if (!$rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Windows relay requires the existing private stage root'
-          }
-          $relay=@'
-          function Read-ReviewedWindowsStockIndex {
-            param([hashtable]$Index,[string]$Base,[string]$Candidate,[string]$Tree,[string]$Manifest,
-                  [string]$Lock,[string[]]$CommittedWindowsGateIds)
-            if ($Index.schemaVersion -ne 1 -or $Index.kind -cne 'release_tests_native_index' -or
-                $Index.identityClass -cne 'local_plan_only' -or
-                $Index.providerVerified -isnot [bool] -or $Index.providerVerified -cne $false -or
-                $Index.formalAcceptance -isnot [bool] -or $Index.formalAcceptance -cne $false -or
-                $Index.complete -isnot [bool] -or $Index.complete -cne $false -or
-                $Index.base -cne $Base -or $Index.head -cne $Candidate -or $Index.tree -cne $Tree -or
-                $Index.target -cne 'x86_64-pc-windows-msvc' -or $Index.manifestDigest -cne $Manifest -or
-                $Index.lockDigest -cne $Lock -or $Index.gatePlanDigest -cnotmatch '^sha256:[0-9a-f]{64}$') {
-              throw 'Windows native index custody rejected'
-            }
-            $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            foreach ($row in $Index.registeredRows) {
-              if ($row.id -cnotmatch '^[a-z0-9_]{1,72}$' -or $row.producer -cne 'registered_native_gate' -or
-                  !$ids.Add([string]$row.id) -or $CommittedWindowsGateIds -cnotcontains $row.id) {
-                throw 'Windows native index gate rejected'
-              }
-            }
-            if ($ids.Count -ne 5 -or $CommittedWindowsGateIds.Count -ne 5 -or
-                @($CommittedWindowsGateIds | Where-Object { !$ids.Contains($_) }).Count -ne 0) {
-              throw 'Windows native index does not contain every committed native Gate'
-            }
-            return @($Index.registeredRows | ForEach-Object { [string]$_.id })
-          }
-
-          function Read-ReviewedWindowsStockEvidence {
-            param([string]$Captured,[string]$Candidate,[string]$Tree,[string[]]$GateIds,
-                  [string]$Call,[Nullable[int]]$OwnerExit,[bool]$StockReceiptBound,[hashtable]$VerifiedSuiteRoster,[string]$ExpectedGateCommand)
-            $result = [ordered]@{ call=$Call; ownerExit=$OwnerExit; failure=$null;
-              state='unknown'; evidence='not_received'; observed='unknown'; rows=@() }
-            if ($Candidate -cnotmatch '^[0-9a-f]{40}$' -or $Tree -cnotmatch '^[0-9a-f]{40}$' -or
-                ($Call -cne 'native-suite' -and $GateIds -cnotcontains $Call)) {
-              $result.evidence='identity_rejected'; return [pscustomobject]$result
-            }
-            if ($null -ne $OwnerExit -and $OwnerExit -ne 0) { $result.state='failed' }
-            if (!$Captured -or $Captured.Length -gt 65536 -or !$Captured.EndsWith("`n")) {
-              return [pscustomobject]$result
-            }
-            $rowPrefix = '^(release_tests_windows_(progress|check_binding|observation|gate_owner|gate_child)_v1|release_tests_windows_failure_v2) '
-            $rows = @($Captured -split '\r?\n' | Where-Object { $_ -cmatch $rowPrefix })
-            if ($rows.Count -gt 64) { $result.evidence='frame_rejected'; return [pscustomobject]$result }
-            $firstFailure = '^release_tests_windows_failure_v2 (phase=(source_before|scratch|schedule|source_after|cleanup)|role=(boundaries|repository-library-lifecycle|repository-library-remaining) check=([0-9]|1[0-4]) name="[A-Za-z0-9_., -]{1,96}") reason=(rejected|deadline|io|exit) exit=([0-9]{1,5}|unknown) cleanup=unknown$'
-            $failureRows = @($rows | Where-Object { $_ -cmatch $firstFailure })
-            if ($Call -ceq 'native-suite' -and $null -ne $OwnerExit -and $OwnerExit -ne 0 -and $failureRows.Count -eq 1) {
-              $result.failure=$failureRows[0]
-            }
-            $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            $good = [Collections.Generic.List[string]]::new()
-            $subject = "candidate=$Candidate tree=$Tree target=x86_64-pc-windows-msvc"
-            $safeStatus = '(entered|passed|child_nonzero|timeout|deadline|io|rejected|evidence_missing|unknown|not_started)'
-            $phase = '(scope|source-before|scratch|schedule|source-after|cleanup|role-boundaries|role-repository-library-lifecycle|role-repository-library-remaining|check-([0-9]|1[0-4]))'
-            $role = '(role-boundaries|role-repository-library-lifecycle|role-repository-library-remaining)'
-            $exit = '(none|unknown|-?[0-9]{1,10})'
-            $done = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            $entries = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            $rosterMatches=$null -ne $VerifiedSuiteRoster -and $VerifiedSuiteRoster.Count -eq 15
-            $inventory = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            $suiteFailureSeen=$false
-            $suiteSummary = $false; $gateDone = $false; $gateChild = $false; $gateEnter = $false; $gateRejected=$false; $gateObserved='unknown'
-            $expectedGateCommandValid=$ExpectedGateCommand -cmatch '^sha256:[0-9a-f]{64}$'
-            foreach ($row in $rows) {
-              $key = $null
-              if ($row.Length -gt 512) { $result.evidence='frame_rejected'; return [pscustomobject]$result }
-              if ($Call -ceq 'native-suite' -and $row -cmatch "^release_tests_windows_progress_v1 $subject id=(?<phase>$phase) event=(?<event>enter|leave|inventory) state=(?<state>$safeStatus) ms=[0-9]{1,7} exit=(?<code>$exit) formal=false$") {
-                $name=$Matches.phase; $event=$Matches.event; $state=$Matches.state; $key="progress:$name`:$event"
-                if (($event -ceq 'enter' -and ($state -cne 'entered' -or $Matches.code -cne 'none' -or $inventory.Contains($name))) -or
-                    ($event -ceq 'leave' -and (!$entries.Contains($name) -or $inventory.Contains($name))) -or
-                    ($event -ceq 'inventory' -and ($entries.Contains($name) -or $state -cnotin @('not_started','unknown','evidence_missing') -or $Matches.code -cne 'none')) -or
-                    ($state -ceq 'entered' -and $event -cne 'enter') -or
-                    ($state -ceq 'passed' -and ($event -cne 'leave' -or $Matches.code -cne '0'))) {
-                  $result.evidence='frame_rejected'; return [pscustomobject]$result
-                }
-                if ($event -ceq 'enter') { $null = $entries.Add($name) }
-                if ($event -ceq 'inventory') { $null = $inventory.Add($name) }
-                if ($event -ceq 'leave' -and $state -ceq 'passed') { $null = $done.Add($name) }
-              } elseif ($Call -ceq 'native-suite' -and $row -cmatch "^release_tests_windows_check_binding_v1 $subject role=(?<role>$role) check=(?<ordinal>[0-9]|1[0-4]) command=(?<command>sha256:[0-9a-f]{64}) formal=false$") {
-                $key="binding:$($Matches.ordinal)"
-                $expected = if ($null -ne $VerifiedSuiteRoster) { $VerifiedSuiteRoster[[int]$Matches.ordinal] } else { $null }
-                $rosterMatches = $rosterMatches -and $null -ne $expected -and
-                  $expected.role -ceq $Matches.role -and $expected.command -ceq $Matches.command
-              } elseif ($Call -ceq 'native-suite' -and $row -cmatch "^release_tests_windows_observation_v1 $subject state=(?<state>complete|incomplete) roles=(?<nrole>[0-3]) checks=(?<ncheck>[0-9]|1[0-5]) expected_roles=3 expected_checks=15 formal=false$") {
-                $key='suite-terminal'; $suiteSummary=$Matches.state -ceq 'complete' -and $Matches.nrole -ceq '3' -and $Matches.ncheck -ceq '15'
-              } elseif ($Call -ceq 'native-suite' -and $row -cmatch $firstFailure) {
-                $key='first-stock-failure'; $suiteFailureSeen=$true
-              } elseif ($Call -cne 'native-suite' -and $row -cmatch "^release_tests_windows_gate_owner_v1 $subject gate=$Call event=(?<event>enter|leave) state=(?<state>entered|child_evidence_accepted|not_accepted) elapsed_ms=[0-9]{1,7} formal=false$") {
-                $key="gate-owner:$($Matches.event)"
-                if ($Matches.event -ceq 'leave' -and !$gateEnter) {
-                  $result.evidence='frame_rejected'; return [pscustomobject]$result
-                }
-                $gateRejected=$gateRejected -or ($Matches.event -ceq 'leave' -and $Matches.state -ceq 'not_accepted')
-                $gateDone=$gateDone -or ($Matches.event -ceq 'leave' -and $Matches.state -ceq 'child_evidence_accepted')
-                $gateEnter=$gateEnter -or ($Matches.event -ceq 'enter' -and $Matches.state -ceq 'entered')
-              } elseif ($Call -cne 'native-suite' -and $row -cmatch "^release_tests_windows_gate_child_v1 $subject gate=$Call command=(?<command>sha256:[0-9a-f]{64}) spawned=(?<spawned>true|false|unknown) observed=(?<observed>passed|child_nonzero|unknown) elapsed_ms=[0-9]{1,7} exit=(?<exit>unknown|-?[0-9]{1,10}) timeout=(?<timeout>true|false|unknown) cleanup=(?<cleanup>uncertain|not_reported|unknown) capture=(?<capture>complete|incomplete|unknown) formal=false$") {
-                $key='gate-child'
-                if (!$gateEnter -or $gateDone -or $gateRejected) {
-                  $result.evidence='frame_rejected'; return [pscustomobject]$result
-                }
-                if ($StockReceiptBound -and (!$expectedGateCommandValid -or
-                    $Matches.command -cne $ExpectedGateCommand)) {
-                  $result.evidence='command_binding_rejected'; return [pscustomobject]$result
-                }
-                if ($Matches.spawned -ceq 'true') { $gateObserved=$Matches.observed }
-                $gateChild=$Matches.spawned -ceq 'true' -and $Matches.observed -ceq 'passed' -and
-                  $Matches.exit -ceq '0' -and $Matches.timeout -ceq 'false' -and
-                  $Matches.cleanup -ceq 'not_reported' -and $Matches.capture -ceq 'complete'
-              }
-              if (!$key -or !$ids.Add($key)) {
-                $result.evidence='frame_rejected'; return [pscustomobject]$result
-              }
-              $null = $good.Add($row)
-            }
-            $result.rows=$good.ToArray()
-            if ($Call -cne 'native-suite' -and $gateEnter) {
-              $result.observed=if ($gateObserved -ceq 'child_nonzero') {'child_nonzero'} elseif ($gateRejected) {'owner_not_accepted'} elseif ($gateDone -and $gateObserved -ceq 'passed') {'child_passed'} else {'entered'}
-            }
-            if ($null -eq $OwnerExit) {
-              $result.evidence='owner_exit_unobserved'; return [pscustomobject]$result
-            }
-            if ($OwnerExit -ne 0) {
-              $result.state='failed'; $result.evidence='bound_partial'; return [pscustomobject]$result
-            }
-            if ($Call -ceq 'native-suite') {
-              $required = @('source-before','scratch','schedule','source-after','cleanup',
-                            'role-boundaries','role-repository-library-lifecycle','role-repository-library-remaining') +
-                @(0..14 | ForEach-Object { "check-$_" })
-              $enough = $rosterMatches -and $suiteSummary -and !$result.failure -and !$suiteFailureSeen -and
-                @($required | Where-Object { !$done.Contains($_) -or !$entries.Contains($_) }).Count -eq 0 -and
-                @(0..14 | Where-Object { !$ids.Contains("binding:$_") }).Count -eq 0
-            } else {
-              $enough = $gateEnter -and $gateDone -and $gateChild
-            }
-            if ($enough -and $StockReceiptBound) { $result.state='passed'; $result.evidence='complete' }
-            else { $result.evidence='missing_terminal_or_stock_receipt' }
-            return [pscustomobject]$result
-          }
-
-          function Merge-ReviewedWindowsStockCalls {
-            param([string[]]$GateIds,[hashtable]$Observed,[string[]]$ProvenUnstarted)
-            $outcomes = @(
-              foreach($subject in ($GateIds + @('native-suite'))) {
-                if ($Observed.ContainsKey($subject)) {
-                  if ($Observed[$subject].call -ceq $subject) { $Observed[$subject] }
-                  else { [pscustomobject]@{call=$subject;state='unknown';evidence='crossed_call'} }
-                }
-                elseif ($ProvenUnstarted -ccontains $subject) { [pscustomobject]@{call=$subject;state='not_started';evidence='owner_sequencer'} }
-                else { [pscustomobject]@{call=$subject;state='unknown';evidence='missing_terminal'} }
-              }
-            )
-            return [pscustomobject]@{ outcomes=$outcomes; complete=($outcomes.Count -eq 6 -and @($outcomes | Where-Object state -ceq 'passed').Count -eq 6) }
-          }
-
-
-          function Read-ReviewedStockSuiteRoster {
-            param([hashtable]$BoundIndex)
-            $roster=@{}
-            foreach($row in $BoundIndex.windowsSuiteChecks) {
-              if ($row.ordinal -isnot [long] -and $row.ordinal -isnot [int]) { throw 'Windows roster ordinal rejected' }
-              if ($row.ordinal -lt 0 -or $row.ordinal -gt 14 -or $roster.ContainsKey([int]$row.ordinal) -or
-                  $row.role -cnotmatch '^role-(boundaries|repository-library-lifecycle|repository-library-remaining)$' -or
-                  $row.command -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Windows roster row rejected' }
-              $roster[[int]$row.ordinal]=@{role=$row.role;command=$row.command}
-            }
-            if ($roster.Count -ne 15) { throw 'Windows roster incomplete' }
-            return $roster
-          }
-
-          function Read-ReviewedWindowsStockAll {
-            param([hashtable]$Index,[string[]]$Ids,[hashtable]$Roster,[string]$Captured,
-                  [Nullable[int]]$StockOwnerExit,[hashtable]$StockTerminal)
-            $suite='native-suite'
-            $allObserved=@{}
-            $commonFields=@('base','head','tree','target','lockDigest')
-            $digest='^sha256:[0-9a-f]{64}$'
-            $isLocal = {param($r) $null -ne $r -and $r.complete -is [bool] -and !$r.complete -and
-              $r.formalAcceptance -is [bool] -and !$r.formalAcceptance -and $r.providerVerified -is [bool] -and !$r.providerVerified }
-            $sameFields = { param($r,$fields) @($fields | Where-Object {$r[$_] -cne $Index[$_]}).Count -eq 0 }
-            $idsEqual = { param($a) ($a.Count -eq 5 -and ($a -join ',') -ceq ($Ids -join ',')) }
-            $stockBound=$false; $commands=@{}
-            if ($null -ne $StockOwnerExit -and $StockOwnerExit -eq 0 -and
-                (&$isLocal $StockTerminal) -and $StockTerminal.kind -ceq 'release_tests_native_lane_component' -and
-                $StockTerminal.schemaVersion -eq 1 -and $StockTerminal.identityClass -ceq 'local_observed_children' -and
-                $StockTerminal.requiredNativeTestsObserved -is [bool] -and $StockTerminal.requiredNativeTestsObserved -and
-                (&$sameFields $StockTerminal ($commonFields+@('manifestDigest','gatePlanDigest'))) -and
-                (&$idsEqual $StockTerminal.requiredNativeGateIds) -and $StockTerminal.observedNativeGates.Count -eq 5) {
-              $native=$StockTerminal.nativeSuite; $s=$native.terminal
-              $stockBound=(&$isLocal $native) -and (&$sameFields $native $commonFields) -and
-                (&$idsEqual $native.requiredNativeGateIds) -and $native.kind -ceq 'release_tests_native_diagnostic_component' -and
-                $native.identityClass -ceq 'local_observed_child' -and $null -eq $native.gate -and
-                $s.class -ceq 'local_existing_native_suite_observation' -and $s.suite -ceq 'windows_native_suites' -and
-                $s.terminalDigest -cmatch $digest -and $s.directExit -eq 0
-              for($i=0;$i -lt $Ids.Count;$i++) {
-                $seen=$StockTerminal.observedNativeGates[$i]; $g=$seen.observation; $t=$g.terminal
-                $commands[$Ids[$i]]=$t.commandDigest
-                $expectedClass=if ($Ids[$i] -ceq 'workspace_clippy') {'local_registered_native_clippy_observation'} else {'local_registered_native_cargo_observation'}
-                $stockBound=$stockBound -and $seen.id -ceq $Ids[$i] -and $g.gate -ceq $Ids[$i] -and (&$isLocal $g) -and
-                  $g.kind -ceq 'release_tests_native_diagnostic_component' -and $g.identityClass -ceq 'local_observed_child' -and
-                  (&$sameFields $g $commonFields) -and (&$idsEqual $g.requiredNativeGateIds) -and
-                  $t.class -ceq $expectedClass -and $t.gateId -ceq $Ids[$i] -and $t.source -ceq $Index.head -and
-                  $t.sourceTree -ceq $Index.tree -and $t.target -ceq $Index.target -and $t.manifestDigest -ceq $Index.manifestDigest -and
-                  $t.fullReleaseRouteDigest -ceq $Index.gatePlanDigest -and $t.commandDigest -cmatch $digest
-              }
-            }
-            $globalScope=$Captured -and $Captured.Length -le 65536 -and $Captured.EndsWith("`n")
-            $rows=@()
-            if ($globalScope) {
-              $rows=@($Captured -split '\r?\n' | Where-Object {$_ -cmatch '^release_tests_windows_'})
-              if ($rows.Count -gt 80 -or @($rows|Where-Object {$_.Length -gt 512}).Count) {$globalScope=$false}
-            }
-            $seenRows=@{}
-            if ($globalScope) {
-              foreach($r in $rows) {
-                if ($r -cmatch '^release_tests_windows_(gate_owner|gate_child)_v1 candidate=[0-9a-f]{40} tree=[0-9a-f]{40} target=x86_64-pc-windows-msvc gate=(?<id>[a-z0-9_]{1,72}) ') {
-                  $k=$Matches.id; if ($Ids -cnotcontains $k) {$globalScope=$false; break}
-                } elseif ($r -cmatch '^release_tests_windows_(progress_v1|check_binding_v1|observation_v1|failure_v2) ') {$k=$suite}
-                else {$globalScope=$false; break}
-                $seenRows[$k]=@($seenRows[$k]|Where-Object {$_})+@($r)
-              }
-            }
-            foreach($call in (@($suite)+$Ids)) {
-              $capture=if ($globalScope -and $seenRows[$call]) { ($seenRows[$call] -join "`n")+"`n" } else { '' }
-              # A stock lane successful terminal certifies its owned child; there is no independent CLI exit on a red lane.
-              $effectiveOwner=if ($stockBound -and $globalScope) {0} else {$null}
-              $allObserved[$call]=Read-ReviewedWindowsStockEvidence $capture $Index.head $Index.tree $Ids $call $effectiveOwner ($stockBound -and $globalScope) $Roster $commands[$call]
-            }
-            $ordered=@($suite)+$Ids
-            $complete=$stockBound -and $globalScope -and @($ordered | Where-Object {$allObserved[$_].state -cne 'passed'}).Count -eq 0
-            $first=@()
-            if ($null -ne $StockOwnerExit -and $StockOwnerExit -ne 0 -and $Captured -and $Captured.Length -le 65536) {
-              $first=@($Captured -split '\r?\n' | Where-Object {
-                $_ -cmatch '^release_tests_windows_failure_v2 (phase=(source_before|scratch|schedule|source_after|cleanup)|role=(boundaries|repository-library-lifecycle|repository-library-remaining) check=([0-9]|1[0-4]) name="[A-Za-z0-9_., -]{1,96}") reason=(rejected|deadline|io|exit) exit=([0-9]{1,5}|unknown) cleanup=unknown$'
-              })
-              if ($first.Count -ne 1) {$first=@()}
-              if ($globalScope) {
-                if ($first.Count -eq 1 -and @($Ids | Where-Object {$seenRows[$_]}).Count -eq 0 -and
-                    $allObserved[$suite].rows -ccontains $first[0]) {
-                  $allObserved[$suite].observed='owner_nonzero'
-                  foreach($id in $Ids) {$allObserved[$id].state='not_started';$allObserved[$id].evidence='stock_suite_stopped_before_gates'}
-                } elseif ($first.Count -eq 0) {
-                  $stops=@(for($j=0;$j -lt $Ids.Count;$j++) {
-                    if ($allObserved[$Ids[$j]].observed -cin @('child_nonzero','owner_not_accepted') -and
-                        @($allObserved[$Ids[$j]].rows | Where-Object {$_ -cmatch ' event=leave state=not_accepted '}).Count -eq 1) {$j}
-                  })
-                  if ($stops.Count -eq 1 -and $stops[0] -lt ($Ids.Count-1)) {
-                    $later=@($Ids[($stops[0]+1)..($Ids.Count-1)])
-                    if (@($later | Where-Object {$seenRows[$_]}).Count -eq 0) {
-                      foreach($id in $later) {$allObserved[$id].state='not_started';$allObserved[$id].evidence='stock_gate_stopped_before_call'}
-                    }
-                  }
-                }
-              }
-            }
-            $state=if ($null -ne $StockOwnerExit -and $StockOwnerExit -ne 0) {'failed'} elseif($complete){'passed'} else {'unknown'}
-            return [pscustomobject]@{state=$state;stockOwnerExit=$StockOwnerExit;complete=$complete;
-              firstStockFailure=$first;calls=@($ordered | ForEach-Object {$allObserved[$_]})}
-          }
-          '@
-          $relay=$relay.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
-          $relayBytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($relay)
-          $relayHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($relayBytes)).ToLowerInvariant()
-          if ($relayHash -cne $env:RELEASE_TEST_WINDOWS_RELAY_SHA) { throw 'Windows relay bytes differ from reviewed definition' }
-          $writer=[IO.File]::Open($relayPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-          try { $writer.Write($relayBytes,0,$relayBytes.Length); $writer.Flush($true) } finally { $writer.Dispose() }
-      - name: Run owned Release verification tests
-        run: |
-          $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
-          $native = $env:REVIEWED_RELEASE_RUNTIME_DIR
-          $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
-          $scratch = Join-Path $pinsRoot 'native-scratch'
-          $extension = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
-          $runtime = Join-Path $native "ai-cockpit$extension"
-          $cargo = $env:REVIEWED_RELEASE_CARGO
-          $git = $env:REVIEWED_RELEASE_GIT
-          $cargoHome = Join-Path $pinsRoot 'cargo-home'
-          $rustupHome = $env:REVIEWED_RELEASE_RUSTUP_HOME
-          if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUNTIME_SHA) {
-            throw 'Candidate Runtime is not the independently approved binary'
-          }
-          $rustdoc = $env:REVIEWED_RELEASE_RUSTDOC
-          $relayPath=Join-Path $pinsRoot 'observed-windows-stock.ps1'
-          $relayItem=Get-Item -LiteralPath $relayPath
-          if ($relayItem.PSIsContainer -or ($relayItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-              $relayItem.Length -le 0 -or $relayItem.Length -gt 20000) {
-            throw 'Windows relay must be a bounded regular staged file'
-          }
-          $relayHandle=[IO.File]::Open($relayPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-          try {
-            $relayHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($relayHandle)).ToLowerInvariant()
-            if ($relayHash -cne $env:RELEASE_TEST_WINDOWS_RELAY_SHA) { throw 'Staged Windows relay SHA-256 mismatch' }
-            . $relayPath
-          } finally { $relayHandle.Dispose() }
-          function Invoke-Reviewed([string]$Exe, [string[]]$Arguments, [hashtable]$Extra = @{}, [string]$InputText = '', [switch]$StrictWorkspaceEnvironment, [switch]$CaptureStock) {
-            if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-              throw 'Pinned rustdoc changed before owned test worker'
-            }
-            $proc = [System.Diagnostics.Process]::new()
-            try {
-              $proc.StartInfo.FileName = $Exe
-              $proc.StartInfo.WorkingDirectory = $source
-              $proc.StartInfo.UseShellExecute = $false
-              $proc.StartInfo.RedirectStandardOutput = $true
-              $proc.StartInfo.RedirectStandardError = $CaptureStock.IsPresent
-              $proc.StartInfo.RedirectStandardInput = $InputText.Length -gt 0
-              if ($InputText.Length -gt 0) { $proc.StartInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false) }
-              $proc.StartInfo.Environment.Clear()
-              $cleanPath = if ($env:RUNNER_OS -ceq 'Windows') {
-                "$(Split-Path $cargo);$(Split-Path $git);$env:SystemRoot\System32"
-              } else {
-                "$(Split-Path $cargo):$(Split-Path $git):/usr/bin:/bin"
-              }
-              $ownedEnv = @{
-                PATH = $cleanPath; HOME = $scratch; CARGO_HOME = $cargoHome;
-                TMPDIR = (Join-Path $scratch 'tmp'); TMP = (Join-Path $scratch 'tmp'); TEMP = (Join-Path $scratch 'tmp');
-                CARGO_TARGET_DIR = (Join-Path $scratch 'target'); CARGO_NET_OFFLINE = 'true';
-                RUSTC = $env:REVIEWED_RELEASE_RUSTC; RUSTFLAGS = '-D warnings'
-              }
-              if (!$StrictWorkspaceEnvironment) { $ownedEnv.RUSTDOC = $rustdoc }
-              if ($env:RUNNER_OS -ceq 'Windows') {
-                foreach ($name in @('SystemRoot','SystemDrive','WINDIR','INCLUDE','LIB','LIBPATH')) {
-                  $value = [System.Environment]::GetEnvironmentVariable($name)
-                  if ($null -ne $value) { $ownedEnv[$name] = $value }
-                }
-              }
-              foreach ($entry in $Extra.GetEnumerator()) { $ownedEnv[$entry.Key] = $entry.Value }
-              foreach ($entry in $ownedEnv.GetEnumerator()) { $proc.StartInfo.Environment[$entry.Key] = $entry.Value }
-              foreach ($argument in $Arguments) { $proc.StartInfo.ArgumentList.Add($argument) }
-              if (!$proc.Start()) { throw 'Reviewed test worker failed to start' }
-              $read = $proc.StandardOutput.ReadToEndAsync()
-              $errRead=$null; $discard=$null; $traceBuffer=$null
-              if ($CaptureStock) {
-                $traceBuffer=[char[]]::new(65537)
-                $errRead=$proc.StandardError.ReadBlockAsync($traceBuffer,0,$traceBuffer.Length)
-              }
-              if ($InputText.Length -gt 0) {
-                if ($InputText.Length -gt 524288 -or !$proc.StandardInput.WriteAsync($InputText).Wait(2000)) {
-                  $proc.Kill($true)
-                  throw 'Source terminal transfer exceeded its local bound'
-                }
-                $proc.StandardInput.Close()
-              }
-              $remaining = [Math]::Max(0, [DateTimeOffset]::FromUnixTimeSeconds([long]$env:STAGED_RELEASE_EXPIRES).Subtract([DateTimeOffset]::UtcNow).TotalMilliseconds)
-              $bound=[Diagnostics.Stopwatch]::StartNew()
-              if ($CaptureStock) {
-                while (!$proc.HasExited -and $bound.Elapsed.TotalMilliseconds -lt $remaining) {
-                  if ($errRead.IsCompletedSuccessfully -and $errRead.Result -eq $traceBuffer.Length -and !$discard) {
-                    $discard=$proc.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-                  }
-                  $slice=[int][Math]::Max(0,[Math]::Min(100,$remaining-$bound.Elapsed.TotalMilliseconds))
-                  if ($proc.WaitForExit($slice)) {break}
-                }
-              }
-              $wait=[int][Math]::Max(0,[Math]::Min($remaining-$bound.Elapsed.TotalMilliseconds,7200000))
-              if (!$proc.WaitForExit($wait)) {
-                $proc.Kill($true)
-                if ($CaptureStock) { return @{exit=$null;stdout='';stderr='';capture='owner_deadline'} }
-                throw 'Reviewed test worker exhausted its bounded W window'
-              }
-              if ($CaptureStock) {
-                $capture='unknown'; $stderr=''
-                if ($errRead.Wait(2000) -and $errRead.Result -lt $traceBuffer.Length) {
-                  $stderr=[string]::new($traceBuffer,0,$errRead.Result); $capture='bound'
-                }
-                $stdout=if ($read.Wait(2000) -and $read.Result.Length -le 8388608) { $read.Result } else { '' }
-                if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-                  throw 'Pinned rustdoc changed during owned test worker'
-                }
-                return @{exit=$proc.ExitCode;stdout=$stdout;stderr=$stderr;capture=$capture}
-              }
-              if (!$read.Wait(2000) -or $read.Result.Length -gt 8388608) { throw 'Reviewed terminal stream incomplete or out of bound' }
-              if ($proc.ExitCode -ne 0) { throw "Reviewed test worker exit $($proc.ExitCode)" }
-              if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-                throw 'Pinned rustdoc changed during owned test worker'
-              }
-              return $read.Result
-            } finally {
-              $proc.Dispose()
-            }
-          }
-          $scope = @(
-            '--repo', $source, '--base', $env:RELEASE_TEST_BASE, '--head', $env:RELEASE_TEST_HEAD,
-            '--tree', $env:RELEASE_TEST_TREE, '--target', $env:RELEASE_TEST_TARGET,
-            '--manifest-digest', $env:RELEASE_TEST_MANIFEST, '--lock-digest', $env:RELEASE_TEST_LOCK,
-            '--git', $git, '--git-sha256', $env:STAGED_RELEASE_GIT_SHA,
-            '--cargo', $cargo, '--cargo-sha256', $env:STAGED_RELEASE_CARGO_SHA,
-            '--rustc-sha256', $env:STAGED_RELEASE_RUSTC_SHA,
-            '--cargo-home', $cargoHome, '--scratch', $scratch
-          )
-          $nativeCommand = @('__repository-gate-execute','--release-tests-native-local') + $scope
-          function Test-StrictLocalDiagnosticFlags($Value) {
-            return ($null -ne $Value -and ($Value.providerVerified -is [bool]) -and !$Value.providerVerified -and
-                    ($Value.complete -is [bool]) -and !$Value.complete -and
-                    ($Value.formalAcceptance -is [bool]) -and !$Value.formalAcceptance)
-          }
-          function Test-NativeIdentity($Value, $Identity) {
-            return ($Value.base -ceq $Identity.base -and $Value.head -ceq $Identity.head -and
-                    $Value.tree -ceq $Identity.tree -and $Value.target -ceq $Identity.target -and
-                    $Value.lockDigest -ceq $Identity.lockDigest)
-          }
-          function Assert-OwnedWindowsLedger($Ledger, $Identity) {
-            if ($null -eq $Ledger -or $Ledger.schemaVersion -cne 1 -or
-                $Ledger.kind -cne 'release_tests_native_lane_component' -or
-                $Ledger.identityClass -cne 'local_observed_children' -or
-                !(Test-StrictLocalDiagnosticFlags $Ledger) -or !(Test-NativeIdentity $Ledger $Identity) -or
-                $Ledger.manifestDigest -cne $Identity.manifestDigest -or
-                $Ledger.gatePlanDigest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
-                $Ledger.requiredNativeTestsObserved -isnot [bool] -or !$Ledger.requiredNativeTestsObserved -or
-                $Ledger.unmanagedDescendantsUnproved -isnot [bool]) {
-              throw 'Wrong or incomplete local Windows diagnostic ledger'
-            }
-            $ids = @($Ledger.requiredNativeGateIds)
-            $rows = @($Ledger.observedNativeGates)
-            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            if ($ids.Count -lt 1 -or $ids.Count -gt 1024 -or $rows.Count -ne $ids.Count) {
-              throw 'Wrong native diagnostic coverage count'
-            }
-            $joinedIds = $ids -join ','
-            $suite = $Ledger.nativeSuite
-            if ($null -eq $suite -or $suite.kind -cne 'release_tests_native_diagnostic_component' -or
-                $suite.identityClass -cne 'local_observed_child' -or
-                !(Test-StrictLocalDiagnosticFlags $suite) -or !(Test-NativeIdentity $suite $Identity) -or
-                !$suite.PSObject.Properties['gate'] -or $null -ne $suite.gate -or
-                (@($suite.requiredNativeGateIds) -join ',') -cne $joinedIds -or
-                $suite.terminal.class -cne 'local_existing_native_suite_observation' -or
-                $suite.terminal.suite -cne 'windows_native_suites' -or
-                $suite.terminal.directExit -cne 0 -or
-                $suite.terminal.terminalDigest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
-                $suite.terminal.completeNativeGateLedger -isnot [bool] -or $suite.terminal.completeNativeGateLedger) {
-              throw 'Missing or foreign actual Windows suite terminal'
-            }
-            for ($i = 0; $i -lt $ids.Count; $i++) {
-              $id = $ids[$i]
-              $row = $rows[$i]
-              $observed = $row.observation
-              if ($id -isnot [string] -or $id -cnotmatch '^[A-Za-z0-9_.-]{1,128}$' -or !$seen.Add($id) -or
-                  $row.id -cne $id -or $observed.gate -cne $id -or
-                  $observed.kind -cne 'release_tests_native_diagnostic_component' -or
-                  $observed.identityClass -cne 'local_observed_child' -or
-                  !(Test-StrictLocalDiagnosticFlags $observed) -or !(Test-NativeIdentity $observed $Identity) -or
-                  (@($observed.requiredNativeGateIds) -join ',') -cne $joinedIds -or
-                  $observed.terminal.gateId -cne $id -or
-                  $observed.terminal.fullReleaseRouteDigest -cne $Ledger.gatePlanDigest -or
-                  $observed.terminal.class -cnotin @('local_registered_native_clippy_observation','local_registered_native_cargo_observation')) {
-                throw 'Missing, repeated, displaced or foreign native diagnostic terminal'
-              }
-            }
-            return $seen.Count
-          }
-          if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
-              $env:RELEASE_TEST_TARGET -cne 'x86_64-pc-windows-msvc') {
-            throw 'Windows native-all diagnostic requires the exact native x64 MSVC runner'
-          }
-          $expiry = [long]0
-          if (![long]::TryParse($env:STAGED_RELEASE_EXPIRES, [ref]$expiry) -or
-              $expiry -le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
-            throw 'Original owned native diagnostic deadline exhausted'
-          }
-          $workflowController = Join-Path $env:GITHUB_WORKSPACE 'controller'
-          $windowsCiPath = Join-Path (Join-Path (Join-Path $workflowController '.github') 'workflows') 'ci.yml'
-          $nativeAll = @(
-            '--native-all', '--native-owner-deadline-unix', $env:STAGED_RELEASE_EXPIRES,
-            '--suite-tool-dir', $native, '--suite-tool-digests', $env:STAGED_RELEASE_SUITE_SHA,
-            '--suite-budget-seconds', '4500',
-            '--windows-workflow', $windowsCiPath, '--windows-workflow-digest', $env:STAGED_WINDOWS_CI_SHA
-          )
-          $expected = @{
-            base=$env:RELEASE_TEST_BASE; head=$env:RELEASE_TEST_HEAD; tree=$env:RELEASE_TEST_TREE
-            target=$env:RELEASE_TEST_TARGET; lockDigest=$env:RELEASE_TEST_LOCK; manifestDigest=$env:RELEASE_TEST_MANIFEST
-          }
-          $manifestPath=Join-Path $source 'tests/ci/repository_gate_manifest.json'
-          if (('sha256:'+(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $expected.manifestDigest -or
-              ('sha256:'+(Get-FileHash -LiteralPath $windowsCiPath -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $env:STAGED_WINDOWS_CI_SHA -or
-              $nativeAll[$nativeAll.IndexOf('--suite-budget-seconds')+1] -cne '4500') {
-            throw 'Windows canonical inventory or exact stock budget lost'
-          }
-          $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
-          $required=@($manifest.gates | Where-Object {@($_.nativeEvidence | Where-Object platform -ceq 'windows').Count -gt 0} | ForEach-Object id)
-          if ($nativeAll[1] -cne '--native-owner-deadline-unix' -or $nativeAll[2] -cne $env:STAGED_RELEASE_EXPIRES) {
-            throw 'Windows stock owner absolute cutoff flag dislocated'
-          }
-          $indexArgs=@('--native-index') + @($nativeAll[3..($nativeAll.Count-1)])
-          $index=Invoke-Reviewed $runtime ($nativeCommand+$indexArgs) | ConvertFrom-Json -AsHashtable -Depth 64
-          $ids=Read-ReviewedWindowsStockIndex $index $expected.base $expected.head $expected.tree $expected.manifestDigest $expected.lockDigest $required
-          $roster=Read-ReviewedStockSuiteRoster $index
-          Write-Output 'release_tests_windows_stock_state index=bound gates=5 checks=15 suite_budget_seconds=4500 formal=false'
-          $worker=Invoke-Reviewed $runtime ($nativeCommand+$nativeAll) -CaptureStock
-          $parsed=@{}
-          if ($worker.stdout) {
-            try { $parsed=$worker.stdout | ConvertFrom-Json -AsHashtable -Depth 64 } catch { $parsed=@{} }
-          }
-          $stock=Read-ReviewedWindowsStockAll $index $ids $roster $worker.stderr $worker.exit $parsed
-          foreach($line in $stock.firstStockFailure) {Write-Output $line}
-          foreach($call in $stock.calls) {
-            foreach($line in $call.rows) {Write-Output $line}
-            Write-Output "release_tests_windows_stock_call call=$($call.call) state=$($call.state) observed=$($call.observed) evidence=$($call.evidence) formal=false"
-          }
-          Write-Output "release_tests_windows_stock_state state=$($stock.state) exit=$(if ($null -eq $worker.exit) {'unknown'} else {$worker.exit}) capture=$($worker.capture) formal=false"
-          if ($null -eq $worker.exit) {throw 'Reviewed test worker exhausted its bounded W window'}
-          if ($worker.exit -ne 0) {
-            Write-Output "Reviewed test worker exit $($worker.exit)"
-            exit $worker.exit
-          }
-          $ledger = $worker.stdout | ConvertFrom-Json -Depth 64
-          $count = Assert-OwnedWindowsLedger $ledger $expected
-          if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUNTIME_SHA) {
-            throw 'Candidate Runtime pin changed after the diagnostic'
-          }
-          Write-Output 'release_tests_windows_stock_owner state=passed exit=0 formal=false'
-          if (!$stock.complete) {
-            Write-Output 'release_tests_windows_full_observation evidence=unknown formal=false'
-            throw 'Original Windows stock owner passed, but the bound observation is incomplete'
-          }
-          Write-Output "release_tests_native_component_complete target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD count=$count diagnostic_only=true formal=false"
+          fence || exit 1
+          cargo="$(rustup which --toolchain 1.100.1 cargo)"
+          rustc="$(rustup which --toolchain 1.100.1 rustc)"
+          rustdoc="$(rustup which --toolchain 1.100.1 rustdoc)"
+          bin="$(dirname "$cargo")"
+          test "$(dirname "$rustc")" = "$bin"
+          test "$(dirname "$rustdoc")" = "$bin"
+          test "$("$rustc" --print sysroot)/bin" = "$bin"
+          test "$(uname -m)" = "$CPU"
+          translated="$(/usr/sbin/sysctl -in sysctl.proc_translated)"
+          test -z "$translated" || test "$translated" = 0
+          rust_info="$("$rustc" -vV)"
+          cargo_info="$("$cargo" --version)"
+          rustc_version="$("$rustc" --version)"
+          rustdoc_version="$("$rustdoc" --version)"
+          test "$(printf '%s\n' "$rust_info" | awk '/^host: / { n++; v=$0 } END { if (n!=1) exit 1; print v }')" = "host: $NATIVE"
+          versions='^1\.100\.1 '
+          [[ "${cargo_info#cargo }" =~ $versions && "${rustc_version#rustc }" =~ $versions && "${rustdoc_version#rustdoc }" =~ $versions ]] || exit 1
+          for tool in "$cargo" "$rustc" "$rustdoc"; do test -f "$tool" && test ! -L "$tool" || exit 1; done
+          python=/usr/bin/python3
+          if [[ ! -x "$python" ]]; then
+            echo 'mac_repository_comparison phase=python_admission outcome=interpreter_missing formal=false complete=false'
+            exit 1
+          fi
+          outcome=probe_runtime_error
+          if observed="$(env -i PATH=/usr/bin:/bin "$python" -I -B - "$CPU" 2>/dev/null <<'PY_ADMIT'
+          import platform, subprocess, sys
+          if sys.platform != "darwin" or platform.machine() != sys.argv[1]:
+              print("wrong_arch")
+              raise SystemExit(2)
+          try:
+              p = subprocess.Popen([sys.executable,"-I","-B","-c","raise SystemExit(7)"],
+                                   stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          except OSError:
+              print("child_spawn_error")
+              raise SystemExit(2)
+          try:
+              result = p.wait(timeout=2)
+          except subprocess.TimeoutExpired:
+              try:
+                  if p.poll() is None:
+                      p.kill()
+                  p.wait(timeout=.5)
+              except (OSError, subprocess.TimeoutExpired):
+                  pass
+              print("child_status_timeout")
+              raise SystemExit(2)
+          if result != 7:
+              print("child_status_mismatch")
+              raise SystemExit(2)
+          print("ok")
+          PY_ADMIT
+          )" && [[ "$observed" == ok ]]; then
+            outcome=ok
+          else
+            case "$observed" in
+              wrong_arch|child_spawn_error|child_status_timeout|child_status_mismatch) outcome="$observed" ;;
+            esac
+          fi
+          printf 'mac_repository_comparison phase=python_admission source=system outcome=%s formal=false complete=false\n' "$outcome"
+          [[ "$outcome" == ok ]]
+          root="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/repository-library.XXXXXXXX")"
+          chmod 700 "$root"
+          [[ "$root" = "$(cd "$RUNNER_TEMP" && pwd -P)"/repository-library.???????? ]]
+          mkdir "$root"/{cargo,target,tmp,home}
+          trap 'rm -rf -- "$root"' EXIT
+          hashes=()
+          for tool in "$cargo" "$rustc" "$rustdoc"; do
+            entry="$(shasum -a 256 -- "$tool")"
+            digest="${entry%% *}"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            hashes+=("$digest")
+          done
+          tools_sha="${hashes[0]},${hashes[1]},${hashes[2]}"
+          set +e
+          env -i PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin" HOME="$root/home" \
+            CARGO_HOME="$root/cargo" CARGO_TARGET_DIR="$root/target" TMPDIR="$root/tmp" \
+            RUSTC="$rustc" RUSTDOC="$rustdoc" RUSTFLAGS='-D warnings' RUSTUP_AUTO_INSTALL=0 \
+            CARGO_NET_OFFLINE=true GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 \
+            PINNED_CARGO="$cargo" OBS_TOOL_SHA="$tools_sha" OBS_C="$C" OBS_HOST="$NATIVE" \
+            OBS_RUN="$GITHUB_RUN_ID" OBS_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            OBS_LABELS="$OBS_LABELS" OBS_WORKFLOW="$GITHUB_WORKFLOW_SHA" OBS_EXPIRES="$EXPIRES" "$python" -I -B - <<'PY'
+          import collections, hashlib, json, os, pathlib, platform, re, selectors, stat, subprocess, sys, time
+          LIMIT = 8 << 20
+          PACKAGE, TARGET = "cockpit-repository", "cockpit_repository"
+          CASE = r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*"
+          ROOT = pathlib.Path.cwd()
+          ENV = os.environ
+          CANDIDATE = ENV["OBS_C"]
+          HOST = ENV["OBS_HOST"]
+          TOOL = [pathlib.Path(ENV[k]) for k in ("PINNED_CARGO", "RUSTC", "RUSTDOC")]
+          EXPECTED_TOOL = ENV["OBS_TOOL_SHA"].split(",")
+          def require(ok):
+              if not ok:
+                  raise ValueError("invalid observation")
+          def sha(path):
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for block in iter(lambda: f.read(65536), b""):
+                      h.update(block)
+              return h.hexdigest()
+          def tools_unchanged():
+              return len(EXPECTED_TOOL) == 3 and all(p.is_absolute() and p.resolve(strict=True) == p and sha(p) == digest for p,digest in zip(TOOL, EXPECTED_TOOL))
+          def setup():
+              expected = {"x86_64-apple-darwin": "x86_64", "aarch64-apple-darwin": "arm64"}
+              require(sys.platform == "darwin" and expected.get(HOST) == platform.machine())
+              require(re.fullmatch(r"[0-9a-f]{40}", CANDIDATE) and re.fullmatch(r"[0-9a-f]{40}", ENV["OBS_WORKFLOW"]))
+              require(re.fullmatch(r"[1-9][0-9]{0,18}", ENV["OBS_RUN"]) and ENV["OBS_ATTEMPT"] == "1")
+              require(tools_unchanged())
+              require(sha(ROOT / "Cargo.lock") == "fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85")
+              require(sha(ROOT / "tests/ci/repository_gate_manifest.json") == "039265f8ccdaa91ee96649d66f54f7d74d279e0dd42787448d0481b4352a2574")
+              left = int(ENV["OBS_EXPIRES"]) - time.time()
+              require(2 < left <= 8040)
+              return time.monotonic() + left
+          def controlled(args, deadline, env_overrides=None):
+              if time.monotonic() + 1 >= deadline:
+                  return ("not_started", 0, False, False, False, (b"", b""))
+              try:
+                  child_env = {k:v for k,v in ENV.items() if not k.startswith("OBS_") and k != "PINNED_CARGO"}
+                  child_env.update(env_overrides or {})
+                  p = subprocess.Popen(args, env=child_env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+              except OSError:
+                  return ("spawn_error", 0, False, False, False, (b"", b""))
+              data = [bytearray(), bytearray()]
+              overflow = False
+              direct = None
+              drain_until = None
+              eof = False
+              processed_cleanup = False
+              try:
+                  with selectors.DefaultSelector() as mux:
+                      for n, pipe in enumerate((p.stdout, p.stderr)):
+                          os.set_blocking(pipe.fileno(), False)
+                          mux.register(pipe, selectors.EVENT_READ, n)
+                      while time.monotonic() < deadline:
+                          if direct is None:
+                              direct = p.poll()
+                              if direct is not None:
+                                  drain_until = time.monotonic() + 2
+                          if direct is not None and (not mux.get_map() or time.monotonic() >= drain_until):
+                              break
+                          for key, _ in mux.select(.05):
+                              try:
+                                  block = os.read(key.fd, 8192)
+                              except BlockingIOError:
+                                  continue
+                              if block:
+                                  buf = data[key.data]
+                                  if len(buf) + len(block) > LIMIT:
+                                      overflow = True
+                                  buf.extend(block[:max(0,LIMIT-len(buf))])
+                              else:
+                                  mux.unregister(key.fileobj)
+                      eof = not mux.get_map()
+              finally:
+                  p.stdout.close()
+                  p.stderr.close()
+                  if direct is None:
+                      direct = p.poll()
+                  if direct is not None:
+                      processed_cleanup = True
+                  else:
+                      try:
+                          p.kill()
+                          p.wait(timeout=.5)
+                          processed_cleanup = True
+                      except (OSError,subprocess.TimeoutExpired):
+                          pass
+              if direct is None:
+                  status,value = "deadline",0
+              elif direct < 0:
+                  status,value = "signal",-direct
+              else:
+                  status,value = "exit",direct
+              return (status,value,eof,overflow,processed_cleanup,(bytes(data[0]),bytes(data[1])))
+          def good(result):
+              return result[:5] == ("exit",0,True,False,True)
+          def metadata(raw):
+              packages = [p for p in json.loads(raw)["packages"] if p["name"] == PACKAGE]
+              require(len(packages) == 1)
+              package = packages[0]
+              base = ROOT / "crates/cockpit-repository"
+              require(package["manifest_path"] == str(base / "Cargo.toml"))
+              targets = [t for t in package["targets"] if t["name"] == TARGET and t["kind"] == ["lib"]]
+              require(len(targets) == 1 and targets[0]["src_path"] == str(base / "src/lib.rs"))
+              return package["id"], targets[0]["src_path"]
+          class CompilerWarning(ValueError):
+              pass
+          def find_binary(raw, package_id, source, target_dir, host):
+              require(raw.endswith(b"\n"))
+              records = [json.loads(line) for line in raw.splitlines()]
+              if any(m["reason"] == "compiler-message" and m["message"]["level"] == "warning" for m in records):
+                  raise CompilerWarning()
+              finished = [m for m in records if m["reason"] == "build-finished"]
+              require(len(finished) == 1 and records[-1] == finished[0] and finished[0]["success"] is True)
+              rows = [m for m in records if m["reason"] == "compiler-artifact" and m["package_id"] == package_id
+                      and m["target"]["name"] == TARGET and m["target"]["kind"] == ["lib"]
+                      and m["target"]["src_path"] == source and m["profile"]["test"] is True]
+              require(len(rows) == 1)
+              exe = pathlib.Path(rows[0]["executable"])
+              require(exe == exe.resolve(strict=True) and exe.is_relative_to(target_dir) and os.access(exe,os.X_OK))
+              attr = exe.stat()
+              require(stat.S_ISREG(attr.st_mode) and 16 <= attr.st_size <= 1 << 30)
+              with exe.open("rb") as f:
+                  head = f.read(16)
+              cpu = {"x86_64-apple-darwin": 0x01000007,"aarch64-apple-darwin": 0x0100000c}[host]
+              require(head[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(head[4:8],"little") == cpu
+                      and int.from_bytes(head[12:16],"little") == 2)
+              return exe
+          def roster_observation(result):
+              if not good(result):
+                  return "enumeration_untrusted", []
+              raw = result[-1][0]
+              if not raw:
+                  return "empty", []
+              try:
+                  lines = [line for line in raw.decode("ascii").splitlines() if line]
+              except UnicodeError:
+                  return "not_ascii", []
+              if not 2 <= len(lines) <= 4097:
+                  return "count_out_of_bounds", []
+              footer = re.fullmatch(r"(\d{1,4}) (test|tests), (\d{1,4}) (benchmark|benchmarks)",lines[-1])
+              if not footer:
+                  return "trailer_unrecognized", []
+              total = int(footer[1])
+              if int(footer[3]):
+                  return "benchmark_present", []
+              if total != len(lines)-1 or footer[2] != ("test" if total==1 else "tests") or footer[4] != "benchmarks":
+                  return "trailer_count_mismatch", []
+              names = []
+              for row in lines[:-1]:
+                  name = row.removesuffix(": test")
+                  if not row.endswith(": test") or not 0 < len(name) <= 512 or not re.fullmatch(CASE,name):
+                      return "name_unrecognized", []
+                  names.append(name)
+              if len(set(names)) != len(names):
+                  return "duplicate_name", []
+              return "ok", sorted(names)
+          LOG_CAP = 1 << 20
+          LOG = "verdicts"
+          DEPRECATION = b"warning: \x60--logfile\x60 is deprecated"
+          LOG_ROW = re.compile(rb"(ok|failed(?: \x28time limit exceeded\x29)?|ignored|(?:failed|ignored): [ -~]{1,384}) ([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*)")
+          STATIC_LABELS = {}
+          def admission_labels(raw):
+              labels=raw.split(" ")
+              require(len(labels)==603 and labels==sorted(set(labels))
+                      and hashlib.sha256(raw.encode()).hexdigest()=="dd25f11409ded270b9a4266c8e3f25e69eca5e639b367297bba3bcc9a6dc9f76")
+              return {label:label for label in labels}
+          NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+          def roster_digest(roster):
+              require(0 < len(roster) <= 4096 and roster == sorted(set(roster)))
+              return hashlib.sha256(("\n".join(roster)+"\n").encode()).hexdigest()
+          def label_map(roster, static):
+              counts=collections.Counter(name.rsplit("::",1)[-1] for name in roster)
+              return {n:static[n] for n,c in counts.items() if c==1 and n in static}
+          def log(message):
+              print(f"mac_repository_comparison {message} formal=false complete=false",flush=True)
+          def logfile_record(directory):
+            folder = pathlib.Path(directory)/"outer-verdict"
+            folder.mkdir(mode=0o700)
+            entry = folder.lstat()
+            require(stat.S_ISDIR(entry.st_mode) and stat.S_IMODE(entry.st_mode)==0o700 and entry.st_uid==os.getuid())
+            dirfd = os.open(folder,os.O_RDONLY|os.O_DIRECTORY|NOFOLLOW)
+            try:
+              directory_id = os.fstat(dirfd)
+              require((directory_id.st_dev,directory_id.st_ino)==(entry.st_dev,entry.st_ino))
+              fd = os.open(LOG,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,0o600,dir_fd=dirfd)
+              try:
+                fs = os.fstat(fd)
+                require(safe_file(fs) and fs.st_size==0)
+                return folder/LOG,dirfd,(fs.st_dev,fs.st_ino)
+              finally:
+                os.close(fd)
+            except BaseException:
+              os.close(dirfd)
+              raise
+          def safe_file(fs):
+            return stat.S_ISREG(fs.st_mode) and fs.st_nlink==1 and fs.st_uid==os.getuid() and stat.S_IMODE(fs.st_mode)==0o600
+          def read_logfile(dirfd, identity):
+            try:
+              fd = os.open(LOG,os.O_RDONLY|NOFOLLOW,dir_fd=dirfd)
+            except FileNotFoundError:
+              return "missing",b""
+            except OSError:
+              return "path_refused",b""
+            try:
+              def shape(fs):
+                return (fs.st_dev,fs.st_ino,fs.st_mode,fs.st_uid,fs.st_nlink,fs.st_size,fs.st_mtime_ns,fs.st_ctime_ns)
+              s = os.fstat(fd)
+              if not safe_file(s) or (s.st_dev,s.st_ino)!=identity:
+                return "identity_refused",b""
+              if s.st_size > LOG_CAP:
+                return "too_large",b""
+              with os.fdopen(os.dup(fd),"rb") as source:
+                raw = source.read(LOG_CAP+1)
+              after = os.stat(LOG,dir_fd=dirfd,follow_symlinks=False)
+              if len(raw)!=s.st_size or shape(s)!=shape(after) or shape(s)!=shape(os.fstat(fd)):
+                return "unstable_file",b""
+              return "read",raw
+            except OSError:
+              return "read_error",b""
+            finally:
+              os.close(fd)
+          def logfile_projection(raw, roster, terminal):
+            if terminal[:5] not in [("exit",0,True,False,True),("exit",101,True,False,True)]:
+              return "terminal_untrusted",None
+            if terminal[-1][1] != DEPRECATION:
+              return ("deprecation_missing" if not terminal[-1][1] else "unexpected_stderr"),None
+            if not raw:
+              return "empty",None
+            if not raw.endswith(b"\n"):
+              return "incomplete_line",None
+            if len(raw)>LOG_CAP:
+              return "too_large",None
+            roster_digest(roster)
+            slots={name.encode():slot for slot,name in enumerate(roster,1)}
+            seen={}
+            for row in raw[:-1].split(b"\n"):
+              item=LOG_ROW.fullmatch(row) if len(row)<=1024 else None
+              if not item:
+                return "format_unrecognized",None
+              if item[2] not in slots:
+                return "foreign_name",None
+              ordinal=slots[item[2]]
+              if ordinal in seen:
+                return "duplicate_name",None
+              seen[ordinal]=item[1].split(b":",1)[0].split(b" ",1)[0]
+            if len(seen)!=len(roster):
+              return "incomplete_roster",None
+            failed=tuple(slot for slot in sorted(seen) if seen[slot]==b"failed")
+            if bool(failed)!=(terminal[1]==101):
+              return "exit_conflict",None
+            counts=collections.Counter(seen.values())
+            return "observed",(counts[b"ok"],len(failed),counts[b"ignored"],failed)
+          def emit_result(phase,result):
+              status,value,eof,overflow,reaped,_ = result
+              print(f"mac_repository_comparison phase={phase} direct={status} value={value} pipe_eof={int(eof)} output_limited={int(overflow)} direct_reaped={int(reaped)} descendants_cleanup=unverified formal=false complete=false",flush=True)
+          def main():
+              owner = setup()
+              STATIC_LABELS.update(admission_labels(ENV["OBS_LABELS"]))
+              cargo = str(TOOL[0])
+              fetch = controlled([cargo,"fetch","--locked","--target",HOST], owner, {"CARGO_NET_OFFLINE":"false"})
+              emit_result("fetch",fetch)
+              require(good(fetch))
+              deadline = min(owner,time.monotonic()+6240)
+              meta = controlled([cargo,"metadata","--locked","--offline","--no-deps","--format-version","1"], deadline)
+              emit_result("metadata",meta)
+              require(good(meta))
+              pkg,src = metadata(meta[-1][0])
+              args = [cargo,"test","--locked","--offline","-p",PACKAGE,"--lib","--no-run","--message-format=json-render-diagnostics"]
+              built = controlled(args,deadline)
+              emit_result("precompile",built)
+              require(good(built) and tools_unchanged())
+              try:
+                  if re.search(rb"(?m)^warning(?:\[[A-Za-z0-9_]+\])?:",built[-1][1]):
+                      raise CompilerWarning()
+                  exe = find_binary(built[-1][0],pkg,src,pathlib.Path(ENV["CARGO_TARGET_DIR"]).resolve(strict=True),HOST)
+              except CompilerWarning:
+                  print("mac_repository_comparison phase=precompile outcome=compiler_warning formal=false complete=false",flush=True)
+                  return 2
+              except (ValueError,KeyError,OSError,TypeError):
+                  print("mac_repository_comparison phase=target_binding outcome=target_unverified formal=false complete=false",flush=True)
+                  return 2
+              digest = sha(exe)
+              print(f"mac_repository_comparison phase=identity candidate={CANDIDATE} target={HOST} run={ENV['OBS_RUN']} attempt=1 package={PACKAGE} kind=lib cargo_target={TARGET} binary_sha256={digest} original_role=unbound formal=false complete=false",flush=True)
+              listed = controlled([str(exe),"--list"], deadline)
+              emit_result("roster",listed)
+              roster_class,roster=roster_observation(listed)
+              if roster_class!="ok":
+                  print(f"mac_repository_comparison phase=roster_shape roster_class={roster_class} roster_count=unknown roster_sha256=none formal=false complete=false",flush=True)
+                  return 2
+              roster_sha=roster_digest(roster)
+              print(f"mac_repository_comparison phase=roster_shape roster_class=ok roster_count={len(roster)} roster_sha256={roster_sha} formal=false complete=false",flush=True)
+              require(tools_unchanged() and sha(exe)==digest)
+              leaves=collections.Counter(row.rsplit("::",1)[-1] for row in roster)
+              bound=sum(n==1 and label in STATIC_LABELS for label,n in leaves.items())
+              log(f"phase=static_roster_binding roster_count={len(roster)} static_bound={bound}")
+              if bound!=len(roster):
+                  return 2
+              try:
+                  path,dirfd,identity=logfile_record(ENV["TMPDIR"])
+              except (OSError,ValueError):
+                  log("phase=libtest_file outcome=setup_refused")
+                  return 2
+              try:
+                  terminal=controlled([str(exe),"--logfile",str(path)],deadline)
+                  emit_result("harness",terminal)
+                  require(tools_unchanged() and sha(exe)==digest and roster_digest(roster)==roster_sha)
+                  state,raw=read_logfile(dirfd,identity)
+              finally:
+                  os.close(dirfd)
+              if state=="read":
+                  state,report=logfile_projection(raw,roster,terminal)
+              else:
+                  report=None
+              warning_state=("exact_deprecation" if terminal[-1][1]==DEPRECATION else
+                             ("absent" if not terminal[-1][1] else "other_stderr"))
+              log(f"phase=libtest_file outcome={state} warning_state={warning_state}")
+              if report is None:
+                  return 2
+              passed,failed,ignored,slots=report
+              common=f"candidate={CANDIDATE} run={ENV['OBS_RUN']} attempt=1 binary_sha256={digest} roster_sha256={roster_sha}"
+              log(f"phase=libtest_verdicts {common} passed={passed} failed={failed} ignored={ignored} static_bound={bound} truncated={int(len(slots)>8)}")
+              for slot in slots[:8]:
+                  label=labels[roster[slot-1].rsplit("::",1)[-1]]
+                  log(f"phase=libtest_failed_verdict {common} ordinal={slot} static_label={label}")
+              return 2 if failed else 0
+          if __name__ == "__main__":
+              try:
+                  sys.exit(main())
+              except Exception:
+                  print("mac_repository_comparison outcome=invalid_or_incomplete formal=false complete=false",flush=True)
+                  sys.exit(2)
+          PY
+          rc=$?
+          set -e
+          fence || exit 1
+          case "$rc" in 0|2) ;; *) exit 1 ;; esac
+          printf 'mac_repository_comparison run=%s attempt=%s workflow=%s source=%s rust_tools_sha256=%s result=%s formal=false complete=false\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_SHA" "$C" "$tools_sha" "$rc"
+          exit "$rc"
