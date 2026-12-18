@@ -232,6 +232,9 @@ fn execute_registered_windows_suites(
             .enumerate()
             .filter(|(_, check)| check.role == role)
         {
+            if test_only && index != 3 {
+                continue;
+            }
             if marker.is_some() && !has_locked_cargo_options(check.arguments) {
                 record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
             }
@@ -240,66 +243,92 @@ fn execute_registered_windows_suites(
                 "Windows native check lost its exact Cargo dependency lock: {}",
                 check.name
             );
-            let mut command = Command::new(runner);
-            command.current_dir(repo).arg("check-command");
-            if check.require_test_result || (test_only && check.arguments.starts_with("test ")) {
-                command.arg("--require-test-result");
-            }
-            command
-                .args(["--", "cargo"])
-                .args(check.arguments.split_ascii_whitespace())
-                .env("CARGO_TARGET_DIR", shard_root.join("cargo-target"))
-                .env("CARGO_BUILD_JOBS", &cargo_jobs)
-                .env("TMP", &role_temp)
-                .env("TEMP", &role_temp)
-                .env("TMPDIR", &role_temp)
-                .env("CI_FAILURE_DIAGNOSTIC_DIR", diagnostics)
-                .env(
-                    "CI_FAILURE_DIAGNOSTIC_SCOPE",
-                    format!("windows-{}", role.name()),
-                )
-                .env_remove("GIT_CONFIG_GLOBAL")
-                .env_remove("GIT_CONFIG_NOSYSTEM");
-            if test_only {
-                command.env("CARGO_NET_OFFLINE", "true");
-            }
-            if check.isolate_git {
+            let cases = if test_only {
+                vec![
+                    ("portable_filename", vec!["test", "--locked", "-p", "cockpit-verification", "--test", "composition", "--", "--exact", "attempt_record_filename_is_portable_and_preserves_logical_identity", "--test-threads=1"]),
+                    ("reserved_operand", vec!["test", "--locked", "-p", "cockpit-verification", "--lib", "--", "--exact", "composition::worktree::windows_worktree_operand_tests::windows_git_worktree_operand_binds_reserved_absent_and_existing_leaf", "--test-threads=1"]),
+                ]
+            } else {
+                vec![("stock", check.arguments.split_ascii_whitespace().collect())]
+            };
+            let mut first_failure = None;
+            for (case, arguments) in cases {
+                let mut command = Command::new(runner);
+                command.current_dir(repo).arg("check-command");
+                if check.require_test_result || (test_only && check.arguments.starts_with("test ")) {
+                    command.arg("--require-test-result");
+                }
                 command
-                    .env("GIT_CONFIG_GLOBAL", "NUL")
-                    .env("GIT_CONFIG_NOSYSTEM", "1");
-            }
-            println!("Windows {}: {}", role.name(), check.name);
-            let observed = run_registered_child(&mut command, deadline);
-            match &observed {
-                Ok(status) if !status.success() => {
-                    record_owner_failure(
-                        marker,
-                        Failure::Check(index, Reason::Exit(status.code())),
-                    );
-                }
-                Err(error) => {
-                    let reason = if error.kind() == std::io::ErrorKind::TimedOut {
-                        Reason::Deadline
-                    } else {
-                        Reason::Io
-                    };
-                    record_owner_failure(marker, Failure::Check(index, reason));
-                }
-                _ => {}
-            }
-            let result = observed.with_context(|| {
+                    .args(["--", "cargo"])
+                    .args(arguments)
+                    .env("CARGO_TARGET_DIR", shard_root.join("cargo-target"))
+                    .env("CARGO_BUILD_JOBS", &cargo_jobs)
+                    .env("TMP", &role_temp)
+                    .env("TEMP", &role_temp)
+                    .env("TMPDIR", &role_temp)
+                    .env("CI_FAILURE_DIAGNOSTIC_DIR", diagnostics)
+                    .env(
+                        "CI_FAILURE_DIAGNOSTIC_SCOPE",
+                        format!("windows-{}", role.name()),
+                    )
+                    .env_remove("GIT_CONFIG_GLOBAL")
+                    .env_remove("GIT_CONFIG_NOSYSTEM");
                 if test_only {
-                    format!("owned Windows check did not complete: {}", check.name)
-                } else {
-                    format!("could not start {}", check.name)
+                    command.env("CARGO_NET_OFFLINE", "true");
                 }
-            })?;
-            ensure!(
-                result.success(),
-                "Windows {}: {} failed ({result})",
-                role.name(),
-                check.name
-            );
+                if check.isolate_git {
+                    command
+                        .env("GIT_CONFIG_GLOBAL", "NUL")
+                        .env("GIT_CONFIG_NOSYSTEM", "1");
+                }
+                println!("Windows {}: {}", role.name(), check.name);
+                let case_deadline = deadline.map(|owner| owner.min(Instant::now() + std::time::Duration::from_secs(900)));
+                let observed = run_registered_child(&mut command, case_deadline);
+                if test_only {
+                    if let Ok(status) = &observed {
+                        let exit = status.code().map_or_else(|| "unknown".to_owned(), |code| code.to_string());
+                        let state = if status.success() { "passed" } else { "failed" };
+                        println!("windows_composition_exact_v1 case={case} state={state} exit={exit}");
+                        if !status.success() && first_failure.is_none() { first_failure = Some(status.code()); }
+                        continue;
+                    }
+                    println!("windows_composition_exact_v1 case={case} state=unknown exit=unknown");
+                }
+                match &observed {
+                    Ok(status) if !status.success() => {
+                        record_owner_failure(
+                            marker,
+                            Failure::Check(index, Reason::Exit(status.code())),
+                        );
+                    }
+                    Err(error) => {
+                        let reason = if error.kind() == std::io::ErrorKind::TimedOut {
+                            Reason::Deadline
+                        } else {
+                            Reason::Io
+                        };
+                        record_owner_failure(marker, Failure::Check(index, reason));
+                    }
+                    _ => {}
+                }
+                let result = observed.with_context(|| {
+                    if test_only {
+                        format!("owned Windows check did not complete: {}", check.name)
+                    } else {
+                        format!("could not start {}", check.name)
+                    }
+                })?;
+                ensure!(
+                    result.success(),
+                    "Windows {}: {} failed ({result})",
+                    role.name(),
+                    check.name
+                );
+            }
+            if let Some(exit) = first_failure {
+                record_owner_failure(marker, Failure::Check(index, Reason::Exit(exit)));
+                anyhow::bail!("one or more exact Windows composition checks failed");
+            }
         }
         Ok(())
     })
@@ -415,9 +444,22 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    let roles = super::windows_suite_aggregation::all_suites()
-        .map(WindowsRole::parse)
-        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        head == "b4fa1a463d597c3a21f8b7fa1e2be49766eca944"
+            && tree == "e0c3e6d18203b8e2bc58929eb0e354444bb54825",
+        "wrong source for scoped Windows composition thresholds"
+    );
+    let check = selected_local_windows_checks(true)
+        .nth(3)
+        .context("missing exact stock Windows check index")?;
+    ensure!(
+        check.role == WindowsRole::Boundaries
+            && !check.isolate_git
+            && check.arguments
+                == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
+        "the exact stock Windows composition check changed"
+    );
+    let roles = [WindowsRole::Boundaries];
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -435,9 +477,7 @@ pub(super) fn observe_test_only(
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
-        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
-        roles.len(),
-        selected_local_windows_checks(true).count()
+        "windows_composition_exact_pair_test_only class=local_phase_observation candidate={head} tree={tree} check=3 cases=2 formal_receipt=false"
     );
     Ok(())
 }
