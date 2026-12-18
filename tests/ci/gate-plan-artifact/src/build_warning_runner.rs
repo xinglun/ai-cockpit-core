@@ -1,4 +1,7 @@
 #[cfg(target_os = "macos")]
+#[path = "../../../../crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_observer_checkpoint.rs"]
+mod mac_observer_checkpoint;
+#[cfg(target_os = "macos")]
 mod macos_child_receiver;
 #[cfg(target_os = "macos")]
 mod macos_comparison;
@@ -26,6 +29,14 @@ mod mac_cleanup_cli;
 
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "map-c8-library-position-only")
+    {
+        args.next();
+        std::process::exit(macos_lane_receipt::c8_plan_position(args).unwrap_or(1));
+    }
     #[cfg(target_os = "macos")]
     if args.peek().is_some_and(|arg| {
         arg == "observe-macos-cargo"
@@ -33,11 +44,15 @@ fn main() {
             || arg == "aggregate-macos-receipts"
             || arg == "aggregate-test-only-macos-receipts"
             || arg == "observe-macos-cargo-plan"
+            || arg == "observe-diagnostic-macos-libraries"
     }) {
         let mode = args.next().and_then(|mode| mode.into_string().ok());
         let result = match mode.as_deref() {
             Some("observe-macos-cargo") => macos_child_receiver::observe(args),
             Some("observe-macos-cargo-plan") => macos_child_receiver::observe_planned_role(args),
+            Some("observe-diagnostic-macos-libraries") => {
+                Ok(macos_child_receiver::observe_diagnostic_library(args))
+            }
             Some("aggregate-macos-receipts") => macos_lane_receipt::aggregate(false, args),
             Some("aggregate-test-only-macos-receipts") => macos_lane_receipt::aggregate(true, args),
             _ => macos_child_receiver::exec_after_handshake(args),
