@@ -3002,7 +3002,11 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 .arg(&route)
                 .output()
                 .unwrap();
-            assert!(plan.status.success(), "{plan:?}");
+            assert!(
+                plan.status.success(),
+                "archive_timing phase=plan_child scenario={fixture} expected=0 observed={:?}",
+                plan.status.code()
+            );
             let gate_report = repo.join(format!("target/{fixture}-gate-report.json"));
             let report = repo.join("target/governance-integrity-report.json");
             if report.exists() {
@@ -3031,43 +3035,75 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
                 .output()
                 .unwrap();
-            assert_eq!(output.status.code(), Some(code), "{fixture}: {output:?}");
-            let governance: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
-            assert_eq!(governance["state"], gate_state);
-            let rows = governance["inventory"].as_array().unwrap();
-            assert_eq!(rows.len(), expected_states.len(), "{fixture}");
-            for (id, state) in expected_states {
+            assert_eq!(
+                output.status.code(),
+                Some(code),
+                "archive_timing phase=hosted_child scenario={fixture}"
+            );
+            let governance_bytes = fs::read(&report).unwrap_or_else(|_| {
+                panic!("archive_timing phase=governance_report_read scenario={fixture}")
+            });
+            let governance: Value =
+                serde_json::from_slice(&governance_bytes).unwrap_or_else(|_| {
+                    panic!("archive_timing phase=governance_report_decode scenario={fixture}")
+                });
+            assert!(
+                governance["state"] == gate_state,
+                "archive_timing phase=governance_state scenario={fixture} expected_ok={} observed_ok={}",
+                code == 0,
+                governance["state"] == "passed"
+            );
+            let rows = governance["inventory"].as_array().unwrap_or_else(|| {
+                panic!("archive_timing phase=inventory_shape scenario={fixture}")
+            });
+            assert_eq!(
+                rows.len(),
+                expected_states.len(),
+                "archive_timing phase=inventory_count scenario={fixture}"
+            );
+            for (ordinal, (id, state)) in expected_states.iter().enumerate() {
                 let row = rows
                     .iter()
                     .find(|row| row["workItemId"].as_str() == Some(*id))
-                    .unwrap();
-                assert_eq!(
-                    row["lifecycleState"].as_str(),
-                    Some(*state),
-                    "{fixture}: {id}"
+                    .unwrap_or_else(|| panic!("archive_timing phase=inventory_member scenario={fixture} ordinal={ordinal}"));
+                assert!(
+                    row["lifecycleState"].as_str() == Some(*state),
+                    "archive_timing phase=inventory_state scenario={fixture} ordinal={ordinal}"
                 );
             }
-            let findings = governance["findings"].as_array().unwrap();
+            let findings = governance["findings"].as_array().unwrap_or_else(|| {
+                panic!("archive_timing phase=findings_shape scenario={fixture}")
+            });
             assert_eq!(
                 findings.len(),
                 expected_findings.len(),
-                "{fixture}: {findings:?}"
+                "archive_timing phase=findings_count scenario={fixture}"
             );
-            for (id, code) in expected_findings {
+            for (ordinal, (id, code)) in expected_findings.iter().enumerate() {
                 assert!(
                     findings.iter().any(|finding| {
                         finding["workItemId"].as_str() == Some(*id)
                             && finding["code"].as_str() == Some(*code)
                     }),
-                    "{fixture}: {id}: {code}: {findings:?}"
+                    "archive_timing phase=finding_member scenario={fixture} ordinal={ordinal}"
                 );
             }
-            let report: Value = serde_json::from_slice(&fs::read(gate_report).unwrap()).unwrap();
-            assert_eq!(
-                report["launchedGateIds"],
-                json!(["docs_governance_integrity"])
+            let gate_bytes = fs::read(gate_report).unwrap_or_else(|_| {
+                panic!("archive_timing phase=gate_report_read scenario={fixture}")
+            });
+            let report: Value = serde_json::from_slice(&gate_bytes).unwrap_or_else(|_| {
+                panic!("archive_timing phase=gate_report_decode scenario={fixture}")
+            });
+            assert!(
+                report["launchedGateIds"] == json!(["docs_governance_integrity"]),
+                "archive_timing phase=gate_launch scenario={fixture}"
             );
-            assert_eq!(report["state"], gate_state);
+            assert!(
+                report["state"] == gate_state,
+                "archive_timing phase=gate_state scenario={fixture} expected_ok={} observed_ok={}",
+                code == 0,
+                report["state"] == "passed"
+            );
         }
     }
 }
