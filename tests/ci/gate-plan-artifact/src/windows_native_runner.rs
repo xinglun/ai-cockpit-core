@@ -232,9 +232,6 @@ fn execute_registered_windows_suites(
             .enumerate()
             .filter(|(_, check)| check.role == role)
         {
-            if test_only && index != 3 {
-                continue;
-            }
             if marker.is_some() && !has_locked_cargo_options(check.arguments) {
                 record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
             }
@@ -272,15 +269,7 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            let observed = if let Some(cutoff) = deadline
-                && index == 3 && role == WindowsRole::Boundaries
-                && check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"
-                && !check.isolate_git
-            {
-                observe_composition_scopes(&command, cutoff)
-            } else {
-                run_registered_child(&mut command, deadline)
-            };
+            let observed = run_registered_child(&mut command, deadline);
             match &observed {
                 Ok(status) if !status.success() => {
                     record_owner_failure(
@@ -426,22 +415,9 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    ensure!(
-        head == "c16ee76c6077d7c4a09b1b19aefbd3e6b984fe84"
-            && tree == "618b80368a4641c1791f4475aea04f4773dcfb04",
-        "wrong source for scoped Windows composition thresholds"
-    );
-    let check = selected_local_windows_checks(true)
-        .nth(3)
-        .context("missing exact stock Windows check index")?;
-    ensure!(
-        check.role == WindowsRole::Boundaries
-            && !check.isolate_git
-            && check.arguments
-                == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
-        "the exact stock Windows composition check changed"
-    );
-    let roles = [WindowsRole::Boundaries];
+    let roles = super::windows_suite_aggregation::all_suites()
+        .map(WindowsRole::parse)
+        .collect::<Result<Vec<_>>>()?;
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -459,7 +435,9 @@ pub(super) fn observe_test_only(
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
-        "windows_composition_boundaries_test_only class=local_phase_observation candidate={head} tree={tree} check=3 formal_receipt=false"
+        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
+        roles.len(),
+        selected_local_windows_checks(true).count()
     );
     Ok(())
 }
@@ -529,153 +507,4 @@ mod tests {
             "native_git_probe_style_capture_refuses_a_truncated_stream",
         ]));
     }
-}
-
-#[cfg(any(windows, test))]
-fn isolated_composition_commands(
-    template: &Command,
-) -> std::io::Result<Vec<(&'static str, Command)>> {
-    const EXPECTED: &[&str] = &[
-        "check-command",
-        "--require-test-result",
-        "--",
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "cockpit-verification",
-        "--lib",
-        "--test",
-        "execution",
-        "--test",
-        "composition",
-        "--",
-        "--test-threads=1",
-    ];
-    let slots = [
-        ("lib", &["--lib"][..]),
-        ("execution", &["--test", "execution"][..]),
-        ("composition", &["--test", "composition"][..]),
-    ];
-    if !template.get_args().eq(EXPECTED.iter().copied()) || template.get_current_dir().is_none() {
-        return Err(std::io::Error::other(
-            "unexpected base command for Windows physical harness diagnostics",
-        ));
-    }
-    Ok(slots
-        .into_iter()
-        .map(|(name, selector)| {
-            let mut command = Command::new(template.get_program());
-            command.current_dir(template.get_current_dir().expect("validated cwd"));
-            command
-                .args(&EXPECTED[..8])
-                .args(selector)
-                .args(&EXPECTED[13..]);
-            for (key, value) in template.get_envs() {
-                if let Some(value) = value {
-                    command.env(key, value);
-                } else {
-                    command.env_remove(key);
-                }
-            }
-            (name, command)
-        })
-        .collect())
-}
-
-#[cfg(target_os = "windows")]
-fn observe_composition_scopes(template: &Command, cutoff: Instant) -> std::io::Result<ExitStatus> {
-    let mut successful = None;
-    let mut failed = None;
-    let mut unknown = None;
-    for (name, mut command) in isolated_composition_commands(template)? {
-        if unknown.is_some() {
-            eprintln!("windows_composition_scope_v1 harness={name} state=not_run exit=unknown");
-            continue;
-        }
-        let now = Instant::now();
-        let end = now
-            .checked_add(std::time::Duration::from_secs(900))
-            .unwrap_or(cutoff)
-            .min(cutoff);
-        let output = if end > now {
-            super::windows_owned_process::output_windows_command_until(
-                &mut command,
-                end,
-                NonZeroUsize::new(4 * 1024 * 1024).expect("fixed capture limit"),
-            )
-        } else {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "Windows owner deadline elapsed before scoped dispatch",
-            ))
-        };
-        match output {
-            Ok(output) if output.status.success() => {
-                eprintln!("windows_composition_scope_v1 harness={name} state=passed exit=0");
-                successful = Some(output.status);
-            }
-            Ok(output)
-                if output
-                    .status
-                    .code()
-                    .is_some_and(|code| (1..=65535).contains(&code)) =>
-            {
-                let code = output.status.code().expect("classified ordinary exit");
-                eprintln!("windows_composition_scope_v1 harness={name} state=failed exit={code}");
-                failed.get_or_insert(output.status);
-            }
-            Ok(_) => {
-                eprintln!("windows_composition_scope_v1 harness={name} state=unknown exit=unknown");
-                unknown = Some(std::io::Error::other(
-                    "Windows harness did not report a bounded ordinary exit",
-                ));
-            }
-            Err(error) => {
-                eprintln!("windows_composition_scope_v1 harness={name} state=unknown exit=unknown");
-                unknown = Some(error);
-            }
-        }
-    }
-    if let Some(error) = unknown {
-        Err(error)
-    } else {
-        failed
-            .or(successful)
-            .ok_or_else(|| std::io::Error::other("Windows physical harnesses did not execute"))
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn physical_scopes_preserve_exact_arguments_cwd_and_environment() {
-    let mut source = Command::new("synthetic-warning-runner");
-    source.current_dir("synthetic")
-        .args("check-command --require-test-result -- cargo test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1".split_ascii_whitespace())
-        .env("TMP", "synthetic-scratch").env_remove("GIT_CONFIG_GLOBAL");
-    let expected = [
-        (
-            "lib",
-            "check-command --require-test-result -- cargo test --locked -p cockpit-verification --lib -- --test-threads=1",
-        ),
-        (
-            "execution",
-            "check-command --require-test-result -- cargo test --locked -p cockpit-verification --test execution -- --test-threads=1",
-        ),
-        (
-            "composition",
-            "check-command --require-test-result -- cargo test --locked -p cockpit-verification --test composition -- --test-threads=1",
-        ),
-    ];
-    let observed = isolated_composition_commands(&source).unwrap();
-    assert_eq!(observed.len(), expected.len());
-    for ((name, command), (wanted_name, wanted_argv)) in observed.iter().zip(expected) {
-        assert_eq!(*name, wanted_name);
-        assert!(command.get_args().eq(wanted_argv.split_ascii_whitespace()));
-        assert_eq!(command.get_current_dir(), source.get_current_dir());
-        assert_eq!(command.get_program(), source.get_program());
-        assert!(command.get_envs().eq(source.get_envs()));
-    }
-    source.arg("--ignored");
-    assert!(isolated_composition_commands(&source).is_err());
 }
