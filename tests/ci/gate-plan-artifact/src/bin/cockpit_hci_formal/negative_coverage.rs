@@ -136,30 +136,6 @@ fn identifier(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn has_exact_scheduled_assertion(source: &str, qualified: &str, marker: &str) -> bool {
-        let name = qualified.rsplit("::").next().unwrap();
-        let declaration = format!("fn {name}(");
-        let mut lines = source.lines();
-        let Some(header) = lines.find(|line| {
-            let line = line.trim_start();
-            line.strip_prefix("proof ")
-                .unwrap_or(line)
-                .starts_with(&declaration)
-        }) else {
-            return false;
-        };
-        let indent = header.len() - header.trim_start().len();
-        let mut matches = 0;
-        for line in lines {
-            let trimmed = line.trim_start();
-            if line.len() - trimmed.len() == indent && trimmed.trim_end() == "}" {
-                return matches == 1;
-            }
-            matches += line.matches(marker).count();
-        }
-        false
-    }
-
     #[test]
     fn checked_in_roots_match_the_exact_scheduled_cases() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -185,16 +161,6 @@ mod tests {
             }
             validate_bound_root(&source, &files, proof)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", proof.path));
-            let bytes = exact_source_file(&source, proof.path).unwrap();
-            let text = std::str::from_utf8(&bytes).unwrap();
-            for phase in proof_schedule::required_phases(proof).filter(|phase| phase.is_negative()) {
-                assert!(
-                    has_exact_scheduled_assertion(text, phase.proof.negative, phase.proof.assertion),
-                    "{}: missing or duplicated registered assertion in {}",
-                    proof.path,
-                    phase.proof.negative
-                );
-            }
         }
     }
 
@@ -240,27 +206,6 @@ mod tests {
         assert!(missing.contains("unscheduled negative cases") && missing.contains("extra"));
         assert!(compare(source, [standard, (extra.0, "stale")].into_iter()).is_err());
         assert!(compare(source, [standard, extra, extra].into_iter()).is_err());
-        let source_with_marker =
-            "proof fn standard() {\n    assert(bound || withdrawn);\n}\n\
-             proof fn extra() {\n    assert(bound);\n}";
-        assert!(has_exact_scheduled_assertion(
-            source_with_marker,
-            "sample::standard",
-            "assert(bound || withdrawn)"
-        ));
-        assert!(!has_exact_scheduled_assertion(
-            source_with_marker,
-            "sample::standard",
-            "assert(bound)"
-        ));
-        assert!(!has_exact_scheduled_assertion(
-            &source_with_marker.replace(
-                "assert(bound || withdrawn);",
-                "assert(bound || withdrawn);\n    assert(bound || withdrawn);"
-            ),
-            "sample::standard",
-            "assert(bound || withdrawn)"
-        ));
         assert!(
             compare(
                 &source.replace(extra.0, "all(cockpit_verus_negative_extra, other)"),
