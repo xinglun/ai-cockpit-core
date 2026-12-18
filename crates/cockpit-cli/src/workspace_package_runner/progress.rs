@@ -475,6 +475,8 @@ pub(crate) struct FailedTestObservation {
     pub(crate) dispatch_fixture_phase: Option<libtest::dispatch_assertion::DispatchFixturePhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fixture_failure_stage: Option<fixture_assertion::Stage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fixture_detail: Option<fixture_assertion::FixtureDetail>,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -497,6 +499,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
         cross_wi_refusal: None,
         dispatch_fixture_phase: None,
         fixture_failure_stage: None,
+        fixture_detail: None,
     }
 }
 
@@ -533,12 +536,39 @@ impl FailedTestObservation {
             self,
         ) && let Some(case) = self.reported_failed_case.as_deref()
         {
-            self.fixture_failure_stage = fixture_assertion::from_completed_capture(
+            match fixture_assertion::inspect_completed_capture(
                 capture.stdout,
                 capture.stderr,
                 capture.group,
                 case,
-            );
+            ) {
+                Ok(stage) => {
+                    self.fixture_failure_stage = Some(stage);
+                    if stage
+                        == fixture_assertion::Stage::Collaboration(
+                            fixture_assertion::CollaborationStage::Peer,
+                        )
+                    {
+                        self.fixture_detail =
+                            fixture_assertion::peer_calls(capture.stdout, capture.stderr);
+                    }
+                }
+                Err(reason)
+                    if matches_dispatch_fixture_terminal(
+                        capture.group,
+                        capture.timed_out,
+                        capture.reason,
+                        capture.exit_code,
+                        capture.signal,
+                        self,
+                    ) =>
+                {
+                    self.fixture_detail = Some(
+                        fixture_assertion::FixtureDetail::DispatchMarkerRejection(reason),
+                    );
+                }
+                Err(_) => {}
+            }
         }
         if self.fixture_failure_stage.is_none()
             && matches_dispatch_fixture_terminal(

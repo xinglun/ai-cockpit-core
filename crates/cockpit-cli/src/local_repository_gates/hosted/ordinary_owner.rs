@@ -619,6 +619,7 @@ mod tests {
                     git_identity_missing: false,
                     dispatch_fixture_phase: None,
                     fixture_failure_stage: None,
+                    fixture_detail: None,
                     cross_wi_refusal: Some(RefusalDiagnostic {
                         fixture: Fixture::Reusable,
                         phase: Phase::Recovered,

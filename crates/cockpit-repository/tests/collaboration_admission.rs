@@ -479,16 +479,108 @@ fn unconsumed_worktree_remove_injection_does_not_move_to_fresh_worktree() {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PeerFixtureCall {
+    Spawn,
+    Status,
+    ProcMetadata,
+    UidMatch,
+    FixtureWrite,
+    CompilerCall,
+    CompilerStatus,
+    CurrentExe,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PeerFixtureEnd {
+    Ok,
+    Running,
+    Exited,
+    Matches,
+    Mismatch,
+    Nonzero,
+    Signaled,
+    NotFound,
+    PermissionDenied,
+    Interrupted,
+    OtherIo,
+}
+
+#[cfg(target_os = "linux")]
+impl PeerFixtureEnd {
+    fn io<T>(value: &std::io::Result<T>) -> Self {
+        use std::io::ErrorKind;
+        match value {
+            Ok(_) => Self::Ok,
+            Err(error) => match error.kind() {
+                ErrorKind::NotFound => Self::NotFound,
+                ErrorKind::PermissionDenied => Self::PermissionDenied,
+                ErrorKind::Interrupted => Self::Interrupted,
+                _ => Self::OtherIo,
+            },
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct PeerFixtureTrace {
+    calls: Vec<(PeerFixtureCall, Option<PeerFixtureEnd>)>,
+    complete: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl PeerFixtureTrace {
+    fn observe<T>(
+        &mut self,
+        call: PeerFixtureCall,
+        run: impl FnOnce() -> T,
+        classify: impl FnOnce(&T) -> PeerFixtureEnd,
+    ) -> T {
+        let id = self.calls.len();
+        self.calls.push((call, None));
+        let result = run();
+        self.calls[id].1 = Some(classify(&result));
+        result
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for PeerFixtureTrace {
+    fn drop(&mut self) {
+        if !self.complete
+            && std::thread::panicking()
+            && !self.calls.is_empty()
+            && self.calls.len() <= 8
+            && let Ok(frame) = serde_json::to_string(&self.calls)
+        {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr().lock(),
+                format_args!("COCKPIT_COLLABORATION_PEER_V1:{frame}\n"),
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn fail_first_proc_cwd_observation_environment(
     root: &Path,
     peer_pid: u32,
+    trace: &mut PeerFixtureTrace,
 ) -> Vec<(String, String)> {
     let source = root.join("observer-fault.c");
     let library = root.join("observer-fault.so");
     let counter = root.join("observer-fault-count");
-    fs::write(
-        &source,
-        r#"#define _GNU_SOURCE
+    trace
+        .observe(
+            PeerFixtureCall::FixtureWrite,
+            || {
+                fs::write(
+                    &source,
+                    r#"#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -524,16 +616,39 @@ ssize_t readlink(const char *path, char *buffer, size_t size) {
     return syscall(SYS_readlink, path, buffer, size);
 }
 "#,
-    )
-    .expect("write controlled procfs fault shim");
-    let compile = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source)
-        .output()
+                )
+            },
+            PeerFixtureEnd::io,
+        )
+        .expect("write controlled procfs fault shim");
+    let compile = trace
+        .observe(
+            PeerFixtureCall::CompilerCall,
+            || {
+                Command::new("cc")
+                    .args(["-shared", "-fPIC", "-o"])
+                    .arg(&library)
+                    .arg(&source)
+                    .output()
+            },
+            PeerFixtureEnd::io,
+        )
         .expect("compile controlled procfs fault shim");
+    let compiler_ok = trace.observe(
+        PeerFixtureCall::CompilerStatus,
+        || compile.status.success(),
+        |ok| {
+            if *ok {
+                PeerFixtureEnd::Ok
+            } else if compile.status.code().is_some() {
+                PeerFixtureEnd::Nonzero
+            } else {
+                PeerFixtureEnd::Signaled
+            }
+        },
+    );
     assert!(
-        compile.status.success(),
+        compiler_ok,
         "C shim: {}",
         String::from_utf8_lossy(&compile.stderr)
     );
@@ -3264,21 +3379,55 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
     input.commands[0].input_paths.clear();
     input.identity.command_digest = composition_commands_digest(&input.commands);
     fixture_phase.0 = FixtureStage::Peer;
+    let mut trace = PeerFixtureTrace::default();
     let mut peer = ObserverPeer(
-        Command::new("sleep")
-            .arg("30")
-            .spawn()
+        trace
+            .observe(
+                PeerFixtureCall::Spawn,
+                || Command::new("sleep").arg("30").spawn(),
+                PeerFixtureEnd::io,
+            )
             .expect("spawn bounded same-UID observer peer"),
     );
-    assert!(peer.0.try_wait().expect("observer peer status").is_none());
-    assert_eq!(
-        fs::metadata(format!("/proc/{}", peer.0.id()))
-            .expect("observer peer proc metadata")
-            .uid(),
-        unsafe { libc::getuid() },
+    let status = trace.observe(
+        PeerFixtureCall::Status,
+        || peer.0.try_wait(),
+        |status| match status {
+            Ok(None) => PeerFixtureEnd::Running,
+            Ok(Some(_)) => PeerFixtureEnd::Exited,
+            Err(_) => PeerFixtureEnd::io(status),
+        },
     );
-    let environment = fail_first_proc_cwd_observation_environment(root.path(), peer.0.id());
-    let executable = std::env::current_exe().expect("controlled test helper path");
+    assert!(status.expect("observer peer status").is_none());
+    let metadata = trace
+        .observe(
+            PeerFixtureCall::ProcMetadata,
+            || fs::metadata(format!("/proc/{}", peer.0.id())),
+            PeerFixtureEnd::io,
+        )
+        .expect("observer peer proc metadata");
+    let (peer_uid, uid) = trace.observe(
+        PeerFixtureCall::UidMatch,
+        || (metadata.uid(), unsafe { libc::getuid() }),
+        |(peer_uid, uid)| {
+            if peer_uid == uid {
+                PeerFixtureEnd::Matches
+            } else {
+                PeerFixtureEnd::Mismatch
+            }
+        },
+    );
+    assert_eq!(peer_uid, uid);
+    let environment =
+        fail_first_proc_cwd_observation_environment(root.path(), peer.0.id(), &mut trace);
+    let executable = trace
+        .observe(
+            PeerFixtureCall::CurrentExe,
+            std::env::current_exe,
+            PeerFixtureEnd::io,
+        )
+        .expect("controlled test helper path");
+    trace.complete = true;
     fixture_phase.0 = FixtureStage::FirstExecution;
     let first = run_admitted_composition_with_supervisor_environment(
         &store,

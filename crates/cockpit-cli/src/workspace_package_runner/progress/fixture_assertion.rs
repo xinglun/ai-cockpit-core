@@ -71,34 +71,189 @@ impl Stage {
     }
 }
 
-pub(super) fn from_completed_capture(
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MarkerRejection {
+    UnregisteredFixture,
+    NonSingleton,
+    WrongStream,
+    Missing,
+    Truncated,
+    Duplicate,
+    Malformed,
+    WrongRole,
+    UnknownStage,
+}
+
+fn unique_marker<'a>(
+    stdout: &str,
+    stderr: &'a str,
+    prefix: &str,
+) -> Result<&'a str, MarkerRejection> {
+    if stdout.lines().any(|row| row.starts_with(prefix)) {
+        return Err(MarkerRejection::WrongStream);
+    }
+    let mut markers = stderr
+        .split_inclusive('\n')
+        .filter_map(|row| row.strip_prefix(prefix));
+    let first = markers.next().ok_or(MarkerRejection::Missing)?;
+    if markers.next().is_some() {
+        return Err(MarkerRejection::Duplicate);
+    }
+    first.strip_suffix('\n').ok_or(MarkerRejection::Truncated)
+}
+
+pub(super) fn inspect_completed_capture(
     stdout: &str,
     stderr: &str,
     group: &str,
     case: &str,
-) -> Option<Stage> {
-    let role = role(group, case)?;
-    if super::libtest::completed_failure_summary(stdout) != Some((case, 1, 1))
-        || stdout.lines().any(|row| row.starts_with(PREFIX))
-    {
-        return None;
+) -> Result<Stage, MarkerRejection> {
+    let role = role(group, case).ok_or(MarkerRejection::UnregisteredFixture)?;
+    if super::libtest::completed_failure_summary(stdout) != Some((case, 1, 1)) {
+        return Err(MarkerRejection::NonSingleton);
     }
-    let mut markers = stderr
-        .split_inclusive('\n')
-        .filter_map(|row| row.strip_prefix(PREFIX));
-    let marker = markers.next()?.strip_suffix('\n')?;
-    if markers.next().is_some() {
-        return None;
-    }
-    let (marker_role, label) = marker.split_once(':')?;
+    let marker = unique_marker(stdout, stderr, PREFIX)?;
+    let (marker_role, label) = marker.split_once(':').ok_or(MarkerRejection::Malformed)?;
     let label = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(label);
     match (marker_role, role) {
-        ("dispatch", Role::Dispatch) => DispatchStage::deserialize(label).ok().map(Stage::Dispatch),
-        ("collaboration", Role::Collaboration) => CollaborationStage::deserialize(label)
-            .ok()
-            .map(Stage::Collaboration),
-        _ => None,
+        ("dispatch", Role::Dispatch) => DispatchStage::deserialize(label).map(Stage::Dispatch),
+        ("collaboration", Role::Collaboration) => {
+            CollaborationStage::deserialize(label).map(Stage::Collaboration)
+        }
+        _ => return Err(MarkerRejection::WrongRole),
     }
+    .map_err(|_| MarkerRejection::UnknownStage)
+}
+
+#[cfg(test)]
+fn from_completed_capture(stdout: &str, stderr: &str, group: &str, case: &str) -> Option<Stage> {
+    inspect_completed_capture(stdout, stderr, group, case).ok()
+}
+
+const PEER_PREFIX: &str = "COCKPIT_COLLABORATION_PEER_V1:";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PeerCall {
+    Spawn,
+    Status,
+    ProcMetadata,
+    UidMatch,
+    FixtureWrite,
+    CompilerCall,
+    CompilerStatus,
+    CurrentExe,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PeerEnd {
+    Ok,
+    Running,
+    Exited,
+    Matches,
+    Mismatch,
+    Nonzero,
+    Signaled,
+    NotFound,
+    PermissionDenied,
+    Interrupted,
+    OtherIo,
+}
+
+const PEER_ORDER: [PeerCall; 8] = [
+    PeerCall::Spawn,
+    PeerCall::Status,
+    PeerCall::ProcMetadata,
+    PeerCall::UidMatch,
+    PeerCall::FixtureWrite,
+    PeerCall::CompilerCall,
+    PeerCall::CompilerStatus,
+    PeerCall::CurrentExe,
+];
+
+fn valid_peer_trace(trace: &[(PeerCall, Option<PeerEnd>)]) -> bool {
+    use PeerCall as Call;
+    use PeerEnd as End;
+    if trace.is_empty() || trace.len() > PEER_ORDER.len() {
+        return false;
+    }
+    trace
+        .iter()
+        .zip(PEER_ORDER)
+        .enumerate()
+        .all(|(i, ((call, end), expected))| {
+            if *call != expected {
+                return false;
+            }
+            let last = i + 1 == trace.len();
+            match (call, end) {
+                (_, None) => last,
+                (Call::Status, Some(End::Running))
+                | (Call::UidMatch, Some(End::Matches))
+                | (
+                    Call::Spawn
+                    | Call::ProcMetadata
+                    | Call::FixtureWrite
+                    | Call::CompilerCall
+                    | Call::CompilerStatus
+                    | Call::CurrentExe,
+                    Some(End::Ok),
+                ) => true,
+                (Call::Status, Some(End::Exited))
+                | (Call::UidMatch, Some(End::Mismatch))
+                | (Call::CompilerStatus, Some(End::Nonzero | End::Signaled))
+                | (
+                    Call::Spawn
+                    | Call::Status
+                    | Call::ProcMetadata
+                    | Call::FixtureWrite
+                    | Call::CompilerCall
+                    | Call::CurrentExe,
+                    Some(End::NotFound | End::PermissionDenied | End::Interrupted | End::OtherIo),
+                ) => last,
+                _ => false,
+            }
+        })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum FixtureDetail {
+    DispatchMarkerRejection(MarkerRejection),
+    PeerCalls(Vec<(PeerCall, Option<PeerEnd>)>),
+}
+
+impl FixtureDetail {
+    #[cfg(any(target_os = "linux", test))]
+    pub(in crate::workspace_package_runner) fn matches_fixture(
+        &self,
+        group: &str,
+        case: &str,
+        stage: Option<Stage>,
+    ) -> bool {
+        match (self, role(group, case), stage) {
+            (Self::DispatchMarkerRejection(why), Some(Role::Dispatch), None) => {
+                *why != MarkerRejection::UnregisteredFixture
+            }
+            (
+                Self::PeerCalls(items),
+                Some(Role::Collaboration),
+                Some(Stage::Collaboration(CollaborationStage::Peer)),
+            ) => valid_peer_trace(items),
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn peer_calls(stdout: &str, stderr: &str) -> Option<FixtureDetail> {
+    let marker = unique_marker(stdout, stderr, PEER_PREFIX).ok()?;
+    if marker.len() > 320 || !marker.is_ascii() {
+        return None;
+    }
+    let trace: Vec<(PeerCall, Option<PeerEnd>)> = serde_json::from_str(marker).ok()?;
+    valid_peer_trace(&trace).then_some(FixtureDetail::PeerCalls(trace))
 }
 
 #[cfg(test)]
@@ -321,5 +476,79 @@ pub(in crate::workspace_package_runner) mod tests {
             removed_native.impact_inputs.retain(|input| input != path);
             assert!(!removed_native.matches_impact_input(path));
         }
+    }
+    pub(in crate::workspace_package_runner) fn exact_marker_rejections_and_peer_call_custody() {
+        use super::super::libtest::dispatch_assertion::{CASE, GROUP};
+        let stdout = report(CASE);
+        let accept = format!("{PREFIX}dispatch:positive_receipt\n");
+        assert_eq!(
+            inspect_completed_capture(&stdout, &accept, GROUP, CASE),
+            Ok(Stage::Dispatch(DispatchStage::PositiveReceipt))
+        );
+        for (text, reason) in [
+            (String::new(), MarkerRejection::Missing),
+            (accept.trim_end().to_owned(), MarkerRejection::Truncated),
+            (format!("{accept}{accept}"), MarkerRejection::Duplicate),
+            (
+                format!("{PREFIX}collaboration:peer\n"),
+                MarkerRejection::WrongRole,
+            ),
+            (
+                format!("{PREFIX}dispatch:secret-path\n"),
+                MarkerRejection::UnknownStage,
+            ),
+            (
+                format!("{PREFIX}no_role_separator\n"),
+                MarkerRejection::Malformed,
+            ),
+        ] {
+            assert_eq!(
+                inspect_completed_capture(&stdout, &text, GROUP, CASE),
+                Err(reason)
+            );
+        }
+        let wrong_stream = stdout.replace("opaque", accept.trim_end());
+        assert_eq!(
+            inspect_completed_capture(&wrong_stream, &accept, GROUP, CASE),
+            Err(MarkerRejection::WrongStream)
+        );
+        let two = stdout.replacen(
+            "\n\nfailures:",
+            "\ntest other_case ... FAILED\n\nfailures:",
+            1,
+        );
+        assert_eq!(
+            inspect_completed_capture(&two, &accept, GROUP, CASE),
+            Err(MarkerRejection::NonSingleton)
+        );
+        let valid =
+            r#"[["spawn","ok"],["status","running"],["proc_metadata","permission_denied"]]"#;
+        let detail = peer_calls(&stdout, &format!("{PEER_PREFIX}{valid}\n")).unwrap();
+        assert!(detail.matches_fixture(
+            COLLABORATION_GROUP,
+            COLLABORATION_CASE,
+            Some(Stage::Collaboration(CollaborationStage::Peer))
+        ));
+        assert!(!detail.matches_fixture(
+            GROUP,
+            CASE,
+            Some(Stage::Collaboration(CollaborationStage::Peer))
+        ));
+        assert!(!detail.matches_fixture(COLLABORATION_GROUP, COLLABORATION_CASE, None));
+        let unmatched = r#"[["spawn","ok"],["status",null]]"#;
+        assert!(peer_calls("", &format!("{PEER_PREFIX}{unmatched}\n")).is_some());
+        for invalid in [
+            r#"[]"#,
+            r#"[["status","running"]]"#,
+            r#"[["spawn","ok"],["spawn","ok"]]"#,
+            r#"[["spawn",null],["status","running"]]"#,
+            r#"[["spawn","permission_denied"],["status","running"]]"#,
+            r#"[["spawn","running"]]"#,
+            r#"[["spawn","/private/path"]]"#,
+        ] {
+            assert!(peer_calls("", &format!("{PEER_PREFIX}{invalid}\n")).is_none());
+        }
+        assert!(peer_calls("", &format!("{PEER_PREFIX}{valid}")).is_none());
+        assert!(peer_calls("", &format!("{PEER_PREFIX}{valid}\n{PEER_PREFIX}{valid}\n")).is_none());
     }
 }
