@@ -180,6 +180,21 @@ pub(super) fn execute(
         && let Some(line) = record.line()
     {
         eprintln!("{line}");
+        if record == cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Failure::Check(
+            3, cockpit_verification::workflow_structure::windows_native_checks::suite_failure::Reason::Exit(Some(101)),
+        ) && request.head == "ac9fb22020c18834dddb1e4933c432682dce2e1d"
+        {
+            let marker = std::str::from_utf8(&output.stdout).ok().and_then(|stream| {
+                let mut lines = stream.lines().filter_map(|line| line.strip_prefix("windows_composition_stock_failure "));
+                let line = lines.next()?;
+                (lines.next().is_none() && line.len() <= 1210 && line.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'=' | b':' | b'_' | b',')
+                })).then_some(line)
+            });
+            if let Some(marker) = marker {
+                eprintln!("windows_composition_stock_failure {marker}");
+            }
+        }
     }
     ensure!(
         output.status.success(),
