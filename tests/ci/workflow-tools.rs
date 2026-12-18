@@ -37,6 +37,7 @@ const TRUSTED_INPUTS: &[&str] = &[
     "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
     "crates/cockpit-verification/src/workflow_structure/windows_native_failure.rs",
     "crates/cockpit-cli/src/ci_failure_record.rs",
+    "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_observer_checkpoint.rs",
     "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_phase_status.rs",
     "crates/cockpit-verification/src/execution/windows_owned_process.rs",
 ];
@@ -536,6 +537,7 @@ mod tests {
         ]);
         let expected = git(&["rev-parse", "HEAD"]);
         for path in [
+            "crates/cockpit-cli/src/native_gate_execution/release_test_only/mac_observer_checkpoint.rs",
             "crates/cockpit-cli/src/no_warnings/windows_agent_phase.rs",
             "crates/cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs",
             "crates/cockpit-verification/src/workflow_structure/windows_native_checks.rs",
