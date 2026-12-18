@@ -333,6 +333,50 @@ impl Pending {
         })
     }
 
+    pub(super) fn diagnostic_terminal(&self, terminal: &str, ordinal: Option<usize>) -> Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        ensure!(
+            cfg!(target_arch = "x86_64")
+                && self.lane == "libraries"
+                && self.path.file_name().and_then(|name| name.to_str())
+                    == Some("libraries.c8-isolated.json")
+                && self.scope["source"] == "92da48552dff5623130290ae73cbbfec94663e75",
+            "wrong Mac diary subject or lane"
+        );
+        verify_head(&self.scope)?;
+        ensure!(
+            env::var("GITHUB_WORKFLOW_SHA").ok().as_deref() == self.scope["workflow"].as_str()
+                && self.scope["workflow"].is_string(),
+            "Mac diary workflow differs"
+        );
+        for (variable, field) in [("GITHUB_RUN_ID", "run"), ("GITHUB_RUN_ATTEMPT", "attempt")] {
+            ensure!(
+                env::var(variable)
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    == self.scope[field].as_u64()
+                    && self.scope[field].is_u64(),
+                "Mac diary run differs"
+            );
+        }
+        let ordinal = match (terminal, ordinal) {
+            ("exit_nonzero" | "signal", Some(value)) if (1..=4096).contains(&value) => {
+                value.to_string()
+            }
+            ("malformed", None) => "unbound".to_owned(),
+            _ => anyhow::bail!("invalid Mac diary terminal"),
+        };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.path.with_extension("diary"))?;
+        writeln!(file, "{terminal} {ordinal} {}", self.plan_sha256)?;
+        Ok(())
+    }
+
     pub(super) fn success(self) -> Result<()> {
         verify_head(&self.scope)?;
         let ended_utc_ms = now_utc_ms()?;

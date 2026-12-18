@@ -188,6 +188,26 @@ pub(super) fn execute(
         if let Some(context) = mac_library_lane_failure_line(mac, output.status.code()) {
             eprintln!("{context}");
         }
+        #[cfg(target_os = "macos")]
+        if mac
+            && c8_diary_terminal_bound(
+                &request.head,
+                &request.tree,
+                lane.target(),
+                output.status.code(),
+            )
+            && let Ok(record) = cockpit_cli::release_cargo_configuration::read_diagnostic_regular(
+                scratch,
+                &scratch.join("mac-c8-libraries-owner.diary"),
+                200,
+            )
+            && let Ok(text) = std::str::from_utf8(&record)
+            && let Some((terminal, ordinal, digest)) = mac_phase_status::c8_diary_line(text)
+        {
+            eprintln!(
+                "mac_c8_libraries_diary terminal={terminal} ordinal={ordinal} plan_sha256={digest} formal=false complete=false"
+            );
+        }
     }
     if !mac
         && !output.status.success()
@@ -276,6 +296,17 @@ pub(super) fn execute(
     }))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn c8_diary_terminal_bound(head: &str, tree: &str, target: &str, status: Option<i32>) -> bool {
+    mac_phase_status::c8_diary_subject(head, tree, target)
+        && matches!(
+            MacRoleFailure::decode(status),
+            Some(MacRoleFailure::LibraryObserver(
+                mac_phase_status::MacObserverCheckpoint::ObservedChildTerminal
+            ))
+        )
+}
+
 fn mac_phase_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
     if !mac {
         return None;
@@ -307,8 +338,15 @@ fn mac_library_lane_failure_line(mac: bool, status: Option<i32>) -> Option<Strin
     if !mac {
         return None;
     }
-    let MacRoleFailure::LibraryLane(failure) = MacRoleFailure::decode(status)? else {
-        return None;
+    let failure = match MacRoleFailure::decode(status)? {
+        MacRoleFailure::LibraryObserver(checkpoint) => {
+            return Some(format!(
+                "mac_native_test_only_library_lane_failure role=libraries-docs lane=libraries branch=observer_nonzero nested_cause={}",
+                checkpoint.name()
+            ));
+        }
+        MacRoleFailure::LibraryLane(failure) => failure,
+        _ => return None,
     };
     Some(format!(
         "mac_native_test_only_library_lane_failure role=libraries-docs lane={} branch={} nested_cause=unknown",
@@ -369,6 +407,30 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
 
 #[cfg(test)]
 pub(in super::super) fn assert_mac_phase_diagnostics_require_bound_direct_failure_status() {
+    let status = Some(
+        MacRoleFailure::LibraryObserver(
+            mac_phase_status::MacObserverCheckpoint::ObservedChildTerminal,
+        )
+        .wire()
+        .0,
+    );
+    let (head, tree, target) = (
+        mac_phase_status::C8_DIARY_HEAD,
+        mac_phase_status::C8_DIARY_TREE,
+        mac_phase_status::C8_DIARY_TARGET,
+    );
+    assert!(c8_diary_terminal_bound(head, tree, target, status));
+    for code in [None, Some(0), Some(101)] {
+        assert!(!c8_diary_terminal_bound(head, tree, target, code));
+    }
+    assert!(!c8_diary_terminal_bound("foreign", tree, target, status));
+    assert!(!c8_diary_terminal_bound(head, "foreign", target, status));
+    assert!(!c8_diary_terminal_bound(
+        head,
+        tree,
+        "aarch64-apple-darwin",
+        status
+    ));
     let expected = [
         "precompile",
         "plan",

@@ -1,8 +1,8 @@
 use super::{
     mac_phase_status::{
         MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacLibraryFailure, MacLibraryLane,
-        MacLibraryLaneStep, MacPhase, MacPhaseFailure, MacRole, MacRoleFailure, MacRoleStep,
-        decode_mac_phase_status,
+        MacLibraryLaneStep, MacObserverCheckpoint, MacPhase, MacPhaseFailure, MacRole,
+        MacRoleFailure, MacRoleStep, decode_mac_phase_status,
     },
     *,
 };
@@ -10,6 +10,23 @@ use super::{
 #[cfg(test)]
 #[test]
 fn test_only_mac_roles_metadata_uses_only_locally_owned_branches() {
+    for checkpoint in MacObserverCheckpoint::ALL {
+        let direct = Some(checkpoint.direct_code());
+        let fail = MacRoleFailure::LibraryObserver(checkpoint);
+        assert_eq!(
+            owned_library_lane(true, "libraries-docs", direct),
+            Some(fail)
+        );
+        assert_eq!(owned_library_lane(false, "libraries-docs", direct), None);
+        assert_eq!(owned_library_lane(true, "harness-a", direct), None);
+        assert_eq!(
+            owned_library_lane(true, "libraries-docs", Some(fail.wire().0)),
+            None
+        );
+        assert_eq!(MacRoleFailure::decode(Some(fail.wire().0)), Some(fail));
+    }
+    assert_eq!(owned_library_lane(true, "libraries-docs", None), None);
+
     let dispatch =
         role_dispatch_outcome(Err("synthetic missing role process".into()), false).unwrap_err();
     assert_eq!(dispatch.0, Some(MacRoleStep::Dispatch));
@@ -265,6 +282,41 @@ fn run_test_only_mac_sequence(
     Ok(0)
 }
 
+const C8_LIBRARIES_DIARY: bool = cfg!(cockpit_c8_libraries_diary);
+
+#[cfg(test)]
+#[test]
+fn isolated_c8_diary_wire_has_no_raw_or_ambiguous_attribution() {
+    let digest = "a".repeat(64);
+    for terminal in ["exit_nonzero", "signal"] {
+        let body = format!("{terminal} 2 {digest}\n");
+        assert_eq!(
+            mac_phase_status::c8_diary_line(&body),
+            Some((terminal, "2", digest.as_str()))
+        );
+    }
+    let body = format!("malformed unbound {digest}\n");
+    assert_eq!(
+        mac_phase_status::c8_diary_line(&body),
+        Some(("malformed", "unbound", digest.as_str()))
+    );
+    for bad in [
+        "exit_nonzero 02",
+        "exit_nonzero 0",
+        "exit_nonzero 4097",
+        "signal unbound",
+        "malformed 2",
+        "raw_error 2",
+        "signal  2",
+    ] {
+        assert!(mac_phase_status::c8_diary_line(&format!("{bad} {digest}\n")).is_none());
+    }
+    assert!(
+        mac_phase_status::c8_diary_line(&format!("signal 2 {digest}\nsignal 2 {digest}\n"))
+            .is_none()
+    );
+}
+
 pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> Result<i32> {
     let exact_oid = |value: &str| {
         value.len() == 40
@@ -349,6 +401,61 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
         Ok(())
     };
     verify()?;
+    if C8_LIBRARIES_DIARY {
+        use std::io::Read;
+        if !mac_phase_status::c8_diary_subject(candidate, tree, target) {
+            return Err("wrong immutable C8 diary subject or host".into());
+        }
+        for (phase, run) in [
+            (
+                MacPhase::Precompile,
+                mac_precompile_inner as fn(Option<&str>) -> Result<i32>,
+            ),
+            (MacPhase::Plan, authority_inner),
+        ] {
+            verify()?;
+            match run(Some(candidate)) {
+                Ok(0) => {}
+                Ok(_) => return mac_phase_failure_status(phase, MacPhaseFailure::ReturnedNonzero),
+                Err(_) => return mac_phase_failure_status(phase, MacPhaseFailure::PhaseError),
+            }
+        }
+        verify()?;
+        let owned = local_roles_inner(true);
+        verify()?;
+        if let Err(error) = owned {
+            if let Some(RolesFailure { context, .. }) = error.downcast_ref::<RolesFailure>() {
+                if *context
+                    == MacRoleFailure::LibraryObserver(MacObserverCheckpoint::ObservedChildTerminal)
+                {
+                    let record = scratch.join(
+                        "mac-role-work/libraries-docs/mac-role-result/libraries.c8-isolated.diary",
+                    );
+                    if fs::symlink_metadata(&record)
+                        .is_ok_and(|meta| meta.is_file() && meta.len() <= 200)
+                    {
+                        let mut body = String::new();
+                        if fs::File::open(record)
+                            .and_then(|file| file.take(201).read_to_string(&mut body))
+                            .is_ok()
+                            && mac_phase_status::c8_diary_line(&body).is_some()
+                        {
+                            use std::io::Write;
+                            use std::os::unix::fs::OpenOptionsExt;
+                            let _ = fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .mode(0o600)
+                                .open(scratch.join("mac-c8-libraries-owner.diary"))
+                                .and_then(|mut file| file.write_all(body.as_bytes()));
+                        }
+                    }
+                }
+                return Ok(context.wire().0);
+            }
+        }
+        return mac_phase_failure_status(MacPhase::Roles, MacPhaseFailure::PhaseError);
+    }
     let code = run_test_only_mac_sequence(
         &verify,
         |phase| {
@@ -510,6 +617,7 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
         return Err("diagnostic library role does not match its dispatched role".into());
     }
     let roles: &[&str] = match role.as_str() {
+        "libraries-docs" if C8_LIBRARIES_DIARY && library_diagnostic => &["libraries"],
         "libraries-docs" => &["libraries", "rustdoc"],
         "harness-a" => &["harness-a"],
         "harness-b" => &["harness-b"],
@@ -522,11 +630,19 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
     fs::create_dir(&receipt)?;
     for lane in roles {
         let original = local.join(format!("{lane}.json"));
-        let result = receipt.join(format!("{lane}.receipt.json"));
+        let result = if C8_LIBRARIES_DIARY && library_diagnostic && *lane == "libraries" {
+            receipt.join("libraries.c8-isolated.json")
+        } else {
+            receipt.join(format!("{lane}.receipt.json"))
+        };
         let mut command = Command::new(path("CI_MAC_WARNING_RUNNER")?);
         command
             .current_dir(&source)
-            .arg("observe-macos-cargo-plan")
+            .arg(if library_diagnostic && *lane == "libraries" {
+                "observe-diagnostic-macos-libraries"
+            } else {
+                "observe-macos-cargo-plan"
+            })
             .arg(&original)
             .arg(path("CI_MAC_CHILD_OBSERVER")?)
             .arg(lane)
@@ -555,12 +671,19 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
                 if terminal.code().is_none() {
                     let stopped = exit_code(terminal);
                     return Ok(
-                        if MacLibraryFailure::decode_direct_role_status(Some(stopped)).is_some() {
+                        if MacLibraryFailure::decode_direct_role_status(Some(stopped)).is_some()
+                            || MacObserverCheckpoint::direct(Some(stopped)).is_some()
+                        {
                             1
                         } else {
                             stopped
                         },
                     );
+                }
+                if lane == MacLibraryLane::Libraries
+                    && let Some(checkpoint) = MacObserverCheckpoint::direct(terminal.code())
+                {
+                    return Ok(checkpoint.direct_code());
                 }
                 return Ok(failure(MacLibraryLaneStep::ObserverNonzero));
             }
@@ -671,9 +794,15 @@ pub(super) fn local_roles() -> Result<i32> {
 
 fn owned_library_lane(diagnostic: bool, role: &str, code: Option<i32>) -> Option<MacRoleFailure> {
     (diagnostic && role == MacRole::LibrariesDocs.name())
-        .then(|| MacLibraryFailure::decode_direct_role_status(code))
+        .then(|| {
+            MacObserverCheckpoint::direct(code)
+                .map(MacRoleFailure::LibraryObserver)
+                .or_else(|| {
+                    MacLibraryFailure::decode_direct_role_status(code)
+                        .map(MacRoleFailure::LibraryLane)
+                })
+        })
         .flatten()
-        .map(MacRoleFailure::LibraryLane)
 }
 
 fn local_roles_inner(diagnostic: bool) -> Result<i32> {
@@ -725,17 +854,19 @@ fn local_roles_inner(diagnostic: bool) -> Result<i32> {
                     .as_ref()
                     .ok()
                     .and_then(std::process::ExitStatus::code);
-                if let Some(failure @ MacRoleFailure::LibraryLane(lane)) =
-                    owned_library_lane(diagnostic, role, direct)
-                {
+                if let Some(failure) = owned_library_lane(diagnostic, role, direct) {
+                    let detail = match failure {
+                        MacRoleFailure::LibraryLane(lane) => {
+                            format!("{} {}", lane.0.name(), lane.1.name())
+                        }
+                        MacRoleFailure::LibraryObserver(checkpoint) => {
+                            format!("libraries {}", checkpoint.name())
+                        }
+                        _ => return Err((None, "untyped Mac library-role failure".into())),
+                    };
                     return Err((
                         Some(failure),
-                        format!(
-                            "Mac workflow-owned role reported {} {}",
-                            lane.0.name(),
-                            lane.1.name()
-                        )
-                        .into(),
+                        format!("Mac workflow-owned role reported {detail}").into(),
                     ));
                 }
                 role_dispatch_outcome(
@@ -762,7 +893,12 @@ fn local_roles_inner(diagnostic: bool) -> Result<i32> {
             .err()
             .map(|(failure, error)| (failure, format!("{role}: {error}")))
     };
-    let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
+    let roles = if C8_LIBRARIES_DIARY && diagnostic {
+        &LOCAL_ROLES[..1]
+    } else {
+        &LOCAL_ROLES[..]
+    };
+    let failed = local_role_batch::run_roles(roles, slots, run_role)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
