@@ -18,8 +18,6 @@ use std::{
 mod native_ledger;
 #[path = "platform_suite.rs"]
 mod platform_suite;
-#[cfg(test)]
-pub(super) use platform_suite::assert_mac_phase_diagnostics_require_bound_direct_failure_status;
 #[cfg(windows)]
 #[path = "windows_drive_path.rs"]
 mod windows_drive_path;

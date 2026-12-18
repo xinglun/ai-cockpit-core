@@ -92,6 +92,22 @@ fn adopter_offline_failure_reports_and_cleanup(scanner: &Path) {
     let network = workspace.join("offline");
     fs::create_dir(&network).unwrap();
     native_fixture::compile(&network, "curl", "fn main() { std::process::exit(97); }");
+    let candidate_tools = workspace.join("candidate-tools");
+    let candidate_rustup_home = workspace.join("candidate-rustup-home");
+    fs::create_dir(&candidate_tools).unwrap();
+    fs::create_dir(&candidate_rustup_home).unwrap();
+    native_fixture::compile(
+        &candidate_tools,
+        "rustup",
+        r#"
+        fn main() {
+            if std::env::args().skip(1).collect::<Vec<_>>() != ["show", "active-toolchain"] {
+                std::process::exit(96);
+            }
+            println!("fixture-toolchain");
+        }
+    "#,
+    );
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     for (name, tag, target) in [
         ("unsupported", "v0.1.1", "unsupported"),
@@ -123,7 +139,12 @@ fn adopter_offline_failure_reports_and_cleanup(scanner: &Path) {
             .env("TMPDIR", &tmp);
         match name {
             "candidate" => {
-                command.arg("--candidate-dir").arg(&candidate);
+                paths.push(candidate_tools.clone());
+                command
+                    .arg("--candidate-dir")
+                    .arg(&candidate)
+                    .env("RUSTUP_HOME", &candidate_rustup_home)
+                    .env("RUSTUP_AUTO_INSTALL", "0");
             }
             "toolchain" => {
                 command.env("RUSTUP_HOME", &rustup);

@@ -875,35 +875,6 @@ fn execute_inner_until(
                 let stdout = std::str::from_utf8(&stdout).ok()?;
                 let stderr = std::str::from_utf8(&stderr).ok()?;
                 let mut observation = progress::failure_observation(stdout, stderr);
-                #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
-                if host == "aarch64-unknown-linux-gnu"
-                    && group.id == "cockpit-cli/bin/ai-cockpit"
-                    && group.package == "cockpit-cli"
-                    && group.kind == "bin"
-                    && group.name == "ai-cockpit"
-                    && group
-                        .args
-                        .iter()
-                        .map(String::as_str)
-                        .eq(["--bin", "ai-cockpit"])
-                {
-                    observation.reported_failed_case = None;
-                    observation.libtest_finished_ms = None;
-                    observation.fork_join_stage = None;
-                    if test_threads == 1
-                        && record.spawned
-                        && record.cleanup_uncertainty.is_none()
-                        && failure_reason == Some(Reason::CommandFailed)
-                        && !timed_out
-                        && record.exit_code == Some(101)
-                        && record.termination_signal.is_none()
-                        && let Some((reported, elapsed_ms)) =
-                            progress::arm_failure::observe(stdout, stderr)
-                    {
-                        observation.reported_failed_case = Some(reported.to_owned());
-                        observation.libtest_finished_ms = Some(elapsed_ms);
-                    }
-                }
                 observation.attach_cross_wi_refusal(progress::CompletedFailureCapture {
                     group: &group.id,
                     reason: failure_reason,

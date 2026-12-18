@@ -2257,10 +2257,7 @@ mod adapter_install_interruption_tests {
                 "fixture",
             ],
         );
-        git(
-            &primary,
-            &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
-        );
+        git(&primary, &["worktree", "add", "-qb", "linked", "../linked"]);
         let root = linked.as_path();
         let ai = root.join(".ai");
         fs::create_dir(&ai).unwrap();
