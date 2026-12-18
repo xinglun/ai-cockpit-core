@@ -543,10 +543,9 @@ fn plan_declared_local_selection(
         contract_digest,
         contract_file_digest,
     } = selection;
-    let initial =
-        current_snapshot(root).inspect_err(|_| w_declared_plan_phase("initial_snapshot"))?;
+    let initial = current_snapshot(root, true)?;
     let digest =
-        snapshot_digest(&initial).inspect_err(|_| w_declared_plan_phase("initial_snapshot"))?;
+        snapshot_digest(&initial).inspect_err(|_| w_declared_plan_phase("snapshot_digest"))?;
     let repository = repository_id(root);
     let route = current_task_route(root, work_item_id, runtime, caller, &initial)
         .inspect_err(|_| w_declared_plan_phase("route_preconditions"))?;
@@ -578,7 +577,7 @@ fn plan_declared_local_selection(
     let plan = current_node_plan(root, &request, &initial, runtime, now)
         .inspect_err(|_| w_declared_plan_phase("node_plan"))?;
     let refreshed =
-        current_snapshot(root).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?;
+        current_snapshot(root, false).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?;
     if refreshed.head != initial.head
         || refreshed.git_root != initial.git_root
         || snapshot_digest(&refreshed).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
@@ -677,14 +676,29 @@ fn current_node_plan(
     Ok(plan)
 }
 
-fn current_snapshot(root: &Path) -> Result<RepositorySnapshot, ObserverError> {
-    let snapshot = GitRepository::discover(root)
-        .and_then(|repository| {
-            repository.require_observation_without_project_helpers()?;
-            repository.snapshot()
-        })
-        .map_err(|error| state(root, error.to_string()))?;
+fn current_snapshot(
+    root: &Path,
+    diagnose_initial: bool,
+) -> Result<RepositorySnapshot, ObserverError> {
+    let phase = |phase| {
+        if diagnose_initial {
+            w_declared_plan_phase(phase);
+        }
+    };
+    let convert = |error: cockpit_git::GitError| state(root, error.to_string());
+    let repository = GitRepository::discover(root)
+        .inspect_err(|_| phase("snapshot_discover"))
+        .map_err(convert)?;
+    repository
+        .require_observation_without_project_helpers()
+        .inspect_err(|_| phase("snapshot_helpers"))
+        .map_err(convert)?;
+    let snapshot = repository
+        .snapshot()
+        .inspect_err(|_| phase("snapshot_capture"))
+        .map_err(convert)?;
     if snapshot.root != root || snapshot.git_root != root || snapshot.head.is_none() {
+        phase("snapshot_root_or_head");
         return Err(state(
             root,
             "declared local planning requires an exact Git root and HEAD",

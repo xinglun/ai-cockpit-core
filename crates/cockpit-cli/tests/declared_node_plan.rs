@@ -41,7 +41,11 @@ fn cli(repo: &Path, args: &[&str]) -> Value {
             (
                 Some(
                     value @ ("declared_contract"
-                    | "initial_snapshot"
+                    | "snapshot_discover"
+                    | "snapshot_helpers"
+                    | "snapshot_capture"
+                    | "snapshot_root_or_head"
+                    | "snapshot_digest"
                     | "route_preconditions"
                     | "node_plan"
                     | "coherent_recheck"),
