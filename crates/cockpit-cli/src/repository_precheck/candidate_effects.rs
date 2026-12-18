@@ -1,5 +1,10 @@
 use super::*;
-use crate::local_repository_gates::impact_handoff_rule::may_report_verified_candidate_evidence;
+use crate::{
+    local_repository_gates::impact_handoff_rule::may_report_verified_candidate_evidence,
+    repository_gate_inventory::preflight::{
+        CandidateCheckFailure, CandidateCheckKind, observe_candidate_check,
+    },
+};
 
 use cockpit_verification::gate_plan::{
     CandidatePreflightKind, GateDefinition, GateManifest, REGISTERED_REPOSITORY_GATE_MANIFEST,
@@ -268,13 +273,6 @@ fn candidate_command_arguments(
     Ok(arguments)
 }
 
-#[derive(Clone, Copy)]
-enum CandidateCheckKind {
-    Command,
-    SharedBehavior,
-    LocalRegression,
-}
-
 fn run_candidate_check(
     root: &Path,
     before: &Source,
@@ -316,28 +314,18 @@ fn run_candidate_check(
             (std::env::current_exe()?.into_os_string(), args)
         }
     };
-    use crate::repository_gate_inventory::preflight;
-    let runner = match kind {
-        CandidateCheckKind::SharedBehavior => {
-            preflight::run_shared_cargo_test_check_with_executable
-        }
-        CandidateCheckKind::LocalRegression => preflight::run_cargo_test_check_with_executable,
-        CandidateCheckKind::Command => preflight::run_check,
-    };
-    let (code, diagnostic) = runner(
+    let observation = observe_candidate_check(
         id,
         root,
         &executable,
         args,
         cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS,
+        kind,
     )?;
     if let Some(cargo) = cargo {
         cargo.require_current()?;
     }
-    ensure!(
-        code == 0,
-        "required candidate check {id} did not pass: {diagnostic}"
-    );
+    observation.require_pass()?;
     if diagnostic_mode {
         println!("candidate diagnostic executed successfully: {id}");
     } else {
@@ -644,6 +632,13 @@ pub(super) fn verify(
             gaps.bind_local(base, head, &completed),
             behavior.report(&verified_behavior),
         )?;
+        let report = if let Some(failure) = error.downcast_ref::<CandidateCheckFailure>() {
+            let mut report: serde_json::Value = serde_json::from_str(&report)?;
+            report["checkFailure"] = serde_json::to_value(failure)?;
+            serde_json::to_string(&report)?
+        } else {
+            report
+        };
         println!("candidate pre-CI interrupted evidence (not handoff): {report}");
         return Err(error);
     }
