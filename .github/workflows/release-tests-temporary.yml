@@ -1,0 +1,367 @@
+name: Native Intel Mac complete candidate preflight
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == '1'
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    env:
+      PRIOR: 'ab7688fd4aecad34eba49d9de9186247c4faa2ec'
+      C: '5bf0030a2928467f2ca907784c864754cb6a0887'
+      TREE: '70f0547c2e26ecf279aef8af4e42e6d2cc26b063'
+      B: 'de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.C }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy, llvm-tools-preview
+      - name: Run unmodified candidate preflight and reconcile finite evidence
+        working-directory: candidate
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          stage=admission
+          trap 'code=$?; if [ "$code" -ne 0 ]; then printf "hosted_intel_preflight state=blocked stage=%s exit=%s\n" "$stage" "$code"; fi' EXIT
+          test "$GITHUB_REPOSITORY_ID/$GITHUB_ACTOR_ID" = 1491922359/7902093
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/X64
+          test "$BEFORE" = "$PRIOR"
+          test "$AFTER" = "$GITHUB_WORKFLOW_SHA"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$(git -C ../controller rev-list --parents -n 1 HEAD)" = "$GITHUB_WORKFLOW_SHA $C $PRIOR"
+          test "$(git -C ../controller diff --no-renames --name-status "$C" HEAD)" = $'A\t.github/workflows/release-tests-temporary.yml'
+          test -z "$(git -C ../controller status --porcelain --untracked-files=all)"
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          fence() {
+            test "$(git rev-parse HEAD)" = "$C" &&
+            test "$(git rev-parse HEAD^{tree})" = "$TREE" &&
+            test "$(git merge-base HEAD refs/remotes/origin/main)" = "$B" &&
+            test -z "$(git status --porcelain --untracked-files=all)" &&
+            shasum -a 256 -c <<'PINS'
+          c95f6544c9027a822ef51d786e100f6e3726fb5b1094ad6154c680deec2bda02  tests/ci/repository_gate_manifest.json
+          fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85  Cargo.lock
+          PINS
+          }
+          fence
+          stage=scratch
+          root="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/intel-preflight.XXXXXXXX")"
+          chmod 700 "$root"
+          mkdir "$root"/{cargo,target,tmp,home}
+          stage=tool_resolution
+          cargo="$(rustup which --toolchain 1.100.1 cargo)"
+          rustc="$(rustup which --toolchain 1.100.1 rustc)"
+          rustdoc="$(rustup which --toolchain 1.100.1 rustdoc)"
+          bin="$(dirname "$cargo")"
+          stage=tool_layout
+          test "$(dirname "$rustc")" = "$bin"
+          test "$(dirname "$rustdoc")" = "$bin"
+          test "$("$rustc" --print sysroot)/bin" = "$bin"
+          stage=untranslated_native_host
+          test "$(uname -m)" = x86_64
+          translated="$(/usr/sbin/sysctl -in sysctl.proc_translated)"
+          test -z "$translated" || test "$translated" = 0
+          stage=compiler_identity
+          "$rustc" -vV | grep -Fx 'host: x86_64-apple-darwin' >/dev/null
+          "$cargo" --version | grep -E '^cargo 1\.100\.1 ' >/dev/null
+          "$rustc" --version | grep -E '^rustc 1\.100\.1 ' >/dev/null
+          "$rustdoc" --version | grep -E '^rustdoc 1\.100\.1 ' >/dev/null
+          stage=isolated_cargo_environment
+          export HOME="$root/home" CARGO_HOME="$root/cargo" CARGO_TARGET_DIR="$root/target" TMPDIR="$root/tmp"
+          export RUSTC="$rustc" RUSTDOC="$rustdoc" RUSTFLAGS='-D warnings' RUSTUP_AUTO_INSTALL=0
+          export PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin"
+          export CARGO_NET_OFFLINE=false
+          capture() {
+            local stdout="$1" stderr="$2" status="$3"
+            shift 3
+            python3 - "$stdout" "$stderr" "$status" "$@" 2>/dev/null <<'BOUNDED_CAPTURE'
+          import os, selectors, subprocess, sys
+          out, err, status, *argv = sys.argv[1:]
+          cap = 32 * 1024 * 1024
+          os.umask(0o077)
+          with open(out, "xb") as dst1, open(err, "xb") as dst2, selectors.DefaultSelector() as mux:
+              try:
+                  child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              except OSError as failure:
+                  print(f"hosted_intel_preflight capture_launch_errno={failure.errno or 0}")
+                  sys.exit(125)
+              totals = [0, 0]
+              mux.register(child.stdout, selectors.EVENT_READ, (0, dst1))
+              mux.register(child.stderr, selectors.EVENT_READ, (1, dst2))
+              while mux.get_map():
+                  for key, _ in mux.select():
+                      index, output = key.data
+                      block = os.read(key.fd, 65536)
+                      if not block:
+                          mux.unregister(key.fileobj)
+                          continue
+                      remaining = cap - totals[index]
+                      if remaining > 0:
+                          output.write(block[:remaining])
+                      totals[index] += len(block)
+              rc = child.wait()
+          with open(status, "x", encoding="ascii") as evidence:
+              evidence.write("complete\n" if all(n <= cap for n in totals) else "truncated\n")
+          if any(n > cap for n in totals):
+              print(f"hosted_intel_preflight stdout_truncated={int(totals[0]>cap)} stderr_truncated={int(totals[1]>cap)}")
+          if rc < 0:
+              print(f"hosted_intel_preflight capture_direct_signal={-rc}")
+          sys.exit(rc if rc >= 0 else 128 - rc)
+          BOUNDED_CAPTURE
+          }
+          prepare() {
+            stage="$1"; shift
+            if capture "$root/$stage.out" "$root/$stage.err" "$root/$stage.capture" "$@"; then
+              test "$(cat "$root/$stage.capture")" = complete || return 125
+              printf 'hosted_intel_preflight preparation=%s state=observed\n' "$stage"
+            else
+              code=$?
+              # Fixed diagnostic families, at most eight distinct Rust error codes;
+              # neither matched lines nor arbitrary child strings are reported.
+              LC_ALL=C awk '
+                /^error\[E[0-9][0-9][0-9][0-9]\]:/ { n=substr($0,7,5); if(!seen[n]++ && ++count<=8) codes=codes (codes?",":"") n }
+                /^error: .*lock file .*needs to be updated/ { lock=1 }
+                /^error: failed to download / || /^error: failed to get .* as a dependency/ { fetch=1 }
+                /^error: could not compile / { compile=1 }
+                /^error: linker .* not found/ || /^error: linking with .* failed/ { link=1 }
+                END { printf "hosted_intel_preflight cargo_error_markers rust_codes=%s lock=%d fetch=%d compile=%d linker=%d\n", (codes?codes:"none"),lock,fetch,compile,link }
+              ' "$root/$stage.err"
+              if [ "$stage" = build_runtime ] || [ "$stage" = rustc_same_env_cfg ]; then
+                python3 - "$root/$stage.out" "$root/$stage.err" <<'BUILD_DIAGNOSTIC'
+          import json, re, sys
+          codes = set()
+          errors = 0
+          finished = []
+          markers = set()
+          patterns = {
+              "offline_dependency": r"attempting to make an HTTP request, but --offline|no matching package named|failed to download",
+              "cargo_child_launch_banner": r"could not execute process|failed to execute rustc",
+              "child_never_executed": r"\(never executed\)",
+              "cargo_child_unsuccessful_banner": r"process didn.t exit successfully",
+              "rustc_target_probe": r"failed to run.*rustc.*to learn about target-specific information",
+              "file_size_limit_reported": r"File size limit exceeded|SIGXFSZ",
+              "argv_too_long_reported": r"Argument list too long",
+              "file_not_found_reported": r"No such file or directory",
+              "build_script": r"failed to run custom build command",
+              "disk_or_io": r"No space left on device|Disk quota exceeded|Input/output error",
+              "permission": r"Permission denied|Operation not permitted",
+              "compiler_or_linker": r"error: could not compile|error: linking with|linker .* not found",
+              "cargo_config": r"failed to parse (?:manifest|configuration)|could not load Cargo configuration",
+              "toolchain": r"failed to run.*rustc|could not choose a version of (?:cargo|rustc)|no default is configured",
+          }
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as rows:
+              for line in rows:
+                  try:
+                      row = json.loads(line)
+                  except ValueError:
+                      continue
+                  if not isinstance(row, dict):
+                      continue
+                  if row.get("reason") == "build-finished" and type(row.get("success")) is bool:
+                      if len(finished) < 2:
+                          finished.append(row["success"])
+                  message = row.get("message")
+                  if row.get("reason") != "compiler-message" or not isinstance(message, dict) or message.get("level") != "error":
+                      continue
+                  errors += 1
+                  code = message.get("code")
+                  raw = code.get("code") if isinstance(code, dict) else None
+                  if isinstance(raw, str) and re.fullmatch(r"E[0-9]{4}", raw) and len(codes) < 8:
+                      codes.add(raw)
+                  for key, pattern in patterns.items():
+                      if re.search(pattern, str(message.get("message", ""))):
+                          markers.add(key)
+          errnos, signals, child_exits = set(), set(), set()
+          with open(sys.argv[2], encoding="utf-8", errors="replace") as rows:
+              for line in rows:
+                  for label, pattern in (
+                      (errnos, r"\(os error ([0-9]{1,3})\)"),
+                      (signals, r"\bsignal: ([1-9][0-9]?)\b"),
+                      (child_exits, r"\bexit status: ([0-9]{1,3})\b"),
+                  ):
+                      for match in re.finditer(pattern, line):
+                          if len(label) < 8:
+                              label.add(int(match[1]))
+                  for key, pattern in patterns.items():
+                      if re.search(pattern, line):
+                          markers.add(key)
+          terminal = "failed" if finished == [False] else "passed" if finished == [True] else "unknown"
+          print(f"hosted_intel_preflight native_build_terminal={terminal} compiler_error_count={errors} rust_codes={','.join(sorted(codes)) or 'none'} error_markers={','.join(sorted(markers)) or 'none'}")
+          def sparse(values):
+              return ",".join(map(str, sorted(values))) or "none"
+          print(f"hosted_intel_preflight reported_errno={sparse(errnos)} reported_signal={sparse(signals)} reported_child_exit={sparse(child_exits)}")
+          BUILD_DIAGNOSTIC
+              fi
+              return "$code"
+            fi
+          }
+          prepare fetch_workspace "$cargo" fetch --locked --target x86_64-apple-darwin
+          prepare fetch_gate_tools "$cargo" fetch --locked --target x86_64-apple-darwin --manifest-path tests/ci/gate-plan-artifact/Cargo.toml
+          prepare rustc_same_env_cfg "$rustc" --print=cfg --target x86_64-apple-darwin
+          stage=rustc_same_env_cfg_identity
+          grep -Fx 'target_arch="x86_64"' "$root/rustc_same_env_cfg.out" >/dev/null
+          grep -Fx 'target_os="macos"' "$root/rustc_same_env_cfg.out" >/dev/null
+          prepare build_runtime "$cargo" build --locked --offline --message-format=json -p cockpit-cli --bin ai-cockpit
+          stage=runtime_identity
+          export CARGO_NET_OFFLINE=true
+          runtime="$root/target/debug/ai-cockpit"
+          test -f "$runtime" && test ! -L "$runtime"
+          shasum -a 256 "$runtime" "$cargo" "$rustc" "$rustdoc" > "$root/tool-pins"
+          stage=preflight
+          fence
+          printf 'hosted_intel_preflight state=started run=%s attempt=%s job=%s workflow=%s base=%s head=%s tree=%s target=x86_64-apple-darwin\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB" "$GITHUB_WORKFLOW_SHA" "$B" "$C" "$TREE"
+          set +e
+          capture "$root/stdout" "$root/stderr" "$root/capture" "$runtime" __source-repository-prechecks --repo "$(pwd -P)" --candidate-base "$B" --expected-head "$C" --candidate-cargo "$cargo"
+          rc=$?
+          set -e
+          stage=source_fence
+          fence
+          shasum -a 256 -c "$root/tool-pins" >/dev/null
+          stage=typed_evidence
+          if [ ! -f "$root/capture" ] || [ "$(cat "$root/capture")" != complete ]; then
+            printf 'hosted_intel_preflight typed_terminal=unverified_capture rc=%s cleanup_attestation=false\n' "$rc"
+            if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+            exit 125
+          fi
+          python3 - "$root/stdout" "$root/stderr" "$rc" <<'PY'
+          import json, os, re, sys
+          p, err, raw_rc = sys.argv[1:]
+          rc = int(raw_rc)
+          headings = {
+              "candidate pre-CI interrupted evidence (not handoff): ": "interrupted",
+              "candidate pre-CI local evidence (required evidence pending): ": "pending",
+              "candidate pre-CI verified evidence: ": "verified",
+          }
+          def project_check_failure(field, allowed, named):
+              keys = {"gateId", "phase", "childExitCode", "childSignal", "elapsedMs",
+                      "timeoutSeconds", "captureReportedComplete"}
+              phases = {"supervisor_unavailable", "execution_record_unbound", "supervisor_timed_out",
+                        "cleanup_unconfirmed", "child_not_spawned", "child_terminal_unproved",
+                        "child_nonzero", "capture_fence_rejected", "suite_match_rejected",
+                        "warning_policy_rejected"}
+              if type(field) is not dict or set(field) != keys:
+                  return None
+              gate, phase = field["gateId"], field["phase"]
+              if type(gate) is not str or gate not in allowed or type(phase) is not str or phase not in phases:
+                  return None
+              if named != "unknown" and gate != named:
+                  return None
+              code, sig, elapsed = (field[name] for name in ("childExitCode", "childSignal", "elapsedMs"))
+              timeout, capture = (field[name] for name in ("timeoutSeconds", "captureReportedComplete"))
+              def exact_range(value, minimum, maximum):
+                  return type(value) is int and minimum <= value <= maximum
+              if ((code is not None and not exact_range(code, 0, 255)) or
+                  (sig is not None and not exact_range(sig, 1, 64)) or
+                  (elapsed is not None and not exact_range(elapsed, 0, 9_000_000)) or
+                  not exact_range(timeout, 1, 900) or
+                  (capture is not None and type(capture) is not bool)):
+                  return None
+              if code is not None and sig is not None:
+                  return None
+              if phase == "child_nonzero" and not (code is not None and code != 0 or sig is not None):
+                  return None
+              if phase in {"suite_match_rejected", "warning_policy_rejected"} and (code != 0 or sig is not None):
+                  return None
+              finite = lambda value: "none" if value is None else str(value).lower()
+              return (f"hosted_intel_preflight check_failure=observed gate={gate} phase={phase} "
+                      f"child_exit={finite(code)} child_signal={finite(sig)} elapsed_ms={finite(elapsed)} "
+                      f"timeout_s={timeout} capture_reported_complete={finite(capture)}")
+          blocked = set()
+          manifest = json.load(open("tests/ci/repository_gate_manifest.json", encoding="utf-8"))
+          manifest_ids = {g["id"] for g in manifest["gates"]
+                          if re.fullmatch(r"[a-z][a-z0-9_]{0,95}", g["id"])}
+          check_ids = manifest_ids | {check["id"] for check in manifest["prePushRegressions"]
+                                      if re.fullmatch(r"[a-z][a-z0-9_]{0,95}", check["id"])}
+          known_reasons = (
+              ("source_policy", "committed first-party source policy rejected or unavailable"),
+              ("cargo_binding", "resolve selected host Cargo"),
+              ("cargo_binding", "candidate has no pinned Rust toolchain channel"),
+              ("registration", "candidate evidence inventory differs from its trusted registration"),
+              ("mapping", "candidate behavior evidence pending: map the affected inputs"),
+              ("warning_runner", "run preflight with ordinary CI warning policy"),
+              ("candidate_changed", "candidate impact changed during pre-CI"),
+              ("behavior_pending", "candidate behavior evidence is pending"),
+          )
+          first_gate = "unknown"
+          with open(err, encoding="utf-8", errors="replace") as stream:
+              for line in stream:
+                  prefix = "candidate pre-CI blocked: "
+                  if not line.startswith(prefix):
+                      continue
+                  head = line[len(prefix):]
+                  reason = next((family for family, text in known_reasons if head.startswith(text)), "unclassified")
+                  match = re.match(r"required candidate (?:gate|check) ([a-z][a-z0-9_]{0,95}) did not pass(?:[:\n]|$)", head)
+                  if match and match[1] in manifest_ids:
+                      if first_gate == "unknown":
+                          first_gate = match[1]
+                      reason = "known_gate"
+                  blocked.add(reason)
+          selected = False
+          committed = False
+          terminal = []
+          verified = set()
+          with open(p, encoding="utf-8", errors="replace") as stream:
+              for line in stream:
+                  if line == f"candidate committed source policy passed: {os.environ['B']}..{os.environ['C']}\n":
+                      committed = True
+                  selected_prefix = "candidate pre-CI selected evidence: "
+                  if line.startswith(selected_prefix):
+                      try:
+                          record = json.loads(line[len(selected_prefix):])
+                          selected = selected or (record["baseRevision"], record["headRevision"]) == (os.environ["B"], os.environ["C"])
+                      except (ValueError, KeyError, TypeError):
+                          pass
+                  if m := re.fullmatch(r"candidate gate passed: ([a-z][a-z0-9_]{0,95})\n", line):
+                      if m[1] in manifest_ids:
+                          verified.add(m[1])
+                  for prefix, state in headings.items():
+                      if line.startswith(prefix):
+                          try:
+                              result = json.loads(line[len(prefix):])
+                              if (result["baseRevision"], result["headRevision"]) != (os.environ["B"], os.environ["C"]):
+                                  raise ValueError()
+                              counts = [len(result[k]) for k in ("locallyVerifiedGateIds", "pendingGateIds", "requiredNativeEvidence", "requiredBehaviorEvidence", "missingLocalBehaviorCheckIds", "unmappedBehaviorInputs") if isinstance(result[k], list)]
+                              if len(counts) != 6 or any(n > 10000 for n in counts):
+                                  raise ValueError()
+                              terminal.append((state, counts, result.get("checkFailure")))
+                          except (ValueError, KeyError, TypeError):
+                              terminal.append(("invalid", [], None))
+          print(f"hosted_intel_preflight committed_policy_marker={int(committed)} selected_plan_bound={int(selected)} observed_gate_count={len(verified)} first_named_blocked_gate={first_gate} blocked_families={','.join(sorted(blocked)) or 'unobserved'}")
+          if len(terminal) == 1 and terminal[0][0] != "invalid":
+              state, counts, failure = terminal[0]
+              if state == "interrupted" and rc != 0 and committed and selected:
+                  projected = project_check_failure(failure, check_ids, first_gate)
+                  if projected is not None:
+                      print(projected)
+                  else:
+                      print("hosted_intel_preflight check_failure=" + ("absent" if failure is None else "rejected"))
+              print(f"hosted_intel_preflight typed_terminal={state} rc={rc} verified={counts[0]} pending={counts[1]} native_obligations={counts[2]} behavior_obligations={counts[3]} missing_local={counts[4]} unmapped={counts[5]} cleanup_attestation=false")
+              sys.exit(0 if rc == 0 and state in {"verified","pending"} and not counts[4] and not counts[5] else 1)
+          print(f"hosted_intel_preflight typed_terminal=missing_or_invalid rc={rc} bounded_progress_gate_count={len(verified)} cleanup_attestation=false")
+          sys.exit(1)
+          PY
