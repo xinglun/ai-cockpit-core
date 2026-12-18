@@ -1545,11 +1545,89 @@ fn common_cargo_shape_uses_candidate_registration_and_refuses_foreign_effects() 
 const COMMON_CARGO_FIXTURE: &str =
     "local_repository_gates::hosted::release_tests_source::owned_common_cargo_fixture";
 
+#[cfg(test)]
+fn fixture_toolchain(cargo: &Path) -> Result<(&Path, &Path, PathBuf)> {
+    let rustc = crate::native_gate_execution::registered_test_environment::sibling_compiler(cargo);
+    let prerequisite = "the Linux Common fixture requires Cargo from an installed Rustup toolchain";
+    let sysroot = cargo
+        .parent()
+        .filter(|bin| bin.file_name().is_some_and(|name| name == "bin"))
+        .and_then(Path::parent)
+        .context(prerequisite)?;
+    let rustup_home = sysroot
+        .parent()
+        .filter(|toolchains| {
+            toolchains
+                .file_name()
+                .is_some_and(|name| name == "toolchains")
+        })
+        .and_then(Path::parent)
+        .filter(|home| home.parent().is_some())
+        .context(prerequisite)?;
+    ensure!(
+        cargo.is_absolute()
+            && cargo.file_name().is_some_and(|name| name == "cargo")
+            && cargo.canonicalize()? == cargo
+            && fs::symlink_metadata(cargo)?.is_file()
+            && rustc.canonicalize().ok().as_ref() == Some(&rustc)
+            && fs::symlink_metadata(&rustc)?.is_file(),
+        "the Linux Common fixture requires canonical Cargo and rustc from the same toolchain"
+    );
+    Ok((rustup_home, sysroot, rustc))
+}
+
+#[cfg(test)]
+fn fixture_sysroot_matches(expected: &Path, stdout: &[u8]) -> bool {
+    std::str::from_utf8(stdout)
+        .ok()
+        .and_then(|output| output.strip_suffix('\n'))
+        .is_some_and(|line| {
+            !line.contains(['\r', '\n', '\0'])
+                && Path::new(line).as_os_str() == expected.as_os_str()
+        })
+}
+
+#[cfg(test)]
+fn fixture_rustup_home(cargo: &Path) -> Result<PathBuf> {
+    let (rustup_home, sysroot, rustc) = fixture_toolchain(cargo)?;
+    let output = Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()?;
+    ensure!(
+        output.status.success()
+            && output.stderr.is_empty()
+            && fixture_sysroot_matches(sysroot, &output.stdout),
+        "the Linux Common fixture compiler did not report its bound sysroot"
+    );
+    Ok(rustup_home.to_owned())
+}
+
 #[test]
 fn real_common_registered_cargo_runs_exact_fixture_and_refuses_zero_selected() {
+    let home = tempfile::tempdir().unwrap();
     let current = std::env::current_exe().unwrap();
+    let cargo = Path::new(env!("CARGO"));
+    let (_, sysroot, rustc) = fixture_toolchain(cargo).unwrap();
+    assert!(!fixture_sysroot_matches(
+        sysroot,
+        b"not-an-absolute-sysroot\n"
+    ));
+    assert!(!fixture_sysroot_matches(sysroot, b"/tmp/foreign-sysroot\n"));
+    let foreign = tempfile::tempdir().unwrap();
+    let linked_cargo = foreign.path().join("toolchains/unbound/bin/cargo");
+    fs::create_dir_all(linked_cargo.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(cargo, &linked_cargo).unwrap();
+    assert!(fixture_toolchain(&linked_cargo).is_err());
+    fs::remove_file(&linked_cargo).unwrap();
+    fs::write(&linked_cargo, b"not a Cargo executable").unwrap();
+    std::os::unix::fs::symlink(rustc, linked_cargo.with_file_name("rustc")).unwrap();
+    assert!(fixture_toolchain(&linked_cargo).is_err());
     let output = Command::new(current)
         .args(["--exact", COMMON_CARGO_FIXTURE, "--ignored", "--nocapture"])
+        .env("HOME", home.path())
+        .env_remove("RUSTUP_HOME")
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1649,13 +1727,8 @@ fn owned_common_cargo_fixture() {
     ]);
     let source_head = git(&["rev-parse", "HEAD"]);
     let tree = git(&["rev-parse", "HEAD^{tree}"]);
-    let cargo = Path::new(env!("CARGO")).canonicalize().unwrap();
-    let rustup_home = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup")))
-        .unwrap()
-        .canonicalize()
-        .unwrap();
+    let cargo = Path::new(env!("CARGO")).to_owned();
+    let rustup_home = fixture_rustup_home(&cargo).unwrap();
     let lease = LocalSourceLease::establish(LocalRequest {
         owner_deadline_unix: None,
         repo: source.clone(),
