@@ -3002,11 +3002,7 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 .arg(&route)
                 .output()
                 .unwrap();
-            assert!(
-                plan.status.success(),
-                "archive_timing phase=plan_child scenario={fixture} expected=0 observed={:?}",
-                plan.status.code()
-            );
+            assert!(plan.status.success(), "{plan:?}");
             let gate_report = repo.join(format!("target/{fixture}-gate-report.json"));
             let report = repo.join("target/governance-integrity-report.json");
             if report.exists() {
@@ -3035,76 +3031,43 @@ fn hosted_pr_and_push_governance_read_archive_timing_per_work_item() {
                 .env_remove("AI_COCKPIT_VERIFICATION_RECEIPT")
                 .output()
                 .unwrap();
-            assert_eq!(
-                output.status.code(),
-                Some(code),
-                "archive_timing phase=hosted_child scenario={fixture} report_fact={}",
-                archive_timing_report_fact(&gate_report, &output.stderr)
-            );
-            let governance_bytes = fs::read(&report).unwrap_or_else(|_| {
-                panic!("archive_timing phase=governance_report_read scenario={fixture}")
-            });
-            let governance: Value =
-                serde_json::from_slice(&governance_bytes).unwrap_or_else(|_| {
-                    panic!("archive_timing phase=governance_report_decode scenario={fixture}")
-                });
-            assert!(
-                governance["state"] == gate_state,
-                "archive_timing phase=governance_state scenario={fixture} expected_ok={} observed_ok={}",
-                code == 0,
-                governance["state"] == "passed"
-            );
-            let rows = governance["inventory"].as_array().unwrap_or_else(|| {
-                panic!("archive_timing phase=inventory_shape scenario={fixture}")
-            });
-            assert_eq!(
-                rows.len(),
-                expected_states.len(),
-                "archive_timing phase=inventory_count scenario={fixture}"
-            );
-            for (ordinal, (id, state)) in expected_states.iter().enumerate() {
+            assert_eq!(output.status.code(), Some(code), "{fixture}: {output:?}");
+            let governance: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+            assert_eq!(governance["state"], gate_state);
+            let rows = governance["inventory"].as_array().unwrap();
+            assert_eq!(rows.len(), expected_states.len(), "{fixture}");
+            for (id, state) in expected_states {
                 let row = rows
                     .iter()
                     .find(|row| row["workItemId"].as_str() == Some(*id))
-                    .unwrap_or_else(|| panic!("archive_timing phase=inventory_member scenario={fixture} ordinal={ordinal}"));
-                assert!(
-                    row["lifecycleState"].as_str() == Some(*state),
-                    "archive_timing phase=inventory_state scenario={fixture} ordinal={ordinal}"
+                    .unwrap();
+                assert_eq!(
+                    row["lifecycleState"].as_str(),
+                    Some(*state),
+                    "{fixture}: {id}"
                 );
             }
-            let findings = governance["findings"].as_array().unwrap_or_else(|| {
-                panic!("archive_timing phase=findings_shape scenario={fixture}")
-            });
+            let findings = governance["findings"].as_array().unwrap();
             assert_eq!(
                 findings.len(),
                 expected_findings.len(),
-                "archive_timing phase=findings_count scenario={fixture}"
+                "{fixture}: {findings:?}"
             );
-            for (ordinal, (id, code)) in expected_findings.iter().enumerate() {
+            for (id, code) in expected_findings {
                 assert!(
                     findings.iter().any(|finding| {
                         finding["workItemId"].as_str() == Some(*id)
                             && finding["code"].as_str() == Some(*code)
                     }),
-                    "archive_timing phase=finding_member scenario={fixture} ordinal={ordinal}"
+                    "{fixture}: {id}: {code}: {findings:?}"
                 );
             }
-            let gate_bytes = fs::read(gate_report).unwrap_or_else(|_| {
-                panic!("archive_timing phase=gate_report_read scenario={fixture}")
-            });
-            let report: Value = serde_json::from_slice(&gate_bytes).unwrap_or_else(|_| {
-                panic!("archive_timing phase=gate_report_decode scenario={fixture}")
-            });
-            assert!(
-                report["launchedGateIds"] == json!(["docs_governance_integrity"]),
-                "archive_timing phase=gate_launch scenario={fixture}"
+            let report: Value = serde_json::from_slice(&fs::read(gate_report).unwrap()).unwrap();
+            assert_eq!(
+                report["launchedGateIds"],
+                json!(["docs_governance_integrity"])
             );
-            assert!(
-                report["state"] == gate_state,
-                "archive_timing phase=gate_state scenario={fixture} expected_ok={} observed_ok={}",
-                code == 0,
-                report["state"] == "passed"
-            );
+            assert_eq!(report["state"], gate_state);
         }
     }
 }
@@ -3835,63 +3798,3 @@ mod historical_and_route_parity;
 #[cfg(unix)]
 #[path = "native_local_gate_dispatch/rule_publication_receipt.rs"]
 mod rule_publication_receipt;
-
-fn archive_timing_report_fact(report: &std::path::Path, stderr: &[u8]) -> &'static str {
-    use std::io::Read;
-    let fallback = || {
-        let first = stderr.split(|byte| *byte == b'\n').next().unwrap_or_default();
-        match first {
-            b"ordinary clock is not the original executing Runtime/checkout"
-            | b"original ordinary hosted step has already expired"
-            | b"decode original ordinary step clock" => "missing_ordinary_clock",
-            b"resolve hosted repository" | b"hosted repository is not a directory" => "missing_repository",
-            _ => "report_missing",
-        }
-    };
-    let Ok(before) = std::fs::symlink_metadata(report) else {
-        return fallback();
-    };
-    if !before.file_type().is_file() || before.len() > 65_536 {
-        return "report_unreadable";
-    }
-    let Ok(file) = std::fs::File::open(report) else {
-        return "report_unreadable";
-    };
-    let Ok(opened) = file.metadata() else {
-        return "report_unreadable";
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
-            return "report_unreadable";
-        }
-    }
-    if !opened.is_file() || opened.len() > 65_536 {
-        return "report_unreadable";
-    }
-    let mut bytes = Vec::new();
-    if file.take(65_537).read_to_end(&mut bytes).is_err() || bytes.len() > 65_536 {
-        return "report_unreadable";
-    }
-    let Ok(report) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return "report_unreadable";
-    };
-    if report["schemaVersion"] != 2 || report["state"] != "failed" {
-        return "report_unknown";
-    }
-    match (report["failurePhase"].as_str(), report["failureRoots"].as_array()) {
-        (Some("preflight"), Some(roots)) if roots.len() == 1 && roots[0]["gateId"] == "preflight" => {
-            match roots[0]["code"].as_str() {
-                Some("gate_runner_preflight_failed") => "preflight_gate_runner",
-                Some("source_file_budget_exceeded") => "preflight_source_budget",
-                Some("rust_only_source_policy_failed") => "preflight_rust_only",
-                Some("rust_only_source_policy_unavailable") => "preflight_rust_only_unavailable",
-                _ => "preflight_unknown",
-            }
-        }
-        (Some("execution"), Some(roots)) if !roots.is_empty() => "execution_failed",
-        (None, Some(roots)) if !roots.is_empty() => "gate_result_failed",
-        _ => "report_unknown",
-    }
-}
