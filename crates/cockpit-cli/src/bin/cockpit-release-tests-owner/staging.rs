@@ -99,19 +99,7 @@ pub(super) fn prepare(request: &Request, deadline: Instant) -> Result<()> {
             "reviewed candidate Runtime or formal driver digest differs from the actual owned build"
         );
     }
-    let provision_tools = stage.join("provision-tools");
-    fs::create_dir(&provision_tools)?;
-    let staged_rustup = provision_tools.join("rustup");
-    fs::copy(&request.rustup, &staged_rustup)?;
-    ensure!(
-        cockpit_release::manifest::sha256_file(&staged_rustup)? == request.rustup_sha256,
-        "reviewed Rustup changed before private verifier provisioning"
-    );
-    let allow_path = std::env::join_paths([
-        provision_tools.as_path(),
-        Path::new("/usr/bin"),
-        Path::new("/bin"),
-    ])?;
+    let allow_path = std::env::join_paths([Path::new("/usr/bin"), Path::new("/bin")])?;
     let output = owned_capture_with_environment(
         request,
         &formal,
@@ -123,6 +111,12 @@ pub(super) fn prepare(request: &Request, deadline: Instant) -> Result<()> {
                 .context("proof root not UTF-8")?
                 .into(),
             request.approved_expires_at.to_string(),
+            request
+                .rustup
+                .to_str()
+                .context("approved Rustup path not UTF-8")?
+                .into(),
+            format!("sha256:{}", request.rustup_sha256),
         ],
         vec![
             ("PATH".into(), allow_path),
