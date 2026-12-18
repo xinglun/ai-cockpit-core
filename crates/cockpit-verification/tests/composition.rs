@@ -1203,6 +1203,208 @@ fn exact_composition_uses_real_linked_worktree_and_finds_interface_error() {
     }
 }
 
+#[cfg(windows)]
+fn worktree_operand_prefix(path: &Path) -> &'static str {
+    use std::path::{Component, Prefix};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(_) => "verbatim_drive",
+            Prefix::Disk(_) => "drive",
+            Prefix::VerbatimUNC(..) | Prefix::UNC(..) => "unc",
+            _ => "other",
+        },
+        _ => "other",
+    }
+}
+
+#[cfg(windows)]
+fn portable_existing_drive_parent(parent: &Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+    let mut components = parent.components();
+    let Component::Prefix(prefix) = components.next()? else {
+        return None;
+    };
+    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
+        return None;
+    };
+    if components.next()? != Component::RootDir {
+        return None;
+    }
+    let mut name = format!("{}:/", char::from(drive));
+    for component in components {
+        let Component::Normal(segment) = component else {
+            return None;
+        };
+        let segment = segment.to_str()?;
+        if segment.is_empty()
+            || segment.contains(['/', char::from(92), ':'])
+            || segment.ends_with(['.', ' '])
+        {
+            return None;
+        }
+        if !name.ends_with('/') {
+            name.push('/');
+        }
+        name.push_str(segment);
+    }
+    (Path::new(&name).canonicalize().ok()?.as_os_str() == parent.as_os_str()).then_some(name)
+}
+
+#[cfg(windows)]
+fn worktree_operand_comparison() -> Option<(i32, i32)> {
+    let base = tempfile::Builder::new()
+        .prefix("operand-pair-")
+        .tempdir()
+        .ok()?;
+    let setup = |label: &str| {
+        let repository = tempfile::Builder::new()
+            .prefix(label)
+            .tempdir_in(base.path())
+            .ok()?;
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(repository.path())
+                .args(args)
+                .output()
+                .ok()
+                .is_some_and(|out| out.status.success())
+        };
+        (git(&["init", "-q", "--template="])
+            && git(&[
+                "-c",
+                "user.name=Diagnostic fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=NUL",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Synthetic worktree check",
+            ]))
+        .then_some(repository)
+    };
+    let raw_repo = setup("raw-repo-")?;
+    let portable_repo = setup("portable-repo-")?;
+    let raw_parent = base.path().join("raw");
+    let portable_parent = base.path().join("portable");
+    fs::create_dir(&raw_parent).ok()?;
+    fs::create_dir(&portable_parent).ok()?;
+    let raw_parent = raw_parent.canonicalize().ok()?;
+    let portable_parent = portable_parent.canonicalize().ok()?;
+    if worktree_operand_prefix(&raw_parent) != "verbatim_drive" {
+        return None;
+    }
+    let portable = portable_existing_drive_parent(&portable_parent)?;
+    let raw_leaf = raw_parent.join("composition");
+    let portable_leaf = format!("{portable}/composition");
+    for leaf in [&raw_leaf, Path::new(&portable_leaf)] {
+        if !matches!(fs::symlink_metadata(leaf), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return None;
+        }
+    }
+    let add = |repo: &tempfile::TempDir, path: &Path| {
+        Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["worktree", "add", "--detach", "--"])
+            .arg(path)
+            .arg("HEAD")
+            .output()
+            .ok()?
+            .status
+            .code()
+    };
+    let raw = add(&raw_repo, &raw_leaf)?;
+    let portable = add(&portable_repo, Path::new(&portable_leaf))?;
+    Some((raw, portable))
+}
+
+#[cfg(windows)]
+fn emit_worktree_operand_boundary(attempt: &cockpit_verification::CompositionAttempt) {
+    let Some(detail) = attempt
+        .failure
+        .as_deref()
+        .and_then(|reason| reason.strip_prefix("worktree_add_failed:"))
+    else {
+        return;
+    };
+    let prefix = worktree_operand_prefix(Path::new(&attempt.isolated_worktree));
+    let family = if detail.contains("unable to normalize") {
+        "normalization"
+    } else if detail.contains("Invalid argument") {
+        "invalid_argument"
+    } else if detail.contains("Filename too long") || detail.contains("File name too long") {
+        "path_length"
+    } else if detail.contains("not a git repository") {
+        "repository_identity"
+    } else if detail.contains("could not create")
+        || detail.contains("cannot create")
+        || detail.contains("could not open")
+    {
+        "path_create_or_open"
+    } else {
+        "unknown"
+    };
+    let (raw, portable) = if prefix == "verbatim_drive" {
+        worktree_operand_comparison().map_or_else(
+            || ("unknown".to_owned(), "unknown".to_owned()),
+            |(raw, portable)| (raw.to_string(), portable.to_string()),
+        )
+    } else {
+        ("unknown".to_owned(), "unknown".to_owned())
+    };
+    eprintln!(
+        "windows_composition_operand_v1 prefix={prefix} family={family} raw={raw} portable={portable}"
+    );
+}
+
+#[cfg(windows)]
+fn emit_composition_boundary(
+    case: &str,
+    attempt: Option<&cockpit_verification::CompositionAttempt>,
+) {
+    let Some(attempt) = attempt else {
+        eprintln!(
+            "windows_composition_boundary_v1 case={case} phase=attempt_unavailable worktree=false spawned=0 records=0 node_spawned=false exit=unknown evidence=false cleanup=unknown"
+        );
+        return;
+    };
+    let phase = match attempt.failure.as_deref() {
+        Some(reason) if reason.starts_with("precondition_failed:") => "precondition",
+        Some(reason) if reason.starts_with("worktree_add_failed:") => "worktree_add",
+        Some("text_conflict_or_merge_failure") => "merge",
+        Some("composition_executable_unbound") => "executable_binding",
+        _ => "other",
+    };
+    let cleanup = match attempt.cleanup_disposition {
+        cockpit_verification::CompositionCleanupDisposition::Cleaned => "cleaned",
+        cockpit_verification::CompositionCleanupDisposition::Deferred => "deferred",
+        cockpit_verification::CompositionCleanupDisposition::Retained => "retained",
+        cockpit_verification::CompositionCleanupDisposition::Failed => "failed",
+        cockpit_verification::CompositionCleanupDisposition::Unknown => "unknown",
+    };
+    let node = match attempt.execution_records.as_slice() {
+        [node] => Some(node),
+        _ => None,
+    };
+    let exit = node
+        .and_then(|node| node.exit_code)
+        .map_or_else(|| "unknown".to_owned(), |code| code.to_string());
+    eprintln!(
+        "windows_composition_boundary_v1 case={case} phase={phase} worktree={} spawned={} records={} node_spawned={} exit={exit} evidence={} cleanup={cleanup}",
+        !attempt.isolated_worktree.is_empty(),
+        attempt.processes_spawned.min(99),
+        attempt.execution_records.len().min(99),
+        node.is_some_and(|node| node.spawned),
+        attempt.execution_evidence_complete,
+    );
+}
+
 #[test]
 fn failed_precondition_spawns_zero_expensive_processes_and_persists_attempt() {
     let root = repository();
@@ -1222,8 +1424,13 @@ fn failed_precondition_spawns_zero_expensive_processes_and_persists_attempt() {
             "dependency-ready",
             "dependency impact is unresolved",
         )],
-    ))
-    .expect("precondition attempt");
+    ));
+    #[cfg(windows)]
+    emit_composition_boundary(
+        "failed_precondition_spawns_zero_expensive_processes_and_persists_attempt",
+        attempt.as_ref().ok(),
+    );
+    let attempt = attempt.expect("precondition attempt");
     assert!(!attempt.passed);
     assert_eq!(attempt.processes_spawned, 0);
     assert!(attempt.execution_records.is_empty());
@@ -1245,8 +1452,15 @@ fn attempt_record_filename_is_portable_and_preserves_logical_identity() {
         binding(&base.clone(), vec![base.clone(), base]),
         vec![portable_name_command],
         vec![CompositionPrecondition::satisfied("identity-bound")],
-    ))
-    .expect("composition attempt");
+    ));
+    #[cfg(windows)]
+    emit_composition_boundary(
+        "attempt_record_filename_is_portable_and_preserves_logical_identity",
+        attempt.as_ref().ok(),
+    );
+    let attempt = attempt.expect("composition attempt");
+    #[cfg(windows)]
+    emit_worktree_operand_boundary(&attempt);
 
     #[cfg(target_os = "macos")]
     assert_reuse_execution_or_macos_observer_unknown(
