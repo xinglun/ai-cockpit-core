@@ -80,6 +80,39 @@ fn real_candidate_preflight_reports_all_selected_ids_without_executing_extra_gat
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::write(target, bytes).unwrap();
     }
+    const RELEASE_VERIFICATION: &str = ".github/workflows/release-verification.yml";
+    let inventory: Value = serde_json::from_slice(
+        &fs::read(root.join(cockpit_verification::workflow_structure::EXECUTION_INVENTORY_PATH))
+            .unwrap(),
+    )
+    .unwrap();
+    let path_prefix = format!("{RELEASE_VERIFICATION}:");
+    let omitted_entries = inventory
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["entry"].as_str().unwrap())
+        .filter(|entry| entry.starts_with(&path_prefix))
+        .map(|entry| format!("stale workflow execution registration: {entry}"))
+        .collect::<BTreeSet<_>>();
+    assert!(!omitted_entries.is_empty());
+    let manifest = cockpit_verification::gate_plan::load_manifest(
+        cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
+    )
+    .unwrap();
+    let refused = cockpit_verification::workflow_structure::validate_workflow_execution_inventory(
+        &root, &manifest,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+        omitted_entries
+    );
+    fs::write(
+        root.join(RELEASE_VERIFICATION),
+        include_bytes!("../../../../.github/workflows/release-verification.yml"),
+    )
+    .unwrap();
     let path = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs";
     let target = root.join(path);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
