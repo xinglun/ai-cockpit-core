@@ -5,17 +5,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, OsString)>> {
-    if !matches!(command, [cargo, test, ..] if cargo == "cargo" && test == "test") {
-        return Ok(Vec::new());
-    }
-    let mut values = vec![
+pub(crate) fn git_test_configuration() -> [(OsString, OsString); 2] {
+    [
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
         (
             "GIT_CONFIG_GLOBAL".into(),
             if cfg!(windows) { "NUL" } else { "/dev/null" }.into(),
         ),
-    ];
+    ]
+}
+
+pub(crate) fn for_cargo_tests(command: &[String]) -> io::Result<Vec<(OsString, OsString)>> {
+    if !matches!(command, [cargo, test, ..] if cargo == "cargo" && test == "test") {
+        return Ok(Vec::new());
+    }
+    let mut values = Vec::from(git_test_configuration());
     if cfg!(target_os = "macos") {
         values.push((
             "TMPDIR".into(),
@@ -279,6 +283,29 @@ mod tests {
         let inherited = observe(ordinary);
         assert!(inherited.status.success());
         assert_eq!(inherited.stdout, b"true\n");
+        let fixture_git = |arguments: &[&str]| {
+            Command::new("git")
+                .args(arguments)
+                .current_dir(temp.path())
+                .envs(git_test_configuration())
+                .status()
+                .unwrap()
+        };
+        assert!(fixture_git(&["init", "--quiet"]).success());
+        assert!(fixture_git(&["config", "--local", "filter.fixture.required", "false"]).success());
+        let local = observe(values.clone());
+        assert!(local.status.success());
+        assert_eq!(local.stdout, b"false\n");
+        assert!(fixture_git(&["config", "--local", "filter.fixture.clean", "false"]).success());
+        let local_guard = cockpit_git::with_read_only_observation(|| {
+            cockpit_git::GitRepository::discover(temp.path())?
+                .require_observation_without_project_helpers()
+        });
+        assert!(matches!(
+            local_guard,
+            Err(cockpit_git::GitError::Command(ref cause))
+                if cause == "declared planning does not support Git filters"
+        ));
         if cfg!(target_os = "macos") {
             let temp = values.iter().find(|(name, _)| name == "TMPDIR").unwrap();
             assert_eq!(

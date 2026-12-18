@@ -844,18 +844,33 @@ fn mcp_auto_verify_uses_the_same_profile_authorized_cross_process_service() {
         "cockpit-mcp-reuse-{}-{suffix}-{sequence}",
         std::process::id()
     ));
-    fs::create_dir_all(&directory).expect("directory");
+    fs::create_dir_all(directory.join("src")).expect("fixture source directory");
     fs::write(
-        directory.join("package.json"),
-        r#"{"scripts":{"test":"node verify.js"}}"#,
+        directory.join("Cargo.toml"),
+        "[package]\nname = \"mcp-reuse-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
-    .expect("package");
+    .expect("fixture manifest");
     fs::write(
-        directory.join("verify.js"),
-        "const fs=require('fs'); const p='.counter'; const n=fs.existsSync(p)?+fs.readFileSync(p):0; fs.writeFileSync(p,String(n+1));\n",
+        directory.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"mcp-reuse-fixture\"\nversion = \"0.1.0\"\n",
     )
-    .expect("script");
-    fs::write(directory.join(".gitignore"), ".counter\n").expect("ignore");
+    .expect("fixture lockfile");
+    fs::write(
+        directory.join("src/lib.rs"),
+        r#"#[test]
+fn verification_runs_once() {
+    let counter = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".counter");
+    let previous = match std::fs::read_to_string(&counter) {
+        Ok(value) => value.parse::<u32>().expect("counter value"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => panic!("counter read: {error}"),
+    };
+    std::fs::write(counter, (previous + 1).to_string()).expect("counter write");
+}
+"#,
+    )
+    .expect("fixture test");
+    fs::write(directory.join(".gitignore"), ".counter\n/target/\n").expect("ignore");
     Command::new("git")
         .args(["init", "-q"])
         .current_dir(&directory)
@@ -883,8 +898,12 @@ fn mcp_auto_verify_uses_the_same_profile_authorized_cross_process_service() {
             .success()
     );
     cockpit_repository::attach(&directory).expect("attach");
-    cockpit_repository::confirm_profile_update(&directory, "npm", &["test".into()])
-        .expect("confirm");
+    cockpit_repository::confirm_profile_update(
+        &directory,
+        "cargo",
+        &["test".into(), "--locked".into(), "--workspace".into()],
+    )
+    .expect("confirm");
     let runtime = test_runtime_context();
     let request = serde_json::json!({
         "jsonrpc":"2.0",
@@ -901,6 +920,12 @@ fn mcp_auto_verify_uses_the_same_profile_authorized_cross_process_service() {
     assert_eq!(first["nodesReused"], 0);
     assert_eq!(second["processesSpawned"], 0);
     assert_eq!(second["nodesReused"], 1);
+    assert!(
+        first["results"][0]["receiptId"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()),
+        "first execution must produce a real receipt: {first}"
+    );
     assert_eq!(
         first["results"][0]["receiptId"],
         second["results"][0]["receiptId"]

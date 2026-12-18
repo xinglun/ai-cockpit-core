@@ -1737,6 +1737,11 @@ fn execution_commands(
                 command = command.with_dependencies(previous_batch.clone());
             }
             let mut environment = release_cargo_environment(context.release_source);
+            if context.release_source.is_some() {
+                environment.extend(
+                    crate::native_gate_execution::registered_test_environment::git_test_configuration(),
+                );
+            }
             if matches!(schedule, TestGroupSchedule::Independent) {
                 environment.push((
                     TestGroupSchedule::ENVIRONMENT_KEY.into(),
@@ -2642,6 +2647,11 @@ mod hosted_package_coverage_tests {
                         ("CARGO_PROFILE_DEV_DEBUG".into(), "0".into()),
                         ("CARGO_PROFILE_TEST_DEBUG".into(), "0".into()),
                         ("WORKSPACE_TEST_WORKERS".into(), "3".into()),
+                        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+                        (
+                            "GIT_CONFIG_GLOBAL".into(),
+                            if cfg!(windows) { "NUL" } else { "/dev/null" }.into(),
+                        ),
                         ("WORKSPACE_TEST_SCHEDULE".into(), "fixed_batches".into()),
                     ])
                     .input_identity()

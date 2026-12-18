@@ -861,6 +861,21 @@ mod tests {
 
         assert_release_test_only_behavior_routes(&manifest, &ordinary_gate_ids);
         assert_retained_amendment_behavior_route(&manifest);
+        let mcp = ["crates/cockpit-mcp/tests/rpc/verification_execution.rs".into()];
+        let gates = super::super::selected(&manifest, &manifest, &mcp).unwrap();
+        let mut plan = Plan::discover(&manifest, &gates, &mcp, MANIFEST);
+        plan.host = mac;
+        assert!(plan.unmapped().is_empty());
+        let commands = plan.commands().collect::<Vec<_>>();
+        assert!(commands.iter().any(|(id, args)| {
+            *id == "ci_hci_mcp_detected_verification_native"
+                && args.iter().any(|arg| {
+                    arg == "mcp_detected_cargo_test_reports_success_without_minting_unproved_reuse"
+                })
+        }));
+        assert!(!commands.iter().flat_map(|(_, args)| args).any(|arg| {
+            arg == "mcp_auto_verify_uses_the_same_profile_authorized_cross_process_service"
+        }));
 
         let unregistered =
             ["crates/cockpit-cli/tests/support/unregistered_suite_evidence_neighbor.rs".into()];
