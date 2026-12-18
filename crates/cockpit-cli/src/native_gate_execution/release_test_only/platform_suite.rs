@@ -171,32 +171,7 @@ pub(super) fn execute(
     };
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
-    let invoke = || cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum);
-    #[cfg(target_os = "macos")]
-    let output = if mac {
-        match (
-            env::var("GITHUB_RUN_ID")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok()),
-            env::var("GITHUB_RUN_ATTEMPT")
-                .ok()
-                .and_then(|value| value.parse::<u32>().ok()),
-        ) {
-            (Some(run), Some(attempt)) if run > 0 && attempt > 0 => mac_live_progress::watch(
-                scratch,
-                &request.head,
-                lane.target(),
-                run,
-                attempt,
-                invoke,
-            ),
-            _ => invoke(),
-        }
-    } else {
-        invoke()
-    }?;
-    #[cfg(not(target_os = "macos"))]
-    let output = invoke()?;
+    let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
     if !mac
         && !output.status.success()
         && let Some(record) = output.status.code().and_then(
@@ -205,6 +180,22 @@ pub(super) fn execute(
         && let Some(line) = record.line()
     {
         eprintln!("{line}");
+    }
+    if !mac && let Some(row) = execution_attribution_row(&output.stderr) {
+        eprintln!("{row}");
+    }
+    if !mac && let Some(rows) = execution_phase_rows(&output.stderr) {
+        for row in rows {
+            eprintln!("{row}");
+        }
+    }
+    if !mac && let Some(row) = libtest_witness_row(&output.stderr) {
+        eprintln!("{row}");
+    }
+    if !mac && let Some(rows) = fixture_validation_rows(&output.stderr) {
+        for row in rows {
+            eprintln!("{row}");
+        }
     }
     ensure!(
         output.status.success(),
@@ -224,30 +215,20 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(
+            request.head == "0823f7c0fd9ff96d84dbed11983f31f9899a0980"
+                && request.tree == "f7eb1f13b4c8436b2ee12ea19f73b1a1937aacec",
+            "wrong exact Windows boundary candidate"
+        );
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({
@@ -312,127 +293,231 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
     Ok(env::join_paths(paths)?)
 }
 
-#[cfg(target_os = "macos")]
-mod mac_live_progress {
-    use std::{
-        fs::{self, File, OpenOptions},
-        io::{self, Read},
-        os::unix::fs::OpenOptionsExt,
-        path::Path,
-        sync::mpsc::{self, RecvTimeoutError},
-        time::Duration,
-    };
-
-    const PHASES: [&str; 6] = [
-        "precompile",
-        "plan",
-        "scanner",
-        "roles",
-        "cleanup",
-        "aggregate",
-    ];
-    const MAX_RECORD: u64 = 48;
-    const MAX_ELAPSED_MS: u64 = 7_200_000;
-
-    fn record(
-        path: &Path,
-        leave: bool,
-        previous: u64,
-    ) -> io::Result<Option<(u64, &'static str, u8)>> {
-        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Mac progress record");
-        let handle = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
+fn execution_attribution_row(stderr: &[u8]) -> Option<&str> {
+    const PREFIX: &str = "windows_execution_attribution_v1 stage=";
+    let value = std::str::from_utf8(stderr).ok()?;
+    if !value.ends_with('\n') {
+        return None;
+    }
+    let mut rows = value.lines().filter(|row| row.starts_with(PREFIX));
+    let row = rows.next()?;
+    if rows.next().is_some() || row.len() > 4096 {
+        return None;
+    }
+    let data = row.strip_prefix(PREFIX)?;
+    if matches!(
+        data,
+        "passed exit=0 count=0 cases=none"
+            | "compile exit=101 count=0 cases=none"
+            | "unknown exit=unknown count=0 cases=none"
+    ) {
+        return Some(row);
+    }
+    let (count, cases) = data
+        .strip_prefix("cases exit=101 count=")?
+        .split_once(" cases=")?;
+    if count.len() > 2 || count.starts_with('0') {
+        return None;
+    }
+    let count = count.parse::<usize>().ok()?;
+    if !(1..=27).contains(&count) {
+        return None;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for name in cases.split(',') {
+        if name.len() > 144
+            || !names.insert(name)
+            || names.len() > 27
+            || !name.split("::").all(|part| {
+                part.as_bytes()
+                    .first()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
         {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let meta = handle.metadata()?;
-        if !meta.is_file() || meta.len() > MAX_RECORD {
-            return Err(invalid());
+            return None;
         }
-        let mut payload = String::new();
-        File::take(handle, MAX_RECORD + 1).read_to_string(&mut payload)?;
-        if payload.len() as u64 != meta.len() {
-            return Err(invalid());
-        }
-        let (elapsed, result) = payload
-            .strip_suffix('\n')
-            .and_then(|line| line.split_once(' '))
-            .ok_or_else(invalid)?;
-        let elapsed = elapsed.parse::<u64>().map_err(|_| invalid())?;
-        if !(previous..=MAX_ELAPSED_MS).contains(&elapsed) {
-            return Err(invalid());
-        }
-        let (class, code) = match (leave, result) {
-            (false, "enter") => ("enter", 0),
-            (true, "error") => ("error", 0),
-            (true, result) => ("exit", result.parse::<u8>().map_err(|_| invalid())?),
-            _ => return Err(invalid()),
-        };
-        Ok(Some((elapsed, class, code)))
     }
+    (names.len() == count).then_some(row)
+}
 
-    pub(super) fn watch<T>(
-        scratch: &Path,
-        candidate: &str,
-        target: &str,
-        run: u64,
-        attempt: u32,
-        invoke: impl FnOnce() -> T,
-    ) -> T {
-        let directory = scratch.join("mac-live-progress");
-        if fs::create_dir(&directory).is_err() {
-            return invoke();
-        }
-        let (stop, stopped) = mpsc::channel();
-        std::thread::scope(move |scope| {
-            let watcher = std::thread::Builder::new().spawn_scoped(scope, move || {
-                let mut phase = 0;
-                let mut leave = false;
-                let mut last_elapsed = 0;
-                let mut stopping = false;
-                loop {
-                    let Some(name) = PHASES.get(phase) else { break; };
-                    let suffix = if leave { "leave" } else { "enter" };
-                    match record(&directory.join(format!("{name}.{suffix}")), leave, last_elapsed) {
-                        Ok(Some((elapsed, class, code))) => {
-                            let status = if class == "exit" { code.to_string() } else { "none".to_owned() };
-                            eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event={class} elapsed_ms={elapsed} code={status} formal=false");
-                            last_elapsed = elapsed;
-                            if leave {
-                                if class == "error" || code != 0 { break; }
-                                phase += 1;
-                            }
-                            leave = !leave;
-                        }
-                        Ok(None) if !stopping => {
-                            stopping = match stopped.recv_timeout(Duration::from_secs(1)) {
-                                Ok(()) | Err(RecvTimeoutError::Disconnected) => true,
-                                Err(RecvTimeoutError::Timeout) => false,
-                            };
-                        }
-                        Ok(None) => {
-                            if leave {
-                                eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event=unmatched elapsed_ms={last_elapsed} code=none formal=false");
-                            }
-                            break;
-                        }
-                        Err(_) => {
-                            eprintln!("release_tests_mac_progress candidate={candidate} target={target} run={run} attempt={attempt} phase={name} event=observation_rejected elapsed_ms={last_elapsed} code=none formal=false");
-                            break;
-                        }
-                    }
-                }
-            });
-            let result = invoke();
-            let _ = stop.send(());
-            if let Ok(watcher) = watcher {
-                let _ = watcher.join();
-            }
-            result
-        })
+fn execution_phase_rows(stderr: &[u8]) -> Option<Vec<&str>> {
+    const PREFIX: &str = "windows_execution_phase_v1 scope=execution phase=";
+    const ORDER: &[&str] = &[
+        "checkout_root",
+        "package_root",
+        "source_before",
+        "pkgid_capture",
+        "pkgid_witness",
+        "compile_capture",
+        "compile_witness",
+        "artifact_bind",
+        "roster_capture",
+        "artifact_before",
+        "cargo_run_capture",
+        "source_after",
+        "artifact_after",
+        "cargo_run_witness",
+        "libtest_witness",
+    ];
+    let lines = std::str::from_utf8(stderr).ok()?;
+    if !lines.ends_with('\n') {
+        return None;
     }
+    let mut result = Vec::with_capacity(ORDER.len() * 3);
+    let mut position = 0;
+    let mut open = false;
+    let mut io = false;
+    let mut detail = false;
+    let mut blocked = false;
+    for row in lines.lines().filter(|line| line.starts_with(PREFIX)) {
+        let (phase, rest) = row.strip_prefix(PREFIX)?.split_once(" event=")?;
+        if blocked || row.len() > 160 || *ORDER.get(position)? != phase {
+            return None;
+        }
+        let (fact, os) = rest.split_once(" os=")?;
+        let os_valid =
+            os == "none" || (os.len() <= 11 && os.parse::<i32>().ok()?.to_string() == os);
+        if !os_valid {
+            return None;
+        }
+        match fact {
+            "enter outcome=pending" if !open && os == "none" => {
+                open = true;
+                io = false;
+                detail = false;
+            }
+            "exit outcome=observed" | "exit outcome=unconfirmed" if open && os == "none" => {
+                blocked = fact == "exit outcome=unconfirmed";
+                open = false;
+                position += 1;
+            }
+            "detail outcome=timeout"
+            | "detail outcome=other"
+            | "detail outcome=invalid_data"
+            | "detail outcome=invalid_input"
+                if open && !detail && phase == "roster_capture" && os == "none" =>
+            {
+                detail = true;
+            }
+            "io outcome=timeout"
+            | "io outcome=permission"
+            | "io outcome=not_found"
+            | "io outcome=invalid_input"
+            | "io outcome=invalid_data"
+            | "io outcome=broken_pipe"
+            | "io outcome=other"
+                if open && !io =>
+            {
+                io = true;
+            }
+            _ => return None,
+        }
+        result.push(row);
+    }
+    (!result.is_empty()).then_some(result)
+}
+
+fn libtest_witness_row(stderr: &[u8]) -> Option<&str> {
+    const PREFIX: &str = "windows_libtest_witness_v1 child=";
+    let all = std::str::from_utf8(stderr).ok()?;
+    if !all.ends_with('\n') {
+        return None;
+    }
+    let mut rows = all.lines().filter(|line| line.starts_with(PREFIX));
+    let row = rows.next()?;
+    if row.len() > 240 || rows.next().is_some() {
+        return None;
+    }
+    let mut words = row.strip_prefix(PREFIX)?.split(' ');
+    let child = words.next()?;
+    if child != "unknown" && (child.len() > 11 || child.parse::<i32>().ok()?.to_string() != child) {
+        return None;
+    }
+    let reason = words.next()?.strip_prefix("reject=")?;
+    if !matches!(
+        reason,
+        "empty_stdout"
+            | "missing_lf"
+            | "invalid_utf8"
+            | "valid"
+            | "frame_malformed"
+            | "pass_terminal"
+            | "pass_counts"
+            | "roster_mismatch"
+            | "suite_count"
+            | "byte_cap"
+            | "line_count_cap"
+            | "line_size_cap"
+            | "verdict_cap"
+            | "failed_terminal"
+            | "name_count"
+            | "name_shape"
+            | "child_not_101"
+            | "shared_unconfirmed"
+            | "failure_counts"
+    ) {
+        return None;
+    }
+    for (key, limit) in [
+        ("bytes=", 4 * 1024 * 1024),
+        ("lines=", 4 * 1024 * 1024),
+        ("verdicts=", 4 * 1024 * 1024),
+        ("headers=", 4 * 1024 * 1024),
+        ("footers=", 4 * 1024 * 1024),
+        ("roster=", 256),
+    ] {
+        let number = words.next()?.strip_prefix(key)?;
+        if number.len() > 7
+            || number.parse::<usize>().ok()? > limit
+            || !number.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+    }
+    words.next().is_none().then_some(row)
+}
+
+fn fixture_validation_rows(stderr: &[u8]) -> Option<[&str; 2]> {
+    const P: &str = "windows_fixture_validation_v1 target=";
+    let text = std::str::from_utf8(stderr).ok()?;
+    if !text.ends_with('\n') {
+        return None;
+    }
+    let mut rows = text.lines().filter(|line| line.starts_with(P));
+    let cost = rows.next()?;
+    let execution = rows.next()?;
+    if rows.next().is_some() {
+        return None;
+    }
+    let c = cost
+        .strip_prefix(P)?
+        .strip_prefix("cost_observation state=")?;
+    let e = execution
+        .strip_prefix(P)?
+        .strip_prefix("execution state=")?;
+    fn known_failure(s: &str) -> bool {
+        let Some(code) = s
+            .strip_prefix("failed exit=")
+            .and_then(|v| v.strip_suffix(" count=unknown"))
+        else {
+            return false;
+        };
+        code.parse::<u16>()
+            .is_ok_and(|n| n > 0 && n.to_string() == code)
+    }
+    if c == "unknown exit=unknown count=unknown" {
+        return (e == "not_run exit=unknown count=unknown").then_some([cost, execution]);
+    }
+    (matches!(c, "passed exit=0 count=6") || known_failure(c))
+        .then_some(())
+        .filter(|_| {
+            matches!(
+                e,
+                "passed exit=0 count=unknown" | "unknown exit=unknown count=unknown"
+            ) || known_failure(e)
+        })?;
+    Some([cost, execution])
 }
