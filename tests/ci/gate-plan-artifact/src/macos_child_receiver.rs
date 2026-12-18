@@ -1,4 +1,3 @@
-use super::mac_observer_checkpoint::MacObserverCheckpoint as Phase;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -123,204 +122,35 @@ fn expect(plan: &Value, mode: &str) -> Result<BTreeMap<Key, String>> {
     Ok(expected)
 }
 
-fn verified_identity(
-    plan: &Value,
-    mode: &str,
-    expected: &BTreeMap<Key, String>,
-    item: &Value,
-) -> Result<Key> {
-    for field in ["parent", "run", "attempt", "candidate"] {
-        ensure!(
-            item[field] == plan[field],
-            "Mac observation identity differs: {field}"
-        );
-    }
-    ensure!(item["kind"] == mode, "Mac observation mode differs");
-    let id = key(&item["identity"])?;
-    let sha = expected.get(&id).context("unexpected Mac child identity")?;
-    ensure!(
-        item["program_sha256"].as_str() == Some(sha.as_str()),
-        "unexpected Mac child fingerprint"
-    );
-    Ok(id)
-}
-
 fn check(
     plan: &Value,
     mode: &str,
     expected: &BTreeMap<Key, String>,
-    observed: &[Value],
-    phase: &mut Phase,
+    observed: Vec<Value>,
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     for item in observed {
-        *phase = Phase::ObservationIdentity;
-        let id = verified_identity(plan, mode, expected, item)?;
-        *phase = Phase::ObservationCount;
+        for field in ["parent", "run", "attempt", "candidate"] {
+            ensure!(
+                item[field] == plan[field],
+                "Mac observation identity differs: {field}"
+            );
+        }
+        ensure!(item["kind"] == mode, "Mac observation mode differs");
+        let id = key(&item["identity"])?;
+        let sha = expected.get(&id).context("unexpected Mac child identity")?;
+        ensure!(
+            item["program_sha256"].as_str() == Some(sha.as_str()),
+            "unexpected Mac child fingerprint"
+        );
         ensure!(seen.insert(id), "duplicate Mac child completion");
-        *phase = Phase::ObservedChildTerminal;
         ensure!(
             item["code"].as_i64() == Some(0) && item.get("signal").is_some_and(Value::is_null),
             "Mac child exited nonzero or was interrupted"
         );
     }
-    *phase = Phase::ObservationCount;
     ensure!(seen.len() == expected.len(), "missing Mac child completion");
     Ok(())
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum DiaryTerminal {
-    ExitNonzero(usize),
-    Signal(usize),
-    Malformed,
-}
-
-fn diary_terminal(
-    plan: &Value,
-    mode: &str,
-    expected: &BTreeMap<Key, String>,
-    observed: &[Value],
-) -> Option<DiaryTerminal> {
-    let mut seen = BTreeSet::new();
-    let mut anomaly = None;
-    for item in observed {
-        let id = verified_identity(plan, mode, expected, item).ok()?;
-        if !seen.insert(id.clone()) {
-            return None;
-        }
-        let terminal = match (item.get("code"), item.get("signal")) {
-            (Some(code), Some(Value::Null)) if code.as_i64() == Some(0) => continue,
-            (Some(code), Some(Value::Null))
-                if code.as_u64().is_some_and(|code| (1..=255).contains(&code)) =>
-            {
-                DiaryTerminal::ExitNonzero(expected.keys().position(|entry| entry == &id)? + 1)
-            }
-            (Some(Value::Null), Some(signal))
-                if signal
-                    .as_u64()
-                    .is_some_and(|signal| (1..=31).contains(&signal)) =>
-            {
-                DiaryTerminal::Signal(expected.keys().position(|entry| entry == &id)? + 1)
-            }
-            _ => DiaryTerminal::Malformed,
-        };
-        if anomaly.replace(terminal).is_some() {
-            return None;
-        }
-    }
-    anomaly
-}
-
-#[cfg(target_arch = "x86_64")]
-#[path = "bin/cockpit_hci_formal/bounded_child.rs"]
-mod c8_bounded_observer;
-
-#[cfg(target_arch = "x86_64")]
-pub(super) fn c8_observe_one(
-    launcher: &Path,
-    original: &Value,
-    entry: &Value,
-) -> Option<(&'static str, u16)> {
-    use c8_bounded_observer::{ChildFailure, Deadline, capture, check_output_until};
-    let run = || -> Result<(&'static str, u16)> {
-        let deadline = Deadline::after(Duration::from_secs(180));
-        let native = check_output_until(
-            Command::new("/usr/sbin/sysctl").args(["-in", "sysctl.proc_translated"]),
-            "c8_native_identity",
-            deadline.limit(Duration::from_secs(3)),
-        )?;
-        ensure!(
-            matches!(std::str::from_utf8(&native.stdout)?.trim(), "" | "0"),
-            "C8 filtered host is translated"
-        );
-        ensure!(
-            launcher.canonicalize()? == launcher && fs::symlink_metadata(launcher)?.is_file(),
-            "unbound C8 child observer"
-        );
-        let original_namespace = expect(original, "native")?;
-        let exact_key = key(&entry["identity"])?;
-        ensure!(
-            original_namespace.keys().nth(11) == Some(&exact_key),
-            "C8 exact ordinal proof differs"
-        );
-        ensure!(
-            entry["mode"]["arguments"]
-                .as_array()
-                .is_some_and(Vec::is_empty),
-            "C8 leaf arguments differ"
-        );
-        let program = entry["program"]
-            .as_str()
-            .context("missing exact C8 child")?;
-        let mut plan = original.clone();
-        plan.as_object_mut()
-            .context("unbound C8 original")?
-            .remove("command");
-        plan["parent"] = std::process::id().into();
-        plan["entries"] = serde_json::json!([entry]);
-        let expected = expect(&plan, "native")?;
-        let temporary = tempfile::Builder::new()
-            .prefix("cockpit-c8-leaf-")
-            .tempdir_in("/tmp")?;
-        let socket = temporary.path().join("s");
-        let template = temporary.path().join("p");
-        let listener = UnixListener::bind(&socket)?;
-        listener.set_nonblocking(true)?;
-        serde_json::to_writer(File::create_new(&template)?, &plan)?;
-        let done = Arc::new(AtomicBool::new(false));
-        let receiver_done = Arc::clone(&done);
-        let receiver = thread::spawn(move || collect(listener, &receiver_done, 1));
-        let mut command = Command::new(launcher);
-        command
-            .args(["native", program])
-            .env("COCKPIT_MAC_CHILD_PLAN", template)
-            .env("COCKPIT_MAC_CHILD_SOCKET", socket)
-            .env("TMPDIR", temporary.path());
-        let direct = capture(&mut command, "c8_exact_leaf", deadline);
-        done.store(true, Ordering::Release);
-        let rows = receiver
-            .join()
-            .map_err(|_| anyhow::anyhow!("C8 receiver did not join"))??;
-        let direct = match direct {
-            Err(error)
-                if error.downcast_ref::<ChildFailure>().is_some_and(|failure| {
-                    failure.reason == "phase_deadline" && failure.direct_reaped == Some(true)
-                }) =>
-            {
-                return Ok(("timeout_reaped", 0));
-            }
-            other => other?,
-        };
-        let [row] = rows.as_slice() else {
-            anyhow::bail!("C8 receipt not unique");
-        };
-        ensure!(
-            verified_identity(&plan, "native", &expected, row)? == exact_key,
-            "C8 observed identity differs"
-        );
-        match (row["code"].as_u64(), row["signal"].as_u64()) {
-            (Some(code @ 0..=255), None)
-                if row["signal"].is_null() && direct.status.code() == Some(code as i32) =>
-            {
-                Ok((
-                    if code == 0 {
-                        "exit_zero"
-                    } else {
-                        "exit_nonzero"
-                    },
-                    code as u16,
-                ))
-            }
-            (None, Some(signal @ 1..=31))
-                if row["code"].is_null() && direct.status.code() == Some(128 + signal as i32) =>
-            {
-                Ok(("signal", signal as u16))
-            }
-            _ => anyhow::bail!("C8 terminal receipt differs"),
-        }
-    };
-    run().ok()
 }
 
 pub(super) fn exec_after_handshake(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
@@ -331,15 +161,7 @@ pub(super) fn exec_after_handshake(mut args: impl Iterator<Item = OsString>) -> 
     Err(Command::new(cargo).args(args).exec().into())
 }
 
-pub(super) fn observe(args: impl Iterator<Item = OsString>) -> Result<i32> {
-    observe_inner(args, &mut Phase::Plan, false)
-}
-
-fn observe_inner(
-    mut args: impl Iterator<Item = OsString>,
-    phase: &mut Phase,
-    isolated_library_diagnostic: bool,
-) -> Result<i32> {
+pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let template = PathBuf::from(
         args.next()
             .context("expected Mac observation plan template")?,
@@ -409,7 +231,6 @@ fn observe_inner(
         "Mac observation template already bound"
     );
     let expected = expect(&plan, mode)?;
-    *phase = Phase::SpawnHandshake;
     let root = tempfile::Builder::new()
         .prefix("cockpit-mac-observe-")
         .tempdir_in("/tmp")?;
@@ -470,9 +291,8 @@ fn observe_inner(
     let receiver_done = Arc::clone(&done);
     let maximum = expected.len();
     let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
-    let (exit, direct) = super::no_warnings::finish_spawned_command_with_status(child, false, None);
+    let exit = super::no_warnings::finish_spawned_command(child, false, None);
     done.store(true, Ordering::Release);
-    *phase = Phase::ReceiverCollection;
     let observed = match receiver.join() {
         Ok(Ok(observed)) => observed,
         result => {
@@ -489,24 +309,8 @@ fn observe_inner(
                 .map(|_| exit);
         }
     };
-    let checked = check(&plan, mode, &expected, &observed, phase);
+    let checked = check(&plan, mode, &expected, observed);
     if let Err(error) = checked {
-        if isolated_library_diagnostic
-            && *phase == Phase::ObservedChildTerminal
-            && exit != 0
-            && direct.as_ref().is_some_and(|status| !status.success())
-            && let Some(binding) = &pending
-            && let Some(terminal) = diary_terminal(&plan, mode, &expected, &observed)
-        {
-            let marker = match terminal {
-                DiaryTerminal::ExitNonzero(ordinal) => ("exit_nonzero", Some(ordinal)),
-                DiaryTerminal::Signal(ordinal) => ("signal", Some(ordinal)),
-                DiaryTerminal::Malformed => ("malformed", None),
-            };
-            if binding.diagnostic_terminal(marker.0, marker.1).is_ok() {
-                *phase = Phase::DiaryWritten;
-            }
-        }
         super::ci_failure_record::record(
             "macos_child_observation",
             None,
@@ -522,15 +326,9 @@ fn observe_inner(
         return Err(error);
     }
     if exit != 0 {
-        *phase = match direct.and_then(|terminal| terminal.code()) {
-            Some(0) => Phase::WarningRelayRejected,
-            Some(code) if code != 1 => Phase::CargoDirectNonzero,
-            _ => Phase::DirectTerminalUnknown,
-        };
         return Ok(exit);
     }
     if let Some(pending) = pending {
-        *phase = Phase::ReceiptWrite;
         pending.success()?;
     }
     super::macos_comparison::retain(&plan, mode, started.elapsed(), expected.len());
@@ -538,39 +336,10 @@ fn observe_inner(
     Ok(0)
 }
 
-pub(super) fn observe_planned_role(args: impl Iterator<Item = OsString>) -> Result<i32> {
-    observe_planned_role_inner(args, None)
-}
-
-pub(super) fn observe_diagnostic_library(args: impl Iterator<Item = OsString>) -> i32 {
-    let mut phase = Phase::Plan;
-    let terminal = observe_planned_role_inner(args, Some(&mut phase));
-    diagnostic_terminal(terminal, phase)
-}
-
-fn diagnostic_terminal(terminal: Result<i32>, phase: Phase) -> i32 {
-    match terminal {
-        Ok(0) => 0,
-        _ => {
-            let code = phase.direct_code();
-            debug_assert_eq!(Phase::direct(Some(code)), Some(phase));
-            eprintln!("Mac diagnostic library checkpoint: {}", phase.name());
-            code
-        }
-    }
-}
-
-fn observe_planned_role_inner(
-    mut args: impl Iterator<Item = OsString>,
-    diagnostic: Option<&mut Phase>,
-) -> Result<i32> {
+pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let path = PathBuf::from(args.next().context("missing native Mac role plan")?);
     let launcher = args.next().context("missing native Mac launcher")?;
     let lane = args.next().context("missing native Mac role")?;
-    ensure!(
-        diagnostic.is_none() || lane == "libraries",
-        "the diagnostic observer is scoped to the libraries lane"
-    );
     let inventory = args.next().context("missing native Mac role inventory")?;
     let receipt = args
         .next()
@@ -603,10 +372,7 @@ fn observe_planned_role_inner(
         "--".into(),
     ];
     invoke.extend(command);
-    match diagnostic {
-        Some(phase) => observe_inner(invoke.into_iter(), phase, true),
-        None => observe(invoke.into_iter()),
-    }
+    observe(invoke.into_iter())
 }
 
 #[cfg(test)]
@@ -615,107 +381,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn diary_is_scoped_to_one_validated_library_rejection() {
-        let plan = json!({"parent":3,"run":7,"attempt":1,"candidate":"candidate"});
-        let identity =
-            |package| json!({"package":package,"target":"library","source":"/sealed/lib.rs"});
-        let observed = |package, code, signal| {
-            json!({
-                "parent":3,"run":7,"attempt":1,"candidate":"candidate","kind":"native",
-                "identity":identity(package),"program_sha256":"p","code":code,"signal":signal
-            })
-        };
-        let expected = BTreeMap::from([
-            (key(&identity("a")).unwrap(), "p".into()),
-            (key(&identity("b")).unwrap(), "p".into()),
-        ]);
-        let failed = observed("b", json!(101), Value::Null);
-        let clean = observed("a", json!(0), Value::Null);
-        let signaled = observed("b", Value::Null, json!(15));
-        let malformed = observed("b", json!(0), json!(15));
-        let projection = |rows: &[Value]| diary_terminal(&plan, "native", &expected, rows);
-        assert_eq!(
-            projection(std::slice::from_ref(&failed)),
-            Some(DiaryTerminal::ExitNonzero(2))
-        );
-        assert_eq!(
-            projection(&[clean.clone(), signaled]),
-            Some(DiaryTerminal::Signal(2))
-        );
-        assert_eq!(
-            projection(&[clean.clone(), malformed]),
-            Some(DiaryTerminal::Malformed)
-        );
-        assert_eq!(projection(std::slice::from_ref(&clean)), None);
-        assert_eq!(projection(&[failed.clone(), failed.clone()]), None);
-        assert_eq!(
-            projection(&[failed.clone(), observed("a", json!(1), Value::Null)]),
-            None
-        );
-        for (field, value) in [
-            ("run", json!(8)),
-            ("attempt", json!(2)),
-            ("parent", json!(4)),
-            ("candidate", json!("foreign")),
-            ("program_sha256", json!("foreign")),
-            ("identity", identity("foreign")),
-            ("kind", json!("rustdoc")),
-        ] {
-            let mut foreign = clean.clone();
-            foreign[field] = value;
-            assert_eq!(projection(&[failed.clone(), foreign]), None, "{field}");
-        }
-    }
-
-    #[test]
-    fn diagnostic_status_comes_only_from_the_owned_checkpoint() {
-        for phase in Phase::ALL {
-            assert_eq!(diagnostic_terminal(Ok(0), phase), 0);
-            for raw in 1..=255 {
-                assert_eq!(
-                    Phase::direct(Some(diagnostic_terminal(Ok(raw), phase))),
-                    Some(phase)
-                );
-            }
-            assert_eq!(
-                Phase::direct(Some(diagnostic_terminal(
-                    Err(anyhow::anyhow!("private")),
-                    phase
-                ))),
-                Some(phase),
-            );
-        }
-        assert_eq!(Phase::direct(None), None);
-    }
-
-    #[test]
     fn one_current_success_for_each_exact_target() {
         let identity = json!({"package":"cockpit-cli","target":"local_cache_closeout","source":"/sealed/crates/cockpit-cli/tests/local_cache_closeout.rs"});
         let plan = json!({"parent":3,"candidate":"c","run":7,"attempt":2});
         let expected = BTreeMap::from([(key(&identity).unwrap(), "h".to_owned())]);
         let good = json!({"identity":identity,"parent":3,"candidate":"c","run":7,"attempt":2,
             "kind":"native","program_sha256":"h","code":0,"signal":null});
-        assert!(
-            check(
-                &plan,
-                "native",
-                &expected,
-                &[good.clone()],
-                &mut Phase::Plan
-            )
-            .is_ok()
-        );
-        assert!(
-            check(
-                &plan,
-                "native",
-                &expected,
-                &[good.clone(), good.clone()],
-                &mut Phase::Plan
-            )
-            .is_err()
-        );
-        assert!(check(&plan, "native", &expected, &[], &mut Phase::Plan).is_err());
+        assert!(check(&plan, "native", &expected, vec![good.clone()]).is_ok());
+        assert!(check(&plan, "native", &expected, vec![good.clone(), good.clone()]).is_err());
+        assert!(check(&plan, "native", &expected, vec![]).is_err());
         for (field, value) in [
             (
                 "identity",
@@ -728,7 +402,7 @@ mod tests {
         ] {
             let mut wrong = good.clone();
             wrong[field] = value;
-            assert!(check(&plan, "native", &expected, &[wrong], &mut Phase::Plan).is_err());
+            assert!(check(&plan, "native", &expected, vec![wrong]).is_err());
         }
     }
 }

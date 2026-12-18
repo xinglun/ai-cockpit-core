@@ -1,8 +1,3 @@
-#[path = "../../cockpit-verification/src/workflow_structure/windows_agent_adapter_failure_phase.rs"]
-pub(crate) mod windows_agent_adapter_failure_phase;
-#[path = "no_warnings/windows_agent_phase.rs"]
-mod windows_agent_phase;
-
 #[path = "ci_failure_record.rs"]
 pub(crate) mod ci_failure_record;
 
@@ -15,25 +10,11 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
-    run_scoped(arguments, false)
-}
-
-pub(crate) fn run_scoped(
-    arguments: impl IntoIterator<Item = OsString>,
-    allow_owned_adapter: bool,
-) -> i32 {
     let mut arguments = arguments.into_iter();
     let Some(first) = arguments.next() else {
         eprintln!("a quality command is required");
         return 1;
     };
-
-    if first == windows_agent_adapter_failure_phase::WARNING_MODE {
-        if allow_owned_adapter && cfg!(target_os = "windows") {
-            return run_owned_windows_agent_adapter(std::iter::once(first).chain(arguments));
-        }
-        return 1;
-    }
 
     if first == "--check-log" {
         return check_log(arguments);
@@ -63,31 +44,7 @@ pub(crate) fn run_scoped(
             return 1;
         }
     };
-    run_command(command, require_test_result, selectors, None)
-}
-
-fn run_owned_windows_agent_adapter(arguments: impl IntoIterator<Item = OsString>) -> i32 {
-    use windows_agent_adapter_failure_phase::{ARGV, WARNING_MODE};
-    let mut arguments = arguments.into_iter();
-    let observed = arguments.next().as_deref() == Some(std::ffi::OsStr::new(WARNING_MODE));
-    let expected = ["--require-test-result", "--", "cargo"]
-        .into_iter()
-        .chain(ARGV.split_ascii_whitespace());
-    let command: Vec<_> = arguments.collect();
-    if !observed
-        || !command
-            .iter()
-            .map(OsString::as_os_str)
-            .eq(expected.map(std::ffi::OsStr::new))
-    {
-        return 1;
-    }
-    run_command(
-        command.into_iter().skip(2).collect(),
-        true,
-        None,
-        Some(WARNING_MODE),
-    )
+    run_command(command, require_test_result, selectors)
 }
 
 fn check_log(mut arguments: impl Iterator<Item = OsString>) -> i32 {
@@ -214,7 +171,6 @@ fn run_command(
     command: Vec<OsString>,
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
-    owned_mode: Option<&str>,
 ) -> i32 {
     let require_test_result = require_test_result || exact_selectors.is_some();
     let process = match Command::new(&command[0])
@@ -230,49 +186,12 @@ fn run_command(
             return 1;
         }
     };
-    use windows_agent_adapter_failure_phase::{ARGV, WARNING_MODE};
-    let exact = std::iter::once("cargo").chain(ARGV.split_ascii_whitespace());
-    if owned_mode == Some(WARNING_MODE)
-        && command
-            .iter()
-            .map(OsString::as_os_str)
-            .eq(exact.map(std::ffi::OsStr::new))
-    {
-        finish_with_agent_failure_phase(process, require_test_result, exact_selectors, true, None)
-    } else {
-        finish_spawned_command(process, require_test_result, exact_selectors)
-    }
+    finish_spawned_command(process, require_test_result, exact_selectors)
 }
 pub(crate) fn finish_spawned_command(
-    process: std::process::Child,
-    require_test_result: bool,
-    exact_selectors: Option<BTreeSet<String>>,
-) -> i32 {
-    finish_spawned_command_with_status(process, require_test_result, exact_selectors).0
-}
-
-pub(crate) fn finish_spawned_command_with_status(
-    process: std::process::Child,
-    require_test_result: bool,
-    exact_selectors: Option<BTreeSet<String>>,
-) -> (i32, Option<std::process::ExitStatus>) {
-    let mut direct = None;
-    let code = finish_with_agent_failure_phase(
-        process,
-        require_test_result,
-        exact_selectors,
-        false,
-        Some(&mut direct),
-    );
-    (code, direct)
-}
-
-fn finish_with_agent_failure_phase(
     mut process: std::process::Child,
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
-    observe_agent_failure: bool,
-    direct: Option<&mut Option<std::process::ExitStatus>>,
 ) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
@@ -282,18 +201,10 @@ fn finish_with_agent_failure_phase(
             io::stdout(),
             require_test_result,
             exact_selectors,
-            observe_agent_failure.then_some(true),
         )
     });
-    let stderr_thread = thread::spawn(move || {
-        relay(
-            BufReader::new(stderr),
-            io::stderr(),
-            false,
-            None,
-            observe_agent_failure.then_some(false),
-        )
-    });
+    let stderr_thread =
+        thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false, None));
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
@@ -302,9 +213,6 @@ fn finish_with_agent_failure_phase(
             return 1;
         }
     };
-    if let Some(direct) = direct {
-        *direct = Some(status);
-    }
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
     let child_code = child_exit_code(&status);
@@ -318,31 +226,18 @@ fn finish_with_agent_failure_phase(
             None,
             "command_failed",
             status.code(),
-            stdout_cases.map_or(&[], |observation| observation.failed_cases.as_slice()),
-            stdout_cases.is_some_and(|observation| observation.failed_cases_truncated),
+            stdout_cases.map_or(&[], |(_, _, cases, _)| cases.as_slice()),
+            stdout_cases.is_some_and(|(_, _, _, truncated)| *truncated),
         );
-        if observe_agent_failure
-            && let (Ok(Ok(out)), Ok(Ok(err))) = (&stdout_result, &stderr_result)
-            && let Some(phase) =
-                windows_agent_phase::Markers::project(&out.agent_markers, &err.agent_markers)
-            && let Some(transport) = phase.encode_inner(child_code)
-        {
-            return transport;
-        }
-        if observe_agent_failure
-            && windows_agent_adapter_failure_phase::Phase::decode_inner(child_code).is_some()
-        {
-            return -1;
-        }
         return child_code;
     }
     let mut diagnostics = Vec::new();
     let mut relay_failed = false;
     for (index, result) in [stdout_result, stderr_result].into_iter().enumerate() {
         match result {
-            Ok(Ok(mut observation)) => {
-                diagnostics.append(&mut observation.warnings);
-                if index == 0 && require_test_result && !observation.test_result_confirmed {
+            Ok(Ok((mut found, test_result, _, _))) => {
+                diagnostics.append(&mut found);
+                if index == 0 && require_test_result && !test_result {
                     eprintln!(
                         "quality command requires one complete, nonempty passing test result"
                     );
@@ -389,23 +284,13 @@ fn failed_case(line: &str) -> Option<&str> {
     .then_some(name)
 }
 
-struct RelayObservation {
-    warnings: Vec<String>,
-    test_result_confirmed: bool,
-    failed_cases: Vec<String>,
-    failed_cases_truncated: bool,
-    agent_markers: windows_agent_phase::Markers,
-}
-
 fn relay<R: Read, W: Write>(
     mut reader: BufReader<R>,
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
-    agent_stream: Option<bool>,
-) -> io::Result<RelayObservation> {
+) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
-    let mut agent_markers = windows_agent_phase::Markers::default();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
     let mut final_test_result = false;
     let mut unexpected_test_record = false;
@@ -422,9 +307,6 @@ fn relay<R: Read, W: Write>(
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         diagnostics.extend(warning_diagnostics(line));
-        if let Some(stdout) = agent_stream {
-            agent_markers.add(line, stdout);
-        }
         if let Some(name) = failed_case(line)
             && !failed_cases.iter().any(|case| case == name)
         {
@@ -460,13 +342,12 @@ fn relay<R: Read, W: Write>(
     if unexpected_test_record {
         eprintln!("exact Cargo test execution contains unexpected or repeated passing records");
     }
-    Ok(RelayObservation {
-        warnings: diagnostics,
-        test_result_confirmed: final_test_result && !unexpected_test_record,
+    Ok((
+        diagnostics,
+        final_test_result && !unexpected_test_record,
         failed_cases,
-        failed_cases_truncated: truncated,
-        agent_markers,
-    })
+        truncated,
+    ))
 }
 
 fn complete_nonempty_test_result(line: &str) -> Option<usize> {
@@ -625,15 +506,14 @@ mod tests {
             let output = format!(
                 "{lines}test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
             );
-            let observation = super::relay(
+            let (_, complete, _, _) = super::relay(
                 std::io::BufReader::new(output.as_bytes()),
                 std::io::sink(),
                 true,
                 Some(selectors.clone()),
-                None,
             )
             .unwrap();
-            assert_eq!(observation.test_result_confirmed, expected, "{lines}");
+            assert_eq!(complete, expected, "{lines}");
         }
     }
 

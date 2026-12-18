@@ -1,130 +1,8 @@
-use super::{
-    mac_phase_status::{
-        MAC_PHASE_FAILURE_STATUSES, MAC_PHASES, MacLibraryFailure, MacLibraryLane,
-        MacLibraryLaneStep, MacObserverCheckpoint, MacPhase, MacPhaseFailure, MacRole,
-        MacRoleFailure, MacRoleStep, decode_mac_phase_status,
-    },
-    *,
-};
-
-#[cfg(test)]
-#[test]
-fn test_only_mac_roles_metadata_uses_only_locally_owned_branches() {
-    for checkpoint in MacObserverCheckpoint::ALL {
-        let direct = Some(checkpoint.direct_code());
-        let fail = MacRoleFailure::LibraryObserver(checkpoint);
-        assert_eq!(
-            owned_library_lane(true, "libraries-docs", direct),
-            Some(fail)
-        );
-        assert_eq!(owned_library_lane(false, "libraries-docs", direct), None);
-        assert_eq!(owned_library_lane(true, "harness-a", direct), None);
-        assert_eq!(
-            owned_library_lane(true, "libraries-docs", Some(fail.wire().0)),
-            None
-        );
-        assert_eq!(MacRoleFailure::decode(Some(fail.wire().0)), Some(fail));
-    }
-    assert_eq!(owned_library_lane(true, "libraries-docs", None), None);
-
-    let dispatch =
-        role_dispatch_outcome(Err("synthetic missing role process".into()), false).unwrap_err();
-    assert_eq!(dispatch.0, Some(MacRoleStep::Dispatch));
-    for code in [1, 101, 172, 185] {
-        let rejected = role_dispatch_outcome(Ok(code), true).unwrap_err();
-        assert_eq!(rejected.0, Some(MacRoleStep::ChildNonzero));
-        assert_eq!(
-            rejected.1.to_string(),
-            format!("Mac workflow-owned phase failed: {code}")
-        );
-    }
-    assert!(role_dispatch_outcome(Ok(0), true).is_ok());
-    assert_eq!(role_dispatch_outcome(Ok(143), false).unwrap_err().0, None);
-    for lane in MacLibraryLane::ALL {
-        for step in MacLibraryLaneStep::ALL {
-            let owned = MacLibraryFailure(lane, step);
-            let direct = Some(owned.direct_role_status());
-            let observed = MacRoleFailure::LibraryLane(owned);
-            assert_eq!(
-                owned_library_lane(true, "libraries-docs", direct),
-                Some(observed)
-            );
-            assert_eq!(owned_library_lane(false, "libraries-docs", direct), None);
-            assert_eq!(owned_library_lane(true, "harness-a", direct), None);
-            assert_eq!(
-                owned_library_lane(true, "libraries-docs", Some(observed.wire().0)),
-                None
-            );
-            assert_eq!(MacRoleFailure::decode(direct), None);
-            assert_eq!(
-                MacRoleFailure::decode(Some(observed.wire().0)),
-                Some(observed)
-            );
-        }
-    }
-    for direct in [None, Some(0), Some(101), Some(143), Some(192), Some(255)] {
-        assert_eq!(owned_library_lane(true, "libraries-docs", direct), None);
-    }
-    for (scope, phase) in [
-        (
-            Some(MacRoleFailure::LibraryLane(MacLibraryFailure(
-                MacLibraryLane::Rustdoc,
-                MacLibraryLaneStep::PlanCopy,
-            ))),
-            MacPhase::Roles,
-        ),
-        (
-            Some(MacRoleFailure::LibraryLane(MacLibraryFailure(
-                MacLibraryLane::Libraries,
-                MacLibraryLaneStep::ObserverNonzero,
-            ))),
-            MacPhase::Scanner,
-        ),
-        (Some(MacRoleFailure::Setup), MacPhase::Roles),
-        (Some(MacRoleFailure::Cleanup), MacPhase::Roles),
-        (
-            Some(MacRoleFailure::Role(
-                MacRole::HarnessA,
-                MacRoleStep::ChildNonzero,
-            )),
-            MacPhase::Roles,
-        ),
-        (
-            Some(MacRoleFailure::Role(
-                MacRole::HarnessB,
-                MacRoleStep::Promote,
-            )),
-            MacPhase::Scanner,
-        ),
-        (None, MacPhase::Roles),
-    ] {
-        for diagnostic in [false, true] {
-            let visited = std::cell::RefCell::new(Vec::new());
-            let code = run_test_only_mac_sequence(
-                || Ok(()),
-                |seen| {
-                    visited.borrow_mut().push(seen);
-                    if seen == phase {
-                        return Err(roles_error(diagnostic, scope, "synthetic failure".into()));
-                    }
-                    Ok(0)
-                },
-                || panic!("typed local roles error must not enter finish"),
-            )
-            .unwrap();
-            assert_eq!(visited.borrow().last(), Some(&phase));
-            assert_eq!(
-                MacRoleFailure::decode(Some(code)),
-                scope.filter(|_| diagnostic && phase == MacPhase::Roles),
-            );
-        }
-    }
-}
+use super::*;
 
 #[cfg(test)]
 #[test]
 fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it() {
-    use std::cell::RefCell;
     let expected = [
         "precompile",
         "plan",
@@ -133,89 +11,25 @@ fn test_only_mac_sequence_rejects_each_partial_terminal_and_never_aggregates_it(
         "cleanup",
         "aggregate",
     ];
-    for (index, expected_phase) in expected.into_iter().enumerate() {
-        for (kind, nested) in [
-            (MacPhaseFailure::ReturnedNonzero, Ok(160 + index as i32)),
-            (MacPhaseFailure::PhaseError, Err("synthetic phase error")),
-        ] {
-            let visited = RefCell::new(Vec::new());
-            let code = run_test_only_mac_sequence(
-                || Ok(()),
-                |phase| {
-                    visited.borrow_mut().push(phase.name());
-                    if phase.name() != expected_phase {
-                        return Ok(0);
-                    }
-                    nested.map_err(Into::into)
-                },
-                || {
-                    visited.borrow_mut().push("final");
-                    Ok(())
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                decode_mac_phase_status(Some(code)),
-                Some((MAC_PHASES[index], kind))
-            );
-            let mut expected_visited = expected[..=index].to_vec();
-            if kind == MacPhaseFailure::ReturnedNonzero {
-                expected_visited.push("final");
-            }
-            assert_eq!(*visited.borrow(), expected_visited);
-            assert_eq!(
-                mac_test_only_success_line(code, "candidate", "tree", "host"),
-                None
-            );
-        }
+    for failed in 0..expected.len() {
+        let mut visited = Vec::new();
+        let result = run_test_only_mac_sequence(|phase| {
+            visited.push(phase);
+            Ok(if phase == expected[failed] { 9 } else { 0 })
+        });
+        assert_eq!(result.unwrap(), 9);
+        assert_eq!(visited, expected[..=failed]);
     }
-    let visited = RefCell::new(Vec::new());
+    let mut visited = Vec::new();
     assert_eq!(
-        run_test_only_mac_sequence(
-            || Ok(()),
-            |phase| {
-                visited.borrow_mut().push(phase.name());
-                Ok(0)
-            },
-            || {
-                visited.borrow_mut().push("final");
-                Ok(())
-            },
-        )
+        run_test_only_mac_sequence(|phase| {
+            visited.push(phase);
+            Ok(0)
+        })
         .unwrap(),
         0
     );
-    assert_eq!(
-        *visited.borrow(),
-        [expected.as_slice(), &["final"]].concat()
-    );
-
-    assert_eq!(
-        mac_test_only_success_line(0, "candidate", "tree", "host").as_deref(),
-        Some(
-            "mac_native_test_only class=local_phase_observation candidate=candidate tree=tree target=host phases=6 formal_receipt=false"
-        )
-    );
-    for fail_pre in [false, true] {
-        let result = run_test_only_mac_sequence(
-            || {
-                if fail_pre {
-                    Err("pre fence".into())
-                } else {
-                    Ok(())
-                }
-            },
-            |_| {
-                assert!(!fail_pre);
-                Ok(0)
-            },
-            || Err("final fence".into()),
-        );
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            if fail_pre { "pre fence" } else { "final fence" }
-        );
-    }
+    assert_eq!(visited, expected);
 }
 
 #[cfg(test)]
@@ -244,106 +58,21 @@ fn test_only_cleanup_passes_candidate_argument_without_minting_provider_or_outco
     }
 }
 
-fn mac_phase_failure_status(phase: MacPhase, failure: MacPhaseFailure) -> Result<i32> {
-    let mut statuses = MAC_PHASE_FAILURE_STATUSES;
-    statuses
-        .find(|status| decode_mac_phase_status(Some(*status)) == Some((phase, failure)))
-        .ok_or_else(|| "unmapped native Mac phase failure".into())
-}
-
-fn run_test_only_mac_sequence(
-    mut before_phase: impl FnMut() -> Result<()>,
-    mut phase: impl FnMut(MacPhase) -> Result<i32>,
-    finish: impl FnOnce() -> Result<()>,
-) -> Result<i32> {
-    for name in MAC_PHASES {
-        before_phase()?;
-        match phase(name) {
-            Ok(0) => {}
-            Ok(_) => {
-                finish()?;
-                return mac_phase_failure_status(name, MacPhaseFailure::ReturnedNonzero);
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                return match (name, error.downcast_ref::<RolesFailure>()) {
-                    (MacPhase::Roles, Some(owned))
-                        if MacRoleFailure::decode(Some(owned.context.wire().0))
-                            == Some(owned.context) =>
-                    {
-                        Ok(owned.context.wire().0)
-                    }
-                    _ => mac_phase_failure_status(name, MacPhaseFailure::PhaseError),
-                };
-            }
+fn run_test_only_mac_sequence(mut phase: impl FnMut(&'static str) -> Result<i32>) -> Result<i32> {
+    for name in [
+        "precompile",
+        "plan",
+        "scanner",
+        "roles",
+        "cleanup",
+        "aggregate",
+    ] {
+        let code = phase(name)?;
+        if code != 0 {
+            return Ok(code);
         }
     }
-    finish()?;
     Ok(0)
-}
-
-const C8_LIBRARIES_DIARY: bool = cfg!(cockpit_c8_libraries_diary);
-
-fn write_new_c8_diary(path: &Path, body: &str) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    if mac_phase_status::c8_diary_line(body).is_none() {
-        return Err(io::Error::other("unrecognized Mac diary record"));
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(body.as_bytes())
-}
-
-#[cfg(test)]
-#[test]
-fn isolated_c8_diary_never_reuses_a_preexisting_report() {
-    let root = create_short_root(Path::new("/tmp")).unwrap();
-    let path = root.join("diary");
-    let body = format!("exit_nonzero 2 {}\n", "a".repeat(64));
-    write_new_c8_diary(&path, &body).unwrap();
-    let later = format!("signal 3 {}\n", "b".repeat(64));
-    assert!(write_new_c8_diary(&path, &later).is_err());
-    assert_eq!(fs::read_to_string(&path).unwrap(), body);
-    assert!(write_new_c8_diary(&root.join("unknown"), "untrusted").is_err());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn isolated_c8_diary_wire_has_no_raw_or_ambiguous_attribution() {
-    let digest = "a".repeat(64);
-    for terminal in ["exit_nonzero", "signal"] {
-        let body = format!("{terminal} 2 {digest}\n");
-        assert_eq!(
-            mac_phase_status::c8_diary_line(&body),
-            Some((terminal, "2", digest.as_str()))
-        );
-    }
-    let body = format!("malformed unbound {digest}\n");
-    assert_eq!(
-        mac_phase_status::c8_diary_line(&body),
-        Some(("malformed", "unbound", digest.as_str()))
-    );
-    for bad in [
-        "exit_nonzero 02",
-        "exit_nonzero 0",
-        "exit_nonzero 4097",
-        "signal unbound",
-        "malformed 2",
-        "raw_error 2",
-        "signal  2",
-    ] {
-        assert!(mac_phase_status::c8_diary_line(&format!("{bad} {digest}\n")).is_none());
-    }
-    assert!(
-        mac_phase_status::c8_diary_line(&format!("signal 2 {digest}\nsignal 2 {digest}\n"))
-            .is_none()
-    );
 }
 
 pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> Result<i32> {
@@ -430,108 +159,27 @@ pub(super) fn test_only_workspace(candidate: &str, tree: &str, target: &str) -> 
         Ok(())
     };
     verify()?;
-    if C8_LIBRARIES_DIARY {
-        use std::io::Read;
-        if !mac_phase_status::c8_diary_subject(candidate, tree, target) {
-            return Err("wrong immutable C8 diary subject or host".into());
-        }
-        let diary = scratch.join("mac-c8-libraries-owner.diary");
-        if !fs::symlink_metadata(&diary).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        {
-            return Err("C8 diary output was not fresh".into());
-        }
-        for (phase, run) in [
-            (
-                MacPhase::Precompile,
-                mac_precompile_inner as fn(Option<&str>) -> Result<i32>,
-            ),
-            (MacPhase::Plan, authority_inner),
-        ] {
-            verify()?;
-            match run(Some(candidate)) {
-                Ok(0) => {}
-                Ok(_) => return mac_phase_failure_status(phase, MacPhaseFailure::ReturnedNonzero),
-                Err(_) => return mac_phase_failure_status(phase, MacPhaseFailure::PhaseError),
-            }
-        }
-        if option_env!("COCKPIT_C8_POSITION_ONLY") == Some("1") {
-            verify()?;
-            let status = Command::new(path("CI_MAC_WARNING_RUNNER")?)
-                .current_dir(&checkout)
-                .arg("map-c8-library-position-only")
-                .arg(scratch.join("mac-local-plan"))
-                .arg(path("CI_MAC_CHILD_OBSERVER")?)
-                .status()?;
-            verify()?;
-            if status.success() {
-                return Ok(236);
-            }
-            return mac_phase_failure_status(MacPhase::Plan, MacPhaseFailure::PhaseError);
-        }
+    let code = run_test_only_mac_sequence(|phase| {
         verify()?;
-        let owned = local_roles_inner(true);
-        verify()?;
-        if let Err(error) = owned {
-            if let Some(RolesFailure { context, .. }) = error.downcast_ref::<RolesFailure>() {
-                if *context == MacRoleFailure::LibraryObserver(MacObserverCheckpoint::DiaryWritten)
-                {
-                    let record = scratch.join(
-                        "mac-role-work/libraries-docs/mac-role-result/libraries.c8-isolated.diary",
-                    );
-                    if fs::symlink_metadata(&record)
-                        .is_ok_and(|meta| meta.is_file() && meta.len() <= 200)
-                    {
-                        let mut body = String::new();
-                        if fs::File::open(record)
-                            .and_then(|file| file.take(201).read_to_string(&mut body))
-                            .is_ok()
-                            && write_new_c8_diary(&diary, &body).is_ok()
-                        {
-                            return Ok(context.wire().0);
-                        }
-                    }
-                    return Ok(MacRoleFailure::LibraryObserver(
-                        MacObserverCheckpoint::ObservedChildTerminal,
-                    )
-                    .wire()
-                    .0);
-                }
-                return Ok(context.wire().0);
-            }
-        }
-        return mac_phase_failure_status(MacPhase::Roles, MacPhaseFailure::PhaseError);
-    }
-    let code = run_test_only_mac_sequence(
-        &verify,
-        |phase| {
-            let code = match phase {
-                MacPhase::Precompile => mac_precompile_inner(Some(candidate)),
-                MacPhase::Plan => authority_inner(Some(candidate)),
-                MacPhase::Scanner => scanner(),
-                MacPhase::Roles => local_roles_inner(true),
-                MacPhase::Cleanup => mac_cleanup_inner(Some(candidate)),
-                MacPhase::Aggregate => aggregate_inner(Some(candidate)),
-            }?;
-            println!("mac_native_test_only phase={} exit={code}", phase.name());
-            Ok(code)
-        },
-        &verify,
-    )?;
-    if let Some(line) = mac_test_only_success_line(code, candidate, tree, target) {
-        println!("{line}");
+        let code = match phase {
+            "precompile" => mac_precompile_inner(Some(candidate)),
+            "plan" => authority_inner(Some(candidate)),
+            "scanner" => scanner(),
+            "roles" => local_roles(),
+            "cleanup" => mac_cleanup_inner(Some(candidate)),
+            "aggregate" => aggregate_inner(Some(candidate)),
+            _ => Err("unknown Mac tests-only phase".into()),
+        }?;
+        println!("mac_native_test_only phase={phase} exit={code}");
+        Ok(code)
+    })?;
+    verify()?;
+    if code == 0 {
+        println!(
+            "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
+        );
     }
     Ok(code)
-}
-
-fn mac_test_only_success_line(
-    code: i32,
-    candidate: &str,
-    tree: &str,
-    target: &str,
-) -> Option<String> {
-    (code == 0).then(|| format!(
-        "mac_native_test_only class=local_phase_observation candidate={candidate} tree={tree} target={target} phases=6 formal_receipt=false"
-    ))
 }
 
 fn require_success(command: &mut Command) -> Result<()> {
@@ -649,20 +297,8 @@ pub(super) fn scanner() -> Result<i32> {
 }
 
 pub(super) fn role() -> Result<i32> {
-    role_inner(false)
-}
-
-pub(super) fn diagnostic_library_role() -> Result<i32> {
-    role_inner(true)
-}
-
-fn role_inner(library_diagnostic: bool) -> Result<i32> {
     let role = env::var("MAC_ROLE")?;
-    if library_diagnostic && role != MacRole::LibrariesDocs.name() {
-        return Err("diagnostic library role does not match its dispatched role".into());
-    }
     let roles: &[&str] = match role.as_str() {
-        "libraries-docs" if C8_LIBRARIES_DIARY && library_diagnostic => &["libraries"],
         "libraries-docs" => &["libraries", "rustdoc"],
         "harness-a" => &["harness-a"],
         "harness-b" => &["harness-b"],
@@ -675,69 +311,21 @@ fn role_inner(library_diagnostic: bool) -> Result<i32> {
     fs::create_dir(&receipt)?;
     for lane in roles {
         let original = local.join(format!("{lane}.json"));
-        let result = if C8_LIBRARIES_DIARY && library_diagnostic && *lane == "libraries" {
-            receipt.join("libraries.c8-isolated.json")
-        } else {
-            receipt.join(format!("{lane}.receipt.json"))
-        };
-        let mut command = Command::new(path("CI_MAC_WARNING_RUNNER")?);
-        command
-            .current_dir(&source)
-            .arg(if library_diagnostic && *lane == "libraries" {
-                "observe-diagnostic-macos-libraries"
-            } else {
-                "observe-macos-cargo-plan"
-            })
-            .arg(&original)
-            .arg(path("CI_MAC_CHILD_OBSERVER")?)
-            .arg(lane)
-            .arg(local.join("inventory.json"))
-            .arg(&result);
-        let copied = receipt.join(format!("{lane}.plan.json"));
-        if !library_diagnostic {
-            let code = status(&mut command)?;
-            if code != 0 {
-                return Ok(code);
-            }
-            fs::copy(original, copied)?;
-            continue;
+        let result = receipt.join(format!("{lane}.receipt.json"));
+        let code = status(
+            Command::new(path("CI_MAC_WARNING_RUNNER")?)
+                .current_dir(&source)
+                .arg("observe-macos-cargo-plan")
+                .arg(&original)
+                .arg(path("CI_MAC_CHILD_OBSERVER")?)
+                .arg(lane)
+                .arg(local.join("inventory.json"))
+                .arg(&result),
+        )?;
+        if code != 0 {
+            return Ok(code);
         }
-        let lane = MacLibraryLane::ALL
-            .into_iter()
-            .find(|entry| entry.name() == *lane)
-            .ok_or("unmapped diagnostic Mac library lane")?;
-        let failure = |step| MacLibraryFailure(lane, step).direct_role_status();
-        match command.status() {
-            Err(error) => {
-                eprintln!("{error}");
-                return Ok(failure(MacLibraryLaneStep::ObserverDispatch));
-            }
-            Ok(terminal) if !terminal.success() => {
-                if terminal.code().is_none() {
-                    let stopped = exit_code(terminal);
-                    return Ok(
-                        if MacLibraryFailure::decode_direct_role_status(Some(stopped)).is_some()
-                            || MacObserverCheckpoint::direct(Some(stopped)).is_some()
-                        {
-                            1
-                        } else {
-                            stopped
-                        },
-                    );
-                }
-                if lane == MacLibraryLane::Libraries
-                    && let Some(checkpoint) = MacObserverCheckpoint::direct(terminal.code())
-                {
-                    return Ok(checkpoint.direct_code());
-                }
-                return Ok(failure(MacLibraryLaneStep::ObserverNonzero));
-            }
-            Ok(_) => {}
-        }
-        if let Err(error) = fs::copy(original, copied) {
-            eprintln!("{error}");
-            return Ok(failure(MacLibraryLaneStep::PlanCopy));
-        }
+        fs::copy(original, receipt.join(format!("{lane}.plan.json")))?;
     }
     Ok(0)
 }
@@ -762,25 +350,9 @@ fn role_command(
     role: &str,
     jobs: &str,
 ) -> Command {
-    role_command_mode(workflow, work, tmp, sealed, role, jobs, false)
-}
-
-fn role_command_mode(
-    workflow: &Path,
-    work: &Path,
-    tmp: &Path,
-    sealed: &Path,
-    role: &str,
-    jobs: &str,
-    diagnostics: bool,
-) -> Command {
     let mut command = Command::new(workflow);
     command
-        .arg(if diagnostics {
-            "mac-diagnostic-libraries-docs-role"
-        } else {
-            "mac-run-role"
-        })
+        .arg("mac-run-role")
         .env("RUNNER_TEMP", work)
         .env("CI_MAC_SEALED_PLAN", sealed)
         .env("MAC_ROLE", role)
@@ -791,66 +363,7 @@ fn role_command_mode(
     command
 }
 
-#[derive(Debug)]
-struct RolesFailure {
-    context: MacRoleFailure,
-    message: String,
-}
-
-impl std::fmt::Display for RolesFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for RolesFailure {}
-
-fn roles_error(
-    diagnostic: bool,
-    context: Option<MacRoleFailure>,
-    error: Box<dyn std::error::Error>,
-) -> Box<dyn std::error::Error> {
-    match (diagnostic, context) {
-        (true, Some(context)) => Box::new(RolesFailure {
-            context,
-            message: error.to_string(),
-        }),
-        _ => error,
-    }
-}
-
-fn role_dispatch_outcome(
-    result: Result<i32>,
-    direct_code_known: bool,
-) -> std::result::Result<(), (Option<MacRoleStep>, Box<dyn std::error::Error>)> {
-    match result {
-        Ok(0) => Ok(()),
-        Ok(code) => Err((
-            direct_code_known.then_some(MacRoleStep::ChildNonzero),
-            format!("Mac workflow-owned phase failed: {code}").into(),
-        )),
-        Err(error) => Err((Some(MacRoleStep::Dispatch), error)),
-    }
-}
-
 pub(super) fn local_roles() -> Result<i32> {
-    local_roles_inner(false)
-}
-
-fn owned_library_lane(diagnostic: bool, role: &str, code: Option<i32>) -> Option<MacRoleFailure> {
-    (diagnostic && role == MacRole::LibrariesDocs.name())
-        .then(|| {
-            MacObserverCheckpoint::direct(code)
-                .map(MacRoleFailure::LibraryObserver)
-                .or_else(|| {
-                    MacLibraryFailure::decode_direct_role_status(code)
-                        .map(MacRoleFailure::LibraryLane)
-                })
-        })
-        .flatten()
-}
-
-fn local_roles_inner(diagnostic: bool) -> Result<i32> {
     use std::{num::NonZeroUsize, thread, time::Instant};
 
     let root = path("RUNNER_TEMP")?.canonicalize()?;
@@ -871,93 +384,42 @@ fn local_roles_inner(diagnostic: bool) -> Result<i32> {
         "Mac local acceptance slots={slots} threads_per_role={threads} plans=sealed_same_runner"
     );
     let scratch = root.join("mac-role-work");
-    let setup_error = |error| roles_error(diagnostic, Some(MacRoleFailure::Setup), error);
-    let short_root = create_short_root(Path::new("/tmp")).map_err(setup_error)?;
-    fs::create_dir(&scratch).map_err(|error| setup_error(error.into()))?;
-    let run_role = |role: &&str| {
-        let map_role = |step| {
-            MacRole::ALL
-                .into_iter()
-                .find(|entry| entry.name() == *role)
-                .map(|role| MacRoleFailure::Role(role, step))
+    let short_root = create_short_root(Path::new("/tmp"))?;
+    fs::create_dir(&scratch)?;
+    let run_role = |role: &&str| -> Option<String> {
+        let run = || -> Result<()> {
+            let work = scratch.join(role);
+            fs::create_dir(&work)?;
+            let tmp = short_root.join(role);
+            fs::create_dir(&tmp)?;
+            require_success(&mut role_command(
+                &workflow, &work, &tmp, &sealed, role, &jobs,
+            ))?;
+            fs::rename(
+                work.join("mac-role-result"),
+                root.join(format!("mac-role-{role}")),
+            )?;
+            Ok(())
         };
-        let run =
-            || -> std::result::Result<(), (Option<MacRoleFailure>, Box<dyn std::error::Error>)> {
-                let work = scratch.join(role);
-                fs::create_dir(&work)
-                    .map_err(|error| (map_role(MacRoleStep::Prepare), error.into()))?;
-                let tmp = short_root.join(role);
-                fs::create_dir(&tmp)
-                    .map_err(|error| (map_role(MacRoleStep::Prepare), error.into()))?;
-                let terminal = if diagnostic && *role == MacRole::LibrariesDocs.name() {
-                    role_command_mode(&workflow, &work, &tmp, &sealed, role, &jobs, true)
-                } else {
-                    role_command(&workflow, &work, &tmp, &sealed, role, &jobs)
-                }
-                .status();
-                let direct = terminal
-                    .as_ref()
-                    .ok()
-                    .and_then(std::process::ExitStatus::code);
-                if let Some(failure) = owned_library_lane(diagnostic, role, direct) {
-                    let detail = match failure {
-                        MacRoleFailure::LibraryLane(lane) => {
-                            format!("{} {}", lane.0.name(), lane.1.name())
-                        }
-                        MacRoleFailure::LibraryObserver(checkpoint) => {
-                            format!("libraries {}", checkpoint.name())
-                        }
-                        _ => return Err((None, "untyped Mac library-role failure".into())),
-                    };
-                    return Err((
-                        Some(failure),
-                        format!("Mac workflow-owned role reported {detail}").into(),
-                    ));
-                }
-                role_dispatch_outcome(
-                    terminal.map(exit_code).map_err(Into::into),
-                    direct.is_some(),
-                )
-                .map_err(|(step, error)| (step.and_then(map_role), error))?;
-                fs::rename(
-                    work.join("mac-role-result"),
-                    root.join(format!("mac-role-{role}")),
-                )
-                .map_err(|error| (map_role(MacRoleStep::Promote), error.into()))?;
-                Ok(())
-            };
         let started = Instant::now();
         println!("Mac local role {role} started");
-        let result = run();
+        let result = run().map_err(|error| error.to_string());
         println!(
             "Mac local role {role} finished: elapsed_ms={} passed={}",
             started.elapsed().as_millis(),
             result.is_ok()
         );
-        result
-            .err()
-            .map(|(failure, error)| (failure, format!("{role}: {error}")))
+        result.err().map(|error| format!("{role}: {error}"))
     };
-    let roles = if C8_LIBRARIES_DIARY && diagnostic {
-        &LOCAL_ROLES[..1]
-    } else {
-        &LOCAL_ROLES[..]
-    };
-    let failed = local_role_batch::run_roles(roles, slots, run_role)
+    let failed = local_role_batch::run_roles(&LOCAL_ROLES, slots, run_role)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    fs::remove_dir_all(&short_root)
-        .map_err(|error| roles_error(diagnostic, Some(MacRoleFailure::Cleanup), error.into()))?;
+    fs::remove_dir_all(&short_root)?;
     if failed.is_empty() {
         Ok(0)
     } else {
-        let first = failed[0].0;
-        let details = failed
-            .into_iter()
-            .map(|(_, error)| error)
-            .collect::<Vec<_>>();
-        Err(roles_error(diagnostic, first, details.join("; ").into()))
+        Err(failed.join("; ").into())
     }
 }
 
@@ -1041,31 +503,6 @@ mod tests {
     fn mac_roles_inherit_the_precompiled_cargo_target_and_isolate_scratch() {
         let workflow = Path::new("/bin/runner");
         let sealed = Path::new("/authority/sealed");
-        let legacy = role_command(
-            workflow,
-            Path::new("/work/libs"),
-            Path::new("/tmp/libs"),
-            sealed,
-            "libraries-docs",
-            "1",
-        );
-        let diagnostic = role_command_mode(
-            workflow,
-            Path::new("/work/libs"),
-            Path::new("/tmp/libs"),
-            sealed,
-            "libraries-docs",
-            "1",
-            true,
-        );
-        assert!(legacy.get_args().eq(["mac-run-role"]));
-        assert!(
-            diagnostic
-                .get_args()
-                .eq(["mac-diagnostic-libraries-docs-role"])
-        );
-        assert_eq!(legacy.get_program(), diagnostic.get_program());
-        assert!(legacy.get_envs().eq(diagnostic.get_envs()));
         let a = role_command(
             workflow,
             Path::new("/work/a"),
