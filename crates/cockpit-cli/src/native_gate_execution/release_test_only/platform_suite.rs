@@ -181,6 +181,11 @@ pub(super) fn execute(
     {
         eprintln!("{line}");
     }
+    if !mac && let Some(rows) = isolated_composition_scope_rows(&output.stderr) {
+        for row in rows {
+            eprintln!("{row}");
+        }
+    }
     ensure!(
         output.status.success(),
         "existing native suite owner failed its own validation"
@@ -199,30 +204,20 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(
+            request.head == "c16ee76c6077d7c4a09b1b19aefbd3e6b984fe84"
+                && request.tree == "618b80368a4641c1791f4475aea04f4773dcfb04",
+            "wrong exact Windows boundary candidate"
+        );
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({
@@ -285,4 +280,42 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+fn isolated_composition_scope_rows(stderr: &[u8]) -> Option<Vec<&str>> {
+    const PREFIX: &str = "windows_composition_scope_v1 ";
+    let value = std::str::from_utf8(stderr).ok()?;
+    if !value.ends_with('\n') {
+        return None;
+    }
+    let mut rows = value.lines().filter(|row| row.starts_with(PREFIX));
+    let mut verified = Vec::with_capacity(3);
+    let mut stopped = false;
+    for target in ["lib", "execution", "composition"] {
+        let row = rows.next()?;
+        let (reported, verdict) = row
+            .strip_prefix(PREFIX)?
+            .strip_prefix("harness=")?
+            .split_once(" state=")?;
+        if reported != target || row.len() > 120 {
+            return None;
+        }
+        match verdict {
+            "not_run exit=unknown" if stopped => {}
+            "unknown exit=unknown" if !stopped => stopped = true,
+            "passed exit=0" if !stopped => {}
+            other if !stopped => {
+                let code = other.strip_prefix("failed exit=")?;
+                if code.starts_with('0')
+                    || !code.bytes().all(|byte| byte.is_ascii_digit())
+                    || code.parse::<u16>().ok()? == 0
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        verified.push(row);
+    }
+    rows.next().is_none().then_some(verified)
 }
