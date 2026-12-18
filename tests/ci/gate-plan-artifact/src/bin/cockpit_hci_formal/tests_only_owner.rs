@@ -467,3 +467,80 @@ fn stock_proof_arguments_require_approved_rustup_digest() {
         .is_err()
     );
 }
+
+pub(super) fn run_cleanup_marker_witness(args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
+    match observe_cleanup_marker_witness(args) {
+        Ok(value) => { println!("{value}"); 0 }
+        Err(_) => { eprintln!("cleanup_marker_witness_withheld"); 2 }
+    }
+}
+
+fn observe_cleanup_marker_witness(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Value> {
+    let scope = LocalArguments::parse(args)?;
+    let deadline = Deadline::after(std::time::Duration::from_secs(120));
+    check_local_scope(&scope, deadline)?;
+    let tool = ManagedVerificationTool {
+        executable: &scope.executable,
+        tool_root: &scope.tool_root,
+        rustup_digest: &scope.rustup_digest,
+    };
+    let git = isolated_git;
+    let files = bind_source_until_with(&scope.source, &scope.head, deadline, &git)?;
+    let manifest = exact_source_file(&scope.source, MANIFEST)?;
+    ensure!(format!("sha256:{:x}", Sha256::digest(&manifest)) == scope.manifest);
+    let roots = committed_proof_roots_until_with(&scope.source, &scope.head, deadline, &git)?;
+    run::validate_bound_proof_registration_with_roots(&scope.source, &files, &serde_json::from_slice(&manifest)?, &roots)?;
+    let tools = observe_local_proof_tools(&tool, deadline)?;
+    let tool_path = env::join_paths([
+        tools.rustup.parent().context("private proof Rustup parent")?,
+        tools.rust_bin.as_path(), Path::new("/usr/bin"), Path::new("/bin"),
+    ])?;
+    let mut rows = Vec::new();
+    for (id, proof) in selected_proofs(Route::Release, None) {
+        if !matches!(id, "ordinaryCleanupApplyBinding" | "startCleanupDiscovery") {
+            continue;
+        }
+        for phase in proof_schedule::required_phases(proof) {
+            let mut command = Command::new(tool.executable);
+            command.env_clear().env("PATH", &tool_path).env("HOME", tool.tool_root)
+                .env("CARGO_NET_OFFLINE", "true").env("CARGO", tools.rust_bin.join("cargo"))
+                .env("RUSTC", tools.rust_bin.join("rustc")).env("VERUS_Z3_PATH", &tools.solver);
+            isolated_rust(&mut command, tool.tool_root);
+            command.current_dir(&scope.source).env("RUSTUP_TOOLCHAIN", toolchain(&LINUX))
+                .args(proof_arguments(phase.proof.path, phase.cfg));
+            let alternative = match (id, phase.name) {
+                ("ordinaryCleanupApplyBinding", "negative") => Some("assert(bound || missing || changed_source || changed_revision || withdrawn.1)"),
+                ("startCleanupDiscovery", "negativeExpiredCleanupObservation") => Some("assert(can_spawn || matches!(visit, PageVisit::Continue))"),
+                _ => None,
+            };
+            let (category, exit) = match capture(&mut command, phase.name, deadline) {
+                Err(_) => ("capture_withheld", None),
+                Ok(out) => {
+                    let exit = out.status.code();
+                    let stock = validated_verifier_result(&out, phase.is_negative(), &LINUX, phase.proof).is_ok();
+                    let category = if stock {
+                        "stock_validated"
+                    } else if let Some(assertion) = alternative {
+                        let compared = ProofRegistration {
+                            path: phase.proof.path, positive: phase.proof.positive,
+                            negative: phase.proof.negative, assertion,
+                        };
+                        let diagnostic = String::from_utf8_lossy(&out.stderr);
+                        if phase.is_negative() && exit == Some(1)
+                            && !diagnostic.contains(phase.proof.assertion)
+                            && validated_verifier_result(&out, true, &LINUX, &compared).is_ok()
+                        { "stale_marker_only" } else { "rejected_other" }
+                    } else { "rejected_other" };
+                    (category, exit)
+                }
+            };
+            rows.push(json!({"id":id,"phase":phase.name,"category":category,"exit":exit}));
+        }
+    }
+    ensure!(rows.len() == 8);
+    check_local_scope(&scope, deadline)?;
+    ensure!(bind_source_until_with(&scope.source, &scope.head, deadline, &git)? == files);
+    ensure!(observe_local_proof_tools(&tool, deadline)? == tools);
+    Ok(json!({"kind":"cleanup_marker_diagnostic","source":scope.head,"tree":scope.tree,
+        "manifestDigest":scope.manifest,"formalAcceptance":false,"rows":rows}))
+}
