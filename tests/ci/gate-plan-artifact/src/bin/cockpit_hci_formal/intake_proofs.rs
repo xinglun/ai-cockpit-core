@@ -369,7 +369,7 @@ pub(super) const ORDINARY_CLEANUP_APPLY_BINDING: ProofRegistration = ProofRegist
     path: "crates/cockpit-repository/tests/formal/ordinary_cleanup_apply_binding.rs",
     positive: "ordinary_cleanup_apply_binding::cleanup_bindings_are_current",
     negative: "ordinary_cleanup_apply_binding::stale_approval_does_not_bind_current_cleanup",
-    assertion: "assert(bound || missing || changed_source || changed_revision || withdrawn.1)",
+    assertion: "assert(bound || missing || changed_source || changed_revision)",
 };
 pub(super) const ORDINARY_CLEANUP_APPLY_BINDING_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/final_effect_authority.rs",
@@ -1169,7 +1169,7 @@ const START_CLEANUP_BUDGET_NEGATIVE: ProofRegistration = ProofRegistration {
     path: START_CLEANUP.path,
     positive: "start_cleanup_discovery::expired_observation_cannot_spawn",
     negative: "start_cleanup_discovery::expired_observation_can_spawn",
-    assertion: "assert(can_spawn || matches!(visit, PageVisit::Continue))",
+    assertion: "assert(can_spawn)",
 };
 
 const START_CLEANUP_LOCKED_NAMESPACE_NEGATIVE: ProofRegistration = ProofRegistration {

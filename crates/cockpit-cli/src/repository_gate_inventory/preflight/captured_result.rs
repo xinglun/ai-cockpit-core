@@ -1,190 +1,14 @@
 use super::*;
-use cockpit_verification::{TaskOutputCaptureRecord, VerificationExecutionRecord};
+use cockpit_verification::TaskOutputCaptureRecord;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CandidateCheckPhase {
-    SupervisorUnavailable,
-    ExecutionRecordUnbound,
-    SupervisorTimedOut,
-    CleanupUnconfirmed,
-    ChildNotSpawned,
-    ChildTerminalUnproved,
-    ChildNonzero,
-    CaptureFenceRejected,
-    SuiteMatchRejected,
-    WarningPolicyRejected,
-}
-
-impl std::fmt::Display for CandidateCheckPhase {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CandidateCheckFailure {
-    gate_id: String,
-    phase: CandidateCheckPhase,
-    child_exit_code: Option<i32>,
-    child_signal: Option<i32>,
-    elapsed_ms: Option<u128>,
-    timeout_seconds: u64,
-    capture_reported_complete: Option<bool>,
-}
-
-impl CandidateCheckFailure {
-    pub(super) fn new(
-        id: &str,
-        phase: CandidateCheckPhase,
-        timeout_seconds: u64,
-        record: Option<&VerificationExecutionRecord>,
-    ) -> Self {
-        Self {
-            gate_id: id.to_owned(),
-            phase,
-            child_exit_code: record.and_then(|record| record.exit_code),
-            child_signal: record.and_then(|record| record.termination_signal),
-            elapsed_ms: record.map(|record| record.elapsed_ms),
-            timeout_seconds,
-            capture_reported_complete: record
-                .and_then(|record| record.task_output_capture.as_ref())
-                .map(|capture| {
-                    capture.complete && capture.stdout.complete && capture.stderr.complete
-                }),
-        }
-    }
-}
-
-impl std::fmt::Display for CandidateCheckFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "required candidate check {} did not pass: {}",
-            self.gate_id, self.phase
-        )
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum CandidateCheckKind {
-    Command,
-    SharedBehavior,
-    LocalRegression,
-}
-
-pub(crate) struct CheckObservation {
-    result: (i32, String),
-    failure: Option<CandidateCheckFailure>,
-}
-
-impl CheckObservation {
-    pub(super) fn specialized() -> Self {
-        Self {
-            result: (0, String::new()),
-            failure: None,
-        }
-    }
-
-    pub(super) fn into_legacy(self) -> (i32, String) {
-        self.result
-    }
-
-    pub(crate) fn require_pass(self) -> Result<()> {
-        let (code, diagnostic) = self.result;
-        if code == 0 {
-            return Ok(());
-        }
-        let error = anyhow::anyhow!("{diagnostic}");
-        Err(match self.failure {
-            Some(failure) => error.context(failure),
-            None => error,
-        })
-    }
-}
-
-pub(crate) fn observe_candidate_check(
+pub(crate) fn run_shared_cargo_test_check_with_executable(
     id: &str,
     repo: &Path,
     executable: &OsStr,
     args: Vec<OsString>,
     timeout: u64,
-    kind: CandidateCheckKind,
-) -> Result<CheckObservation> {
-    run_check_with_evidence(
-        id,
-        repo,
-        executable,
-        args,
-        timeout,
-        !matches!(kind, CandidateCheckKind::Command),
-        matches!(kind, CandidateCheckKind::SharedBehavior),
-    )
-}
-
-pub(super) fn observe_result(
-    id: &str,
-    directory: &Path,
-    records: &[VerificationExecutionRecord],
-    timeout: u64,
-    contract: Option<Vec<String>>,
-    shared_warning_policy: bool,
-) -> Result<CheckObservation> {
-    use CandidateCheckPhase as Phase;
-    let [record] = records else {
-        return Err(
-            anyhow::anyhow!("candidate check {id} did not return one execution record").context(
-                CandidateCheckFailure::new(id, Phase::ExecutionRecordUnbound, timeout, None),
-            ),
-        );
-    };
-    if record.node_id != id {
-        return Err(
-            anyhow::anyhow!("candidate check record does not match {id}").context(
-                CandidateCheckFailure::new(id, Phase::ExecutionRecordUnbound, timeout, None),
-            ),
-        );
-    }
-    let failure = |phase| CandidateCheckFailure::new(id, phase, timeout, Some(record));
-    ensure!(
-        !record.timed_out,
-        anyhow::anyhow!("candidate check {id} timed out after {timeout}s")
-            .context(failure(Phase::SupervisorTimedOut))
-    );
-    ensure!(
-        record.cleanup_uncertainty.is_none(),
-        anyhow::anyhow!("candidate check {id} process cleanup is uncertain")
-            .context(failure(Phase::CleanupUnconfirmed))
-    );
-    ensure!(
-        record.spawned,
-        anyhow::anyhow!("could not start candidate check {id}")
-            .context(failure(Phase::ChildNotSpawned))
-    );
-    let result = finish(
-        id,
-        directory,
-        record.task_output_capture.as_ref(),
-        record.exit_code.unwrap_or(1),
-        contract,
-        shared_warning_policy,
-    )
-    .map_err(|error| {
-        let phase = error
-            .downcast_ref::<Phase>()
-            .copied()
-            .unwrap_or(Phase::CaptureFenceRejected);
-        error.context(failure(phase))
-    })?;
-    let failure = (result.0 != 0).then(|| {
-        failure(match (record.exit_code, record.termination_signal) {
-            (Some(0), None) => Phase::SuiteMatchRejected,
-            (Some(_), None) | (None, Some(_)) => Phase::ChildNonzero,
-            _ => Phase::ChildTerminalUnproved,
-        })
-    });
-    Ok(CheckObservation { result, failure })
+) -> Result<(i32, String)> {
+    run_check_with_evidence(id, repo, executable, args, timeout, true, true)
 }
 
 pub(super) fn finish(
@@ -228,8 +52,7 @@ pub(super) fn finish(
         capture_record.max_bytes,
     )?;
     if code == 0 && shared_warning_policy {
-        require_clean(captured_tests.as_deref(), &bytes)
-            .context(CandidateCheckPhase::WarningPolicyRejected)?;
+        require_clean(captured_tests.as_deref(), &bytes)?;
     }
     Ok((code, failure_summary(&bytes, &failed_tests)))
 }

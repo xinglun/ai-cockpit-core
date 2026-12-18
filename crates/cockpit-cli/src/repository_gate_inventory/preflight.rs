@@ -18,10 +18,7 @@ use std::time::Duration;
 
 mod captured_result;
 mod registered_runner;
-use captured_result::CheckObservation;
-pub(crate) use captured_result::{
-    CandidateCheckFailure, CandidateCheckKind, observe_candidate_check,
-};
+pub(crate) use captured_result::run_shared_cargo_test_check_with_executable;
 
 #[derive(Parser)]
 #[command(name = "ai-cockpit __candidate-preflight")]
@@ -216,7 +213,6 @@ pub(crate) fn run_check(
     timeout: u64,
 ) -> Result<(i32, String)> {
     run_check_with_evidence(id, repo, executable, args, timeout, false, false)
-        .map(CheckObservation::into_legacy)
 }
 
 pub(crate) fn run_cargo_test_check(
@@ -236,7 +232,6 @@ pub(crate) fn run_cargo_test_check_with_executable(
     timeout: u64,
 ) -> Result<(i32, String)> {
     run_check_with_evidence(id, repo, executable, args, timeout, true, false)
-        .map(CheckObservation::into_legacy)
 }
 
 fn run_check_with_evidence(
@@ -247,7 +242,7 @@ fn run_check_with_evidence(
     timeout: u64,
     require_tests: bool,
     shared_warning_policy: bool,
-) -> Result<CheckObservation> {
+) -> Result<(i32, String)> {
     let capture = tempfile::tempdir()?;
     let executable = executable
         .to_str()
@@ -262,7 +257,7 @@ fn run_check_with_evidence(
     if require_tests
         && registered_runner::run_specialized(id, repo, executable, &args, timeout)?.is_some()
     {
-        return Ok(CheckObservation::specialized());
+        return Ok((0, String::new()));
     }
     let contract = if require_tests {
         ensure!(
@@ -331,20 +326,28 @@ fn run_check_with_evidence(
             .with_current_dir(repo)
             .with_timeout_seconds(timeout)
             .with_environment(environment);
-    let result = crate::native_gate_execution::run_supervised_command(command, capture.path())
-        .with_context(|| {
-            CandidateCheckFailure::new(
-                id,
-                captured_result::CandidateCheckPhase::SupervisorUnavailable,
-                timeout,
-                None,
-            )
-        })?;
-    captured_result::observe_result(
+    let result = crate::native_gate_execution::run_supervised_command(command, capture.path())?;
+    let [record] = result.execution_records.as_slice() else {
+        bail!("candidate check {id} did not return one execution record");
+    };
+    ensure!(
+        record.node_id == id,
+        "candidate check record does not match {id}"
+    );
+    ensure!(
+        !record.timed_out,
+        "candidate check {id} timed out after {timeout}s"
+    );
+    ensure!(
+        record.cleanup_uncertainty.is_none(),
+        "candidate check {id} process cleanup is uncertain"
+    );
+    ensure!(record.spawned, "could not start candidate check {id}");
+    captured_result::finish(
         id,
         capture.path(),
-        &result.execution_records,
-        timeout,
+        record.task_output_capture.as_ref(),
+        record.exit_code.unwrap_or(1),
         contract,
         shared_warning_policy,
     )

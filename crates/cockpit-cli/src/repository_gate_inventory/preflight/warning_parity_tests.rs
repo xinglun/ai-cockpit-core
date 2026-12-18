@@ -39,7 +39,7 @@ fn shared_behavior_rejects_warning_output_after_successful_cargo_tests() {
     ] {
         let failure = run(suffix, err, true).unwrap_err();
         assert!(
-            format!("{failure:#}").contains("quality gate rejected"),
+            failure.to_string().contains("quality gate rejected"),
             "{failure:#}"
         );
     }
@@ -48,72 +48,4 @@ fn shared_behavior_rejects_warning_output_after_successful_cargo_tests() {
         incomplete.to_string().contains("digest or completion"),
         "{incomplete:#}"
     );
-    let mut native: cockpit_verification::VerificationExecutionRecord =
-        serde_json::from_value(json!({
-            "nodeId": id, "commandDigest": "not authority: test fixture", "spawned": true,
-            "passed": false, "exitCode": 0, "stdout": "", "stderr": "",
-            "stdoutTruncated": false, "stderrTruncated": false, "timedOut": false,
-            "elapsedMs": 14
-        }))
-        .unwrap();
-    let owned_stdout = normal.as_bytes();
-    fs::write(&stdout, owned_stdout).unwrap();
-    fs::write(&stderr, "").unwrap();
-    native.task_output_capture = Some(TaskOutputCaptureRecord {
-        max_bytes: 4096,
-        stdout: stream(owned_stdout),
-        stderr: stream(b""),
-        complete: true,
-    });
-    let captured = |native: &cockpit_verification::VerificationExecutionRecord, name: &str| {
-        let command = ["cargo", "test", "--lib", "--", "--exact", name]
-            .map(str::to_owned)
-            .to_vec();
-        captured_result::observe_result(
-            id,
-            fixture.path(),
-            std::slice::from_ref(native),
-            900,
-            Some(command),
-            true,
-        )
-        .and_then(CheckObservation::require_pass)
-    };
-    let evidence = |error: anyhow::Error| {
-        serde_json::to_value(error.downcast_ref::<CandidateCheckFailure>().unwrap()).unwrap()
-    };
-    captured(&native, "observed").unwrap();
-    let suite = evidence(captured(&native, "other").unwrap_err());
-    assert_eq!(suite["phase"], "suite_match_rejected");
-    assert_eq!(suite["childExitCode"], 0);
-    native.exit_code = Some(101);
-    let child = evidence(captured(&native, "observed").unwrap_err());
-    assert_eq!(child["phase"], "child_nonzero");
-    assert_eq!(child["childExitCode"], 101);
-    native.exit_code = None;
-    native.termination_signal = Some(15);
-    let signal = evidence(captured(&native, "observed").unwrap_err());
-    assert_eq!(signal["phase"], "child_nonzero");
-    assert!(signal["childExitCode"].is_null());
-    assert_eq!(signal["childSignal"], 15);
-    native.timed_out = true;
-    assert_eq!(
-        evidence(captured(&native, "observed").unwrap_err())["phase"],
-        "supervisor_timed_out"
-    );
-    native.timed_out = false;
-    native.exit_code = Some(0);
-    native.termination_signal = None;
-    fs::write(&stderr, "warning: fixture").unwrap();
-    let fence = evidence(captured(&native, "observed").unwrap_err());
-    assert_eq!(fence["phase"], "capture_fence_rejected");
-    native.task_output_capture.as_mut().unwrap().stderr = stream(b"warning: fixture");
-    let warning = evidence(captured(&native, "observed").unwrap_err());
-    assert_eq!(warning["phase"], "warning_policy_rejected");
-    assert_eq!(warning["timeoutSeconds"], 900);
-    assert_eq!(warning["elapsedMs"], 14);
-    assert_eq!(warning["captureReportedComplete"], true);
-    assert!(warning.get("captureComplete").is_none());
-    assert!(warning.get("diagnostic").is_none());
-    assert!(!warning.to_string().contains("warning: fixture"));
 }

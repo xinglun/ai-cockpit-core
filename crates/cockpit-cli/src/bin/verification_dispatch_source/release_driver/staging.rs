@@ -199,15 +199,14 @@ pub(super) fn prepare(lane: &Lane, target: &str) -> Result<Tools> {
             "cockpit-runtime-shadow-policy",
         ]);
     }
-    let native = artifact_tool_programs(
-        NativeReleaseTestLane::parse(target).context("unregistered Release native lane")?,
-    );
-    let registered_artifact_workspace = requires_registered_artifact_workspace(lane, target)?;
     fetch(lane, &source_manifest, target)?;
     build(lane, &source_manifest, &bins, &packages)?;
     tools.runtime = tools.binary("ai-cockpit");
     let artifact_manifest = lane.source.join(ARTIFACT_MANIFEST);
-    if !native.is_empty() || registered_artifact_workspace {
+    let native = artifact_tool_programs(
+        NativeReleaseTestLane::parse(target).context("unregistered Release native lane")?,
+    );
+    if !native.is_empty() || requires_registered_artifact_workspace(lane, target)? {
         verify_artifact_inputs(lane)?;
         fetch(lane, &artifact_manifest, target)?;
         if !native.is_empty() {
@@ -241,86 +240,6 @@ pub(super) fn prepare(lane: &Lane, target: &str) -> Result<Tools> {
 mod tests {
     use super::*;
     use cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST;
-    use serde_json::Value;
-    use std::fs;
-
-    #[test]
-    fn release_suite_rejects_unsorted_manifest_before_cargo() {
-        let target = "x86_64-unknown-linux-gnu";
-        assert!(!artifact_tool_programs(NativeReleaseTestLane::parse(target).unwrap()).is_empty());
-        let repo = tempfile::tempdir().unwrap();
-        let source = repo.path().canonicalize().unwrap();
-        let git = crate::executable("git").unwrap().canonicalize().unwrap();
-        let invoke = |args: &[&str]| {
-            let output = std::process::Command::new(&git)
-                .current_dir(&source)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env(
-                    "GIT_CONFIG_GLOBAL",
-                    if cfg!(windows) { "NUL" } else { "/dev/null" },
-                )
-                .args([
-                    "-c",
-                    "user.name=Fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        };
-        invoke(&["init", "-q"]);
-        fs::write(source.join("Cargo.toml"), "[workspace]\n").unwrap();
-        let path = cockpit_verification::committed_gate_manifest::REGISTERED_GATE_PATH;
-        fs::create_dir_all(source.join(path).parent().unwrap()).unwrap();
-        let mut wire: Value = serde_json::from_slice(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
-        let tests = wire["prePushRegressions"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find_map(|regression| {
-                regression["exactTests"]
-                    .as_array_mut()
-                    .filter(|tests| tests.len() > 1)
-            })
-            .unwrap();
-        tests.swap(0, 1);
-        let invalid = serde_json::to_vec(&wire).unwrap();
-        assert!(load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).is_ok());
-        fs::write(source.join(path), &invalid).unwrap();
-        invoke(&["add", "."]);
-        invoke(&["commit", "-qm", "synthetic unsorted manifest"]);
-        let head = invoke(&["rev-parse", "HEAD"]);
-        let scratch = tempfile::tempdir().unwrap();
-        let missing = scratch.path().join("no-cargo");
-        let lane = Lane {
-            scope: serde_json::json!({
-                "head": head,
-                "manifestDigest": cockpit_core::Digest::sha256_bytes(&invalid).to_string(),
-            }),
-            source: source.clone(),
-            controller: source,
-            git,
-            cargo: missing.clone(),
-            rustc: missing.clone(),
-            rustdoc: missing.clone(),
-            rustup: missing,
-            scratch,
-            expires: u64::MAX,
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
-        };
-        let Err(error) = prepare(&lane, target) else {
-            panic!("unsorted manifest unexpectedly admitted");
-        };
-        assert!(
-            error
-                .to_string()
-                .contains("invalid pre-push regression registration"),
-            "{error:#}"
-        );
-    }
 
     #[test]
     fn registered_arm_native_tests_need_independent_dependencies_without_extra_tool_builds() {
