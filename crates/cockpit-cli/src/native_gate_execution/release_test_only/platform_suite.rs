@@ -180,6 +180,11 @@ pub(super) fn execute(
         && let Some(line) = record.line()
     {
         eprintln!("{line}");
+        if line == "release_tests_windows_failure_v2 role=boundaries check=3 name=\"verify Windows process and composition lifecycle boundaries\" reason=exit exit=101 cleanup=unknown" {
+            if let Some(witness) = stock_composition_witness(&output.stderr) {
+                eprintln!("{witness}");
+            }
+        }
     }
     ensure!(
         output.status.success(),
@@ -199,30 +204,20 @@ pub(super) fn execute(
         );
         ("mac_workspace", expected)
     } else {
-        let prefix = format!(
-            "windows_native_test_only class=local_phase_observation candidate={} tree={} roles=",
+        ensure!(
+            request.head == "c16ee76c6077d7c4a09b1b19aefbd3e6b984fe84"
+                && request.tree == "618b80368a4641c1791f4475aea04f4773dcfb04",
+            "wrong exact Windows boundary candidate"
+        );
+        let expected = format!(
+            "windows_composition_boundaries_test_only class=local_phase_observation candidate={} tree={} check=3 formal_receipt=false",
             request.head, request.tree
         );
-        let matching = stdout
-            .lines()
-            .filter(|line| {
-                line.strip_prefix(&prefix).is_some_and(|rest| {
-                    let Some((counts, "")) = rest.split_once(" formal_receipt=false") else {
-                        return false;
-                    };
-                    let Some((roles, checks)) = counts.split_once(" checks=") else {
-                        return false;
-                    };
-                    [roles, checks]
-                        .iter()
-                        .all(|value| value.parse::<usize>().is_ok_and(|value| value > 0))
-                })
-            })
-            .collect::<Vec<_>>();
-        let [line] = matching.as_slice() else {
-            anyhow::bail!("missing or repeated Windows wrapper terminal");
-        };
-        ("windows_native_suites", (*line).to_owned())
+        ensure!(
+            stdout.lines().filter(|line| *line == expected).count() == 1,
+            "missing or repeated scoped Windows boundary terminal"
+        );
+        ("windows_composition_boundaries", expected)
     };
     verify()?;
     Ok(serde_json::json!({
@@ -285,4 +280,46 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
         .map(|directory| super::windows_drive_path::path_for_search_directory(directory))
         .collect::<Result<Vec<_>>>()?;
     Ok(env::join_paths(paths)?)
+}
+
+fn stock_composition_witness(stderr: &[u8]) -> Option<&str> {
+    const PREFIX: &str = "windows_composition_stock_failure ";
+    let stderr = std::str::from_utf8(stderr).ok()?;
+    if !stderr.ends_with('\n') {
+        return None;
+    }
+    let mut rows = stderr.lines().filter(|row| row.starts_with(PREFIX));
+    let row = rows.next()?;
+    if rows.next().is_some() || row.len() > 1245 {
+        return None;
+    }
+    let fields = row.strip_prefix(PREFIX)?;
+    if fields == "harness=withheld count=0 cases=none" {
+        return Some(row);
+    }
+    let (target, rest) = fields.strip_prefix("harness=")?.split_once(" count=")?;
+    if !matches!(target, "lib" | "execution" | "composition") {
+        return None;
+    }
+    let (count, names) = rest.split_once(" cases=")?;
+    let count = usize::from(count.as_bytes().first()?.checked_sub(b'0')?);
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names.split(',') {
+        if name.len() > 144
+            || !seen.insert(name)
+            || seen.len() > 8
+            || !name.split("::").all(|part| {
+                part.as_bytes()
+                    .first()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+        {
+            return None;
+        }
+    }
+    (rest.as_bytes().get(1) == Some(&b' ') && (1..=8).contains(&count) && seen.len() == count)
+        .then_some(row)
 }

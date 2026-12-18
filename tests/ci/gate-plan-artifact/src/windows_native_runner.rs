@@ -232,6 +232,9 @@ fn execute_registered_windows_suites(
             .enumerate()
             .filter(|(_, check)| check.role == role)
         {
+            if test_only && index != 3 {
+                continue;
+            }
             if marker.is_some() && !has_locked_cargo_options(check.arguments) {
                 record_owner_failure(marker, Failure::Check(index, Reason::Rejected));
             }
@@ -269,7 +272,15 @@ fn execute_registered_windows_suites(
                     .env("GIT_CONFIG_NOSYSTEM", "1");
             }
             println!("Windows {}: {}", role.name(), check.name);
-            let observed = run_registered_child(&mut command, deadline);
+            let observed = if let Some(cutoff) = deadline
+                && index == 3 && role == WindowsRole::Boundaries
+                && check.arguments == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1"
+                && !check.isolate_git
+            {
+                observe_composition_child(&mut command, cutoff)
+            } else {
+                run_registered_child(&mut command, deadline)
+            };
             match &observed {
                 Ok(status) if !status.success() => {
                     record_owner_failure(
@@ -415,9 +426,22 @@ pub(super) fn observe_test_only(
             .tempdir_in(scratch)
             .map_err(Into::into),
     )?;
-    let roles = super::windows_suite_aggregation::all_suites()
-        .map(WindowsRole::parse)
-        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        head == "c16ee76c6077d7c4a09b1b19aefbd3e6b984fe84"
+            && tree == "618b80368a4641c1791f4475aea04f4773dcfb04",
+        "wrong source for scoped Windows composition thresholds"
+    );
+    let check = selected_local_windows_checks(true)
+        .nth(3)
+        .context("missing exact stock Windows check index")?;
+    ensure!(
+        check.role == WindowsRole::Boundaries
+            && !check.isolate_git
+            && check.arguments
+                == "test --locked -p cockpit-verification --lib --test execution --test composition -- --test-threads=1",
+        "the exact stock Windows composition check changed"
+    );
+    let roles = [WindowsRole::Boundaries];
     execute_registered_windows_suites(
         &repo,
         scratch.path(),
@@ -435,9 +459,7 @@ pub(super) fn observe_test_only(
     }
     ensure!(within_deadline, "native Windows test-only cutoff expired");
     println!(
-        "windows_native_test_only class=local_phase_observation candidate={head} tree={tree} roles={} checks={} formal_receipt=false",
-        roles.len(),
-        selected_local_windows_checks(true).count()
+        "windows_composition_boundaries_test_only class=local_phase_observation candidate={head} tree={tree} check=3 formal_receipt=false"
     );
     Ok(())
 }
@@ -507,4 +529,252 @@ mod tests {
             "native_git_probe_style_capture_refuses_a_truncated_stream",
         ]));
     }
+}
+
+#[cfg(any(windows, test))]
+fn physical_composition_harness(line: &str) -> Option<&'static str> {
+    let (label, binary) = line.strip_prefix("     Running ")?.split_once(" (")?;
+    let binary = binary.strip_suffix(')')?.rsplit(['/', '\\']).next()?;
+    let (name, hash) = binary.strip_suffix(".exe")?.rsplit_once('-')?;
+    if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    match (label, name) {
+        ("unittests src/lib.rs" | "unittests src\\lib.rs", "cockpit_verification") => Some("lib"),
+        ("tests/execution.rs" | "tests\\execution.rs", "execution") => Some("execution"),
+        ("tests/composition.rs" | "tests\\composition.rs", "composition") => Some("composition"),
+        _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn composition_diagnostic<'a>(
+    stdout: &'a [u8],
+    stderr: &[u8],
+) -> Option<(&'static str, Vec<&'a str>)> {
+    let stdout = std::str::from_utf8(stdout).ok()?;
+    let stderr = std::str::from_utf8(stderr).ok()?;
+    if !stdout.ends_with('\n') || !stderr.ends_with('\n') {
+        return None;
+    }
+    let mut trailers = stderr
+        .lines()
+        .filter(|line| line.starts_with("error: test failed, to rerun pass "));
+    let target = match trailers.next()? {
+        "error: test failed, to rerun pass `-p cockpit-verification --lib`"
+        | "error: test failed, to rerun pass `--lib`" => "lib",
+        "error: test failed, to rerun pass `-p cockpit-verification --test execution`"
+        | "error: test failed, to rerun pass `--test execution`" => "execution",
+        "error: test failed, to rerun pass `-p cockpit-verification --test composition`"
+        | "error: test failed, to rerun pass `--test composition`" => "composition",
+        _ => return None,
+    };
+    if trailers.next().is_some() {
+        return None;
+    }
+    let mut physical = stderr
+        .lines()
+        .filter(|line| line.starts_with("     Running "));
+    let mut targets = std::collections::BTreeSet::new();
+    let mut final_target = None;
+    for line in &mut physical {
+        let physical_target = physical_composition_harness(line)?;
+        if !targets.insert(physical_target) {
+            return None;
+        }
+        final_target = Some(physical_target);
+    }
+    if final_target != Some(target)
+        || stderr.lines().last()?
+            != stderr
+                .lines()
+                .find(|line| line.starts_with("error: test failed, to rerun pass "))?
+        || stdout
+            .lines()
+            .filter(|line| line.starts_with("test result: ok. "))
+            .count()
+            + 1
+            != targets.len()
+        || stdout
+            .lines()
+            .filter(|line| line.starts_with("test result: FAILED. "))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let (before_names, last_failure) = stdout.rsplit_once("\nfailures:\n")?;
+    let listed = last_failure
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if !before_names.contains("\nfailures:\n")
+        || listed.is_empty()
+        || listed.len() > 8
+        || listed
+            .iter()
+            .any(|line| !line.strip_prefix("    ").is_some_and(composition_case_name))
+    {
+        return None;
+    }
+    let mut reverse = stdout.lines().rev().skip_while(|line| line.is_empty());
+    let footer = reverse.next()?.strip_prefix("test result: FAILED. ")?;
+    let (passed, rest) = footer.split_once(" passed; ")?;
+    let (failed, rest) = rest.split_once(" failed; ")?;
+    let (ignored, rest) = rest.split_once(" ignored; ")?;
+    let (measured, rest) = rest.split_once(" measured; ")?;
+    let (filtered, time) = rest.split_once(" filtered out; finished in ")?;
+    let (seconds, fraction) = time.strip_suffix('s')?.split_once('.')?;
+    let decimal = |value: &str| {
+        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| value.parse::<usize>().ok())
+            .flatten()
+    };
+    let [passed, failed, ignored, measured] = [
+        decimal(passed)?,
+        decimal(failed)?,
+        decimal(ignored)?,
+        decimal(measured)?,
+    ];
+    decimal(filtered)?;
+    decimal(seconds)?;
+    decimal(fraction)?;
+    if !(1..=8).contains(&failed) || measured != 0 {
+        return None;
+    }
+    let suite = reverse
+        .take_while(|line| !line.starts_with("test result: "))
+        .collect::<Vec<_>>();
+    let header = suite
+        .iter()
+        .rposition(|line| line.starts_with("running "))?;
+    let (declared, unit) = suite[header].strip_prefix("running ")?.split_once(' ')?;
+    let declared = decimal(declared)?;
+    if unit != if declared == 1 { "test" } else { "tests" }
+        || declared != passed.checked_add(failed)?.checked_add(ignored)?
+    {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut names = Vec::new();
+    let mut accepted = 0;
+    let mut skipped = 0;
+    for line in suite[..header]
+        .iter()
+        .rev()
+        .take_while(|line| **line != "failures:")
+    {
+        if line.is_empty() {
+            continue;
+        }
+        let line = line.strip_prefix("test ")?;
+        let (name, failed) = if let Some(name) = line.strip_suffix(" ... FAILED") {
+            (name, true)
+        } else if let Some(name) = line.strip_suffix(" ... ok") {
+            accepted += 1;
+            (name, false)
+        } else if let Some(name) = line
+            .strip_suffix(" ... ignored")
+            .or_else(|| line.split_once(" ... ignored, ").map(|(name, _)| name))
+        {
+            skipped += 1;
+            (name, false)
+        } else {
+            return None;
+        };
+        if !composition_case_name(name) || !seen.insert(name) {
+            return None;
+        }
+        if failed {
+            names.push(name);
+        }
+    }
+    let listed: std::collections::BTreeSet<_> = listed.iter().map(|line| line.trim()).collect();
+    (accepted == passed
+        && skipped == ignored
+        && names.len() == failed
+        && listed.len() == failed
+        && names.iter().all(|name| listed.contains(name))
+        && suite
+            .iter()
+            .filter(|line| line.starts_with("running "))
+            .count()
+            == 1
+        && suite.iter().filter(|line| **line == "failures:").count() == 2)
+        .then_some((target, names))
+}
+
+#[cfg(any(windows, test))]
+fn composition_case_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 144
+        && name.split("::").all(|label| {
+            label
+                .as_bytes()
+                .first()
+                .is_some_and(|first| first.is_ascii_alphabetic() || *first == b'_')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+#[cfg(target_os = "windows")]
+fn observe_composition_child(
+    command: &mut Command,
+    deadline: Instant,
+) -> std::io::Result<ExitStatus> {
+    let output = super::windows_owned_process::output_windows_command_until(
+        command,
+        deadline,
+        NonZeroUsize::new(4 * 1024 * 1024).expect("fixed observation cap"),
+    )?;
+    if output.status.code() == Some(101) {
+        if let Some((harness, names)) = composition_diagnostic(&output.stdout, &output.stderr) {
+            eprintln!(
+                "windows_composition_stock_failure harness={harness} count={} cases={}",
+                names.len(),
+                names.join(",")
+            );
+        } else {
+            eprintln!("windows_composition_stock_failure harness=withheld count=0 cases=none");
+        }
+    }
+    Ok(output.status)
+}
+
+#[cfg(test)]
+#[test]
+fn composition_diagnostic_names_only_one_complete_bound_roster() {
+    let out = b"running 2 tests\ntest known::pass ... ok\ntest known::failure ... FAILED\n\nfailures:\nnever_forward_my_diagnostic\n\nfailures:\n    known::failure\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s\n";
+    let error = b"     Running tests/composition.rs (target/debug/deps/composition-123456789abcdeff.exe)\nerror: test failed, to rerun pass `-p cockpit-verification --test composition`\n";
+    assert_eq!(
+        composition_diagnostic(out, error),
+        Some(("composition", vec!["known::failure"]))
+    );
+    assert!(composition_diagnostic(&out[..out.len() - 1], error).is_none());
+    assert!(
+        composition_diagnostic(out, b"error: test failed, to rerun pass `--test other`\n")
+            .is_none()
+    );
+    let duplicate = String::from_utf8_lossy(out).replace("known::pass", "known::failure");
+    assert!(composition_diagnostic(duplicate.as_bytes(), error).is_none());
+    let incomplete = String::from_utf8_lossy(out).replace("1 failed;", "2 failed;");
+    assert!(composition_diagnostic(incomplete.as_bytes(), error).is_none());
+    let errors = std::str::from_utf8(error).unwrap();
+    let wrong = errors.replace(
+        "Running tests/composition.rs (target/debug/deps/composition-",
+        "Running tests/execution.rs (target/debug/deps/execution-",
+    );
+    assert!(composition_diagnostic(out, wrong.as_bytes()).is_none());
+    let nested = String::from_utf8_lossy(out).replace(
+        "never_forward_my_diagnostic",
+        "running 1 test\ntest nested ... FAILED\ntest result: FAILED. 0 passed; 1 failed;",
+    );
+    assert!(composition_diagnostic(nested.as_bytes(), error).is_none());
+    let substituted =
+        String::from_utf8_lossy(out).replace("    known::failure", "    different::failure");
+    assert!(composition_diagnostic(substituted.as_bytes(), error).is_none());
+    let repeated = [error.as_slice(), error.as_slice()].concat();
+    assert!(composition_diagnostic(out, &repeated).is_none());
 }
