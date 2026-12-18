@@ -644,78 +644,27 @@ impl GitRepository {
     }
 
     pub fn require_observation_without_project_helpers(&self) -> Result<(), GitError> {
-        let diagnostic = std::env::var_os("COCKPIT_W_DECLARED_PLAN_PHASE").as_deref()
-            == Some(std::ffi::OsStr::new("owned-synthetic-only"));
-        let emit = |phase| {
-            if diagnostic {
-                eprintln!("cockpit_w_declared_plan_phase={phase}");
-            }
-        };
-        let filters = self
-            .output_bounded(
-                [
-                    "config",
-                    "--includes",
-                    "--name-only",
-                    "--get-regexp",
-                    r"^filter\..*\.(clean|smudge|process)$",
-                ],
-                65536,
-            )
-            .inspect_err(|_| emit("filter_capture_failed"))?;
+        let filters = self.output_bounded(
+            [
+                "config",
+                "--includes",
+                "--name-only",
+                "--get-regexp",
+                r"^filter\..*\.(clean|smudge|process)$",
+            ],
+            65536,
+        )?;
         match filters.exit_code {
             Some(1) if filters.stdout.is_empty() && filters.stderr.is_empty() => {}
             Some(0) => {
-                if diagnostic {
-                    let scope = self.output_bounded(
-                        [
-                            "config",
-                            "--includes",
-                            "--show-scope",
-                            "--name-only",
-                            "--get-regexp",
-                            r"^filter\..*\.(clean|smudge|process)$",
-                        ],
-                        65536,
-                    );
-                    let phase = scope
-                        .ok()
-                        .filter(|out| out.success && out.stderr.is_empty())
-                        .and_then(|out| {
-                            let mut scopes = BTreeSet::new();
-                            for line in std::str::from_utf8(&out.stdout).ok()?.lines() {
-                                match line.split_whitespace().next()? {
-                                    scope @ ("system" | "global" | "local") => {
-                                        scopes.insert(scope);
-                                    }
-                                    _ => return None,
-                                }
-                            }
-                            Some(match scopes.into_iter().collect::<Vec<_>>().as_slice() {
-                                ["system"] => "filter_present_system",
-                                ["global"] => "filter_present_global",
-                                ["local"] => "filter_present_local",
-                                [] => return None,
-                                _ => "filter_present_multiple",
-                            })
-                        })
-                        .unwrap_or("filter_present_scope_unknown");
-                    emit(phase);
-                }
                 return Err(GitError::Command(
                     "declared planning does not support Git filters".into(),
                 ));
             }
-            _ => {
-                emit("filter_lookup_invalid");
-                return Err(command_error(&filters.stderr));
-            }
+            _ => return Err(command_error(&filters.stderr)),
         }
-        let index = self
-            .output_bounded(["ls-files", "--stage", "-z"], 16 * 1024 * 1024)
-            .inspect_err(|_| emit("index_capture_failed"))?;
+        let index = self.output_bounded(["ls-files", "--stage", "-z"], 16 * 1024 * 1024)?;
         if !index.success {
-            emit("index_query_failed");
             return Err(command_error(&index.stderr));
         }
         if index
@@ -723,7 +672,6 @@ impl GitRepository {
             .split(|byte| *byte == 0)
             .any(|entry| entry.starts_with(b"160000 "))
         {
-            emit("index_gitlink");
             return Err(GitError::Command(
                 "declared planning does not support Git submodules".into(),
             ));

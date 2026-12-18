@@ -479,8 +479,7 @@ pub fn try_plan_current_declared_local_node(
         path: root.into(),
         source,
     })?;
-    let command_set = resolve_declared_verification_commands(&root, work_item_id, false)
-        .inspect_err(|_| w_declared_plan_phase("declared_contract"))?;
+    let command_set = resolve_declared_verification_commands(&root, work_item_id, false)?;
     let [command] = command_set.commands.as_slice() else {
         return Ok(None);
     };
@@ -543,12 +542,10 @@ fn plan_declared_local_selection(
         contract_digest,
         contract_file_digest,
     } = selection;
-    let initial = current_snapshot(root, true)?;
-    let digest =
-        snapshot_digest(&initial).inspect_err(|_| w_declared_plan_phase("snapshot_digest"))?;
+    let initial = current_snapshot(root)?;
+    let digest = snapshot_digest(&initial)?;
     let repository = repository_id(root);
-    let route = current_task_route(root, work_item_id, runtime, caller, &initial)
-        .inspect_err(|_| w_declared_plan_phase("route_preconditions"))?;
+    let route = current_task_route(root, work_item_id, runtime, caller, &initial)?;
     let substitute_root = |word: String| {
         if word == "<repo>" {
             root.to_string_lossy().into_owned()
@@ -574,27 +571,16 @@ fn plan_declared_local_selection(
         .duration_since(UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0);
-    let plan = current_node_plan(root, &request, &initial, runtime, now)
-        .inspect_err(|_| w_declared_plan_phase("node_plan"))?;
-    let refreshed =
-        current_snapshot(root, false).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?;
+    let plan = current_node_plan(root, &request, &initial, runtime, now)?;
+    let refreshed = current_snapshot(root)?;
     if refreshed.head != initial.head
         || refreshed.git_root != initial.git_root
-        || snapshot_digest(&refreshed).inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
-            != digest
-        || current_task_route(root, work_item_id, runtime, caller, &refreshed)
-            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
-            != route
+        || snapshot_digest(&refreshed)? != digest
+        || current_task_route(root, work_item_id, runtime, caller, &refreshed)? != route
         || repository_id(root) != repository
-        || current_node_plan(root, &request, &refreshed, runtime, now)
-            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
-            != plan
-        || read_contract_document(contract_path)
-            .inspect_err(|_| w_declared_plan_phase("coherent_recheck"))?
-            .file_digest
-            != *contract_file_digest
+        || current_node_plan(root, &request, &refreshed, runtime, now)? != plan
+        || read_contract_document(contract_path)?.file_digest != *contract_file_digest
     {
-        w_declared_plan_phase("coherent_recheck");
         return Err(state(
             contract_path,
             "verification planning inputs changed before return",
@@ -630,14 +616,6 @@ fn plan_declared_local_selection(
         }],
         "plannedNodes": [plan],
     }))
-}
-
-fn w_declared_plan_phase(phase: &'static str) {
-    if std::env::var_os("COCKPIT_W_DECLARED_PLAN_PHASE").as_deref()
-        == Some(std::ffi::OsStr::new("owned-synthetic-only"))
-    {
-        eprintln!("cockpit_w_declared_plan_phase={phase}");
-    }
 }
 
 fn current_node_plan(
@@ -676,28 +654,14 @@ fn current_node_plan(
     Ok(plan)
 }
 
-fn current_snapshot(
-    root: &Path,
-    diagnose_initial: bool,
-) -> Result<RepositorySnapshot, ObserverError> {
-    let phase = |phase| {
-        if diagnose_initial {
-            w_declared_plan_phase(phase);
-        }
-    };
-    let convert = |error: cockpit_git::GitError| state(root, error.to_string());
-    let repository = GitRepository::discover(root)
-        .inspect_err(|_| phase("snapshot_discover"))
-        .map_err(convert)?;
-    repository
-        .require_observation_without_project_helpers()
-        .map_err(convert)?;
-    let snapshot = repository
-        .snapshot()
-        .inspect_err(|_| phase("snapshot_capture"))
-        .map_err(convert)?;
+fn current_snapshot(root: &Path) -> Result<RepositorySnapshot, ObserverError> {
+    let snapshot = GitRepository::discover(root)
+        .and_then(|repository| {
+            repository.require_observation_without_project_helpers()?;
+            repository.snapshot()
+        })
+        .map_err(|error| state(root, error.to_string()))?;
     if snapshot.root != root || snapshot.git_root != root || snapshot.head.is_none() {
-        phase("snapshot_root_or_head");
         return Err(state(
             root,
             "declared local planning requires an exact Git root and HEAD",
