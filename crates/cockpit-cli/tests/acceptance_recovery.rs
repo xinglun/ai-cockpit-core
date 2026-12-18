@@ -943,6 +943,97 @@ mod script_regressions {
         )
     }
 
+    struct RecoveryRustupFixture {
+        path: std::ffi::OsString,
+        rustup_home: PathBuf,
+        query_marker: PathBuf,
+    }
+
+    impl RecoveryRustupFixture {
+        fn new(root: &Path) -> Self {
+            let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+            let sysroot = success(Command::new(&compiler).args(["--print", "sysroot"]));
+            let install = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim());
+            assert!(
+                install.is_absolute(),
+                "fixture compiler sysroot must be absolute"
+            );
+            let bin = install.canonicalize().unwrap().join("bin");
+            assert_eq!(bin.canonicalize().unwrap(), bin);
+            let source_pin: toml::Value =
+                toml::from_str(include_str!("../../../rust-toolchain.toml")).unwrap();
+            let channel = source_pin["toolchain"]["channel"].as_str().unwrap();
+            let tools = root.join("adopter-fixture-tools");
+            let rustup_home = root.join("adopter-fixture-rustup-home");
+            fs::create_dir(&tools).unwrap();
+            fs::create_dir(&rustup_home).unwrap();
+            for name in ["cargo", "rustc"] {
+                let exact = bin.join(name);
+                assert!(fs::symlink_metadata(&exact).unwrap().is_file());
+                assert_eq!(exact.canonicalize().unwrap(), exact);
+                let reported = success(Command::new(&exact).arg("--version"));
+                let reported_version = String::from_utf8_lossy(&reported.stdout);
+                assert_eq!(
+                    reported_version
+                        .split_ascii_whitespace()
+                        .take(2)
+                        .collect::<Vec<_>>(),
+                    [name, channel],
+                    "fixture requires the pinned native compiler and Cargo, not a proxy"
+                );
+                if name == "rustc" {
+                    assert_eq!(
+                        reported.stdout,
+                        success(Command::new(&compiler).arg("--version")).stdout
+                    );
+                }
+                symlink(exact, tools.join(name)).unwrap();
+            }
+            let query_marker = root.join("adopter-fixture-rustup-query");
+            let marker = query_marker.to_str().unwrap();
+            executable(
+                &tools.join("rustup"),
+                &format!(
+                    r#"
+                    fn main() {{
+                        if std::env::args().skip(1).collect::<Vec<_>>() != ["show", "active-toolchain"] {{
+                            std::process::exit(96);
+                        }}
+                        std::fs::write({marker:?}, b"show active-toolchain").unwrap();
+                        println!("fixture-toolchain");
+                    }}
+                "#
+                ),
+            );
+            assert!(!query_marker.exists());
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::env::join_paths(
+                std::iter::once(tools).chain(std::env::split_paths(&inherited)),
+            )
+            .unwrap();
+            Self {
+                path,
+                rustup_home,
+                query_marker,
+            }
+        }
+
+        fn adopter(&self, root: &Path, repo: &Path, candidate: &Path, output: &Path) -> Command {
+            let mut command = adopter(root, repo, candidate, output);
+            command
+                .env("PATH", &self.path)
+                .env("RUSTUP_HOME", &self.rustup_home);
+            command
+        }
+
+        fn assert_queried(&self) {
+            assert_eq!(
+                fs::read(&self.query_marker).unwrap(),
+                b"show active-toolchain"
+            );
+        }
+    }
+
     fn native_adopter_target() -> &'static str {
         match (std::env::consts::OS, std::env::consts::ARCH) {
             ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
@@ -1062,8 +1153,9 @@ mod script_regressions {
         let candidate = staged_candidate(root, &commit, native_adopter_target());
         let output = root.join("output");
         let counter = root.join("artifact-copy-count");
+        let rustup = RecoveryRustupFixture::new(root);
         let run_attempt = |attempt: u32| {
-            let mut command = adopter(root, &repo, &candidate, &output);
+            let mut command = rustup.adopter(root, &repo, &candidate, &output);
             command
                 .env("AI_COCKPIT_ACCEPTANCE_COMMAND_COUNTER", &counter)
                 .env("ACCEPTANCE_ATTEMPT", attempt.to_string());
@@ -1090,6 +1182,7 @@ mod script_regressions {
 
         let first = run_attempt(1);
         assert_eq!(first.status.code(), Some(99), "{first:?}");
+        rustup.assert_queried();
         let first_report = read(&output.join("acceptance.json"));
         assert_eq!(first_report["adopterAcceptance"], "failed");
         assert_eq!(first_report["failureReason"], "attach.json failed");
@@ -1177,9 +1270,12 @@ mod script_regressions {
 
         let candidate = staged_candidate(root, &commit, native_adopter_target());
         let pre = root.join("pre");
-        let output = run(adopter(root, &repo, &candidate, &pre)
+        let rustup = RecoveryRustupFixture::new(root);
+        let output = run(rustup
+            .adopter(root, &repo, &candidate, &pre)
             .env("AI_COCKPIT_ACCEPTANCE_FAIL_BEFORE_PHASE", "prepare"));
         assert_eq!(output.status.code(), Some(96), "{output:?}");
+        rustup.assert_queried();
         let receipt = phase(&read(&pre.join("phase-receipts.json")), "prepare");
         assert_eq!(receipt["status"], "failed");
         assert_eq!(receipt["failure"]["kind"], "runner");
@@ -1197,7 +1293,9 @@ mod script_regressions {
         fs::write(&manifest_path, manifest.to_string()).unwrap();
 
         let output_dir = root.join("output");
-        let output = run(&mut adopter(root, &repo, &candidate, &output_dir));
+        let rustup = RecoveryRustupFixture::new(root);
+        let output = run(&mut rustup.adopter(root, &repo, &candidate, &output_dir));
+        rustup.assert_queried();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("does not match requested filename")
@@ -1302,7 +1400,19 @@ mod script_regressions {
         );
         add_local_tool(&tools, "git");
         symlink(env!("CARGO"), tools.join("cargo")).unwrap();
-        add_local_tool(&tools, "rustup");
+        let rustup_home = root.join("rustup-home");
+        fs::create_dir(&rustup_home).unwrap();
+        executable(
+            &tools.join("rustup"),
+            r#"
+        fn main() {
+            if std::env::args().skip(1).collect::<Vec<_>>() != ["show", "active-toolchain"] {
+                std::process::exit(96);
+            }
+            println!("fixture-toolchain");
+        }
+    "#,
+        );
         let output = run(adopter_entry()
             .args([
                 "--repository",
@@ -1319,6 +1429,7 @@ mod script_regressions {
             .env("PATH", &tools)
             .env("GIT_ALLOW_PROTOCOL", "")
             .env("CARGO_NET_OFFLINE", "true")
+            .env("RUSTUP_HOME", rustup_home)
             .env("RELEASE_FIXTURE", metadata)
             .env("GH_TOKEN", "fixture-metadata-token")
             .env("GITHUB_TOKEN", "fixture-fallback-token")
@@ -2368,7 +2479,9 @@ mod script_regressions {
         let (repo, commit) = fixture_repository(root);
         let candidate = staged_candidate(root, &commit, native_adopter_target());
         let output_dir = root.join("output");
-        let output = run(&mut adopter(root, &repo, &candidate, &output_dir));
+        let rustup = RecoveryRustupFixture::new(root);
+        let output = run(&mut rustup.adopter(root, &repo, &candidate, &output_dir));
+        rustup.assert_queried();
         assert!(!output.status.success(), "{output:?}");
         let report = read(&output_dir.join("acceptance.json"));
         let steps = report["steps"].as_array().unwrap();
@@ -2459,10 +2572,13 @@ mod script_regressions {
         let candidate = staged_candidate(root, &commit, native_adopter_target());
         let output = root.join("output");
         let counter = root.join("counter");
-        let first = run(adopter(root, &repo, &candidate, &output)
+        let rustup = RecoveryRustupFixture::new(root);
+        let first = run(rustup
+            .adopter(root, &repo, &candidate, &output)
             .env("AI_COCKPIT_ACCEPTANCE_FAIL_AFTER_PHASE", "prepare")
             .env("AI_COCKPIT_ACCEPTANCE_COMMAND_COUNTER", &counter));
         assert_eq!(first.status.code(), Some(97), "{first:?}");
+        rustup.assert_queried();
         let receipts = output.join("phase-receipts.json");
         let report = read(&receipts);
         let prepare = phase(&report, "prepare");
@@ -2470,7 +2586,8 @@ mod script_regressions {
         assert_eq!(build["status"], "failed");
         assert_eq!(build["failure"]["kind"], "runner");
 
-        let second = run(adopter(root, &repo, &candidate, &output)
+        let second = run(rustup
+            .adopter(root, &repo, &candidate, &output)
             .arg("--resume")
             .env("ACCEPTANCE_ATTEMPT", "2")
             .env(
@@ -2544,8 +2661,10 @@ mod script_regressions {
         let (repo, commit) = fixture_repository(root);
         let candidate = staged_candidate(root, &commit, native_adopter_target());
         let failure_output = root.join("runtime-failure");
-        let first = run(&mut adopter(root, &repo, &candidate, &failure_output));
+        let rustup = RecoveryRustupFixture::new(root);
+        let first = run(&mut rustup.adopter(root, &repo, &candidate, &failure_output));
         assert_eq!(first.status.code(), Some(99), "{first:?}");
+        rustup.assert_queried();
         let first_report = read(&failure_output.join("acceptance.json"));
         assert_eq!(first_report["adopterAcceptance"], "failed");
         assert_eq!(first_report["failureReason"], "attach.json failed");
@@ -2558,7 +2677,7 @@ mod script_regressions {
             "failed"
         );
 
-        let mut resumed_command = adopter(root, &repo, &candidate, &failure_output);
+        let mut resumed_command = rustup.adopter(root, &repo, &candidate, &failure_output);
         resumed_command
             .arg("--resume")
             .env("ACCEPTANCE_ATTEMPT", "2");

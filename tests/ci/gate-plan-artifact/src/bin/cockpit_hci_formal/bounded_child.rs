@@ -87,16 +87,6 @@ pub(super) fn capture(
     operation: &str,
     deadline: Deadline,
 ) -> Result<Output> {
-    capture_projected(command, operation, deadline, |_, _, _| {})
-}
-
-#[cfg(unix)]
-pub(super) fn capture_projected(
-    command: &mut Command,
-    operation: &str,
-    deadline: Deadline,
-    mut project: impl FnMut(&[u8], bool, bool),
-) -> Result<Output> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
@@ -136,7 +126,6 @@ pub(super) fn capture_projected(
         if let Err(reason) = out.poll(&mut stdout).and_then(|()| err.poll(&mut stderr)) {
             return Err(failure(&mut child, reason).into());
         }
-        project(&out.bytes, out.closed, err.closed);
         if out.closed && err.closed {
             if deadline.reached() {
                 return Err(failure(&mut child, "phase_deadline").into());
