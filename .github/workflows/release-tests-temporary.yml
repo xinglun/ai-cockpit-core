@@ -1,5 +1,5 @@
-name: Linux ARM64 Workspace boundary observation (diagnostic only)
-run-name: Linux ARM64 fixed-candidate Workspace boundary observation
+name: Linux x64 registered proof diagnostics
+run-name: Linux x64 fixed-candidate independent proof
 on:
   push:
     branches: [validation/release-native-20261217]
@@ -16,7 +16,7 @@ env:
   RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
   RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
   RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
-  APPROVED_PREVIOUS_TEMP_HEAD: '53f5cdac81d567fcd6441734566865c531aa353d'
+  APPROVED_PREVIOUS_TEMP_HEAD: '5ee5ef6635800b8bae7d128710308b232242bb22'
   RELEASE_TEST_JOB_MINUTES: '75'
 jobs:
   release_tests:
@@ -28,18 +28,15 @@ jobs:
       github.triggering_actor == github.repository_owner &&
       github.workflow_sha == github.sha &&
       github.run_attempt == 1
-    name: Exact strict Workspace Gate (${{ matrix.arch }})
+    name: Exact x64 diagnostics (${{ matrix.scope }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04-arm
-            arch: ARM64
-            target: aarch64-unknown-linux-gnu
+        scope: [proof]
     env:
-      RELEASE_TEST_TARGET: ${{ matrix.target }}
-      APPROVED_RUNNER_ARCH: ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
+      RELEASE_TEST_TARGET: x86_64-unknown-linux-gnu
+      REVIEWED_SCOPE: ${{ matrix.scope }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     defaults:
       run:
@@ -78,14 +75,10 @@ jobs:
           if ($env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID) {
             throw 'Wrong reviewed repository or owner'
           }
-          $nativeTarget = switch -CaseSensitive ($env:RUNNER_ARCH) {
-            'ARM64' { 'aarch64-unknown-linux-gnu' }
-            'X64' { 'x86_64-unknown-linux-gnu' }
-            default { '' }
-          }
-          if ($env:RUNNER_OS -cne 'Linux' -or $env:RUNNER_ARCH -cne $env:APPROVED_RUNNER_ARCH -or
-              $nativeTarget -ceq '' -or $env:RELEASE_TEST_TARGET -cne $nativeTarget) {
-            throw 'Exact native Linux Workspace lane required'
+          if ($env:RUNNER_OS -cne 'Linux' -or $env:RUNNER_ARCH -cne 'X64' -or
+              $env:RELEASE_TEST_TARGET -cne 'x86_64-unknown-linux-gnu' -or
+              $env:REVIEWED_SCOPE -cnotin @('common','proof')) {
+            throw 'Exact native x64 Common or registered proof lane required'
           }
           $predecessorEvent = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
           if ($predecessorEvent.before -cne $env:APPROVED_PREVIOUS_TEMP_HEAD -or $predecessorEvent.after -cne $env:GITHUB_WORKFLOW_SHA) {
@@ -96,7 +89,7 @@ jobs:
           $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
           if (Test-Path -LiteralPath $pinsRoot) { throw 'Prepared tools must not reuse an existing workspace' }
           $null = New-Item -ItemType Directory -Path $pinsRoot
-          foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp','suite')) {
+          foreach ($dir in @('cargo-home','native-scratch','native-scratch/tmp')) {
             $null = New-Item -ItemType Directory -Path (Join-Path $pinsRoot $dir) -Force
           }
           function Resolve-RunnerApplication([string]$Name) {
@@ -190,409 +183,361 @@ jobs:
           $env:RUSTDOC = $rustdoc
           $env:RUSTUP_AUTO_INSTALL = '0'
           $env:PATH = $toolchainBin + [IO.Path]::PathSeparator + $env:PATH
-          & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path (Join-Path $controller 'Cargo.toml')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-cli --bin ai-cockpit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $artifactManifestRelative = 'tests/ci/gate-plan-artifact/Cargo.toml'
-          $artifactManifest = Join-Path $source $artifactManifestRelative
-          $registered = Get-Content -LiteralPath (Join-Path $source 'tests/ci/repository_gate_manifest.json') -Raw | ConvertFrom-Json
-          $nativePlatform = $env:RUNNER_OS.ToLowerInvariant()
-          $nativeWorkspace = @($registered.gates | Where-Object {
-            $gate = $_
-            $native = @($gate.nativeEvidence | Where-Object { $_.platform -ceq $nativePlatform }).Count -gt 0
-            $command = @($gate.command)
-            if (!$native -or $command.Count -lt 2 -or $command[0] -cne 'cargo' -or $command[1] -cne 'test') { return $false }
-            for ($index = 2; $index -lt $command.Count -and $command[$index] -cne '--'; $index++) {
-              if ($command[$index] -ceq "--manifest-path=$artifactManifestRelative" -or
-                  ($command[$index] -ceq '--manifest-path' -and $index + 1 -lt $command.Count -and $command[$index + 1] -ceq $artifactManifestRelative)) { return $true }
-            }
-            return $false
-          }).Count -gt 0
-          if ($nativeWorkspace) {
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK state=started"
-            & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path $artifactManifest
-            $fetchResult = $LASTEXITCODE
-            Write-Host "release_tests_native_artifact_fetch target=$env:RELEASE_TEST_TARGET lock=$env:RELEASE_TEST_ARTIFACT_LOCK exit=$fetchResult"
-            if ($fetchResult -ne 0) { exit $fetchResult }
-            foreach ($pin in @(
-              @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
-              @($artifactManifestRelative, $env:RELEASE_TEST_ARTIFACT_MANIFEST)
-            )) {
-              $observed = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $pin[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($observed -cne $pin[1]) { throw 'Independent artifact workspace files changed during locked fetch' }
-            }
+          $artifactManifest = Join-Path $source 'tests/ci/gate-plan-artifact/Cargo.toml'
+          & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path $artifactManifest 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate artifact workspace locked fetch failed' }
+          foreach ($pin in @(
+            @('tests/ci/gate-plan-artifact/Cargo.lock', $env:RELEASE_TEST_ARTIFACT_LOCK),
+            @('tests/ci/gate-plan-artifact/Cargo.toml', $env:RELEASE_TEST_ARTIFACT_MANIFEST)
+          )) {
+            $observed = 'sha256:' + (Get-FileHash -LiteralPath (Join-Path $source $pin[0]) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($observed -cne $pin[1]) { throw 'Independent artifact workspace files changed during locked fetch' }
           }
           $executionTools = Join-Path $pinsRoot 'build/release'
-          $runtimeSHA = (Get-FileHash -LiteralPath (Join-Path $executionTools 'ai-cockpit') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $role = ''; $roleGitConfigSHA = ''; $shadowSHA = ''; $runtimeSHA = ''; $sourceOwnerSHA = ''
+          $formalSHA = ''; $proofReceiptSHA = ''; $approvedProofRustup = ''
+          if ($env:REVIEWED_SCOPE -ceq 'common') {
+            & $cargo fetch --locked --target $env:RELEASE_TEST_TARGET --manifest-path (Join-Path $controller 'Cargo.toml') 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate Common locked fetch failed' }
+            & $cargo build --locked --offline --release --manifest-path (Join-Path $controller 'Cargo.toml') -p cockpit-cli --bin ai-cockpit --bin cockpit-release-tests-owner -p cockpit-verification --bin cockpit-runtime-shadow-policy 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate stock Common roles build failed' }
+            $sourceOwnerSHA = (Get-FileHash -LiteralPath (Join-Path $executionTools 'cockpit-release-tests-owner') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $runtimeSHA = (Get-FileHash -LiteralPath (Join-Path $executionTools 'ai-cockpit') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $roleOwner = Join-Path $pinsRoot 'role-owner'
+            & /usr/bin/install -d -m 0700 $roleOwner
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $role = Join-Path $roleOwner 'source-role'
+            $env:GIT_CONFIG_NOSYSTEM = '1'
+            $env:GIT_CONFIG_GLOBAL = '/dev/null'
+            $env:GIT_NO_LAZY_FETCH = '1'
+            & $git -C $roleOwner -c protocol.allow=never -c protocol.file.allow=always clone --quiet --local --no-hardlinks --no-checkout --no-tags --reject-shallow '--template=' -- $source $role 2>$null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & /bin/chmod 0700 $role
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $git -C $role remote remove origin 2>$null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $git -C $role -c core.hooksPath=/dev/null -c core.fsmonitor=false checkout --quiet --detach $checkoutC 2>$null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($path in @('.git/objects/info/alternates','.git/objects/info/http-alternates','.git/config.worktree','.git/commondir')) {
+              if (Test-Path -LiteralPath (Join-Path $role $path)) { throw 'Source role has foreign Git configuration or object storage' }
+            }
+            $roleGitConfigSHA = (Get-FileHash -LiteralPath (Join-Path $role '.git/config') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $shadowSHA = (Get-FileHash -LiteralPath (Join-Path $pinsRoot 'build/release/cockpit-runtime-shadow-policy') -Algorithm SHA256).Hash.ToLowerInvariant()
+          } else {
+            $rustup = Read-PinnedNativePath '/usr/bin/realpath' @('--',$rustup)
+            if ((Split-Path $rustup -Leaf) -cne 'rustup' -or ![IO.File]::Exists($rustup)) { throw 'Missing canonical native Rustup' }
+            $approvedProofRustup = 'sha256:' + (Get-FileHash -LiteralPath $rustup -Algorithm SHA256).Hash.ToLowerInvariant()
+            & $cargo build --locked --offline --release --manifest-path $artifactManifest --bin cockpit-hci-formal 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate registered proof owner build failed' }
+            $proofTool = Join-Path $executionTools 'cockpit-hci-formal'
+            $proofRoot = Join-Path $pinsRoot 'proof'
+            & /usr/bin/install -d -m 0700 $proofRoot
+            if ($LASTEXITCODE -ne 0) { throw 'Private proof scratch creation failed' }
+            $formalSHA = (Get-FileHash -LiteralPath $proofTool -Algorithm SHA256).Hash.ToLowerInvariant()
+            $savedPath = $env:PATH
+            $savedHome = $env:HOME
+            try {
+              $env:PATH = "$(Split-Path $rustup):/usr/bin:/bin"
+              $env:HOME = Join-Path $pinsRoot 'native-scratch'
+              $prepOutput = @(& $proofTool --stage-release-tests-proof-tools $proofRoot $expires $rustup $approvedProofRustup 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $prepOutput.Count -ne 1 -or $prepOutput[0].Length -gt 16384) {
+                throw 'Registered proof provisioner refused or did not issue its bounded receipt'
+              }
+            } finally {
+              $env:PATH = $savedPath
+              $env:HOME = $savedHome
+            }
+            $prep = $prepOutput[0] | ConvertFrom-Json
+            $proofToolNames = @('verus','z3','proofCargo','proofRustc','proofRustup')
+            if ($prep.kind -cne 'release_tests_prepared_proof_tools' -or $prep.providerVerified -isnot [bool] -or $prep.providerVerified -or
+                $prep.formalAcceptance -isnot [bool] -or $prep.formalAcceptance -or
+                $prep.toolRoot -cne $proofRoot -or $prep.tools.Count -ne $proofToolNames.Count) { throw 'Unmatched registered proof provisioning receipt' }
+            $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($tool in $prep.tools) {
+              if (!$seen.Add($tool.id) -or $proofToolNames -cnotcontains $tool.id -or
+                  ('sha256:' + (Get-FileHash -LiteralPath $tool.path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $tool.sha256) {
+                throw 'Unapproved Verus/solver/private proof toolchain pin'
+              }
+              if ($tool.id -ceq 'proofRustup' -and ($tool.path -cne (Join-Path $proofRoot 'rustup-bin/rustup') -or
+                  $tool.sha256 -cne $approvedProofRustup)) { throw 'Staged Rustup differs from the independently bound launcher' }
+            }
+            if ('sha256:' + (Get-FileHash -LiteralPath $rustup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $approvedProofRustup) {
+              throw 'Original approved Rustup bytes changed during provisioning'
+            }
+            $proofReceipt = Join-Path $pinsRoot 'proof-tools.json'
+            $prep | ConvertTo-Json -Depth 8 -Compress | Out-File -FilePath $proofReceipt -Encoding utf8NoBOM
+            $proofReceiptSHA = (Get-FileHash -LiteralPath $proofReceipt -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
           @(
-            "REVIEWED_RELEASE_RUNTIME_DIR=$executionTools",
-            "REVIEWED_RELEASE_GIT=$git",
-            "REVIEWED_RELEASE_CARGO=$cargo",
-            "REVIEWED_RELEASE_RUSTC=$rustc", "REVIEWED_RELEASE_RUSTDOC=$rustdoc",
-            "STAGED_RELEASE_GIT_SHA=$gitSHA", "STAGED_RELEASE_CARGO_SHA=$cargoSHA",
-            "STAGED_RELEASE_RUSTC_SHA=$rustcSHA", "STAGED_RELEASE_RUSTDOC_SHA=$rustdocSHA",
-            "STAGED_RELEASE_RUNTIME_SHA=$runtimeSHA", "STAGED_RELEASE_EXPIRES=$expires"
+            "REVIEWED_RELEASE_RUNTIME_DIR=$executionTools", "REVIEWED_RELEASE_GIT=$git",
+            "REVIEWED_RELEASE_CARGO=$cargo", "REVIEWED_RELEASE_RUSTC=$rustc", "REVIEWED_RELEASE_RUSTDOC=$rustdoc",
+            "REVIEWED_RELEASE_RUSTUP_HOME=$toolchainHome", "STAGED_RELEASE_GIT_SHA=$gitSHA",
+            "STAGED_RELEASE_CARGO_SHA=$cargoSHA", "STAGED_RELEASE_RUSTC_SHA=$rustcSHA", "STAGED_RELEASE_RUSTDOC_SHA=$rustdocSHA",
+            "STAGED_RELEASE_RUNTIME_SHA=$runtimeSHA", "STAGED_RELEASE_EXPIRES=$expires",
+            "STAGED_RELEASE_ROLE=$role", "STAGED_RELEASE_ROLE_CONFIG_SHA=$roleGitConfigSHA", "STAGED_RELEASE_SHADOW_SHA=$shadowSHA",
+            "STAGED_SOURCE_OWNER_SHA=$sourceOwnerSHA", "STAGED_RELEASE_FORMAL_SHA=$formalSHA", "STAGED_PROOF_RECEIPT_SHA=$proofReceiptSHA",
+            "REVIEWED_RELEASE_RUSTUP=$rustup", "APPROVED_PROOF_RUSTUP_DIGEST=$approvedProofRustup"
           ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Run only the enrolled strict native Workspace Gate
+      - name: Execute exactly one registered diagnostic scope
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           $pinsRoot = Join-Path $env:RUNNER_TEMP 'release-tests-reviewed'
           $native = $env:REVIEWED_RELEASE_RUNTIME_DIR
           $source = Join-Path $env:GITHUB_WORKSPACE 'candidate'
           $scratch = Join-Path $pinsRoot 'native-scratch'
-          $runtime = Join-Path $native 'ai-cockpit'
           $cargo = $env:REVIEWED_RELEASE_CARGO
           $git = $env:REVIEWED_RELEASE_GIT
-          $cargoHome = Join-Path $pinsRoot 'cargo-home'
-          if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUNTIME_SHA) {
-            throw 'Candidate Runtime is not the independently approved binary'
-          }
+          $rustc = $env:REVIEWED_RELEASE_RUSTC
           $rustdoc = $env:REVIEWED_RELEASE_RUSTDOC
-          function Invoke-Reviewed([string]$Exe, [string[]]$Arguments, [hashtable]$Extra = @{}, [string]$InputText = '', [switch]$StrictWorkspaceEnvironment, [switch]$BoundarySummary) {
-            if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-              throw 'Pinned rustdoc changed before owned test worker'
+          $cargoHome = Join-Path $pinsRoot 'cargo-home'
+          $rustupHome = $env:REVIEWED_RELEASE_RUSTUP_HOME
+          function Assert-Hash([string]$Path, [string]$Expected) {
+            if ($Expected -cnotmatch '^[0-9a-f]{64}$' -or
+                (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Expected) {
+              throw 'Bound tool or private staging input changed'
             }
+          }
+          function Assert-Tools {
+            Assert-Hash $git $env:STAGED_RELEASE_GIT_SHA
+            Assert-Hash $cargo $env:STAGED_RELEASE_CARGO_SHA
+            Assert-Hash $rustc $env:STAGED_RELEASE_RUSTC_SHA
+            Assert-Hash $rustdoc $env:STAGED_RELEASE_RUSTDOC_SHA
+          }
+          function Invoke-Reviewed([string]$Exe, [string[]]$Arguments, [hashtable]$Extra = @{}, [string]$InputText = '') {
+            Assert-Tools
             $proc = [System.Diagnostics.Process]::new()
+            $started = $false
             try {
-              $proc.StartInfo.FileName = $Exe
-              $proc.StartInfo.WorkingDirectory = $source
-              $proc.StartInfo.UseShellExecute = $false
-              $proc.StartInfo.RedirectStandardOutput = $true
-              $proc.StartInfo.RedirectStandardError = $BoundarySummary.IsPresent
-              $proc.StartInfo.RedirectStandardInput = $InputText.Length -gt 0
-              if ($InputText.Length -gt 0) { $proc.StartInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false) }
-              $proc.StartInfo.Environment.Clear()
-              $cleanPath = "$(Split-Path $cargo):$(Split-Path $git):/usr/bin:/bin"
-              $ownedEnv = @{
-                PATH = $cleanPath; HOME = $scratch; CARGO_HOME = $cargoHome;
+              $start = $proc.StartInfo
+              $start.FileName = $Exe
+              $start.WorkingDirectory = $source
+              $start.UseShellExecute = $false
+              $start.RedirectStandardOutput = $true
+              $start.RedirectStandardError = $true
+              $start.RedirectStandardInput = $true
+              $start.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
+              $start.Environment.Clear()
+              $owned = @{
+                PATH = "$(Split-Path $cargo):$(Split-Path $git):/usr/bin:/bin";
+                HOME = $scratch; CARGO_HOME = $cargoHome; RUSTDOC = $rustdoc;
                 TMPDIR = (Join-Path $scratch 'tmp'); TMP = (Join-Path $scratch 'tmp'); TEMP = (Join-Path $scratch 'tmp');
                 CARGO_TARGET_DIR = (Join-Path $scratch 'target'); CARGO_NET_OFFLINE = 'true';
-                RUSTC = $env:REVIEWED_RELEASE_RUSTC; RUSTFLAGS = '-D warnings'
+                RUSTC = $rustc; RUSTFLAGS = '-D warnings'
               }
-              if (!$StrictWorkspaceEnvironment) { $ownedEnv.RUSTDOC = $rustdoc }
-              foreach ($entry in $Extra.GetEnumerator()) { $ownedEnv[$entry.Key] = $entry.Value }
-              if ($StrictWorkspaceEnvironment -and ($ownedEnv.ContainsKey('RUSTUP_HOME') -or
-                  (Test-Path -LiteralPath (Join-Path $scratch '.rustup')))) {
-                throw 'Strict native Workspace requires an isolated HOME without Rustup injection'
-              }
-              foreach ($entry in $ownedEnv.GetEnumerator()) { $proc.StartInfo.Environment[$entry.Key] = $entry.Value }
-              foreach ($argument in $Arguments) { $proc.StartInfo.ArgumentList.Add($argument) }
-              if (!$proc.Start()) { throw 'Reviewed test worker failed to start' }
-              $read = $proc.StandardOutput.ReadToEndAsync()
-              $readSummaryError = if ($BoundarySummary) { $proc.StandardError.ReadToEndAsync() } else { $null }
+              foreach ($entry in $Extra.GetEnumerator()) { $owned[$entry.Key] = $entry.Value }
+              foreach ($entry in $owned.GetEnumerator()) { $start.Environment[$entry.Key] = $entry.Value }
+              foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+              $started = $proc.Start()
+              if (!$started) { throw 'Reviewed stock worker could not start' }
+              $stderrTask = $proc.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+              $stdoutBuffer = [char[]]::new(524289)
+              $stdoutTask = $proc.StandardOutput.ReadBlockAsync($stdoutBuffer,0,$stdoutBuffer.Length)
               if ($InputText.Length -gt 0) {
-                if ($InputText.Length -gt 524288 -or !$proc.StandardInput.WriteAsync($InputText).Wait(2000)) {
-                  $proc.Kill($true)
-                  throw 'Source terminal transfer exceeded its local bound'
-                }
-                $proc.StandardInput.Close()
+                if ([Text.Encoding]::UTF8.GetByteCount($InputText) -gt 524288 -or
+                    !$proc.StandardInput.WriteAsync($InputText).Wait(2000)) { throw 'Bound local source terminal transfer failed' }
               }
-              $remaining = [Math]::Max(0, [DateTimeOffset]::FromUnixTimeSeconds([long]$env:STAGED_RELEASE_EXPIRES).Subtract([DateTimeOffset]::UtcNow).TotalMilliseconds)
-              $waitCap = if ($BoundarySummary) { 20000 } else { 7200000 }
-              if (!$proc.WaitForExit([int][Math]::Min($remaining, $waitCap))) {
-                $proc.Kill($true)
-                throw 'Reviewed test worker exhausted its bounded W window'
+              $proc.StandardInput.Close()
+              $deadline = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:STAGED_RELEASE_EXPIRES)
+              while (!$proc.HasExited -or !$stdoutTask.IsCompleted -or !$stderrTask.IsCompleted) {
+                if (($stdoutTask.IsCompletedSuccessfully -and $stdoutTask.Result -eq $stdoutBuffer.Length) -or
+                    [DateTimeOffset]::UtcNow -ge $deadline) { throw 'Reviewed stock worker exceeded its time or terminal bound' }
+                Start-Sleep -Milliseconds 100
               }
-              if (!$read.Wait(2000) -or $read.Result.Length -gt 8388608) { throw 'Reviewed terminal stream incomplete or out of bound' }
-              if ($proc.ExitCode -ne 0) { throw "Reviewed test worker exit $($proc.ExitCode)" }
-              if ($BoundarySummary -and (!$readSummaryError.IsCompletedSuccessfully -or $readSummaryError.Result.Length -ne 0)) { throw 'Boundary summary stream withheld' }
-              if ((Get-FileHash -LiteralPath $rustdoc -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUSTDOC_SHA) {
-                throw 'Pinned rustdoc changed during owned test worker'
-              }
-              return $read.Result
+              if (!$stdoutTask.IsCompletedSuccessfully -or !$stderrTask.IsCompletedSuccessfully -or
+                  $stdoutTask.Result -eq $stdoutBuffer.Length) { throw 'Reviewed stock worker terminal not completely observed' }
+              $output = [string]::new($stdoutBuffer,0,$stdoutTask.Result)
+              if ([Text.Encoding]::UTF8.GetByteCount($output) -gt 524288) { throw 'Stock worker evidence byte cap exhausted' }
+              Assert-Tools
+              return [pscustomobject]@{ code=$proc.ExitCode; stdout=$output }
             } finally {
+              if ($started -and !$proc.HasExited) { $proc.Kill($true); $proc.WaitForExit() }
               $proc.Dispose()
             }
           }
-          $scope = @(
-            '--repo', $source, '--base', $env:RELEASE_TEST_BASE, '--head', $env:RELEASE_TEST_HEAD,
-            '--tree', $env:RELEASE_TEST_TREE, '--target', $env:RELEASE_TEST_TARGET,
-            '--manifest-digest', $env:RELEASE_TEST_MANIFEST, '--lock-digest', $env:RELEASE_TEST_LOCK,
-            '--git', $git, '--git-sha256', $env:STAGED_RELEASE_GIT_SHA,
-            '--cargo', $cargo, '--cargo-sha256', $env:STAGED_RELEASE_CARGO_SHA,
-            '--rustc-sha256', $env:STAGED_RELEASE_RUSTC_SHA,
-            '--cargo-home', $cargoHome, '--scratch', $scratch
-          )
-          $nativeCommand = @('__repository-gate-execute','--release-tests-native-local') + $scope
-          $indexOutput = Invoke-Reviewed $runtime ($nativeCommand + @('--native-index'))
-          $index = $indexOutput | ConvertFrom-Json
-          if ($index.kind -cne 'release_tests_native_index' -or $index.identityClass -cne 'local_plan_only' -or
-              $index.schemaVersion -ne 1 -or $index.providerVerified -isnot [bool] -or $index.providerVerified -or
-              $index.complete -isnot [bool] -or $index.complete -or $index.formalAcceptance -isnot [bool] -or $index.formalAcceptance -or
-              $index.base -cne $env:RELEASE_TEST_BASE -or $index.head -cne $env:RELEASE_TEST_HEAD -or
-              $index.tree -cne $env:RELEASE_TEST_TREE -or $index.target -cne $env:RELEASE_TEST_TARGET -or
-              $index.manifestDigest -cne $env:RELEASE_TEST_MANIFEST -or $index.lockDigest -cne $env:RELEASE_TEST_LOCK -or
-              $index.registeredRows.Count -lt 1 -or $index.gatePlanDigest -cnotmatch '^sha256:[0-9a-f]{64}$') {
-            throw 'Wrong or empty native Gate index'
-          }
-          $selected = @($index.registeredRows | Where-Object { $_.id -ceq 'workspace_package_tests' })
-          if ($selected.Count -ne 1 -or $selected[0].producer -cne 'linux_owned_workspace') {
-            throw 'Exact Workspace Gate absent or ambiguous in authentic native index'
-          }
-          $expectedIds = @($index.registeredRows | ForEach-Object { $_.id })
-
-          function Show-OwnedWorkspaceProgress {
-            $prefix = "release_tests_workspace_progress gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD"
-            try {
-              if ((Get-FileHash -LiteralPath $git -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_GIT_SHA) { throw 'git identity' }
-              $sourceHead = @(& $git -C $source --no-optional-locks --no-replace-objects rev-parse --verify HEAD)
-              if ($LASTEXITCODE -ne 0 -or $sourceHead.Count -ne 1 -or $sourceHead[0] -cne $env:RELEASE_TEST_HEAD) { throw 'checkout identity' }
-              $sourceTree = @(& $git -C $source --no-optional-locks --no-replace-objects rev-parse --verify 'HEAD^{tree}')
-              if ($LASTEXITCODE -ne 0 -or $sourceTree.Count -ne 1 -or $sourceTree[0] -cne $env:RELEASE_TEST_TREE) { throw 'checkout tree' }
-              $tracked = @(& $git -C $source --no-optional-locks --no-replace-objects -c core.fsmonitor=false status --porcelain=v1 --untracked-files=no)
-              if ($LASTEXITCODE -ne 0 -or $tracked.Count -ne 0) { throw 'source changed' }
-              $snapshotPython = @'
-          import json
-          import os
-          import re
-          import stat
-          import sys
-
-          result = {"state": "withheld"}
-
-          def strict_object(pairs):
-              value = dict(pairs)
-              if len(value) != len(pairs):
-                  raise ValueError("duplicate field")
-              return value
-
-          def read_snapshot(root):
-              flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
-              if not os.path.isabs(root) or os.path.realpath(root) != root:
-                  raise ValueError("unbound root")
-              owned = []
-              try:
-                  owned.append(os.open(root, flags | os.O_DIRECTORY))
-                  for part in ("target", "repository-gate-diagnostics"):
-                      owned.append(os.open(part, flags | os.O_DIRECTORY, dir_fd=owned[-1]))
-                  owned.append(os.open("workspace-package-progress.log", flags, dir_fd=owned[-1]))
-                  before = os.fstat(owned[-1])
-                  if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 1 <= before.st_size <= 262144:
-                      raise ValueError("file bounds")
-                  with os.fdopen(os.dup(owned[-1]), "rb") as source:
-                      data = source.read(262145)
-                  after = os.fstat(owned[-1])
-                  if len(data) != before.st_size or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                      raise ValueError("file changed")
-                  return json.loads(data, object_pairs_hook=strict_object)
-              finally:
-                  for fd in reversed(owned):
-                      os.close(fd)
-
-          def project(doc, revision):
-              if (type(doc) is not dict or set(doc) !=
-                  {"schemaVersion","kind","testedRevision","complete","sampledAtMs","groups"}
-                  or type(doc["schemaVersion"]) is not int or doc["schemaVersion"] != 2
-                  or doc["kind"] != "workspace_package_progress_diagnostic" or doc["complete"] is not False
-                  or doc["testedRevision"] != revision or type(doc["sampledAtMs"]) is not int
-                  or not 0 <= doc["sampledAtMs"] <= 2800000 or type(doc["groups"]) is not dict
-                  or not 1 <= len(doc["groups"]) <= 512):
-                  raise ValueError("snapshot identity")
-              counts = dict.fromkeys(("running", "not_started", "stopped"), 0)
-              active, slow, unstarted = [], [], []
-              cargo_finished = 0
-              seen = set()
-              for ident, row in doc["groups"].items():
-                  expected = {"phase","startedAtMs","stoppedAtMs","durationMs"}
-                  if (len(ident) > 192 or not re.fullmatch(
-                      r"[A-Za-z0-9_][A-Za-z0-9_-]*/(?:lib|bin|test|bench|example)/[A-Za-z0-9_][A-Za-z0-9_.-]*", ident)
-                      or type(row) is not dict or set(row) - {"reportedCargoPhases"} != expected
-                      or type(row["phase"]) is not str or row["phase"] not in counts):
-                      raise ValueError("group kind")
-                  start, stop, duration = (row[x] for x in ("startedAtMs","stoppedAtMs","durationMs"))
-                  cutoff = doc["sampledAtMs"]
-                  phase = row["phase"]
-                  phases = row.get("reportedCargoPhases")
-                  if phase == "not_started":
-                      if any(x is not None for x in (start,stop,duration,phases)):
-                          raise ValueError("unstarted group shape")
-                      unstarted.append(ident)
-                  elif phase == "running":
-                      if type(start) is not int or not 0 <= start <= cutoff or any(x is not None for x in (stop,duration,phases)):
-                          raise ValueError("running group shape")
-                      active.append(ident)
-                  else:
-                      if (any(type(x) is not int for x in (start,stop,duration))
-                          or not 0 <= start <= stop <= cutoff or duration != stop-start):
-                          raise ValueError("stopped group shape")
-                      if phases is not None:
-                          if type(phases) is not dict:
-                              raise ValueError("cargo observation type")
-                          cargo = phases.get("cargoFinishedMs")
-                          if cargo is not None and (type(cargo) is not int or not 0 <= cargo <= 900000):
-                              raise ValueError("cargo observation bound")
-                          cargo_finished += cargo is not None
-                      slow.append((duration, ident))
-                  counts[phase] += 1
-                  seen.add(ident)
-              if len(active) > 3 or len(seen) != len(doc["groups"]):
-                  raise ValueError("group use mismatch")
-              return dict(state="available", sampled=doc["sampledAtMs"], planned=len(seen),
-                          cargo_finished=cargo_finished, active=sorted(active),
-                          not_started_ids=sorted(unstarted)[:32],
-                          not_started_omitted=max(0, len(unstarted)-32),
-                          slow=[[ident, elapsed] for elapsed, ident in sorted(slow, reverse=True)[:3]], **counts)
-
-          try:
-              root, revision = sys.argv[1:]
-              if not re.fullmatch(r"[0-9a-f]{40}", revision):
-                  raise ValueError("unbound revision")
-              result = project(read_snapshot(root), revision)
-          except FileNotFoundError:
-              result = {"state": "not_available"}
-          except (OSError, ValueError, TypeError, UnicodeError, RecursionError, OverflowError):
-              pass
-          print(json.dumps(result, ensure_ascii=True, separators=(",",":")))
-          '@
-              $lines = @($snapshotPython | /usr/bin/python3 -I -B -S - $source $env:RELEASE_TEST_HEAD 2>$null)
-              if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 1 -or $lines[0].Length -gt 9000) { throw 'snapshot scope' }
-              $report = $lines[0] | ConvertFrom-Json -Depth 6 -ErrorAction Stop
-              if ($report.state -cin @('not_available','withheld')) {
-                Write-Host "$prefix state=$($report.state) formal=false"
-                return
-              }
-              if ($report.state -cne 'available' -or ($report.planned -ne ($report.running + $report.not_started + $report.stopped)) -or
-                  $report.active.Count -ne $report.running -or
-                  $report.not_started_ids.Count -ne [Math]::Min(32, $report.not_started) -or
-                  $report.not_started_omitted -lt 0 -or ($report.not_started_ids.Count + $report.not_started_omitted) -ne $report.not_started) {
-                throw 'snapshot state'
-              }
-              Write-Host "$prefix state=available planned=$($report.planned) stopped=$($report.stopped) running=$($report.running) not_started=$($report.not_started) cargo_finish_observed=$($report.cargo_finished) sampled_ms=$($report.sampled) worker_occupancy=unknown formal=false"
-              Write-Host "release_tests_workspace_unstarted head=$env:RELEASE_TEST_HEAD target=$env:RELEASE_TEST_TARGET total=$($report.not_started) retained=$($report.not_started_ids.Count) omitted=$($report.not_started_omitted) source=owned_progress formal=false"
-              foreach ($ident in $report.not_started_ids) {
-                Write-Host "release_tests_workspace_group head=$env:RELEASE_TEST_HEAD target=$env:RELEASE_TEST_TARGET state=not_started id=$ident formal=false"
-              }
-              foreach ($ident in $report.active) {
-                Write-Host "release_tests_workspace_group head=$env:RELEASE_TEST_HEAD target=$env:RELEASE_TEST_TARGET state=running id=$ident formal=false"
-              }
-              foreach ($item in $report.slow) {
-                Write-Host "release_tests_workspace_group head=$env:RELEASE_TEST_HEAD target=$env:RELEASE_TEST_TARGET state=stopped id=$($item[0]) elapsed_ms=$($item[1]) formal=false"
-              }
-            } catch {
-              Write-Host "$prefix state=withheld formal=false"
+          function Assert-CandidateTerminal($Ledger, [string]$Kind) {
+            if ($Ledger.schemaVersion -ne 1 -or $Ledger.kind -cne $Kind -or $Ledger.identityClass -cne 'local_observed_child' -or
+                $Ledger.candidateBase -cne $env:RELEASE_TEST_BASE -or $Ledger.candidateHead -cne $env:RELEASE_TEST_HEAD -or
+                $Ledger.candidateTree -cne $env:RELEASE_TEST_TREE -or $Ledger.manifestDigest -cne $env:RELEASE_TEST_MANIFEST -or
+                $Ledger.lockDigest -cne $env:RELEASE_TEST_LOCK -or
+                $Ledger.providerVerified -isnot [bool] -or $Ledger.providerVerified -or
+                $Ledger.formalAcceptance -isnot [bool] -or $Ledger.formalAcceptance -or
+                $Ledger.complete -isnot [bool] -or $Ledger.complete) {
+              throw 'Candidate terminal has a foreign scope or false authority'
             }
           }
-          function Show-OwnedWorkspaceAdmission([hashtable]$Summary) {
-            $prefix = "release_tests_workspace_admission gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD"
-            try {
-              $admission = $Summary.schedulerAdmission
-              if ($admission -isnot [System.Collections.IDictionary]) { throw 'sidecar shape' }
-              if ($admission.state -ceq 'unavailable') {
-                Write-Host "$prefix state=unavailable reason=no_joined_sidecar formal=false"
-                return
-              }
-              if ($admission.state -cne 'observed_after_join') { throw 'sidecar state' }
-              $report = $admission.report
-              if ($report -isnot [System.Collections.IDictionary] -or $report.budget -isnot [long] -or $report.budget -ne 3 -or
-                  $report.events -isnot [array] -or $report.events.Count -lt 1 -or $report.events.Count -gt 128 -or
-                  $report.dropped -isnot [long] -or $report.dropped -lt 0 -or $report.dropped -gt 10000000 -or
-                  $report.suppressed -isnot [long] -or $report.suppressed -lt 0 -or $report.suppressed -gt 10000000 -or
-                  $report.unobserved -isnot [long] -or $report.unobserved -ne 0) { throw 'sidecar bounds' }
-              $coverage = "retained=$($report.events.Count) dropped=$($report.dropped) suppressed=$($report.suppressed)"
-              $selected = $report.latestBeforeDeadline
-              if ($null -eq $selected) {
-                Write-Host "$prefix state=observed_after_join $coverage before_deadline=not_observed formal=false"
-                return
-              }
-              if ($selected -isnot [System.Collections.IDictionary] -or
-                  $selected.worker -isnot [long] -or $selected.worker -lt 0 -or $selected.worker -gt 2 -or
-                  $selected.call -isnot [long] -or $selected.call -lt 1 -or $selected.call -gt 10000000 -or
-                  $selected.ordinal -isnot [long] -or $selected.ordinal -lt 1 -or $selected.ordinal -gt ($report.dropped + $report.events.Count) -or
-                  $selected.elapsedMs -isnot [long] -or $selected.elapsedMs -lt 0 -or $selected.elapsedMs -gt 4800000 -or
-                  $selected.reserved -isnot [long] -or $selected.available -isnot [long] -or
-                  $selected.reserved -lt 0 -or $selected.reserved -gt 3 -or $selected.available -lt 0 -or $selected.available -gt 3 -or
-                  ($selected.reserved + $selected.available) -ne 3 -or
-                  $selected.decision -cnotmatch '^(admitted|ordered_drain|resource_blocked|no_ready|cleanup_uncertain)$') { throw 'sidecar frame' }
-              $scope = 'group=none weight=none'
-              if ($selected.decision -cmatch '^(admitted|ordered_drain|resource_blocked)$') {
-                if ($selected.group -isnot [string] -or $selected.group.Length -gt 192 -or
-                    $selected.group -cnotmatch '^[A-Za-z0-9_.-]+/(lib|bin|test|bench|example)/[A-Za-z0-9_.-]+$' -or
-                    $selected.weight -isnot [long] -or $selected.weight -lt 1 -or $selected.weight -gt 3 -or
-                    ($selected.decision -ceq 'admitted' -and $selected.weight -gt $selected.reserved) -or
-                    ($selected.decision -ceq 'ordered_drain' -and ($selected.weight -ne 3 -or $selected.reserved -eq 0)) -or
-                    ($selected.decision -ceq 'resource_blocked' -and $selected.weight -le $selected.available)) { throw 'sidecar group' }
-                $scope = "group=$($selected.group) weight=$($selected.weight)"
-              } elseif ($null -ne $selected.group -or $null -ne $selected.weight) {
-                throw 'sidecar unexpected group'
-              }
-              Write-Host "$prefix state=observed_after_join $coverage before_deadline=$($selected.decision) worker=$($selected.worker) call=$($selected.call) ordinal=$($selected.ordinal) elapsed_ms=$($selected.elapsedMs) reserved=$($selected.reserved) available=$($selected.available) $scope formal=false"
-            } catch {
-              Write-Host "$prefix state=withheld reason=sidecar_invalid formal=false"
+          if ($env:REVIEWED_SCOPE -ceq 'common') {
+            $runtime = Join-Path $native 'ai-cockpit'
+            $shadow = Join-Path $native 'cockpit-runtime-shadow-policy'
+            $owner = Join-Path $native 'cockpit-release-tests-owner'
+            $role = $env:STAGED_RELEASE_ROLE
+            Assert-Hash $runtime $env:STAGED_RELEASE_RUNTIME_SHA
+            Assert-Hash $shadow $env:STAGED_RELEASE_SHADOW_SHA
+            Assert-Hash $owner $env:STAGED_SOURCE_OWNER_SHA
+            Assert-Hash (Join-Path $role '.git/config') $env:STAGED_RELEASE_ROLE_CONFIG_SHA
+            $argsSource = @('__release-tests-source-diagnostic','--local-component','--repo',$source,
+              '--base',$env:RELEASE_TEST_BASE,'--head',$env:RELEASE_TEST_HEAD,'--tree',$env:RELEASE_TEST_TREE,
+              '--cargo',$cargo,'--cargo-home',$cargoHome,'--rustup-home',$rustupHome,
+              '--owner-deadline-unix',$env:STAGED_RELEASE_EXPIRES,'--source-role-checkout',$role,
+              '--source-runtime-sha256',$env:STAGED_RELEASE_RUNTIME_SHA,'--source-shadow-sha256',$env:STAGED_RELEASE_SHADOW_SHA)
+            $result = Invoke-Reviewed $runtime $argsSource @{RUSTUP_HOME=$rustupHome}
+            Assert-Hash $runtime $env:STAGED_RELEASE_RUNTIME_SHA
+            Assert-Hash $shadow $env:STAGED_RELEASE_SHADOW_SHA
+            Assert-Hash (Join-Path $role '.git/config') $env:STAGED_RELEASE_ROLE_CONFIG_SHA
+            if ($result.code -cnotin @(0,1) -or !$result.stdout) { throw "Common stock owner withheld exit=$($result.code)" }
+            $ledger = $result.stdout | ConvertFrom-Json -ErrorAction Stop
+            Assert-CandidateTerminal $ledger 'release_tests_source_diagnostic_component'
+            if ($ledger.proofs -cne 'not_run' -or $ledger.native -cne 'not_run' -or
+                $ledger.strictSourcePolicy.state -cne 'observed' -or
+                $ledger.strictSourcePolicy.stdoutDigest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
+                $ledger.sourceComponentComplete -isnot [bool] -or $ledger.anyGateFailed -isnot [bool] -or
+                $ledger.commonGateComplete -isnot [bool] -or
+                (($ledger.sourceComponentComplete -and !$ledger.anyGateFailed) -ne ($result.code -eq 0))) {
+              throw 'Invalid Common component terminal envelope'
             }
-          }
-          function Show-OwnedWorkspaceBoundary([int64]$RemainingMs) {
-            $prefix = "release_tests_workspace_boundary gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD"
-            if ($RemainingMs -lt 25000) {
-              Write-Host "$prefix state=withheld reason=outer_reserve formal=false"
-              return
+            $manifest = Get-Content -LiteralPath (Join-Path $source 'tests/ci/repository_gate_manifest.json') -Raw | ConvertFrom-Json
+            if ('sha256:' + (Get-FileHash -LiteralPath (Join-Path $source 'tests/ci/repository_gate_manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:RELEASE_TEST_MANIFEST) {
+              throw 'Committed Gate inventory changed after observation'
             }
-            try {
-              if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGED_RELEASE_RUNTIME_SHA) {
-                throw 'runtime identity'
-              }
-              $raw = Invoke-Reviewed $runtime ($nativeCommand + @('--gate','workspace_package_tests','--workspace-boundary-summary')) -StrictWorkspaceEnvironment -BoundarySummary
-              if ([string]::IsNullOrEmpty($raw) -or $raw.Length -gt 98304) { throw 'output bound' }
-              $boundary = $raw | ConvertFrom-Json -AsHashtable -Depth 8 -ErrorAction Stop
-              if ($boundary.schemaVersion -ne 1 -or $boundary.kind -cne 'linux_workspace_boundary_diagnostic' -or
-                  $boundary.revision -cne $env:RELEASE_TEST_HEAD -or $boundary.invocation -cnotmatch '^sha256:[0-9a-f]{64}$' -or
-                  $boundary.formalAcceptance -isnot [bool] -or $boundary.formalAcceptance -or
-                  $boundary.incompleteTail -isnot [bool] -or $boundary.workerOccupancy -cne 'unknown' -or
-                  $boundary.unmatchedTotal -isnot [long] -or $boundary.unmatchedTotal -lt 0 -or $boundary.unmatchedTotal -gt 4096 -or
-                  $boundary.unmatched -isnot [array] -or $boundary.unmatched.Count -ne [Math]::Min(32, $boundary.unmatchedTotal)) {
-                throw 'summary identity'
-              }
-              $prior = [long]::MaxValue
-              foreach ($event in $boundary.unmatched) {
-                if ($event.eventOrdinal -isnot [long] -or $event.eventOrdinal -lt 1 -or $event.eventOrdinal -ge $prior -or
-                    $event.sinceMs -isnot [long] -or $event.sinceMs -lt 0 -or $event.sinceMs -gt 4800000 -or
-                    $event.result -cne 'unknown' -or $event.phase -cnotmatch '^(workspace_owner|dispatch|admission|spawn|wait|reap)$' -or
-                    $event.group -isnot [string] -or $event.group.Length -gt 192 -or
-                    ($event.phase -ceq 'workspace_owner' -and $event.group -cne 'workspace_package_tests') -or
-                    ($event.phase -cne 'workspace_owner' -and $event.group -cnotmatch '^[A-Za-z0-9_.-]+/(lib|bin|test|bench|example)/[A-Za-z0-9_.-]+$')) {
-                  throw 'invalid unmatched frame'
-                }
-                $prior = $event.eventOrdinal
-              }
-              if ($boundary.unmatchedTotal -eq 0) {
-                Write-Host "$prefix state=observed unmatched=0 worker_occupancy=unknown formal=false"
+            $registered = [System.Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
+            foreach ($g in $manifest.gates) { $registered.Add($g.id, @($g.nativeEvidence | Where-Object { $_ }).Count -gt 0) }
+            $n = $registered.Count
+            $commonExpected = @($registered.Values | Where-Object { !$_ }).Count
+            if ($n -ne 326 -or $ledger.registeredRows.Count -ne $n -or $ledger.commonGateExpected -ne $commonExpected) {
+              throw 'Committed Gate inventory coverage denominator differs'
+            }
+            $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $failed = @(); $observed = 0; $na = 0; $notRun = 0; $nativeNotRun = 0
+            foreach ($row in $ledger.registeredRows) {
+              if ($row.id -isnot [string] -or $row.id -cnotmatch '^[a-z0-9_]{1,120}$' -or
+                  !$registered.ContainsKey($row.id) -or !$seen.Add($row.id)) { throw 'Unknown or duplicate source-owned Gate ID' }
+              if ($registered[$row.id]) {
+                if ($row.state -cne 'not_run') { throw 'Common component claimed a native Gate outcome' }
+                $nativeNotRun += 1
               } else {
-                $latest = $boundary.unmatched[0]
-                Write-Host "$prefix state=observed unmatched=$($boundary.unmatchedTotal) group=$($latest.group) phase=$($latest.phase) since_ms=$($latest.sinceMs) ordinal=$($latest.eventOrdinal) incomplete_tail=$($boundary.incompleteTail.ToString().ToLowerInvariant()) result=unknown worker_occupancy=unknown formal=false"
+                switch -CaseSensitive ($row.state) {
+                  'observed' { if ($row.exitCode -ne 0) { throw 'Invalid observed source exit' }; $observed += 1 }
+                  'not_applicable' { if ($row.coverageClaimed -isnot [bool] -or $row.coverageClaimed) { throw 'Invalid Common N/A claim' }; $na += 1 }
+                  'not_run' { $notRun += 1 }
+                  'failed' { $failed += $row.id }
+                  default { throw 'Unknown source-owned terminal state' }
+                }
               }
-              Show-OwnedWorkspaceAdmission $boundary
-            } catch {
-              Write-Host "$prefix state=withheld reason=recovery_unavailable formal=false"
             }
-          }
-          if ((Test-Path -LiteralPath (Join-Path $scratch 'workspace-package-boundaries.jsonl')) -or
-              (Test-Path -LiteralPath (Join-Path $scratch 'workspace-scheduler-admission.json'))) {
-            throw 'Expected a fresh Workspace boundary journal'
-          }
-          $gateTimer = [Diagnostics.Stopwatch]::StartNew()
-          try {
-            $gateOutput = Invoke-Reviewed $runtime ($nativeCommand + @('--gate','workspace_package_tests','--workspace-suite-seconds','2700','--workspace-boundary-trace')) -StrictWorkspaceEnvironment
-            $gate = $gateOutput | ConvertFrom-Json
-            if ($gate.kind -cne 'release_tests_native_diagnostic_component' -or $gate.gate -cne 'workspace_package_tests' -or
-                $gate.head -cne $index.head -or $gate.tree -cne $index.tree -or $gate.base -cne $index.base -or
-                $gate.target -cne $index.target -or $gate.lockDigest -cne $index.lockDigest -or
-                $gate.schemaVersion -ne 1 -or $gate.identityClass -cne 'local_observed_child' -or
-                $gate.terminal.class -cne 'local_linux_owned_workspace_observation' -or
-                $gate.terminal.source -cne $index.head -or $gate.terminal.sourceTree -cne $index.tree -or
-                $gate.terminal.manifestDigest -cne $index.manifestDigest -or $gate.terminal.target -cne $index.target -or
-                $gate.terminal.fullReleaseRouteDigest -cne $index.gatePlanDigest -or
-                $gate.terminal.workspaceReportSha256 -cnotmatch '^sha256:[0-9a-f]{64}$' -or
-                ($gate.requiredNativeGateIds -join [char]0) -cne ($expectedIds -join [char]0) -or
-                $gate.complete -isnot [bool] -or $gate.complete -or
-                $gate.formalAcceptance -isnot [bool] -or $gate.formalAcceptance -or
-                $gate.providerVerified -isnot [bool] -or $gate.providerVerified) {
-              throw 'Workspace Gate terminal did not match its existing owner scope'
+            if ($seen.Count -ne $n -or $observed -ne $ledger.commonGateObserved -or $na -ne $ledger.commonGateNotApplicable -or
+                ($observed + $na + $notRun + $failed.Count) -ne $commonExpected -or
+                ($failed.Count -gt 0) -ne $ledger.anyGateFailed -or
+                (($observed + $na) -eq $commonExpected) -ne $ledger.commonGateComplete) {
+              throw 'Source-owned verdict denominator mismatch'
             }
-          } catch {
-            $gateFailure = $_
-            Write-Host "release_tests_native_gate_failed gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET elapsed_ms=$($gateTimer.ElapsedMilliseconds)"
-            $recoveryMs = [long][Math]::Max(0, [DateTimeOffset]::FromUnixTimeSeconds([long]$env:STAGED_RELEASE_EXPIRES).Subtract([DateTimeOffset]::UtcNow).TotalMilliseconds)
-            Show-OwnedWorkspaceBoundary $recoveryMs
-            Show-OwnedWorkspaceProgress
-            throw $gateFailure
-          }
-          Write-Output "release_tests_native_scoped_gate_verified gate=workspace_package_tests target=$env:RELEASE_TEST_TARGET head=$env:RELEASE_TEST_HEAD count=1 formal=false report=$($gate.terminal.workspaceReportSha256)"
+            if ($result.code -ne 0) {
+              $safe = @($failed | Select-Object -First 12) -join ','
+              Write-Output "release_tests_common_diagnostic head=$env:RELEASE_TEST_HEAD stage=source_reported inventory=$n common=$commonExpected observed=$observed failed=$($failed.Count) not_run=$notRun source_reported_not_applicable=$na native_not_run=$nativeNotRun failed_ids=$safe formal=false"
+              exit 1
+            }
+            Assert-Hash $owner $env:STAGED_SOURCE_OWNER_SHA
+            $argsOwner = @('--verify-local-source-terminal','--repo',$source,
+              '--base',$env:RELEASE_TEST_BASE,'--head',$env:RELEASE_TEST_HEAD,'--tree',$env:RELEASE_TEST_TREE,
+              '--manifest-digest',$env:RELEASE_TEST_MANIFEST,'--lock-digest',$env:RELEASE_TEST_LOCK,
+              '--runtime',$runtime,'--runtime-sha256',$env:STAGED_RELEASE_RUNTIME_SHA)
+            $reviewed = Invoke-Reviewed $owner $argsOwner @{} $result.stdout
+            Assert-Hash $owner $env:STAGED_SOURCE_OWNER_SHA
+            if ($reviewed.code -ne 0) { throw "Common stock terminal verifier withheld exit=$($reviewed.code)" }
+            $summary = $reviewed.stdout | ConvertFrom-Json -ErrorAction Stop
+            if ($summary.kind -cne 'release_tests_owned_source_only' -or
+                $summary.source -cne $env:RELEASE_TEST_HEAD -or $summary.base -cne $env:RELEASE_TEST_BASE -or
+                $summary.tree -cne $env:RELEASE_TEST_TREE -or $summary.manifestDigest -cne $env:RELEASE_TEST_MANIFEST -or
+                $summary.lockDigest -cne $env:RELEASE_TEST_LOCK -or $summary.providerVerified -isnot [bool] -or $summary.providerVerified -or
+                $summary.complete -isnot [bool] -or $summary.complete -or $summary.formalAcceptance -isnot [bool] -or $summary.formalAcceptance -or
+                $summary.commonGateComplete -isnot [bool] -or $summary.commonGateComplete -ne $ledger.commonGateComplete -or
+                $summary.commonGateExpected -ne $commonExpected -or $summary.commonGateObserved -ne $observed -or
+                $summary.commonGateNotApplicable -ne $na -or @($summary.observed).Count -ne $observed -or
+                @($summary.notApplicable).Count -ne $na -or @($summary.commonNotRun).Count -ne $notRun) {
+              throw 'Common verified terminal differs from its canonical inventory'
+            }
+            Write-Output "release_tests_common_diagnostic head=$env:RELEASE_TEST_HEAD stage=stock_verified inventory=$n common=$commonExpected observed=$observed failed=0 not_run=$notRun verified_not_applicable=$na native_not_run=$nativeNotRun formal=false"
+            if (!$summary.commonGateComplete) { exit 1 }
+          } elseif ($env:REVIEWED_SCOPE -ceq 'proof') {
+            $tool = Join-Path $native 'cockpit-hci-formal'
+            $receiptPath = Join-Path $pinsRoot 'proof-tools.json'
+            Assert-Hash $tool $env:STAGED_RELEASE_FORMAL_SHA
+            Assert-Hash $receiptPath $env:STAGED_PROOF_RECEIPT_SHA
+            $prep = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            function Assert-ProofTools {
+              Assert-Hash $tool $env:STAGED_RELEASE_FORMAL_SHA
+              Assert-Hash $receiptPath $env:STAGED_PROOF_RECEIPT_SHA
+              if ($env:APPROVED_PROOF_RUSTUP_DIGEST -cnotmatch '^sha256:[0-9a-f]{64}$' -or
+                  $prep.tools.Count -ne 5 -or $prep.toolRoot -cne (Join-Path $pinsRoot 'proof')) { throw 'Wrong staged proof root or Rustup pin' }
+              Assert-Hash $env:REVIEWED_RELEASE_RUSTUP ($env:APPROVED_PROOF_RUSTUP_DIGEST.Substring(7))
+              $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+              foreach ($id in @('verus','z3','proofCargo','proofRustc','proofRustup')) { $null = $names.Add($id) }
+              foreach ($fact in $prep.tools) {
+                if (!$names.Remove($fact.id) -or $fact.sha256 -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Wrong proof pin format or tool identity' }
+                if ($fact.id -ceq 'proofRustup' -and ($fact.path -cne (Join-Path $prep.toolRoot 'rustup-bin/rustup') -or
+                    $fact.sha256 -cne $env:APPROVED_PROOF_RUSTUP_DIGEST)) { throw 'Wrong bound proof Rustup custody' }
+                Assert-Hash $fact.path ($fact.sha256.Substring(7))
+              }
+            }
+            Assert-ProofTools
+            $verusFacts = @($prep.tools | Where-Object { $_.id -ceq 'verus' })
+            if ($verusFacts.Count -ne 1) { throw 'Missing exact staged Verus provider' }
+            $verus = $verusFacts[0]
+            $described = Invoke-Reviewed $tool @('--describe-release-tests-proof-schedule')
+            if ($described.code -ne 0) { throw 'Registered schedule could not enumerate' }
+            $schedule = $described.stdout | ConvertFrom-Json -ErrorAction Stop
+            if ($schedule.schemaVersion -ne 1 -or $schedule.kind -cne 'release_tests_registered_proof_schedule' -or
+                $schedule.formalAcceptance -isnot [bool] -or $schedule.formalAcceptance -or $schedule.toolchain -cne $prep.toolchain -or
+                $schedule.rows.Count -ne 190) { throw 'Invalid full committed proof schedule' }
+            $plannedNegative = 0
+            foreach ($row in $schedule.rows) { $plannedNegative += $row.phases.Count - 1 }
+            if ($plannedNegative -ne 280) { throw 'Wrong committed proof negative schedule size' }
+            $result = Invoke-Reviewed $tool @('--observe-release-test-only',$source,$env:RELEASE_TEST_BASE,$env:RELEASE_TEST_HEAD,
+              $env:RELEASE_TEST_TREE,$env:RELEASE_TEST_MANIFEST,$env:RELEASE_TEST_LOCK,$verus.path,$prep.toolRoot,$verus.sha256,$env:APPROVED_PROOF_RUSTUP_DIGEST)
+            Assert-ProofTools
+            if ($result.code -cnotin @(0,1) -or !$result.stdout) { throw "Registered proof owner withheld exit=$($result.code)" }
+            $ledger = $result.stdout | ConvertFrom-Json -ErrorAction Stop
+            Assert-CandidateTerminal $ledger 'release_tests_proof_diagnostic_component'
+            if ($ledger.rows.Count -ne $schedule.rows.Count -or $ledger.proofComponentComplete -isnot [bool] -or
+                $ledger.proofComponentComplete -ne ($result.code -eq 0)) { throw 'Registered proof ledger is incomplete or foreign' }
+            $positive = 0; $negative = 0; $expectedNegative = 0; $observed = 0; $notRun = 0; $failed = @()
+            $all = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            for ($i=0; $i -lt $schedule.rows.Count; $i++) {
+              $expected = $schedule.rows[$i]; $actual = $ledger.rows[$i]
+              if ($expected.id -cnotmatch '^[A-Za-z0-9_]{1,120}$' -or !$all.Add($expected.id) -or
+                  $actual.id -cne $expected.id -or $expected.phases.Count -lt 2 -or
+                  $expected.phases[0] -cne 'positive' -or $expected.phases[1] -cne 'negative') {
+                throw 'Registered proof order or required positive/negative phase differs'
+              }
+              $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+              foreach ($name in $expected.phases) {
+                if ($name -cnotmatch '^[A-Za-z0-9_]{1,120}$' -or !$names.Add($name)) {
+                  throw 'Invalid or duplicated committed proof phase in the schedule'
+                }
+              }
+              $expectedNegative += $expected.phases.Count - 1
+              switch -CaseSensitive ($actual.state) {
+                'observed' {
+                  if ($actual.phases.Count -ne $expected.phases.Count) { throw 'Unbound proof phase count' }
+                  for ($j=0; $j -lt $expected.phases.Count; $j++) {
+                    if ($expected.phases[$j] -cne $actual.phases[$j].phase -or
+                        $actual.phases[$j].verdictDigest -cnotmatch '^sha256:[0-9a-f]{64}$') {
+                      throw 'Unbound or reordered committed proof phase'
+                    }
+                    if ($j -eq 0) { $positive += 1 } else { $negative += 1 }
+                  }
+                  $observed += 1
+                }
+                'failed' { $failed += $actual.id }
+                'not_run' { $notRun += 1 }
+                default { throw 'Unknown proof owner terminal state' }
+              }
+            }
+            if ($observed + $failed.Count + $notRun -ne $schedule.rows.Count -or
+                ($observed -eq $schedule.rows.Count) -ne $ledger.proofComponentComplete) {
+              throw 'Proof terminal scope/count disagreement'
+            }
+            $safe = @($failed | Select-Object -First 12) -join ','
+            Write-Output "release_tests_proof_diagnostic head=$env:RELEASE_TEST_HEAD expected=$($schedule.rows.Count) expected_negative=$expectedNegative observed=$observed positive=$positive negative=$negative failed=$($failed.Count) not_run=$notRun failed_ids=$safe formal=false"
+            if (!$ledger.proofComponentComplete) { exit 1 }
+            if ($positive -ne 190 -or $negative -ne 280) { throw 'Complete proof owner did not account for every registered phase' }
+          } else { throw 'Unsupported reviewed scope' }
