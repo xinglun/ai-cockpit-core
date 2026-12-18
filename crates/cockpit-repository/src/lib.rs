@@ -1850,6 +1850,8 @@ pub use repository_profile::{
 
 #[cfg(all(test, unix))]
 mod verification_cache_identity_controls;
+#[cfg(test)]
+mod mac_case_trace;
 
 #[cfg(all(test, unix, not(target_os = "macos")))]
 #[path = "repository_facade/post_prepare_identity_tests.rs"]

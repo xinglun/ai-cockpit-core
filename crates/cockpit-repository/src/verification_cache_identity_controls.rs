@@ -361,24 +361,38 @@ fn main() {{
 
 #[test]
 fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
+    use crate::mac_case_trace::{Case, Outcome, Role, Stage, Trace};
+    let trace = Trace::new(Case::Cache, Role::Parent);
     use crate::{
         VerificationContextInput, VerificationReuseAssessment, apply_optional_receipt_cache,
         assess_verification_reuse,
     };
 
-    let root = repository("cache-publication-refusal");
+    let root = trace.call(Stage::Fixture, || repository("cache-publication-refusal"));
     let tool_dir = tempfile::tempdir().unwrap();
     let tool = tool_dir.path().join("counter");
-    compile_native_counter_fixture(&tool);
+    trace.call(Stage::Compile, || compile_native_counter_fixture(&tool));
+    trace.enter(Stage::Profile);
     attach(&root).unwrap();
     let program = tool.to_str().unwrap();
     confirm_profile_update(&root, program, &[]).unwrap();
+    trace.returned(Stage::Profile, Outcome::Ok);
     let request = request(
         program,
         vec![],
         RepositoryVerificationPolicy::ProfileAuthorized,
     );
-    let run = run_repository_verification(&root, &request).unwrap();
+    let run = trace
+        .classified(
+            Stage::Execute,
+            || run_repository_verification(&root, &request),
+            |result| match result {
+                Ok(result) if result.receipt.passed => Outcome::ReceiptPassed,
+                Ok(_) => Outcome::ReceiptFailed,
+                Err(_) => Outcome::Err,
+            },
+        )
+        .unwrap();
     let mut receipt = run.receipt;
     assert!(receipt.passed);
     assert_eq!(receipt.processes_spawned, 1);
@@ -393,8 +407,17 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
         runtime_digest: request.runtime_digest.clone(),
         base_commit: request.base_commit.clone(),
     };
-    let VerificationReuseAssessment::Authorized(authorization) =
-        assess_verification_reuse(&root, &run.final_snapshot, &input).unwrap()
+    let VerificationReuseAssessment::Authorized(authorization) = trace
+        .classified(
+            Stage::AssessReuse,
+            || assess_verification_reuse(&root, &run.final_snapshot, &input),
+            |result| match result {
+                Ok(VerificationReuseAssessment::Authorized(_)) => Outcome::Authorized,
+                Ok(VerificationReuseAssessment::Denied { .. }) => Outcome::Denied,
+                Err(_) => Outcome::Err,
+            },
+        )
+        .unwrap()
     else {
         panic!("native fixture must supply an authenticated profile and exact context")
     };
@@ -418,6 +441,7 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
     let mut published = receipt.clone();
 
     let mut writes = 0;
+    trace.enter(Stage::RefusedWrite);
     let refusal = apply_optional_receipt_cache(&mut receipt, true, |_| {
         writes += 1;
         Err(crate::ObserverError::Read {
@@ -425,6 +449,14 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
             source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         })
     });
+    trace.returned(
+        Stage::RefusedWrite,
+        if refusal.unavailable {
+            Outcome::Unavailable
+        } else {
+            Outcome::Ok
+        },
+    );
     assert_eq!(refusal.files_read, 0);
     assert!(refusal.unavailable);
     assert_eq!(writes, 1);
@@ -446,10 +478,20 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
         node_id: candidate.node_id.clone(),
     };
     let mut successful_writes = 0;
-    apply_optional_receipt_cache(&mut published, true, |entry| {
+    trace.enter(Stage::PublishedWrite);
+    let publication = apply_optional_receipt_cache(&mut published, true, |entry| {
         successful_writes += 1;
         crate::persist_reusable_receipt(&root, &binding, entry)
     });
+    trace.returned(
+        Stage::PublishedWrite,
+        if publication.unavailable {
+            Outcome::Unavailable
+        } else {
+            Outcome::Ok
+        },
+    );
+    trace.enter(Stage::Preservation);
     assert_eq!(successful_writes, 1);
     assert!(matches!(
         crate::load_reusable_receipt(&root, &binding).unwrap(),
@@ -468,6 +510,7 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
     assert_eq!(published.execution_records, executed);
     assert_eq!(fs::read_to_string(root.join(".counter")).unwrap(), "1\n");
     fs::remove_dir_all(root).unwrap();
+    trace.returned(Stage::Preservation, Outcome::Ok);
 }
 
 #[test]

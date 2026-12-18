@@ -1,8 +1,10 @@
 use super::*;
+use crate::mac_case_trace::{Case, Outcome, Role, Stage, Trace};
 
 #[test]
 fn cross_wi_composition_effect_rechecks_identity_and_budget() {
-    let _fixture = exclusive_composition_git_fixture();
+    let trace = Trace::new(Case::CompositionIdentity, Role::Parent);
+    let _fixture = trace.call(Stage::FixtureLock, exclusive_composition_git_fixture);
     use std::cell::{Cell, RefCell};
 
     std::thread_local! {
@@ -37,6 +39,7 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
         }
     }
 
+    trace.enter(Stage::FixtureSetup);
     let root = repository();
     let git = GitRepository::discover(root.path()).unwrap();
     let mut provider = registration_with_checks(
@@ -104,6 +107,8 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
         [&provider, &consumer],
     )
     .unwrap();
+    trace.returned(Stage::FixtureSetup, Outcome::Ok);
+    let mut iteration = 0;
     for modeled_effect in ["spawn", "accept_result"] {
         for case in [
             "current",
@@ -112,6 +117,8 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
             "stale_generation",
             "unknown_target",
         ] {
+            iteration += 1;
+            let boundary = trace.iteration(iteration);
             let expire = case == "expired";
             let mut tested = input.clone();
             let mut tested_scope = scope.clone();
@@ -135,6 +142,7 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
             EXPIRE.set(expire);
             STAGES.with_borrow_mut(Vec::clear);
             composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(Some(observe));
+            boundary.enter(Stage::Admitted);
             let result = with_admitted_composition_operation(
                 &store,
                 "WI-CONSUMER",
@@ -162,6 +170,15 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
                 },
             );
             composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(None);
+            boundary.returned(
+                Stage::Admitted,
+                if result.is_ok() {
+                    Outcome::Ok
+                } else {
+                    Outcome::Err
+                },
+            );
+            boundary.enter(Stage::Postcheck);
             let stages = STAGES.with_borrow(Clone::clone);
             let mut expected_stages = vec![
                 "refresh",
@@ -184,6 +201,7 @@ fn cross_wi_composition_effect_rechecks_identity_and_budget() {
                 expected_stages.extend(["final_clock", modeled_effect]);
                 assert_eq!(stages, expected_stages);
             }
+            boundary.returned(Stage::Postcheck, Outcome::Ok);
         }
     }
 }
@@ -249,7 +267,8 @@ fn unknown_only_prepare_refuses_before_launching_supervisor() {
 
 #[test]
 fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads() {
-    let _fixture = exclusive_composition_git_fixture();
+    let trace = Trace::new(Case::CompositionDrift, Role::Parent);
+    let _fixture = trace.call(Stage::FixtureLock, exclusive_composition_git_fixture);
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
 
@@ -313,6 +332,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         instant
     }
 
+    let mut iteration = 0;
     for case in [
         "current",
         "provider_head_changed",
@@ -320,6 +340,9 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         "recovery_directory_error",
         "malformed_recovery",
     ] {
+        iteration += 1;
+        let boundary = trace.iteration(iteration);
+        boundary.enter(Stage::FixtureSetup);
         let root = repository();
         let worktrees = tempfile::tempdir().unwrap();
         let provider_path = worktrees.path().join("provider");
@@ -430,6 +453,8 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(Some(record_registration));
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(Some(observe_stage));
         let mut effects = 0;
+        boundary.returned(Stage::FixtureSetup, Outcome::Ok);
+        boundary.enter(Stage::Admitted);
         let result = with_admitted_composition_operation(
             &store,
             "WI-CONSUMER",
@@ -458,6 +483,15 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         );
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(None);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(None);
+        boundary.returned(
+            Stage::Admitted,
+            if result.is_ok() {
+                Outcome::Ok
+            } else {
+                Outcome::Err
+            },
+        );
+        boundary.enter(Stage::Postcheck);
         let observations = OBSERVATIONS.with_borrow(Clone::clone);
         if case == "current" {
             assert!(result.is_ok(), "{case}: {result:?}");
@@ -560,5 +594,6 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
                 _ => unreachable!(),
             }
         }
+        boundary.returned(Stage::Postcheck, Outcome::Ok);
     }
 }

@@ -1,6 +1,7 @@
 mod rendezvous;
 
 use super::*;
+use crate::mac_case_trace::{Case, Outcome, Role, Stage, Trace};
 use crate::{
     CoordinationStore, WorkItemStartOptions, attach, attach_with_development_base,
     checkpoint_work_item_with_caller, preflight_work_item_with_runtime_report,
@@ -37,7 +38,11 @@ enum CapacityFixtureProcess {
     UnexpectedGitOverride,
 }
 
-fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> CapacityFixtureProcess {
+fn capacity_fixture_process(
+    test: &str,
+    exercise_override_refusal: bool,
+    case: Case,
+) -> CapacityFixtureProcess {
     use CapacityFixtureProcess as Case;
     match std::env::var(CHILD_MODE).as_deref() {
         Ok("native") => return Case::Native,
@@ -69,12 +74,26 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
         }
         command
     };
-    let require_pass = |command: Command| {
+    let require_pass = |command: Command, role: Role| {
+        let trace = Trace::new(case, role);
+        trace.enter(Stage::ObserveChild);
         let result = cockpit_git::with_observation_deadline(
             Instant::now() + Duration::from_secs(if exercise_override_refusal { 300 } else { 420 }),
             || cockpit_git::observation_output(command),
-        )
-        .expect("bounded native capacity fixture child");
+        );
+        trace.returned(
+            Stage::ObserveChild,
+            match &result {
+                Ok(report) if report.success => Outcome::Ok,
+                Ok(_) => Outcome::ChildNonSuccess,
+                Err(cockpit_git::GitError::CommandTimeout { .. }) => Outcome::Deadline,
+                Err(cockpit_git::GitError::OutputPipeCloseTimeout { .. }) => Outcome::DrainDeadline,
+                Err(cockpit_git::GitError::OutputLimitExceeded { .. }) => Outcome::OutputLimit,
+                Err(_) => Outcome::ObserverFailed,
+            },
+        );
+        let result = result.expect("bounded native capacity fixture child");
+        trace.relay_child(&result.stderr);
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(
             result.success && stdout.contains("1 passed; 0 failed; 0 ignored;"),
@@ -82,7 +101,7 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
             String::from_utf8_lossy(&result.stderr)
         );
     };
-    require_pass(child("native"));
+    require_pass(child("native"), Role::Native);
     if exercise_override_refusal {
         let overridden = home.path().join("synthetic-empty-global-config");
         fs::write(&overridden, []).unwrap();
@@ -90,10 +109,10 @@ fn capacity_fixture_process(test: &str, exercise_override_refusal: bool) -> Capa
         misplaced_config
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", overridden);
-        require_pass(misplaced_config);
+        require_pass(misplaced_config, Role::ConfigRefusal);
         let mut altered_identity = child("override");
         altered_identity.env("GIT_AUTHOR_NAME", "Synthetic Alternate Author");
-        require_pass(altered_identity);
+        require_pass(altered_identity, Role::IdentityRefusal);
     }
     Case::Parent
 }
@@ -295,22 +314,32 @@ fn initialize_receiver(primary: &Path, receiver: &Path) {
     .unwrap();
 }
 
+fn submission_outcome(value: &QualifiedLocalRuleSubmission) -> Outcome {
+    match value {
+        QualifiedLocalRuleSubmission::Published(_) => Outcome::Published,
+        QualifiedLocalRuleSubmission::Refused(_) => Outcome::Refused,
+        QualifiedLocalRuleSubmission::AwaitingObservation => Outcome::Awaiting,
+    }
+}
+
 #[test]
 fn changed_ordinary_contract_at_transport_refuses_without_sending() {
     let fixture = capacity_fixture_process(
         "changed_ordinary_contract_at_transport_refuses_without_sending",
         true,
+        Case::Ordinary,
     );
     if matches!(fixture, CapacityFixtureProcess::Parent) {
         return;
     }
 
+    let trace = Trace::new(Case::Ordinary, Role::Leaf);
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let primary = root.join("primary");
     let remote = root.join("receiver.git");
     let work = root.join("work");
-    initialize_receiver(&primary, &remote);
+    trace.call(Stage::Receiver, || initialize_receiver(&primary, &remote));
     let prior = git(&remote, &["rev-parse", "HEAD"]);
     let runtime = RuntimeContext {
         runtime_version: env!("CARGO_PKG_VERSION").into(),
@@ -318,11 +347,18 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
         runtime_digest: Digest::sha256_bytes(b"synthetic final transport ordinary authority"),
     };
     const WI: &str = "WI-FINAL-TRANSPORT";
-    add_tree(&primary, &work, "candidate", "HEAD");
-    owner(&work, WI, &runtime, None);
-    stage(&work, WI, &runtime, None, &format!("{EMPTY}\n"));
+    trace.call(Stage::Candidate, || {
+        add_tree(&primary, &work, "candidate", "HEAD");
+        owner(&work, WI, &runtime, None);
+        stage(&work, WI, &runtime, None, &format!("{EMPTY}\n"));
+    });
     if matches!(fixture, CapacityFixtureProcess::UnexpectedGitOverride) {
-        let declined = submit(&work, WI, &runtime, None);
+        let declined = trace.classified(
+            Stage::Submission,
+            || submit(&work, WI, &runtime, None),
+            submission_outcome,
+        );
+        trace.enter(Stage::Readback);
         assert!(
             matches!(&declined, QualifiedLocalRuleSubmission::Refused(
                 QualifiedLocalRuleRefusal::NativeRuleCommitDeclined(reason)
@@ -331,6 +367,7 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
         );
         assert_eq!(git(&remote, &["rev-parse", "HEAD"]), prior);
         assert_eq!(git(&work, &["rev-parse", "HEAD"]), prior);
+        trace.returned(Stage::Readback, Outcome::Ok);
         return;
     }
     let path = work.join(format!(".ai/work-items/active/{WI}.contract.json"));
@@ -340,17 +377,24 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
     crate::governance::runtime::ordinary_git::PRE_RULE_TRANSPORT_TEST_HOOK.with(|hook| {
         let prior = prior.clone();
         *hook.borrow_mut() = Some(Box::new(move || {
+            trace.enter(Stage::TransportCheck);
             assert_eq!(git(&remote_at_transport, &["rev-parse", "HEAD"]), prior);
             assert_ne!(git(&work_at_transport, &["rev-parse", "HEAD"]), prior);
             let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             stored["authority"] = json!("missing");
             fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+            trace.returned(Stage::TransportCheck, Outcome::Ok);
         }));
     });
     assert_eq!(
-        submit(&work, WI, &runtime, None),
+        trace.classified(
+            Stage::Submission,
+            || submit(&work, WI, &runtime, None),
+            submission_outcome
+        ),
         QualifiedLocalRuleSubmission::AwaitingObservation
     );
+    trace.enter(Stage::Readback);
     assert_eq!(git(&remote, &["rev-parse", "HEAD"]), prior);
     assert_eq!(
         git(&remote, &["show", &format!("HEAD:{RULE}")]),
@@ -375,6 +419,7 @@ fn changed_ordinary_contract_at_transport_refuses_without_sending() {
         fs::read(work.join(format!(".ai/work-items/active/{WI}.contract.json"))).unwrap(),
         original
     );
+    trace.returned(Stage::Readback, Outcome::Ok);
 }
 
 #[test]
@@ -382,11 +427,13 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
     match capacity_fixture_process(
         "fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap",
         false,
+        Case::Capacity,
     ) {
         CapacityFixtureProcess::Parent => return,
         CapacityFixtureProcess::Native => {}
         CapacityFixtureProcess::UnexpectedGitOverride => panic!("unexpected capacity fixture case"),
     }
+    let trace = Trace::new(Case::Capacity, Role::Leaf);
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let primary = root.join("primary");
@@ -394,7 +441,7 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
     let issuer = root.join("issuer");
     let child_a = root.join("child-a");
     let child_b = root.join("child-b");
-    initialize_receiver(&primary, &receiver);
+    trace.call(Stage::Receiver, || initialize_receiver(&primary, &receiver));
     let runtime = RuntimeContext {
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         protocol_version: cockpit_protocol::PROTOCOL_VERSION,
@@ -407,7 +454,11 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
         Digest::sha256_bytes(b"reviewed parent")
     );
     stage(&issuer, "WI-ISSUER", &runtime, None, &capacity);
-    let issued = submit(&issuer, "WI-ISSUER", &runtime, None);
+    let issued = trace.classified(
+        Stage::Bootstrap,
+        || submit(&issuer, "WI-ISSUER", &runtime, None),
+        submission_outcome,
+    );
     let QualifiedLocalRuleSubmission::Published(armed_tip) = issued else {
         panic!("bootstrap refused: {issued:?}")
     };
@@ -470,6 +521,7 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
             })
             .to_vec(),
     };
+    trace.enter(Stage::Review);
     let manifest = prepare_task_authorization_batch_manifest(&primary, &request, &runtime).unwrap();
     let review = TaskAuthorizationBatchReview {
         schema_version: 1,
@@ -482,6 +534,7 @@ fn fresh_authorized_children_share_a_real_capacity_send_after_real_bootstrap() {
         reason: "approve exact fresh synthetic children".into(),
     };
     record_task_authorization_batch_review(&primary, &manifest, &review, &runtime).unwrap();
+    trace.returned(Stage::Review, Outcome::Ok);
     let rule = |id, restriction, outcome| {
         let capacity_only = capacity.strip_prefix(EMPTY).unwrap();
         format!(
@@ -528,12 +581,31 @@ expect = "unavailable"
                     .expect("race cancelled before both WI attempts reached pre-claim");
             }));
         });
-        submit(&root, wi, &runtime, Some(&caller))
+        let stage = if wi == "WI-A" {
+            Stage::WorkerA
+        } else {
+            Stage::WorkerB
+        };
+        trace.classified(
+            stage,
+            || submit(&root, wi, &runtime, Some(&caller)),
+            submission_outcome,
+        )
     };
     let (first, second) = thread::scope(|scope| {
         let one = scope.spawn(move || launch(child_a, "WI-A", a, wait_a));
         let two = scope.spawn(move || launch(child_b, "WI-B", b, wait_b));
-        let permitted = rendezvous::permit(&ready_rx, [go_a, go_b], rendezvous_budget);
+        let permitted = trace.classified(
+            Stage::Rendezvous,
+            || rendezvous::permit(&ready_rx, [go_a, go_b], rendezvous_budget),
+            |permitted| {
+                if *permitted {
+                    Outcome::Ok
+                } else {
+                    Outcome::Err
+                }
+            },
+        );
         let (a, b) = (one.join(), two.join());
         assert!(
             permitted,
@@ -541,6 +613,7 @@ expect = "unavailable"
         );
         (a.unwrap(), b.unwrap())
     });
+    trace.enter(Stage::FirstReadback);
     let child_a_won = matches!(first, QualifiedLocalRuleSubmission::Published(_));
     let (winner, loser) = if child_a_won {
         (first, second)
@@ -597,6 +670,8 @@ expect = "unavailable"
     let previous_debit = stable_files("parent-");
     assert_eq!(previous_roster.len(), 1);
     assert_eq!(previous_debit.len(), 1);
+    trace.returned(Stage::FirstReadback, Outcome::Ok);
+    trace.enter(Stage::SecondReadback);
     let alternate = root.join("alternate.git");
     let source_receiver = sibling_git_operand(&primary, &receiver);
     clone_bare_receiver(&primary, &source_receiver, &alternate);
@@ -696,4 +771,5 @@ expect = "unavailable"
     assert_eq!(git(&receiver, &["rev-parse", "HEAD"]), revision);
     assert_eq!(stable_files("roster-"), previous_roster);
     assert_eq!(stable_files("parent-"), previous_debit);
+    trace.returned(Stage::SecondReadback, Outcome::Ok);
 }
