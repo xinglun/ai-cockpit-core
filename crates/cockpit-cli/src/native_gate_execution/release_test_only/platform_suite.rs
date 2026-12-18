@@ -175,6 +175,34 @@ pub(super) fn execute(
     let deadline = super::phase_deadline(Duration::from_secs(seconds), owner)?;
     let maximum = usize::try_from(cockpit_verification::MAX_TASK_OUTPUT_CAPTURE_BYTES)?;
     let output = cockpit_agent::run_bounded_probe_until(command, deadline, maximum, maximum)?;
+    #[cfg(target_os = "macos")]
+    if mac
+        && output.status.code() == Some(236)
+        && mac_phase_status::c8_diary_subject(&request.head, &request.tree, lane.target())
+        && Instant::now() < deadline
+        && verify().is_ok()
+    {
+        let observed = std::str::from_utf8(&output.stdout)?;
+        let mut records = observed
+            .lines()
+            .filter(|line| line.starts_with("mac_c8_position_only "));
+        if let Some(line) = records.next()
+            && records.next().is_none()
+            && c8_position_line(line)
+        {
+            eprintln!("{line}");
+            let mut leaf = observed
+                .lines()
+                .filter(|line| line.starts_with("mac_c8_filtered "));
+            if let Some(result) = leaf.next()
+                && leaf.next().is_none()
+                && c8_filtered_line(result, line)
+            {
+                eprintln!("{result}");
+            }
+        }
+        anyhow::bail!("C8 one-library differential; native suite not executed");
+    }
     if !output.status.success()
         && let Some(line) = mac_phase_failure_line(mac, output.status.code())
         && Instant::now() < deadline
@@ -187,6 +215,26 @@ pub(super) fn execute(
         }
         if let Some(context) = mac_library_lane_failure_line(mac, output.status.code()) {
             eprintln!("{context}");
+        }
+        #[cfg(target_os = "macos")]
+        if mac
+            && c8_diary_terminal_bound(
+                &request.head,
+                &request.tree,
+                lane.target(),
+                output.status.code(),
+            )
+            && let Ok(record) = cockpit_cli::release_cargo_configuration::read_diagnostic_regular(
+                scratch,
+                &scratch.join("mac-c8-libraries-owner.diary"),
+                200,
+            )
+            && let Ok(text) = std::str::from_utf8(&record)
+            && let Some((terminal, ordinal, digest)) = mac_phase_status::c8_diary_line(text)
+        {
+            eprintln!(
+                "mac_c8_libraries_diary terminal={terminal} ordinal={ordinal} plan_sha256={digest} formal=false complete=false"
+            );
         }
     }
     if !mac
@@ -276,6 +324,125 @@ pub(super) fn execute(
     }))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn c8_position_line(line: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let ident = |field: &str, prefix: &str| {
+        field.strip_prefix(prefix).is_some_and(|value| {
+            !value.is_empty()
+                && value.len() <= 80
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    };
+    let digest = |field: &str, prefix: &str| {
+        field.strip_prefix(prefix).is_some_and(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    };
+    matches!(fields.as_slice(), [
+        "mac_c8_position_only", "ordinal=12", package, target, plan, binary, "formal=false", "complete=false"
+    ] if ident(package, "package=") && ident(target, "target=")
+        && digest(plan, "plan_sha256=") && digest(binary, "binary_sha256="))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn c8_filtered_line(line: &str, position: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let [
+        "mac_c8_filtered",
+        terminal,
+        value,
+        plan,
+        "formal=false",
+        "complete=false",
+    ] = fields.as_slice()
+    else {
+        return false;
+    };
+    let Some(text) = value.strip_prefix("value=") else {
+        return false;
+    };
+    let Some(value) = text
+        .parse::<u16>()
+        .ok()
+        .filter(|value| value.to_string() == text)
+    else {
+        return false;
+    };
+    position.split(' ').nth(4) == Some(*plan)
+        && match *terminal {
+            "terminal=exit_zero" | "terminal=receipt_unavailable" | "terminal=timeout_reaped" => {
+                value == 0
+            }
+            "terminal=exit_nonzero" => (1..=255).contains(&value),
+            "terminal=signal" => (1..=31).contains(&value),
+            _ => false,
+        }
+}
+
+#[cfg(test)]
+#[test]
+fn c8_filtered_projection_binds_terminal_and_fresh_plan() {
+    let plan = "b".repeat(64);
+    let position = format!(
+        "mac_c8_position_only ordinal=12 package=one target=one plan_sha256={plan} binary_sha256={} formal=false complete=false",
+        "a".repeat(64)
+    );
+    let good = format!(
+        "mac_c8_filtered terminal=exit_nonzero value=101 plan_sha256={plan} formal=false complete=false"
+    );
+    assert!(c8_filtered_line(&good, &position));
+    for (from, to) in [
+        ("value=101", "value=256"),
+        ("value=101", "value=010"),
+        ("exit_nonzero", "signal"),
+        ("exit_nonzero", "direct_failed"),
+        ("formal=false", "formal=true"),
+        (&plan, "other-plan"),
+    ] {
+        assert!(!c8_filtered_line(&good.replace(from, to), &position));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn c8_position_projection_rejects_malformed_records() {
+    let marker = format!(
+        "mac_c8_position_only ordinal=12 package=cockpit-test target=cockpit_test plan_sha256={} binary_sha256={} formal=false complete=false",
+        "f".repeat(64),
+        "1".repeat(64)
+    );
+    assert!(c8_position_line(&marker));
+    for (from, to) in [
+        ("ordinal=12", "ordinal=11"),
+        ("package=cockpit-test", "package="),
+        ("target=cockpit_test", "target=../path"),
+        ("complete=false", "complete=true"),
+        ("formal=false", "formal=true"),
+        ("plan_sha256=", "plan_sha256=A"),
+        ("binary_sha256=", "binary_sha256=/"),
+        (" target=", "  target="),
+    ] {
+        assert!(!c8_position_line(&marker.replacen(from, to, 1)));
+    }
+    assert!(!c8_position_line(&format!("{marker} path=/tmp")));
+}
+#[cfg(any(target_os = "macos", test))]
+fn c8_diary_terminal_bound(head: &str, tree: &str, target: &str, status: Option<i32>) -> bool {
+    mac_phase_status::c8_diary_subject(head, tree, target)
+        && matches!(
+            MacRoleFailure::decode(status),
+            Some(MacRoleFailure::LibraryObserver(
+                mac_phase_status::MacObserverCheckpoint::DiaryWritten
+            ))
+        )
+}
+
 fn mac_phase_failure_line(mac: bool, status: Option<i32>) -> Option<String> {
     if !mac {
         return None;
@@ -307,8 +474,15 @@ fn mac_library_lane_failure_line(mac: bool, status: Option<i32>) -> Option<Strin
     if !mac {
         return None;
     }
-    let MacRoleFailure::LibraryLane(failure) = MacRoleFailure::decode(status)? else {
-        return None;
+    let failure = match MacRoleFailure::decode(status)? {
+        MacRoleFailure::LibraryObserver(checkpoint) => {
+            return Some(format!(
+                "mac_native_test_only_library_lane_failure role=libraries-docs lane=libraries branch=observer_nonzero nested_cause={}",
+                checkpoint.name()
+            ));
+        }
+        MacRoleFailure::LibraryLane(failure) => failure,
+        _ => return None,
     };
     Some(format!(
         "mac_native_test_only_library_lane_failure role=libraries-docs lane={} branch={} nested_cause=unknown",
@@ -369,6 +543,35 @@ pub(super) fn native_path(request: &LocalNativeRequest) -> Result<std::ffi::OsSt
 
 #[cfg(test)]
 pub(in super::super) fn assert_mac_phase_diagnostics_require_bound_direct_failure_status() {
+    let status = Some(
+        MacRoleFailure::LibraryObserver(mac_phase_status::MacObserverCheckpoint::DiaryWritten)
+            .wire()
+            .0,
+    );
+    let (head, tree, target) = (
+        mac_phase_status::C8_DIARY_HEAD,
+        mac_phase_status::C8_DIARY_TREE,
+        mac_phase_status::C8_DIARY_TARGET,
+    );
+    assert!(c8_diary_terminal_bound(head, tree, target, status));
+    let old = Some(
+        MacRoleFailure::LibraryObserver(
+            mac_phase_status::MacObserverCheckpoint::ObservedChildTerminal,
+        )
+        .wire()
+        .0,
+    );
+    for code in [None, Some(0), Some(101), old] {
+        assert!(!c8_diary_terminal_bound(head, tree, target, code));
+    }
+    assert!(!c8_diary_terminal_bound("foreign", tree, target, status));
+    assert!(!c8_diary_terminal_bound(head, "foreign", target, status));
+    assert!(!c8_diary_terminal_bound(
+        head,
+        tree,
+        "aarch64-apple-darwin",
+        status
+    ));
     let expected = [
         "precompile",
         "plan",
