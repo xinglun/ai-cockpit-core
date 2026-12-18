@@ -65,7 +65,7 @@ fn keyset(value: &Value) -> Result<BTreeSet<(String, String, String)>> {
     Ok(keys)
 }
 
-fn verify_head(scope: &Value) -> Result<()> {
+fn verify_head(scope: &Value) -> Result<String> {
     let head = Command::new("git").args(["rev-parse", "HEAD"]).output()?;
     let status = Command::new("git")
         .args(["status", "--porcelain=v1"])
@@ -74,7 +74,7 @@ fn verify_head(scope: &Value) -> Result<()> {
         head.status.success()
             && status.status.success()
             && status.stdout.is_empty()
-            && String::from_utf8(head.stdout)?.trim()
+            && std::str::from_utf8(&head.stdout)?.trim()
                 == scope["source"]
                     .as_str()
                     .context("missing Mac source binding")?,
@@ -85,7 +85,7 @@ fn verify_head(scope: &Value) -> Result<()> {
         scope["cargoLock"] == format!("{:x}", Sha256::digest(lock)),
         "Mac receipt Cargo.lock differs"
     );
-    Ok(())
+    Ok(std::str::from_utf8(&head.stdout)?.trim().to_owned())
 }
 
 type TargetKey = (String, String, String);
@@ -271,6 +271,113 @@ fn scoped_rows(plan: &Value, root: &Path, lane: &str, expected: &Namespace) -> R
     Ok(json!(found.into_values().collect::<Vec<_>>()))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct DiagnosticTarget {
+    pub(super) kind: String,
+    pub(super) package: String,
+    pub(super) target: String,
+}
+
+fn diagnostic_token(value: &str) -> bool {
+    value.len() <= 64
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}
+
+fn diagnostic_scope_matches(
+    scope: &Value,
+    source: &str,
+    workflow: &str,
+    run: u64,
+    attempt: u64,
+) -> bool {
+    source.len() == 40
+        && workflow.len() == 40
+        && [source, workflow]
+            .into_iter()
+            .all(|id| id.bytes().all(|b| b.is_ascii_hexdigit()))
+        && scope["source"].as_str() == Some(source)
+        && scope["workflow"].as_str() == Some(workflow)
+        && scope["run"].as_u64() == Some(run)
+        && scope["attempt"].as_u64() == Some(attempt)
+        && run > 0
+        && attempt > 0
+}
+
+fn diagnostic_targets(
+    plan: &Value,
+    scoped: &Value,
+    source_root: &Path,
+) -> Option<Vec<Option<DiagnosticTarget>>> {
+    let inventory = scoped.as_array()?;
+    let plan_entries = plan["entries"].as_array()?;
+    if inventory.is_empty() || inventory.len() > 4096 || inventory.len() != plan_entries.len() {
+        return None;
+    }
+    let mut exact = BTreeMap::new();
+    let mut names = BTreeSet::new();
+    let mut ambiguous = BTreeSet::new();
+    let key = |entry: &Value, hash_key: &str, relative_to: Option<&Path>| -> Option<_> {
+        let identity = entry.get("identity")?;
+        let package = identity["package"].as_str()?;
+        let target = identity["target"].as_str()?;
+        let source = Path::new(identity["source"].as_str()?);
+        let source = if let Some(root) = relative_to {
+            source.strip_prefix(root).ok()?
+        } else {
+            source
+        };
+        let digest = entry[hash_key].as_str()?;
+        if !is_digest(digest) {
+            return None;
+        }
+        Some((
+            package.to_owned(),
+            target.to_owned(),
+            source.to_path_buf(),
+            digest.to_owned(),
+        ))
+    };
+    for row in inventory {
+        let id = key(row, "programSha256", None)?;
+        let kind = row["kind"].as_str()?;
+        let label = DiagnosticTarget {
+            kind: kind.into(),
+            package: id.0.clone(),
+            target: id.1.clone(),
+        };
+        if !names.insert(label.clone()) {
+            ambiguous.insert(label.clone());
+        }
+        if exact.insert(id, label).is_some() {
+            return None;
+        }
+    }
+    let mut seen = BTreeSet::new();
+    plan_entries
+        .iter()
+        .map(|row| {
+            let id = key(row, "sha256", Some(source_root))?;
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            let label = exact.get(&id)?;
+            Some(
+                (!ambiguous.contains(label)
+                    && matches!(label.kind.as_str(), "doc" | "lib" | "bin" | "test")
+                    && diagnostic_token(&label.package)
+                    && diagnostic_token(&label.target))
+                .then(|| label.clone()),
+            )
+        })
+        .collect()
+}
+
 pub(super) struct Pending {
     lane: String,
     path: PathBuf,
@@ -280,6 +387,7 @@ pub(super) struct Pending {
     source_root: PathBuf,
     scoped: Value,
     plan_sha256: String,
+    verified_head: String,
     began_utc_ms: u64,
     start: Instant,
 }
@@ -299,7 +407,7 @@ impl Pending {
         ensure!(!receipt.exists(), "Mac receipt already exists");
         let inventory = json_file(inventory)?;
         let scope = inventory["binding"]["scope"].clone();
-        verify_head(&scope)?;
+        let verified_head = verify_head(&scope)?;
         for field in ["run", "attempt"] {
             ensure!(
                 scope[field].as_u64().is_some_and(|value| value > 0) && scope[field] == plan[field],
@@ -328,9 +436,34 @@ impl Pending {
             source_root: root,
             scoped,
             plan_sha256,
+            verified_head,
             began_utc_ms: now_utc_ms()?,
             start: Instant::now(),
         })
+    }
+
+    pub(super) fn diagnostic_target_binding(
+        &self,
+        plan: &Value,
+    ) -> Option<(String, Vec<Option<DiagnosticTarget>>)> {
+        let workflow = env::var("GITHUB_WORKFLOW_SHA").ok()?;
+        let run = env::var("GITHUB_RUN_ID").ok()?.parse().ok()?;
+        let attempt = env::var("GITHUB_RUN_ATTEMPT").ok()?.parse().ok()?;
+        let host = match env::consts::ARCH {
+            "aarch64" => "aarch64-apple-darwin",
+            "x86_64" => "x86_64-apple-darwin",
+            _ => return None,
+        };
+        if !diagnostic_scope_matches(&self.scope, &self.verified_head, &workflow, run, attempt)
+            || self.scope["host"] != host
+            || plan["candidate"] != self.candidate
+            || plan["run"].as_u64() != Some(run)
+            || plan["attempt"].as_u64() != Some(attempt)
+        {
+            return None;
+        }
+        let targets = diagnostic_targets(plan, &self.scoped, &self.source_root)?;
+        Some((self.plan_sha256.clone(), targets))
     }
 
     pub(super) fn success(self) -> Result<()> {
@@ -504,6 +637,88 @@ pub(super) fn aggregate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_roster_binding_requires_fresh_scope_and_unique_safe_exact_target() {
+        let source = "a".repeat(40);
+        let workflow = "b".repeat(40);
+        let scope = json!({"source":source,"workflow":workflow,"run":27,"attempt":1});
+        assert!(diagnostic_scope_matches(&scope, &source, &workflow, 27, 1));
+        assert!(!diagnostic_scope_matches(
+            &scope,
+            &"c".repeat(40),
+            &workflow,
+            27,
+            1
+        ));
+        assert!(!diagnostic_scope_matches(
+            &scope,
+            &source,
+            &"c".repeat(40),
+            27,
+            1
+        ));
+        assert!(!diagnostic_scope_matches(&scope, &source, &workflow, 28, 1));
+        assert!(!diagnostic_scope_matches(&scope, &source, &workflow, 27, 2));
+        let hash = "ab".repeat(32);
+        let bound = json!({
+            "identity":{"package":"fixture","target":"stable_target","source":"a.rs"},
+            "programSha256":hash,"kind":"test"
+        });
+        let plan_entry = json!({
+            "identity":{"package":"fixture","target":"stable_target","source":"/source/a.rs"},
+            "sha256":hash
+        });
+        let one = json!({"entries":[plan_entry]});
+        let scoped = json!([bound]);
+        let labels = diagnostic_targets(&one, &scoped, Path::new("/source")).unwrap();
+        assert_eq!(
+            labels[0],
+            Some(DiagnosticTarget {
+                kind: "test".into(),
+                package: "fixture".into(),
+                target: "stable_target".into()
+            })
+        );
+        let mut wrong = one.clone();
+        wrong["entries"][0]["sha256"] = json!("ce".repeat(32));
+        assert!(diagnostic_targets(&wrong, &scoped, Path::new("/source")).is_none());
+        wrong = one.clone();
+        wrong["entries"][0]["identity"]["source"] = json!("/foreign/a.rs");
+        assert!(diagnostic_targets(&wrong, &scoped, Path::new("/source")).is_none());
+        let mut alias = bound.clone();
+        alias["identity"]["source"] = json!("b.rs");
+        let mut other = plan_entry.clone();
+        other["identity"]["source"] = json!("/source/b.rs");
+        assert_eq!(
+            diagnostic_targets(
+                &json!({"entries":[plan_entry,other]}),
+                &json!([bound, alias]),
+                Path::new("/source")
+            ),
+            Some(vec![None, None])
+        );
+        assert!(
+            diagnostic_targets(
+                &json!({"entries":[plan_entry,plan_entry]}),
+                &json!([bound, bound]),
+                Path::new("/source")
+            )
+            .is_none()
+        );
+        let mut unsafe_alias = bound;
+        unsafe_alias["identity"]["target"] = json!("../secret");
+        let mut unsafe_entry = plan_entry;
+        unsafe_entry["identity"]["target"] = json!("../secret");
+        assert_eq!(
+            diagnostic_targets(
+                &json!({"entries":[unsafe_entry]}),
+                &json!([unsafe_alias]),
+                Path::new("/source")
+            ),
+            Some(vec![None])
+        );
+    }
 
     #[test]
     fn harness_command_requires_exact_unique_selector_pairs() {

@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 
+pub(super) mod fixture_assertion;
 mod libtest;
 
 const PATH: &str = "target/repository-gate-diagnostics/workspace-package-progress.log";
@@ -472,6 +473,8 @@ pub(crate) struct FailedTestObservation {
         Option<cockpit_cli::cross_wi_acceptance::refusal_diagnostic::RefusalDiagnostic>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) dispatch_fixture_phase: Option<libtest::dispatch_assertion::DispatchFixturePhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fixture_failure_stage: Option<fixture_assertion::Stage>,
 }
 
 pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObservation {
@@ -493,6 +496,7 @@ pub(super) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
         reported_failed_case,
         cross_wi_refusal: None,
         dispatch_fixture_phase: None,
+        fixture_failure_stage: None,
     }
 }
 
@@ -521,18 +525,50 @@ impl FailedTestObservation {
         {
             self.cross_wi_refusal = libtest::cross_wi_refusal(capture.stdout, capture.stderr);
         }
-        if matches_dispatch_fixture_terminal(
-            capture.group,
+        if matches_completed_fixture_terminal(
             capture.timed_out,
             capture.reason,
             capture.exit_code,
             capture.signal,
             self,
-        ) {
+        ) && let Some(case) = self.reported_failed_case.as_deref()
+        {
+            self.fixture_failure_stage = fixture_assertion::from_completed_capture(
+                capture.stdout,
+                capture.stderr,
+                capture.group,
+                case,
+            );
+        }
+        if self.fixture_failure_stage.is_none()
+            && matches_dispatch_fixture_terminal(
+                capture.group,
+                capture.timed_out,
+                capture.reason,
+                capture.exit_code,
+                capture.signal,
+                self,
+            )
+        {
             self.dispatch_fixture_phase =
                 libtest::dispatch_assertion::completed_dispatch_assertion(capture.stdout);
         }
     }
+}
+
+pub(super) fn matches_completed_fixture_terminal(
+    timed_out: bool,
+    reason: Option<super::GroupFailureReason>,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: &FailedTestObservation,
+) -> bool {
+    reason == Some(super::GroupFailureReason::CommandFailed)
+        && !timed_out
+        && exit_code == Some(101)
+        && signal.is_none()
+        && observation.libtest_finished_ms.is_some()
+        && observation.reported_failed_case.is_some()
 }
 
 pub(super) fn matches_dispatch_fixture_terminal(

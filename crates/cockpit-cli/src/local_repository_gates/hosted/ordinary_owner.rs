@@ -618,6 +618,7 @@ mod tests {
                     fork_join_stage: None,
                     git_identity_missing: false,
                     dispatch_fixture_phase: None,
+                    fixture_failure_stage: None,
                     cross_wi_refusal: Some(RefusalDiagnostic {
                         fixture: Fixture::Reusable,
                         phase: Phase::Recovered,

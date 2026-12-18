@@ -30,7 +30,12 @@ fn read_json(mut reader: impl Read, limit: u64) -> Result<Value> {
     serde_json::from_slice(&bytes).context("decode Mac observation")
 }
 
-fn collect(listener: UnixListener, done: &AtomicBool, maximum: usize) -> Result<Vec<Value>> {
+fn collect(
+    listener: UnixListener,
+    done: &AtomicBool,
+    maximum: usize,
+    mut progress: Option<TerminalProjection>,
+) -> Result<Vec<Value>> {
     let mut observations = Vec::new();
     loop {
         match listener.accept() {
@@ -62,10 +67,17 @@ fn collect(listener: UnixListener, done: &AtomicBool, maximum: usize) -> Result<
                         Err(error) => return Err(error).context("read Mac observer connection"),
                     }
                 }
-                observations.push(read_json(bytes.as_slice(), RECEIPT_LIMIT)?);
+                let observation = read_json(bytes.as_slice(), RECEIPT_LIMIT)?;
+                if let Some(progress) = &mut progress {
+                    progress.observe(&observation);
+                }
+                observations.push(observation);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if done.load(Ordering::Acquire) {
+                    if let Some(progress) = &progress {
+                        progress.finish();
+                    }
                     return Ok(observations);
                 }
                 thread::sleep(Duration::from_millis(5));
@@ -121,6 +133,120 @@ fn expect(plan: &Value, mode: &str) -> Result<BTreeMap<Key, String>> {
     }
     Ok(expected)
 }
+
+type TargetBinding = (
+    String,
+    Vec<Option<super::macos_lane_receipt::DiagnosticTarget>>,
+);
+
+struct TerminalProjection {
+    marks: super::mac_role_progress::Marks,
+    identity: [Value; 4],
+    ordinals: BTreeMap<Key, (usize, String)>,
+    mode: &'static str,
+    seen: BTreeSet<usize>,
+    recorded_clean: bool,
+    recorded_bad: bool,
+    target_binding: Option<TargetBinding>,
+}
+
+impl TerminalProjection {
+    fn new(plan: &Value, mode: &'static str, marks: super::mac_role_progress::Marks) -> Self {
+        let entries = plan["entries"].as_array().into_iter().flatten();
+        let ordinals = entries
+            .enumerate()
+            .filter_map(|(index, row)| {
+                Some((
+                    key(&row["identity"]).ok()?,
+                    (index + 1, row["sha256"].as_str()?.to_owned()),
+                ))
+            })
+            .collect();
+        Self {
+            marks,
+            identity: MAC_PLAN_IDENTITY.map(|field| plan[field].clone()),
+            ordinals,
+            mode,
+            seen: BTreeSet::new(),
+            recorded_clean: false,
+            recorded_bad: false,
+            target_binding: None,
+        }
+    }
+
+    fn observe(&mut self, item: &Value) -> Option<(usize, &'static str, u64)> {
+        if !self.marks.enabled()
+            || item["kind"] != self.mode
+            || MAC_PLAN_IDENTITY
+                .iter()
+                .zip(&self.identity)
+                .any(|(&field, value)| item.get(field) != Some(value))
+        {
+            return None;
+        }
+        let (ordinal, sha) = self.ordinals.get(&key(&item["identity"]).ok()?)?;
+        if item["program_sha256"].as_str() != Some(sha.as_str()) || self.seen.contains(ordinal) {
+            return None;
+        }
+        let status = match (item.get("code")?, item.get("signal")?) {
+            (code, Value::Null) => ("exit", code.as_u64().filter(|value| *value <= 255)?),
+            (Value::Null, signal) => (
+                "signal",
+                signal.as_u64().filter(|value| (1..=127).contains(value))?,
+            ),
+            _ => return None,
+        };
+        self.seen.insert(*ordinal);
+        let observed = if status == ("exit", 0) {
+            &mut self.recorded_clean
+        } else {
+            &mut self.recorded_bad
+        };
+        if !*observed {
+            *observed = true;
+            let stage = if status == ("exit", 0) {
+                "first_clean"
+            } else {
+                "first_nonzero"
+            };
+            let binding = if stage == "first_nonzero" {
+                self.target_binding.as_ref().and_then(|(digest, targets)| {
+                    let target = targets.get(*ordinal - 1)?.as_ref()?;
+                    Some(format!(
+                        " {} {} {} {}",
+                        digest, target.kind, target.package, target.target
+                    ))
+                })
+            } else {
+                None
+            };
+            self.marks.write_marker(
+                stage,
+                "child",
+                &format!(
+                    "{} {} {} {} {}{}\n",
+                    ordinal,
+                    status.0,
+                    status.1,
+                    self.seen.len(),
+                    self.ordinals.len(),
+                    binding.as_deref().unwrap_or("")
+                ),
+            );
+        }
+        Some((*ordinal, status.0, status.1))
+    }
+
+    fn finish(&self) {
+        self.marks.write_marker(
+            "terminal_tally",
+            "child",
+            &format!("0 tally 0 {} {}\n", self.seen.len(), self.ordinals.len()),
+        );
+    }
+}
+
+const MAC_PLAN_IDENTITY: [&str; 4] = ["parent", "run", "attempt", "candidate"];
 
 fn check(
     plan: &Value,
@@ -308,7 +434,14 @@ pub(super) fn observe(mut args: impl Iterator<Item = OsString>) -> Result<i32> {
     let done = Arc::new(AtomicBool::new(false));
     let receiver_done = Arc::clone(&done);
     let maximum = expected.len();
-    let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum));
+    let progress = marks.enabled().then(|| {
+        let mut projection = TerminalProjection::new(&plan, mode, marks.clone());
+        projection.target_binding = pending
+            .as_ref()
+            .and_then(|pending| pending.diagnostic_target_binding(&plan));
+        projection
+    });
+    let receiver = thread::spawn(move || collect(listener, &receiver_done, maximum, progress));
     use super::no_warnings::CommandBoundary;
     let exit =
         super::no_warnings::finish_spawned_command_observed(child, false, None, |event, code| {
@@ -411,6 +544,136 @@ pub(super) fn observe_planned_role(mut args: impl Iterator<Item = OsString>) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn admitted_terminal_projection_rejects_wrong_scope_hash_and_duplicate_receipts() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("mac-role-work").join("harness-a");
+        let progress = root.path().join("mac-live-progress");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir(&progress).unwrap();
+        let identity = json!({"package":"fixture","target":"fixture-a","source":"/owned/a.rs"});
+        let other = json!({"package":"fixture","target":"fixture-b","source":"/owned/b.rs"});
+        let hash = "ab".repeat(32);
+        let plan = json!({
+            "parent":3,"candidate":"c".repeat(64),"run":7,"attempt":2,
+            "entries":[{"identity":identity,"sha256":hash},{"identity":other,"sha256":hash}]
+        });
+        let mut valid = json!({
+            "kind":"native","identity":identity,"program_sha256":hash,
+            "parent":3,"candidate":"c".repeat(64),"run":7,"attempt":2,"code":101,"signal":null
+        });
+        let marks = super::super::mac_role_progress::Marks::scoped(&work, "cargo", "harness-a");
+        let mut trace = TerminalProjection::new(&plan, "native", marks);
+        for (key, data) in [
+            ("parent", json!(4)),
+            ("run", json!(8)),
+            ("attempt", json!(1)),
+            ("candidate", json!("d".repeat(64))),
+            ("kind", json!("rustdoc")),
+            ("program_sha256", json!("ff".repeat(32))),
+            (
+                "identity",
+                json!({"package":"other","target":"unknown","source":"/owned/a.rs"}),
+            ),
+            ("signal", json!(9)),
+            ("code", json!(-1)),
+        ] {
+            let mut wrong = valid.clone();
+            wrong[key] = data;
+            assert!(trace.observe(&wrong).is_none(), "{key}");
+        }
+        assert_eq!(trace.observe(&valid), Some((1, "exit", 101)));
+        assert!(trace.observe(&valid).is_none());
+        valid["identity"] = other;
+        valid["code"] = json!(0);
+        assert_eq!(trace.observe(&valid), Some((2, "exit", 0)));
+        trace.finish();
+        let body =
+            fs::read_to_string(progress.join("cargo.harness-a.first_nonzero.child")).unwrap();
+        assert!(body.ends_with(" 1 exit 101 1 2\n"));
+        assert!(!body.contains("fixture") && !body.contains("owned"));
+        let body =
+            fs::read_to_string(progress.join("cargo.harness-a.terminal_tally.child")).unwrap();
+        assert!(body.ends_with(" 0 tally 0 2 2\n"));
+    }
+
+    #[test]
+    fn exact_live_collector_projects_terminal_before_owner_wait_can_finish() {
+        use std::os::unix::net::UnixStream;
+        let root = tempfile::Builder::new()
+            .prefix("mac-terminal-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let work = root.path().join("mac-role-work").join("harness-b");
+        let progress = root.path().join("mac-live-progress");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir(&progress).unwrap();
+        let endpoint = root.path().join("s");
+        let listener = UnixListener::bind(&endpoint).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let identity =
+            json!({"package":"fixture","target":"fixture","source":"/sealed/fixture.rs"});
+        let hash = "ab".repeat(32);
+        let plan = json!({
+            "parent":12,"candidate":"f".repeat(64),"run":88,"attempt":1,
+            "entries":[{"identity":identity,"sha256":hash}]
+        });
+        let test_record = json!({
+            "identity":identity,"program_sha256":hash,"kind":"native",
+            "parent":12,"candidate":"f".repeat(64),"run":88,"attempt":1,"code":null,"signal":9
+        });
+        let mut trace = TerminalProjection::new(
+            &plan,
+            "native",
+            super::super::mac_role_progress::Marks::scoped(&work, "cargo", "harness-b"),
+        );
+        trace.target_binding = Some((
+            "ab".repeat(32),
+            vec![Some(super::super::macos_lane_receipt::DiagnosticTarget {
+                kind: "test".into(),
+                package: "fixture".into(),
+                target: "fixture-target".into(),
+            })],
+        ));
+        let done = AtomicBool::new(false);
+        let received = thread::scope(|scope| {
+            let handle = scope.spawn(|| collect(listener, &done, 1, Some(trace)));
+            let mut send = UnixStream::connect(&endpoint).unwrap();
+            serde_json::to_writer(&mut send, &test_record).unwrap();
+            drop(send);
+            let marker = progress.join("cargo.harness-b.first_nonzero.child");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !marker.exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let live = fs::read_to_string(marker);
+            done.store(true, Ordering::Release);
+            let live = live.unwrap();
+            assert!(live.ends_with(&format!(
+                " 1 signal 9 1 1 {} test fixture fixture-target\n",
+                "ab".repeat(32)
+            )));
+            println!("mac_synthetic_bound_control={}", live.trim_end());
+            handle.join().unwrap().unwrap()
+        });
+        assert_eq!(received, [test_record]);
+        assert!(
+            check(
+                &plan,
+                "native",
+                &expect(
+                    &json!({"entries":[{
+                        "identity":identity,"sha256":hash,"mode":{"kind":"native"}
+                    }]}),
+                    "native"
+                )
+                .unwrap(),
+                received
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn one_current_success_for_each_exact_target() {

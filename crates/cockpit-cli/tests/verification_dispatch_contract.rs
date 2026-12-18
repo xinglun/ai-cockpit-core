@@ -289,11 +289,59 @@ fn diagnostic_single_suite_cannot_borrow_a_named_footer_or_official_evidence() {
 
 #[test]
 fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
+    enum FixtureStage {
+        Setup,
+        Git,
+        Invocation,
+        PositiveDispatch,
+        PositiveReceipt,
+        ForeignIdentity,
+        UnwitnessedBranch,
+        WrongGate,
+        RegistrationDrift,
+        ZeroSelection,
+        Oversize,
+    }
+
+    struct FixturePhase(FixtureStage);
+
+    impl Drop for FixturePhase {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), self.0.frame());
+            }
+        }
+    }
+
+    impl FixtureStage {
+        fn frame(&self) -> &'static [u8] {
+            match self {
+                Self::Setup => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:setup\n",
+                Self::Git => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:git\n",
+                Self::Invocation => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:invocation\n",
+                Self::PositiveDispatch => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_dispatch\n",
+                Self::PositiveReceipt => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:positive_receipt\n",
+                Self::ForeignIdentity => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:foreign_identity\n",
+                Self::UnwitnessedBranch => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:unwitnessed_branch\n"
+                }
+                Self::WrongGate => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:wrong_gate\n",
+                Self::RegistrationDrift => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:registration_drift\n"
+                }
+                Self::ZeroSelection => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:zero_selection\n",
+                Self::Oversize => b"COCKPIT_FIXTURE_UNWIND_V1:dispatch:oversize\n",
+            }
+        }
+    }
+
+    let mut fixture_phase = FixturePhase(FixtureStage::Setup);
     let temp = tempfile::tempdir().unwrap();
     let controller = temp.path().join("controller");
     let candidate = temp.path().join("candidate");
     fs::create_dir(&controller).unwrap();
     fs::create_dir(&candidate).unwrap();
+    fixture_phase.0 = FixtureStage::Git;
     for root in [&controller, &candidate] {
         git(root, &["init", "-q", "-b", "main"]);
         fs::create_dir(root.join(".cargo")).unwrap();
@@ -455,7 +503,9 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
         invoke_case(case_dir, candidate_sha, id, exact)
     };
 
+    fixture_phase.0 = FixtureStage::Invocation;
     let (good, good_dir, marker) = invoke("good", &first_candidate, "registered_selector");
+    fixture_phase.0 = FixtureStage::PositiveDispatch;
     assert!(
         good.status.success(),
         "stdout={:?}; stderr={:?}",
@@ -463,6 +513,7 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
         String::from_utf8_lossy(&good.stderr)
     );
     assert_eq!(marker, "diagnostic_available=true\n");
+    fixture_phase.0 = FixtureStage::PositiveReceipt;
     let diagnostic = good_dir.join("verification-ci-diagnostic.json");
     let data: serde_json::Value = serde_json::from_slice(&fs::read(&diagnostic).unwrap()).unwrap();
     assert_eq!(data["kind"], "verification_ci_diagnostic");
@@ -496,11 +547,13 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
             .contains("synthetic-test-token")
     );
 
+    fixture_phase.0 = FixtureStage::ForeignIdentity;
     let (wrong, wrong_dir, marker) = invoke("foreign-sha", &"a".repeat(40), "registered_selector");
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("checkout_source_not_exact_and_clean"));
     assert!(marker.is_empty() && !wrong_dir.join("verification-ci-diagnostic.json").exists());
 
+    fixture_phase.0 = FixtureStage::UnwitnessedBranch;
     git(&candidate, &["update-ref", "-d", branch]);
     let (unbound, unbound_dir, marker) = invoke(
         "no-same-repo-witness",
@@ -515,6 +568,7 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
     assert!(marker.is_empty() && !unbound_dir.join("verification-ci-diagnostic.json").exists());
 
     git(&candidate, &["update-ref", branch, &first_candidate]);
+    fixture_phase.0 = FixtureStage::WrongGate;
     let (wrong_id, wrong_id_dir, marker) = invoke_case(
         "ordinary-gate-id",
         &first_candidate,
@@ -533,6 +587,7 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
                 .exists()
     );
 
+    fixture_phase.0 = FixtureStage::RegistrationDrift;
     for (name, linked_id) in [
         ("stale-link", "ci_fixture"),
         ("moved-link", "ci_fixture_renamed"),
@@ -583,6 +638,7 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
     assert!(marker.is_empty() && !gone_dir.join("verification-ci-diagnostic.json").exists());
 
     write_manifest(&candidate, Some("registered_selector"), manifest_size);
+    fixture_phase.0 = FixtureStage::ZeroSelection;
     let zero_head = commit(
         &candidate,
         "restore registration without matching implementation",
@@ -601,6 +657,7 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
     assert_eq!(zero["complete"], false);
 
     write_manifest(&candidate, Some("registered_selector"), 1024 * 1024 + 1);
+    fixture_phase.0 = FixtureStage::Oversize;
     let oversize = commit(&candidate, "manifest beyond dedicated capture cap");
     git(&candidate, &["update-ref", branch, &oversize]);
     let (refused, refused_dir, marker) = invoke("oversize", &oversize, "registered_selector");

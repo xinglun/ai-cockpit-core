@@ -334,11 +334,7 @@ mod mac_live_progress {
     const MAX_RECORD: u64 = 48;
     const MAX_ELAPSED_MS: u64 = 7_200_000;
 
-    fn record(
-        path: &Path,
-        leave: bool,
-        previous: u64,
-    ) -> io::Result<Option<(u64, &'static str, u8)>> {
+    fn bounded_record(path: &Path, maximum: u64) -> io::Result<Option<String>> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Mac progress record");
         let handle = match OpenOptions::new()
             .read(true)
@@ -350,14 +346,26 @@ mod mac_live_progress {
             Err(error) => return Err(error),
         };
         let meta = handle.metadata()?;
-        if !meta.is_file() || meta.len() > MAX_RECORD {
+        if !meta.is_file() || meta.len() > maximum {
             return Err(invalid());
         }
         let mut payload = String::new();
-        File::take(handle, MAX_RECORD + 1).read_to_string(&mut payload)?;
+        File::take(handle, maximum + 1).read_to_string(&mut payload)?;
         if payload.len() as u64 != meta.len() {
             return Err(invalid());
         }
+        Ok(Some(payload))
+    }
+
+    fn record(
+        path: &Path,
+        leave: bool,
+        previous: u64,
+    ) -> io::Result<Option<(u64, &'static str, u8)>> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid Mac progress record");
+        let Some(payload) = bounded_record(path, MAX_RECORD)? else {
+            return Ok(None);
+        };
         let (elapsed, result) = payload
             .strip_suffix('\n')
             .and_then(|line| line.split_once(' '))
@@ -502,6 +510,136 @@ mod mac_live_progress {
         }
     }
 
+    fn poll_child_terminals(directory: &Path, scope: &Scope<'_>, reported: &mut [[bool; 3]; 4]) {
+        for (lane, reported) in MAC_CHILD_LANES.into_iter().zip(reported) {
+            for (kind, already) in CHILD_TERMINAL_MARKERS.into_iter().zip(reported) {
+                if *already {
+                    continue;
+                }
+                let marker = directory.join(format!("cargo.{lane}.{kind}.child"));
+                let contents = match bounded_record(
+                    &marker,
+                    if kind == "first_nonzero" {
+                        256
+                    } else {
+                        MAX_RECORD
+                    },
+                ) {
+                    Ok(None) => continue,
+                    Ok(Some(contents)) => contents,
+                    Err(_) => {
+                        *already = true;
+                        continue;
+                    }
+                };
+                *already = true;
+                let Some(evidence) = parse_child_terminal(kind, &contents) else {
+                    continue;
+                };
+                let ChildTerminal {
+                    elapsed,
+                    ordinal,
+                    status,
+                    value,
+                    observed,
+                    planned,
+                    target_binding,
+                } = evidence;
+                let Scope {
+                    candidate,
+                    target,
+                    run,
+                    attempt,
+                } = scope;
+                let binding = target_binding.map_or_else(String::new, |[plan_digest, target_kind, package, cargo_target]| {
+                    format!(" plan_sha256={plan_digest} target_kind={target_kind} package={package} cargo_target={cargo_target}")
+                });
+                eprintln!(
+                    "release_tests_mac_child_terminal candidate={candidate} target={target} run={run} attempt={attempt} lane={lane} observation={kind} clock=producer_elapsed elapsed_ms={elapsed} ordinal={ordinal} terminal={status} value={value} matched={observed} planned={planned}{binding} formal=false"
+                );
+            }
+        }
+    }
+
+    const MAC_CHILD_LANES: [&str; 4] = ["libraries", "rustdoc", "harness-a", "harness-b"];
+    const CHILD_TERMINAL_MARKERS: [&str; 3] = ["first_clean", "first_nonzero", "terminal_tally"];
+
+    struct ChildTerminal<'a> {
+        elapsed: u64,
+        ordinal: u64,
+        status: &'a str,
+        value: u64,
+        observed: u64,
+        planned: u64,
+        target_binding: Option<[&'a str; 4]>,
+    }
+
+    fn parse_child_terminal<'a>(kind: &str, contents: &'a str) -> Option<ChildTerminal<'a>> {
+        let mut parts = contents.strip_suffix('\n')?.split(' ');
+        let elapsed = parts.next()?.parse::<u64>().ok()?;
+        let ordinal = parts.next()?.parse::<u64>().ok()?;
+        let status = parts.next()?;
+        let value = parts.next()?.parse::<u64>().ok()?;
+        let observed = parts.next()?.parse::<u64>().ok()?;
+        let planned = parts.next()?.parse::<u64>().ok()?;
+        if elapsed > MAX_ELAPSED_MS
+            || !(1..=4096).contains(&planned)
+            || observed > planned
+            || ordinal > planned
+        {
+            return None;
+        }
+        let valid = matches!(
+            (kind, status, value, ordinal, observed),
+            ("first_clean", "exit", 0, 1.., 1..)
+                | ("first_nonzero", "exit", 1..=255, 1.., 1..)
+                | ("first_nonzero", "signal", 1..=127, 1.., 1..)
+                | ("terminal_tally", "tally", 0, 0, _)
+        );
+        if !valid {
+            return None;
+        }
+        let target_binding = if kind == "first_nonzero" {
+            (|| {
+                let fields = [parts.next()?, parts.next()?, parts.next()?, parts.next()?];
+                let [plan, kind, package, target] = fields;
+                let token = |value: &str| {
+                    value.len() <= 64
+                        && value
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                        && value
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                };
+                (parts.next().is_none()
+                    && plan.len() == 64
+                    && plan
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                    && matches!(kind, "doc" | "lib" | "bin" | "test")
+                    && token(package)
+                    && token(target))
+                .then_some(fields)
+            })()
+        } else {
+            if parts.next().is_some() {
+                return None;
+            }
+            None
+        };
+        Some(ChildTerminal {
+            elapsed,
+            ordinal,
+            status,
+            value,
+            observed,
+            planned,
+            target_binding,
+        })
+    }
+
     pub(super) fn watch<T>(
         scratch: &Path,
         candidate: &str,
@@ -519,6 +657,7 @@ mod mac_live_progress {
             let watcher = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let scope = Scope { candidate, target, run, attempt };
                 let mut roles = role_stages();
+                let mut child_terminals = [[false; 3]; 4];
                 let mut role_window = false;
                 let mut phase = 0;
                 let mut leave = false;
@@ -526,6 +665,7 @@ mod mac_live_progress {
                 let mut stopping = false;
                 loop {
                     if role_window {
+                        poll_child_terminals(&directory, &scope, &mut child_terminals);
                         for stage in &mut roles {
                             stage.poll(&directory, &scope, false);
                         }
@@ -563,6 +703,7 @@ mod mac_live_progress {
                     }
                 }
                 if role_window {
+                    poll_child_terminals(&directory, &scope, &mut child_terminals);
                     for stage in &mut roles {
                         stage.poll(&directory, &scope, true);
                     }

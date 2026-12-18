@@ -2,8 +2,8 @@
 mod deadline_tests;
 
 use super::progress::{
-    FailedTestObservation, matches_dispatch_fixture_terminal, valid_failed_case,
-    valid_fork_join_observation,
+    FailedTestObservation, matches_completed_fixture_terminal, matches_dispatch_fixture_terminal,
+    valid_failed_case, valid_fork_join_observation,
 };
 #[cfg(target_os = "linux")]
 use super::target_plan::TargetPlan;
@@ -127,6 +127,14 @@ impl OwnedWorkspaceFailure {
                                 obs,
                             )
                     })
+                    && valid_fixture_failure_stage(
+                        id,
+                        *timed_out,
+                        *reason,
+                        *exit_code,
+                        *signal,
+                        test_observation.as_ref(),
+                    )
                     && valid_cross_wi_refusal(
                         id,
                         *timed_out,
@@ -139,6 +147,25 @@ impl OwnedWorkspaceFailure {
             _ => true,
         }
     }
+}
+
+fn valid_fixture_failure_stage(
+    id: &str,
+    timed_out: bool,
+    reason: super::GroupFailureReason,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    observation: Option<&FailedTestObservation>,
+) -> bool {
+    observation.is_none_or(|obs| {
+        obs.fixture_failure_stage.is_none_or(|stage| {
+            matches_completed_fixture_terminal(timed_out, Some(reason), exit_code, signal, obs)
+                && obs
+                    .reported_failed_case
+                    .as_deref()
+                    .is_some_and(|case| stage.matches_fixture(id, case))
+        })
+    })
 }
 
 fn valid_cross_wi_refusal(
@@ -256,6 +283,18 @@ fn select_failed_groups(
         {
             observation.dispatch_fixture_phase = None;
         }
+        if (!valid_fixture_failure_stage(
+            &known.id,
+            timed_out,
+            reason,
+            exit_code,
+            signal,
+            test_observation.as_ref(),
+        ) || !group["terminationSignal"].is_null())
+            && let Some(observation) = &mut test_observation
+        {
+            observation.fixture_failure_stage = None;
+        }
         Some(OwnedWorkspaceFailure::Group {
             id: known.id.clone(),
             timed_out,
@@ -367,6 +406,7 @@ mod tests {
                 fork_join_stage: None,
                 git_identity_missing: false,
                 dispatch_fixture_phase: None,
+                fixture_failure_stage: None,
                 cross_wi_refusal: Some(RefusalDiagnostic {
                     fixture: Fixture::Reusable,
                     phase: Phase::Recovered,
@@ -397,6 +437,58 @@ mod tests {
         let mut malformed = value;
         malformed["test_observation"]["crossWiRefusal"]["kind"] = json!("private detail");
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
+        for (id, case, role, stage) in [
+            (
+                "cockpit-cli/test/verification_dispatch_contract",
+                "real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic",
+                "dispatch",
+                "positive_receipt",
+            ),
+            (
+                "cockpit-repository/test/collaboration_admission",
+                "external_observer_error_allows_only_a_fresh_safe_formal_retry",
+                "collaboration",
+                "second_cleanup",
+            ),
+        ] {
+            let row = json!({
+                "phase": "group", "id": id, "timed_out": false, "reason": "command_failed",
+                "exit_code": 101, "signal": null,
+                "test_observation": {
+                    "cargoFinishedMs": 1, "libtestFinishedMs": 1, "reportedFailedCase": case,
+                    "fixtureFailureStage": {"fixture": role, "stage": stage},
+                }
+            });
+            let live = OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).unwrap();
+            assert_eq!(serde_json::to_value(live).unwrap(), row);
+            for (key, value) in [
+                ("id", json!("other/test/target")),
+                ("timed_out", json!(true)),
+                ("reason", json!("launch")),
+                ("exit_code", json!(0)),
+                ("signal", json!(9)),
+            ] {
+                let mut foreign = row.clone();
+                foreign[key] = value;
+                assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{foreign}")).is_none());
+            }
+            for (key, value) in [
+                ("reportedFailedCase", json!("other")),
+                ("libtestFinishedMs", Value::Null),
+                (
+                    "fixtureFailureStage",
+                    json!({"fixture": "other", "stage": "unknown"}),
+                ),
+            ] {
+                let mut foreign = row.clone();
+                foreign["test_observation"][key] = value;
+                assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{foreign}")).is_none());
+            }
+        }
+        use super::super::progress::fixture_assertion::tests as fixture_observations;
+        fixture_observations::completed_marker_accepts_both_roles_and_refuses_wrong_custody();
+        fixture_observations::completed_marker_rejects_nonterminal_capture();
+        fixture_observations::fixture_observation_impact_selects_existing_contract();
         #[cfg(target_os = "linux")]
         {
             deadline_tests::completed_case_and_aggregate_deadline_are_both_retained();

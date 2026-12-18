@@ -5,6 +5,7 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone)]
 pub(super) struct Marks {
     root: Option<PathBuf>,
     scope: &'static str,
@@ -63,6 +64,10 @@ impl Marks {
         }
     }
 
+    pub(super) fn enabled(&self) -> bool {
+        self.root.is_some()
+    }
+
     pub(super) fn enter(&self, stage: &'static str) {
         self.write(stage, "enter", "enter");
     }
@@ -91,13 +96,20 @@ impl Marks {
     }
 
     fn write(&self, stage: &str, suffix: &str, result: &str) {
+        self.write_marker(stage, suffix, &format!("{result}\n"));
+    }
+
+    pub(super) fn write_marker(&self, stage: &str, suffix: &str, content: &str) {
+        if !self.enabled() {
+            return;
+        }
         let Some(root) = &self.root else {
             return;
         };
         let name = format!("{}.{}.{stage}.{suffix}", self.scope, self.lane);
         let staging = root.join(format!("{name}.pending"));
         if let Ok(mut file) = File::create_new(&staging)
-            && writeln!(file, "{} {result}", self.origin.elapsed().as_millis()).is_ok()
+            && write!(file, "{} {content}", self.origin.elapsed().as_millis()).is_ok()
         {
             drop(file);
             let _ = fs::rename(staging, root.join(name));

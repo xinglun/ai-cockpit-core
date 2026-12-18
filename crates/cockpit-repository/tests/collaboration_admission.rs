@@ -3189,6 +3189,53 @@ fn deferred_cleanup_retry_uses_a_fresh_attempt_and_preserves_the_old_tree() {
 #[cfg(target_os = "linux")]
 #[test]
 fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
+    enum FixtureStage {
+        Setup,
+        Peer,
+        FirstExecution,
+        FirstCleanup,
+        FirstProjection,
+        SecondExecution,
+        FreshIdentity,
+        RetainedWorktree,
+        SecondCleanup,
+    }
+
+    struct FixturePhase(FixtureStage);
+
+    impl Drop for FixturePhase {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), self.0.frame());
+            }
+        }
+    }
+
+    impl FixtureStage {
+        fn frame(&self) -> &'static [u8] {
+            match self {
+                Self::Setup => b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:setup\n",
+                Self::Peer => b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:peer\n",
+                Self::FirstExecution => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:first_execution\n"
+                }
+                Self::FirstCleanup => b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:first_cleanup\n",
+                Self::FirstProjection => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:first_projection\n"
+                }
+                Self::SecondExecution => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:second_execution\n"
+                }
+                Self::FreshIdentity => b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:fresh_identity\n",
+                Self::RetainedWorktree => {
+                    b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:retained_worktree\n"
+                }
+                Self::SecondCleanup => b"COCKPIT_FIXTURE_UNWIND_V1:collaboration:second_cleanup\n",
+            }
+        }
+    }
+
+    let mut fixture_phase = FixturePhase(FixtureStage::Setup);
     use std::os::unix::fs::MetadataExt;
 
     struct ObserverPeer(std::process::Child);
@@ -3216,6 +3263,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
     input.commands[0].args.clear();
     input.commands[0].input_paths.clear();
     input.identity.command_digest = composition_commands_digest(&input.commands);
+    fixture_phase.0 = FixtureStage::Peer;
     let mut peer = ObserverPeer(
         Command::new("sleep")
             .arg("30")
@@ -3231,6 +3279,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
     );
     let environment = fail_first_proc_cwd_observation_environment(root.path(), peer.0.id());
     let executable = std::env::current_exe().expect("controlled test helper path");
+    fixture_phase.0 = FixtureStage::FirstExecution;
     let first = run_admitted_composition_with_supervisor_environment(
         &store,
         "WI-CONSUMER",
@@ -3266,6 +3315,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
         "observer failure must preserve the completed execution outcome; {first_diagnostic}"
     );
     assert!(first.execution_evidence_complete, "{first_diagnostic}");
+    fixture_phase.0 = FixtureStage::FirstCleanup;
     assert_eq!(
         first.cleanup_disposition,
         cockpit_verification::CompositionCleanupDisposition::Deferred,
@@ -3310,6 +3360,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
     assert!(old_worktree.is_dir(), "{first_diagnostic}");
     let old_marker = old_worktree.join(".observer-error-preserve");
     fs::write(&old_marker, "old deferred tree\n").expect("mark old worktree");
+    fixture_phase.0 = FixtureStage::FirstProjection;
     let projection =
         collaboration_outcome_projection(root.path(), "WI-CONSUMER", &runtime_context());
     assert_eq!(projection.composition_state, "passed");
@@ -3325,6 +3376,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
         "1"
     );
 
+    fixture_phase.0 = FixtureStage::SecondExecution;
     let second = run_admitted_composition_with_supervisor_environment(
         &store,
         "WI-CONSUMER",
@@ -3358,6 +3410,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
         "{diagnostic}"
     );
     assert!(!second.execution_records[0].reused, "{diagnostic}");
+    fixture_phase.0 = FixtureStage::FreshIdentity;
     assert_ne!(second.attempt_id, first.attempt_id, "{diagnostic}");
     assert_eq!(
         second.identity, first.identity,
@@ -3395,6 +3448,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
             .as_ref()
             .map(|receipt| &receipt.run_nonce)
     );
+    fixture_phase.0 = FixtureStage::RetainedWorktree;
     assert!(
         old_marker.is_file(),
         "old tree marker remains; {diagnostic}"
@@ -3414,6 +3468,7 @@ fn external_observer_error_allows_only_a_fresh_safe_formal_retry() {
     );
     let fresh_worktree = PathBuf::from(&second.isolated_worktree);
     let fresh_cleanup = second.cleanup.as_ref().expect("fresh cleanup record");
+    fixture_phase.0 = FixtureStage::SecondCleanup;
     match second.cleanup_disposition {
         cockpit_verification::CompositionCleanupDisposition::Cleaned => {
             assert!(second.passed, "cleaned fresh attempt passes; {diagnostic}");

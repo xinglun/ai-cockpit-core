@@ -25,6 +25,10 @@ pub(super) fn pending_case(stdout: &str) -> Option<&str> {
 }
 
 pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
+    completed_failure_summary(stdout).map(|(case, _, _)| case)
+}
+
+pub(super) fn completed_failure_summary(stdout: &str) -> Option<(&str, usize, usize)> {
     let (_, body) = stdout.split_once("running ")?;
     let (header, body) = body.split_once('\n')?;
     let (count, label) = header.split_once(' ')?;
@@ -39,6 +43,7 @@ pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
         return None;
     }
     let mut first = None;
+    let mut failed_count = 0;
     for line in failed_names.lines().filter(|line| !line.is_empty()) {
         let name = line.strip_prefix("    ")?;
         if !valid_case_name(name)
@@ -51,8 +56,13 @@ pub(super) fn completed_failed_case(stdout: &str) -> Option<&str> {
             return None;
         }
         first.get_or_insert(name);
+        failed_count += 1;
     }
-    first
+    let failed_verdicts = results
+        .lines()
+        .filter(|line| line.starts_with("test ") && line.ends_with(" ... FAILED"))
+        .count();
+    first.map(|case| (case, failed_count, failed_verdicts))
 }
 
 pub(super) fn cross_wi_refusal(
