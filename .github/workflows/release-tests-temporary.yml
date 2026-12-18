@@ -16,7 +16,7 @@ env:
   RELEASE_TEST_LOCK: 'sha256:fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85'
   RELEASE_TEST_ARTIFACT_LOCK: 'sha256:20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
   RELEASE_TEST_ARTIFACT_MANIFEST: 'sha256:ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
-  APPROVED_PREVIOUS_TEMP_HEAD: 'ab776d5cf267c08eeb9f3ff29c0a0b94cc0e68f8'
+  APPROVED_PREVIOUS_TEMP_HEAD: '8e684c046f1523e72d5694c9e5120b261f344683'
   RELEASE_TEST_JOB_MINUTES: '45'
 jobs:
   release_tests:
@@ -154,7 +154,7 @@ jobs:
           $overlay = @(
             @('tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs','06c3728d2245ff5b4984ec3f79066f381abefc15db1155a9e53c828c7614ea87'),
             @('tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/tests_only_owner.rs','48e1f7d442c623bbaf4db34869f8dbd9777f5e60d8236705f2828956774af53a'),
-            @('tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/first_root_rustup_ab.rs','87a8c6f8b7b7152a8a5d11a95018cecebf13360a04162ceb421943a724d667a2')
+            @('tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/first_root_rustup_ab.rs','328495c72739451e2d0e9ed7e231fcac0a7910718a8e0eeea5c55c5b65a55e43')
           )
           if ($LASTEXITCODE -ne 0 -or
               $checkoutW -cne $env:GITHUB_WORKFLOW_SHA -or $checkoutW -ceq $checkoutC -or
@@ -369,8 +369,29 @@ jobs:
             $env:RELEASE_TEST_BASE,$env:RELEASE_TEST_HEAD,$env:RELEASE_TEST_TREE,$env:RELEASE_TEST_MANIFEST,$env:RELEASE_TEST_LOCK,
             $verus.path,$prep.toolRoot,$verus.sha256,$env:STAGED_RUSTUP_COPY,("sha256:" + $env:STAGED_RUSTUP_SHA))
           Assert-ProofTools
-          if ($result.code -ne 0 -or !$result.stdout -or $result.stdout.Length -gt 4096) { throw 'Fixed proof comparator withheld' }
-          $terminal = $result.stdout | ConvertFrom-Json -ErrorAction Stop
+          $outputShape = if (!$result.stdout) { 'empty' } elseif ($result.stdout.Length -gt 4096) { 'over_limit' } else { 'bounded' }
+          if ($outputShape -cne 'bounded') {
+            Write-Output "release_tests_first_proof_ab_withheld head=$env:RELEASE_TEST_HEAD exit=$($result.code) output=$outputShape stage=unknown formal=false"
+            exit 1
+          }
+          try {
+            $terminal = $result.stdout | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+          } catch {
+            Write-Output "release_tests_first_proof_ab_withheld head=$env:RELEASE_TEST_HEAD exit=$($result.code) output=invalid_json stage=unknown formal=false"
+            exit 1
+          }
+          if ($result.code -ne 0) {
+            $failureStage = 'unknown'
+            if ($result.code -eq 2 -and $terminal -is [System.Collections.IDictionary] -and $terminal.Count -eq 3 -and
+                $terminal.kind -ceq 'isolated_first_registered_proof_rustup_ab_withheld' -and
+                $terminal.formalAcceptance -is [bool] -and !$terminal.formalAcceptance -and
+                $terminal.stage -cin @('arguments','native_host','candidate_scope','proof_tool_custody','proof_root_registration',
+                    'original_path','pinned_rustup_resolution','baseline','comparison','postcheck')) {
+              $failureStage = $terminal.stage
+            }
+            Write-Output "release_tests_first_proof_ab_withheld head=$env:RELEASE_TEST_HEAD exit=$($result.code) output=bounded stage=$failureStage formal=false"
+            exit 1
+          }
           $expected = $schedule.rows[0].phases
           if ($terminal.kind -cne 'isolated_first_registered_proof_rustup_ab' -or $terminal.case -cne $case -or
               $terminal.source -cne $env:RELEASE_TEST_HEAD -or $terminal.base -cne $env:RELEASE_TEST_BASE -or

@@ -135,18 +135,42 @@ fn observe(
     Ok(result)
 }
 
-fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Value> {
-    run::require_verifier_host(env::consts::OS, env::consts::ARCH)?;
+fn parse_ab_arguments(
+    arguments: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(LocalArguments, PathBuf, String)> {
     let mut arguments = arguments.collect::<Vec<_>>();
-    ensure!(arguments.len() == 10);
-    let rustup_digest = arguments.pop().context("missing Rustup digest")?;
-    let rustup_digest = rustup_digest.to_str().context("Rustup digest")?;
-    let rustup = PathBuf::from(arguments.pop().context("missing Rustup")?);
+    let rustup_digest = arguments
+        .pop()
+        .context("missing Rustup digest")?
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("non-UTF8 Rustup digest"))?;
+    ensure!(
+        rustup_digest.strip_prefix("sha256:").is_some_and(|tail| {
+            tail.len() == 64
+                && tail.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }),
+        "invalid independent Rustup digest"
+    );
+    let rustup = PathBuf::from(arguments.pop().context("missing Rustup path")?);
     let scope = LocalArguments::parse(arguments.into_iter())?;
+    Ok((scope, rustup, rustup_digest))
+}
+
+fn run(
+    arguments: impl Iterator<Item = std::ffi::OsString>,
+    stage: &mut &'static str,
+) -> Result<Value> {
+    *stage = "arguments";
+    let (scope, rustup, rustup_digest) = parse_ab_arguments(arguments)?;
+    *stage = "native_host";
+    run::require_verifier_host(env::consts::OS, env::consts::ARCH)?;
     let deadline = Deadline::after(std::time::Duration::from_secs(120));
+    *stage = "candidate_scope";
     check_local_scope(&scope, deadline)?;
     let managed = ManagedVerificationTool { executable: &scope.executable, tool_root: &scope.tool_root };
+    *stage = "proof_tool_custody";
     let tools = observe_local_proof_tools(&managed, deadline)?;
+    *stage = "proof_root_registration";
     let files = bind_source_until_with(&scope.source, &scope.head, deadline, &isolated_git)?;
     ensure!(files.get(MANIFEST).is_some_and(|actual| actual == &scope.manifest));
     let manifest = serde_json::from_slice(&exact_source_file(&scope.source, MANIFEST)?)?;
@@ -155,13 +179,18 @@ fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Value> {
     let selected = selected_proofs(Route::Release, None);
     let Some((id, proof)) = selected.first() else { bail!("registered proofs absent") };
     ensure!(*id == EXACT);
+    *stage = "original_path";
     let original = [tools.rust_bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")];
     ensure!(!on_path(&original), "unchanged owner PATH unexpectedly has Rustup");
-    validate_rustup(&rustup, rustup_digest, &scope, &tools, deadline)?;
+    *stage = "pinned_rustup_resolution";
+    validate_rustup(&rustup, &rustup_digest, &scope, &tools, deadline)?;
+    *stage = "baseline";
     let baseline = observe(&scope, &tools, proof, &original, deadline)?;
     let prepared = [original[0], rustup.parent().context("Rustup parent")?, original[1], original[2]];
+    *stage = "comparison";
     let comparison = observe(&scope, &tools, proof, &prepared, deadline)?;
-    validate_rustup(&rustup, rustup_digest, &scope, &tools, deadline)?;
+    *stage = "postcheck";
+    validate_rustup(&rustup, &rustup_digest, &scope, &tools, deadline)?;
     ensure!(observe_local_proof_tools(&managed, deadline)? == tools
         && bind_source_until_with(&scope.source, &scope.head, deadline, &isolated_git)? == files);
     check_local_scope(&scope, deadline)?;
@@ -176,15 +205,39 @@ fn run(arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Value> {
 }
 
 pub(in super::super) fn run_ab(arguments: impl Iterator<Item = std::ffi::OsString>) -> i32 {
-    match run(arguments) {
+    let mut stage = "arguments";
+    match run(arguments, &mut stage) {
         Ok(result) => { println!("{result}"); 0 }
-        Err(_) => { eprintln!("first registered proof A/B withheld"); 2 }
+        Err(_) => {
+            println!("{}", json!({
+                "kind":"isolated_first_registered_proof_rustup_ab_withheld",
+                "stage":stage, "formalAcceptance":false
+            }));
+            2
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_only_stock_scope_plus_private_rustup_and_digest() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let ident = "a".repeat(40);
+        let argv = [
+            "/candidate", &ident, &ident, &ident, &digest, &digest,
+            "/owner/proof/verus", "/owner/proof", &digest, "/owner/rustup-bin/rustup", &digest,
+        ];
+        assert!(parse_ab_arguments(argv.into_iter().map(Into::into)).is_ok());
+        for index in 0..argv.len() {
+            let mut short = argv.to_vec();
+            short.remove(index);
+            assert!(parse_ab_arguments(short.into_iter().map(Into::into)).is_err());
+        }
+        assert!(parse_ab_arguments(argv.into_iter().chain(["extra"]).map(Into::into)).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn separates_missing_launcher_toolchain_loader_and_result() {
