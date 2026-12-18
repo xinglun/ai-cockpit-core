@@ -281,6 +281,8 @@ pub(super) const MATERIAL_REVIEW_RECORD_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/material_review.rs",
     "crates/cockpit-repository/src/material_review_record_rule.rs",
     "crates/cockpit-cli/tests/contract_amendment_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_retained_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes/process_fixtures.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
 ];
@@ -1228,6 +1230,7 @@ pub(super) const ACTIVATION_RECOVERY_DECISION_BINDING_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/contract_amendment/activation_recovery.rs",
     "crates/cockpit-repository/src/contract_amendment/activation_recovery_decision_rule.rs",
     "crates/cockpit-cli/tests/contract_amendment_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes/process_fixtures.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",
 ];
@@ -1488,6 +1491,7 @@ pub(super) const SINGLE_GRANT_TERMINATION_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-repository/src/task_authorization/single_grant_termination_rule.rs",
     "crates/cockpit-cli/tests/contract_amendment_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes/process_fixtures.rs",
     "crates/cockpit-cli/tests/contract_amendment_processes/adapter_and_governance_boundaries.rs",
     "crates/cockpit-mcp/src/lib.rs",
     "crates/cockpit-mcp/src/wire.rs",

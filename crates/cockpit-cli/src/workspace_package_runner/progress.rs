@@ -369,6 +369,7 @@ fn diagnose_cargo_phases(id: &str, root: &Path) -> Option<ReportedCargoPhases> {
         id,
         "cockpit-cli/test/collaboration_scenario_matrix"
             | "cockpit-cli/test/contract_amendment_processes"
+            | "cockpit-cli/test/contract_amendment_retained_processes"
             | "cockpit-cli/test/repository_prechecks_regression"
             | "cockpit-cli/test/repository_manifest_source_facts"
     ) {

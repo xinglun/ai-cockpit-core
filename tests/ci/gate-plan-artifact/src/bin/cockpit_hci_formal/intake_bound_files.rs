@@ -704,6 +704,8 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-repository/src/material_review.rs",
     "crates/cockpit-repository/src/material_review_record_rule.rs",
     "crates/cockpit-cli/tests/contract_amendment_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_retained_processes.rs",
+    "crates/cockpit-cli/tests/contract_amendment_processes/process_fixtures.rs",
     "crates/cockpit-repository/src/material_candidate_binding_rule.rs",
     MATERIAL_CANDIDATE_PRESERVE.path,
     MATERIAL_CANDIDATE_REPLAY.path,

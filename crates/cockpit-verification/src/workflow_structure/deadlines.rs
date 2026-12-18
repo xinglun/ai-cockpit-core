@@ -563,6 +563,18 @@ pub fn check_release_dispatch_order(workflow: &str) -> Result<(), String> {
 
 pub const RELEASE_SOURCE_QUALITY_DISPATCH_ID: &str = "source_quality_gates";
 
+#[derive(Clone, Copy)]
+pub struct ReleaseSourceWorkspaceProfile;
+
+impl ReleaseSourceWorkspaceProfile {
+    pub const WORKERS: usize = 3;
+    pub const WORKERS_ENV: &str = "WORKSPACE_TEST_WORKERS";
+    pub const SCHEDULE: &str = "independent";
+    pub const SCHEDULE_ENV: &str = "WORKSPACE_TEST_SCHEDULE";
+    pub const CARGO_DEBUG: &str = "0";
+    pub const CARGO_DEBUG_ENV: [&str; 2] = ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"];
+}
+
 pub fn check_release_dispatch_budget_and_failure_order(
     workflow: &str,
     persist_failure_step: &str,
@@ -598,12 +610,19 @@ pub fn check_release_dispatch_budget_and_failure_order(
         ));
     }
     let environment = step.get("env").map(Node::map).transpose()?;
-    for (key, expected, display) in [
-        ("CARGO_PROFILE_DEV_DEBUG", "0", "'0'"),
-        ("CARGO_PROFILE_TEST_DEBUG", "0", "'0'"),
-        ("WORKSPACE_TEST_WORKERS", "3", "'3'"),
-        ("WORKSPACE_TEST_SCHEDULE", "independent", "independent"),
+    use ReleaseSourceWorkspaceProfile as Profile;
+    let workers = Profile::WORKERS.to_string();
+    for (key, expected) in [
+        (Profile::CARGO_DEBUG_ENV[0], Profile::CARGO_DEBUG),
+        (Profile::CARGO_DEBUG_ENV[1], Profile::CARGO_DEBUG),
+        (Profile::WORKERS_ENV, workers.as_str()),
+        (Profile::SCHEDULE_ENV, Profile::SCHEDULE),
     ] {
+        let display = if key == Profile::SCHEDULE_ENV {
+            expected.to_owned()
+        } else {
+            format!("'{expected}'")
+        };
         let actual = environment
             .map(|env| scalar(env, key))
             .transpose()?

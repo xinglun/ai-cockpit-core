@@ -55,6 +55,18 @@ fn check_commands(gates: &Gates<'_>) -> Result<()> {
             ],
         ),
         (
+            "conformance_contract_amendment_retained_processes",
+            &[
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "cockpit-cli",
+                "--test",
+                "contract_amendment_retained_processes",
+            ],
+        ),
+        (
             super::COORDINATION_PROCESS_GATE_ID,
             &super::COORDINATION_PROCESS_GATE_COMMAND,
         ),

@@ -199,7 +199,12 @@ mod macos {
                 {
                     0
                 } else if group.1 == "test"
-                    && ["collaboration_scenario_matrix", "lifecycle"].contains(&group.0.as_str())
+                    && [
+                        "collaboration_scenario_matrix",
+                        "contract_amendment_retained_processes",
+                        "lifecycle",
+                    ]
+                    .contains(&group.0.as_str())
                 {
                     1
                 } else {
@@ -219,6 +224,8 @@ mod macos {
             ("cli", "test", "repository_prechecks_regression"),
             ("other", "test", "repository_prechecks_regression"),
             ("cli", "test", "collaboration_scenario_matrix"),
+            ("cli", "test", "contract_amendment_processes"),
+            ("cli", "test", "contract_amendment_retained_processes"),
             ("cli", "test", "lifecycle"),
             ("cli", "test", "a_new_target"),
             ("cli", "lib", "cockpit_cli"),
@@ -231,11 +238,14 @@ mod macos {
                 PathBuf::from("fixture.rs"),
             )
         }));
-        assert_eq!(groups.len(), 5);
+        assert_eq!(groups.len(), 7);
         for (name, expected) in [
             ("interface_reference_generator", 0),
             ("repository_prechecks_regression", 0),
             ("collaboration_scenario_matrix", 1),
+            ("contract_amendment_processes", 0),
+            ("contract_amendment_retained_processes", 1),
+            ("a_new_target", 0),
             ("lifecycle", 1),
         ] {
             assert_eq!(groups.get(&(name.into(), "test".into())), Some(&expected));

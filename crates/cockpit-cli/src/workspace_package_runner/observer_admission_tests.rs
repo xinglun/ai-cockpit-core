@@ -27,6 +27,7 @@ fn linux_workspace_observer_reserves_all_slots_only_for_exclusive_targets() {
         cargo: Path::new("cargo"),
         repository: Path::new("."),
         host: "x86_64-unknown-linux-gnu",
+        release_source: None,
         cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
         groups: &command_groups,
         workers: 3,

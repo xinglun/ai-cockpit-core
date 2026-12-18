@@ -421,6 +421,7 @@ mod tests {
                 cargo: std::path::Path::new("/bin/echo"),
                 repository: std::path::Path::new("."),
                 host: "x86_64-unknown-linux-gnu",
+                release_source: None,
                 cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
                 groups: &inventory.groups,
                 workers: 2,

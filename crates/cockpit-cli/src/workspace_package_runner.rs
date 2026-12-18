@@ -21,6 +21,7 @@ use timeout_policy::checked_workspace_timeout;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use cockpit_verification::workflow_structure::ReleaseSourceWorkspaceProfile;
 use cockpit_verification::{
     MAX_TASK_OUTPUT_CAPTURE_BYTES, OwnerInterruptionGuard, PlannedAction, PlannedSatisfaction,
     VerificationCommand, VerificationCoverageManifest, VerificationExecutionRecord,
@@ -265,13 +266,13 @@ enum TestGroupSchedule {
 }
 
 impl TestGroupSchedule {
-    const ENVIRONMENT_KEY: &str = "WORKSPACE_TEST_SCHEDULE";
+    const ENVIRONMENT_KEY: &str = ReleaseSourceWorkspaceProfile::SCHEDULE_ENV;
 
     fn configured() -> Result<Self> {
         match std::env::var(Self::ENVIRONMENT_KEY) {
             Err(std::env::VarError::NotPresent) => Ok(Self::FixedBatches),
             Ok(value) if value == "fixed_batches" => Ok(Self::FixedBatches),
-            Ok(value) if value == "independent" => Ok(Self::Independent),
+            Ok(value) if value == ReleaseSourceWorkspaceProfile::SCHEDULE => Ok(Self::Independent),
             _ => bail!(
                 "{} must be fixed_batches or independent",
                 Self::ENVIRONMENT_KEY
@@ -282,7 +283,7 @@ impl TestGroupSchedule {
     const fn name(self) -> &'static str {
         match self {
             Self::FixedBatches => "fixed_batches",
-            Self::Independent => "independent",
+            Self::Independent => ReleaseSourceWorkspaceProfile::SCHEDULE,
         }
     }
 }
@@ -328,6 +329,7 @@ struct ExecutionContext<'a> {
     cargo: &'a Path,
     repository: &'a Path,
     host: &'a str,
+    release_source: Option<ReleaseSourceWorkspaceProfile>,
     cargo_runner_config: &'a str,
     groups: &'a [TestGroup],
     workers: usize,
@@ -404,6 +406,7 @@ pub(crate) fn run_owned_complete_workspace(
     report_path: &Path,
     tested_revision: &str,
     deadline: std::time::Instant,
+    release_source: Option<ReleaseSourceWorkspaceProfile>,
 ) -> Result<Vec<u8>> {
     use owned_failure::OwnedWorkspaceFailure as Failure;
     let failure = |otherwise| {
@@ -416,8 +419,9 @@ pub(crate) fn run_owned_complete_workspace(
     let guard = OwnerInterruptionGuard::install().context(Failure::Runner)?;
     anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
     let cargo = PathBuf::from("cargo");
-    let (metadata, bytes) = current_workspace_metadata_until(&cargo, repository, Some(deadline))
-        .with_context(|| failure(Failure::Metadata))?;
+    let (metadata, bytes) =
+        current_workspace_metadata_until(&cargo, repository, Some(deadline), release_source)
+            .with_context(|| failure(Failure::Metadata))?;
     let expected = plan_targets(repository, &metadata, &metadata, &bytes)
         .with_context(|| failure(Failure::Inventory))?;
     anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
@@ -436,6 +440,7 @@ pub(crate) fn run_owned_complete_workspace(
         },
         None,
         Some((deadline, tested_revision)),
+        release_source,
     )
     .with_context(|| failure(Failure::Runner))?;
     anyhow::ensure!(std::time::Instant::now() < deadline, Failure::Deadline);
@@ -620,13 +625,14 @@ pub(crate) fn run_authenticated(repository: &Path, coverage: AuthenticatedCovera
 }
 
 fn execute_inner(arguments: Arguments, coverage: Option<AuthenticatedCoverage>) -> Result<Value> {
-    execute_inner_until(arguments, coverage, None)
+    execute_inner_until(arguments, coverage, None, None)
 }
 
 fn execute_inner_until(
     arguments: Arguments,
     coverage: Option<AuthenticatedCoverage>,
     ownership: Option<(Instant, &str)>,
+    release_source: Option<ReleaseSourceWorkspaceProfile>,
 ) -> Result<Value> {
     let owner_deadline = ownership.map(|(deadline, _)| deadline);
     let planning_started = Instant::now();
@@ -640,12 +646,29 @@ fn execute_inner_until(
     if !repository.is_dir() {
         bail!("package test repository is not a directory")
     }
-    let workers = configured_positive(arguments.workers, "WORKSPACE_TEST_WORKERS", 2)?;
+    let (workers, schedule) = if release_source.is_some() {
+        (
+            ReleaseSourceWorkspaceProfile::WORKERS,
+            TestGroupSchedule::Independent,
+        )
+    } else {
+        (
+            configured_positive(
+                arguments.workers,
+                ReleaseSourceWorkspaceProfile::WORKERS_ENV,
+                2,
+            )?,
+            TestGroupSchedule::configured()?,
+        )
+    };
     let test_threads = configured_positive(arguments.test_threads, "WORKSPACE_TEST_THREADS", 1)?;
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
-    let schedule = TestGroupSchedule::configured()?;
-    let (current_metadata, current_metadata_bytes) =
-        current_workspace_metadata_until(&arguments.cargo, &repository, owner_deadline)?;
+    let (current_metadata, current_metadata_bytes) = current_workspace_metadata_until(
+        &arguments.cargo,
+        &repository,
+        owner_deadline,
+        release_source,
+    )?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
         Some(path) => {
             let bytes = read_regular_file(path, "package metadata")?;
@@ -695,6 +718,7 @@ fn execute_inner_until(
         cargo: &arguments.cargo,
         repository: &repository,
         host: &host,
+        release_source,
         cargo_runner_config: &cargo_runner_config,
         groups: &target_plan.groups,
         workers,
@@ -1043,13 +1067,14 @@ fn read_regular_file(path: &Path, label: &str) -> Result<Vec<u8>> {
 }
 
 fn current_workspace_metadata(cargo: &Path, repository: &Path) -> Result<(Value, Vec<u8>)> {
-    current_workspace_metadata_until(cargo, repository, None)
+    current_workspace_metadata_until(cargo, repository, None, None)
 }
 
 fn current_workspace_metadata_until(
     cargo: &Path,
     repository: &Path,
     owner_deadline: Option<Instant>,
+    release_source: Option<ReleaseSourceWorkspaceProfile>,
 ) -> Result<(Value, Vec<u8>)> {
     const METADATA_LIMIT: usize = 8 * 1024 * 1024;
     const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
@@ -1057,7 +1082,8 @@ fn current_workspace_metadata_until(
     let mut command = Command::new(cargo);
     command
         .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
-        .current_dir(repository);
+        .current_dir(repository)
+        .envs(release_cargo_environment(release_source));
     let timeout = owner_deadline.map_or(PROBE_TIMEOUT, |deadline| {
         PROBE_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()))
     });
@@ -1644,6 +1670,23 @@ fn matches_cfg_expression(expression: &CfgExpression, facts: &CfgFacts) -> bool 
     }
 }
 
+fn release_cargo_environment(
+    release_source: Option<ReleaseSourceWorkspaceProfile>,
+) -> Vec<(OsString, OsString)> {
+    use ReleaseSourceWorkspaceProfile as Profile;
+    if release_source.is_none() {
+        return Vec::new();
+    }
+    Profile::CARGO_DEBUG_ENV
+        .into_iter()
+        .map(|key| (key.into(), Profile::CARGO_DEBUG.into()))
+        .chain(std::iter::once((
+            Profile::WORKERS_ENV.into(),
+            Profile::WORKERS.to_string().into(),
+        )))
+        .collect()
+}
+
 fn execution_commands(
     context: &ExecutionContext<'_>,
     covered_group_ids: &BTreeSet<&str>,
@@ -1693,13 +1736,14 @@ fn execution_commands(
             if batch_index > 0 && matches!(schedule, TestGroupSchedule::FixedBatches) {
                 command = command.with_dependencies(previous_batch.clone());
             }
+            let mut environment = release_cargo_environment(context.release_source);
             if matches!(schedule, TestGroupSchedule::Independent) {
-                command = command.with_environment(vec![(
+                environment.push((
                     TestGroupSchedule::ENVIRONMENT_KEY.into(),
                     TestGroupSchedule::FixedBatches.name().into(),
-                )]);
+                ));
             }
-            commands.push(command);
+            commands.push(command.with_environment(environment));
         }
         previous_batch = batch_ids;
     }
@@ -2545,6 +2589,7 @@ mod hosted_package_coverage_tests {
             cargo: Path::new("/bin/echo"),
             repository: Path::new("."),
             host: "x86_64-unknown-linux-gnu",
+            release_source: None,
             cargo_runner_config: "target.x86_64-unknown-linux-gnu.runner=[]",
             groups: &groups,
             workers: 2,
@@ -2569,6 +2614,40 @@ mod hosted_package_coverage_tests {
         assert!(commands[0].dependencies.is_empty());
         assert!(commands[1].dependencies.is_empty());
         assert_eq!(commands[2].dependencies, ["b", "c"]);
+        assert!(commands.iter().all(|command| {
+            command.input_identity().environment_digest
+                == command
+                    .clone()
+                    .with_environment(Vec::new())
+                    .input_identity()
+                    .environment_digest
+        }));
+        let release = ExecutionContext {
+            release_source: Some(ReleaseSourceWorkspaceProfile),
+            workers: ReleaseSourceWorkspaceProfile::WORKERS,
+            ..context
+        };
+        let release_commands =
+            execution_commands(&release, &covered, TestGroupSchedule::Independent);
+        assert_eq!(release_commands.len(), commands.len());
+        for (release, ordinary) in release_commands.iter().zip(&commands) {
+            assert_eq!(release.args, ordinary.args);
+            assert_eq!(release.timeout_seconds(), ordinary.timeout_seconds());
+            assert!(release.dependencies.is_empty());
+            assert_eq!(
+                release.input_identity().environment_digest,
+                release
+                    .clone()
+                    .with_environment(vec![
+                        ("CARGO_PROFILE_DEV_DEBUG".into(), "0".into()),
+                        ("CARGO_PROFILE_TEST_DEBUG".into(), "0".into()),
+                        ("WORKSPACE_TEST_WORKERS".into(), "3".into()),
+                        ("WORKSPACE_TEST_SCHEDULE".into(), "fixed_batches".into()),
+                    ])
+                    .input_identity()
+                    .environment_digest
+            );
+        }
         let receipt = cockpit_verification::execute_bounded(commands, 2)
             .expect("execute benign target probes");
         assert!(receipt.passed);

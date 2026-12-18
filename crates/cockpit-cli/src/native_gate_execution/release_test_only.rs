@@ -314,6 +314,7 @@ fn run_linux_owned_workspace<'a>(
         &capture.path().join("workspace-coverage.json"),
         roles.source,
         deadline,
+        Some(cockpit_verification::workflow_structure::ReleaseSourceWorkspaceProfile),
     )?;
     ensure!(
         std::time::Instant::now() < deadline,

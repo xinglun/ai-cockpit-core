@@ -147,6 +147,18 @@ fn local_release_source_checks_package_scheduling_without_text_tools() {
             "must configure WORKSPACE_TEST_WORKERS",
         ),
         (
+            canonical.replace("WORKSPACE_TEST_SCHEDULE: independent", "WORKSPACE_TEST_SCHEDULE: fixed_batches"),
+            "must configure WORKSPACE_TEST_SCHEDULE",
+        ),
+        (
+            canonical.replace("CARGO_PROFILE_TEST_DEBUG: '0'", "CARGO_PROFILE_TEST_DEBUG: '1'"),
+            "must configure CARGO_PROFILE_TEST_DEBUG",
+        ),
+        (
+            canonical.replace("CARGO_PROFILE_DEV_DEBUG: '0'", "CARGO_PROFILE_DEV_DEBUG: '1'"),
+            "must configure CARGO_PROFILE_DEV_DEBUG",
+        ),
+        (
             canonical
                 .replace(budget, "")
                 .replace(before_dispatch, &format!("{before_dispatch}{budget}")),
