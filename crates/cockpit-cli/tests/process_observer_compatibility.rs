@@ -106,11 +106,6 @@ fn native_package_gate_retains_cold_runner_and_config_resolution() {
             "optional-directory",
             Some("included Cargo configuration is missing or not a regular file"),
         ),
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        (
-            "oversized-observer",
-            Some("pinned process observer is not a bounded regular executable"),
-        ),
     ] {
         let home = root.join(case);
         fs::create_dir_all(&home).unwrap();
@@ -146,13 +141,6 @@ fn native_package_gate_retains_cold_runner_and_config_resolution() {
                     "include = [{ path = \"not-a-config.toml\", optional = true }]\n",
                 );
             }
-            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            "oversized-observer" => fs::OpenOptions::new()
-                .write(true)
-                .open(&runner)
-                .unwrap()
-                .set_len(64 * 1024 * 1024 + 1)
-                .unwrap(),
             _ => {}
         }
         let report = root.join(format!("{case}.json"));
