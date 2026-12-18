@@ -4,6 +4,9 @@ mod scheduler_admission_tests;
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+use crate::workspace_trace::scheduler_admission::{Decision, SchedulerTrace};
+
 #[path = "fresh_reuse_receipt_rule.rs"]
 mod fresh_reuse_receipt_rule;
 
@@ -434,9 +437,18 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
     state.order_full_budget_reservations = process_supervisor
         .as_ref()
         .is_some_and(|launch| launch.order_full_budget_reservations);
+    #[cfg(target_os = "linux")]
+    let workspace_trace = process_supervisor
+        .as_ref()
+        .and_then(|launch| launch.workspace_trace.as_ref());
+    #[cfg(target_os = "linux")]
+    if let (Some(trace), Some(launch)) = (workspace_trace, process_supervisor.as_ref()) {
+        state.admission_trace =
+            SchedulerTrace::new(max_resource_units, trace.started(), launch.owner_deadline);
+    }
     let scheduler = Arc::new((Mutex::new(state), Condvar::new()));
     let mut workers = Vec::with_capacity(worker_count);
-    for _ in 0..worker_count {
+    for worker_id in 0..worker_count {
         let scheduler = Arc::clone(&scheduler);
         let process_observer = process_observer.clone();
         let process_start_gate = process_start_gate.clone();
@@ -447,7 +459,7 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
                     let (lock, ready) = &*scheduler;
                     let mut state = lock.lock().map_err(|_| ExecutionError::WorkerPoisoned)?;
                     loop {
-                        if let Some(command) = state.take_ready() {
+                        if let Some(command) = state.take_ready_for_worker(worker_id) {
                             break Some(command);
                         }
                         if state.completed == state.total {
@@ -512,6 +524,17 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
         worker
             .join()
             .map_err(|_| ExecutionError::WorkerPoisoned)??;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(trace) = workspace_trace {
+        let admission = scheduler
+            .0
+            .lock()
+            .ok()
+            .and_then(|mut state| state.admission_trace.take());
+        if let Some(admission) = admission {
+            let _ = crate::workspace_trace::scheduler_admission::publish(trace, admission);
+        }
     }
     let metrics = scheduler
         .0
@@ -636,6 +659,8 @@ pub(super) struct SchedulerState {
     pub(super) reserved_resources: usize,
     order_full_budget_reservations: bool,
     pub(super) cleanup_uncertain: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) admission_trace: Option<SchedulerTrace>,
     pub(super) metrics: RuntimeMetrics,
 }
 
@@ -681,16 +706,36 @@ impl SchedulerState {
             reserved_resources: 0,
             order_full_budget_reservations: false,
             cleanup_uncertain: false,
+            #[cfg(target_os = "linux")]
+            admission_trace: None,
             metrics: RuntimeMetrics::new(),
         }
     }
 
+    #[cfg(test)]
     pub(super) fn take_ready(&mut self) -> Option<VerificationCommand> {
+        self.take_ready_for_worker(0)
+    }
+
+    pub(super) fn take_ready_for_worker(&mut self, worker: usize) -> Option<VerificationCommand> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = worker;
         if self.cleanup_uncertain {
+            #[cfg(target_os = "linux")]
+            if let Some(trace) = &mut self.admission_trace {
+                trace.record(
+                    worker,
+                    Decision::CleanupUncertain,
+                    self.reserved_resources,
+                    None,
+                );
+            }
             return None;
         }
         let available = self.resource_budget.saturating_sub(self.reserved_resources);
         let mut position = None;
+        #[cfg(target_os = "linux")]
+        let mut first_blocked = None;
         for (index, id) in self.ready.iter().enumerate() {
             let Some(command) = self.commands.get(id) else {
                 continue;
@@ -706,10 +751,34 @@ impl SchedulerState {
                 break;
             }
             if drain {
+                #[cfg(target_os = "linux")]
+                if let Some(trace) = &mut self.admission_trace {
+                    trace.record(
+                        worker,
+                        Decision::OrderedDrain,
+                        self.reserved_resources,
+                        Some((id, command.resource_weight)),
+                    );
+                }
                 return None;
             }
+            #[cfg(target_os = "linux")]
+            if self.admission_trace.is_some() {
+                first_blocked = first_blocked.or(Some((id.as_str(), command.resource_weight)));
+            }
         }
-        let position = position?;
+        let Some(position) = position else {
+            #[cfg(target_os = "linux")]
+            if let Some(trace) = &mut self.admission_trace {
+                let decision = if first_blocked.is_some() {
+                    Decision::ResourceBlocked
+                } else {
+                    Decision::NoReady
+                };
+                trace.record(worker, decision, self.reserved_resources, first_blocked);
+            }
+            return None;
+        };
         let id = self.ready.remove(position)?;
         let command = self.commands.remove(&id)?;
         self.reserved_resources = self
@@ -720,6 +789,15 @@ impl SchedulerState {
             .metrics
             .max_concurrent_processes
             .max(self.metrics.active_processes);
+        #[cfg(target_os = "linux")]
+        if let Some(trace) = &mut self.admission_trace {
+            trace.record(
+                worker,
+                Decision::Admitted,
+                self.reserved_resources,
+                Some((&command.id, command.resource_weight)),
+            );
+        }
         Some(command)
     }
 

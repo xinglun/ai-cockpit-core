@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod scheduler_admission;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -9,6 +12,7 @@ use std::{
 
 const CAP: u64 = 2 * 1024 * 1024;
 const FRAME_CAP: usize = 650;
+const GROUP_CAP: usize = 192;
 const UNMATCHED_CAP: usize = 32;
 pub const FILE: &str = "workspace-package-boundaries.jsonl";
 
@@ -70,7 +74,7 @@ fn group_valid(s: &str, phase: Phase) -> bool {
     if phase == Phase::WorkspaceOwner {
         return s == "workspace_package_tests";
     }
-    if s.len() > 192 {
+    if s.len() > GROUP_CAP {
         return false;
     }
     let mut parts = s.split('/');
@@ -109,6 +113,11 @@ impl WorkspaceTrace {
             device: metadata.dev(),
             inode: metadata.ino(),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn started(&self) -> Instant {
+        self.started
     }
 
     #[cfg(target_os = "linux")]
@@ -239,7 +248,15 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
     completions.sort_by_key(|row| std::cmp::Reverse(row["elapsedMs"].as_u64().unwrap_or_default()));
     let total_completed = completions.len();
     completions.truncate(UNMATCHED_CAP);
+    let admission = match scheduler_admission::read(scratch, revision, &invocation) {
+        Ok(report) => serde_json::json!({"state": "observed_after_join", "report": report}),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            serde_json::json!({"state": "unavailable"})
+        }
+        Err(_) => serde_json::json!({"state": "withheld"}),
+    };
     Ok(serde_json::json!({
+        "schedulerAdmission": admission,
         "schemaVersion": 1, "kind": "linux_workspace_boundary_diagnostic", "revision": revision,
         "invocation": invocation, "incompleteTail": incomplete_tail, "unmatched": unmatched,
         "unmatchedTotal": total, "completedTotal": total_completed, "completed": completions,
@@ -322,6 +339,88 @@ mod tests {
     }
 
     #[test]
+    fn scheduler_sidecar_survives_the_regular_deadline_join_without_changing_acceptance() {
+        for traced in [false, true] {
+            let directory = scratch();
+            let path = directory.path().canonicalize().expect("trace root");
+            let trace = WorkspaceTrace::create(&path, REVISION).expect("trace file");
+            let key = "workspace_package_tests";
+            trace.observe(key, Phase::WorkspaceOwner, Status::Enter);
+            let limit = Instant::now() + Duration::from_millis(600);
+            let supervisor = VerificationSupervisorLaunch::test_harness(
+                std::env::current_exe().expect("supervisor worker"),
+                vec![
+                    "--exact".into(),
+                    "tests::verifier_supervisor_worker_entry".into(),
+                    "--nocapture".into(),
+                ],
+            )
+            .with_ordered_full_budget_reservations()
+            .with_owner_deadline(limit);
+            let supervisor = if traced {
+                supervisor.with_workspace_trace(trace.clone())
+            } else {
+                supervisor
+            };
+            let gate: ProcessStartGate = Arc::new(|_, start| start());
+            let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
+                vec![
+                    VerificationCommand::new(
+                        "aa/test/slow",
+                        "/usr/bin/sleep",
+                        vec!["10".into()],
+                        VerificationReusePolicy::NeverReuse,
+                    )
+                    .with_resource_weight(1),
+                    VerificationCommand::new(
+                        "bb/test/full",
+                        "/usr/bin/true",
+                        Vec::new(),
+                        VerificationReusePolicy::NeverReuse,
+                    )
+                    .with_resource_weight(3),
+                    VerificationCommand::new(
+                        "cc/test/tail",
+                        "/usr/bin/true",
+                        Vec::new(),
+                        VerificationReusePolicy::NeverReuse,
+                    )
+                    .with_resource_weight(1),
+                ],
+                3,
+                |_, _, _| Ok(()),
+                gate,
+                supervisor,
+            )
+            .expect("regular worker joins");
+            assert!(!receipt.passed);
+            assert!(
+                receipt
+                    .execution_records
+                    .iter()
+                    .any(|entry| entry.node_id == "aa/test/slow" && entry.timed_out)
+            );
+            assert!(receipt.execution_records.iter().all(|entry| !entry.passed));
+            trace.observe(key, Phase::WorkspaceOwner, Status::Deadline);
+            let summary = project(&path, REVISION).expect("outer read after regular deadline");
+            let admission = &summary["schedulerAdmission"];
+            assert_eq!(summary["unmatchedTotal"], 0);
+            assert_eq!(summary["formalAcceptance"], false);
+            if traced {
+                assert_eq!(admission["state"], "observed_after_join");
+                let last = &admission["report"]["latestBeforeDeadline"];
+                assert_eq!(last["decision"], "ordered_drain");
+                assert_eq!(last["group"], "bb/test/full");
+                assert_eq!(last["reserved"], 1);
+                assert_eq!(last["available"], 2);
+                assert_eq!(last["weight"], 3);
+            } else {
+                assert_eq!(admission["state"], "unavailable");
+            }
+        }
+    }
+
+    #[test]
     fn latest_unmatched_uses_append_order_when_events_share_a_tick() {
         let directory = scratch();
         let path = directory.path().canonicalize().expect("parent scope");
@@ -393,6 +492,7 @@ mod tests {
         assert_eq!(unmatched["phase"], "wait");
         assert_eq!(unmatched["result"], "unknown");
         assert_eq!(summary["workerOccupancy"], "unknown");
+        assert_eq!(summary["schedulerAdmission"]["state"], "unavailable");
         assert_eq!(summary["completedTotal"], 0);
         assert!(project(&path, &"2".repeat(40)).is_err());
     }
