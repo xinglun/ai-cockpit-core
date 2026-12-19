@@ -73,6 +73,9 @@ struct LocalNativeRequest {
     #[arg(long)]
     windows_workflow_digest: Option<String>,
     #[cfg(target_os = "linux")]
+    #[arg(long, conflicts_with_all = ["gate", "native_suite", "native_index", "native_all", "workspace_suite_seconds", "suite_tool_dir", "suite_tool_digests", "suite_budget_seconds", "windows_workflow", "windows_workflow_digest"])]
+    workspace_progress_only: bool,
+    #[cfg(target_os = "linux")]
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=2700))]
     workspace_suite_seconds: Option<u64>,
 }
@@ -335,6 +338,32 @@ fn run_local_native(
     )?;
     let applicable = registered_full_release_native_gates(&manifest, &route, lane.os())
         .map_err(|error| anyhow!("{error:?}"))?;
+    #[cfg(target_os = "linux")]
+    if request.workspace_progress_only {
+        ensure!(
+            lane.target() == "aarch64-unknown-linux-gnu"
+                && applicable
+                    .iter()
+                    .any(|gate| gate.id
+                        == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID),
+            "Workspace observation requires the enrolled ARM64 test-only lane"
+        );
+        let sample = crate::workspace_package_runner::summarize_owned_snapshot(
+            &request.repo,
+            &request.head,
+        )?;
+        let post = phase_deadline(phase_budget, owner)?;
+        ensure!(
+            tool_pins_match()? && before == capture_native_inputs(request, post)?,
+            "Workspace observation lost its source binding"
+        );
+        return Ok(serde_json::json!({
+            "schemaVersion": 1, "kind": "release_tests_workspace_stock_sample",
+            "head": request.head, "tree": request.tree, "target": lane.target(),
+            "base": request.base, "manifestDigest": request.manifest_digest, "lockDigest": before.1,
+            "formalAcceptance": false, "complete": false, "providerVerified": false, "sample": sample,
+        }));
+    }
     if request.native_index {
         let rows = applicable
             .iter()
