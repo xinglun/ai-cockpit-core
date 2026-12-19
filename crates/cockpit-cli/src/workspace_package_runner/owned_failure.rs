@@ -599,7 +599,7 @@ mod tests {
         );
         let frame = FixtureFailureStage::ReceiptValidation.frame().unwrap();
         let confirm = FixtureFailureStage::RefusalConfirmed.frame().unwrap();
-        let collect = |group: &str, timed_out, signal, stdout: &str, stderr: &str| {
+        let collect_raw = |group: &str, timed_out, signal, stdout: &str, stderr: &str| {
             let mut obs = failure_observation(stdout, stderr);
             obs.attach_known_failure_details(CompletedFailureCapture {
                 group,
@@ -611,6 +611,14 @@ mod tests {
                 stderr,
             });
             serde_json::to_value(obs).unwrap()["fixtureDetail"].clone()
+        };
+        assert_eq!(
+            collect_raw(GROUP, false, None, &closed, &frame),
+            Value::Null
+        );
+        let collect = |group: &str, timed_out, signal, stdout: &str, stderr: &str| {
+            let terminal_stderr = format!("     Running synthetic-cross-wi-fixture\n{stderr}");
+            collect_raw(group, timed_out, signal, stdout, &terminal_stderr)
         };
         assert_eq!(
             collect(GROUP, false, None, &closed, &frame)["value"],
@@ -699,6 +707,55 @@ mod tests {
             let value: Value = serde_json::from_str(&wire).unwrap();
             assert_eq!(value["fixtureDetail"]["value"]["observer"], expected);
             assert!(!wire.contains(&binding));
+        }
+        let aggregate = "running 1 test\ntest result: ok.\nrunning 1 test\ntest result: FAILED.\n";
+        for (raw, boundary, wait, first) in [
+            (
+                "nonzero:745:101",
+                "returned_nonzero",
+                json!({"elapsedMs":745,"directExitCode":101}),
+                json!("exact_test_case"),
+            ),
+            (
+                "success:42:0",
+                "returned_success",
+                json!({"elapsedMs":42,"directExitCode":0}),
+                json!("after_direct_harness"),
+            ),
+            (
+                "without_code:5:-",
+                "returned_without_code",
+                json!({"elapsedMs":5,"directExitCode":null}),
+                Value::Null,
+            ),
+            ("nonzero:1:0", "withheld", Value::Null, Value::Null),
+            (
+                "nonzero:4294967296:101",
+                "withheld",
+                Value::Null,
+                Value::Null,
+            ),
+            ("nonzero:01:101", "withheld", Value::Null, Value::Null),
+            ("nonzero:1:101:opaque", "withheld", Value::Null, Value::Null),
+        ] {
+            let stderr = format!("{entry}{}", terminal(&binding, raw));
+            let mut observation = failure_observation(aggregate, &stderr);
+            observation.attach_known_failure_details(CompletedFailureCapture {
+                group,
+                reason: Some(GroupFailureReason::CommandFailed),
+                timed_out: false,
+                exit_code: Some(101),
+                signal: None,
+                stdout: aggregate,
+                stderr: &stderr,
+            });
+            observation.attach_owned_bin_observer(aggregate, &stderr, &binding);
+            let value = serde_json::to_value(observation).unwrap();
+            assert!(value["reportedFailedCase"].is_null());
+            let metrics = &value["fixtureDetail"]["value"];
+            assert_eq!(metrics["observer"], boundary);
+            assert_eq!(metrics["harnessWait"], wait);
+            assert_eq!(metrics["firstUnavailable"], first);
         }
     }
 

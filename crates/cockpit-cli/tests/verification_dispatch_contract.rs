@@ -173,6 +173,42 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(reply.stdout).unwrap()
 }
 
+fn observed_positive_output(
+    command: &mut Command,
+    case: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    let Some(case) = case.filter(|_| cfg!(all(target_os = "linux", target_arch = "aarch64")))
+    else {
+        return command.output();
+    };
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stderr().lock(),
+        format_args!("COCKPIT_DISPATCH_CHILD_V1:{case}:begin\n"),
+    );
+    let started = std::time::Instant::now();
+    let result = command.output();
+    let elapsed_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+    let code = result.as_ref().ok().and_then(|output| output.status.code());
+    let category = match &result {
+        Ok(output) if code == Some(0) && output.status.success() => "none",
+        Ok(output)
+            if code == Some(1)
+                && output.stderr.as_slice()
+                    == b"verification CI refused: native_architecture_unsupported\n" =>
+        {
+            "unsupported_native_arch"
+        }
+        Ok(_) => "unknown",
+        Err(_) => "output_io",
+    };
+    let exit = code.map_or_else(|| "-".into(), |code| code.to_string());
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stderr().lock(),
+        format_args!("COCKPIT_DISPATCH_CHILD_V1:{case}:end:{elapsed_ms}:{exit}:{category}\n"),
+    );
+    result
+}
+
 struct SiblingUnwind {
     scenario: usize,
     stage: &'static str,
@@ -264,7 +300,7 @@ fn real_dispatcher_requires_owner_main_exact_sha_and_native_case() {
         if let Some((key, value)) = overridden {
             cmd.env(key, value);
         }
-        let result = cmd.output().unwrap();
+        let result = observed_positive_output(&mut cmd, admitted.then_some("admit")).unwrap();
         phase.stage = match result.status.code() {
             Some(0) => "status_zero",
             Some(_) => "status_nonzero",
@@ -497,7 +533,8 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
         fs::create_dir(&output_dir).unwrap();
         let marker = output_dir.join("step-output");
         fs::write(&marker, "").unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_cockpit-verification-dispatch"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cockpit-verification-dispatch"));
+        command
             .arg("execute")
             .env("CONTROLLER_ROOT", &controller)
             .env("CANDIDATE_ROOT", &candidate)
@@ -528,9 +565,10 @@ fn real_dispatcher_executes_one_fixed_case_and_keeps_its_receipt_diagnostic() {
             .env("REQUEST_EXACT", exact)
             .env("GIT_INDEX_FILE", output_dir.join("wrong-index"))
             .env("GIT_DIR", output_dir.join("wrong-git-dir"))
-            .env("GIT_WORK_TREE", output_dir.join("wrong-git-root"))
-            .output()
-            .unwrap();
+            .env("GIT_WORK_TREE", output_dir.join("wrong-git-root"));
+        let output =
+            observed_positive_output(&mut command, (case_dir == "good").then_some("execute"))
+                .unwrap();
         (output, output_dir, fs::read_to_string(marker).unwrap())
     };
 

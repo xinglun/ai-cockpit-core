@@ -214,8 +214,98 @@ pub(crate) enum DispatchFailureRoster {
         stage: Option<DispatchStage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sibling: Option<DispatchSiblingFailure>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        positive_admit: Option<DispatchChildStep>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        positive_execute: Option<DispatchChildStep>,
     },
     Withheld(super::libtest::DispatchRosterRejection),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum DispatchChildStep {
+    Begin,
+    End {
+        elapsed_ms: u32,
+        exit_code: Option<u8>,
+        category: ChildErrorCategory,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ChildErrorCategory {
+    None,
+    UnsupportedNativeArch,
+    OutputIo,
+    Unknown,
+}
+
+impl DispatchChildStep {
+    fn valid(self) -> bool {
+        use ChildErrorCategory::*;
+        match self {
+            Self::Begin => true,
+            Self::End {
+                exit_code,
+                category,
+                ..
+            } => match category {
+                None => exit_code == Some(0),
+                UnsupportedNativeArch => exit_code == Some(1),
+                OutputIo => exit_code.is_none(),
+                Unknown => exit_code != Some(0),
+            },
+        }
+    }
+}
+
+fn dispatch_child_trace(stdout: &str, stderr: &str, case: &str) -> Option<DispatchChildStep> {
+    let prefix = format!("COCKPIT_DISPATCH_CHILD_V1:{case}:");
+    let begin = format!("{prefix}begin");
+    if !unique_marker(stdout, stderr, &begin).ok()?.is_empty() {
+        return None;
+    }
+    let end = format!("{prefix}end:");
+    let terminal = match unique_marker(stdout, stderr, &end) {
+        Ok(value) => value,
+        Err(MarkerRejection::Missing) => return Some(DispatchChildStep::Begin),
+        Err(_) => return None,
+    };
+    if stderr.lines().position(|line| line == begin)?
+        >= stderr.lines().position(|line| line.starts_with(&end))?
+    {
+        return None;
+    }
+    let (ms, rest) = terminal.split_once(':')?;
+    let (exit, raw_category) = rest.split_once(':')?;
+    let elapsed_ms: u32 = ms.parse().ok()?;
+    if elapsed_ms.to_string() != ms {
+        return None;
+    }
+    let exit_code = if exit == "-" {
+        None
+    } else {
+        let code: u8 = exit.parse().ok()?;
+        if code.to_string() != exit {
+            return None;
+        }
+        Some(code)
+    };
+    let category = match raw_category {
+        "none" => ChildErrorCategory::None,
+        "unsupported_native_arch" => ChildErrorCategory::UnsupportedNativeArch,
+        "output_io" => ChildErrorCategory::OutputIo,
+        "unknown" => ChildErrorCategory::Unknown,
+        _ => return None,
+    };
+    let step = DispatchChildStep::End {
+        elapsed_ms,
+        exit_code,
+        category,
+    };
+    step.valid().then_some(step)
 }
 
 fn dispatch_roster() -> Option<&'static [String]> {
@@ -284,6 +374,8 @@ impl DispatchFailureRoster {
                 mask,
                 stage,
                 sibling,
+                positive_admit,
+                positive_execute,
             } => {
                 (2..=4).contains(&count)
                     && count == mask.count_ones()
@@ -292,6 +384,16 @@ impl DispatchFailureRoster {
                     && sibling.is_none_or(|detail| {
                         detail.scenario_valid()
                             && dispatch_case_bit(roster, DISPATCH_SIBLING)
+                                .is_some_and(|bit| mask & bit != 0)
+                    })
+                    && positive_admit.is_none_or(|step| {
+                        step.valid()
+                            && dispatch_case_bit(roster, DISPATCH_SIBLING)
+                                .is_some_and(|bit| mask & bit != 0)
+                    })
+                    && positive_execute.is_none_or(|step| {
+                        step.valid()
+                            && dispatch_case_bit(roster, super::libtest::dispatch_assertion::CASE)
                                 .is_some_and(|bit| mask & bit != 0)
                     })
                     && (stage.is_none()
@@ -351,6 +453,12 @@ pub(super) fn inspect_dispatch_roster(
         mask,
         stage,
         sibling,
+        positive_admit: (mask & dispatch_case_bit(roster, DISPATCH_SIBLING)? != 0)
+            .then(|| dispatch_child_trace(stdout, stderr, "admit"))
+            .flatten(),
+        positive_execute: (mask & fixed != 0)
+            .then(|| dispatch_child_trace(stdout, stderr, "execute"))
+            .flatten(),
     })
 }
 
@@ -796,12 +904,34 @@ pub(in crate::workspace_package_runner) mod tests {
             .is_none()
         );
 
+        let child_steps = concat!(
+            "COCKPIT_DISPATCH_CHILD_V1:admit:begin\n",
+            "COCKPIT_DISPATCH_CHILD_V1:execute:begin\n",
+            "COCKPIT_DISPATCH_CHILD_V1:admit:end:24:1:unsupported_native_arch\n",
+        );
+        let stepped =
+            serde_json::to_value(inspect_dispatch_roster(&stdout, child_steps, first).unwrap())
+                .unwrap();
+        assert_eq!(
+            stepped["value"]["positive_admit"],
+            serde_json::json!({"phase":"end","elapsed_ms":24,"exit_code":1,"category":"unsupported_native_arch"})
+        );
+        assert_eq!(
+            stepped["value"]["positive_execute"],
+            serde_json::json!({"phase":"begin"})
+        );
+        let bad_exit =
+            child_steps.replace(":1:unsupported_native_arch", ":0:unsupported_native_arch");
+        assert!(dispatch_child_trace(&stdout, &bad_exit, "admit").is_none());
+
         let marker = format!("{PREFIX}dispatch:positive_receipt\n");
         let detail = DispatchFailureRoster::Confirmed {
             count: 2,
             mask,
             stage: Some(DispatchStage::PositiveReceipt),
             sibling: None,
+            positive_admit: None,
+            positive_execute: None,
         };
         assert_eq!(
             inspect_dispatch_roster(&stdout, &marker, first),
@@ -820,6 +950,8 @@ pub(in crate::workspace_package_runner) mod tests {
                     mask,
                     stage: None,
                     sibling: None,
+                    positive_admit: None,
+                    positive_execute: None,
                 })
             );
         }
@@ -831,6 +963,8 @@ pub(in crate::workspace_package_runner) mod tests {
                 mask,
                 stage: None,
                 sibling: None,
+                positive_admit: None,
+                positive_execute: None,
             })
         );
         let nested = stdout.replacen("opaque", "running 1 test\ntest nested ... FAILED", 1);
@@ -853,6 +987,8 @@ pub(in crate::workspace_package_runner) mod tests {
                 mask: different_mask,
                 stage: Some(DispatchStage::PositiveReceipt),
                 sibling: None,
+                positive_admit: None,
+                positive_execute: None,
             }
             .matches_case(
                 roster
@@ -861,6 +997,18 @@ pub(in crate::workspace_package_runner) mod tests {
                     .unwrap()
             )
         );
+        let mut missing_running = failure_observation(&stdout, &marker);
+        missing_running.attach_known_failure_details(CompletedFailureCapture {
+            group: GROUP,
+            reason: Some(GroupFailureReason::CommandFailed),
+            timed_out: false,
+            exit_code: Some(101),
+            signal: None,
+            stdout: &stdout,
+            stderr: &marker,
+        });
+        assert!(missing_running.dispatch_failure_roster.is_none());
+        let terminal_stderr = format!("     Running synthetic-dispatch-fixture\n{marker}");
         for (group, reason, timed_out, exit_code, signal, expected) in [
             (
                 GROUP,
@@ -911,7 +1059,7 @@ pub(in crate::workspace_package_runner) mod tests {
                 None,
             ),
         ] {
-            let mut observation = failure_observation(&stdout, &marker);
+            let mut observation = failure_observation(&stdout, &terminal_stderr);
             observation.attach_known_failure_details(CompletedFailureCapture {
                 group,
                 reason: Some(reason),
@@ -919,7 +1067,7 @@ pub(in crate::workspace_package_runner) mod tests {
                 exit_code,
                 signal,
                 stdout: &stdout,
-                stderr: &marker,
+                stderr: &terminal_stderr,
             });
             assert_eq!(observation.dispatch_failure_roster, expected);
             assert!(observation.fixture_failure_stage.is_none());

@@ -426,6 +426,38 @@ pub(crate) struct BinCaptureMarkers {
     libtest_footer: CaptureMarkerShape,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observer: Option<BinObserverBoundary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    harness_wait: Option<BinHarnessWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_unavailable: Option<BinUnknownBoundary>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BinHarnessWait {
+    elapsed_ms: u32,
+    direct_exit_code: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum BinUnknownBoundary {
+    ExactTestCase,
+    AfterDirectHarness,
+    DirectHarnessExit,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl BinHarnessWait {
+    fn matches(self, boundary: BinObserverBoundary) -> bool {
+        use BinObserverBoundary::*;
+        match (boundary, self.direct_exit_code) {
+            (ReturnedSuccess, Some(0)) => true,
+            (ReturnedNonzero, Some(n)) => n != 0,
+            (ReturnedWithoutCode | StatusIoUnknown, None) => true,
+            _ => false,
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -435,6 +467,23 @@ impl BinCaptureMarkers {
         matches!(self.running, Absent | OneUnverified | Multiple)
             && self.cargo_finished != OneUnverified
             && self.libtest_footer != OneUnverified
+            && self
+                .harness_wait
+                .is_none_or(|wait| self.observer.is_some_and(|s| wait.matches(s)))
+            && match self.first_unavailable {
+                None => true,
+                Some(BinUnknownBoundary::ExactTestCase) => {
+                    self.harness_wait.is_some()
+                        && self.observer == Some(BinObserverBoundary::ReturnedNonzero)
+                }
+                Some(BinUnknownBoundary::AfterDirectHarness) => {
+                    self.harness_wait.is_some()
+                        && self.observer == Some(BinObserverBoundary::ReturnedSuccess)
+                }
+                Some(BinUnknownBoundary::DirectHarnessExit) => {
+                    self.observer == Some(BinObserverBoundary::ReturnUnobserved)
+                }
+            }
     }
 }
 
@@ -451,7 +500,11 @@ pub(crate) enum BinObserverBoundary {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn bin_observer_boundary(stdout: &str, stderr: &str, invocation: &str) -> BinObserverBoundary {
+fn bin_observer_boundary(
+    stdout: &str,
+    stderr: &str,
+    invocation: &str,
+) -> (BinObserverBoundary, Option<BinHarnessWait>) {
     use crate::process_observer_test_runner::{BIN_OBSERVER_PREFIX, valid_bin_invocation};
     use BinObserverBoundary::*;
     if !valid_bin_invocation(invocation)
@@ -459,28 +512,61 @@ fn bin_observer_boundary(stdout: &str, stderr: &str, invocation: &str) -> BinObs
             .lines()
             .any(|row| row.starts_with(BIN_OBSERVER_PREFIX))
     {
-        return Withheld;
+        return (Withheld, None);
     }
     let mut lines = stderr
         .split_inclusive('\n')
         .filter_map(|row| row.strip_prefix(BIN_OBSERVER_PREFIX));
     let Some(start) = lines.next() else {
-        return Missing;
+        return (Missing, None);
     };
     if bin_observer_event(start, invocation) != Some("enter") {
-        return Withheld;
+        return (Withheld, None);
     }
     match (lines.next(), lines.next()) {
-        (None, None) => ReturnUnobserved,
-        (Some(row), None) => match bin_observer_event(row, invocation) {
-            Some("success") => ReturnedSuccess,
-            Some("nonzero") => ReturnedNonzero,
-            Some("without_code") => ReturnedWithoutCode,
-            Some("status_io") => StatusIoUnknown,
-            _ => Withheld,
-        },
-        _ => Withheld,
+        (None, None) => (ReturnUnobserved, None),
+        (Some(row), None) => bin_observer_event(row, invocation)
+            .and_then(bin_observer_return)
+            .unwrap_or((Withheld, None)),
+        _ => (Withheld, None),
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn bin_observer_return(row: &str) -> Option<(BinObserverBoundary, Option<BinHarnessWait>)> {
+    use BinObserverBoundary::*;
+    let (state, detail) = row
+        .split_once(':')
+        .map_or((row, None), |(a, b)| (a, Some(b)));
+    let boundary = match state {
+        "success" => ReturnedSuccess,
+        "nonzero" => ReturnedNonzero,
+        "without_code" => ReturnedWithoutCode,
+        "status_io" => StatusIoUnknown,
+        _ => return None,
+    };
+    let Some(detail) = detail else {
+        return Some((boundary, None));
+    };
+    let (duration, code) = detail.split_once(':')?;
+    let elapsed_ms = duration.parse::<u32>().ok()?;
+    if elapsed_ms.to_string() != duration {
+        return None;
+    }
+    let direct_exit_code = if code == "-" {
+        None
+    } else {
+        let code_number = code.parse::<u8>().ok()?;
+        if code_number.to_string() != code {
+            return None;
+        }
+        Some(code_number)
+    };
+    let wait = BinHarnessWait {
+        elapsed_ms,
+        direct_exit_code,
+    };
+    wait.matches(boundary).then_some((boundary, Some(wait)))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -523,6 +609,8 @@ fn bin_capture_markers(stdout: &str, stderr: &str) -> BinCaptureMarkers {
     };
     BinCaptureMarkers {
         observer: None,
+        harness_wait: None,
+        first_unavailable: None,
         cargo_finished: marker_shape(lines().filter_map(|line| {
             finished_profile(line.trim_start()).then(|| {
                 duration_marker_shape(
@@ -685,7 +773,23 @@ impl FailedTestObservation {
         if let Some(fixture_assertion::FixtureDetail::BinCaptureMarkers(markers)) =
             &mut self.fixture_detail
         {
-            markers.observer = Some(bin_observer_boundary(stdout, stderr, invocation));
+            let (boundary, wait) = bin_observer_boundary(stdout, stderr, invocation);
+            markers.observer = Some(boundary);
+            markers.harness_wait = wait;
+            markers.first_unavailable = match boundary {
+                BinObserverBoundary::ReturnedNonzero
+                    if wait.is_some() && self.reported_failed_case.is_none() =>
+                {
+                    Some(BinUnknownBoundary::ExactTestCase)
+                }
+                BinObserverBoundary::ReturnedSuccess if wait.is_some() => {
+                    Some(BinUnknownBoundary::AfterDirectHarness)
+                }
+                BinObserverBoundary::ReturnUnobserved => {
+                    Some(BinUnknownBoundary::DirectHarnessExit)
+                }
+                _ => None,
+            };
         }
     }
 

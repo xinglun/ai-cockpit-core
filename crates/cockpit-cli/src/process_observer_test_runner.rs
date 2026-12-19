@@ -238,6 +238,8 @@ fn run_observed_child(command: &mut Command, test_executable: &std::ffi::OsStr) 
     if let Some(invocation) = &invocation {
         observer_frame(invocation, "enter");
     }
+    #[cfg(any(target_os = "linux", test))]
+    let started = invocation.as_ref().map(|_| std::time::Instant::now());
     let observed = command.status();
     #[cfg(any(target_os = "linux", test))]
     if let Some(invocation) = &invocation {
@@ -247,7 +249,15 @@ fn run_observed_child(command: &mut Command, test_executable: &std::ffi::OsStr) 
             Ok(_) => "without_code",
             Err(_) => "status_io",
         };
-        observer_frame(invocation, event);
+        if let Some(started) = started {
+            let elapsed_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            let code = observed
+                .as_ref()
+                .ok()
+                .and_then(std::process::ExitStatus::code);
+            let code = code.map_or_else(|| "-".into(), |n| n.to_string());
+            observer_frame(invocation, &format!("{event}:{elapsed_ms}:{code}"));
+        }
     }
     match observed {
         Ok(status) => process_exit_code(status),
