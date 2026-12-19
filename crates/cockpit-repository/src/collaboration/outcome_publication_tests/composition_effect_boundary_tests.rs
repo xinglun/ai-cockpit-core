@@ -265,6 +265,80 @@ fn unknown_only_prepare_refuses_before_launching_supervisor() {
     }
 }
 
+fn report_composition_drift_admission_failure(phase: &str, error: &str) {
+    use std::io::Write as _;
+
+    if std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref() != Some(std::ffi::OsStr::new("v1"))
+    {
+        return;
+    }
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "{}",
+        composition_drift_admission_failure_frame(phase, error),
+    );
+}
+
+fn composition_drift_admission_failure_frame(phase: &str, error: &str) -> String {
+    #[derive(Debug)]
+    enum ErrorKind {
+        AdmissionIo,
+        AdmissionInvalidRecord,
+        AdmissionOther,
+        NotAdmitted,
+        IdentityChanged,
+        IdentityObservation,
+        BudgetExhausted,
+        CoordinationIo,
+        CoordinationOther,
+    }
+    const RECOVERY: &str = "coordination record requires recovery: ";
+    const ADMISSION: &str = "composition process-start admission failed: ";
+    const IO: &str = "coordination store I/O failed at ";
+    let phase = match phase {
+        "initial" => "initial",
+        "record" => "record",
+        "post_record" => "post_record",
+        "pending" => "pending",
+        "before_identity" => "before_identity",
+        "identity" => "identity",
+        "final_clock" => "final_clock",
+        _ => "unobserved",
+    };
+    let kind = if let Some(error) = error.strip_prefix(RECOVERY) {
+        if let Some(inner) = error.strip_prefix(ADMISSION) {
+            if inner.starts_with(IO) {
+                ErrorKind::AdmissionIo
+            } else if inner.starts_with("coordination record at ")
+                && inner.contains(" is malformed: ")
+            {
+                ErrorKind::AdmissionInvalidRecord
+            } else {
+                ErrorKind::AdmissionOther
+            }
+        } else if error.starts_with("composition process start is not admitted: ") {
+            ErrorKind::NotAdmitted
+        } else if error.starts_with("composition identity changed before process start: ") {
+            ErrorKind::IdentityChanged
+        } else if error
+            == "composition process-start observation budget exhausted; recheck Outcome before retrying"
+        {
+            ErrorKind::BudgetExhausted
+        } else if phase == "identity" {
+            ErrorKind::IdentityObservation
+        } else {
+            ErrorKind::CoordinationOther
+        }
+    } else if error.starts_with(IO) {
+        ErrorKind::CoordinationIo
+    } else {
+        ErrorKind::CoordinationOther
+    };
+    format!(
+        "cockpit_mac_case_v1 CompositionDrift Iteration(1) CurrentAdmissionFailure classified {phase}:{kind:?}"
+    )
+}
+
 #[test]
 fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads() {
     let trace = Trace::new(Case::CompositionDrift, Role::Parent);
@@ -444,6 +518,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             [&provider, &consumer, &unrelated],
         )
         .unwrap();
+        PHASE.set("");
         CASE.set(case);
         PATHS.set(Some(ScenarioPaths {
             provider: provider_path,
@@ -494,6 +569,10 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         boundary.enter(Stage::Postcheck);
         let observations = OBSERVATIONS.with_borrow(Clone::clone);
         if case == "current" {
+            if let Err(error) = &result {
+                let phase = PHASE.get();
+                report_composition_drift_admission_failure(phase, error);
+            }
             assert!(result.is_ok(), "{case}: {result:?}");
             assert_eq!(effects, 1);
             for phase in ["initial", "post_record", "identity"] {
