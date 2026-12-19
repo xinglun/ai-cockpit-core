@@ -758,7 +758,7 @@ fn has_python_or_shell_shebang(repository: &Path, object_id: &str) -> Result<boo
         .context("drain Git blob reader")?;
     if !prepolicy::pair(
         35,
-        |r| match r {
+        |r: &std::io::Result<std::process::ExitStatus>| match r {
             Ok(s) if s.success() => "ok",
             Ok(s) if s.code().is_some() => "nonzero",
             Ok(_) => "no_exit_code",

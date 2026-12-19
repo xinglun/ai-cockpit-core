@@ -46,9 +46,8 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     };
     let output = super::private_prepolicy_trace::pair(
         step,
-        |r| match r {
-            Ok(out) if !out.success && out.exit_code.is_some() => "nonzero",
-            Ok(out) if !out.success => "no_exit_code",
+        |r: &Result<cockpit_git::BoundedGitOutput, cockpit_git::GitError>| match r {
+            Ok(out) if !out.success => "error",
             _ => super::private_prepolicy_trace::git(r),
         },
         || cockpit_git::observation_output(command),
