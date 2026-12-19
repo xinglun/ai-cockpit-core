@@ -2186,6 +2186,52 @@ fn parse_required_check_identity(check: &str) -> Option<(String, Vec<String>)> {
     Some((program, args))
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum CompositionIdentityTestStep {
+    InspectCollaboration,
+    DiscoverWorktree,
+    ObserveCommonDir,
+    ReadContract,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_COMPOSITION_IDENTITY_STEP: std::cell::Cell<Option<fn(CompositionIdentityTestStep, &'static str)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn observe_composition_identity_test_step<T, E>(
+    step: CompositionIdentityTestStep,
+    operation: impl FnOnce() -> Result<T, E>,
+    classify_error: impl FnOnce(&E) -> &'static str,
+) -> Result<T, E> {
+    let observe = TEST_COMPOSITION_IDENTITY_STEP.get();
+    if let Some(observe) = observe {
+        observe(step, "entered");
+    }
+    let result = operation();
+    if let Some(observe) = observe {
+        observe(
+            step,
+            match &result {
+                Ok(_) => "ok",
+                Err(error) => classify_error(error),
+            },
+        );
+    }
+    result
+}
+
+#[cfg(test)]
+fn classify_identity_test_git_error(error: &cockpit_git::GitError) -> &'static str {
+    match error {
+        cockpit_git::GitError::CommandTimeout { .. } => "git_timeout",
+        _ => "git_other",
+    }
+}
+
 fn verify_composition_identity(
     store: &CoordinationStore,
     work_item_id: &str,
@@ -2193,7 +2239,27 @@ fn verify_composition_identity(
     input: &mut CompositionInput,
     expected_scope: Option<&CompositionRegisteredScope>,
 ) -> Result<Vec<String>, CoordinationError> {
-    let inspection = store.inspect_collaboration()?;
+    macro_rules! observed {
+        ($step:ident, $operation:expr, $classify:expr) => {{
+            #[cfg(test)]
+            {
+                observe_composition_identity_test_step(
+                    CompositionIdentityTestStep::$step,
+                    || $operation,
+                    $classify,
+                )
+            }
+            #[cfg(not(test))]
+            {
+                $operation
+            }
+        }};
+    }
+    let inspection = observed!(
+        InspectCollaboration,
+        store.inspect_collaboration(),
+        |_| "coord"
+    )?;
     let mut blockers = inspection
         .unknowns
         .into_iter()
@@ -2253,17 +2319,26 @@ fn verify_composition_identity(
         }
         Some(_) => {}
     }
-    let execution_git = GitRepository::discover(&input.repository_root).map_err(|error| {
+    let execution_git = observed!(
+        DiscoverWorktree,
+        GitRepository::discover(&input.repository_root),
+        classify_identity_test_git_error
+    )
+    .map_err(|error| {
         CoordinationError::RecoveryRequired(format!(
             "composition_repository_unknown: discover worktree: {error}"
         ))
     })?;
-    let actual_common =
-        GitRepository::observe_worktree_common_dir(execution_git.root()).map_err(|error| {
-            CoordinationError::RecoveryRequired(format!(
-                "composition_repository_unknown: observe common directory: {error}"
-            ))
-        })?;
+    let actual_common = observed!(
+        ObserveCommonDir,
+        GitRepository::observe_worktree_common_dir(execution_git.root()),
+        classify_identity_test_git_error
+    )
+    .map_err(|error| {
+        CoordinationError::RecoveryRequired(format!(
+            "composition_repository_unknown: observe common directory: {error}"
+        ))
+    })?;
     if actual_common != store.git_common_dir() {
         blockers.push("composition_repository_common_directory_mismatch".into());
     }
@@ -2346,7 +2421,11 @@ fn verify_composition_identity(
         let Some(participant) = registrations.get(participant_id) else {
             continue;
         };
-        let contract = read_registered_contract(participant)?;
+        let contract = observed!(
+            ReadContract,
+            read_registered_contract(participant),
+            |_| "coord"
+        )?;
         let explicit_required_checks = contract
             .verification
             .iter()

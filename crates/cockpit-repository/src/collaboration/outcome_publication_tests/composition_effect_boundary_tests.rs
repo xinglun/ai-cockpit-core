@@ -265,18 +265,22 @@ fn unknown_only_prepare_refuses_before_launching_supervisor() {
     }
 }
 
-fn report_composition_drift_admission_failure(phase: &str, error: &str) {
+fn report_composition_drift_admission_failure(
+    phase: &str,
+    error: &str,
+    timing: CurrentAdmissionTiming,
+) {
     use std::io::Write as _;
 
     if std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref() != Some(std::ffi::OsStr::new("v1"))
     {
         return;
     }
-    let _ = writeln!(
-        std::io::stderr().lock(),
-        "{}",
-        composition_drift_admission_failure_frame(phase, error),
-    );
+    let frame = composition_drift_admission_failure_frame(phase, error);
+    let _ = writeln!(std::io::stderr().lock(), "{frame}");
+    if frame.ends_with(" identity:IdentityObservation") {
+        report_composition_admission_timing(timing.finish());
+    }
 }
 
 fn composition_drift_admission_failure_frame(phase: &str, error: &str) -> String {
@@ -479,16 +483,28 @@ impl CurrentAdmissionTiming {
     }
 }
 
-fn report_composition_admission_timing(data: ([u16; 7], &'static str)) {
+fn report_composition_admission_timing(data: Option<([u16; 7], &'static str)>) {
     use std::io::Write;
     if std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref() != Some(std::ffi::OsStr::new("v1"))
     {
         return;
     }
-    let ([a, b, c, d, e, f, g], topology) = data;
+    let value = match data {
+        Some(([a, b, c, d, e, f, g], topology)) => {
+            format!("{a}:{b}:{c}:{d}:{e}:{f}:{g}:{topology}")
+        }
+        None => "incomplete".to_owned(),
+    };
     let _ = writeln!(
         std::io::stderr().lock(),
-        "cockpit_mac_case_v1 CompositionDrift Iteration(1) AdmissionBudget classified {a}:{b}:{c}:{d}:{e}:{f}:{g}:{topology}"
+        "cockpit_mac_case_v1 CompositionDrift Iteration(1) AdmissionBudget classified {value}"
+    );
+}
+
+fn write_composition_identity_substep(mut output: impl std::io::Write, ordinal: u8, outcome: &str) {
+    let _ = writeln!(
+        output,
+        "cockpit_mac_case_v1 CompositionDrift Iteration(1) IdentitySubstep {outcome} {ordinal}"
     );
 }
 
@@ -511,6 +527,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         static IDENTITY_BLOCKERS: Cell<Option<(u64, &'static str, &'static str)>> =
             const { Cell::new(None) };
         static IDENTITY_ENTRY: Cell<&'static str> = const { Cell::new("unobserved") };
+        static CONTRACT_ORDINAL: Cell<u8> = const { Cell::new(3) };
         static CURRENT_TIMING: Cell<CurrentAdmissionTiming> = const { Cell::new(CurrentAdmissionTiming::EMPTY) };
         static PATHS: RefCell<Option<ScenarioPaths>> = const { RefCell::new(None) };
         static OBSERVATIONS: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
@@ -539,6 +556,29 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             IDENTITY_ENTRY.get(),
             exit,
         )));
+    }
+    fn observe_identity_substep(
+        step: crate::collaboration::CompositionIdentityTestStep,
+        outcome: &'static str,
+    ) {
+        use crate::collaboration::CompositionIdentityTestStep::*;
+        if CASE.get() != "current" || PHASE.get() != "identity" {
+            return;
+        }
+        let ordinal = match step {
+            InspectCollaboration => 1,
+            DiscoverWorktree => 2,
+            ObserveCommonDir => 3,
+            ReadContract => {
+                if outcome == "entered" {
+                    CONTRACT_ORDINAL.set(CONTRACT_ORDINAL.get().saturating_add(1));
+                }
+                CONTRACT_ORDINAL.get()
+            }
+        };
+        if ordinal <= 5 {
+            write_composition_identity_substep(std::io::stderr().lock(), ordinal, outcome);
+        }
     }
     fn observe_consumer_topology_error(id: &str, error: &cockpit_git::GitError) {
         if id == "WI-CONSUMER" && CASE.get() == "current" && PHASE.get() == "identity" {
@@ -733,6 +773,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         IDENTITY_BLOCKERS.set(None);
         IDENTITY_ENTRY.set("unobserved");
         CURRENT_TIMING.set(CurrentAdmissionTiming::EMPTY);
+        CONTRACT_ORDINAL.set(3);
         CASE.set(case);
         PATHS.set(Some(ScenarioPaths {
             provider: provider_path,
@@ -743,6 +784,12 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         crate::coordination_store::TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER
             .set((case == "current").then_some(observe_consumer_topology_error));
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(Some(observe_stage));
+        crate::collaboration::TEST_COMPOSITION_IDENTITY_STEP.set(
+            (case == "current"
+                && std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref()
+                    == Some(std::ffi::OsStr::new("v1")))
+            .then_some(observe_identity_substep),
+        );
         crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS
             .set((case == "current").then_some(observe_identity_blockers));
         let mut effects = 0;
@@ -778,6 +825,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS.set(None);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(None);
         crate::coordination_store::TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER.set(None);
+        crate::collaboration::TEST_COMPOSITION_IDENTITY_STEP.set(None);
         if case == "current" {
             let mut trace = CURRENT_TIMING.get();
             trace.sample(6, Instant::now());
@@ -796,13 +844,13 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         if case == "current" {
             if let Err(error) = &result {
                 let phase = PHASE.get();
-                report_composition_drift_admission_failure(phase, error);
+                report_composition_drift_admission_failure(phase, error, CURRENT_TIMING.get());
             }
             if let Some((mask, entry, exit)) = IDENTITY_BLOCKERS.get() {
                 report_composition_identity_blockers(mask, entry, exit);
                 if mask != 0 && result.is_err() {
                     if let Some(data) = CURRENT_TIMING.get().finish() {
-                        report_composition_admission_timing(data);
+                        report_composition_admission_timing(Some(data));
                     }
                 }
             }
