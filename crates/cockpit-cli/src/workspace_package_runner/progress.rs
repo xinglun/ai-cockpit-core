@@ -53,14 +53,32 @@ pub(crate) fn publish_owned_snapshot(
     reporting_source: &Path,
     revision: &str,
 ) -> anyhow::Result<bool> {
-    use anyhow::{Context, ensure};
-    const MAX_DIAGNOSTIC_BYTES: u64 = 256 * 1024;
+    use anyhow::ensure;
     ensure!(
         private_source != reporting_source,
         "ordinary Workspace diagnostics require distinct sources"
     );
-    let Some(file) = open_owned_snapshot(private_source)? else {
+    let Some(snapshot) = read_owned_snapshot(private_source, revision)? else {
         return Ok(false);
+    };
+    let destination =
+        crate::local_repository_gates::resolve_target_output(reporting_source, Path::new(PATH))?;
+    crate::local_repository_gates::write_json_atomically(
+        &destination,
+        &serde_json::to_value(snapshot)?,
+    )?;
+    Ok(true)
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn read_owned_snapshot(
+    private_source: &Path,
+    revision: &str,
+) -> anyhow::Result<Option<OwnedProgressSnapshot>> {
+    use anyhow::{Context, ensure};
+    const MAX_DIAGNOSTIC_BYTES: u64 = 256 * 1024;
+    let Some(file) = open_owned_snapshot(private_source)? else {
+        return Ok(None);
     };
     let metadata = file.metadata()?;
     ensure!(
@@ -125,13 +143,42 @@ pub(crate) fn publish_owned_snapshot(
             }),
         "owned Workspace progress did not match its bounded diagnostic contract"
     );
-    let destination =
-        crate::local_repository_gates::resolve_target_output(reporting_source, Path::new(PATH))?;
-    crate::local_repository_gates::write_json_atomically(
-        &destination,
-        &serde_json::to_value(snapshot)?,
-    )?;
-    Ok(true)
+    Ok(Some(snapshot))
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) fn summarize_owned_snapshot(
+    source: &Path,
+    revision: &str,
+) -> anyhow::Result<serde_json::Value> {
+    let Some(sample) = read_owned_snapshot(source, revision)? else {
+        return Ok(serde_json::json!({"state": "not_available"}));
+    };
+    let mut unobserved = Vec::new();
+    let mut running = Vec::new();
+    let mut stopped = Vec::new();
+    for (id, row) in sample.groups {
+        match row.phase {
+            GroupPhase::NotStarted => unobserved.push(id),
+            GroupPhase::Running => running.push((id, row.started_at_ms)),
+            GroupPhase::Stopped => stopped.push((row.duration_ms, id)),
+        }
+    }
+    anyhow::ensure!(
+        running.len() <= 3 && sample.sampled_at_ms <= 2_800_000,
+        "invalid Workspace sample boundary"
+    );
+    stopped.sort_unstable_by(|a, b| b.cmp(a));
+    let counts = (unobserved.len(), running.len(), stopped.len());
+    unobserved.truncate(24);
+    stopped.truncate(16);
+    Ok(serde_json::json!({
+        "state": "available", "sampledMs": sample.sampled_at_ms,
+        "planned": counts.0 + counts.1 + counts.2, "running": running,
+        "notObservedStarted": unobserved, "notObservedStartedCount": counts.0,
+        "stoppedAtSample": stopped, "stoppedAtSampleCount": counts.2,
+        "cutoffRelation": "unknown", "outcome": "unknown"
+    }))
 }
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -710,6 +757,12 @@ mod tests {
         assert_eq!(report["groups"][group]["phase"], "running");
         assert_eq!(report["groups"][group]["startedAtMs"], 123);
         assert!(!destination.join(COVERAGE_PATH).exists());
+        let sample = summarize_owned_snapshot(&source, &revision).unwrap();
+        assert_eq!(sample["running"], serde_json::json!([[group, 123]]));
+        assert_eq!(sample["cutoffRelation"], "unknown");
+        assert_eq!(sample["outcome"], "unknown");
+        assert!(summarize_owned_snapshot(&source, &"2".repeat(40)).is_err());
+
         assert!(publish_owned_snapshot(&source, &destination, &"2".repeat(40)).is_err());
         for (key, replacement) in [
             ("complete", serde_json::json!(true)),
