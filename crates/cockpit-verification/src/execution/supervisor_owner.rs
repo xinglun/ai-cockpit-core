@@ -19,7 +19,14 @@ pub(super) fn execute_supervised_captured(
     supervisor: &VerificationSupervisorLaunch,
 ) -> ExecutionOutcome {
     #[cfg(target_os = "linux")]
+    use crate::workspace_trace::WorkspaceTrace;
+    #[cfg(target_os = "linux")]
     use crate::workspace_trace::{Phase, Status};
+    #[cfg(target_os = "linux")]
+    let trace = supervisor
+        .workspace_trace
+        .as_ref()
+        .map(|t| (t, command.id.as_str()));
     #[cfg(target_os = "linux")]
     let observe = |phase, status| {
         if let Some(trace) = &supervisor.workspace_trace {
@@ -155,7 +162,13 @@ pub(super) fn execute_supervised_captured(
                 Option::is_some
             );
             join_startup_reader(&mut startup_reader);
-            let mut outcome = match ExecutionOutcome::try_from(*wire) {
+            #[cfg(target_os = "linux")]
+            let decoded = WorkspaceTrace::owner_step(trace, Phase::OutcomeValidation, || {
+                ExecutionOutcome::try_from(*wire)
+            });
+            #[cfg(not(target_os = "linux"))]
+            let decoded = ExecutionOutcome::try_from(*wire);
+            let mut outcome = match decoded {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     return failed_cleanup_uncertain_outcome(
@@ -434,10 +447,20 @@ pub(super) fn execute_supervised_captured(
         Err(error)
     } else if worker_status.is_some() || retained_owner {
         match message_receiver.as_ref() {
-            Some(receiver) => receiver
-                .recv_timeout(response_timeout)
-                .map_err(|error| format!("read verification supervisor outcome: {error}"))
-                .and_then(|message| message),
+            Some(receiver) => {
+                let read = || {
+                    receiver
+                        .recv_timeout(response_timeout)
+                        .map_err(|error| format!("read verification supervisor outcome: {error}"))
+                        .and_then(|message| message)
+                };
+                #[cfg(target_os = "linux")]
+                #[cfg(target_os = "linux")]
+                let result = WorkspaceTrace::owner_step(trace, Phase::OutcomeRead, read);
+                #[cfg(not(target_os = "linux"))]
+                let result = read();
+                result
+            }
             None => Err("verification supervisor message channel is unavailable".into()),
         }
     } else {
@@ -448,7 +471,13 @@ pub(super) fn execute_supervised_captured(
         observer.and_then(|observer| observer(&command.id, target_id, false).err());
     let mut outcome = match response {
         Ok(VerificationSupervisorMessage::Outcome { outcome }) => {
-            match ExecutionOutcome::try_from(*outcome) {
+            #[cfg(target_os = "linux")]
+            let decoded = WorkspaceTrace::owner_step(trace, Phase::OutcomeValidation, || {
+                ExecutionOutcome::try_from(*outcome)
+            });
+            #[cfg(not(target_os = "linux"))]
+            let decoded = ExecutionOutcome::try_from(*outcome);
+            match decoded {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     return failed_cleanup_uncertain_outcome(
@@ -606,6 +635,17 @@ pub(super) fn spawn_verification_supervisor(
     {
         return Err("verification supervisor owner deadline expired before spawn".into());
     }
+    #[cfg(target_os = "linux")]
+    {
+        use crate::workspace_trace::fixed_worker::SENTINEL;
+        process.env_remove(SENTINEL);
+        if let Some(file) = supervisor.workspace_trace.as_ref().and_then(|trace| {
+            let (slot, ordinal) = supervisor.workspace_worker_slot?;
+            trace.slot_file(slot, ordinal, &command.id)
+        }) {
+            process.env(SENTINEL, "1").stdout(Stdio::from(file));
+        }
+    }
     let mut child = process
         .spawn()
         .map_err(|error| format!("spawn verification supervisor: {error}"))?;
@@ -663,6 +703,11 @@ pub(super) fn spawn_verification_supervisor(
         &request_bytes,
         &receiver,
         startup_deadline,
+        #[cfg(target_os = "linux")]
+        supervisor
+            .workspace_trace
+            .as_ref()
+            .map(|t| (t, command.id.as_str())),
     ) {
         Ok(message) => message,
         Err(VerificationSupervisorStartupError::Request(error)) => {
@@ -779,6 +824,8 @@ pub(super) fn exchange_verification_supervisor_startup(
         request_bytes,
         receiver,
         Instant::now() + startup_timeout,
+        #[cfg(target_os = "linux")]
+        None,
     )
 }
 
@@ -787,6 +834,7 @@ fn exchange_verification_supervisor_startup_until(
     request_bytes: &[u8],
     receiver: &VerificationSupervisorMessages,
     deadline: Instant,
+    #[cfg(target_os = "linux")] diagnostic: Option<(&crate::workspace_trace::WorkspaceTrace, &str)>,
 ) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
     exchange_verification_supervisor_startup_until_with_writer(
         |_deadline| match stdin {
@@ -803,6 +851,8 @@ fn exchange_verification_supervisor_startup_until(
         },
         receiver,
         deadline,
+        #[cfg(target_os = "linux")]
+        diagnostic,
     )
 }
 
@@ -816,6 +866,8 @@ pub(super) fn exchange_verification_supervisor_startup_with_writer(
         write_request,
         receiver,
         Instant::now() + startup_timeout,
+        #[cfg(target_os = "linux")]
+        None,
     )
 }
 
@@ -823,23 +875,37 @@ fn exchange_verification_supervisor_startup_until_with_writer(
     write_request: impl FnOnce(Instant) -> std::io::Result<()>,
     receiver: &VerificationSupervisorMessages,
     deadline: Instant,
+    #[cfg(target_os = "linux")] diagnostic: Option<(&crate::workspace_trace::WorkspaceTrace, &str)>,
 ) -> Result<VerificationSupervisorMessage, VerificationSupervisorStartupError> {
     if Instant::now() >= deadline {
         return Err(VerificationSupervisorStartupError::Receive(
             mpsc::RecvTimeoutError::Timeout,
         ));
     }
-    write_request(deadline).map_err(VerificationSupervisorStartupError::Request)?;
+    #[cfg(target_os = "linux")]
+    use crate::workspace_trace::{Phase, WorkspaceTrace};
+    let write = || write_request(deadline).map_err(VerificationSupervisorStartupError::Request);
+    #[cfg(target_os = "linux")]
+    WorkspaceTrace::owner_step(diagnostic, Phase::RequestWrite, write)?;
+    #[cfg(not(target_os = "linux"))]
+    write()?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(VerificationSupervisorStartupError::Receive(
             mpsc::RecvTimeoutError::Timeout,
         ));
     }
-    receiver
-        .recv_timeout(remaining)
-        .map_err(VerificationSupervisorStartupError::Receive)?
-        .map_err(VerificationSupervisorStartupError::Message)
+    let read = || {
+        receiver
+            .recv_timeout(remaining)
+            .map_err(VerificationSupervisorStartupError::Receive)?
+            .map_err(VerificationSupervisorStartupError::Message)
+    };
+    #[cfg(target_os = "linux")]
+    let result = WorkspaceTrace::owner_step(diagnostic, Phase::StartupResponse, read);
+    #[cfg(not(target_os = "linux"))]
+    let result = read();
+    result
 }
 
 #[cfg(unix)]

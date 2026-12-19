@@ -537,6 +537,8 @@ pub(super) fn execute_captured(
         None,
         None,
         None,
+        #[cfg(target_os = "linux")]
+        None,
         ExecutionCleanupScope {
             retained_child: None,
             managed_linux_cleanup: false,
@@ -551,6 +553,7 @@ pub(super) fn execute_captured_inner(
     cancellation: Option<&AtomicBool>,
     mut on_started: Option<&mut dyn FnMut(u32) -> Result<(), String>>,
     task_output_capture: Option<&SupervisorTaskOutputCapture>,
+    #[cfg(target_os = "linux")] diagnostic: Option<&crate::workspace_trace::fixed_worker::Trace>,
     cleanup_scope: ExecutionCleanupScope<'_>,
 ) -> ExecutionOutcome {
     let ExecutionCleanupScope {
@@ -565,10 +568,20 @@ pub(super) fn execute_captured_inner(
     let timeout_seconds = command.timeout_seconds;
     let timeout = command.timeout();
     let deadline_ms = unix_epoch_millis().saturating_add(timeout.as_nanos().div_ceil(1_000_000));
+    #[cfg(target_os = "linux")]
+    let mark = |op, status| {
+        if let Some(t) = diagnostic {
+            t.event(op, status);
+        }
+    };
+    #[cfg(target_os = "linux")]
+    mark(7, None);
     let mut prepared_task_capture = match task_output_capture {
         Some(config) => match prepare_task_output_capture(config, &command.id) {
             Ok(prepared) => Some(prepared),
             Err(error) => {
+                #[cfg(target_os = "linux")]
+                mark(7, Some("error"));
                 return task_capture_setup_failed_outcome(
                     started,
                     timeout_seconds,
@@ -583,6 +596,7 @@ pub(super) fn execute_captured_inner(
     #[cfg(target_os = "linux")]
     let private_stdin = if let Some(input) = &command.private_input {
         if cancellation.is_none() || !managed_linux_cleanup {
+            mark(7, Some("error"));
             let mut outcome = observer_failed_outcome(
                 started,
                 timeout_seconds,
@@ -596,6 +610,7 @@ pub(super) fn execute_captured_inner(
         match sealed_private_stdin(input.as_bytes()) {
             Ok(input) => Some(input),
             Err(error) => {
+                mark(7, Some("error"));
                 let mut outcome = observer_failed_outcome(
                     started,
                     timeout_seconds,
@@ -641,11 +656,24 @@ pub(super) fn execute_captured_inner(
         use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
         process.creation_flags(CREATE_SUSPENDED);
     }
+    #[cfg(target_os = "linux")]
+    if managed_linux_cleanup
+        && std::env::var_os(crate::workspace_trace::fixed_worker::SENTINEL).is_some()
+    {
+        process.env_remove(crate::workspace_trace::fixed_worker::SENTINEL);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        mark(7, Some("ok"));
+        mark(8, None);
+    }
     let mut spawn = || process.spawn().map_err(|error| error.to_string());
     let child = match process_start_gate {
         Some(gate) => gate(&command.id, &mut spawn),
         None => spawn(),
     };
+    #[cfg(target_os = "linux")]
+    mark(8, Some(if child.is_ok() { "ok" } else { "error" }));
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
@@ -750,13 +778,21 @@ pub(super) fn execute_captured_inner(
     if let Some(on_started) = on_started.as_mut()
         && let Err(error) = on_started(child_id)
     {
+        #[cfg(target_os = "linux")]
+        mark(19, None);
         let identity_confirmed =
             terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+        #[cfg(target_os = "linux")]
+        mark(19, Some("returned"));
         #[cfg(target_os = "macos")]
         let direct_reaped =
             mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic).is_some();
+        #[cfg(target_os = "linux")]
+        mark(20, None);
         #[cfg(not(target_os = "macos"))]
         let direct_reaped = reap_fallback_child(&mut child).is_some();
+        #[cfg(target_os = "linux")]
+        mark(20, Some(if direct_reaped { "status" } else { "unknown" }));
         #[cfg(windows)]
         drop(process_tree);
         #[cfg(target_os = "macos")]
@@ -793,13 +829,21 @@ pub(super) fn execute_captured_inner(
     if let Some(observer) = observer
         && let Err(error) = observer(&command.id, child_id, true)
     {
+        #[cfg(target_os = "linux")]
+        mark(19, None);
         let identity_confirmed =
             terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+        #[cfg(target_os = "linux")]
+        mark(19, Some("returned"));
         #[cfg(target_os = "macos")]
         let direct_reaped =
             mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic).is_some();
+        #[cfg(target_os = "linux")]
+        mark(20, None);
         #[cfg(not(target_os = "macos"))]
         let direct_reaped = reap_fallback_child(&mut child).is_some();
+        #[cfg(target_os = "linux")]
+        mark(20, Some(if direct_reaped { "status" } else { "unknown" }));
         if direct_reaped {
             let _ = observer(&command.id, child_id, false);
         }
@@ -836,6 +880,8 @@ pub(super) fn execute_captured_inner(
         });
         return with_mac_group_signal_diagnostic(outcome, group_signal_diagnostic.as_deref());
     }
+    #[cfg(target_os = "linux")]
+    mark(9, None);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let (stdout_sink, stderr_sink) = prepared_task_capture
@@ -844,8 +890,23 @@ pub(super) fn execute_captured_inner(
         .map_or((None, None), |(stdout, stderr)| {
             (Some(stdout), Some(stderr))
         });
+    #[cfg(target_os = "linux")]
+    let stdout_worker = stdout.map(|stream| {
+        capture_stream_async(stream, stdout_sink, diagnostic.cloned().map(|t| (t, 10)))
+    });
+    #[cfg(target_os = "linux")]
+    let stderr_worker = stderr.map(|stream| {
+        capture_stream_async(stream, stderr_sink, diagnostic.cloned().map(|t| (t, 11)))
+    });
+    #[cfg(not(target_os = "linux"))]
     let stdout_worker = stdout.map(|stream| capture_stream_async(stream, stdout_sink));
+    #[cfg(not(target_os = "linux"))]
     let stderr_worker = stderr.map(|stream| capture_stream_async(stream, stderr_sink));
+    #[cfg(target_os = "linux")]
+    {
+        mark(9, Some("ok"));
+        mark(12, None);
+    }
     let deadline = Instant::now() + timeout;
     let (status, mut timed_out, stopped) = loop {
         #[cfg(target_os = "macos")]
@@ -855,38 +916,87 @@ pub(super) fn execute_captured_inner(
         match observed {
             Ok(Some(status)) => break (Some(status), false, false),
             Ok(None) if cancellation.is_some_and(|flag| flag.load(Ordering::Acquire)) => {
+                #[cfg(target_os = "linux")]
+                mark(19, None);
                 let identity_confirmed =
                     terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(19, Some("returned"));
                 #[cfg(target_os = "macos")]
                 let status = mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(20, None);
                 #[cfg(not(target_os = "macos"))]
                 let status = reap_fallback_child(&mut child);
+                #[cfg(target_os = "linux")]
+                mark(
+                    20,
+                    Some(if status.is_some() {
+                        "status"
+                    } else {
+                        "unknown"
+                    }),
+                );
                 let _ = identity_confirmed;
                 break (status, false, true);
             }
             Ok(None) if composition::owner_interruption_signal().is_some() => {
+                #[cfg(target_os = "linux")]
+                mark(19, None);
                 let identity_confirmed =
                     terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(19, Some("returned"));
                 #[cfg(target_os = "macos")]
                 let status = mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(20, None);
                 #[cfg(not(target_os = "macos"))]
                 let status = reap_fallback_child(&mut child);
+                #[cfg(target_os = "linux")]
+                mark(
+                    20,
+                    Some(if status.is_some() {
+                        "status"
+                    } else {
+                        "unknown"
+                    }),
+                );
                 let _ = identity_confirmed;
                 break (status, false, true);
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
+                #[cfg(target_os = "linux")]
+                mark(19, None);
                 let identity_confirmed =
                     terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(19, Some("returned"));
                 #[cfg(target_os = "macos")]
                 let status = mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(20, None);
                 #[cfg(not(target_os = "macos"))]
                 let status = reap_fallback_child(&mut child);
+                #[cfg(target_os = "linux")]
+                mark(
+                    20,
+                    Some(if status.is_some() {
+                        "status"
+                    } else {
+                        "unknown"
+                    }),
+                );
                 let _ = identity_confirmed;
                 break (status, true, true);
             }
             Err(_) => {
+                #[cfg(target_os = "linux")]
+                mark(19, None);
                 terminate_process_tree(&mut child, child_id, &mut group_signal_diagnostic);
+                #[cfg(target_os = "linux")]
+                mark(19, Some("returned"));
                 #[cfg(target_os = "macos")]
                 let status = mac_reap_owned_child_bounded(&mut child, &mut group_signal_diagnostic);
                 #[cfg(not(target_os = "macos"))]
@@ -895,16 +1005,38 @@ pub(super) fn execute_captured_inner(
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    mark(
+        12,
+        Some(if status.is_some() {
+            "status"
+        } else {
+            "unknown"
+        }),
+    );
     #[cfg(windows)]
     drop(process_tree);
     #[cfg(all(unix, not(target_os = "macos")))]
     if !stopped {
+        #[cfg(target_os = "linux")]
+        mark(13, None);
         terminate_descendants(child_id);
+        #[cfg(target_os = "linux")]
+        mark(13, Some("returned"));
     }
     #[cfg(target_os = "macos")]
     let _ = stopped;
+    #[cfg(target_os = "linux")]
+    mark(14, None);
     let stdout = receive_capture(stdout_worker);
+    #[cfg(target_os = "linux")]
+    {
+        mark(14, Some(if stdout.failed { "error" } else { "returned" }));
+        mark(15, None);
+    }
     let stderr = receive_capture(stderr_worker);
+    #[cfg(target_os = "linux")]
+    mark(15, Some(if stderr.failed { "error" } else { "returned" }));
     let task_output_capture = task_output_capture
         .map(|capture| combine_task_output_capture(capture.max_bytes, &stdout, &stderr));
     #[cfg(target_os = "macos")]
@@ -1484,10 +1616,22 @@ pub fn output_owned_windows_command(
 pub(super) fn capture_stream_async(
     mut stream: impl Read + std::os::fd::AsRawFd + Send + 'static,
     task_sink: Option<TaskOutputSink>,
+    #[cfg(target_os = "linux")] diagnostic: Option<(
+        crate::workspace_trace::fixed_worker::Trace,
+        u8,
+    )>,
 ) -> CaptureWorker {
     let (sender, receiver) = mpsc::sync_channel(1);
     let (cancel, cancelled) = mpsc::channel();
     std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        let mark = |status| {
+            if let Some((t, op)) = &diagnostic {
+                t.event(*op, status);
+            }
+        };
+        #[cfg(target_os = "linux")]
+        mark(None);
         let mut capture = StreamCapture {
             bytes: Vec::with_capacity(MAX_CAPTURE_BYTES_PER_STREAM),
             truncated: false,
@@ -1502,6 +1646,8 @@ pub(super) fn capture_stream_async(
                 capture.failed = true;
                 capture.truncated = true;
                 capture.timed_out = true;
+                #[cfg(target_os = "linux")]
+                mark(Some("cancel"));
                 let _ = sender.send(finish_stream_capture(capture));
                 return;
             }
@@ -1519,16 +1665,22 @@ pub(super) fn capture_stream_async(
                     continue;
                 }
                 capture.failed = true;
+                #[cfg(target_os = "linux")]
+                mark(Some("error"));
                 let _ = sender.send(finish_stream_capture(capture));
                 return;
             }
             if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
                 capture.failed = true;
+                #[cfg(target_os = "linux")]
+                mark(Some("error"));
                 let _ = sender.send(finish_stream_capture(capture));
                 return;
             }
             match stream.read(&mut buffer) {
                 Ok(0) => {
+                    #[cfg(target_os = "linux")]
+                    mark(Some(if capture.failed { "eof_error" } else { "eof" }));
                     let _ = sender.send(finish_stream_capture(capture));
                     return;
                 }
@@ -1550,6 +1702,8 @@ pub(super) fn capture_stream_async(
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => {
                     capture.failed = true;
+                    #[cfg(target_os = "linux")]
+                    mark(Some("error"));
                     let _ = sender.send(finish_stream_capture(capture));
                     return;
                 }

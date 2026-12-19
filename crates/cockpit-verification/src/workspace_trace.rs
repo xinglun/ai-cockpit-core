@@ -1,6 +1,9 @@
 #[cfg(target_os = "linux")]
 pub(crate) mod scheduler_admission;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod fixed_worker;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -25,6 +28,10 @@ pub enum Phase {
     Spawn,
     Wait,
     Reap,
+    RequestWrite,
+    StartupResponse,
+    OutcomeRead,
+    OutcomeValidation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +58,7 @@ pub struct WorkspaceTrace {
     invocation: String,
     device: u64,
     inode: u64,
+    worker_files: [Option<(u64, u64)>; 3],
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -112,7 +120,29 @@ impl WorkspaceTrace {
             started: Instant::now(),
             device: metadata.dev(),
             inode: metadata.ino(),
+            worker_files: std::array::from_fn(|slot| {
+                let file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(scratch.join(slot_name(slot)))
+                    .ok()?;
+                let meta = file.metadata().ok()?;
+                Some((meta.dev(), meta.ino()))
+            }),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn slot_file(
+        &self,
+        slot: usize,
+        ordinal: u16,
+        group: &str,
+    ) -> Option<std::fs::File> {
+        let binding = self.worker_files.get(slot).copied().flatten()?;
+        let path = self.path.with_file_name(slot_name(slot));
+        fixed_worker::prepare(&path, binding, ordinal, group, &self.invocation).ok()
     }
 
     #[cfg(target_os = "linux")]
@@ -128,6 +158,30 @@ impl WorkspaceTrace {
     #[cfg(target_os = "linux")]
     pub fn observe(&self, group: &str, phase: Phase, status: Status) {
         let _ = self.write(group, phase, status);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn owner_step<T, E>(
+        trace: Option<(&Self, &str)>,
+        phase: Phase,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if let Some((trace, group)) = trace {
+            trace.observe(group, phase, Status::Enter);
+        }
+        let result = operation();
+        if let Some((trace, group)) = trace {
+            trace.observe(
+                group,
+                phase,
+                if result.is_ok() {
+                    Status::Ok
+                } else {
+                    Status::ChildFailed
+                },
+            );
+        }
+        result
     }
 
     #[cfg(target_os = "linux")]
@@ -166,6 +220,11 @@ impl WorkspaceTrace {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn slot_name(slot: usize) -> String {
+    format!("workspace-worker-{slot}.trace")
 }
 
 fn invocation_for(path: &Path, revision: &str) -> String {
@@ -265,6 +324,7 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
     let mut cutoff_projection = CutoffProjection::default();
     let mut open = BTreeMap::new();
     let mut completed = BTreeMap::new();
+    let mut failed_groups = std::collections::BTreeSet::new();
     let lines = data.split_inclusive(|byte| *byte == b'\n');
     let mut incomplete_tail = false;
     for (ordinal, line) in lines.enumerate() {
@@ -286,6 +346,9 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
         if let Some(cutoff_ms) = owner_cutoff_ms {
             cutoff_projection.observe(cutoff_ms, &event);
         }
+        if event.phase == Phase::Dispatch && !matches!(event.status, Status::Enter | Status::Ok) {
+            failed_groups.insert(event.group.clone());
+        }
         let key = (event.group.clone(), event.phase);
         if event.status == Status::Enter {
             if open.insert(key, (ordinal, event)).is_some() {
@@ -305,6 +368,11 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
     let mut open = open.into_values().collect::<Vec<_>>();
     open.sort_by_key(|(ordinal, _)| std::cmp::Reverse(*ordinal));
     let total = open.len();
+    let observed_pending = open
+        .iter()
+        .filter(|(_, e)| e.phase == Phase::Dispatch)
+        .map(|(_, e)| e.group.clone())
+        .collect::<Vec<_>>();
     let unmatched = open
         .into_iter()
         .take(UNMATCHED_CAP)
@@ -316,7 +384,17 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
         })
         .collect::<Vec<_>>();
     let mut completions = completed.into_values().collect::<Vec<_>>();
-    completions.sort_by_key(|row| std::cmp::Reverse(row["elapsedMs"].as_u64().unwrap_or_default()));
+    completions.sort_by_key(|row| {
+        let owner_error = row["result"] == "child_failed"
+            && matches!(
+                row["phase"].as_str(),
+                Some("request_write" | "startup_response" | "outcome_read" | "outcome_validation")
+            );
+        (
+            !owner_error,
+            std::cmp::Reverse(row["elapsedMs"].as_u64().unwrap_or_default()),
+        )
+    });
     let total_completed = completions.len();
     completions.truncate(UNMATCHED_CAP);
     let deadline_snapshot = match owner_cutoff_ms {
@@ -347,7 +425,39 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
         }
         Err(_) => serde_json::json!({"state": "withheld"}),
     };
+    let selected = cutoff_projection
+        .open
+        .keys()
+        .cloned()
+        .chain(observed_pending)
+        .chain(failed_groups)
+        .fold(Vec::new(), |mut groups, group| {
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+            groups
+        });
+    let omitted_scopes = selected.len().saturating_sub(3);
+    let selected = selected
+        .iter()
+        .take(3)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let details = (0..3).filter_map(|slot| {
+        if selected.is_empty() { return None; }
+        let role = "worker";
+        let rows = fixed_worker::read_slot(&scratch.join(slot_name(slot)), &invocation, &selected);
+        Some(match rows {
+            Ok(rows) => serde_json::json!({"role": role, "slot": slot%3, "state":"observed", "groups":
+                rows.into_iter().map(|(group, (incomplete, frames))|
+                    serde_json::json!({"group":group,"incomplete":incomplete,"sequence":
+                        frames.into_iter().map(|f| serde_json::json!([f.op, f.at_ms, f.status])).collect::<Vec<_>>()}))
+                        .collect::<Vec<_>>() }),
+            Err(_) => serde_json::json!({"role": role, "slot": slot%3, "state":"unavailable"}),
+        })
+    }).collect::<Vec<_>>();
     Ok(serde_json::json!({
+        "details": serde_json::json!({"selected": selected, "omittedScopes": omitted_scopes, "clockRelation": "unknown", "streams": details}),
         "schedulerAdmission": admission,
         "deadlineSnapshot": deadline_snapshot,
         "schemaVersion": 1, "kind": "linux_workspace_boundary_diagnostic", "revision": revision,
@@ -372,6 +482,46 @@ mod tests {
 
     fn scratch() -> tempfile::TempDir {
         tempfile::tempdir().expect("trace scratch")
+    }
+
+    #[test]
+    fn owner_step_report_separates_returned_error_and_open_wait() {
+        let dir = scratch();
+        let canonical = dir.path().canonicalize().unwrap();
+        let trace = WorkspaceTrace::create(&canonical, REVISION).unwrap();
+        let injected =
+            WorkspaceTrace::owner_step(Some((&trace, GROUP)), Phase::RequestWrite, || {
+                Err::<(), _>(std::io::ErrorKind::BrokenPipe)
+            });
+        assert_eq!(injected, Err(std::io::ErrorKind::BrokenPipe));
+        trace.observe(GROUP, Phase::StartupResponse, Status::Enter);
+        let summary = project(&canonical, REVISION).unwrap();
+        assert!(
+            summary["completed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["group"] == GROUP
+                    && row["phase"] == "request_write"
+                    && row["result"] == "child_failed")
+        );
+        let unmatched = summary["unmatched"].as_array().unwrap();
+        assert_eq!(unmatched.len(), 1);
+        assert_eq!(unmatched[0]["phase"], "startup_response");
+        assert_eq!(unmatched[0]["result"], "unknown");
+    }
+
+    #[test]
+    fn still_open_dispatch_is_selected_without_owner_cutoff_sidecar() {
+        let dir = scratch();
+        let canonical = dir.path().canonicalize().unwrap();
+        let trace = WorkspaceTrace::create(&canonical, REVISION).unwrap();
+        trace.observe(GROUP, Phase::Dispatch, Status::Enter);
+        trace.observe(GROUP, Phase::Spawn, Status::Enter);
+        let summary = project(&canonical, REVISION).unwrap();
+        assert_eq!(summary["deadlineSnapshot"]["state"], "unavailable");
+        assert_eq!(summary["details"]["selected"], serde_json::json!([GROUP]));
+        assert_eq!(summary["details"]["clockRelation"], "unknown");
     }
 
     #[test]

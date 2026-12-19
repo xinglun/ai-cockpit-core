@@ -111,6 +111,8 @@ pub struct VerificationSupervisorLaunch {
     order_full_budget_reservations: bool,
     #[cfg(target_os = "linux")]
     pub(super) workspace_trace: Option<crate::workspace_trace::WorkspaceTrace>,
+    #[cfg(target_os = "linux")]
+    pub(super) workspace_worker_slot: Option<(usize, u16)>,
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) extra_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
 }
@@ -126,6 +128,8 @@ impl VerificationSupervisorLaunch {
             order_full_budget_reservations: false,
             #[cfg(target_os = "linux")]
             workspace_trace: None,
+            #[cfg(target_os = "linux")]
+            workspace_worker_slot: None,
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
             extra_environment: Vec::new(),
         }
@@ -454,6 +458,8 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
         let process_start_gate = process_start_gate.clone();
         let process_supervisor = process_supervisor.clone();
         workers.push(std::thread::spawn(move || -> Result<(), ExecutionError> {
+            #[cfg(target_os = "linux")]
+            let mut diagnostic_ordinal = 0u16;
             loop {
                 let command = {
                     let (lock, ready) = &*scheduler;
@@ -485,12 +491,28 @@ pub(super) fn execute_verification_plan_bounded_with_observer_at(
                         crate::workspace_trace::Status::Enter,
                     );
                 }
-                let outcome = execute_captured_with_supervisor(
-                    &command,
-                    process_observer.as_ref(),
-                    process_start_gate.as_ref(),
-                    process_supervisor.as_ref(),
-                );
+                #[cfg(target_os = "linux")]
+                let mut diagnostic_supervisor;
+                #[cfg(target_os = "linux")]
+                let process_supervisor = if trace.is_some() {
+                    diagnostic_supervisor = process_supervisor.clone();
+                    if let Some(s) = &mut diagnostic_supervisor {
+                        s.workspace_worker_slot = Some((worker_id, diagnostic_ordinal));
+                        diagnostic_ordinal = diagnostic_ordinal.saturating_add(1);
+                    }
+                    &diagnostic_supervisor
+                } else {
+                    &process_supervisor
+                };
+                let run = || {
+                    execute_captured_with_supervisor(
+                        &command,
+                        process_observer.as_ref(),
+                        process_start_gate.as_ref(),
+                        process_supervisor.as_ref(),
+                    )
+                };
+                let outcome = run();
                 #[cfg(target_os = "linux")]
                 let trace_outcome = if outcome.timed_out {
                     crate::workspace_trace::Status::TimedOut

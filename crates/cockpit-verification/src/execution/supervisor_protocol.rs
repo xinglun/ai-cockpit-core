@@ -587,8 +587,29 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
     }
 
     #[cfg(target_os = "linux")]
-    initialize_composition_supervisor_backend()?;
+    {
+        use crate::workspace_trace::fixed_worker::{Trace, span};
+        let trace = Trace::from_stdout();
+        return span(trace.as_ref(), 1, || {
+            run_verification_supervisor_inner(trace.clone())
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    run_verification_supervisor_inner()
+}
 
+fn run_verification_supervisor_inner(
+    #[cfg(target_os = "linux")] mut trace: Option<crate::workspace_trace::fixed_worker::Trace>,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    use crate::workspace_trace::fixed_worker::span;
+    #[cfg(target_os = "linux")]
+    span(trace.as_ref(), 2, initialize_composition_supervisor_backend)?;
+
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(3, None);
+    }
     let request_bytes = {
         let stdin = std::io::stdin();
         let input = stdin.lock();
@@ -596,9 +617,19 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
         let count = input
             .take((MAX_SUPERVISOR_REQUEST_BYTES + 1) as u64)
             .read_until(b'\n', &mut bytes)
-            .map_err(|error| format!("read verification supervisor request: {error}"))?;
+            .map_err(|error| {
+                #[cfg(target_os = "linux")]
+                if let Some(t) = &trace {
+                    t.event(3, Some("error"));
+                }
+                format!("read verification supervisor request: {error}")
+            })?;
         if count == 0 || bytes.len() > MAX_SUPERVISOR_REQUEST_BYTES || bytes.last() != Some(&b'\n')
         {
+            #[cfg(target_os = "linux")]
+            if let Some(t) = &trace {
+                t.event(3, Some("error"));
+            }
             let message = "verification supervisor request is empty, oversized, or unterminated";
             write_supervisor_start_message(None, Some(message))?;
             return Err(message.into());
@@ -606,22 +637,53 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
         bytes.pop();
         bytes
     };
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(3, Some("ok"));
+        t.event(4, None);
+    }
     let request: VerificationSupervisorRequest = match serde_json::from_slice(&request_bytes) {
         Ok(request) => request,
         Err(error) => {
+            #[cfg(target_os = "linux")]
+            if let Some(t) = &trace {
+                t.event(4, Some("error"));
+            }
             let message = format!("decode verification supervisor request: {error}");
             write_supervisor_start_message(None, Some(&message))?;
             return Err(message);
         }
     };
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(t) = &trace {
+            let bound = t.matches(&request.command_id);
+            t.event(4, Some(if bound { "ok" } else { "unbound" }));
+            if !bound {
+                trace = None;
+            }
+        }
+        if let Some(t) = &trace {
+            t.event(5, None);
+        }
+    }
     let command = match request.to_command() {
         Ok(command) => command,
         Err(error) => {
+            #[cfg(target_os = "linux")]
+            if let Some(t) = &trace {
+                t.event(5, Some("error"));
+            }
             write_supervisor_start_message(None, Some(&error))?;
             return Err(error);
         }
     };
 
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(5, Some("ok"));
+        t.event(6, None);
+    }
     let cancelled = Arc::new(AtomicBool::new(false));
     let watcher_cancelled = Arc::clone(&cancelled);
     let watcher = std::thread::Builder::new()
@@ -636,13 +698,28 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
             }
         })
         .map_err(|error| {
+            #[cfg(target_os = "linux")]
+            if let Some(t) = &trace {
+                t.event(6, Some("error"));
+            }
             let message = format!("start verification parent watcher: {error}");
             let _ = write_supervisor_start_message(None, Some(&message));
             message
         })?;
     drop(watcher);
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(6, Some("ok"));
+    }
 
-    let mut announce_started = |process_id| write_supervisor_start_message(Some(process_id), None);
+    let mut announce_started = |process_id| {
+        #[cfg(target_os = "linux")]
+        return span(trace.as_ref(), 21, || {
+            write_supervisor_start_message(Some(process_id), None)
+        });
+        #[cfg(not(target_os = "linux"))]
+        return write_supervisor_start_message(Some(process_id), None);
+    };
     #[cfg(target_os = "macos")]
     let mut retained_child: Option<Child> = None;
     let outcome = execute_captured_inner(
@@ -652,6 +729,8 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
         Some(&cancelled),
         Some(&mut announce_started),
         request.task_output_capture.as_ref(),
+        #[cfg(target_os = "linux")]
+        trace.as_ref(),
         ExecutionCleanupScope {
             #[cfg(target_os = "macos")]
             retained_child: request
@@ -692,21 +771,44 @@ pub fn run_verification_supervisor_stdio() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let outcome = {
         let mut outcome = outcome;
-        if let Err(uncertainty) = reap_verification_supervisor_children() {
+        if let Err(uncertainty) = span(trace.as_ref(), 16, reap_verification_supervisor_children) {
             outcome.exit_code = None;
             apply_cleanup_uncertainty(&mut outcome, uncertainty);
         }
         outcome
     };
 
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(17, None);
+    }
     let response = serde_json::to_vec(&VerificationSupervisorMessage::Outcome {
         outcome: Box::new(outcome.into()),
     })
-    .map_err(|error| format!("encode verification supervisor outcome: {error}"))?;
+    .map_err(|error| {
+        #[cfg(target_os = "linux")]
+        if let Some(t) = &trace {
+            t.event(17, Some("error"));
+        }
+        format!("encode verification supervisor outcome: {error}")
+    })?;
     if response.len() + 1 > MAX_SUPERVISOR_RESPONSE_BYTES {
+        #[cfg(target_os = "linux")]
+        if let Some(t) = &trace {
+            t.event(17, Some("error"));
+        }
         return Err("verification supervisor outcome exceeds its byte limit".into());
     }
+    #[cfg(target_os = "linux")]
+    if let Some(t) = &trace {
+        t.event(17, Some("ok"));
+    }
     let mut stderr = std::io::stderr().lock();
+    #[cfg(target_os = "linux")]
+    span(trace.as_ref(), 18, || {
+        write_supervisor_outcome_message(&response, &mut stderr)
+    })?;
+    #[cfg(not(target_os = "linux"))]
     write_supervisor_outcome_message(&response, &mut stderr)?;
     #[cfg(target_os = "macos")]
     if let (Some(context), Some(mut child)) = (request.cleanup_context.as_ref(), retained_child) {
