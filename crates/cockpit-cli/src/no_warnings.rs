@@ -4,6 +4,10 @@ pub(crate) mod ci_failure_record;
 #[path = "windows_clippy_first_site.rs"]
 mod windows_clippy_first_site;
 
+#[path = "temporary_stage_path.rs"]
+mod temporary_stage_path;
+use temporary_stage_path::{enter, returned};
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -13,22 +17,34 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    enter(1);
+    let code = run_numbered_inner(arguments);
+    returned(1, code == 0, Some(code));
+    code
+}
+
+fn run_numbered_inner(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+    enter(2);
     let mut arguments = arguments.into_iter();
     let Some(first) = arguments.next() else {
         eprintln!("a quality command is required");
+        returned(2, false, Some(1));
         return 1;
     };
 
     if first == "--check-log" {
+        returned(2, true, None);
         return check_log(arguments);
     }
     if first == "--scan-stdin" {
+        returned(2, true, None);
         return scan_stdin(arguments);
     }
 
     let require_test_result = first == "--require-test-result";
     if require_test_result && arguments.next().as_deref() != Some(std::ffi::OsStr::new("--")) {
         eprintln!("--require-test-result requires -- and one test command");
+        returned(2, false, Some(1));
         return 1;
     }
     let mut command = Vec::new();
@@ -38,15 +54,18 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
     command.extend(arguments);
     if command.is_empty() {
         eprintln!("a quality command is required");
+        returned(2, false, Some(1));
         return 1;
     }
     let selectors = match cargo_exact_selectors(&command) {
         Ok(selectors) => selectors,
         Err(error) => {
             eprintln!("{error}");
+            returned(2, false, Some(1));
             return 1;
         }
     };
+    returned(2, true, None);
     run_command(command, require_test_result, selectors)
 }
 
@@ -180,14 +199,19 @@ fn run_command(
     if let Some(trace) = &diagnostic {
         trace.emit("cargo_spawn_enter", None);
     }
+    enter(3);
     let process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
     {
-        Ok(process) => process,
+        Ok(process) => {
+            returned(3, true, None);
+            process
+        }
         Err(error) => {
+            returned(3, false, None);
             if let Some(trace) = &diagnostic {
                 trace.emit("cargo_spawn_io", None);
             }
@@ -416,31 +440,42 @@ fn finish_spawned_command_observed_inner(
     let stdout_diagnostic = shared.clone();
     let stderr_diagnostic = shared.clone();
     let stdout_thread = thread::spawn(move || {
-        relay_with_hint(
+        enter(4);
+        let result = relay_with_hint(
             BufReader::new(stdout),
             io::stdout(),
             require_test_result,
             exact_selectors,
             stdout_diagnostic.as_deref().map(|trace| (trace, false)),
-        )
+        );
+        returned(4, result.is_ok(), None);
+        result
     });
     let stderr_thread = thread::spawn(move || {
-        relay_with_hint(
+        enter(5);
+        let result = relay_with_hint(
             BufReader::new(stderr),
             io::stderr(),
             false,
             None,
             stderr_diagnostic.as_deref().map(|trace| (trace, true)),
-        )
+        );
+        returned(5, result.is_ok(), None);
+        result
     });
     if let Some(trace) = diagnostic {
         trace.emit("cargo_wait_enter", None);
     }
     let wait_started = diagnostic.map(|_| std::time::Instant::now());
     observe(CommandBoundary::WaitEnter, None);
+    enter(6);
     let status = match process.wait() {
-        Ok(status) => status,
+        Ok(status) => {
+            returned(6, status.success(), status.code());
+            status
+        }
         Err(error) => {
+            returned(6, false, None);
             observe(CommandBoundary::WaitExit, None);
             if let Some(trace) = diagnostic {
                 trace.emit("cargo_wait_io", None);
@@ -457,8 +492,15 @@ fn finish_spawned_command_observed_inner(
         trace.emit("cargo_wait_leave", status.code());
     }
     observe(CommandBoundary::RelayEnter, None);
+    enter(7);
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
+    returned(
+        7,
+        stdout_result.as_ref().is_ok_and(Result::is_ok)
+            && stderr_result.as_ref().is_ok_and(Result::is_ok),
+        None,
+    );
     if let Some(trace) = diagnostic {
         let complete = stdout_result.as_ref().is_ok_and(Result::is_ok)
             && stderr_result.as_ref().is_ok_and(Result::is_ok);
@@ -480,6 +522,7 @@ fn finish_spawned_command_observed_inner(
             && stderr_result.as_ref().is_ok_and(Result::is_ok))
         .then_some(0),
     );
+    enter(8);
     if child_code != 0 {
         let stdout_cases = stdout_result
             .as_ref()
@@ -493,6 +536,7 @@ fn finish_spawned_command_observed_inner(
             stdout_cases.map_or(&[], |(_, _, cases, _)| cases.as_slice()),
             stdout_cases.is_some_and(|(_, _, _, truncated)| *truncated),
         );
+        returned(8, false, Some(child_code));
         return child_code;
     }
     let mut diagnostics = Vec::new();
@@ -528,8 +572,10 @@ fn finish_spawned_command_observed_inner(
             false,
         );
         eprintln!("quality command has warnings or incomplete output; zero warnings is required");
+        returned(8, false, Some(1));
         return 1;
     }
+    returned(8, true, Some(0));
     0
 }
 
