@@ -1,0 +1,463 @@
+name: Mac ARM exact three-target nonpublishing comparator
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  exact_target:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [libraries, harness-a, harness-b]
+    runs-on: macos-15
+    timeout-minutes: 135
+    env:
+      MAC_DIAG_PREVIOUS: 'c14f43a7d6a85556d7fcd9f48f1f08004f772d3b'
+      MAC_DIAG_ROLE: ${{ matrix.role }}
+    steps:
+      - name: Arm existing reviewed diagnostic window
+        shell: bash
+        run: |
+          set -euo pipefail
+          now=$(date +%s)
+          printf 'MAC_DIAG_EPOCH_EXPIRY=%s\n' "$((now+8040))" >> "$GITHUB_ENV"
+      - name: Checkout exact controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Checkout clean exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 69df80fa15438433dfd5718689d338da88d8ecd4
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+          submodules: false
+      - name: Install existing pinned native Rust tools
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Observe one exact targeted comparator and libtest verdicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PYMAC'
+          from pathlib import Path
+          import os, time, signal, subprocess, selectors, re, stat, hashlib, collections, tempfile
+          MAX=8<<20
+          NOFOLLOW=os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK
+          LOG_CAP=1<<20
+          LOG="verdicts"
+          CASE=r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*"
+          LOG_ROW=re.compile(rb"(ok|failed(?: \x28time limit exceeded\x29)?|ignored|(?:failed|ignored): [ -~]{1,384}) ([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*)")
+          TARGETS={
+              "libraries": (12,"cockpit-repository","lib","cockpit_repository","crates/cockpit-repository/src/lib.rs"),
+              "harness-a": (57,"cockpit-cli","test","repository_prechecks_regression","crates/cockpit-cli/tests/repository_prechecks_regression.rs"),
+              "harness-b": (3,"cockpit-cli","bin","ai-cockpit","crates/cockpit-cli/src/main.rs"),
+          }
+          def require(b):
+              if not b: raise ValueError("unbound observation")
+          def roster_digest(roster):
+              require(0<len(roster)<=4096 and len(set(roster))==len(roster))
+              return hashlib.sha256(b"".join(x.encode()+b"\n" for x in roster)).hexdigest()
+          class Trace:
+              def __init__(self):
+                  self.events=[];self.open={};self.deepest=None;self.emit=None
+              def mark(self,stage,edge,outcome=None):
+                  i=len(self.events)+1
+                  if edge=="IN":
+                      require(stage not in self.open)
+                      self.open[stage]=i
+                  else:
+                      require(stage in self.open)
+                      del self.open[stage]
+                  self.events.append((i,stage,edge,outcome))
+                  if self.emit is not None: self.emit(i,stage,edge,outcome)
+              def checkpoint_unmatched(self):
+                  self.deepest=max(self.open,key=self.open.get) if self.open else None
+          def controlled(argv, deadline, trace, number, environment=None, observer=None):
+              def enter(x): trace.mark(number+"."+x,"IN")
+              def end(x,outcome): trace.mark(number+"."+x,"OUT",outcome)
+              enter("1.spawn")
+              p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                 env=environment,start_new_session=True)
+              end("1.spawn","ok")
+              stdout,stderr=bytearray(),bytearray()
+              data=(stdout,stderr)
+              direct=None; eof=False; overflow=False; reaped=False
+              try:
+                  enter("2.pipe_attach")
+                  with selectors.DefaultSelector() as mux:
+                      for which,pipe in enumerate((p.stdout,p.stderr)):
+                          os.set_blocking(pipe.fileno(),False)
+                          mux.register(pipe,selectors.EVENT_READ,which)
+                      end("2.pipe_attach","ok")
+                      enter("3.direct_wait")
+                      drain=None
+                      while time.monotonic()<deadline:
+                          if direct is None:
+                              direct=p.poll()
+                              if direct is not None:
+                                  end("3.direct_wait", ("signal",-direct) if direct<0 else ("exit",direct))
+                                  enter("4.pipe_drain")
+                                  drain=min(deadline,time.monotonic()+2)
+                          elif not mux.get_map() or time.monotonic()>=drain:
+                              break
+                          for key,_ in mux.select(.025):
+                              try: block=os.read(key.fd,8192)
+                              except BlockingIOError: continue
+                              if not block:
+                                  mux.unregister(key.fileobj); continue
+                              if observer is not None and key.data==0: observer.feed(block)
+                              buf=data[key.data]
+                              overflow |= len(buf)+len(block)>MAX
+                              buf.extend(block[:max(0,MAX-len(buf))])
+                      eof=not mux.get_map()
+                      if direct is not None and eof:
+                          end("4.pipe_drain","eof")
+                      trace.checkpoint_unmatched()
+              finally:
+                  enter("5.cleanup")
+                  p.stdout.close();p.stderr.close()
+                  if direct is None:
+                      try: os.killpg(p.pid,signal.SIGKILL)
+                      except ProcessLookupError: pass
+                  try:
+                      p.wait(timeout=.5);reaped=True
+                  except subprocess.TimeoutExpired:
+                      pass
+                  end("5.cleanup","direct_reaped" if reaped else "unknown")
+              terminal=("deadline",0) if direct is None else (("signal",-direct) if direct<0 else ("exit",direct))
+              return (*terminal,eof,overflow,reaped,(bytes(stdout),bytes(stderr)))
+          def roster_observation(result):
+              require(result[:5]==("exit",0,True,False,True))
+              lines=[line for line in result[-1][0].decode("ascii").splitlines() if line]
+              require(len(lines)>=2)
+              footer=re.fullmatch(r"(\d{1,4}) (test|tests), 0 benchmarks",lines[-1])
+              require(footer and int(footer[1])==len(lines)-1)
+              names=[]
+              for line in lines[:-1]:
+                  require(line.endswith(": test"))
+                  name=line[:-6]
+                  require(re.fullmatch(CASE,name) and len(name)<=512)
+                  names.append(name)
+              names=sorted(names)
+              roster_digest(names)
+              return names
+          def project(raw, roster, terminal):
+              if not raw or not raw.endswith(b"\n") or len(raw)>LOG_CAP:
+                  return "unavailable",None
+              names={n.encode():i for i,n in enumerate(roster,1)}
+              seen={}
+              for row in raw[:-1].split(b"\n"):
+                  m=LOG_ROW.fullmatch(row) if len(row)<=1024 else None
+                  if not m or m[2] not in names or names[m[2]] in seen:
+                      return "invalid",None
+                  seen[names[m[2]]]=m[1].split(b":",1)[0].split(b" ",1)[0]
+              kind="complete" if terminal[:5] in [("exit",0,True,False,True),("exit",101,True,False,True)] else "partial_only"
+              complete=kind=="complete"
+              failures=tuple(n for n,verdict in seen.items() if verdict==b"failed")
+              if complete and (len(seen)!=len(roster) or bool(failures)!=(terminal[1]==101)):
+                  return "conflict",None
+              c=collections.Counter(seen.values())
+              return kind, (c[b"ok"],c[b"failed"],c[b"ignored"],failures,tuple(seen))
+
+          def logfile_record(directory):
+           folder = pathlib.Path(directory)/"outer-verdict"
+           folder.mkdir(mode=0o700)
+           entry = folder.lstat()
+           require(stat.S_ISDIR(entry.st_mode) and stat.S_IMODE(entry.st_mode)==0o700 and entry.st_uid==os.getuid())
+           dirfd = os.open(folder,os.O_RDONLY|os.O_DIRECTORY|NOFOLLOW)
+           try:
+            directory_id = os.fstat(dirfd)
+            require((directory_id.st_dev,directory_id.st_ino)==(entry.st_dev,entry.st_ino))
+            fd = os.open(LOG,os.O_WRONLY|os.O_CREAT|os.O_EXCL|NOFOLLOW,0o600,dir_fd=dirfd)
+            try:
+             fs = os.fstat(fd)
+             require(safe_file(fs) and fs.st_size==0)
+             return folder/LOG,dirfd,(fs.st_dev,fs.st_ino)
+            finally:
+             os.close(fd)
+           except BaseException:
+            os.close(dirfd)
+            raise
+          def safe_file(fs):
+           return stat.S_ISREG(fs.st_mode) and fs.st_nlink==1 and fs.st_uid==os.getuid() and stat.S_IMODE(fs.st_mode)==0o600
+          def read_logfile(dirfd, identity):
+           try:
+            fd = os.open(LOG,os.O_RDONLY|NOFOLLOW,dir_fd=dirfd)
+           except FileNotFoundError:
+            return "missing",b""
+           except OSError:
+            return "path_refused",b""
+           try:
+            def shape(fs):
+             return (fs.st_dev,fs.st_ino,fs.st_mode,fs.st_uid,fs.st_nlink,fs.st_size,fs.st_mtime_ns,fs.st_ctime_ns)
+            s = os.fstat(fd)
+            if not safe_file(s) or (s.st_dev,s.st_ino)!=identity:
+             return "identity_refused",b""
+            if s.st_size > LOG_CAP:
+             return "too_large",b""
+            with os.fdopen(os.dup(fd),"rb") as source:
+             raw = source.read(LOG_CAP+1)
+            after = os.stat(LOG,dir_fd=dirfd,follow_symlinks=False)
+            if len(raw)!=s.st_size or shape(s)!=shape(after) or shape(s)!=shape(os.fstat(fd)):
+             return "unstable_file",b""
+            return "read",raw
+           except OSError:
+            return "read_error",b""
+           finally:
+            os.close(fd)
+          from pathlib import Path
+          import json,pathlib,secrets,struct,sys
+          C="69df80fa15438433dfd5718689d338da88d8ecd4"
+          CTREE="870c4821e285d6c6236538e4ffb22d2535af84cc"
+          BASE="de50a5d3d6528d4d5446b7fb3b8bb6e9aa6e6951"
+          MANIFEST="039265f8ccdaa91ee96649d66f54f7d74d279e0dd42787448d0481b4352a2574"
+          LOCK="fd0162b814cf168a4a91134782bd47ccdb11078d604d831b389b1aa8a63dfe85"
+          MODE="direct_comparator"
+          def read_git(repo,*args):
+              return subprocess.check_output(["git","-C",str(repo),*args],env={**os.environ,"GIT_NO_REPLACE_OBJECTS":"1","GIT_NO_LAZY_FETCH":"1"},stderr=subprocess.DEVNULL).decode().strip()
+          def hashed_file(p,cap):
+              d=hashlib.sha256()
+              fd=os.open(p,os.O_RDONLY|NOFOLLOW)
+              with os.fdopen(fd,"rb") as stream:
+                  before=os.fstat(stream.fileno())
+                  def identity(x): return (x.st_dev,x.st_ino,x.st_mode,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+                  require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= cap)
+                  for chunk in iter(lambda: stream.read(131072),b""):
+                      d.update(chunk)
+                  require(identity(before)==identity(os.fstat(stream.fileno()))==identity(os.stat(p,follow_symlinks=False)))
+              return d.hexdigest()
+          def identity_check(repo,controller):
+              env=os.environ
+              role=env["MAC_DIAG_ROLE"]
+              require(role in TARGETS and env["MAC_DIAG_PREVIOUS"]!="UNBOUND")
+              scope=(env["GITHUB_WORKFLOW_SHA"],env["GITHUB_RUN_ID"],env["GITHUB_RUN_ATTEMPT"],role)
+              w,run,attempt,_=scope
+              require(re.fullmatch("[a-f0-9]{40}",w) and re.fullmatch("[1-9][0-9]*",run) and attempt=="1")
+              require(env["GITHUB_REPOSITORY_ID"]=="1491922359" and env["GITHUB_ACTOR_ID"]=="7902093" and env["GITHUB_EVENT_NAME"]=="push")
+              require(env["RUNNER_OS"]=="macOS" and env["RUNNER_ARCH"]=="ARM64" and os.uname().machine=="arm64")
+              actual=json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+              previous=env["MAC_DIAG_PREVIOUS"]
+              require(previous==actual["before"] and w==actual["after"] and actual["ref"]=="refs/heads/validation/release-native-20261217")
+              require(read_git(controller,"rev-list","--parents","-n","1","HEAD").split()==[w,C,previous])
+              require(read_git(controller,"diff","--name-status","--no-renames",C,w)=="A\t.github/workflows/release-tests-temporary.yml")
+              require(read_git(repo,"rev-parse","HEAD")==C and read_git(repo,"rev-parse","HEAD^{tree}")==CTREE and not read_git(repo,"status","--porcelain","--untracked-files=all"))
+              require(read_git(repo,"merge-base",BASE,C)==BASE and read_git(repo,"rev-parse","--abbrev-ref","HEAD")=="HEAD")
+              require(hashed_file(repo/"Cargo.lock",1<<20)==LOCK and hashed_file(repo/"tests/ci/repository_gate_manifest.json",1<<20)==MANIFEST)
+              return scope
+          def choose_artifact(raw,repo,target_dir,role,expected_host):
+              require(raw.endswith(b"\n"))
+              rows=[json.loads(x) for x in raw.splitlines()]
+              require(bool(rows) and rows[-1]["reason"]=="build-finished" and rows[-1]["success"] is True)
+              require(sum(m["reason"]=="build-finished" for m in rows)==1)
+              require(not any(m.get("message",{}).get("level")=="warning" for m in rows))
+              _,package,kind,target,source=TARGETS[role]
+              path=str(repo/source)
+              matches=[]
+              for m in rows:
+                  if (m["reason"]=="compiler-artifact" and m["target"]["kind"]==[kind] and m["target"]["name"]==target
+                      and m["target"]["src_path"]==path and m["profile"]["test"] is True):
+                      require(m["manifest_path"]==str(repo/"crates"/package/"Cargo.toml"))
+                      require(m["package_id"].startswith("path+file://") and m["package_id"].split("#",1)[0].endswith("/crates/"+package))
+                      matches.append(m)
+              require(len(matches)==1)
+              m=matches[0]
+              exe=Path(m["executable"])
+              require(exe==exe.resolve(strict=True) and exe.is_relative_to(target_dir) and os.access(exe,os.X_OK))
+              before=hashed_file(exe,1<<30)
+              with exe.open("rb") as f:
+                  head=f.read(16)
+              cpu={"x86_64-apple-darwin":0x01000007,"aarch64-apple-darwin":0x0100000c}[expected_host]
+              require(head[:4]==b"\xcf\xfa\xed\xfe" and int.from_bytes(head[4:8],"little")==cpu and int.from_bytes(head[12:16],"little")==2)
+              require(type(m["features"]) is list and all(type(f) is str and len(f)<=256 for f in m["features"]))
+              feature_sha=hashlib.sha256(json.dumps(sorted(m["features"]),separators=(",",":")).encode()).hexdigest()
+              require(hashed_file(exe,1<<30)==before)
+              return exe,before,feature_sha
+
+          def print_trace(trace,bind):
+              for sequence,stage,edge,out in trace.events:
+                  if isinstance(out,tuple): out=":".join(map(str,out))
+                  print(f"mac_exact_target {bind} ordinal={sequence} stage={stage} edge={edge} outcome={out if out is not None else 'none'} formal=false",flush=True)
+
+          def original_env(host, sandbox, extra_path):
+              child={k:v for k,v in os.environ.items() if k in {"LANG","LC_ALL"}}
+              child.update(PATH=extra_path,HOME=str(sandbox/"home"),CARGO_HOME=str(sandbox/"cargo-home"),
+                           TMPDIR=str(sandbox/"tmp"),TMP=str(sandbox/"tmp"),TEMP=str(sandbox/"tmp"),
+                           CARGO_TARGET_DIR=str(sandbox/"target"),CARGO_NET_OFFLINE="true",RUSTFLAGS="-D warnings",
+                           RUSTUP_AUTO_INSTALL="0",GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL="/dev/null")
+              require(Path(child["HOME"]).is_dir() and not (Path(child["HOME"])/".rustup").exists())
+              return child
+
+          class InnerLibtest:
+              def __init__(self,roster,trace):
+                  self.trace=trace
+                  self.roster={name.encode():index for index,name in enumerate(roster,1)}
+                  self.capacity=1024
+                  self.tail=b""
+                  self.enabled=True
+                  self.population=False
+                  self.seen=set()
+                  self.latest=None
+              def feed(self,block):
+                  if not self.enabled:
+                      return
+                  rows=(self.tail+block).split(b"\n")
+                  self.tail=rows.pop()
+                  if len(self.tail)>self.capacity:
+                      self.enabled=False
+                      return
+                  for row in rows:
+                      if len(row)>self.capacity:
+                          continue
+                      if row==f"running {len(self.roster)} tests".encode() or row==b"running 1 test" and len(self.roster)==1:
+                          if self.population:
+                              self.enabled=False
+                              return
+                          self.population=True
+                          self.trace.mark("05.6.libtest_population","IN")
+                          self.trace.mark("05.6.libtest_population","OUT","observed")
+                          continue
+                      if not self.population:
+                          continue
+                      m=re.fullmatch(rb"test ([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*) \.\.\. (ok|FAILED|ignored(?:, [ -~]{1,384})?)",row)
+                      if not m:
+                          continue
+                      index=self.roster.get(m[1])
+                      if index is None or index in self.seen:
+                          self.enabled=False
+                          self.latest=None
+                          return
+                      self.seen.add(index)
+                      self.latest=index
+
+          def execute_harness(exe,deadline,t,child,scratch,fingerprint):
+              require(hashed_file(exe,1<<30)==fingerprint)
+              t.mark("03.roster","IN")
+              roster=roster_observation(controlled([str(exe),"--list"],deadline,t,"03",child))
+              t.mark("03.roster","OUT","bounded")
+              t.mark("04.logfile","IN")
+              log,dirfd,inode=logfile_record(scratch if isinstance(scratch,Path) else Path(scratch))
+              t.mark("04.logfile","OUT","inode_bound")
+              try:
+                  require(hashed_file(exe,1<<30)==fingerprint)
+                  inner=InnerLibtest(roster,t)
+                  term=controlled([str(exe),"--logfile",str(log)],deadline,t,"05",child,inner)
+                  t.mark("06.log_read","IN")
+                  state,raw=read_logfile(dirfd,inode)
+                  if state!="read":
+                      t.mark("06.log_read","OUT",state)
+                      return term,roster,"unavailable",None
+                  t.mark("06.log_read","OUT","inode_and_size_bound")
+                  t.mark("07.log_project","IN")
+                  verdict,value=project(raw,roster,term)
+                  t.mark("07.log_project","OUT",verdict)
+                  if value is not None and verdict=="partial_only" and inner.latest in value[4]:
+                      t.mark("07.1.trusted_completed_ordinal","IN")
+                      t.mark("07.1.trusted_completed_ordinal","OUT",f"ordinal_{inner.latest}")
+                  require(hashed_file(exe,1<<30)==fingerprint)
+                  return term,roster,verdict,value
+              finally:
+                  os.close(dirfd)
+
+          def main():
+              trace=Trace()
+              role=os.environ.get("MAC_DIAG_ROLE","")
+              bound_role=role if role in TARGETS else "unbound"
+              bind=f"candidate={C} role={bound_role} mode={MODE}"
+              def emit(sequence,stage,edge,out):
+                  if isinstance(out,tuple): out=':'.join(map(str,out))
+                  print(f'mac_exact_target {bind} ordinal={sequence} stage={stage} edge={edge} outcome={out if out is not None else "none"} formal=false',flush=True)
+              trace.emit=emit
+              verdict=None; term=None; roster=[]; value=None; rc=2
+              try:
+                  trace.mark("00.1.fence","IN")
+                  rr=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+                  repo,controller=rr/"candidate",rr/"controller"
+                  os.chdir(repo)
+                  w,run,attempt,role=identity_check(repo,controller)
+                  trace.mark("00.1.fence","OUT","bound")
+                  ordinal,package,kind,target,_=TARGETS[role]
+                  token=secrets.token_hex(16)
+                  bind=f"candidate={C} carrier={w} target=aarch64-apple-darwin run={run} attempt={attempt} role={role} target_ordinal={ordinal} cargo_target={target} nonce={token} mode={MODE}"
+                  trace.mark("00.2.toolchain","IN")
+                  tool=Path(subprocess.check_output(["rustup","which","--toolchain","1.100.1","cargo"],text=True,stderr=subprocess.DEVNULL).strip()).resolve(strict=True)
+                  rustc=(tool.parent/"rustc").resolve(strict=True)
+                  rustdoc=(tool.parent/"rustdoc").resolve(strict=True)
+                  version=subprocess.check_output([rustc,"-vV"],text=True,stderr=subprocess.DEVNULL)
+                  require("release: 1.100.1" in version.splitlines() and "host: aarch64-apple-darwin" in version.splitlines())
+                  require(tool.parent==rustc.parent==rustdoc.parent)
+                  tool_pin=":".join(hashed_file(x,1<<30) for x in (tool,rustc,rustdoc))
+                  trace.mark("00.2.toolchain","OUT","bound")
+                  trace.mark("00.3.scratch","IN")
+                  scratch=Path(tempfile.mkdtemp(prefix="mac-target-",dir=os.environ["RUNNER_TEMP"]))
+                  require(stat.S_IMODE(scratch.lstat().st_mode)==0o700)
+                  for entry in ("home","cargo-home","tmp","target"): (scratch/entry).mkdir(mode=0o700)
+                  trace.mark("00.3.scratch","OUT","fresh")
+                  try:
+                      child=original_env("aarch64-apple-darwin",scratch,f"{tool.parent}:/usr/bin:/bin")
+                      child["RUSTC"]=str(rustc)
+                      # Preserve the existing owner and suite clock constants; never grant extra run time.
+                      expiry=float(os.environ["MAC_DIAG_EPOCH_EXPIRY"])
+                      remaining=expiry-time.time()
+                      require(0<remaining<=8040)
+                      deadline=time.monotonic()+min(remaining,6240)
+                      fenv={**child,"CARGO_NET_OFFLINE":"false"}
+                      trace.mark("01.fetch","IN")
+                      fetched=controlled([str(tool),"fetch","--locked","--target","aarch64-apple-darwin"],deadline,trace,"01F",fenv)
+                      require(fetched[:5]==("exit",0,True,False,True))
+                      trace.mark("01.fetch","OUT","exit_0")
+                      trace.mark("01.build","IN")
+                      selector=["--lib"] if kind=="lib" else ["--"+kind,target]
+                      flags=["test","--locked","--offline","-p",package,*selector,"--no-run","--message-format=json-render-diagnostics"]
+                      build_sha=hashlib.sha256(b"\0".join(x.encode() for x in flags)).hexdigest()
+                      built=controlled([str(tool),*flags],deadline,trace,"01B",child)
+                      require(built[:5]==("exit",0,True,False,True))
+                      trace.mark("01.build","OUT","exit_0")
+                      trace.mark("02.artifact","IN")
+                      exe,fingerprint,features=choose_artifact(built[-1][0],repo,scratch/"target",role,"aarch64-apple-darwin")
+                      trace.mark("02.artifact","OUT","compiler_identity_bound")
+                      print(f"mac_exact_target_artifact {bind} build_argv_sha256={build_sha} binary_sha256={fingerprint} features_sha256={features} tool_sha256={tool_pin} stock_role_equivalent=unproved formal=false",flush=True)
+                      term,roster,verdict,value=execute_harness(exe,deadline,trace,child,scratch,fingerprint)
+                      require(read_git(repo,"rev-parse","HEAD")==C and not read_git(repo,"status","--porcelain","--untracked-files=all"))
+                      rc=term[1] if term[0]=="exit" and verdict=="complete" else 2
+                  finally:
+                      trace.mark("08.scratch_cleanup","IN")
+                      import shutil
+                      shutil.rmtree(scratch)
+                      trace.mark("08.scratch_cleanup","OUT","removed")
+              except Exception:
+                  rc=2
+                  if trace.deepest is None:
+                      trace.checkpoint_unmatched()
+              if term is not None:
+                  print(f"mac_exact_target_terminal {bind} terminal={term[0]} value={term[1]} eof={int(term[2])} limited={int(term[3])} direct_reaped={int(term[4])} last_unmatched={trace.deepest or 'none'} verdict_state={verdict} formal=false",flush=True)
+              elif trace.deepest is not None:
+                  print(f"mac_exact_target_terminal {bind} terminal=unconfirmed last_unmatched={trace.deepest} formal=false",flush=True)
+              if value is not None:
+                  print(f"mac_exact_target_counts {bind} roster_sha256={roster_digest(roster)} listed={len(roster)} passed={value[0]} failed={value[1]} ignored={value[2]} state={verdict} omitted_failures={max(0,len(value[3])-8)} formal=false",flush=True)
+                  for index in value[3][:8]:
+                      print(f"mac_exact_target_failure {bind} roster_ordinal={index} test={roster[index-1]} state={verdict} formal=false",flush=True)
+              return rc
+
+
+          if __name__ == '__main__': raise SystemExit(main())
+          PYMAC
+
