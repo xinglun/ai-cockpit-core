@@ -204,6 +204,10 @@ pub(super) fn execute(
     if !mac {
         windows_progress::project_windows_progress(scratch, &request.head, &request.tree);
     }
+    #[cfg(target_os = "macos")]
+    if mac {
+        stock_case_projection::emit(scratch, &request.head, lane.target(), pins[2]);
+    }
     let output = outcome?;
     if !mac
         && !output.status.success()
@@ -724,5 +728,242 @@ mod mac_live_progress {
             }
             result
         })
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod stock_case_projection {
+    use serde::Deserialize;
+    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+
+    const CAP: u64 = 1_048_576;
+    const TARGETS: [(&str, &str, usize, &str, &str, &str); 3] = [
+        (
+            "libraries-docs",
+            "libraries",
+            12,
+            "cockpit-repository",
+            "cockpit_repository",
+            "crates/cockpit-repository/src/lib.rs",
+        ),
+        (
+            "harness-a",
+            "harness-a",
+            57,
+            "cockpit-cli",
+            "repository_prechecks_regression",
+            "crates/cockpit-cli/tests/repository_prechecks_regression.rs",
+        ),
+        (
+            "harness-b",
+            "harness-b",
+            3,
+            "cockpit-cli",
+            "ai-cockpit",
+            "crates/cockpit-cli/src/main.rs",
+        ),
+    ];
+
+    #[derive(Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Scope {
+        candidate: String,
+        program: String,
+        observer: String,
+        run: u64,
+        attempt: u32,
+        ordinal: usize,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Outcome {
+        scope: Scope,
+        exit: Option<i32>,
+        signal: Option<i32>,
+        stdout_eof: bool,
+        stderr_eof: bool,
+        cases: Option<Cases>,
+        withheld_reason: Option<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Cases {
+        completed: usize,
+        failed: usize,
+        names: Vec<String>,
+        projection: String,
+    }
+
+    fn file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+        let f = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .ok()?;
+        let meta = f.metadata().ok()?;
+        if !meta.is_file() || meta.len() > CAP {
+            return None;
+        }
+        let mut data = Vec::new();
+        f.take(CAP + 1).read_to_end(&mut data).ok()?;
+        if data.len() as u64 != meta.len() {
+            return None;
+        }
+        serde_json::from_slice(&data).ok()
+    }
+    fn digest(value: &str) -> bool {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }
+    fn named(value: &str) -> bool {
+        !value.is_empty()
+            && value.len() <= 192
+            && value.split("::").all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+    }
+    fn collect(
+        scratch: &Path,
+        target: (&str, &str, usize, &str, &str, &str),
+        observer: &str,
+        run: u64,
+        attempt: u32,
+    ) -> (&'static str, Option<Outcome>) {
+        let (role, lane, ordinal, package, name, source) = target;
+        let check = || -> Option<Scope> {
+            let plan: serde_json::Value =
+                file(&scratch.join("mac-local-plan").join(format!("{lane}.json")))?;
+            if plan["run"].as_u64()? != run || plan["attempt"].as_u64()? != u64::from(attempt) {
+                return None;
+            }
+            let member = plan["entries"].as_array()?.get(ordinal - 1)?;
+            if member["identity"]["package"] != package
+                || member["identity"]["target"] != name
+                || !member["identity"]["source"].as_str()?.ends_with(source)
+            {
+                return None;
+            }
+            let scope = Scope {
+                candidate: plan["candidate"].as_str()?.to_owned(),
+                program: member["sha256"].as_str()?.to_owned(),
+                observer: observer.to_owned(),
+                run,
+                attempt,
+                ordinal,
+            };
+            if ![&scope.candidate, &scope.program, &scope.observer]
+                .iter()
+                .all(|x| digest(x))
+            {
+                return None;
+            }
+            Some(scope)
+        };
+        let Some(expected) = check() else {
+            return ("plan_unavailable", None);
+        };
+        let sidecar = scratch.join("mac-role-work").join(role);
+        let Some(entered): Option<Scope> = file(&sidecar.join("stock-case.in.json")) else {
+            return ("entry_unavailable", None);
+        };
+        if entered != expected {
+            return ("entry_unbound", None);
+        }
+        let Some(done): Option<Outcome> = file(&sidecar.join("stock-case.out.json")) else {
+            return ("entered_no_bound_terminal", None);
+        };
+        if done.scope != expected {
+            return ("terminal_unbound", None);
+        }
+        if !matches!(
+            (done.exit, done.signal),
+            (Some(0..=255), None) | (None, Some(1..=127))
+        ) {
+            return ("terminal_invalid", None);
+        }
+        if done.cases.is_some() == done.withheld_reason.is_some() {
+            return ("cases_schema_unbound", None);
+        }
+        if let Some(reason) = &done.withheld_reason
+            && !matches!(
+                reason.as_str(),
+                "missing_direct_eof"
+                    | "non_libtest_exit"
+                    | "partial_line"
+                    | "ambiguous_pretty"
+                    | "missing_population"
+                    | "missing_summary"
+                    | "unbound_population"
+                    | "unexpected_failure_header"
+                    | "unbound_failure_roster"
+            )
+        {
+            return ("cases_schema_unbound", None);
+        }
+        if let Some(cases) = &done.cases {
+            let mut unique = std::collections::BTreeSet::new();
+            if !done.stdout_eof
+                || !done.stderr_eof
+                || !matches!(cases.projection.as_str(), "strict_rows" | "pretty_footer")
+                || done.signal.is_some()
+                || !matches!(done.exit, Some(0 | 101))
+                || !(1..=4096).contains(&cases.completed)
+                || cases.failed != cases.names.len()
+                || cases.failed > cases.completed
+                || (done.exit == Some(0)) != (cases.failed == 0)
+                || !cases
+                    .names
+                    .iter()
+                    .all(|name| named(name) && unique.insert(name))
+            {
+                return ("cases_unbound", None);
+            }
+        }
+        ("terminal", Some(done))
+    }
+    pub(super) fn emit(scratch: &Path, head: &str, host: &str, observer: &str) {
+        let Some(run) = std::env::var("GITHUB_RUN_ID")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|x| *x > 0)
+        else {
+            return;
+        };
+        let Some(attempt) = std::env::var("GITHUB_RUN_ATTEMPT")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|x| *x > 0)
+        else {
+            return;
+        };
+        for t @ (_, lane, ordinal, _, _, _) in TARGETS {
+            let (state, result) = collect(scratch, t, observer, run, attempt);
+            let prefix = format!(
+                "release_tests_mac_stock_case candidate={head} target={host} run={run} attempt={attempt} lane={lane} ordinal={ordinal}"
+            );
+            eprintln!("{prefix} state={state} formal=false");
+            if let Some(value) = result {
+                eprintln!(
+                    "{prefix} exit={:?} signal={:?} stdout_eof={} stderr_eof={} observer_sha256={observer} formal=false",
+                    value.exit, value.signal, value.stdout_eof, value.stderr_eof
+                );
+                if let Some(cases) = value.cases {
+                    eprintln!(
+                        "{prefix} completed={} failed={} projection={} formal=false",
+                        cases.completed, cases.failed, cases.projection
+                    );
+                    for (i, name) in cases.names.iter().enumerate() {
+                        eprintln!("{prefix} failure_index={} test={name} formal=false", i + 1);
+                    }
+                } else if let Some(reason) = value.withheld_reason {
+                    eprintln!("{prefix} cases_withheld={reason} formal=false");
+                }
+            }
+        }
     }
 }
