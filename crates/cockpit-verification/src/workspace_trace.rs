@@ -176,6 +176,63 @@ fn invocation_for(path: &Path, revision: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenDispatch {
+    dispatch_at_ms: u64,
+    last_at_ms: u64,
+    last_phase: Phase,
+    last_status: Status,
+    target_start_observed: bool,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct CutoffProjection {
+    open: BTreeMap<String, OpenDispatch>,
+    dispatch_entries: usize,
+    target_start_entries: usize,
+    boundary_tick_omitted: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl CutoffProjection {
+    fn observe(&mut self, cutoff_ms: u64, event: &Event) {
+        if event.phase == Phase::WorkspaceOwner || event.elapsed_ms > cutoff_ms {
+            return;
+        }
+        if event.elapsed_ms == cutoff_ms {
+            self.boundary_tick_omitted += 1;
+            return;
+        }
+        if event.phase == Phase::Dispatch {
+            if event.status == Status::Enter {
+                self.dispatch_entries += 1;
+                self.open.insert(
+                    event.group.clone(),
+                    OpenDispatch {
+                        dispatch_at_ms: event.elapsed_ms,
+                        last_at_ms: event.elapsed_ms,
+                        last_phase: event.phase,
+                        last_status: event.status,
+                        target_start_observed: false,
+                    },
+                );
+            } else {
+                self.open.remove(&event.group);
+            }
+        } else if let Some(row) = self.open.get_mut(&event.group) {
+            let target_started = event.phase == Phase::Wait && event.status == Status::Enter;
+            self.target_start_entries += usize::from(target_started);
+            row.target_start_observed |= target_started;
+            row.last_at_ms = event.elapsed_ms;
+            row.last_phase = event.phase;
+            row.last_status = event.status;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let path = scratch.join(FILE);
@@ -200,6 +257,12 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
         return Err(io::ErrorKind::InvalidData.into());
     }
     let invocation = invocation_for(&path, revision);
+    let admission_report = scheduler_admission::read(scratch, revision, &invocation);
+    let owner_cutoff_ms = admission_report
+        .as_ref()
+        .ok()
+        .and_then(|report| report.owner_cutoff_ms);
+    let mut cutoff_projection = CutoffProjection::default();
     let mut open = BTreeMap::new();
     let mut completed = BTreeMap::new();
     let lines = data.split_inclusive(|byte| *byte == b'\n');
@@ -219,6 +282,9 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
             || event.elapsed_ms > 4_800_000
         {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if let Some(cutoff_ms) = owner_cutoff_ms {
+            cutoff_projection.observe(cutoff_ms, &event);
         }
         let key = (event.group.clone(), event.phase);
         if event.status == Status::Enter {
@@ -253,7 +319,28 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
     completions.sort_by_key(|row| std::cmp::Reverse(row["elapsedMs"].as_u64().unwrap_or_default()));
     let total_completed = completions.len();
     completions.truncate(UNMATCHED_CAP);
-    let admission = match scheduler_admission::read(scratch, revision, &invocation) {
+    let deadline_snapshot = match owner_cutoff_ms {
+        Some(cutoff_ms) if !incomplete_tail => {
+            let rows = cutoff_projection
+                .open
+                .iter()
+                .take(3)
+                .map(|(group, row)| serde_json::json!({"group": group, "boundary": row}))
+                .collect::<Vec<_>>();
+            serde_json::json!({
+                "state": "observed_open_dispatch",
+                "cutoffMs": cutoff_ms,
+                "rows": rows,
+                "omitted": cutoff_projection.open.len() - rows.len(),
+                "dispatchEntries": cutoff_projection.dispatch_entries,
+                "targetStartEntries": cutoff_projection.target_start_entries,
+                "boundaryTickOmitted": cutoff_projection.boundary_tick_omitted,
+            })
+        }
+        Some(_) => serde_json::json!({"state": "withheld"}),
+        None => serde_json::json!({"state": "unavailable"}),
+    };
+    let admission = match admission_report {
         Ok(report) => serde_json::json!({"state": "observed_after_join", "report": report}),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             serde_json::json!({"state": "unavailable"})
@@ -262,6 +349,7 @@ pub fn project(scratch: &Path, revision: &str) -> io::Result<serde_json::Value> 
     };
     Ok(serde_json::json!({
         "schedulerAdmission": admission,
+        "deadlineSnapshot": deadline_snapshot,
         "schemaVersion": 1, "kind": "linux_workspace_boundary_diagnostic", "revision": revision,
         "invocation": invocation, "incompleteTail": incomplete_tail, "unmatched": unmatched,
         "unmatchedTotal": total, "completedTotal": total_completed, "completed": completions,
@@ -368,6 +456,8 @@ mod tests {
                 supervisor
             };
             let gate: ProcessStartGate = Arc::new(|_, start| start());
+            let observed_start = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let observer_start = observed_start.clone();
             let receipt = execute_bounded_with_process_observer_and_start_gate_supervised(
                 vec![
                     VerificationCommand::new(
@@ -393,17 +483,28 @@ mod tests {
                     .with_resource_weight(1),
                 ],
                 3,
-                |_, _, _| Ok(()),
+                move |id, _, started| {
+                    if id == "aa/test/slow" && started {
+                        observer_start.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(())
+                },
                 gate,
                 supervisor,
             )
             .expect("regular worker joins");
             assert!(!receipt.passed);
             assert!(
+                observed_start.load(std::sync::atomic::Ordering::Relaxed),
+                "native cutoff positive control did not observe the slow target start"
+            );
+            assert!(
                 receipt
                     .execution_records
                     .iter()
-                    .any(|entry| entry.node_id == "aa/test/slow" && entry.timed_out)
+                    .any(|entry| entry.node_id == "aa/test/slow"
+                        && entry.spawned
+                        && entry.timed_out)
             );
             assert!(receipt.execution_records.iter().all(|entry| !entry.passed));
             trace.observe(key, Phase::WorkspaceOwner, Status::Deadline);
@@ -419,6 +520,22 @@ mod tests {
                 assert_eq!(last["reserved"], 1);
                 assert_eq!(last["available"], 2);
                 assert_eq!(last["weight"], 3);
+                let snapshot = &summary["deadlineSnapshot"];
+                assert_eq!(snapshot["state"], "observed_open_dispatch");
+                let rows = snapshot["rows"].as_array().expect("cutoff dispatch rows");
+                assert_eq!(
+                    rows.len(),
+                    1,
+                    "expected known running slow target at cutoff"
+                );
+                assert_eq!(rows[0]["group"], "aa/test/slow");
+                assert_eq!(rows[0]["boundary"]["targetStartObserved"], true);
+                assert_eq!(rows[0]["boundary"]["lastPhase"], "wait");
+                assert_eq!(rows[0]["boundary"]["lastStatus"], "enter");
+                assert!(
+                    rows[0]["boundary"]["lastAtMs"].as_u64().unwrap()
+                        < snapshot["cutoffMs"].as_u64().unwrap()
+                );
             } else {
                 assert_eq!(admission["state"], "unavailable");
             }

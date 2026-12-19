@@ -162,6 +162,15 @@ impl SchedulerTrace {
             dropped: self.dropped,
             unobserved: self.unobserved,
             latest_before_deadline: self.latest_before_deadline.map(Event::from),
+            owner_cutoff_ms: self
+                .deadline
+                .filter(|deadline| Instant::now() >= *deadline)
+                .map(|deadline| {
+                    deadline
+                        .saturating_duration_since(self.started)
+                        .as_millis()
+                        .min(u64::MAX as u128) as u64
+                }),
             events: self.tails.into_iter().map(Event::from).collect(),
         }
     }
@@ -176,6 +185,8 @@ pub(crate) struct Report {
     pub(crate) dropped: u64,
     unobserved: u64,
     latest_before_deadline: Option<Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) owner_cutoff_ms: Option<u64>,
     pub(crate) events: Vec<Event>,
 }
 
@@ -215,6 +226,13 @@ impl Report {
             || self.events.is_empty()
             || self.events.len() > TAIL
             || self.unobserved != 0
+            || self.owner_cutoff_ms.is_some_and(|cutoff| {
+                cutoff > 4_800_000
+                    || self
+                        .latest_before_deadline
+                        .as_ref()
+                        .is_some_and(|event| event.elapsed_ms > cutoff)
+            })
             || self.calls.into_iter().try_fold(0u64, u64::checked_add)
                 != (self.events.len() as u64)
                     .checked_add(self.suppressed)
