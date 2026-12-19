@@ -146,7 +146,6 @@ impl Trace {
             )
         };
         s.next += 1;
-        // One O_APPEND write. A new RS never repairs a partial previous row.
         if s.file.write(row.as_bytes()).ok() != Some(row.len()) {
             s.next = FRAME_LIMIT + 1;
         }
