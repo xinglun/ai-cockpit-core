@@ -1,4 +1,8 @@
 #[cfg(target_os = "macos")]
+#[path = "macos_stock_libtest/mod.rs"]
+mod stock_libtest;
+
+#[cfg(target_os = "macos")]
 mod macos {
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
@@ -206,7 +210,8 @@ mod macos {
             .ok_or_else(|| error("Cargo parent unavailable"))?
             .as_raw_nonzero()
             .get() as u32;
-        let entry = &plan.entries[decision(&plan, parent, kind, &args)?];
+        let ordinal = decision(&plan, parent, kind, &args)?;
+        let entry = &plan.entries[ordinal];
         let workload_args = if rustdoc { &args[..] } else { &args[1..] };
         let mut command = Command::new(&entry.program);
         command
@@ -221,7 +226,31 @@ mod macos {
                 command.env_remove(key);
             }
         }
-        let status = command.status()?;
+        let status = if kind == "native"
+            && ordinal == 11
+            && workload_args.is_empty()
+            && entry.identity.package == "cockpit-repository"
+            && entry.identity.target == "cockpit_repository"
+            && entry.identity.source.ends_with("crates/cockpit-repository/src/lib.rs")
+        {
+            let (status, eof, observed) = super::stock_libtest::run(&mut command)?;
+            let target = if cfg!(target_arch = "aarch64") { "aarch64-apple-darwin" } else { "x86_64-apple-darwin" };
+            let code = status.code().unwrap_or(-1);
+            let signal = status.signal().unwrap_or(0);
+            let binding = format!(
+                "scope_sha256={} target={target} run={} attempt={} ordinal=12 program_sha256={} exit={code} signal={signal} eof={eof}",
+                plan.candidate, plan.run, plan.attempt, entry.sha256,
+            );
+            if let Some(record) = observed {
+                eprintln!("mac_stock_library_case {binding} observed={} failures={} omitted={} names={}",
+                    record.completed, record.failed, record.failed.saturating_sub(record.names.len()), record.names.join(","));
+            } else {
+                eprintln!("mac_stock_library_case {binding} state=unavailable");
+            }
+            status
+        } else {
+            command.status()?
+        };
         let mut connection = UnixStream::connect(socket)?;
         connection.set_write_timeout(Some(Duration::from_secs(2)))?;
         let receipt = Receipt {

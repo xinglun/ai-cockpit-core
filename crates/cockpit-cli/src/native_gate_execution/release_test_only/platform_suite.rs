@@ -205,6 +205,10 @@ pub(super) fn execute(
         windows_progress::project_windows_progress(scratch, &request.head, &request.tree);
     }
     let output = outcome?;
+    #[cfg(target_os = "macos")]
+    if mac && let Some(line) = project_stock_library_case(scratch, &request.head, lane.target(), &output.stderr) {
+        eprintln!("{line}");
+    }
     if !mac
         && !output.status.success()
         && let Some(record) = output.status.code().and_then(
@@ -725,4 +729,141 @@ mod mac_live_progress {
             result
         })
     }
+}
+
+#[cfg(target_os = "macos")]
+fn project_stock_library_case(
+    scratch: &std::path::Path,
+    head: &str,
+    target: &str,
+    stderr: &[u8],
+) -> Option<String> {
+    let run = std::env::var("GITHUB_RUN_ID").ok()?.parse::<u64>().ok()?;
+    let attempt = std::env::var("GITHUB_RUN_ATTEMPT")
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    bind_stock_library_case(scratch, head, target, run, attempt, stderr)
+}
+
+#[cfg(target_os = "macos")]
+fn bind_stock_library_case(
+    scratch: &std::path::Path,
+    head: &str,
+    target: &str,
+    run: u64,
+    attempt: u32,
+    stderr: &[u8],
+) -> Option<String> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    const LIMIT: u64 = 1_048_576;
+    let plan_file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(scratch.join("mac-local-plan/libraries.json"))
+        .ok()?;
+    let meta = plan_file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.len() > LIMIT
+        || run == 0
+        || attempt == 0
+        || !matches!(target, "aarch64-apple-darwin" | "x86_64-apple-darwin")
+    {
+        return None;
+    }
+    let mut raw = Vec::new();
+    plan_file.take(LIMIT + 1).read_to_end(&mut raw).ok()?;
+    if raw.len() as u64 != meta.len() {
+        return None;
+    }
+    let plan: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    if plan["run"].as_u64()? != run || plan["attempt"].as_u64()? != u64::from(attempt) {
+        return None;
+    }
+    let scope = plan["candidate"].as_str()?;
+    let member = plan["entries"].as_array()?.get(11)?;
+    let program = member["sha256"].as_str()?;
+    let digest = |value: &str| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    };
+    if !digest(scope)
+        || !digest(program)
+        || member["identity"]["target"] != "cockpit_repository"
+        || member["identity"]["package"] != "cockpit-repository"
+        || !member["identity"]["source"]
+            .as_str()?
+            .ends_with("/crates/cockpit-repository/src/lib.rs")
+    {
+        return None;
+    }
+    let prefix = format!(
+        "scope_sha256={scope} target={target} run={run} attempt={attempt} ordinal=12 program_sha256={program} "
+    );
+    let mut candidates = stderr
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| line.strip_prefix(b"mac_stock_library_case "));
+    let row = candidates.next()?;
+    if candidates.next().is_some() || row.len() > 4_096 {
+        return None;
+    }
+    let suffix = std::str::from_utf8(row).ok()?.strip_prefix(&prefix)?;
+    let mut words = suffix.split(' ');
+    fn number<'a, T: std::str::FromStr>(
+        words: &mut impl Iterator<Item = &'a str>,
+        key: &str,
+    ) -> Option<T> {
+        words.next()?.strip_prefix(key)?.parse().ok()
+    }
+    let exit = number::<i32>(&mut words, "exit=")?;
+    let signal = number::<u8>(&mut words, "signal=")?;
+    let eof = match words.next()? {
+        "eof=true" => true,
+        "eof=false" => false,
+        _ => return None,
+    };
+    let result = words.next()?;
+    if result == "state=unavailable" {
+        if words.next().is_some() || !((-1..=255).contains(&exit) && signal <= 127) {
+            return None;
+        }
+    } else {
+        if !eof || signal != 0 || !matches!(exit, 0 | 101) {
+            return None;
+        }
+        let count = result.strip_prefix("observed=")?.parse::<usize>().ok()?;
+        let failed = number::<usize>(&mut words, "failures=")?;
+        let omitted = number::<usize>(&mut words, "omitted=")?;
+        let names = words.next()?.strip_prefix("names=")?;
+        let mut distinct = std::collections::BTreeSet::new();
+        if !names.is_empty() {
+            for name in names.split(',') {
+                if name.len() > 192
+                    || !name.split("::").all(|token| {
+                        !token.is_empty()
+                            && token
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+                    || !distinct.insert(name)
+                {
+                    return None;
+                }
+            }
+        }
+        if !(1..=4096).contains(&count)
+            || failed > count
+            || distinct.len() > 16
+            || distinct.len().checked_add(omitted) != Some(failed)
+            || (exit == 0) != (failed == 0)
+            || words.next().is_some()
+        {
+            return None;
+        }
+    }
+    Some(format!(
+        "release_tests_mac_stock_library candidate={head} {prefix}{suffix} formal=false"
+    ))
 }
