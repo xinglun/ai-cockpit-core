@@ -142,9 +142,9 @@ pub(in crate::workspace_package_runner::progress) fn completed_dispatch_assertio
         }
     }
     if !failed
-        || rows.next()? != ""
+        || !rows.next()?.is_empty()
         || rows.next()? != "failures:"
-        || rows.next()? != ""
+        || !rows.next()?.is_empty()
         || rows.next()? != format!("---- {CASE} stdout ----")
     {
         return None;
@@ -169,7 +169,7 @@ pub(in crate::workspace_package_runner::progress) fn completed_dispatch_assertio
             observed = Some(panic_site(row)?);
         }
     }
-    if rows.next()? != format!("    {CASE}") || rows.next()? != "" {
+    if rows.next()? != format!("    {CASE}") || !rows.next()?.is_empty() {
         return None;
     }
     let duration = super::parse_failure_footer(rows.next()?, passed, ignored)?;
