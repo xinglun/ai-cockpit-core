@@ -96,3 +96,105 @@ pub fn write_cargo_fixture(root: &Path, body: &str) -> (PathBuf, PathBuf) {
     fs::write(root.join("src/main.rs"), body).unwrap();
     (manifest, root.join("target"))
 }
+
+#[allow(dead_code)]
+pub mod candidate_case_trace {
+    use std::{io::Write, time::Instant};
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Case {
+        RulePublication,
+        ExactCargoEvidence,
+    }
+    #[derive(Clone, Copy, Debug)]
+    pub enum Role {
+        Setup,
+        Positive,
+        Negative,
+    }
+
+    pub struct Trace {
+        case: Case,
+        role: Role,
+        clock: Instant,
+    }
+
+    impl Trace {
+        pub fn setup(case: Case) -> Self {
+            Self {
+                case,
+                role: Role::Setup,
+                clock: Instant::now(),
+            }
+        }
+        pub fn variant(&self, accepted: bool) -> Self {
+            Self {
+                case: self.case,
+                role: if accepted {
+                    Role::Positive
+                } else {
+                    Role::Negative
+                },
+                clock: self.clock,
+            }
+        }
+        pub fn step(&self, operation: u8) -> Guard<'_> {
+            self.emit(operation, "in");
+            Guard {
+                trace: self,
+                operation,
+            }
+        }
+        fn emit(&self, operation: u8, edge: &str) {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "candidate_fixture_trace case={:?} role={:?} step={operation:02} edge={edge} at_ms={}",
+                self.case,
+                self.role,
+                self.clock.elapsed().as_millis()
+            );
+        }
+        pub fn result(
+            &self,
+            code: Option<i32>,
+            policy_seen: bool,
+            selected_or_child_seen: bool,
+            handoff_seen: bool,
+        ) {
+            let actual = match code {
+                Some(0) => "zero",
+                Some(1) => "rejected",
+                Some(2) => "diagnostic_incomplete",
+                Some(_) => "other_exit",
+                None => "no_exit_code",
+            };
+            let expected = match self.role {
+                Role::Positive => "diagnostic_incomplete",
+                Role::Negative => "rejected",
+                Role::Setup => "unknown",
+            };
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "candidate_fixture_result case={:?} role={:?} expected={expected} actual={actual} policy_seen={policy_seen} selected_or_child_seen={selected_or_child_seen} handoff_seen={handoff_seen}",
+                self.case,
+                self.role
+            );
+        }
+    }
+    pub struct Guard<'a> {
+        trace: &'a Trace,
+        operation: u8,
+    }
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.trace.emit(
+                self.operation,
+                if std::thread::panicking() {
+                    "panic"
+                } else {
+                    "out"
+                },
+            );
+        }
+    }
+}

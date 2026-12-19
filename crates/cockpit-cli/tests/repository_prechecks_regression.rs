@@ -876,9 +876,13 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
 
     const GATE: &str = "ci_hci_verified_no_change_development";
     const INPUT: &str = "crates/cockpit-cli/tests/support/native_local_gate_process.rs";
+    use native_fixture::candidate_case_trace::{Case, Trace};
+    let trace = Trace::setup(Case::ExactCargoEvidence);
+    let step = trace.step(1);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let checkout = committed_source_checkout(&source);
     let root = checkout.path().canonicalize().unwrap();
+    drop(step);
     let revision = || {
         let output = Command::new("git")
             .args(["rev-parse", "HEAD"])
@@ -888,6 +892,7 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
+    let step = trace.step(2);
     let base = revision();
     let input = root.join(INPUT);
     let previous = fs::read_to_string(&input).unwrap();
@@ -910,6 +915,8 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
     let candidate = revision();
     assert_ne!(base, candidate);
 
+    drop(step);
+    let step = trace.step(3);
     let manifest: Value = serde_json::from_slice(
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
     )
@@ -928,6 +935,8 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
         .collect::<Vec<_>>();
     assert_eq!(names.len(), 3);
 
+    drop(step);
+    let step = trace.step(4);
     let cargo_version = Command::new(env!("CARGO"))
         .arg("--version")
         .current_dir(&root)
@@ -948,11 +957,16 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
         .canonicalize()
         .unwrap();
 
+    drop(step);
     for (label, accepted) in cargo_suite_evidence_fixture::CASES {
+        let trace = trace.variant(accepted);
+        let step = trace.step(5);
         let tools = tempfile::tempdir().unwrap();
         let tools_path = tools.path().canonicalize().unwrap();
         std::os::unix::fs::symlink(&compiler, tools_path.join("rustc")).unwrap();
         let marker = tools_path.join("observed-child.txt");
+        drop(step);
+        let step = trace.step(6);
         let positive = format!(
             "running 3 tests\n{}test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
             names
@@ -980,6 +994,8 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
 }}"#
         );
         let cargo = native_fixture::compile(&tools_path, "cargo", &body);
+        drop(step);
+        let step = trace.step(7);
         let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
             .current_dir(&root)
             .args(["__source-repository-prechecks", "--repo"])
@@ -991,24 +1007,38 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
             .env_remove("GITHUB_ACTIONS")
             .output()
             .unwrap();
+        drop(step);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        trace.result(
+            output.status.code(),
+            stdout.contains("candidate committed source policy passed:"),
+            std::path::Path::new(marker).is_file(),
+            stdout.contains("candidate pre-CI verified evidence:"),
+        );
+        let step = trace.step(8);
         assert!(
             stdout.contains(&format!(
                 "candidate committed source policy passed: {base}..{candidate}"
             )),
             "{label}: {output:?}"
         );
+        drop(step);
+        let step = trace.step(9);
         assert_eq!(
             fs::read(marker).unwrap_or_default(),
             b"registered child returned zero",
             "{label}: {output:?}"
         );
+        drop(step);
+        let step = trace.step(10);
         assert_eq!(
             output.status.code(),
             Some(if accepted { 2 } else { 1 }),
             "{label}: {output:?}"
         );
+        drop(step);
+        let step = trace.step(11);
         assert_eq!(
             stdout.contains(&format!(
                 "candidate diagnostic executed successfully: {GATE}"
@@ -1025,5 +1055,6 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
         } else {
             assert!(stdout.contains("candidate pre-CI interrupted evidence (not handoff)"));
         }
+        drop(step);
     }
 }

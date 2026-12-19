@@ -189,6 +189,9 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
     const SOURCE: &str = "crates/cockpit-repository/tests/rule_publication.rs";
     const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 
+    use native_fixture::candidate_case_trace::{Case, Trace};
+    let trace = Trace::setup(Case::RulePublication);
+    let step = trace.step(1);
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let checkout = tempfile::tempdir().unwrap();
     let shared_target = tempfile::tempdir().unwrap();
@@ -201,6 +204,7 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
         .unwrap();
     assert!(clone.status.success(), "{clone:?}");
     git(&root, &["checkout", "-q", "--detach", "HEAD"]);
+    drop(step);
     let revision = || {
         let output = Command::new("git")
             .args(["rev-parse", "HEAD"])
@@ -226,6 +230,7 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
             ],
         )
     };
+    let step = trace.step(2);
     fs::write(
         root.join(MANIFEST),
         cockpit_verification::gate_plan::REGISTERED_REPOSITORY_GATE_MANIFEST,
@@ -248,6 +253,8 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
         ],
     );
     let base = revision();
+    drop(step);
+    let step = trace.step(3);
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let sysroot = Command::new(rustc)
         .args(["--print", "sysroot"])
@@ -260,13 +267,20 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
         .join("bin/cargo")
         .canonicalize()
         .unwrap();
+    drop(step);
+    let step = trace.step(4);
     let ignored = SUPPORTED_CASE.replace("#[test]\nfn signed", "#[test]\n#[ignore]\nfn signed");
     assert_ne!(SUPPORTED_CASE, ignored);
+    drop(step);
     for (body, accepted) in [(SUPPORTED_CASE, true), (ignored.as_str(), false)] {
+        let trace = trace.variant(accepted);
+        let step = trace.step(5);
         fs::write(root.join(SOURCE), body).unwrap();
         git(&root, &["add", SOURCE]);
         commit("select enrolled publication behavior");
         let candidate = revision();
+        drop(step);
+        let step = trace.step(6);
         let output = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
             .args(["__source-repository-prechecks", "--repo"])
             .arg(&root)
@@ -281,14 +295,24 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
             .current_dir(&root)
             .output()
             .unwrap();
+        drop(step);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        trace.result(
+            output.status.code(),
+            stdout.contains("candidate committed source policy passed:"),
+            stdout.contains("candidate diagnostic selected checks (not evidence):"),
+            stdout.contains("candidate pre-CI verified evidence:"),
+        );
+        let step = trace.step(7);
         assert!(
             stdout.contains(&format!(
                 "candidate committed source policy passed: {base}..{candidate}"
             )),
             "{output:?}"
         );
+        drop(step);
+        let step = trace.step(8);
         let evidence: Value = serde_json::from_str(
             stdout
                 .lines()
@@ -307,6 +331,8 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
                 .any(|row| row["checkId"] == GATE && row["matchedInputs"] == json!([SOURCE])),
             "{evidence}"
         );
+        drop(step);
+        let step = trace.step(9);
         assert_eq!(
             output.status.code(),
             Some(if accepted { 2 } else { 1 }),
@@ -316,6 +342,8 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
             !stdout.contains("candidate pre-CI verified evidence:"),
             "{output:?}"
         );
+        drop(step);
+        let step = trace.step(10);
         if accepted {
             assert!(
                 stdout.contains(&format!(
@@ -343,5 +371,6 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
                 "{output:?}"
             );
         }
+        drop(step);
     }
 }
