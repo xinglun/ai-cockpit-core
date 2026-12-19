@@ -54,6 +54,8 @@ use reservation_lifetime_rule::{reservation_claim_route, reservation_release_wri
 
 #[cfg(test)]
 std::thread_local! {
+    pub(crate) static TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER: std::cell::Cell<Option<fn(&str, &cockpit_git::GitError)>> =
+        const { std::cell::Cell::new(None) };
     pub(crate) static TEST_REGISTRATION_FACT_OBSERVER: std::cell::Cell<Option<fn(&str)>> =
         const { std::cell::Cell::new(None) };
 }
@@ -1479,6 +1481,10 @@ impl CoordinationStore {
             ))
         })?;
         let topology_unavailable = |source| {
+            #[cfg(test)]
+            if let Some(observe) = TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER.get() {
+                observe(&registration.work_item_id, &source);
+            }
             CoordinationError::RecoveryRequired(format!(
                 "registered worktree topology is unavailable: {} ({source})",
                 registration.worktree_path
@@ -1490,6 +1496,10 @@ impl CoordinationStore {
             Some(topology) => topology,
             None => {
                 let git = GitRepository::discover(&canonical_worktree).map_err(|source| {
+                    #[cfg(test)]
+                    if let Some(observe) = TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER.get() {
+                        observe(&registration.work_item_id, &source);
+                    }
                     CoordinationError::RecoveryRequired(format!(
                         "registered worktree is not a readable repository: {} ({source})",
                         registration.worktree_path

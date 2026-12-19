@@ -416,6 +416,82 @@ fn report_composition_identity_blockers(mask: u64, entry: &str, exit: &str) {
     );
 }
 
+#[derive(Clone, Copy)]
+struct CurrentAdmissionTiming {
+    start: Option<Instant>,
+    next: usize,
+    elapsed_ms: [u16; 7],
+    topology: &'static str,
+    ambiguous_topology: bool,
+}
+impl CurrentAdmissionTiming {
+    const CAP: u128 = 3001;
+    const EMPTY: Self = Self {
+        start: None,
+        next: 0,
+        elapsed_ms: [0; 7],
+        topology: "unobserved",
+        ambiguous_topology: false,
+    };
+
+    fn enter(&mut self, deadline: Instant, actual_deadline: Option<Instant>) {
+        self.start = (Some(deadline) == actual_deadline)
+            .then(|| deadline.checked_sub(COMPOSITION_GIT_BUDGET))
+            .flatten();
+        self.next = usize::from(self.start.is_some());
+    }
+
+    fn sample(&mut self, ordinal: usize, now: Instant) {
+        if self.next != ordinal {
+            self.start = None;
+        }
+        if let Some(elapsed) = self
+            .start
+            .and_then(|start| now.checked_duration_since(start))
+        {
+            let ms = elapsed.as_millis().min(Self::CAP) as u16;
+            if ms >= self.elapsed_ms[ordinal - 1] {
+                self.elapsed_ms[ordinal] = ms;
+                self.next += 1;
+                return;
+            }
+        }
+        self.start = None;
+    }
+
+    fn topology_error(&mut self, kind: &'static str) {
+        if self.topology == "unobserved" {
+            self.topology = kind;
+        } else {
+            self.ambiguous_topology = true;
+        }
+    }
+
+    fn finish(self) -> Option<([u16; 7], &'static str)> {
+        (self.start.is_some() && self.next == 7).then(|| {
+            let kind = if self.ambiguous_topology {
+                "unobserved"
+            } else {
+                self.topology
+            };
+            (self.elapsed_ms, kind)
+        })
+    }
+}
+
+fn report_composition_admission_timing(data: ([u16; 7], &'static str)) {
+    use std::io::Write;
+    if std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref() != Some(std::ffi::OsStr::new("v1"))
+    {
+        return;
+    }
+    let ([a, b, c, d, e, f, g], topology) = data;
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "cockpit_mac_case_v1 CompositionDrift Iteration(1) AdmissionBudget classified {a}:{b}:{c}:{d}:{e}:{f}:{g}:{topology}"
+    );
+}
+
 #[test]
 fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads() {
     let trace = Trace::new(Case::CompositionDrift, Role::Parent);
@@ -435,6 +511,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         static IDENTITY_BLOCKERS: Cell<Option<(u64, &'static str, &'static str)>> =
             const { Cell::new(None) };
         static IDENTITY_ENTRY: Cell<&'static str> = const { Cell::new("unobserved") };
+        static CURRENT_TIMING: Cell<CurrentAdmissionTiming> = const { Cell::new(CurrentAdmissionTiming::EMPTY) };
         static PATHS: RefCell<Option<ScenarioPaths>> = const { RefCell::new(None) };
         static OBSERVATIONS: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     }
@@ -463,6 +540,16 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             exit,
         )));
     }
+    fn observe_consumer_topology_error(id: &str, error: &cockpit_git::GitError) {
+        if id == "WI-CONSUMER" && CASE.get() == "current" && PHASE.get() == "identity" {
+            let mut trace = CURRENT_TIMING.get();
+            trace.topology_error(match error {
+                cockpit_git::GitError::CommandTimeout { .. } => "git_timeout",
+                _ => "git_other",
+            });
+            CURRENT_TIMING.set(trace);
+        }
+    }
     fn observe_stage(stage: &str, instant: Instant) -> Instant {
         let phase = match stage {
             "refresh" => "initial",
@@ -475,6 +562,22 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             _ => panic!("unexpected composition stage: {stage}"),
         };
         PHASE.set(phase);
+        if CASE.get() == "current" {
+            let mut trace = CURRENT_TIMING.get();
+            match phase {
+                "initial" => trace.enter(instant, cockpit_git::inherited_observation_deadline()),
+                "record" => trace.sample(1, instant),
+                "post_record" => trace.sample(2, instant),
+                "pending" => trace.sample(3, instant),
+                "before_identity" => trace.sample(4, instant),
+                "identity" if Some(instant) == cockpit_git::inherited_observation_deadline() => {
+                    trace.sample(5, Instant::now());
+                }
+                "identity" => trace.start = None,
+                _ => {}
+            }
+            CURRENT_TIMING.set(trace);
+        }
         if phase == "identity" {
             IDENTITY_DEADLINE.set(Some(instant));
             IDENTITY_ENTRY.set(deadline_band(Some(instant)));
@@ -629,6 +732,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         IDENTITY_DEADLINE.set(None);
         IDENTITY_BLOCKERS.set(None);
         IDENTITY_ENTRY.set("unobserved");
+        CURRENT_TIMING.set(CurrentAdmissionTiming::EMPTY);
         CASE.set(case);
         PATHS.set(Some(ScenarioPaths {
             provider: provider_path,
@@ -636,6 +740,8 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         }));
         OBSERVATIONS.with_borrow_mut(Vec::clear);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(Some(record_registration));
+        crate::coordination_store::TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER
+            .set((case == "current").then_some(observe_consumer_topology_error));
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(Some(observe_stage));
         crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS
             .set((case == "current").then_some(observe_identity_blockers));
@@ -671,6 +777,12 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(None);
         crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS.set(None);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(None);
+        crate::coordination_store::TEST_REGISTRATION_TOPOLOGY_ERROR_OBSERVER.set(None);
+        if case == "current" {
+            let mut trace = CURRENT_TIMING.get();
+            trace.sample(6, Instant::now());
+            CURRENT_TIMING.set(trace);
+        }
         boundary.returned(
             Stage::Admitted,
             if result.is_ok() {
@@ -688,6 +800,11 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             }
             if let Some((mask, entry, exit)) = IDENTITY_BLOCKERS.get() {
                 report_composition_identity_blockers(mask, entry, exit);
+                if mask != 0 && result.is_err() {
+                    if let Some(data) = CURRENT_TIMING.get().finish() {
+                        report_composition_admission_timing(data);
+                    }
+                }
             }
             assert!(result.is_ok(), "{case}: {result:?}");
             assert_eq!(effects, 1);
