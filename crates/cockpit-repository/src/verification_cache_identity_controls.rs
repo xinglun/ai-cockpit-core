@@ -359,6 +359,34 @@ fn main() {{
     fs::remove_dir_all(root).expect("cleanup repository");
 }
 
+fn cache_readback_outcome(
+    result: &Result<crate::ReceiptStoreLoad, crate::ObserverError>,
+    expected: &cockpit_evidence::ReusableReceipt,
+) -> crate::mac_case_trace::Outcome {
+    use crate::{ReceiptStoreLoad, mac_case_trace::Outcome};
+    match result {
+        Ok(ReceiptStoreLoad::Candidate { receipt, .. }) if **receipt == *expected => Outcome::Ok,
+        Ok(ReceiptStoreLoad::Candidate { .. }) => Outcome::Mismatch,
+        Ok(ReceiptStoreLoad::Unavailable { reason, .. }) => match reason.as_str() {
+            "index_busy" => Outcome::StoreBusy,
+            "evidence_missing" | "receipt_missing" => Outcome::StoreMissing,
+            "index_commit_uncertain" => Outcome::StorePending,
+            "index_invalid"
+            | "receipt_invalid"
+            | "store_path_invalid"
+            | "store_binding_invalid"
+            | "repository_identity_mismatch"
+            | "profile_identity_mismatch"
+            | "symlink_rejected" => Outcome::StoreInvalid,
+            "index_unreadable" | "receipt_unreadable" | "store_path_unreadable" => {
+                Outcome::StoreUnreadable
+            }
+            _ => Outcome::StoreUnavailable,
+        },
+        Err(_) => Outcome::Err,
+    }
+}
+
 #[test]
 fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
     use crate::mac_case_trace::{Case, Outcome, Role, Stage, Trace};
@@ -491,10 +519,14 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
             Outcome::Ok
         },
     );
-    trace.enter(Stage::Preservation);
     assert_eq!(successful_writes, 1);
+    let stored = trace.classified(
+        Stage::StoreReadback,
+        || crate::load_reusable_receipt(&root, &binding),
+        |result| cache_readback_outcome(result, &candidate),
+    );
     assert!(matches!(
-        crate::load_reusable_receipt(&root, &binding).unwrap(),
+        stored.unwrap(),
         crate::ReceiptStoreLoad::Candidate { receipt, .. } if *receipt == candidate
     ));
     assert_eq!(published.results[0].receipt_id, Some(candidate.receipt_id));
@@ -508,9 +540,29 @@ fn optional_reuse_cache_write_error_keeps_execution_and_existing_reuse() {
     assert!(published.results[0].receipt_id.is_none());
     assert_eq!(published.results[1], earlier);
     assert_eq!(published.execution_records, executed);
-    assert_eq!(fs::read_to_string(root.join(".counter")).unwrap(), "1\n");
-    fs::remove_dir_all(root).unwrap();
-    trace.returned(Stage::Preservation, Outcome::Ok);
+    let counter = trace.classified(
+        Stage::CounterRead,
+        || fs::read_to_string(root.join(".counter")),
+        |result| match result {
+            Ok(value) if value == "1\n" => Outcome::Ok,
+            Ok(_) => Outcome::Mismatch,
+            Err(_) => Outcome::Err,
+        },
+    );
+    assert_eq!(counter.unwrap(), "1\n");
+    trace
+        .classified(
+            Stage::Cleanup,
+            || fs::remove_dir_all(root),
+            |result| {
+                if result.is_ok() {
+                    Outcome::Ok
+                } else {
+                    Outcome::Err
+                }
+            },
+        )
+        .unwrap();
 }
 
 #[test]

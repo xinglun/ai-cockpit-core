@@ -68,6 +68,20 @@ pub(crate) enum Outcome {
     Deadline,
     DrainDeadline,
     OutputLimit,
+    #[cfg(unix)]
+    Mismatch,
+    #[cfg(unix)]
+    StoreBusy,
+    #[cfg(unix)]
+    StoreMissing,
+    #[cfg(unix)]
+    StoreInvalid,
+    #[cfg(unix)]
+    StoreUnreadable,
+    #[cfg(unix)]
+    StorePending,
+    #[cfg(unix)]
+    StoreUnavailable,
 }
 
 impl Outcome {
@@ -140,7 +154,11 @@ pub(crate) enum Stage {
     #[cfg(unix)]
     PublishedWrite,
     #[cfg(unix)]
-    Preservation,
+    StoreReadback,
+    #[cfg(unix)]
+    CounterRead,
+    #[cfg(unix)]
+    Cleanup,
 }
 
 #[derive(Clone, Copy)]
