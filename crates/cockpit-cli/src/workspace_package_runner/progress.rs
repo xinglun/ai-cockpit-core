@@ -1,4 +1,6 @@
 use super::{COVERAGE_PATH, WORKSPACE_PACKAGE_GATE_ID};
+#[cfg(any(target_os = "linux", test))]
+pub(super) mod composition_capture;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -709,6 +711,20 @@ impl FailedTestObservation {
                             || self.cross_wi_refusal.is_some()
                     })
                     .map(fixture_assertion::FixtureDetail::CrossWiFixtureStage);
+        }
+        #[cfg(any(target_os = "linux", test))]
+        if composition_capture::matches_terminal(
+            capture.group,
+            capture.reason,
+            capture.timed_out,
+            capture.exit_code,
+            capture.signal,
+        ) {
+            self.fixture_detail = Some(
+                fixture_assertion::FixtureDetail::CompositionCaptureBoundary(
+                    composition_capture::inspect(capture.stdout, capture.stderr),
+                ),
+            );
         }
         if matches_bin_capture_terminal(
             capture.group,

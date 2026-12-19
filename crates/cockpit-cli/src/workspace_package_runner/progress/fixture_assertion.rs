@@ -462,6 +462,8 @@ pub(crate) enum FixtureDetail {
     DispatchMarkerRejection(MarkerRejection),
     DispatchSibling(DispatchSiblingFailure),
     BinCaptureMarkers(super::BinCaptureMarkers),
+    #[cfg(any(target_os = "linux", test))]
+    CompositionCaptureBoundary(super::composition_capture::CompositionCaptureBoundary),
     CrossWiFixtureStage(cockpit_cli::cross_wi_acceptance::refusal_diagnostic::FixtureFailureStage),
     PeerCalls(Vec<(PeerCall, Option<PeerEnd>)>),
 }

@@ -173,6 +173,15 @@ fn valid_fixture_detail(
 ) -> bool {
     observation.is_none_or(|obs| {
         obs.fixture_detail.as_ref().is_none_or(|detail| {
+            if let super::progress::fixture_assertion::FixtureDetail::CompositionCaptureBoundary(
+                detail,
+            ) = detail
+            {
+                return super::progress::composition_capture::matches_terminal(
+                    id, Some(reason), timed_out, exit_code, signal,
+                ) && obs.fixture_failure_stage.is_none()
+                    && detail.valid();
+            }
             if let super::progress::fixture_assertion::FixtureDetail::BinCaptureMarkers(markers) =
                 detail
             {
@@ -744,6 +753,51 @@ mod tests {
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).is_some());
         row["test_observation"]["fixtureDetail"]["value"]["running"] = json!("one_valid");
         assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{row}")).is_none());
+    }
+
+    #[test]
+    fn composition_capture_binds_a_finite_diagnostic_to_the_exact_failed_group() {
+        use super::super::progress::{CompletedFailureCapture, failure_observation};
+        let group = "cockpit-verification/test/composition";
+        let stdout = "running 53 tests\nprivate test output\n";
+        let stderr = "serializing process-observer test target: composition-0123456789abcdef\nRunning private alias\n";
+        let mut observation = failure_observation(stdout, stderr);
+        observation.attach_known_failure_details(CompletedFailureCapture {
+            group,
+            reason: Some(GroupFailureReason::CommandFailed),
+            timed_out: false,
+            exit_code: Some(101),
+            signal: None,
+            stdout,
+            stderr,
+        });
+        let row = json!({"phase":"group","id":group,"reason":"command_failed","timed_out":false,
+            "exit_code":101,"signal":null,"test_observation":observation});
+        assert_eq!(
+            row["test_observation"]["fixtureDetail"],
+            json!({
+                "kind":"composition_capture_boundary",
+                "value":{"runner":"one_valid", "heading":"one_valid",
+                         "cargoRunning":"one_unverified", "libtestFooter":"absent"}
+            })
+        );
+        let wire = format!("{MARKER}{row}");
+        assert!(OwnedWorkspaceFailure::parse(&wire).is_some());
+        assert!(!wire.contains("private"));
+        assert!(!wire.contains("0123456789abcdef"));
+        for (field, replacement) in [
+            ("id", json!("other/test/composition")),
+            ("timed_out", json!(true)),
+            ("exit_code", json!(0)),
+            ("signal", json!(9)),
+        ] {
+            let mut foreign = row.clone();
+            foreign[field] = replacement;
+            assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{foreign}")).is_none());
+        }
+        let mut malformed = row;
+        malformed["test_observation"]["fixtureDetail"]["value"]["runner"] = json!("one_unverified");
+        assert!(OwnedWorkspaceFailure::parse(&format!("{MARKER}{malformed}")).is_none());
     }
 
     fn dispatch_multi_failure_is_bounded_and_requires_original_terminal() {
