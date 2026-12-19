@@ -1,4 +1,7 @@
 #[cfg(target_os = "windows")]
+#[path = "bounded_phase_forward.rs"]
+mod bounded_phase_forward;
+#[cfg(target_os = "windows")]
 pub(super) mod windows_progress;
 
 use super::LocalNativeRequest;
@@ -205,6 +208,41 @@ pub(super) fn execute(
         windows_progress::project_windows_progress(scratch, &request.head, &request.tree);
     }
     let output = outcome?;
+    #[cfg(target_os = "windows")]
+    if !mac {
+        use cockpit_verification::workflow_structure::windows_native_checks::progress::{
+            ResultKind, WindowsTrace,
+        };
+        if let Ok(trace) = WindowsTrace::new(scratch, &request.head, &request.tree) {
+            let hints = bounded_phase_forward::hints(&output.stderr, |ordinal| {
+                let id = format!("check-{ordinal}");
+                let (Ok(Some(enter)), Ok(Some(done))) =
+                    (trace.read(&id, true), trace.read(&id, false))
+                else {
+                    return None;
+                };
+                if enter.kind != ResultKind::Enter || done.elapsed_ms < enter.elapsed_ms {
+                    return None;
+                }
+                match done.kind {
+                    ResultKind::Passed => Some(0),
+                    ResultKind::ChildNonzero(n) => Some(n),
+                    _ => None,
+                }
+            });
+            for hint in hints {
+                eprintln!(
+                    "windows_stock_bound_phase_hint_v1 candidate={} tree={} target=x86_64-pc-windows-msvc check={} phase={} elapsed_ms={} exit={} formal=false",
+                    request.head,
+                    request.tree,
+                    hint.check,
+                    hint.last_phase,
+                    hint.cargo_ms,
+                    hint.exit
+                );
+            }
+        }
+    }
     if !mac
         && !output.status.success()
         && let Some(record) = output.status.code().and_then(

@@ -173,6 +173,10 @@ fn run_command(
     exact_selectors: Option<BTreeSet<String>>,
 ) -> i32 {
     let require_test_result = require_test_result || exact_selectors.is_some();
+    let diagnostic = StockPhaseTrace::from_current_command(&command, require_test_result);
+    if let Some(trace) = &diagnostic {
+        trace.emit("cargo_spawn_enter", None);
+    }
     let process = match Command::new(&command[0])
         .args(&command[1..])
         .stdout(Stdio::piped())
@@ -181,13 +185,166 @@ fn run_command(
     {
         Ok(process) => process,
         Err(error) => {
+            if let Some(trace) = &diagnostic {
+                trace.emit("cargo_spawn_io", None);
+            }
             ci_failure_record::record("quality_command", None, "spawn_failed", None, &[], false);
             eprintln!("start quality command: {error}");
             return 1;
         }
     };
-    finish_spawned_command(process, require_test_result, exact_selectors)
+    if let Some(trace) = diagnostic {
+        trace.emit("cargo_spawned", None);
+        finish_spawned_command_observed_inner(
+            process,
+            require_test_result,
+            exact_selectors,
+            |_, _| {},
+            Some(&trace),
+        )
+    } else {
+        finish_spawned_command(process, require_test_result, exact_selectors)
+    }
 }
+struct StockPhaseTrace {
+    check: u8,
+    started: std::time::Instant,
+    seen: std::sync::atomic::AtomicU8,
+}
+impl StockPhaseTrace {
+    fn from_current_command(command: &[OsString], require: bool) -> Option<Self> {
+        if !cfg!(windows) {
+            return None;
+        }
+        let diag = std::env::var_os("CI_FAILURE_DIAGNOSTIC_DIR")?;
+        if Path::new(&diag).file_name().and_then(|v| v.to_str()) != Some("diagnostics") {
+            return None;
+        }
+        if std::env::var("CARGO_NET_OFFLINE").as_deref() != Ok("true") {
+            return None;
+        }
+        let rest = command.split_first()?;
+        if rest.0 != "cargo" {
+            return None;
+        }
+        let scope = std::env::var("CI_FAILURE_DIAGNOSTIC_SCOPE").ok()?;
+        let check = Self::select(&scope, rest.1, require)?;
+        Some(Self {
+            check,
+            started: std::time::Instant::now(),
+            seen: 0.into(),
+        })
+    }
+    fn starts(args: &[OsString], known: &[&str]) -> bool {
+        args.len() >= known.len() && args.iter().zip(known).all(|(a, b)| a == *b)
+    }
+    fn select(scope: &str, args: &[OsString], require: bool) -> Option<u8> {
+        if scope == "windows-boundaries"
+            && Self::starts(args, &["clippy", "--locked", "--workspace"])
+        {
+            return Some(0);
+        }
+        if !require
+            || !Self::starts(
+                args,
+                &[
+                    "test",
+                    "--locked",
+                    "-p",
+                    "cockpit-repository",
+                    "--lib",
+                    "--",
+                ],
+            )
+        {
+            return None;
+        }
+        match scope {
+            "windows-repository-library-lifecycle"
+                if args.get(6).is_some_and(|v| v == "lifecycle::") =>
+            {
+                Some(11)
+            }
+            "windows-repository-library-remaining"
+                if args.get(6).is_some_and(|v| v == "--skip") =>
+            {
+                Some(12)
+            }
+            _ => None,
+        }
+    }
+    fn emit(&self, phase: &str, exit: Option<i32>) {
+        use std::io::Write;
+        let exit = exit.map_or_else(|| "none".to_owned(), |n| n.to_string());
+        let elapsed = self.started.elapsed().as_millis().min(9_999_999);
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "windows_stock_phase_hint_v1 check={} phase={phase} ms={elapsed} cargo_exit={exit} formal=false",
+            self.check
+        );
+    }
+    fn phase(check: u8, output: &str) -> Option<u8> {
+        let text = output.trim();
+        if check == 0 {
+            if text.starts_with("Updating ")
+                || text.starts_with("Downloading ")
+                || text.starts_with("Downloaded ")
+            {
+                return Some(1);
+            }
+            if text.starts_with("Checking ") || text.starts_with("Compiling ") {
+                return Some(2);
+            }
+            if text.starts_with("error: linking with ") {
+                return Some(4);
+            }
+            if text
+                .strip_prefix("error[")
+                .and_then(|x| x.split_once("]:"))
+                .is_some_and(|(c, _)| {
+                    c.strip_prefix('E')
+                        .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+                })
+            {
+                return Some(3);
+            }
+        } else {
+            if text.starts_with("Running unittests ") && text.ends_with(')') {
+                return Some(5);
+            }
+            if text
+                .strip_prefix("running ")
+                .and_then(|t| t.strip_suffix(" tests").or_else(|| t.strip_suffix(" test")))
+                .is_some_and(|n| {
+                    !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                return Some(6);
+            }
+        }
+        None
+    }
+    fn observe_line(&self, line: &str) {
+        if let Some(stage) = Self::phase(self.check, line) {
+            self.seen
+                .fetch_max(stage, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn summary(&self, elapsed_ms: u128, status: std::process::ExitStatus) {
+        let stage = self.seen.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(code) = status.code()
+            && stage != 0
+        {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "windows_stock_phase_summary_v1 {} {stage} {elapsed_ms} {code}",
+                self.check
+            );
+        }
+    }
+}
+
 pub(crate) enum CommandBoundary {
     WaitEnter,
     WaitExit,
@@ -204,38 +361,97 @@ pub(crate) fn finish_spawned_command(
 }
 
 pub(crate) fn finish_spawned_command_observed(
-    mut process: std::process::Child,
+    process: std::process::Child,
     require_test_result: bool,
     exact_selectors: Option<BTreeSet<String>>,
     observe: impl Fn(CommandBoundary, Option<i32>),
 ) -> i32 {
+    finish_spawned_command_observed_inner(
+        process,
+        require_test_result,
+        exact_selectors,
+        observe,
+        None,
+    )
+}
+
+fn finish_spawned_command_observed_inner(
+    mut process: std::process::Child,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+    observe: impl Fn(CommandBoundary, Option<i32>),
+    diagnostic: Option<&StockPhaseTrace>,
+) -> i32 {
     let stdout = process.stdout.take().expect("piped stdout exists");
     let stderr = process.stderr.take().expect("piped stderr exists");
+    let shared = diagnostic.map(|trace| {
+        std::sync::Arc::new(StockPhaseTrace {
+            check: trace.check,
+            started: trace.started,
+            seen: 0.into(),
+        })
+    });
+    let stdout_diagnostic = shared.clone();
+    let stderr_diagnostic = shared.clone();
     let stdout_thread = thread::spawn(move || {
-        relay(
+        relay_with_hint(
             BufReader::new(stdout),
             io::stdout(),
             require_test_result,
             exact_selectors,
+            stdout_diagnostic.as_deref(),
         )
     });
-    let stderr_thread =
-        thread::spawn(move || relay(BufReader::new(stderr), io::stderr(), false, None));
+    let stderr_thread = thread::spawn(move || {
+        relay_with_hint(
+            BufReader::new(stderr),
+            io::stderr(),
+            false,
+            None,
+            stderr_diagnostic.as_deref(),
+        )
+    });
+    if let Some(trace) = diagnostic {
+        trace.emit("cargo_wait_enter", None);
+    }
+    let wait_started = diagnostic.map(|_| std::time::Instant::now());
     observe(CommandBoundary::WaitEnter, None);
     let status = match process.wait() {
         Ok(status) => status,
         Err(error) => {
             observe(CommandBoundary::WaitExit, None);
+            if let Some(trace) = diagnostic {
+                trace.emit("cargo_wait_io", None);
+            }
             ci_failure_record::record("quality_command", None, "wait_failed", None, &[], false);
             eprintln!("wait for quality command: {error}");
             return 1;
         }
     };
+    let cargo_ms = wait_started.map(|start| start.elapsed().as_millis().min(9_999_999));
     let child_code = child_exit_code(&status);
     observe(CommandBoundary::WaitExit, Some(child_code));
+    if let Some(trace) = diagnostic {
+        trace.emit("cargo_wait_leave", status.code());
+    }
     observe(CommandBoundary::RelayEnter, None);
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
+    if let Some(trace) = diagnostic {
+        let complete = stdout_result.as_ref().is_ok_and(Result::is_ok)
+            && stderr_result.as_ref().is_ok_and(Result::is_ok);
+        trace.emit(
+            if complete {
+                "cargo_relay_complete"
+            } else {
+                "cargo_relay_incomplete"
+            },
+            None,
+        );
+        if complete && let (Some(shared), Some(cargo_ms)) = (&shared, cargo_ms) {
+            shared.summary(cargo_ms, status);
+        }
+    }
     observe(
         CommandBoundary::RelayExit,
         (stdout_result.as_ref().is_ok_and(Result::is_ok)
@@ -310,11 +526,22 @@ fn failed_case(line: &str) -> Option<&str> {
     .then_some(name)
 }
 
+#[cfg(test)]
 fn relay<R: Read, W: Write>(
+    reader: BufReader<R>,
+    writer: W,
+    require_test_result: bool,
+    exact_selectors: Option<BTreeSet<String>>,
+) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
+    relay_with_hint(reader, writer, require_test_result, exact_selectors, None)
+}
+
+fn relay_with_hint<R: Read, W: Write>(
     mut reader: BufReader<R>,
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
+    diagnostic: Option<&StockPhaseTrace>,
 ) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
@@ -332,6 +559,9 @@ fn relay<R: Read, W: Write>(
         writer.flush()?;
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        if let Some(trace) = diagnostic {
+            trace.observe_line(line);
+        }
         diagnostics.extend(warning_diagnostics(line));
         if let Some(name) = failed_case(line)
             && !failed_cases.iter().any(|case| case == name)
