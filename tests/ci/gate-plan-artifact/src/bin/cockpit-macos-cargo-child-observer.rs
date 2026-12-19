@@ -1,4 +1,8 @@
 #[cfg(target_os = "macos")]
+#[path = "macos_stock_libtest/mod.rs"]
+mod stock_libtest;
+
+#[cfg(target_os = "macos")]
 mod macos {
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
@@ -206,7 +210,8 @@ mod macos {
             .ok_or_else(|| error("Cargo parent unavailable"))?
             .as_raw_nonzero()
             .get() as u32;
-        let entry = &plan.entries[decision(&plan, parent, kind, &args)?];
+        let ordinal = decision(&plan, parent, kind, &args)?;
+        let entry = &plan.entries[ordinal];
         let workload_args = if rustdoc { &args[..] } else { &args[1..] };
         let mut command = Command::new(&entry.program);
         command
@@ -221,7 +226,25 @@ mod macos {
                 command.env_remove(key);
             }
         }
-        let status = command.status()?;
+        let context = if kind == "native" && workload_args.is_empty() {
+            super::stock_libtest::context(
+                ordinal + 1,
+                &entry.identity.package,
+                &entry.identity.target,
+                &entry.identity.source,
+                &plan.candidate,
+                &entry.sha256,
+                plan.run,
+                plan.attempt,
+            )
+        } else {
+            None
+        };
+        let status = if let Some(context) = context {
+            super::stock_libtest::run_bound(&mut command, context)?
+        } else {
+            command.status()?
+        };
         let mut connection = UnixStream::connect(socket)?;
         connection.set_write_timeout(Some(Duration::from_secs(2)))?;
         let receipt = Receipt {
