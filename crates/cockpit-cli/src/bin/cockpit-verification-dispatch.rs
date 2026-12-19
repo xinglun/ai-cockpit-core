@@ -1,4 +1,5 @@
 use cockpit_core::Digest;
+use cockpit_release::release_native_test_lane::NativeReleaseTestLane;
 use cockpit_verification::{
     VerificationCommand, VerificationExecutionRecord, VerificationReusePolicy,
     cargo_suite_evidence,
@@ -396,6 +397,9 @@ fn run() -> Result<bool> {
         native,
         VerificationPlatform::Linux | VerificationPlatform::Windows
     ) && env::consts::ARCH != "x86_64"
+        && !(native == VerificationPlatform::Linux
+            && NativeReleaseTestLane::registered()
+                .any(|lane| lane.os() == native.id() && lane.matches_current_process()))
     {
         return Err("native_architecture_unsupported");
     }
