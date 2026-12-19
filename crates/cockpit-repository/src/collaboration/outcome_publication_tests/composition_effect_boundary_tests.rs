@@ -339,6 +339,83 @@ fn composition_drift_admission_failure_frame(phase: &str, error: &str) -> String
     )
 }
 
+const COMPOSITION_IDENTITY_BLOCKER_CODES: &[&str] = &[
+    "coordination_unknown",
+    "registration_head_refresh_required",
+    "composition_registered_generation_changed",
+    "registration_missing",
+    "generation_mismatch",
+    "composition_integration_owner_mismatch",
+    "composition_integration_owner_registration_missing",
+    "composition_integration_owner_declaration_mismatch",
+    "composition_repository_common_directory_mismatch",
+    "composition_repository_identity_mismatch",
+    "composition_target_branch_mismatch",
+    "composition_target_head_mismatch",
+    "composition_target_head_unknown",
+    "composition_participant_coverage_incomplete",
+    "composition_participant_duplicate",
+    "composition_participant_missing",
+    "composition_participant_head_mismatch",
+    "composition_participant_contract_mismatch",
+    "composition_dependency_closure_incomplete",
+    "composition_order_mismatch",
+    "required_check_declaration_missing",
+    "required_check_identity_unresolvable",
+    "required_check_identity_ambiguous",
+    "required_check_coverage_invalid",
+    "required_checks_empty",
+    "required_check_identity_invalid",
+    "required_check_program_missing",
+    "composition_dependency_order_invalid",
+    "composition_command_identity_ambiguous",
+    "required_check_set_incomplete",
+    "required_check_environment_unbound",
+    "composition_scenario_label_unbound",
+    "composition_constraint_label_unbound",
+    "required_check_identity_mismatch",
+    "required_scenario_uncovered",
+    "compatibility_constraint_uncovered",
+    "reusable_node_missing",
+    "target_ref_deadline",
+    "unclassified",
+];
+
+fn composition_identity_blocker_mask(blockers: &[String]) -> u64 {
+    let mut mask = 0;
+    for blocker in blockers {
+        let (code, detail) = blocker.split_once(':').unwrap_or((blocker, ""));
+        let code = if code == "composition_target_head_unknown"
+            && detail
+                .trim_start()
+                .starts_with("git command exceeded its bounded deadline of ")
+        {
+            "target_ref_deadline"
+        } else {
+            code
+        };
+        let ordinal = COMPOSITION_IDENTITY_BLOCKER_CODES
+            .iter()
+            .position(|known| *known == code)
+            .unwrap_or(COMPOSITION_IDENTITY_BLOCKER_CODES.len() - 1);
+        mask |= 1 << ordinal;
+    }
+    mask
+}
+
+fn report_composition_identity_blockers(mask: u64, entry: &str, exit: &str) {
+    use std::io::Write as _;
+
+    if std::env::var_os("COCKPIT_MAC_FIXTURE_TRACE").as_deref() != Some(std::ffi::OsStr::new("v1"))
+    {
+        return;
+    }
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "cockpit_mac_case_v1 CompositionDrift Iteration(1) IdentityBlockers classified {mask:016x}:{entry}:{exit}",
+    );
+}
+
 #[test]
 fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_subreads() {
     let trace = Trace::new(Case::CompositionDrift, Role::Parent);
@@ -354,11 +431,37 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
     thread_local! {
         static PHASE: Cell<&'static str> = const { Cell::new("") };
         static CASE: Cell<&'static str> = const { Cell::new("") };
+        static IDENTITY_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+        static IDENTITY_BLOCKERS: Cell<Option<(u64, &'static str, &'static str)>> =
+            const { Cell::new(None) };
+        static IDENTITY_ENTRY: Cell<&'static str> = const { Cell::new("unobserved") };
         static PATHS: RefCell<Option<ScenarioPaths>> = const { RefCell::new(None) };
         static OBSERVATIONS: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     }
     fn record_registration(id: &str) {
         OBSERVATIONS.with_borrow_mut(|observations| observations.push((PHASE.get(), id.into())));
+    }
+    fn deadline_band(deadline: Option<Instant>) -> &'static str {
+        let Some(deadline) = deadline else {
+            return "unobserved";
+        };
+        match deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+        {
+            0 => "lt1",
+            1..=100 => "le100",
+            101..=500 => "le500",
+            _ => "gt500",
+        }
+    }
+    fn observe_identity_blockers(blockers: &[String]) {
+        let exit = deadline_band(IDENTITY_DEADLINE.get());
+        IDENTITY_BLOCKERS.set(Some((
+            composition_identity_blocker_mask(blockers),
+            IDENTITY_ENTRY.get(),
+            exit,
+        )));
     }
     fn observe_stage(stage: &str, instant: Instant) -> Instant {
         let phase = match stage {
@@ -372,6 +475,10 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             _ => panic!("unexpected composition stage: {stage}"),
         };
         PHASE.set(phase);
+        if phase == "identity" {
+            IDENTITY_DEADLINE.set(Some(instant));
+            IDENTITY_ENTRY.set(deadline_band(Some(instant)));
+        }
         if phase == "pending" {
             PATHS.with_borrow(|paths| {
                 let paths = paths.as_ref().unwrap();
@@ -519,6 +626,9 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         )
         .unwrap();
         PHASE.set("");
+        IDENTITY_DEADLINE.set(None);
+        IDENTITY_BLOCKERS.set(None);
+        IDENTITY_ENTRY.set("unobserved");
         CASE.set(case);
         PATHS.set(Some(ScenarioPaths {
             provider: provider_path,
@@ -527,6 +637,8 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
         OBSERVATIONS.with_borrow_mut(Vec::clear);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(Some(record_registration));
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(Some(observe_stage));
+        crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS
+            .set((case == "current").then_some(observe_identity_blockers));
         let mut effects = 0;
         boundary.returned(Stage::FixtureSetup, Outcome::Ok);
         boundary.enter(Stage::Admitted);
@@ -557,6 +669,7 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             },
         );
         composition_supervision::COMPOSITION_OPERATION_OBSERVER.set(None);
+        crate::collaboration::TEST_COMPOSITION_IDENTITY_BLOCKERS.set(None);
         crate::coordination_store::TEST_REGISTRATION_FACT_OBSERVER.set(None);
         boundary.returned(
             Stage::Admitted,
@@ -572,6 +685,9 @@ fn composition_drift_history_does_not_reverify_unrelated_worktrees_in_strict_sub
             if let Err(error) = &result {
                 let phase = PHASE.get();
                 report_composition_drift_admission_failure(phase, error);
+            }
+            if let Some((mask, entry, exit)) = IDENTITY_BLOCKERS.get() {
+                report_composition_identity_blockers(mask, entry, exit);
             }
             assert!(result.is_ok(), "{case}: {result:?}");
             assert_eq!(effects, 1);

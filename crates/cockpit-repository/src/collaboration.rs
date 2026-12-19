@@ -2016,6 +2016,12 @@ fn recovery_error(detail: String) -> CollaborationExecutionError {
     CoordinationError::RecoveryRequired(detail).into()
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_COMPOSITION_IDENTITY_BLOCKERS: std::cell::Cell<Option<fn(&[String])>> =
+        const { std::cell::Cell::new(None) };
+}
+
 fn validate_composition_identity_for_process_start(
     store: &CoordinationStore,
     work_item_id: &str,
@@ -2034,6 +2040,10 @@ fn validate_composition_identity_for_process_start(
         )
     })
     .map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    if let Some(observe) = TEST_COMPOSITION_IDENTITY_BLOCKERS.get() {
+        observe(&blockers);
+    }
     if blockers.is_empty() {
         Ok(())
     } else {
