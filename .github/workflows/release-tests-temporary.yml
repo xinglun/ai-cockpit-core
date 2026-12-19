@@ -1,0 +1,1016 @@
+name: Windows exact three-call diagnostic only
+on:
+  push:
+    branches: [validation/release-native-20261217]
+    paths: [.github/workflows/release-tests-temporary.yml]
+permissions:
+  contents: read
+env:
+  REVIEWED_WINDOWS_CI_SHA: 'd2aa801fa16c5adab548a3b920852c2c7e831f0cfbd2a61818c4e827f700d8e6'
+  CANDIDATE: '69df80fa15438433dfd5718689d338da88d8ecd4'
+  TREE: '870c4821e285d6c6236538e4ffb22d2535af84cc'
+  APPROVED_REPO_ID: '1491922359'
+  APPROVED_OWNER_ID: '7902093'
+  APPROVED_PREVIOUS_TEMP_HEAD: 'fa247e36383767eb8fd214824adcd6ed31637d7e'
+  ARTIFACT_MANIFEST_SHA: 'ab6374177da6a1e415660dea5ac803c4d92092673d7a30c74a36ac37730c6678'
+  ARTIFACT_LOCK_SHA: '20c9b60f4f76ea4cd7e88c7c60589969f7a783eedfb5139eed76e84588feb180'
+  ORIGINAL_STOCK_WINDOWS_MAIN_SHA: '7a0b3940099f3e5db087f96527ecc96b9989e09583bcd7066f656f247292bda8'
+  STOCK_OWNER_SHA: '34dc650ec228add0f289fc8213c0ca090fd6dfdd477e1090a71f63bbc20c8854'
+jobs:
+  known_windows_child:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'xinglun/ai-cockpit-core' &&
+      github.ref == 'refs/heads/validation/release-native-20261217' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.workflow_sha == github.sha &&
+      github.event.before == 'fa247e36383767eb8fd214824adcd6ed31637d7e' &&
+      !github.event.deleted &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fix once the approved diagnostic window
+        run: |
+          $ErrorActionPreference='Stop'
+          $cutoff=([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+4500)*1000
+          "REVIEWED_WIN_EXACT_OWNER_EPOCH_MS=$cutoff" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output 'windows_exact_outer phase=shared_deadline state=started limit_seconds=4500 release_evidence=false'
+      - name: Checkout immutable known-control owner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Check immutable source and native tool scope
+        working-directory: candidate
+        run: |
+          $ErrorActionPreference='Stop'
+          function Run-KnownWindowsStartupPhase([string]$Phase,[scriptblock]$Check) {
+            Write-Output "windows_known_startup phase=$Phase state=enter"
+            try { & $Check; Write-Output "windows_known_startup phase=$Phase state=passed" }
+            catch { Write-Output "windows_known_startup phase=$Phase state=blocked"; throw "Known Windows startup stopped at $Phase" }
+          }
+
+          function Read-KnownWindowsGit([string]$Directory,[string[]]$Arguments) {
+            $rows=@(& git -C $Directory @Arguments 2>$null)
+            if ($LASTEXITCODE -ne 0) {throw 'Git observation failed'}
+            return $rows
+          }
+
+          function Confirm-KnownWindowsDetachedClean([string]$Directory) {
+            $item=Get-Item -LiteralPath $Directory
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'Checkout must be a regular isolated directory'}
+            $null=& git -C $Directory symbolic-ref --quiet HEAD 2>$null
+            if ($LASTEXITCODE -ne 1) {throw 'Checkout must be detached'}
+            if (@(Read-KnownWindowsGit $Directory @('status','--porcelain=v1','--untracked-files=all')).Count -ne 0) {throw 'Checkout must be clean'}
+          }
+
+          function Confirm-KnownWindowsStartup([string]$Source,[string]$Controller) {
+            Run-KnownWindowsStartupPhase 'native_scope' {
+              if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+                  $env:GITHUB_REPOSITORY_ID -cne $env:APPROVED_REPO_ID -or $env:GITHUB_ACTOR_ID -cne $env:APPROVED_OWNER_ID -or
+                  ($env:GITHUB_REPOSITORY -cne 'xinglun/ai-cockpit-core') -or $env:GITHUB_ACTOR -cne $env:GITHUB_REPOSITORY_OWNER -or
+                  $env:GITHUB_TRIGGERING_ACTOR -cne $env:GITHUB_REPOSITORY_OWNER -or $env:GITHUB_RUN_ATTEMPT -cne '1') {
+                throw 'Wrong native diagnostic scope'
+              }
+            }
+            Run-KnownWindowsStartupPhase 'push_event' {
+              if ($env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/validation/release-native-20261217' -or
+                  $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_SHA -cne $env:GITHUB_WORKFLOW_SHA -or
+                  $env:APPROVED_PREVIOUS_TEMP_HEAD -cnotmatch '^[0-9a-f]{40}$') {throw 'Wrong event identity'}
+              $eventFile=Get-Item -LiteralPath $env:GITHUB_EVENT_PATH
+              if ($eventFile.PSIsContainer -or ($eventFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                  $eventFile.Length -gt 1048576) {throw 'Wrong event input'}
+              $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json -AsHashtable
+              if ($event.before -cne $env:APPROVED_PREVIOUS_TEMP_HEAD -or $event.after -cne $env:GITHUB_WORKFLOW_SHA -or
+                  $event.ref -cne $env:GITHUB_REF -or $event.deleted -isnot [bool] -or $event.deleted) {throw 'Wrong exact push event'}
+            }
+            Run-KnownWindowsStartupPhase 'candidate_checkout' {
+              Confirm-KnownWindowsDetachedClean $Source
+              if ((Read-KnownWindowsGit $Source @('rev-parse','HEAD')) -cne $env:CANDIDATE -or
+                  (Read-KnownWindowsGit $Source @('rev-parse','HEAD^{tree}')) -cne $env:TREE -or
+                  (Get-Location).ProviderPath -cne (Get-Item -LiteralPath $Source).FullName) {throw 'Wrong candidate checkout'}
+            }
+            Run-KnownWindowsStartupPhase 'controller_checkout' {
+              Confirm-KnownWindowsDetachedClean $Controller
+              if ((Read-KnownWindowsGit $Controller @('rev-parse','HEAD')) -cne $env:GITHUB_WORKFLOW_SHA) {throw 'Wrong controller checkout'}
+            }
+            Run-KnownWindowsStartupPhase 'ordered_parents' {
+              $parent=Read-KnownWindowsGit $Controller @('show','-s','--format=%P',$env:GITHUB_WORKFLOW_SHA)
+              if ($parent -cne "$env:CANDIDATE $env:APPROVED_PREVIOUS_TEMP_HEAD") {throw 'Wrong owner parents'}
+            }
+            Run-KnownWindowsStartupPhase 'candidate_to_carrier_fence' {
+              $changes=@(Read-KnownWindowsGit $Controller @('diff','--no-ext-diff','--name-status',$env:CANDIDATE,$env:GITHUB_WORKFLOW_SHA,'--'))
+              if ($changes.Count -ne 1 -or $changes[0] -cne "A`t.github/workflows/release-tests-temporary.yml") {
+                throw 'Known Windows diagnostic scope contains additional changes'
+              }
+            }
+            Run-KnownWindowsStartupPhase 'reviewed_mac_predecessor' {
+              $prior=$env:APPROVED_PREVIOUS_TEMP_HEAD
+              $priorParents=Read-KnownWindowsGit $Controller @('show','-s','--format=%P',$prior)
+              $priorTree=Read-KnownWindowsGit $Controller @('rev-parse',"$prior^{tree}")
+              $macSource='1098356e697fdd3680fbe62a673e1b0c2b67bf75'
+              $windowsPredecessor='c49f90f681d19e96fc7b26de1dfa15410eb4c134'
+              if ($priorParents -cne "$macSource $windowsPredecessor" -or
+                  $priorTree -cne '8797ddafdd7e90d0d24da49cd0f723d8f5c0a7a7') {
+                throw 'Prior Windows transition is not the reviewed Mac diagnostic'
+              }
+              $priorDelta=@(Read-KnownWindowsGit $Controller @('diff','--no-ext-diff','--name-status',$macSource,$prior,'--'))
+              if ($priorDelta.Count -ne 1 -or $priorDelta[0] -cne "A`t.github/workflows/release-tests-temporary.yml") {
+                throw 'Prior Mac diagnostic carrier exceeds its reviewed scope'
+              }
+            }
+          }
+
+          $source=Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $controller=Join-Path $env:GITHUB_WORKSPACE 'controller'
+          Confirm-KnownWindowsStartup $source $controller
+          $stockMain='tests/ci/gate-plan-artifact/src/windows_main.rs'
+          $stockOwner='crates/cockpit-verification/src/execution/windows_owned_process.rs'
+          $manifest='tests/ci/gate-plan-artifact/Cargo.toml'
+          $lock='tests/ci/gate-plan-artifact/Cargo.lock'
+          Run-KnownWindowsStartupPhase 'source_pins' {
+            foreach ($pair in @(@($stockMain,$env:ORIGINAL_STOCK_WINDOWS_MAIN_SHA),@($stockOwner,$env:STOCK_OWNER_SHA),@($manifest,$env:ARTIFACT_MANIFEST_SHA),@($lock,$env:ARTIFACT_LOCK_SHA))) {
+              if ((Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pair[1]) { throw 'Known Windows control source pin mismatch' }
+            }
+          }
+          Write-Output 'windows_known_startup phase=native_tools state=enter'
+          try {
+            $cargo=@(& rustup which --toolchain 1.100.1 cargo)
+            $cargoExit=$LASTEXITCODE
+            $rustc=@(& rustup which --toolchain 1.100.1 rustc)
+            if ($LASTEXITCODE -ne 0 -or $cargoExit -ne 0 -or $cargo.Count -ne 1 -or $rustc.Count -ne 1 -or
+                ![IO.Path]::IsPathFullyQualified($cargo[0]) -or ![IO.Path]::IsPathFullyQualified($rustc[0]) -or
+                (Split-Path $cargo[0]) -cne (Split-Path $rustc[0])) {throw 'Pinned native compiler unavailable'}
+            $hostFacts=@(& $rustc[0] -vV)
+            if ($LASTEXITCODE -ne 0 -or $hostFacts -cnotcontains 'host: x86_64-pc-windows-msvc' -or
+                $hostFacts -cnotcontains 'release: 1.100.1') {throw 'Wrong native toolchain host'}
+            Write-Output 'windows_known_startup phase=native_tools state=passed'
+          } catch { Write-Output 'windows_known_startup phase=native_tools state=blocked'; throw 'Known Windows native tool check failed' }
+
+          $ci=Join-Path $source '.github/workflows/ci.yml'
+          if ((Get-FileHash -LiteralPath $ci -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:REVIEWED_WINDOWS_CI_SHA) {throw 'Exact reviewed stock Windows budget source changed'}
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired in startup'}
+          $root=Join-Path $env:RUNNER_TEMP 'reviewed-windows-exact-diagnostic'
+          [void](New-Item -ItemType Directory $root)
+          foreach($name in @('cargo-home','output','work','work/home')) {[void](New-Item -ItemType Directory (Join-Path $root $name))}
+          $git=@(Get-Command git.exe -CommandType Application | Select-Object -First 1)
+          if ($git.Count -ne 1 -or ![IO.Path]::IsPathFullyQualified($git[0].Source)) {throw 'Pinned Git unavailable'}
+          @("WIN_EXACT_CARGO=$($cargo[0])","WIN_EXACT_RUSTC=$($rustc[0])","WIN_EXACT_GIT=$($git[0].Source)","WIN_EXACT_ROOT=$root") | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Stage reviewed private adapter edges
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          LS0tIGEvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L0NhcmdvLnRvbWwKKysrIGIvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L0NhcmdvLnRvbWwKQEAgLTI5LDYgKzI5LDcgQEAKIHdpbmRvd3Mtc3lzID0geyB2ZXJzaW9uID0gIjAuNjAiLCBmZWF0dXJlcyA9IFsKICAgICAiV2luMzJfRm91bmRhdGlvbiIsCiAgICAgIldpbjMyX1NlY3VyaXR5IiwKKyAgICAiV2luMzJfU3RvcmFnZV9GaWxlU3lzdGVtIiwKICAgICAiV2luMzJfU3lzdGVtX0RpYWdub3N0aWNzX1Rvb2xIZWxwIiwKICAgICAiV2luMzJfU3lzdGVtX0pvYk9iamVjdHMiLAogICAgICJXaW4zMl9TeXN0ZW1fVGhyZWFkaW5nIiwKLS0tIGEvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L3NyYy93aW5kb3dzX21haW4ucnMKKysrIGIvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L3NyYy93aW5kb3dzX21haW4ucnMKQEAgLTE1LDcgKzE1LDMwIEBACiAjW3BhdGggPSAiLi4vLi4vLi4vLi4vY3JhdGVzL2NvY2twaXQtdmVyaWZpY2F0aW9uL3NyYy9leGVjdXRpb24vd2luZG93c19vd25lZF9wcm9jZXNzLnJzIl0KIHB1YiBtb2Qgd2luZG93c19vd25lZF9wcm9jZXNzOwogCisjW2NmZyh0YXJnZXRfb3MgPSAid2luZG93cyIpXQorbW9kIHdpbmRvd3NfZXhhY3RfY2FwdHVyZTsKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCittb2Qgd2luZG93c19leGFjdF9ib3VuZF9vd25lcjsKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCittb2QgZXhhY3RfZmFpbHVyZV9mYWN0czsKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCittb2Qgd2luZG93c19leGFjdF9sYXVuY2g7CisjW2NmZyh0YXJnZXRfb3MgPSAid2luZG93cyIpXQorI1twYXRoID0gIi4uLy4uLy4uLy4uL2NyYXRlcy9jb2NrcGl0LWNsaS9zcmMvbmF0aXZlX2dhdGVfZXhlY3V0aW9uL3JlbGVhc2VfdGVzdF9vbmx5L3dpbmRvd3NfZHJpdmVfcGF0aC5ycyJdCittb2Qgd2luZG93c19kcml2ZV9wYXRoOworCiBmbiBtYWluKCkgeworICAgICNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCisgICAgaWYgc3RkOjplbnY6OmFyZ3Nfb3MoKS5udGgoMSkuYXNfZGVyZWYoKSA9PSBTb21lKHN0ZDo6ZmZpOjpPc1N0cjo6bmV3KCItLW9ic2VydmUtZXhhY3Qtd2luZG93cy1kaWFnbm9zdGljLWpvYiIpKSB7CisgICAgICAgIG1hdGNoIHdpbmRvd3NfZXhhY3RfbGF1bmNoOjplbnRlcihzdGQ6OmVudjo6YXJnc19vcygpLnNraXAoMikpIHsKKyAgICAgICAgICAgIE9rKCgpKSA9PiBzdGQ6OnByb2Nlc3M6OmV4aXQoMCksCisgICAgICAgICAgICBFcnIoXykgPT4geworICAgICAgICAgICAgICAgIGVwcmludGxuISgid2luZG93c19leGFjdF9zY29wZV92MSBzdGF0ZT1vd25lcl9ub3RfY29tcGxldGUgcmVsZWFzZV9ldmlkZW5jZT1mYWxzZSIpOworICAgICAgICAgICAgICAgIHN0ZDo6cHJvY2Vzczo6ZXhpdCgxKTsKKyAgICAgICAgICAgIH0KKyAgICAgICAgfQorICAgIH0KKwogICAgICNbY2ZnKGFueSh0YXJnZXRfb3MgPSAid2luZG93cyIsIHRlc3QpKV0KICAgICBpZiBzdGQ6OmVudjo6YXJnc19vcygpLm50aCgxKS5hc19kZXJlZigpID09IFNvbWUoc3RkOjpmZmk6Ok9zU3RyOjpuZXcoIi0tcnVuLWxvY2FsLXN1aXRlcyIpKSB7CiAgICAgICAgIGlmIHN0ZDo6ZW52OjphcmdzX29zKCkuY291bnQoKSAhPSAyIHsKLS0tIGEvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L3NyYy93aW5kb3dzX25hdGl2ZV9ydW5uZXIucnMKKysrIGIvdGVzdHMvY2kvZ2F0ZS1wbGFuLWFydGlmYWN0L3NyYy93aW5kb3dzX25hdGl2ZV9ydW5uZXIucnMKQEAgLTEsNyArMSw3IEBACiB1c2Ugc3VwZXI6OndpbmRvd3NfbG9jYWxfc2xvdHM6OntXaW5kb3dzUm9sZSwgZXhlY3V0ZX07CiB1c2Ugc3VwZXI6OndpbmRvd3NfbmF0aXZlX2NoZWNrczo6cHJvZ3Jlc3M6OntSZXN1bHRLaW5kLCBXaW5kb3dzVHJhY2V9OwogdXNlIHN1cGVyOjp3aW5kb3dzX25hdGl2ZV9jaGVja3M6OnsKLSAgICBoYXNfbG9ja2VkX2NhcmdvX29wdGlvbnMsIHNlbGVjdGVkX2xvY2FsX3dpbmRvd3NfY2hlY2tzLAorICAgIFdpbmRvd3NDaGVjaywgaGFzX2xvY2tlZF9jYXJnb19vcHRpb25zLCBzZWxlY3RlZF9sb2NhbF93aW5kb3dzX2NoZWNrcywKICAgICBzdWl0ZV9mYWlsdXJlOjp7RmFpbHVyZSwgUmVhc29uLCBTdGFnZX0sCiB9OwogdXNlIGFueWhvdzo6e0NvbnRleHQsIFJlc3VsdCwgZW5zdXJlfTsKQEAgLTIyLDcgKzIyLDcgQEAKICAgICAgICAgfQogICAgIH0KIAotICAgIGZuIHNjcmF0Y2hfY29tcG9uZW50KHNlbGYpIC0+ICYnc3RhdGljIHN0ciB7CisgICAgcHViKHN1cGVyKSBmbiBzY3JhdGNoX2NvbXBvbmVudChzZWxmKSAtPiAmJ3N0YXRpYyBzdHIgewogICAgICAgICBtYXRjaCBzZWxmIHsKICAgICAgICAgICAgIFNlbGY6OkJvdW5kYXJpZXMgPT4gImIiLAogICAgICAgICAgICAgU2VsZjo6UmVwb3NpdG9yeUxpZmVjeWNsZSA9PiAibCIsCkBAIC00MCw3ICs0MCw3IEBACiAgICAgfQogfQogCi1mbiBuYXRpdmVfc2xvdHMoY3B1OiB1c2l6ZSwgYXZhaWxhYmxlX21lbW9yeV9taWI6IE9wdGlvbjx1NjQ+KSAtPiBOb25aZXJvVXNpemUgeworcHViKHN1cGVyKSBmbiBuYXRpdmVfc2xvdHMoY3B1OiB1c2l6ZSwgYXZhaWxhYmxlX21lbW9yeV9taWI6IE9wdGlvbjx1NjQ+KSAtPiBOb25aZXJvVXNpemUgewogICAgIGxldCBieV9jcHUgPSAoY3B1IC8gMikubWF4KDEpOwogICAgIGxldCBieV9tZW1vcnkgPSBhdmFpbGFibGVfbWVtb3J5X21pYi5tYXBfb3IoMSwgfG1pYnwgaWYgbWliID49IDgxOTIgeyAyIH0gZWxzZSB7IDEgfSk7CiAgICAgTm9uWmVyb1VzaXplOjpuZXcoYnlfY3B1Lm1pbihieV9tZW1vcnkpKS51bndyYXBfb3IoTm9uWmVyb1VzaXplOjpNSU4pCkBAIC01OSw3ICs1OSw3IEBACiAgICAgU29tZShjb21tYW5kKQogfQogCi1mbiBhdmFpbGFibGVfbWVtb3J5X21pYihkZWFkbGluZTogT3B0aW9uPEluc3RhbnQ+KSAtPiBPcHRpb248dTY0PiB7CitwdWIoc3VwZXIpIGZuIGF2YWlsYWJsZV9tZW1vcnlfbWliKGRlYWRsaW5lOiBPcHRpb248SW5zdGFudD4pIC0+IE9wdGlvbjx1NjQ+IHsKICAgICBsZXQgcmVzdWx0ID0gbWF0Y2ggZGVhZGxpbmUgewogICAgICAgICBOb25lID0+IG1lbW9yeV9wcm9iZSgpPy5vdXRwdXQoKS5vaygpPywKICAgICAgICAgU29tZShjdXRvZmYpID0+IG93bmVkX3Byb2JlKCZtdXQgbWVtb3J5X3Byb2JlKCk/LCBjdXRvZmYpLm9rKCk/LApAQCAtMjA5LDYgKzIwOSw1MCBAQAogICAgICAgICByZWNvcmRfb3duZXJfZmFpbHVyZShTb21lKG1hcmtlciksIEZhaWx1cmU6OlN0YWdlKHN0YWdlLCByZWFzb24pKTsKICAgICB9CiAgICAgcmVzdWx0Cit9CisKK3B1YihzdXBlcikgc3RydWN0IFJlZ2lzdGVyZWRXaW5kb3dzQ29tbWFuZDwnYT4geworICAgIHB1YihzdXBlcikgcnVubmVyOiAmJ2EgUGF0aCwKKyAgICBwdWIoc3VwZXIpIHJlcG86ICYnYSBQYXRoLAorICAgIHB1YihzdXBlcikgcm9sZTogV2luZG93c1JvbGUsCisgICAgcHViKHN1cGVyKSBzaGFyZF9yb290OiAmJ2EgUGF0aCwKKyAgICBwdWIoc3VwZXIpIGNhcmdvX2pvYnM6ICYnYSBPc1N0cmluZywKKyAgICBwdWIoc3VwZXIpIHJvbGVfdGVtcDogJidhIFBhdGgsCisgICAgcHViKHN1cGVyKSBkaWFnbm9zdGljczogJidhIFBhdGgsCisgICAgcHViKHN1cGVyKSB0ZXN0X29ubHk6IGJvb2wsCit9CisKK3B1YihzdXBlcikgZm4gcmVnaXN0ZXJlZF93aW5kb3dzX2NoZWNrX2NvbW1hbmQoc2NvcGU6IFJlZ2lzdGVyZWRXaW5kb3dzQ29tbWFuZDwnXz4sIGNoZWNrOiAmV2luZG93c0NoZWNrKSAtPiBDb21tYW5kIHsKKyAgICBsZXQgUmVnaXN0ZXJlZFdpbmRvd3NDb21tYW5kIHtydW5uZXIsIHJlcG8sIHJvbGUsIHNoYXJkX3Jvb3QsIGNhcmdvX2pvYnMsIHJvbGVfdGVtcCwgZGlhZ25vc3RpY3MsIHRlc3Rfb25seX09c2NvcGU7CisgICAgbGV0IG11dCBjb21tYW5kID0gQ29tbWFuZDo6bmV3KHJ1bm5lcik7CisgICAgY29tbWFuZC5jdXJyZW50X2RpcihyZXBvKS5hcmcoImNoZWNrLWNvbW1hbmQiKTsKKyAgICBpZiBjaGVjay5yZXF1aXJlX3Rlc3RfcmVzdWx0IHx8ICh0ZXN0X29ubHkgJiYgY2hlY2suYXJndW1lbnRzLnN0YXJ0c193aXRoKCJ0ZXN0ICIpKSB7CisgICAgICAgIGNvbW1hbmQuYXJnKCItLXJlcXVpcmUtdGVzdC1yZXN1bHQiKTsKKyAgICB9CisgICAgY29tbWFuZAorICAgICAgICAuYXJncyhbIi0tIiwgImNhcmdvIl0pCisgICAgICAgIC5hcmdzKGNoZWNrLmFyZ3VtZW50cy5zcGxpdF9hc2NpaV93aGl0ZXNwYWNlKCkpCisgICAgICAgIC5lbnYoIkNBUkdPX1RBUkdFVF9ESVIiLCBzaGFyZF9yb290LmpvaW4oImNhcmdvLXRhcmdldCIpKQorICAgICAgICAuZW52KCJDQVJHT19CVUlMRF9KT0JTIiwgY2FyZ29fam9icykKKyAgICAgICAgLmVudigiVE1QIiwgcm9sZV90ZW1wKQorICAgICAgICAuZW52KCJURU1QIiwgcm9sZV90ZW1wKQorICAgICAgICAuZW52KCJUTVBESVIiLCByb2xlX3RlbXApCisgICAgICAgIC5lbnYoIkNJX0ZBSUxVUkVfRElBR05PU1RJQ19ESVIiLCBkaWFnbm9zdGljcykKKyAgICAgICAgLmVudigKKyAgICAgICAgICAgICJDSV9GQUlMVVJFX0RJQUdOT1NUSUNfU0NPUEUiLAorICAgICAgICAgICAgZm9ybWF0ISgid2luZG93cy17fSIsIHJvbGUubmFtZSgpKSwKKyAgICAgICAgKQorICAgICAgICAuZW52X3JlbW92ZSgiR0lUX0NPTkZJR19HTE9CQUwiKQorICAgICAgICAuZW52X3JlbW92ZSgiR0lUX0NPTkZJR19OT1NZU1RFTSIpOworICAgIGlmIHRlc3Rfb25seSB7CisgICAgICAgIGNvbW1hbmQuZW52KCJDQVJHT19ORVRfT0ZGTElORSIsICJ0cnVlIik7CisgICAgfQorICAgIGlmIGNoZWNrLmlzb2xhdGVfZ2l0IHsKKyAgICAgICAgY29tbWFuZAorICAgICAgICAgICAgLmVudigiR0lUX0NPTkZJR19HTE9CQUwiLCAiTlVMIikKKyAgICAgICAgICAgIC5lbnYoIkdJVF9DT05GSUdfTk9TWVNURU0iLCAiMSIpOworICAgIH0KKyAgICBjb21tYW5kCiB9CiAKIGZuIGV4ZWN1dGVfcmVnaXN0ZXJlZF93aW5kb3dzX3N1aXRlcygKQEAgLTI0NCwzNCArMjg4LDExIEBACiAgICAgICAgICAgICAgICAgIldpbmRvd3MgbmF0aXZlIGNoZWNrIGxvc3QgaXRzIGV4YWN0IENhcmdvIGRlcGVuZGVuY3kgbG9jazoge30iLAogICAgICAgICAgICAgICAgIGNoZWNrLm5hbWUKICAgICAgICAgICAgICk7Ci0gICAgICAgICAgICBsZXQgbXV0IGNvbW1hbmQgPSBDb21tYW5kOjpuZXcocnVubmVyKTsKLSAgICAgICAgICAgIGNvbW1hbmQuY3VycmVudF9kaXIocmVwbykuYXJnKCJjaGVjay1jb21tYW5kIik7Ci0gICAgICAgICAgICBpZiBjaGVjay5yZXF1aXJlX3Rlc3RfcmVzdWx0IHx8ICh0ZXN0X29ubHkgJiYgY2hlY2suYXJndW1lbnRzLnN0YXJ0c193aXRoKCJ0ZXN0ICIpKSB7Ci0gICAgICAgICAgICAgICAgY29tbWFuZC5hcmcoIi0tcmVxdWlyZS10ZXN0LXJlc3VsdCIpOwotICAgICAgICAgICAgfQotICAgICAgICAgICAgY29tbWFuZAotICAgICAgICAgICAgICAgIC5hcmdzKFsiLS0iLCAiY2FyZ28iXSkKLSAgICAgICAgICAgICAgICAuYXJncyhjaGVjay5hcmd1bWVudHMuc3BsaXRfYXNjaWlfd2hpdGVzcGFjZSgpKQotICAgICAgICAgICAgICAgIC5lbnYoIkNBUkdPX1RBUkdFVF9ESVIiLCBzaGFyZF9yb290LmpvaW4oImNhcmdvLXRhcmdldCIpKQotICAgICAgICAgICAgICAgIC5lbnYoIkNBUkdPX0JVSUxEX0pPQlMiLCAmY2FyZ29fam9icykKLSAgICAgICAgICAgICAgICAuZW52KCJUTVAiLCAmcm9sZV90ZW1wKQotICAgICAgICAgICAgICAgIC5lbnYoIlRFTVAiLCAmcm9sZV90ZW1wKQotICAgICAgICAgICAgICAgIC5lbnYoIlRNUERJUiIsICZyb2xlX3RlbXApCi0gICAgICAgICAgICAgICAgLmVudigiQ0lfRkFJTFVSRV9ESUFHTk9TVElDX0RJUiIsIGRpYWdub3N0aWNzKQotICAgICAgICAgICAgICAgIC5lbnYoCi0gICAgICAgICAgICAgICAgICAgICJDSV9GQUlMVVJFX0RJQUdOT1NUSUNfU0NPUEUiLAotICAgICAgICAgICAgICAgICAgICBmb3JtYXQhKCJ3aW5kb3dzLXt9Iiwgcm9sZS5uYW1lKCkpLAotICAgICAgICAgICAgICAgICkKLSAgICAgICAgICAgICAgICAuZW52X3JlbW92ZSgiR0lUX0NPTkZJR19HTE9CQUwiKQotICAgICAgICAgICAgICAgIC5lbnZfcmVtb3ZlKCJHSVRfQ09ORklHX05PU1lTVEVNIik7Ci0gICAgICAgICAgICBpZiB0ZXN0X29ubHkgewotICAgICAgICAgICAgICAgIGNvbW1hbmQuZW52KCJDQVJHT19ORVRfT0ZGTElORSIsICJ0cnVlIik7Ci0gICAgICAgICAgICB9Ci0gICAgICAgICAgICBpZiBjaGVjay5pc29sYXRlX2dpdCB7Ci0gICAgICAgICAgICAgICAgY29tbWFuZAotICAgICAgICAgICAgICAgICAgICAuZW52KCJHSVRfQ09ORklHX0dMT0JBTCIsICJOVUwiKQotICAgICAgICAgICAgICAgICAgICAuZW52KCJHSVRfQ09ORklHX05PU1lTVEVNIiwgIjEiKTsKLSAgICAgICAgICAgIH0KKyAgICAgICAgICAgIGxldCBtdXQgY29tbWFuZCA9IHJlZ2lzdGVyZWRfd2luZG93c19jaGVja19jb21tYW5kKAorICAgICAgICAgICAgICAgIFJlZ2lzdGVyZWRXaW5kb3dzQ29tbWFuZCB7cnVubmVyLCByZXBvLCByb2xlLCBzaGFyZF9yb290OiAmc2hhcmRfcm9vdCwKKyAgICAgICAgICAgICAgICAgICAgY2FyZ29fam9iczogJmNhcmdvX2pvYnMsIHJvbGVfdGVtcDogJnJvbGVfdGVtcCwgZGlhZ25vc3RpY3MsIHRlc3Rfb25seX0sCisgICAgICAgICAgICAgICAgY2hlY2ssCisgICAgICAgICAgICApOwogICAgICAgICAgICAgcHJpbnRsbiEoIldpbmRvd3Mge306IHt9Iiwgcm9sZS5uYW1lKCksIGNoZWNrLm5hbWUpOwogICAgICAgICAgICAgbGV0IGNoZWNrX2lkID0gZm9ybWF0ISgiY2hlY2ste2luZGV4fSIpOwogICAgICAgICAgICAgbm90ZV93aW5kb3dzX3Byb2dyZXNzKHRyYWNlLCAmY2hlY2tfaWQsIFJlc3VsdEtpbmQ6OkVudGVyKTsKQEAgLTQxMyw2ICs0MzQsMzcgQEAKICAgICBzdWl0ZV9idWRnZXRfc2Vjb25kczogdTY0LAogICAgIG1hcmtlcjogJkF0b21pY0kzMiwKICkgLT4gUmVzdWx0PCgpPiB7CisgICAgb2JzZXJ2ZV90ZXN0X29ubHlfd2l0aF9tb2RlKHJlcG8sIHNjcmF0Y2gsIGhlYWQsIHRyZWUsIHN1aXRlX2J1ZGdldF9zZWNvbmRzLCBtYXJrZXIsIE5vbmUpCit9CisKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCisjW2Rlcml2ZShDbG9uZSwgQ29weSldCitzdHJ1Y3QgRXhhY3REaWFnbm9zdGljTW9kZSB7CisgICAgb3duZXJfZXBvY2hfbXM6IHU2NCwKKyAgICBpbnZvY2F0aW9uOiB1NjQsCit9CisKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCitwdWIoc3VwZXIpIGZuIG9ic2VydmVfZXhhY3RfZGlhZ25vc3RpY19qb2IoCisgICAgcmVwbzogJlBhdGgsIHNjcmF0Y2g6ICZQYXRoLCBoZWFkOiAmc3RyLCB0cmVlOiAmc3RyLAorICAgIG93bmVyX2Vwb2NoX21zOiB1NjQsIGludm9jYXRpb246IHU2NCwKKykgLT4gUmVzdWx0PCgpPiB7CisgICAgbGV0IG1hcmtlcj1BdG9taWNJMzI6Om5ldyhpMzI6Ok1BWCk7CisgICAgbGV0IHNlY29uZHM9dTY0Ojpmcm9tKHN1cGVyOjp3aW5kb3dzX25hdGl2ZV9jaGVja3M6Ok1BWF9XSU5ET1dTX05BVElWRV9TVUlURV9NSU5VVEVTKSo2MDsKKyAgICBvYnNlcnZlX3Rlc3Rfb25seV93aXRoX21vZGUocmVwbywgc2NyYXRjaCwgaGVhZCwgdHJlZSwgc2Vjb25kcywgJm1hcmtlciwKKyAgICAgICAgU29tZShFeGFjdERpYWdub3N0aWNNb2RlIHtvd25lcl9lcG9jaF9tcyxpbnZvY2F0aW9ufSkpCit9CisKKyNbY2ZnKHRhcmdldF9vcyA9ICJ3aW5kb3dzIildCitmbiBvYnNlcnZlX3Rlc3Rfb25seV93aXRoX21vZGUoCisgICAgcmVwbzogJlBhdGgsCisgICAgc2NyYXRjaDogJlBhdGgsCisgICAgaGVhZDogJnN0ciwKKyAgICB0cmVlOiAmc3RyLAorICAgIHN1aXRlX2J1ZGdldF9zZWNvbmRzOiB1NjQsCisgICAgbWFya2VyOiAmQXRvbWljSTMyLAorICAgIGV4YWN0OiBPcHRpb248RXhhY3REaWFnbm9zdGljTW9kZT4sCispIC0+IFJlc3VsdDwoKT4gewogICAgIGVuc3VyZSEoCiAgICAgICAgIGNmZyEoYWxsKAogICAgICAgICAgICAgdGFyZ2V0X29zID0gIndpbmRvd3MiLApAQCAtNDI4LDYgKzQ4MCwxMyBAQAogICAgIGxldCBkZWFkbGluZSA9IEluc3RhbnQ6Om5vdygpCiAgICAgICAgIC5jaGVja2VkX2FkZChzdGQ6OnRpbWU6OkR1cmF0aW9uOjpmcm9tX3NlY3Moc3VpdGVfYnVkZ2V0X3NlY29uZHMpKQogICAgICAgICAuY29udGV4dCgicmV2aWV3ZWQgV2luZG93cyBzdWl0ZSBidWRnZXQgY2Fubm90IGJlIHJlcHJlc2VudGVkIik/OworICAgIGxldCBkZWFkbGluZT1pZiBsZXQgU29tZShleGFjdCk9ZXhhY3QgeworICAgICAgICBsZXQgZXBvY2g9c3RkOjp0aW1lOjpVTklYX0VQT0NILmNoZWNrZWRfYWRkKHN0ZDo6dGltZTo6RHVyYXRpb246OmZyb21fbWlsbGlzKGV4YWN0Lm93bmVyX2Vwb2NoX21zKSkKKyAgICAgICAgICAgIC5jb250ZXh0KCJleGFjdCBkaWFnbm9zdGljIGpvYiBkZWFkbGluZSBjYW5ub3QgYmUgcmVwcmVzZW50ZWQiKT87CisgICAgICAgIGxldCByZW1haW5pbmc9ZXBvY2guZHVyYXRpb25fc2luY2Uoc3RkOjp0aW1lOjpTeXN0ZW1UaW1lOjpub3coKSkub2soKQorICAgICAgICAgICAgLmZpbHRlcih8ZHwhZC5pc196ZXJvKCkpLmNvbnRleHQoImV4YWN0IGRpYWdub3N0aWMgam9iIGV4aGF1c3RlZCBiZWZvcmUgZW50ZXJpbmcgb3duZXIiKT87CisgICAgICAgIGRlYWRsaW5lLm1pbihJbnN0YW50Ojpub3coKS5jaGVja2VkX2FkZChyZW1haW5pbmcpLmNvbnRleHQoImV4YWN0IGRpYWdub3N0aWMgZGVhZGxpbmUgbm90IHJlcHJlc2VudGFibGUiKT8pCisgICAgfSBlbHNlIHtkZWFkbGluZX07CiAgICAgbGV0IHJlcG8gPSByZXBvLmNhbm9uaWNhbGl6ZSgpPzsKICAgICBsZXQgc2NyYXRjaCA9IHNjcmF0Y2guY2Fub25pY2FsaXplKCk/OwogICAgIGVuc3VyZSEoCkBAIC00MzYsNiArNDk1LDcgQEAKICAgICAgICAgICAgICYmIHJlcG8gPT0gZW52OjpjdXJyZW50X2RpcigpPy5jYW5vbmljYWxpemUoKT8sCiAgICAgICAgICJXaW5kb3dzIHRlc3Qgc2NvcGUgcmVxdWlyZXMgc2VwYXJhdGUgbG9jYWwgc2NyYXRjaCIKICAgICApOworICAgIGxldCBkaWFnbm9zdGljID0gZXhhY3QuaXNfc29tZSgpOwogICAgIGxldCB2ZXJpZnkgPSB8fCAtPiBSZXN1bHQ8KCk+IHsKICAgICAgICAgbGV0IGV4YWN0ID0gfHM6ICZzdHJ8IHsKICAgICAgICAgICAgIHMubGVuKCkgPT0gNDAKQEAgLTQ2Niw3ICs1MjYsOSBAQAogICAgICAgICAgICAgUGF0aDo6bmV3KCZnaXQoJlsicmV2LXBhcnNlIiwgIi0tc2hvdy10b3BsZXZlbCJdKT8pLmNhbm9uaWNhbGl6ZSgpPyA9PSByZXBvCiAgICAgICAgICAgICAgICAgJiYgZ2l0KCZbInJldi1wYXJzZSIsICItLXZlcmlmeSIsICJIRUFEIl0pPyA9PSBoZWFkCiAgICAgICAgICAgICAgICAgJiYgZ2l0KCZbInJldi1wYXJzZSIsICItLXZlcmlmeSIsICJIRUFEXnt0cmVlfSJdKT8gPT0gdHJlZQotICAgICAgICAgICAgICAgICYmIGdpdCgmWyJzdGF0dXMiLCAiLS1wb3JjZWxhaW49djEiLCAiLS11bnRyYWNrZWQtZmlsZXM9bm8iXSk/LmlzX2VtcHR5KCksCisgICAgICAgICAgICAgICAgJiYgZ2l0KCZbInN0YXR1cyIsICItLXBvcmNlbGFpbj12MSIsIGlmIGRpYWdub3N0aWMgeworICAgICAgICAgICAgICAgICAgICAiLS11bnRyYWNrZWQtZmlsZXM9YWxsIgorICAgICAgICAgICAgICAgIH0gZWxzZSB7Ii0tdW50cmFja2VkLWZpbGVzPW5vIn1dKT8uaXNfZW1wdHkoKSwKICAgICAgICAgICAgICJXaW5kb3dzIHRlc3RzLW9ubHkgc291cmNlIGRvZXMgbm90IG1hdGNoIGl0cyBleGFjdCBjbGVhbiBjYW5kaWRhdGUiCiAgICAgICAgICk7CiAgICAgICAgIE9rKCgpKQpAQCAtNDk2LDE2ICs1NTgsMjIgQEAKICAgICAgICAgLm1hcChXaW5kb3dzUm9sZTo6cGFyc2UpCiAgICAgICAgIC5jb2xsZWN0Ojo8UmVzdWx0PFZlYzxfPj4+KCk/OwogICAgIG5vdGVfd2luZG93c19wcm9ncmVzcyh0cmFjZSwgInNjaGVkdWxlIiwgUmVzdWx0S2luZDo6RW50ZXIpOwotICAgIGxldCBzY2hlZHVsZWQgPSBleGVjdXRlX3JlZ2lzdGVyZWRfd2luZG93c19zdWl0ZXMoCi0gICAgICAgICZyZXBvLAotICAgICAgICBzY3JhdGNoLnBhdGgoKSwKLSAgICAgICAgJnNjcmF0Y2gucGF0aCgpLmpvaW4oImRpYWdub3N0aWNzIiksCi0gICAgICAgICZydW5uZXIsCi0gICAgICAgICZyb2xlcywKLSAgICAgICAgU29tZShkZWFkbGluZSksCi0gICAgICAgIFNvbWUobWFya2VyKSwKLSAgICAgICAgdHJhY2UsCi0gICAgKTsKKyAgICBsZXQgc2NoZWR1bGVkID0gaWYgbGV0IFNvbWUoZXhhY3QpPWV4YWN0IHsKKyAgICAgICAgc3VwZXI6OndpbmRvd3NfZXhhY3RfbGF1bmNoOjpydW5fc2NvcGVkX3NlcXVlbmNlKAorICAgICAgICAgICAgJnJlcG8sIHNjcmF0Y2gucGF0aCgpLCAmcnVubmVyLCAmcm9sZXMsIGhlYWQsIHRyZWUsIGV4YWN0Lmludm9jYXRpb24sIGRlYWRsaW5lLCAmdmVyaWZ5LAorICAgICAgICApCisgICAgfSBlbHNlIHsKKyAgICAgICAgZXhlY3V0ZV9yZWdpc3RlcmVkX3dpbmRvd3Nfc3VpdGVzKAorICAgICAgICAgICAgJnJlcG8sCisgICAgICAgICAgICBzY3JhdGNoLnBhdGgoKSwKKyAgICAgICAgICAgICZzY3JhdGNoLnBhdGgoKS5qb2luKCJkaWFnbm9zdGljcyIpLAorICAgICAgICAgICAgJnJ1bm5lciwKKyAgICAgICAgICAgICZyb2xlcywKKyAgICAgICAgICAgIFNvbWUoZGVhZGxpbmUpLAorICAgICAgICAgICAgU29tZShtYXJrZXIpLAorICAgICAgICAgICAgdHJhY2UsCisgICAgICAgICkKKyAgICB9OwogICAgIG5vdGVfd2luZG93c19wcm9ncmVzcygKICAgICAgICAgdHJhY2UsCiAgICAgICAgICJzY2hlZHVsZSIsCkBAIC01MjUsNiArNTkzLDEwIEBACiAgICAgICAgIHJlY29yZF9vd25lcl9mYWlsdXJlKFNvbWUobWFya2VyKSwgRmFpbHVyZTo6U3RhZ2UoU3RhZ2U6OkFmdGVyLCBSZWFzb246OkRlYWRsaW5lKSk7CiAgICAgfQogICAgIGVuc3VyZSEod2l0aGluX2RlYWRsaW5lLCAibmF0aXZlIFdpbmRvd3MgdGVzdC1vbmx5IGN1dG9mZiBleHBpcmVkIik7CisgICAgaWYgZXhhY3QuaXNfc29tZSgpIHsKKyAgICAgICAgcHJpbnRsbiEoIndpbmRvd3NfZXhhY3Rfc2NvcGVfdjEgc291cmNlX2FmdGVyPXZlcmlmaWVkIHNjcmF0Y2g9Y2xvc2VkIHJlbGVhc2VfZXZpZGVuY2U9ZmFsc2UiKTsKKyAgICAgICAgcmV0dXJuIE9rKCgpKTsKKyAgICB9CiAgICAgcHJpbnRsbiEoCiAgICAgICAgICJ3aW5kb3dzX25hdGl2ZV90ZXN0X29ubHkgY2xhc3M9bG9jYWxfcGhhc2Vfb2JzZXJ2YXRpb24gY2FuZGlkYXRlPXtoZWFkfSB0cmVlPXt0cmVlfSByb2xlcz17fSBjaGVja3M9e30gZm9ybWFsX3JlY2VpcHQ9ZmFsc2UiLAogICAgICAgICByb2xlcy5sZW4oKSwK
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Convert]::FromBase64String($content.Trim())
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '4ecdd3ae6c212fbd0e1cadd39a6f8e60443e551d19778dce1f438fe4a167b1c3') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path $env:WIN_EXACT_ROOT 'windows-exact.patch'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Append and verify finite diagnostic adapter receipts in the same private overlay
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          LS0tIGEvY3JhdGVzL2NvY2twaXQtY2xpL3NyYy9ub193YXJuaW5ncy5ycworKysgYi9jcmF0ZXMvY29ja3BpdC1jbGkvc3JjL25vX3dhcm5pbmdzLnJzCkBAIC0xMCw2ICsxMCwxNCBAQAogdXNlIHN0ZDo6dGhyZWFkOwogCiBwdWIgZm4gcnVuKGFyZ3VtZW50czogaW1wbCBJbnRvSXRlcmF0b3I8SXRlbSA9IE9zU3RyaW5nPikgLT4gaTMyIHsKKyAgICBydW5faW5uZXIoYXJndW1lbnRzLCBmYWxzZSkKK30KKworcHViKGNyYXRlKSBmbiBydW5fZXhhY3RfZGlhZ25vc3RpYyhhcmd1bWVudHM6IGltcGwgSW50b0l0ZXJhdG9yPEl0ZW0gPSBPc1N0cmluZz4pIC0+IGkzMiB7CisgICAgcnVuX2lubmVyKGFyZ3VtZW50cywgdHJ1ZSkKK30KKworZm4gcnVuX2lubmVyKGFyZ3VtZW50czogaW1wbCBJbnRvSXRlcmF0b3I8SXRlbSA9IE9zU3RyaW5nPiwgZXhhY3RfZGlhZ25vc3RpYzogYm9vbCkgLT4gaTMyIHsKICAgICBsZXQgbXV0IGFyZ3VtZW50cyA9IGFyZ3VtZW50cy5pbnRvX2l0ZXIoKTsKICAgICBsZXQgU29tZShmaXJzdCkgPSBhcmd1bWVudHMubmV4dCgpIGVsc2UgewogICAgICAgICBlcHJpbnRsbiEoImEgcXVhbGl0eSBjb21tYW5kIGlzIHJlcXVpcmVkIik7CkBAIC00NCw3ICs1Miw3IEBACiAgICAgICAgICAgICByZXR1cm4gMTsKICAgICAgICAgfQogICAgIH07Ci0gICAgcnVuX2NvbW1hbmQoY29tbWFuZCwgcmVxdWlyZV90ZXN0X3Jlc3VsdCwgc2VsZWN0b3JzKQorICAgIHJ1bl9jb21tYW5kKGNvbW1hbmQsIHJlcXVpcmVfdGVzdF9yZXN1bHQsIHNlbGVjdG9ycywgZXhhY3RfZGlhZ25vc3RpYykKIH0KIAogZm4gY2hlY2tfbG9nKG11dCBhcmd1bWVudHM6IGltcGwgSXRlcmF0b3I8SXRlbSA9IE9zU3RyaW5nPikgLT4gaTMyIHsKQEAgLTE3MSw2ICsxNzksNyBAQAogICAgIGNvbW1hbmQ6IFZlYzxPc1N0cmluZz4sCiAgICAgcmVxdWlyZV90ZXN0X3Jlc3VsdDogYm9vbCwKICAgICBleGFjdF9zZWxlY3RvcnM6IE9wdGlvbjxCVHJlZVNldDxTdHJpbmc+PiwKKyAgICBleGFjdF9kaWFnbm9zdGljOiBib29sLAogKSAtPiBpMzIgewogICAgIGxldCByZXF1aXJlX3Rlc3RfcmVzdWx0ID0gcmVxdWlyZV90ZXN0X3Jlc3VsdCB8fCBleGFjdF9zZWxlY3RvcnMuaXNfc29tZSgpOwogICAgIGxldCBwcm9jZXNzID0gbWF0Y2ggQ29tbWFuZDo6bmV3KCZjb21tYW5kWzBdKQpAQCAtMTg2LDcgKzE5NSwyMiBAQAogICAgICAgICAgICAgcmV0dXJuIDE7CiAgICAgICAgIH0KICAgICB9OwotICAgIGZpbmlzaF9zcGF3bmVkX2NvbW1hbmQocHJvY2VzcywgcmVxdWlyZV90ZXN0X3Jlc3VsdCwgZXhhY3Rfc2VsZWN0b3JzKQorICAgIGlmICFleGFjdF9kaWFnbm9zdGljIHsKKyAgICAgICAgcmV0dXJuIGZpbmlzaF9zcGF3bmVkX2NvbW1hbmQocHJvY2VzcywgcmVxdWlyZV90ZXN0X3Jlc3VsdCwgZXhhY3Rfc2VsZWN0b3JzKTsKKyAgICB9CisgICAgbGV0IGRpcmVjdCA9IHN0ZDo6Y2VsbDo6Q2VsbDo6bmV3KE5vbmUpOworICAgIGxldCByZWxheSA9IHN0ZDo6Y2VsbDo6Q2VsbDo6bmV3KCJ1bm9ic2VydmVkIik7CisgICAgbGV0IHJlc3VsdCA9IGZpbmlzaF9zcGF3bmVkX2NvbW1hbmRfd2l0aF9yZWxheSgKKyAgICAgICAgcHJvY2VzcywgcmVxdWlyZV90ZXN0X3Jlc3VsdCwgZXhhY3Rfc2VsZWN0b3JzLCB0cnVlLAorICAgICAgICB8ZWRnZSwgc3RhdHVzfCBtYXRjaCBlZGdlIHsKKyAgICAgICAgICAgIENvbW1hbmRCb3VuZGFyeTo6V2FpdEV4aXQgPT4gZGlyZWN0LnNldChzdGF0dXMpLAorICAgICAgICAgICAgQ29tbWFuZEJvdW5kYXJ5OjpSZWxheUV4aXQgPT4gcmVsYXkuc2V0KGlmIHN0YXR1cyA9PSBTb21lKDApIHsiY29tcGxldGUifSBlbHNlIHsiZmFpbGVkIn0pLAorICAgICAgICAgICAgXyA9PiB7fQorICAgICAgICB9LAorICAgICk7CisgICAgbGV0IGRpcmVjdCA9IGRpcmVjdC5nZXQoKS5tYXBfb3JfZWxzZSh8fCAidW5rbm93biIudG9fb3duZWQoKSwgfGNvZGV8IGNvZGUudG9fc3RyaW5nKCkpOworICAgIGxldCBfID0gd3JpdGVsbiEoaW86OnN0ZGVycigpLmxvY2soKSwgIlxuZXhhY3Rfd2FybmluZ19ib3VuZGFyeV92MSBjYXJnbz17ZGlyZWN0fSByZWxheT17fSIsIHJlbGF5LmdldCgpKTsKKyAgICByZXN1bHQKIH0KIHB1YihjcmF0ZSkgZW51bSBDb21tYW5kQm91bmRhcnkgewogICAgIFdhaXRFbnRlciwKQEAgLTIwNCw5ICsyMjgsMTkgQEAKIH0KIAogcHViKGNyYXRlKSBmbiBmaW5pc2hfc3Bhd25lZF9jb21tYW5kX29ic2VydmVkKAorICAgIHByb2Nlc3M6IHN0ZDo6cHJvY2Vzczo6Q2hpbGQsCisgICAgcmVxdWlyZV90ZXN0X3Jlc3VsdDogYm9vbCwKKyAgICBleGFjdF9zZWxlY3RvcnM6IE9wdGlvbjxCVHJlZVNldDxTdHJpbmc+PiwKKyAgICBvYnNlcnZlOiBpbXBsIEZuKENvbW1hbmRCb3VuZGFyeSwgT3B0aW9uPGkzMj4pLAorKSAtPiBpMzIgeworICAgIGZpbmlzaF9zcGF3bmVkX2NvbW1hbmRfd2l0aF9yZWxheShwcm9jZXNzLCByZXF1aXJlX3Rlc3RfcmVzdWx0LCBleGFjdF9zZWxlY3RvcnMsIGZhbHNlLCBvYnNlcnZlKQorfQorCitmbiBmaW5pc2hfc3Bhd25lZF9jb21tYW5kX3dpdGhfcmVsYXkoCiAgICAgbXV0IHByb2Nlc3M6IHN0ZDo6cHJvY2Vzczo6Q2hpbGQsCiAgICAgcmVxdWlyZV90ZXN0X3Jlc3VsdDogYm9vbCwKICAgICBleGFjdF9zZWxlY3RvcnM6IE9wdGlvbjxCVHJlZVNldDxTdHJpbmc+PiwKKyAgICByZXNlcnZlX2V4YWN0X21hcmtlcjogYm9vbCwKICAgICBvYnNlcnZlOiBpbXBsIEZuKENvbW1hbmRCb3VuZGFyeSwgT3B0aW9uPGkzMj4pLAogKSAtPiBpMzIgewogICAgIGxldCBzdGRvdXQgPSBwcm9jZXNzLnN0ZG91dC50YWtlKCkuZXhwZWN0KCJwaXBlZCBzdGRvdXQgZXhpc3RzIik7CkBAIC0yMTcsMTAgKzI1MSwxMSBAQAogICAgICAgICAgICAgaW86OnN0ZG91dCgpLAogICAgICAgICAgICAgcmVxdWlyZV90ZXN0X3Jlc3VsdCwKICAgICAgICAgICAgIGV4YWN0X3NlbGVjdG9ycywKKyAgICAgICAgICAgIHJlc2VydmVfZXhhY3RfbWFya2VyLAogICAgICAgICApCiAgICAgfSk7CiAgICAgbGV0IHN0ZGVycl90aHJlYWQgPQotICAgICAgICB0aHJlYWQ6OnNwYXduKG1vdmUgfHwgcmVsYXkoQnVmUmVhZGVyOjpuZXcoc3RkZXJyKSwgaW86OnN0ZGVycigpLCBmYWxzZSwgTm9uZSkpOworICAgICAgICB0aHJlYWQ6OnNwYXduKG1vdmUgfHwgcmVsYXkoQnVmUmVhZGVyOjpuZXcoc3RkZXJyKSwgaW86OnN0ZGVycigpLCBmYWxzZSwgTm9uZSwgcmVzZXJ2ZV9leGFjdF9tYXJrZXIpKTsKICAgICBvYnNlcnZlKENvbW1hbmRCb3VuZGFyeTo6V2FpdEVudGVyLCBOb25lKTsKICAgICBsZXQgc3RhdHVzID0gbWF0Y2ggcHJvY2Vzcy53YWl0KCkgewogICAgICAgICBPayhzdGF0dXMpID0+IHN0YXR1cywKQEAgLTMxNSw2ICszNTAsNyBAQAogICAgIG11dCB3cml0ZXI6IFcsCiAgICAgcmVxdWlyZV90ZXN0X3Jlc3VsdDogYm9vbCwKICAgICBtdXQgZXhhY3Rfc2VsZWN0b3JzOiBPcHRpb248QlRyZWVTZXQ8U3RyaW5nPj4sCisgICAgcmVzZXJ2ZV9leGFjdF9tYXJrZXI6IGJvb2wsCiApIC0+IGlvOjpSZXN1bHQ8KFZlYzxTdHJpbmc+LCBib29sLCBWZWM8U3RyaW5nPiwgYm9vbCk+IHsKICAgICBsZXQgbXV0IGRpYWdub3N0aWNzID0gVmVjOjpuZXcoKTsKICAgICBsZXQgZXhwZWN0ZWRfY291bnQgPSBleGFjdF9zZWxlY3RvcnMuYXNfcmVmKCkubWFwKEJUcmVlU2V0OjpsZW4pOwpAQCAtMzI3LDYgKzM2Myw5IEBACiAgICAgICAgIGJ5dGVzLmNsZWFyKCk7CiAgICAgICAgIGlmIHJlYWRlci5yZWFkX3VudGlsKGInXG4nLCAmbXV0IGJ5dGVzKT8gPT0gMCB7CiAgICAgICAgICAgICBicmVhazsKKyAgICAgICAgfQorICAgICAgICBpZiByZXNlcnZlX2V4YWN0X21hcmtlciAmJiBieXRlcy5zdGFydHNfd2l0aChiImV4YWN0X3dhcm5pbmdfYm91bmRhcnlfdjEgIikgeworICAgICAgICAgICAgd3JpdGVyLndyaXRlX2FsbChiInJlbGF5ZWQ6ICIpPzsKICAgICAgICAgfQogICAgICAgICB3cml0ZXIud3JpdGVfYWxsKCZieXRlcyk/OwogICAgICAgICB3cml0ZXIuZmx1c2goKT87CkBAIC01MzcsNiArNTc2LDcgQEAKICAgICAgICAgICAgICAgICBzdGQ6OmlvOjpzaW5rKCksCiAgICAgICAgICAgICAgICAgdHJ1ZSwKICAgICAgICAgICAgICAgICBTb21lKHNlbGVjdG9ycy5jbG9uZSgpKSwKKyAgICAgICAgICAgICAgICBmYWxzZSwKICAgICAgICAgICAgICkKICAgICAgICAgICAgIC51bndyYXAoKTsKICAgICAgICAgICAgIGFzc2VydF9lcSEoY29tcGxldGUsIGV4cGVjdGVkLCAie2xpbmVzfSIpOwotLS0gYS90ZXN0cy9jaS9nYXRlLXBsYW4tYXJ0aWZhY3Qvc3JjL2J1aWxkX3dhcm5pbmdfcnVubmVyLnJzCisrKyBiL3Rlc3RzL2NpL2dhdGUtcGxhbi1hcnRpZmFjdC9zcmMvYnVpbGRfd2FybmluZ19ydW5uZXIucnMKQEAgLTU5LDYgKzU5LDkgQEAKICAgICAgICAgLmlzX3NvbWVfYW5kKHxhcmd1bWVudHwgYXJndW1lbnQgPT0gImNoZWNrLWNvbW1hbmQiKQogICAgIHsKICAgICAgICAgYXJncy5uZXh0KCk7CisgICAgICAgIGlmIGV4YWN0X3dhcm5pbmdfY2FsbGJhY2tfc2VsZWN0ZWQoKSB7CisgICAgICAgICAgICBzdGQ6OnByb2Nlc3M6OmV4aXQobm9fd2FybmluZ3M6OnJ1bl9leGFjdF9kaWFnbm9zdGljKGFyZ3MpKTsKKyAgICAgICAgfQogICAgICAgICBzdGQ6OnByb2Nlc3M6OmV4aXQobm9fd2FybmluZ3M6OnJ1bihhcmdzKSk7CiAgICAgfQogICAgICNbY2ZnKHRhcmdldF9vcyA9ICJtYWNvcyIpXQpAQCAtOTMsNiArOTYsMTggQEAKICAgICAgICAgICAgIHN0ZDo6cHJvY2Vzczo6ZXhpdCgxKTsKICAgICAgICAgfQogICAgIH0KK30KKworZm4gZXhhY3Rfd2FybmluZ19jYWxsYmFja19zZWxlY3RlZCgpIC0+IGJvb2wgeworICAgIGxldCBTb21lKHJvb3QpID0gZW52Ojp2YXJfb3MoIkNJX0ZBSUxVUkVfRElBR05PU1RJQ19ESVIiKSBlbHNlIHsgcmV0dXJuIGZhbHNlOyB9OworICAgIGxldCByb290ID0gUGF0aDo6bmV3KCZyb290KTsKKyAgICBsZXQgc2NvcGUgPSBlbnY6OnZhcigiQ0lfRkFJTFVSRV9ESUFHTk9TVElDX1NDT1BFIikudW53cmFwX29yX2RlZmF1bHQoKTsKKyAgICBpZiByb290LmZpbGVfbmFtZSgpLmFuZF90aGVuKHxuYW1lfCBuYW1lLnRvX3N0cigpKSAhPSBTb21lKCJkaWFnbm9zdGljcyIpIHsgcmV0dXJuIGZhbHNlOyB9CisgICAgbGV0IG9yZGluYWwgPSByb290LnBhcmVudCgpLmFuZF90aGVuKFBhdGg6OmZpbGVfbmFtZSkuYW5kX3RoZW4ofG5hbWV8bmFtZS50b19zdHIoKSk7CisgICAgbWF0Y2hlcyEoKG9yZGluYWwsIHNjb3BlLmFzX3N0cigpKSwKKyAgICAgICAgKFNvbWUoImV4YWN0LTAiKSwgIndpbmRvd3MtYm91bmRhcmllcyIpIHwKKyAgICAgICAgKFNvbWUoImV4YWN0LTExIiksICJ3aW5kb3dzLXJlcG9zaXRvcnktbGlicmFyeS1saWZlY3ljbGUiKSB8CisgICAgICAgIChTb21lKCJleGFjdC0xMiIpLCAid2luZG93cy1yZXBvc2l0b3J5LWxpYnJhcnktcmVtYWluaW5nIikpCiB9CiAKICNbZGVyaXZlKHNlcmRlOjpEZXNlcmlhbGl6ZSldCg==
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Convert]::FromBase64String($content.Trim())
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '0d080707ddd3bef4b89a289b09352cd247c23f629da86c137efc29acf8059b6e') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path $env:WIN_EXACT_ROOT 'windows-exact.patch'
+          $file=[IO.File]::Open($to,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+          try {
+            if ($file.Length -ne 11382 -or [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file)).ToLowerInvariant() -cne '4ecdd3ae6c212fbd0e1cadd39a6f8e60443e551d19778dce1f438fe4a167b1c3') { throw 'Original staged basis differs' }
+            $file.Write($bytes,0,$bytes.Length)
+            $file.Position=0
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file)).ToLowerInvariant() -cne 'f0072360c510df6b5fc78e0d8e09b6d31e2f212a8db6654f5c36885f3808c0e3') { throw 'Combined reviewed overlay differs' }
+          } finally { $file.Dispose() }
+          $controller=Join-Path $env:GITHUB_WORKSPACE 'controller'
+          & $env:WIN_EXACT_GIT -C $controller apply --check $to
+          if ($LASTEXITCODE -ne 0) {throw 'Exact known base does not match review patch'}
+          & $env:WIN_EXACT_GIT -C $controller apply $to
+          if ($LASTEXITCODE -ne 0) {throw 'Private adapter staging failed'}
+      - name: Stage reviewed private module windows_exact_capture.rs
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          use super::exact_failure_facts::{Check,Facts};
+          use std::{
+              io::{self, PipeWriter, Read},
+              process::{Command, ExitStatus, Stdio},
+              sync::mpsc::{self, Receiver},
+              thread,
+              time::Instant,
+          };
+
+          pub struct SelectedLines {
+              facts: Facts,
+              selected_rows: usize,
+              boundary_seen: bool,
+              boundary_conflict: bool,
+              complete: bool,
+              truncated: bool,
+          }
+
+          const ROW_LIMIT: usize = 24;
+          const LINE_LIMIT: usize = 4096;
+
+          fn interesting(line: &[u8], stderr: bool) -> bool {
+              if stderr {
+                  line.starts_with(b"error[") || line.starts_with(b"error: ")
+                      || line.starts_with(b"exact_warning_boundary_v1 ")
+                      || line.iter().copied().skip_while(u8::is_ascii_whitespace)
+                          .take(b"Running unittests ".len()).eq(b"Running unittests ".iter().copied())
+              } else {
+                  line.starts_with(b"running ")
+                      || line.starts_with(b"test result: ")
+                      || (line.starts_with(b"test ") && line.ends_with(b" ... FAILED\n"))
+                      || (line.starts_with(b"test ") && line.ends_with(b" ... FAILED\r\n"))
+              }
+          }
+
+          fn begin_stream(stderr: bool,check: Check) -> io::Result<(PipeWriter, Receiver<SelectedLines>)> {
+              let (mut read,write)=io::pipe()?;
+              let (send, receive)=mpsc::sync_channel(1);
+              thread::Builder::new().spawn(move || {
+                  let mut report=SelectedLines{facts:Facts::new(check),selected_rows:0,boundary_seen:false,boundary_conflict:false,complete:false,truncated:false};
+                  let mut line=Vec::with_capacity(1024);
+                  let mut over=false;
+                  let mut chunk=[0_u8;8192];
+                  loop {
+                      match read.read(&mut chunk) {
+                          Ok(0) => {
+                              report.complete=true;
+                              if !line.is_empty() && interesting(&line,stderr) {report.truncated=true;}
+                              break;
+                          }
+                          Ok(amount) => for &byte in &chunk[..amount] {
+                              if line.len()<LINE_LIMIT {line.push(byte);} else {over=true;}
+                              if byte==b'\n' {
+                                  let candidate=interesting(&line,stderr);
+                                  if stderr && line.starts_with(b"exact_warning_boundary_v1 ") {
+                                      if over || line.len()>96 || report.boundary_seen {report.boundary_conflict=true;}
+                                      else {report.boundary_seen=true;report.facts.line(true,&line);}
+                                  } else if candidate {
+                                      let cap=ROW_LIMIT-usize::from(stderr);
+                                      report.selected_rows=report.selected_rows.saturating_add(1);
+                                      if over || report.selected_rows>cap {report.truncated=true;}
+                                      if !over {report.facts.line(stderr,&line);}
+                                  }
+                                  line.clear();over=false;
+                              }
+                          },
+                          Err(error) if error.kind()==io::ErrorKind::Interrupted => continue,
+                          Err(_) => break,
+                      }
+                  }
+                  let _=send.send(report);
+              })?;
+              Ok((write,receive))
+          }
+
+          pub struct OwnedDiagnostic {
+              pub original_wait: io::Result<ExitStatus>,
+              capture: Option<(SelectedLines,SelectedLines)>,
+          }
+
+          pub fn wait_one(
+              mut command: Command,
+              deadline: Instant,
+              capture_enabled: bool,
+              check: Check,
+              wait: impl FnOnce(&mut Command,Instant)->io::Result<ExitStatus>,
+          ) -> OwnedDiagnostic {
+              if !capture_enabled {
+                  return OwnedDiagnostic{original_wait:wait(&mut command,deadline),capture:None};
+              }
+              let pipes=begin_stream(false,check).and_then(|o|begin_stream(true,check).map(|e|(o,e)));
+              let Ok(((ow,or),(ew,er)))=pipes else {
+                  return OwnedDiagnostic{original_wait:wait(&mut command,deadline),capture:None};
+              };
+              command.stdout(Stdio::from(ow)).stderr(Stdio::from(ew));
+              let original_wait=wait(&mut command,deadline);
+              drop(command);
+              let remaining=||deadline.saturating_duration_since(Instant::now());
+              let capture=or.recv_timeout(remaining()).ok().zip(er.recv_timeout(remaining()).ok());
+              OwnedDiagnostic{original_wait,capture}
+          }
+
+          impl OwnedDiagnostic {
+              pub fn into_facts(self,check: Check)->(io::Result<ExitStatus>,Facts) {
+                  let mut facts=Facts::new(check);
+                  let capture=match self.capture {
+                      None=>"receiver_missing",
+                      Some((out,err)) if !out.complete || !err.complete=>"reader_incomplete",
+                      Some((_,err)) if err.boundary_conflict=>"boundary_conflict",
+                      Some((out,err))=>{
+                          facts=err.facts;
+                          facts.merge_stdout(out.facts);
+                          if out.truncated || err.truncated {"selected_cap"} else {"complete"}
+                      }
+                  };
+                  facts.capture_result(capture);
+                  (self.original_wait,facts)
+              }
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne 'a7db709dafd9f92cefb7510b1cb743727744795f41ff7ec22ba3cdc0b8286b2c') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path (Join-Path $env:GITHUB_WORKSPACE 'controller') 'tests/ci/gate-plan-artifact/src/windows_exact_capture.rs'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Stage reviewed private module windows_exact_bound_owner.rs
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          use super::{exact_failure_facts::Check, windows_exact_capture, windows_native_checks::selected_local_windows_checks};
+          use sha2::Digest as _;
+          use std::{io, process::{Command,ExitStatus}, time::Instant};
+
+          pub struct ExactDiagnosticScope<'a> {
+              candidate: &'a str,
+              tree: &'a str,
+              ordinal: usize,
+              invocation: u64,
+              role: &'static str,
+              command: String,
+              check: Check,
+          }
+
+          impl<'a> ExactDiagnosticScope<'a> {
+              pub(super) fn from_verified_controller(
+                  candidate: &'a str,
+                  tree: &'a str,
+                  ordinal: usize,
+                  invocation: u64,
+              )->Option<Self> {
+                  let sha=|s:&str| s.len()==40&&s.bytes().all(|x|x.is_ascii_digit()||(b'a'..=b'f').contains(&x));
+                  if !sha(candidate)||!sha(tree)||invocation==0||invocation>999_999_999_999 {return None;}
+                  let expected=selected_local_windows_checks(true).nth(ordinal)?;
+                  let (role,check)=match ordinal {
+                      0=>("boundaries",Check::Clippy),
+                      11=>("repository-library-lifecycle",Check::Lifecycle),
+                      12=>("repository-library-remaining",Check::Remaining),
+                      _=>return None,
+                  };
+                  let role_from_registry=match expected.role {
+                      super::windows_native_checks::WindowsRole::Boundaries=>"boundaries",
+                      super::windows_native_checks::WindowsRole::RepositoryLifecycle=>"repository-library-lifecycle",
+                      super::windows_native_checks::WindowsRole::RepositoryRemaining=>"repository-library-remaining",
+                  };
+                  if role!=role_from_registry {return None;}
+                  let command=format!("sha256:{:x}",sha2::Sha256::digest(expected.arguments.as_bytes()));
+                  Some(Self {candidate,tree,ordinal,invocation,role,command,check})
+              }
+
+              pub(super) fn index_record(&self) -> String {
+                  format!("windows_exact_index_v1 candidate={} tree={} role={} check={} invocation={} command={} formal=false",
+                      self.candidate,self.tree,self.role,self.ordinal,self.invocation,self.command)
+              }
+
+              pub(super) fn same_wrapper_argv(&self, command:&Command)->bool {
+                  let Some(expected)=selected_local_windows_checks(true).nth(self.ordinal) else {return false;};
+                  let require=expected.require_test_result||expected.arguments.starts_with("test ");
+                  let flag=require.then_some("--require-test-result");
+                  let expected=std::iter::once("check-command").chain(flag).chain(["--","cargo"])
+                      .chain(expected.arguments.split_ascii_whitespace()).map(std::ffi::OsStr::new);
+                  command.get_args().eq(expected)
+              }
+          }
+
+          pub struct DiagnosticResult {
+              pub original_wait: io::Result<ExitStatus>,
+              pub scoped_private_projection: Option<String>,
+          }
+
+          pub(super) fn run_exact_after_owner_admission(
+              command:Command,
+              scope:&ExactDiagnosticScope<'_>,
+              deadline:Instant,
+          ) -> io::Result<DiagnosticResult> {
+              if !scope.same_wrapper_argv(&command) {
+                  return Err(io::Error::new(io::ErrorKind::InvalidInput,"exact Windows diagnostic command disagreed with its canonical call"));
+              }
+              let observed=windows_exact_capture::wait_one(command,deadline,true,scope.check,
+                  super::windows_owned_process::wait_windows_command_until);
+              let (original_wait,facts)=observed.into_facts(scope.check);
+              let exit=original_wait.as_ref().ok().and_then(ExitStatus::code);
+              let scoped_private_projection=exit.map(|code| {
+                  let prefix=format!(
+                      "BOUND: evidence=observed candidate={} tree={} role={} check={} invocation={} command={} ",
+                      scope.candidate,scope.tree,scope.role,scope.ordinal,scope.invocation,scope.command);
+                  let row=facts.project(code,false);
+                  if prefix.len()+row.len()<=768 {prefix+&row} else {prefix+&facts.project(code,true)}
+              });
+              Ok(DiagnosticResult{original_wait,scoped_private_projection})
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '64db0a7cb910c592fc87c6a40d33b74dbafb0795da9dc5d60d4ec502e313383e') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path (Join-Path $env:GITHUB_WORKSPACE 'controller') 'tests/ci/gate-plan-artifact/src/windows_exact_bound_owner.rs'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Stage reviewed private module exact_failure_facts.rs
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          use std::collections::BTreeSet;
+
+          #[derive(Clone, Copy)]
+          pub enum Check { Clippy, Lifecycle, Remaining }
+
+          impl Check {
+              fn ordinal(self) -> u8 { match self { Self::Clippy => 0, Self::Lifecycle => 11, Self::Remaining => 12 } }
+              fn accepts(self, case: &str) -> bool {
+                  let lifecycle = ["lifecycle::", "contract_amendment::", "archived_reopen::"].iter().any(|part| case.contains(part));
+                  match self { Self::Clippy => false, Self::Lifecycle => lifecycle, Self::Remaining => !lifecycle }
+              }
+          }
+
+          #[derive(Clone,Copy)]
+          enum Ambiguity { RunningDuplicate, RunningZero, RunningMalformed, CaseWithoutRunning, CaseAfterFooter, CaseMalformed, CaseScope, CaseDuplicate, CaseLimit, FooterDuplicate, FooterMalformed, FooterWithoutRunning, FooterCount }
+          impl Ambiguity {
+              fn name(self)->&'static str {
+                  match self {
+                      Self::RunningDuplicate=>"running_duplicate",
+                      Self::RunningZero=>"running_zero",
+                      Self::RunningMalformed=>"running_malformed",
+                      Self::CaseWithoutRunning=>"case_without_running",
+                      Self::CaseAfterFooter=>"case_after_footer",
+                      Self::CaseMalformed=>"case_malformed",
+                      Self::CaseScope=>"case_scope",
+                      Self::CaseDuplicate=>"case_duplicate",
+                      Self::CaseLimit=>"case_limit",
+                      Self::FooterDuplicate=>"footer_duplicate",
+                      Self::FooterMalformed=>"footer_malformed",
+                      Self::FooterWithoutRunning=>"footer_without_running",
+                      Self::FooterCount=>"footer_count",
+                  }
+              }
+          }
+
+          pub struct Facts {
+              check: Check,
+              codes: BTreeSet<String>,
+              cases: BTreeSet<String>,
+              running: Option<u32>,
+              failed: Option<u32>,
+              ambiguity: Option<Ambiguity>,
+              clipped: bool,
+              cargo_exit: Option<i32>,
+              capture: &'static str,
+              boundary_relay: &'static str,
+              boundary_seen: bool,
+              boundary_conflict: bool,
+              plain_error: Option<&'static str>,
+              linker_error: bool,
+              announced: bool,
+          }
+
+          impl Facts {
+              pub fn new(check: Check) -> Self {
+                  Self { check, codes: BTreeSet::new(), cases: BTreeSet::new(), running: None, failed: None,
+                      ambiguity: None, clipped: false, cargo_exit: None, capture: "receiver_missing", boundary_relay: "unobserved", boundary_seen: false, boundary_conflict: false, plain_error: None, linker_error: false, announced: false }
+              }
+
+              pub fn capture_result(&mut self, capture: &'static str) { self.capture=capture; }
+
+              pub fn merge_stdout(&mut self, stdout: Self) {
+                  self.running=stdout.running;
+                  self.failed=stdout.failed;
+                  self.cases=stdout.cases;
+                  self.ambiguity=stdout.ambiguity;
+                  self.clipped|=stdout.clipped;
+              }
+              fn mark(&mut self, issue: Ambiguity) { self.ambiguity.get_or_insert(issue); }
+
+              fn boundary(&mut self, line: &str) {
+                  if self.boundary_seen { self.boundary_conflict=true; return; }
+                  self.boundary_seen=true;
+                  let Some((cargo, relay))=line.split_once(" relay=") else {self.boundary_conflict=true; return;};
+                  self.cargo_exit=cargo.parse().ok().filter(|code: &i32|code.to_string()==cargo);
+                  self.boundary_relay=match relay {
+                      "complete"=>"complete", "failed"=>"failed", "unobserved"=>"unobserved",
+                      _=>{self.boundary_conflict=true; return;}
+                  };
+                  if self.cargo_exit.is_none() && cargo!="unknown" {self.boundary_conflict=true;}
+              }
+
+              pub fn line(&mut self, stderr: bool, text: &[u8]) {
+                  if text.len() > 4096 || !text.ends_with(b"\n") { self.clipped = true; return; }
+                  let Ok(text) = std::str::from_utf8(text) else { self.clipped = true; return; };
+                  let line = text.trim_end_matches(['\r','\n']);
+                  if stderr {
+                      if let Some(boundary)=line.strip_prefix("exact_warning_boundary_v1 cargo=") {self.boundary(boundary); return;}
+                      if let Some(error)=line.strip_prefix("error: ") {
+                          let class=if error.starts_with("could not compile ") {"cargo_compile"}
+                              else if error.starts_with("failed to parse manifest") || error.starts_with("failed to load manifest") {"cargo_manifest"}
+                              else if error.starts_with("failed to download ") || error.starts_with("failed to get ") {"cargo_dependency"}
+                              else if error=="test failed" || error.starts_with("test failed, ") {"cargo_test"}
+                              else {"plain_error"};
+                          if self.plain_error.is_none() || self.plain_error==Some("plain_error") {self.plain_error=Some(class);}
+                      }
+                      if line.starts_with("error: linking with ") {self.linker_error=true;}
+                      if let Some(name)=line.trim_start_matches([' ', '\t']).strip_prefix("Running unittests ")
+                         && name.strip_suffix(')').is_some_and(|body| body.split_once(" (").is_some_and(|(source,exe)| !source.is_empty() && !exe.is_empty() && source.ends_with(".rs"))) {
+                          self.announced=true;
+                      }
+                      if let Some((rest, _)) = line.strip_prefix("error[").and_then(|s|s.split_once("]:"))
+                          && let Some(tail) = rest.strip_prefix('E')
+                          && tail.len() == 4 && tail.bytes().all(|b|b.is_ascii_digit()) {
+                          if self.codes.len()<4 || self.codes.contains(rest) {self.codes.insert(rest.to_owned());}
+                          else {self.clipped=true;}
+                      }
+                      return;
+                  }
+                  if matches!(self.check, Check::Clippy) { return; }
+                  if let Some(raw)=line.strip_prefix("running ").and_then(|s|s.strip_suffix(" tests").or_else(||s.strip_suffix(" test"))) {
+                      if self.running.is_some() {self.mark(Ambiguity::RunningDuplicate);}
+                      else {match bounded_count(raw) {
+                          Some(0)=>{self.running=Some(0);self.mark(Ambiguity::RunningZero);}
+                          Some(count)=>self.running=Some(count),
+                          None=>self.mark(Ambiguity::RunningMalformed),
+                      }}
+                  }
+                  if let Some(case)=line.strip_prefix("test ").and_then(|s|s.strip_suffix(" ... FAILED")) {
+                      if self.running.is_none() {self.mark(Ambiguity::CaseWithoutRunning);}
+                      else if self.failed.is_some() {self.mark(Ambiguity::CaseAfterFooter);}
+                      else if !valid_case(case) {self.mark(Ambiguity::CaseMalformed);}
+                      else if !self.check.accepts(case) {self.mark(Ambiguity::CaseScope);}
+                      else if self.cases.contains(case) {self.mark(Ambiguity::CaseDuplicate);}
+                      else if self.cases.len()>=8 {self.mark(Ambiguity::CaseLimit);}
+                      else {self.cases.insert(case.to_owned());}
+                  }
+                  if let Some(footer)=line.strip_prefix("test result: FAILED. ") {
+                      if self.failed.is_some() {self.mark(Ambiguity::FooterDuplicate);}
+                      else if self.running.is_none() {self.mark(Ambiguity::FooterWithoutRunning);}
+                      else if let Some(count)=failed_count(footer) {
+                          self.failed=Some(count);
+                          if self.running.is_some_and(|n|count>n) || count as usize!=self.cases.len() {self.mark(Ambiguity::FooterCount);}
+                      } else {self.mark(Ambiguity::FooterMalformed);}
+                  }
+              }
+
+              pub fn project(&self, warning_runner_exit: i32, leave_out_labels: bool) -> String {
+                  let boundary_required=matches!(self.capture,"complete"|"selected_cap") && self.boundary_seen && !self.boundary_conflict;
+                  let cargo=self.cargo_exit.filter(|_|boundary_required).map(|code|code.to_string()).unwrap_or_else(||"unknown".into());
+                  let relay=if boundary_required {self.boundary_relay} else {"unobserved"};
+                  let phase=if self.running.is_some() {"harness_entered"} else if self.announced {"harness_announced"}
+                      else if !self.codes.is_empty() {"numbered_error"} else if self.linker_error {"link_error"}
+                      else {self.plain_error.unwrap_or("unknown")};
+                  let gate=self.check.ordinal();
+                  let counts_ok=self.failed.zip(self.running).is_some_and(|(f,r)|f>0 && f<=r && f as usize==self.cases.len());
+                  let issue=if leave_out_labels {"payload_cap"}
+                      else if self.capture!="complete" {self.capture}
+                      else if self.clipped {"parser_cap"}
+                      else if !self.boundary_seen {"boundary_missing"}
+                      else if self.boundary_conflict || self.cargo_exit.is_some_and(|x|x!=0&&x!=warning_runner_exit) {"boundary_conflict"}
+                      else if relay!="complete" {"inner_relay"}
+                      else if let Some(ambiguity)=self.ambiguity {ambiguity.name()}
+                      else {"none"};
+                  let class=if issue=="boundary_conflict" || self.ambiguity.is_some_and(|a|issue==a.name()) {"ambiguous"}
+                      else if issue!="none" {"missing"}
+                      else if self.ambiguity.is_some() || (!self.codes.is_empty()&&counts_ok) {"ambiguous"}
+                      else if warning_runner_exit != 0 && counts_ok {"libtest_failure"}
+                      else if warning_runner_exit != 0 && self.running.is_none() && !self.codes.is_empty() {"compiler_code_observed"}
+                      else if self.cargo_exit==Some(0) && warning_runner_exit!=0 {"wrapper_rejected"}
+                      else {"unknown"};
+                  let compiler=if class=="compiler_code_observed" {self.codes.iter().cloned().collect::<Vec<_>>().join(",")} else {"none".into()};
+                  let failed=if class=="libtest_failure" {self.cases.iter().cloned().collect::<Vec<_>>().join(",")} else {"none".into()};
+                  format!("windows_failure_projection_v1 check={gate} class={class} cargo_exit={cargo} wrapper_exit={warning_runner_exit} compiler_codes={compiler} failed_cases={failed} phase={phase} relay={relay} issue={issue}")
+              }
+          }
+
+          fn bounded_count(s: &str) -> Option<u32> {
+              (s.len()<=6 && !s.is_empty() && s.bytes().all(|b|b.is_ascii_digit())).then(||s.parse().ok()).flatten()
+          }
+
+          fn failed_count(line: &str) -> Option<u32> {
+              let (passed,tail)=line.split_once(" passed; ")?;
+              let (failed,tail)=tail.split_once(" failed; ")?;
+              let (ignored,tail)=tail.split_once(" ignored; ")?;
+              let (measured,tail)=tail.split_once(" measured; ")?;
+              let (filtered,elapsed)=tail.split_once(" filtered out; finished in ")?;
+              for x in [passed, ignored, measured, filtered] { bounded_count(x)?; }
+              let (seconds,fraction)=elapsed.strip_suffix('s')?.split_once('.')?;
+              bounded_count(seconds)?;
+              if fraction.len()!=2 {return None;}
+              bounded_count(fraction)?;
+              bounded_count(failed).filter(|v|*v>0)
+          }
+
+          fn valid_case(case: &str) -> bool {
+              case.len()<=96 && case.contains("::") && case.split("::").all(|part|
+                  !part.is_empty() && part.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_'))
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '77142719540c021d8ad98060fdb7cbb8888a0189ec4e98328cdf1c056fa09bd1') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path (Join-Path $env:GITHUB_WORKSPACE 'controller') 'tests/ci/gate-plan-artifact/src/exact_failure_facts.rs'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Stage reviewed private module windows_exact_launch.rs
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          use super::{
+              windows_drive_path::{canonical_exact, path_for_search_directory},
+              windows_exact_bound_owner::{ExactDiagnosticScope, run_exact_after_owner_admission},
+              windows_local_slots::{WindowsRole, plan},
+              windows_native_checks::{has_locked_cargo_options, selected_local_windows_checks},
+              windows_native_runner::{RegisteredWindowsCommand, available_memory_mib, native_slots,
+                  observe_exact_diagnostic_job, registered_windows_check_command},
+          };
+          use anyhow::{Context, Result, ensure};
+          use sha2::{Digest as _, Sha256};
+          use std::{env, ffi::OsString, fs, io::{Read, ErrorKind}, num::NonZeroUsize, path::{Path,PathBuf}, time::Instant};
+
+          const ORDINALS:[usize;3]=[0,11,12];
+
+          fn checked_windows_path(cargo:&Path,git:&Path,repo:&Path)->Result<OsString> {
+              let paths=[
+                  cargo.parent().context("Cargo parent missing")?.to_path_buf(),
+                  git.parent().context("Git parent missing")?.to_path_buf(),
+                  canonical_exact(&PathBuf::from(env::var_os("SystemRoot").context("Windows SystemRoot missing")?).join("System32"))?,
+              ];
+              ensure!(paths.iter().all(|p|p.is_absolute()&&!p.starts_with(repo)),"native path must be outside candidate sources");
+              for (name, approved) in [("cargo.exe",cargo),("git.exe",git)] {
+                  let visible=paths.iter().find_map(|directory|{
+                      let file=directory.join(name);file.is_file().then_some(file)
+                  });
+                  let visible=visible.as_deref().map(canonical_exact).transpose()?;
+                  ensure!(visible.as_deref()==Some(approved),"candidate native search differs from approved tool");
+              }
+              Ok(env::join_paths(paths.iter().map(|p|path_for_search_directory(p)).collect::<Result<Vec<_>>>()?)?)
+          }
+
+          fn sha(path:&Path)->Result<String>{
+              let mut file=fs::File::open(path)?;
+              let mut digest=Sha256::new();
+              let mut block=[0;8192];
+              loop {
+                  let count=file.read(&mut block)?;
+                  if count==0 {break;}
+                  digest.update(&block[..count]);
+              }
+              Ok(format!("{:x}",digest.finalize()))
+          }
+
+          pub(super) fn enter(args:impl Iterator<Item=OsString>)->Result<()> {
+              let args=args.collect::<Vec<_>>();
+              let [repo,scratch,head,tree,epoch,invocation,cargo,git,runner_hash]=args.as_slice() else {
+                  anyhow::bail!("exact diagnostic owner requires fixed reviewed scope and bound staged inputs");
+              };
+              let [Some(head),Some(tree),Some(epoch),Some(invocation),Some(runner_hash)]=
+                  [head.to_str(),tree.to_str(),epoch.to_str(),invocation.to_str(),runner_hash.to_str()] else {
+                  anyhow::bail!("exact diagnostic owner arguments must be printable fixed bindings");
+              };
+              let repo=canonical_exact(Path::new(repo))?;
+              let scratch=canonical_exact(Path::new(scratch))?;
+              let cargo=canonical_exact(Path::new(cargo))?;
+              let git=canonical_exact(Path::new(git))?;
+              let runner=canonical_exact(&env::current_exe()?.with_file_name("cockpit-ci-build-warning-runner.exe"))?;
+              ensure!(runner_hash.len()==64&&sha(&runner)?==runner_hash,"staged warning runner identity changed");
+              ensure!(env::var_os("PATH").as_ref()==Some(&checked_windows_path(&cargo,&git,&repo)?),"native PATH differed from exact pins");
+              let rustc=canonical_exact(&cargo.with_file_name("rustc.exe"))?;
+              let pinned=env::var_os("RUSTC").context("missing Rust compiler pin")?;
+              ensure!(canonical_exact(Path::new(&pinned))?==rustc,"native compiler path differs from approved toolchain");
+              observe_exact_diagnostic_job(&repo,&scratch,head,tree,epoch.parse()?,invocation.parse()?)
+          }
+
+          #[allow(clippy::too_many_arguments)]
+          pub(super) fn run_scoped_sequence(
+              repo:&Path, scratch:&Path, runner:&Path, roles:&[WindowsRole], head:&str, tree:&str,
+              invocation:u64, deadline:Instant, verify:&dyn Fn()->Result<()>,
+          )->Result<()> {
+              let cpu=std::thread::available_parallelism().map_or(1,NonZeroUsize::get);
+              let slots=native_slots(cpu,available_memory_mib(Some(deadline)));
+              let roster=plan(roles,slots).map_err(|e|anyhow::anyhow!("unknown stock role partition: {e:?}"))?;
+              let jobs=OsString::from((cpu/slots.get()).max(1).to_string());
+              for ordinal in ORDINALS {
+                  let scope=ExactDiagnosticScope::from_verified_controller(head,tree,ordinal,invocation)
+                      .context("invalid diagnostic scope index")?;
+                  println!("{}",scope.index_record());
+              }
+              let mut source_admitted=true;
+              for ordinal in ORDINALS {
+                  if !source_admitted || Instant::now()>=deadline {
+                      println!("windows_exact_call_v1 check={ordinal} candidate={head} tree={tree} wait=not_started exit=unknown formal=false");
+                      continue;
+                  }
+                  if verify().is_err() {
+                      source_admitted=false;
+                      println!("windows_exact_call_v1 check={ordinal} candidate={head} tree={tree} wait=source_not_admitted exit=unknown formal=false");
+                      continue;
+                  }
+                  let check=selected_local_windows_checks(true).nth(ordinal).context("canonical diagnostic ordinal unavailable")?;
+                  ensure!(has_locked_cargo_options(check.arguments),"unlocked diagnostic command refused");
+                  let shard=roster.iter().position(|roles|roles.contains(&check.role)).context("canonical diagnostic role missing")?;
+                  let scope=ExactDiagnosticScope::from_verified_controller(head,tree,ordinal,invocation).context("invalid diagnostic call binding")?;
+                  let root=scratch.join(format!("exact-{ordinal}"));
+                  let target=root.join(format!("shard-{shard}"));
+                  let role_temp=root.join(check.role.scratch_component());
+                  let diagnostics=root.join("diagnostics");
+                  if fs::create_dir_all(&role_temp).is_err() {
+                      println!("windows_exact_call_v1 check={ordinal} candidate={head} tree={tree} wait=scratch_unavailable exit=unknown formal=false");
+                      continue;
+                  }
+                  println!("windows_exact_enter_v1 check={ordinal} candidate={head} tree={tree} formal=false");
+                  let child=registered_windows_check_command(RegisteredWindowsCommand {
+                      runner,repo,role:check.role,shard_root:&target,cargo_jobs:&jobs,role_temp:&role_temp,diagnostics:&diagnostics,test_only:true,
+                  },check);
+                  let observed=run_exact_after_owner_admission(child,&scope,deadline)?;
+                  let (wait,exit)=match observed.original_wait {
+                      Ok(status)=>("exited",status.code().map_or_else(||"unknown".to_owned(),|code|code.to_string())),
+                      Err(fault) if fault.kind()==ErrorKind::TimedOut=>("deadline","unknown".to_owned()),
+                      Err(_)=>("io","unknown".to_owned()),
+                  };
+                  println!("windows_exact_call_v1 check={ordinal} candidate={head} tree={tree} wait={wait} exit={exit} formal=false");
+                  if let Some(projection)=observed.scoped_private_projection {println!("{projection}");}
+              }
+              Ok(())
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '7b34a36d715854ced71f43c29161d4884fbd7fbd842f7ecca3e0ced1faa54794') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path (Join-Path $env:GITHUB_WORKSPACE 'controller') 'tests/ci/gate-plan-artifact/src/windows_exact_launch.rs'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Stage bounded private relay
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          function Read-ExactWindowsOwnCall {
+            param([hashtable]$Scope,[string[]]$PrivateProjection,[Nullable[int]]$OriginalWaitExit,[bool]$OwnReceiverComplete)
+            $report=[ordered]@{check=$Scope.check;role=$Scope.role;candidate=$Scope.candidate;tree=$Scope.tree;command=$Scope.command;
+              invocation=$Scope.invocation;original_wait_exit=$OriginalWaitExit;evidence='unknown';reason='missing';
+              compiler_codes=@();failed_cases=@();direct_cargo_exit=$null;warning_relay='unobserved';phase='unknown';projection_issue='unknown';observation_complete=$false;release_evidence=$false}
+            if ($null -eq $OriginalWaitExit) {$report.reason='original_wait_unobserved';return [pscustomobject]$report}
+            if (!$OwnReceiverComplete -or $PrivateProjection.Count -eq 0) {return [pscustomobject]$report}
+            if ($PrivateProjection.Count -ne 1 -or $PrivateProjection[0].Length -gt 768) {$report.reason='receipt_count';return [pscustomobject]$report}
+            $grammar='^BOUND: evidence=observed candidate=(?<candidate>[a-f0-9]{40}) tree=(?<tree>[a-f0-9]{40}) role=(?<role>boundaries|repository-library-lifecycle|repository-library-remaining) check=(?<check>0|11|12) invocation=(?<invocation>[1-9][0-9]{0,11}) command=(?<command>sha256:[a-f0-9]{64}) windows_failure_projection_v1 check=(?<projection_check>0|11|12) class=(?<class>compiler_code_observed|libtest_failure|wrapper_rejected|missing|ambiguous|unknown) cargo_exit=(?<direct>unknown|-?[0-9]{1,10}) wrapper_exit=(?<wrapper>-?[0-9]{1,10}) compiler_codes=(?<codes>none|E[0-9]{4}(?:,E[0-9]{4}){0,3}) failed_cases=(?<cases>[A-Za-z0-9_:,]{1,768}) phase=(?<phase>harness_entered|harness_announced|numbered_error|link_error|plain_error|cargo_compile|cargo_manifest|cargo_dependency|cargo_test|unknown) relay=(?<relay>complete|failed|unobserved) issue=(?<issue>none|payload_cap|receiver_missing|reader_incomplete|selected_cap|parser_cap|boundary_missing|boundary_conflict|inner_relay|running_duplicate|running_zero|running_malformed|case_without_running|case_after_footer|case_malformed|case_scope|case_duplicate|case_limit|footer_duplicate|footer_malformed|footer_without_running|footer_count)$'
+            if ($PrivateProjection[0] -cnotmatch $grammar) {$report.reason='malformed';return [pscustomobject]$report}
+            $f=$Matches.Clone()
+            foreach ($id in @('candidate','tree','role','check','invocation','command')) {
+              if ($f[$id] -cne [string]$Scope[$id]) {$report.reason='scope_mismatch';return [pscustomobject]$report}
+            }
+            if ($f.projection_check -cne [string]$Scope.check -or $f.wrapper -cne [string]$OriginalWaitExit) {
+              $report.reason='owner_exit_or_check_mismatch'; return [pscustomobject]$report
+            }
+            if ($f.direct -cne 'unknown') {
+              $childCode=0
+              if (![int]::TryParse($f.direct,[ref]$childCode) -or
+                  ($childCode -ne 0 -and $childCode -ne $OriginalWaitExit)) {
+                $report.reason='cargo_exit_conflict'; return [pscustomobject]$report
+              }
+              $report.direct_cargo_exit=$childCode
+            }
+            if (($f.issue -ceq 'none') -ne ($f.class -cnotin @('missing','ambiguous')) -and
+                !($f.issue -ceq 'none' -and $f.class -ceq 'ambiguous')) {
+              $report.reason='contradictory';return [pscustomobject]$report
+            }
+            $report.warning_relay=$f.relay
+            $report.phase=$f.phase
+            $report.projection_issue=$f.issue
+            switch -CaseSensitive ($f.class) {
+              'compiler_code_observed' {
+                if ($f.codes -ceq 'none' -or $f.cases -cne 'none' -or $OriginalWaitExit -eq 0) {$report.reason='contradictory';break}
+                $report.evidence='compiler_code_observed';$report.reason='compiler_shape';$report.compiler_codes=@($f.codes -split ',')
+              }
+              'libtest_failure' {
+                $cases=@($f.cases -split ',')
+                if ($f.check -ceq '0' -or $OriginalWaitExit -eq 0 -or $f.codes -cne 'none' -or $cases.Count -gt 8 -or
+                    @($cases | Sort-Object -Unique -CaseSensitive).Count -ne $cases.Count) {$report.reason='contradictory';break}
+                foreach($name in $cases) {
+                  if ($name.Length -gt 96 -or $name -cnotmatch '^[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)+$') {$report.reason='case_shape';return [pscustomobject]$report}
+                  $lifecycle=$name.Contains('lifecycle::') -or $name.Contains('contract_amendment::') -or $name.Contains('archived_reopen::')
+                  if ($lifecycle -ne ($f.check -ceq '11')) {$report.reason='case_scope';return [pscustomobject]$report}
+                }
+                $report.evidence='libtest_failure';$report.reason='complete_fixture_failure_frame';$report.failed_cases=$cases
+              }
+              default {$report.reason=$f.class}
+            }
+            $report.observation_complete=$report.reason -cin @('compiler_shape','complete_fixture_failure_frame','unknown','wrapper_rejected')
+            return [pscustomobject]$report
+          }
+          function Read-ExactWindowsDiagnosticJob {
+            param([string[]]$Rows,[string]$Candidate,[string]$Tree,[string]$Invocation,[bool]$NoTransportDrops)
+            $checks=@(0,11,12); $index=@{}; $results=@{}; $records=@{}; $enters=@{}; $closed=$false
+            $valid=$NoTransportDrops -and $Rows.Count -le 16
+            foreach($line in $Rows) {
+              if ($line.Length -gt 900) {$valid=$false;continue}
+              if ($line -cmatch '^windows_exact_index_v1 candidate=(?<head>[a-f0-9]{40}) tree=(?<tree>[a-f0-9]{40}) role=(?<role>boundaries|repository-library-lifecycle|repository-library-remaining) check=(?<check>0|11|12) invocation=(?<call>[1-9][0-9]{0,11}) command=(?<command>sha256:[a-f0-9]{64}) formal=false$') {
+                $key=[int]$Matches.check
+                if ($Matches.head -cne $Candidate -or $Matches.tree -cne $Tree -or $Matches.call -cne $Invocation -or $index.ContainsKey($key)) {$valid=$false;continue}
+                $index[$key]=@{candidate=$Candidate;tree=$Tree;role=$Matches.role;check=$key;invocation=$Invocation;command=$Matches.command}
+              } elseif ($line -cmatch '^windows_exact_enter_v1 check=(?<check>0|11|12) candidate=(?<head>[a-f0-9]{40}) tree=(?<tree>[a-f0-9]{40}) formal=false$') {
+                $key=[int]$Matches.check
+                if ($Matches.head -cne $Candidate -or $Matches.tree -cne $Tree -or !$index.ContainsKey($key) -or $enters.ContainsKey($key)) {$valid=$false;continue}
+                $enters[$key]=$true
+              } elseif ($line -cmatch '^windows_exact_call_v1 check=(?<check>0|11|12) candidate=(?<head>[a-f0-9]{40}) tree=(?<tree>[a-f0-9]{40}) wait=(?<state>exited|deadline|io|not_started|scratch_unavailable|source_not_admitted) exit=(?<exit>unknown|-?[0-9]{1,10}) formal=false$') {
+                $f=$Matches.Clone(); $key=[int]$f.check; $exit=0; $hasExit=[int]::TryParse($f.exit,[ref]$exit)
+                $entered=$enters.ContainsKey($key)
+                if ($f.head -cne $Candidate -or $f.tree -cne $Tree -or !$index.ContainsKey($key) -or
+                    (($f.state -ceq 'exited') -ne $hasExit) -or
+                    ($entered -ne ($f.state -cin @('exited','deadline','io')))) {$valid=$false;continue}
+                if ($results.ContainsKey($key)) {$valid=$false;$results[$key].conflict=$true;continue}
+                $results[$key]=@{exit=$(if($hasExit){$exit}else{$null});state=$f.state;conflict=$false}
+              } elseif ($line -cmatch '^BOUND: evidence=observed candidate=[a-f0-9]{40} tree=[a-f0-9]{40} role=(boundaries|repository-library-lifecycle|repository-library-remaining) check=(?<check>0|11|12) invocation=') {
+                $key=[int]$Matches.check
+                if (!$results.ContainsKey($key)) {$valid=$false;continue}
+                $records[$key]=@($records[$key]|Where-Object {$_})+@($line)
+              } elseif ($line -ceq 'windows_exact_scope_v1 source_after=verified scratch=closed release_evidence=false') {
+                if ($closed -or $results.Count -ne 3) {$valid=$false;continue}
+                $closed=$true
+              } else {$valid=$false}
+            }
+            $all=@(foreach($key in $checks) {
+              $call=$results[$key]
+              if ($null -eq $call -or $call.conflict) {
+                [pscustomobject]@{check=$key;state='unknown';original_wait_exit=$null;evidence='unknown';reason='missing_or_conflicting_wait';observation_complete=$false;release_evidence=$false}
+              } else {
+                $projection=Read-ExactWindowsOwnCall $index[$key] @($records[$key]|Where-Object {$_}) $call.exit $valid
+                [pscustomobject]@{check=$key;state=$call.state;original_wait_exit=$call.exit;evidence=$projection.evidence;
+                  reason=$projection.reason;direct_cargo_exit=$projection.direct_cargo_exit;warning_relay=$projection.warning_relay;phase=$projection.phase;projection_issue=$projection.projection_issue;observation_complete=$projection.observation_complete;compiler_codes=$projection.compiler_codes;failed_cases=$projection.failed_cases;release_evidence=$false}
+              }
+            })
+            return [pscustomobject]@{source_after_and_scratch_close_observed=$closed;admitted_scope=$valid -and $index.Count -eq 3;calls=$all;release_evidence=$false}
+          }
+          function Invoke-ExactWindowsDiagnosticProcess {
+            param([string]$Exe,[string[]]$Arguments,[string]$Source,[hashtable]$OwnedEnvironment,[long]$EpochMs)
+            $proc=[Diagnostics.Process]::new()
+            $rows=[Collections.Generic.List[string]]::new()
+            $pending=''
+            $lost=$false
+            $status=$null
+            $phase='not_started'
+            try {
+              if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $EpochMs) {
+                return @{rows=@();lost=$false;owner_exit=$null;stage='not_started'}
+              }
+              $proc.StartInfo.FileName=$Exe
+              $proc.StartInfo.WorkingDirectory=$Source
+              $proc.StartInfo.UseShellExecute=$false
+              $proc.StartInfo.RedirectStandardOutput=$true
+              $proc.StartInfo.RedirectStandardError=$true
+              $proc.StartInfo.Environment.Clear()
+              foreach($entry in $OwnedEnvironment.GetEnumerator()) {$proc.StartInfo.Environment[$entry.Key]=$entry.Value}
+              foreach($arg in $Arguments) {$proc.StartInfo.ArgumentList.Add($arg)}
+              if (!$proc.Start()) {return @{rows=@();lost=$true;owner_exit=$null;stage='spawn_failed'}}
+              $phase='running'
+              $discard=$proc.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+              $buffer=[char[]]::new(2048)
+              $read=$proc.StandardOutput.ReadAsync($buffer,0,$buffer.Length)
+              $eof=$false
+              while ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt $EpochMs) {
+                if (!$eof -and $read.IsCompleted) {
+                  if (!$read.IsCompletedSuccessfully) {$lost=$true;$eof=$true}
+                  elseif ($read.Result -eq 0) {$eof=$true}
+                  else {
+                    $pending+=[string]::new($buffer,0,$read.Result)
+                    while (($i=$pending.IndexOf("`n")) -ge 0) {
+                      $line=$pending.Substring(0,$i).TrimEnd([char]13)
+                      $pending=$pending.Substring($i+1)
+                      if ($line.Length -gt 900 -or $rows.Count -ge 16 -or
+                          $line -cnotmatch '^(windows_exact_(index|enter|call|scope)_v1 |BOUND: evidence=observed )') {$lost=$true}
+                      else {$rows.Add($line)}
+                    }
+                    if ($pending.Length -gt 900) {$lost=$true;$pending=''}
+                    $read=$proc.StandardOutput.ReadAsync($buffer,0,$buffer.Length)
+                  }
+                }
+                if ($proc.HasExited) {
+                  $status=$proc.ExitCode
+                  if ($eof -and $discard.IsCompleted) {
+                    $phase='exited'
+                    if (!$discard.IsCompletedSuccessfully) {$lost=$true}
+                    break
+                  }
+                }
+                Start-Sleep -Milliseconds 25
+              }
+              if ($phase -eq 'running') {
+                if ($proc.HasExited) {$status=$proc.ExitCode}
+                else {$proc.Kill($true)}
+                $phase='deadline'
+                if (!$eof -or !$discard.IsCompletedSuccessfully) {$lost=$true}
+              }
+              if ($pending.Length -gt 0) {$lost=$true}
+              return @{rows=$rows.ToArray();lost=$lost;owner_exit=$status;stage=$phase}
+            } catch {
+              if ($phase -ceq 'running' -and !$proc.HasExited) {$proc.Kill($true)}
+              return @{rows=$rows.ToArray();lost=$true;owner_exit=$status;stage='transport_failed'}
+            } finally {$proc.Dispose()}
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '2b7286554e865fb8c737ad2f40c56d31cb55fd3fc949018673ab1d6e0d6e4c4b') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path $env:WIN_EXACT_ROOT 'owned-exact-relay.ps1'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Stage the single reviewed diagnostic entry both paths execute
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge [long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS) {throw 'Shared Windows deadline expired before staging'}
+          $content=@'
+          $ErrorActionPreference='Stop'
+          $epoch=[long]$env:REVIEWED_WIN_EXACT_OWNER_EPOCH_MS
+          $source=Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $controller=Join-Path $env:GITHUB_WORKSPACE 'controller'
+          $root=$env:WIN_EXACT_ROOT
+          $manifest=Join-Path $controller 'tests/ci/gate-plan-artifact/Cargo.toml'
+          $diagnosticCargoHome=Join-Path $root 'cargo-home';$output=Join-Path $root 'output';$work=Join-Path $root 'work'
+          $env:CARGO_HOME=$diagnosticCargoHome;$env:CARGO_TARGET_DIR=$output;$env:RUSTC=$env:WIN_EXACT_RUSTC
+          $env:RUSTFLAGS='-D warnings';$env:CARGO_INCREMENTAL='0'
+          function Run-ReviewedPrep([string]$Id,[string[]]$ClosedArgs) {
+            if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $epoch) {throw "Shared deadline elapsed before $Id"}
+            Write-Output "windows_exact_outer phase=$Id state=enter release_evidence=false"
+            $null=@(& $env:WIN_EXACT_CARGO @ClosedArgs 2>&1)
+            $code=$LASTEXITCODE
+            Write-Output "windows_exact_outer phase=$Id state=exit exit=$code release_evidence=false"
+            if ($code -ne 0) {exit $code}
+          }
+          Run-ReviewedPrep 'candidate_fetch' @('fetch','--locked','--target','x86_64-pc-windows-msvc','--manifest-path',(Join-Path $source 'Cargo.toml'))
+          Run-ReviewedPrep 'artifact_fetch' @('fetch','--locked','--target','x86_64-pc-windows-msvc','--manifest-path',$manifest)
+          Run-ReviewedPrep 'private_adapter_build' @('build','--release','--locked','--offline','--manifest-path',$manifest,
+            '--bin','cockpit-windows-suite-aggregate','--bin','cockpit-ci-build-warning-runner')
+          $runtime=Join-Path $output 'release/cockpit-windows-suite-aggregate.exe'
+          $warning=Join-Path $output 'release/cockpit-ci-build-warning-runner.exe'
+          $warningPin=(Get-FileHash -LiteralPath $warning -Algorithm SHA256).Hash.ToLowerInvariant()
+          $relay=Join-Path $root 'owned-exact-relay.ps1'
+          $hold=[IO.File]::Open($relay,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+          try {
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($hold)).ToLowerInvariant() -cne '2b7286554e865fb8c737ad2f40c56d31cb55fd3fc949018673ab1d6e0d6e4c4b') {throw 'Staged diagnostic relay changed'}
+            . $relay
+          } finally {$hold.Dispose()}
+          $nativeEnv=@{
+           PATH="$(Split-Path $env:WIN_EXACT_CARGO);$(Split-Path $env:WIN_EXACT_GIT);$env:SystemRoot\System32";
+           HOME=(Join-Path $work 'home'); USERPROFILE=(Join-Path $work 'home'); TMPDIR=$work;TMP=$work;TEMP=$work;CARGO_HOME=$diagnosticCargoHome;
+           CARGO_NET_OFFLINE='true';RUSTC=$env:WIN_EXACT_RUSTC
+          }
+          foreach($key in @('SystemRoot','SystemDrive','WINDIR','INCLUDE','LIB','LIBPATH')) {
+            $entry=[System.Environment]::GetEnvironmentVariable($key)
+            if ($null -ne $entry) {$nativeEnv[$key]=$entry}
+          }
+          Write-Output 'windows_exact_outer phase=diagnostic_owner state=enter release_evidence=false'
+          $ownerArgs=@('--observe-exact-windows-diagnostic-job',$source,$work,$env:CANDIDATE,$env:TREE,
+            [string]$epoch,$env:GITHUB_RUN_ID,$env:WIN_EXACT_CARGO,$env:WIN_EXACT_GIT,$warningPin)
+          $observed=Invoke-ExactWindowsDiagnosticProcess $runtime $ownerArgs $source $nativeEnv $epoch
+          $report=Read-ExactWindowsDiagnosticJob $observed.rows $env:CANDIDATE $env:TREE $env:GITHUB_RUN_ID (!$observed.lost)
+          foreach($call in $report.calls) {$call|ConvertTo-Json -Depth 4 -Compress|Write-Output}
+          Write-Output "windows_exact_outer phase=diagnostic_owner state=$($observed.stage) owner_exit=$($observed.owner_exit) source_scratch_terminal=$($report.source_after_and_scratch_close_observed) release_evidence=false"
+          if ($null -eq $observed.owner_exit -or $observed.owner_exit -ne 0 -or !$report.admitted_scope -or
+              !$report.source_after_and_scratch_close_observed -or @($report.calls|Where-Object {$_.state -cne 'exited' -or $_.original_wait_exit -ne 0 -or !$_.observation_complete}).Count) {
+            throw 'Independent Windows diagnostic produced red or incomplete results; not a stock or Release verdict'
+          }
+          '@
+          $content=$content.Replace("`r`n","`n").TrimEnd([char]10)+"`n"
+          $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($content)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne '18cb0e22d597194158f1d2a7e84cfaeeeedb62df28bbc1f8b3f806a024df58a9') {throw 'Reviewed staging bytes changed'}
+          $to=Join-Path $env:WIN_EXACT_ROOT 'exact-final-entry.ps1'
+          $file=[IO.File]::Open($to,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try { $file.Write($bytes,0,$bytes.Length) } finally { $file.Dispose() }
+      - name: Build and run only three exact independent diagnostic calls
+        run: |
+          $ErrorActionPreference='Stop'
+          $entrypoint=Join-Path $env:WIN_EXACT_ROOT 'exact-final-entry.ps1'
+          $entryHold=[IO.File]::Open($entrypoint,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($entryHold)).ToLowerInvariant() -cne '18cb0e22d597194158f1d2a7e84cfaeeeedb62df28bbc1f8b3f806a024df58a9') { $entryHold.Dispose(); throw 'Exact shared entry bytes changed' }
+          try {. $entrypoint; $diagnosticEntryExit=$LASTEXITCODE} finally {$entryHold.Dispose()}
+          if ($diagnosticEntryExit) {exit $diagnosticEntryExit}
