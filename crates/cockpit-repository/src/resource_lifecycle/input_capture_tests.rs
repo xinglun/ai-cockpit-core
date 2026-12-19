@@ -82,6 +82,7 @@ fn runtime() -> RuntimeContext {
 }
 
 fn git(directory: &tempfile::TempDir, args: &[&str]) -> String {
+    let _fixture_step = crate::windows_fixture_observation::step(28);
     let output = Command::new("git")
         .args(args)
         .current_dir(directory.path())
@@ -103,6 +104,7 @@ fn direct_merge_repository() -> (
     String,
     String,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(25);
     let directory = tempfile::tempdir().unwrap();
     assert!(
         Command::new("git")
@@ -226,6 +228,7 @@ fn direct_merge_repository() -> (
 }
 
 fn write_input(directory: &tempfile::TempDir, name: &str, value: &Value) -> std::path::PathBuf {
+    let _fixture_step = crate::windows_fixture_observation::step(27);
     let inputs = directory.path().join(".ai/test-inputs");
     fs::create_dir_all(&inputs).unwrap();
     let path = inputs.join(name);
@@ -234,6 +237,7 @@ fn write_input(directory: &tempfile::TempDir, name: &str, value: &Value) -> std:
 }
 
 fn direct_receipt(directory: &tempfile::TempDir, merge_commit: &str) -> Value {
+    let _fixture_step = crate::windows_fixture_observation::step(26);
     let plan =
         historical_finalization_recovery_plan(directory.path(), ID, &runtime(), Some(merge_commit))
             .expect("real direct merge plan");
@@ -247,6 +251,7 @@ fn direct_receipt(directory: &tempfile::TempDir, merge_commit: &str) -> Value {
 
 #[test]
 fn first_direct_recovery_preserves_classified_input_when_path_is_replaced() {
+    let _fixture_case = crate::windows_fixture_observation::case(27);
     let (directory, context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "replace.json", &original);
@@ -281,6 +286,7 @@ fn first_direct_recovery_preserves_classified_input_when_path_is_replaced() {
 
 #[test]
 fn invalid_captured_input_cannot_be_replaced_with_a_valid_receipt() {
+    let _fixture_case = crate::windows_fixture_observation::case(29);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let valid = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "invalid-to-valid.json", &Value::Null);
@@ -309,6 +315,7 @@ fn invalid_captured_input_cannot_be_replaced_with_a_valid_receipt() {
 
 #[test]
 fn captured_direct_receipt_survives_input_path_deletion() {
+    let _fixture_case = crate::windows_fixture_observation::case(25);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "delete-after-classification.json", &original);
@@ -341,6 +348,7 @@ fn assert_classification_rejected(directory: &tempfile::TempDir, input: &Path, b
 
 #[test]
 fn strict_classification_rejects_duplicate_keys_unknown_fields_and_malformed_json() {
+    let _fixture_case = crate::windows_fixture_observation::case(32);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "strict-input.json", &original);
@@ -356,6 +364,7 @@ fn strict_classification_rejects_duplicate_keys_unknown_fields_and_malformed_jso
 
 #[test]
 fn first_input_read_preserves_the_eight_mib_budget_and_specific_error() {
+    let _fixture_case = crate::windows_fixture_observation::case(28);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "bounded-input.json", &original);
@@ -375,6 +384,7 @@ fn first_input_read_preserves_the_eight_mib_budget_and_specific_error() {
 
 #[test]
 fn missing_and_directory_inputs_preserve_reader_errors() {
+    let _fixture_case = crate::windows_fixture_observation::case(30);
     let (directory, _context, _contract, _base, _head, _merge_commit) = direct_merge_repository();
     let input = directory.path().join("missing.json");
     let missing = record_historical_finalization_recovery(directory.path(), ID, &input, &runtime())
@@ -410,6 +420,7 @@ fn first_recovery_rejects_leaf_symlinks_without_following_them() {
 
 #[test]
 fn captured_input_still_requires_current_identity_and_git_bindings() {
+    let _fixture_case = crate::windows_fixture_observation::case(26);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "identity-input.json", &original);
@@ -478,6 +489,7 @@ fn bytes_writer_rejects_the_wrong_guard_before_parsing_input() {
 
 #[test]
 fn ordinary_finalize_replay_preserves_the_first_canonical_bytes() {
+    let _fixture_case = crate::windows_fixture_observation::case(31);
     let (directory, _context, _contract, _base, _head, merge_commit) = direct_merge_repository();
     let original = direct_receipt(&directory, &merge_commit);
     let input = write_input(&directory, "ordinary-replay.json", &original);

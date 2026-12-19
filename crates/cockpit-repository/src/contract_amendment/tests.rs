@@ -565,6 +565,7 @@ mod real_retry_fixture {
 }
 
 fn repository() -> tempfile::TempDir {
+    let _fixture_step = crate::windows_fixture_observation::step(1);
     let directory = tempfile::tempdir().expect("repository tempdir");
     assert!(
         Command::new("git")
@@ -583,6 +584,7 @@ fn repository() -> tempfile::TempDir {
 }
 
 fn checkpoint_repository() -> tempfile::TempDir {
+    let _fixture_step = crate::windows_fixture_observation::step(2);
     let directory = repository();
     git(
         directory.path(),
@@ -602,6 +604,7 @@ fn checkpoint_repository() -> tempfile::TempDir {
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
+    let _fixture_step = crate::windows_fixture_observation::step(3);
     let output = std::process::Command::new("git")
         .args(["-C"])
         .arg(root)
@@ -1688,6 +1691,7 @@ fn start_amendment_fixture(root: &Path, work_item_id: &str) -> PathBuf {
 }
 
 fn start_checkpointed(root: &Path, work_item_id: &str) -> PathBuf {
+    let _fixture_step = crate::windows_fixture_observation::step(4);
     let contract = start_amendment_fixture(root, work_item_id);
     preflight_work_item(root, &contract).expect("preflight");
     checkpoint_work_item(root, work_item_id).expect("checkpoint");
@@ -2094,6 +2098,7 @@ fn resource_preflight_proof_identity_includes_snapshot_when_raw_decision_matches
 
 #[test]
 fn resource_preflight_proof_reuses_committed_bytes_in_another_checkout() {
+    let _fixture_case = crate::windows_fixture_observation::case(2);
     let source = repository();
     let root = source.path();
     git(root, &["config", "user.name", "Fixture"]);
@@ -2389,6 +2394,7 @@ fn resource_binding_zero_history_requires_new_review() {
 
 #[test]
 fn resource_binding_requires_committed_owner_review() {
+    let _fixture_case = crate::windows_fixture_observation::case(3);
     let directory = repository();
     let root = directory.path();
     let id = "WI-RESOURCE-BIND-AMEND";
@@ -2603,6 +2609,7 @@ fn resource_binding_requires_committed_owner_review() {
 
 #[test]
 fn resource_preflight_new_source_gets_new_proof() {
+    let _fixture_case = crate::windows_fixture_observation::case(4);
     let directory = repository();
     let root = directory.path();
     let id = "WI-RESOURCE-BIND-AMEND";
@@ -2678,6 +2685,7 @@ fn resource_preflight_new_source_gets_new_proof() {
 
 #[test]
 fn resource_binding_after_checkpointed_amendment_keeps_chain_continuous() {
+    let _fixture_case = crate::windows_fixture_observation::case(1);
     let directory = checkpoint_repository();
     let root = directory.path();
     let id = "WI-RESOURCE-BIND-AMEND";

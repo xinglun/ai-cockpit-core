@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift() {
+    let _fixture_case = crate::windows_fixture_observation::case(33);
     let (_fixture, root, _worktree, receipt, _runtime) =
         post_merge_layout_fixture_with_retained(3, false, false, false);
     let id = &receipt.work_item_id;
@@ -67,6 +68,7 @@ fn native_ordinary_archive_manifest_preserves_legacy_and_rejects_metadata_drift(
 
 #[test]
 fn native_protected_archive_cannot_be_relabelled_as_origin_only() {
+    let _fixture_case = crate::windows_fixture_observation::case(37);
     let (_fixture, root, _worktree, receipt, _runtime) =
         post_merge_layout_fixture_with_retained(4, false, true, false);
     let id = &receipt.work_item_id;

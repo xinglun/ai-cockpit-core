@@ -95,6 +95,7 @@ fn command(root: &Path, program: &str, args: &[&str]) {
 }
 
 fn git(root: &Path, args: &[&str]) {
+    let _fixture_step = crate::windows_fixture_observation::step(15);
     command(root, "git", args);
 }
 
@@ -137,6 +138,7 @@ fn assert_independent_fixture_clone(source: &Path, destination: &Path) {
 }
 
 fn fixture() -> Fixture {
+    let _fixture_step = crate::windows_fixture_observation::step(13);
     let source = tempfile::tempdir().expect("source repository");
     git(source.path(), &["init", "--quiet"]);
     attach(source.path()).expect("attach fixture repository");
@@ -310,6 +312,7 @@ fn injected_failure(root: &Path) -> ObserverError {
 
 #[test]
 fn failed_recovery_preserves_installed_payload_for_safe_retry() {
+    let _fixture_case = crate::windows_fixture_observation::case(11);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -341,6 +344,7 @@ fn failed_recovery_preserves_installed_payload_for_safe_retry() {
 
 #[test]
 fn postcommit_reporting_error_preserves_close_marker_for_read_only_recheck() {
+    let _fixture_case = crate::windows_fixture_observation::case(14);
     let fixture = fixture();
     let root = destination(&fixture);
     let result = recover_cross_checkout_closeout_with_hook(
@@ -373,6 +377,7 @@ fn postcommit_reporting_error_preserves_close_marker_for_read_only_recheck() {
 
 #[test]
 fn postcommit_status_read_failure_reports_commit_without_unlinking_marker() {
+    let _fixture_case = crate::windows_fixture_observation::case(15);
     let fixture = fixture();
     let root = destination(&fixture);
     let contract = root.join(format!(
@@ -413,6 +418,7 @@ fn postcommit_status_read_failure_reports_commit_without_unlinking_marker() {
 
 #[test]
 fn closeout_projection_only_ignores_exact_local_archive_observation() {
+    let _fixture_case = crate::windows_fixture_observation::case(6);
     let fixture = fixture();
     let source = work_item_status_snapshot_with_runtime(
         fixture.source.path(),
@@ -438,6 +444,7 @@ fn closeout_projection_only_ignores_exact_local_archive_observation() {
 
 #[test]
 fn runtime_error_before_commit_preserves_partial_files_and_retry_completes() {
+    let _fixture_case = crate::windows_fixture_observation::case(21);
     let first = fixture();
     let import_paths = missing_import_paths(&first);
     let failure_points = import_paths.len() + 4;
@@ -500,6 +507,7 @@ fn runtime_error_before_commit_preserves_partial_files_and_retry_completes() {
 
 #[test]
 fn detected_destination_addition_preserves_partial_recovery_and_user_file() {
+    let _fixture_case = crate::windows_fixture_observation::case(10);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -532,6 +540,7 @@ fn detected_destination_addition_preserves_partial_recovery_and_user_file() {
 
 #[test]
 fn preexisting_payload_deleted_before_commit_cannot_leave_close_marker() {
+    let _fixture_case = crate::windows_fixture_observation::case(16);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -564,6 +573,7 @@ fn preexisting_payload_deleted_before_commit_cannot_leave_close_marker() {
 
 #[test]
 fn recovered_close_is_not_projected_closed_after_only_receipt_disappears() {
+    let _fixture_case = crate::windows_fixture_observation::case(17);
     let fixture = fixture();
     let root = destination(&fixture);
     let plan =
@@ -625,6 +635,7 @@ fn proof_paths(root: &Path) -> (PathBuf, PathBuf) {
 
 #[test]
 fn closeout_recovery_preflight_preserves_all_receipt_binding_checks() {
+    let _fixture_case = crate::windows_fixture_observation::case(7);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -710,6 +721,7 @@ fn closeout_recovery_preflight_preserves_all_receipt_binding_checks() {
 
 #[test]
 fn closeout_recovery_preflight_rejects_invalid_sidecars_without_payload_writes() {
+    let _fixture_case = crate::windows_fixture_observation::case(8);
     for origin_case in [true, false] {
         for invalid in ["malformed", "directory", "large_invalid_bytes"] {
             let fixture = fixture();
@@ -806,6 +818,7 @@ fn closeout_recovery_preflight_rejects_sidecar_symlinks_without_following_them()
 
 #[test]
 fn closeout_recovery_receipt_race_after_preflight_still_preserves_pending_evidence() {
+    let _fixture_case = crate::windows_fixture_observation::case(9);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -851,6 +864,7 @@ fn assert_integrity_blocked(root: &Path, runtime: &RuntimeContext) {
 
 #[test]
 fn required_origin_and_receipt_reject_invalid_bindings_without_fallback() {
+    let _fixture_case = crate::windows_fixture_observation::case(19);
     let fixture = fixture();
     let root = destination(&fixture);
     recover_cross_checkout_closeout(&root, fixture.source.path(), WORK_ITEM_ID, &fixture.runtime)
@@ -955,6 +969,7 @@ fn required_origin_and_receipt_reject_invalid_bindings_without_fallback() {
 
 #[test]
 fn required_proof_loss_before_close_preserves_partial_recovery_and_retry() {
+    let _fixture_case = crate::windows_fixture_observation::case(20);
     for remove_origin in [true, false] {
         let fixture = fixture();
         let root = destination(&fixture);
@@ -1031,6 +1046,7 @@ fn required_recovery_proofs_reject_symlinks() {
 
 #[test]
 fn supported_retry_restores_each_required_proof_and_accepts_a_recovered_source() {
+    let _fixture_case = crate::windows_fixture_observation::case(23);
     let fixture = fixture();
     let root = destination(&fixture);
     recover_cross_checkout_closeout(&root, fixture.source.path(), WORK_ITEM_ID, &fixture.runtime)
@@ -1103,6 +1119,7 @@ fn supported_retry_restores_each_required_proof_and_accepts_a_recovered_source()
 
 #[test]
 fn ordinary_close_and_existing_v1_recovery_keep_legacy_semantics_and_bytes() {
+    let _fixture_case = crate::windows_fixture_observation::case(13);
     let fixture = fixture();
     assert_eq!(
         work_item_status_snapshot_with_runtime(
@@ -1144,6 +1161,7 @@ fn ordinary_close_and_existing_v1_recovery_keep_legacy_semantics_and_bytes() {
 
 #[test]
 fn recovered_close_is_not_projected_closed_after_payload_disappears() {
+    let _fixture_case = crate::windows_fixture_observation::case(18);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -1189,6 +1207,7 @@ fn recovered_close_is_not_projected_closed_after_payload_disappears() {
 
 #[test]
 fn tampered_recovery_receipt_cannot_omit_missing_archived_payload() {
+    let _fixture_case = crate::windows_fixture_observation::case(24);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -1229,6 +1248,7 @@ fn tampered_recovery_receipt_cannot_omit_missing_archived_payload() {
 
 #[test]
 fn modified_racing_target_and_other_payloads_are_never_unlinked() {
+    let _fixture_case = crate::windows_fixture_observation::case(12);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -1269,6 +1289,7 @@ fn modified_racing_target_and_other_payloads_are_never_unlinked() {
 
 #[test]
 fn source_change_during_recovery_preserves_pending_destination_writes() {
+    let _fixture_case = crate::windows_fixture_observation::case(22);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);
@@ -1329,6 +1350,7 @@ fn crash_child() {
 
 #[test]
 fn abrupt_exit_before_close_is_pending_and_retry_completes() {
+    let _fixture_case = crate::windows_fixture_observation::case(5);
     let fixture = fixture();
     let missing = missing_import_paths(&fixture);
     let root = destination(&fixture);

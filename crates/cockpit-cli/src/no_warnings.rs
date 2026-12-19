@@ -4,6 +4,9 @@ pub(crate) mod ci_failure_record;
 #[path = "windows_clippy_first_site.rs"]
 mod windows_clippy_first_site;
 
+#[path = "windows_fixture_hint.rs"]
+mod windows_fixture_hint;
+
 #[path = "temporary_stage_path.rs"]
 mod temporary_stage_path;
 use temporary_stage_path::{enter, returned};
@@ -198,6 +201,7 @@ fn run_command(
     let diagnostic = StockPhaseTrace::from_current_command(&command, require_test_result);
     if let Some(trace) = &diagnostic {
         trace.emit("cargo_spawn_enter", None);
+        trace.library_phase(52, true, true, None);
     }
     enter(3);
     let process = match Command::new(&command[0])
@@ -208,12 +212,16 @@ fn run_command(
     {
         Ok(process) => {
             returned(3, true, None);
+            if let Some(trace) = &diagnostic {
+                trace.library_phase(52, false, true, None);
+            }
             process
         }
         Err(error) => {
             returned(3, false, None);
             if let Some(trace) = &diagnostic {
                 trace.emit("cargo_spawn_io", None);
+                trace.library_phase(52, false, false, None);
             }
             ci_failure_record::record("quality_command", None, "spawn_failed", None, &[], false);
             eprintln!("start quality command: {error}");
@@ -233,11 +241,16 @@ fn run_command(
         finish_spawned_command(process, require_test_result, exact_selectors)
     }
 }
+#[path = "windows_stock12_frame.rs"]
+mod windows_stock12_frame;
+
 struct StockPhaseTrace {
+    library_path: Option<std::sync::Arc<windows_stock12_frame::Capture>>,
     check: u8,
     started: std::time::Instant,
     seen: std::sync::atomic::AtomicU8,
     first_site: std::sync::Mutex<windows_clippy_first_site::FirstClippySite>,
+    fixture: std::sync::Mutex<windows_fixture_hint::Observer>,
 }
 impl StockPhaseTrace {
     fn from_current_command(command: &[OsString], require: bool) -> Option<Self> {
@@ -257,11 +270,47 @@ impl StockPhaseTrace {
         }
         let scope = std::env::var("CI_FAILURE_DIAGNOSTIC_SCOPE").ok()?;
         let check = Self::select(&scope, rest.1, require)?;
+        let exact12 = check == 12
+            && rest.1
+                == [
+                    "test",
+                    "--locked",
+                    "-p",
+                    "cockpit-repository",
+                    "--lib",
+                    "--",
+                    "--skip",
+                    "lifecycle::",
+                    "--skip",
+                    "contract_amendment::",
+                    "--skip",
+                    "archived_reopen::",
+                ];
+
+        let exact11 = check == 11
+            && rest.1
+                == [
+                    "test",
+                    "--locked",
+                    "-p",
+                    "cockpit-repository",
+                    "--lib",
+                    "--",
+                    "lifecycle::",
+                    "contract_amendment::",
+                    "archived_reopen::",
+                ];
+        let library_path = (exact11 || exact12)
+            .then(|| windows_stock12_frame::Capture::open(Path::new(&diag), check))
+            .flatten()
+            .map(std::sync::Arc::new);
         Some(Self {
+            library_path,
             check,
             started: std::time::Instant::now(),
             seen: 0.into(),
             first_site: Default::default(),
+            fixture: Default::default(),
         })
     }
     fn starts(args: &[OsString], known: &[&str]) -> bool {
@@ -302,6 +351,12 @@ impl StockPhaseTrace {
             _ => None,
         }
     }
+    fn library_phase(&self, step: u8, enter: bool, ok: bool, rc: Option<i32>) {
+        if let Some(capture) = &self.library_path {
+            capture.phase(step, enter, ok, rc);
+        }
+    }
+
     fn emit(&self, phase: &str, exit: Option<i32>) {
         use std::io::Write;
         let exit = exit.map_or_else(|| "none".to_owned(), |n| n.to_string());
@@ -354,6 +409,12 @@ impl StockPhaseTrace {
         None
     }
     fn observe_line(&self, line: &str, stderr: bool) {
+        if self.check == 11
+            && !stderr
+            && let Ok(mut fixture) = self.fixture.lock()
+        {
+            fixture.observe(line);
+        }
         if self.check == 0
             && stderr
             && let Ok(mut site) = self.first_site.lock()
@@ -367,6 +428,18 @@ impl StockPhaseTrace {
     }
 
     fn summary(&self, elapsed_ms: u128, status: std::process::ExitStatus) {
+        if let (11, Some(code), Some(path), Ok(fixture)) = (
+            self.check,
+            status.code(),
+            &self.library_path,
+            self.fixture.lock(),
+        ) {
+            if code == 101 {
+                path.finish_fixtures(fixture.complete(), code);
+            } else {
+                path.finish_fixtures(std::iter::empty::<&str>(), code);
+            }
+        }
         let stage = self.seen.load(std::sync::atomic::Ordering::Relaxed);
         if let Some(code) = status.code()
             && (stage != 0 || self.check == 0 && code != 0)
@@ -432,14 +505,19 @@ fn finish_spawned_command_observed_inner(
     let shared = diagnostic.map(|trace| {
         std::sync::Arc::new(StockPhaseTrace {
             check: trace.check,
+            library_path: trace.library_path.clone(),
             started: trace.started,
             seen: 0.into(),
             first_site: Default::default(),
+            fixture: Default::default(),
         })
     });
     let stdout_diagnostic = shared.clone();
     let stderr_diagnostic = shared.clone();
     let stdout_thread = thread::spawn(move || {
+        if let Some(trace) = &stdout_diagnostic {
+            trace.library_phase(53, true, true, None);
+        }
         enter(4);
         let result = relay_with_hint(
             BufReader::new(stdout),
@@ -449,9 +527,15 @@ fn finish_spawned_command_observed_inner(
             stdout_diagnostic.as_deref().map(|trace| (trace, false)),
         );
         returned(4, result.is_ok(), None);
+        if let Some(trace) = &stdout_diagnostic {
+            trace.library_phase(53, false, result.is_ok(), None);
+        }
         result
     });
     let stderr_thread = thread::spawn(move || {
+        if let Some(trace) = &stderr_diagnostic {
+            trace.library_phase(54, true, true, None);
+        }
         enter(5);
         let result = relay_with_hint(
             BufReader::new(stderr),
@@ -461,10 +545,14 @@ fn finish_spawned_command_observed_inner(
             stderr_diagnostic.as_deref().map(|trace| (trace, true)),
         );
         returned(5, result.is_ok(), None);
+        if let Some(trace) = &stderr_diagnostic {
+            trace.library_phase(54, false, result.is_ok(), None);
+        }
         result
     });
     if let Some(trace) = diagnostic {
         trace.emit("cargo_wait_enter", None);
+        trace.library_phase(55, true, true, None);
     }
     let wait_started = diagnostic.map(|_| std::time::Instant::now());
     observe(CommandBoundary::WaitEnter, None);
@@ -472,6 +560,9 @@ fn finish_spawned_command_observed_inner(
     let status = match process.wait() {
         Ok(status) => {
             returned(6, status.success(), status.code());
+            if let Some(trace) = diagnostic {
+                trace.library_phase(55, false, status.success(), status.code());
+            }
             status
         }
         Err(error) => {
@@ -479,6 +570,7 @@ fn finish_spawned_command_observed_inner(
             observe(CommandBoundary::WaitExit, None);
             if let Some(trace) = diagnostic {
                 trace.emit("cargo_wait_io", None);
+                trace.library_phase(55, false, false, None);
             }
             ci_failure_record::record("quality_command", None, "wait_failed", None, &[], false);
             eprintln!("wait for quality command: {error}");
@@ -493,6 +585,9 @@ fn finish_spawned_command_observed_inner(
     }
     observe(CommandBoundary::RelayEnter, None);
     enter(7);
+    if let Some(trace) = diagnostic {
+        trace.library_phase(56, true, true, None);
+    }
     let stdout_result = stdout_thread.join();
     let stderr_result = stderr_thread.join();
     returned(
@@ -504,6 +599,13 @@ fn finish_spawned_command_observed_inner(
     if let Some(trace) = diagnostic {
         let complete = stdout_result.as_ref().is_ok_and(Result::is_ok)
             && stderr_result.as_ref().is_ok_and(Result::is_ok);
+        trace.library_phase(56, false, complete, None);
+        if complete
+            && trace.check == 12
+            && let (Some(capture), Some(code)) = (&trace.library_path, status.code())
+        {
+            capture.finish(code);
+        }
         trace.emit(
             if complete {
                 "cargo_relay_complete"
@@ -629,6 +731,12 @@ fn relay_with_hint<R: Read, W: Write>(
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         if let Some((trace, stderr)) = diagnostic {
             trace.observe_line(line, stderr);
+            if trace.check == 12
+                && !stderr
+                && let Some(capture) = &trace.library_path
+            {
+                capture.line(&bytes);
+            }
         }
         diagnostics.extend(warning_diagnostics(line));
         if let Some(name) = failed_case(line)

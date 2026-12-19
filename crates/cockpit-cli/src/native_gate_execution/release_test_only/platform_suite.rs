@@ -3,6 +3,9 @@
 mod bounded_phase_forward;
 #[cfg(target_os = "windows")]
 pub(super) mod windows_progress;
+#[cfg(target_os = "windows")]
+#[path = "windows_stock12_projection.rs"]
+mod windows_stock12_projection;
 
 use super::LocalNativeRequest;
 use anyhow::{Context, Result, ensure};
@@ -206,6 +209,41 @@ pub(super) fn execute(
     #[cfg(target_os = "windows")]
     if !mac {
         windows_progress::project_windows_progress(scratch, &request.head, &request.tree);
+        use cockpit_verification::workflow_structure::windows_native_checks::progress::{
+            ResultKind, WindowsTrace,
+        };
+        if let Ok(trace) = WindowsTrace::new(scratch, &request.head, &request.tree) {
+            for check in [11u8, 12] {
+                let id = format!("check-{check}");
+                let observed = match (trace.read(&id, true), trace.read(&id, false)) {
+                    (Ok(Some(enter)), Ok(Some(done)))
+                        if enter.kind == ResultKind::Enter
+                            && done.elapsed_ms >= enter.elapsed_ms =>
+                    {
+                        match done.kind {
+                            ResultKind::Passed => Some(0),
+                            ResultKind::ChildNonzero(code) => Some(code),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(rows) = windows_stock12_projection::project(
+                    scratch,
+                    &request.head,
+                    &request.tree,
+                    observed,
+                    check,
+                ) {
+                    for row in rows {
+                        eprintln!(
+                            "windows_stock_library_bound_path_v1 candidate={} tree={} check={check} {row} formal=false",
+                            request.head, request.tree
+                        );
+                    }
+                }
+            }
+        }
     }
     let output = outcome?;
     #[cfg(target_os = "windows")]

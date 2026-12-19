@@ -1970,3 +1970,6 @@ pub use final_effect_authority::FinalEffectAuthorityRefusal;
 #[path = "repository_facade/work_item_intake.rs"]
 mod work_item_intake;
 pub use work_item_intake::require_managed_work_item_deliverable;
+
+#[cfg(test)]
+mod windows_fixture_observation;

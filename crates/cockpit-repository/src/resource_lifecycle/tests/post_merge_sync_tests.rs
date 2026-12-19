@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn git(root: &Path, args: &[&str]) -> String {
+    let _fixture_step = crate::windows_fixture_observation::step(46);
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -363,6 +364,7 @@ fn recorded_post_merge_layout_fixture(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(37);
     recorded_post_merge_layout_fixture_with_docs(schema_version, false)
 }
 
@@ -376,6 +378,7 @@ fn recorded_post_merge_layout_fixture_with_docs(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(38);
     post_merge_layout_fixture(schema_version, projected, false)
 }
 
@@ -399,6 +402,7 @@ fn post_merge_layout_fixture(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(39);
     post_merge_layout_fixture_with_retained(schema_version, projected, gitlab, true)
 }
 
@@ -414,6 +418,7 @@ fn post_merge_layout_fixture_with_retained(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(40);
     post_merge_layout_fixture_at_verification_boundary(
         schema_version,
         projected,
@@ -430,6 +435,7 @@ fn retained_remote_observation_fixture() -> (
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(41);
     post_merge_layout_fixture_at_verification_boundary(4, false, false, true, true)
 }
 
@@ -446,6 +452,7 @@ fn post_merge_layout_fixture_at_verification_boundary(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(42);
     post_merge_layout_fixture_for_base(
         schema_version,
         projected,
@@ -470,6 +477,7 @@ fn post_merge_layout_fixture_for_base(
     ResourceFinalizationReceipt,
     RuntimeContext,
 ) {
+    let _fixture_step = crate::windows_fixture_observation::step(43);
     use cockpit_protocol::PROTOCOL_VERSION;
 
     let fixture = tempfile::tempdir().expect("fixture directory");
@@ -1052,6 +1060,7 @@ fn post_merge_layout_fixture_for_base(
 
 #[test]
 fn github_v4_writer_binds_configured_project_and_exact_development_ref() {
+    let _fixture_case = crate::windows_fixture_observation::case(38);
     for (remote, branch) in [("origin", "main"), ("upstream", "develop")] {
         github_v4_configured_target(remote, branch);
     }
@@ -1168,26 +1177,31 @@ fn github_v4_configured_target(remote: &str, branch: &str) {
 
 #[test]
 fn gitlab_v4_writer_uses_configured_upstream_develop_without_widening_authority() {
+    let _fixture_case = crate::windows_fixture_observation::case(41);
     gitlab_finalization_with_verified_attempt_for_base(("upstream", "develop"));
 }
 
 #[test]
 fn gitlab_finalization_requires_authorized_durable_evidence_at_the_work_item_writer() {
+    let _fixture_case = crate::windows_fixture_observation::case(40);
     gitlab_finalization_with_verified_attempt();
 }
 
 #[test]
 fn gitlab_finalization_recomputes_post_merge_signed_verification() {
+    let _fixture_case = crate::windows_fixture_observation::case(39);
     use crate::verification_admission::{test_host, with_verification_admission_host};
     let host = test_host(gitlab_fixture_caller());
     with_verification_admission_host(host, gitlab_finalization_with_verified_attempt);
 }
 
 fn gitlab_finalization_with_verified_attempt() {
+    let _fixture_step = crate::windows_fixture_observation::step(44);
     gitlab_finalization_with_verified_attempt_for_base(("origin", "main"));
 }
 
 fn gitlab_finalization_with_verified_attempt_for_base(base: (&str, &str)) {
+    let _fixture_step = crate::windows_fixture_observation::step(45);
     use cockpit_protocol::{
         FinalizationEvidenceRequest,
         gitlab_finalization::{
@@ -1708,6 +1722,7 @@ fn gitlab_finalization_with_verified_attempt_for_base(base: (&str, &str)) {
 
 #[test]
 fn record_resource_finalization_accepts_tempdir_bound_schema_v3_history() {
+    let _fixture_case = crate::windows_fixture_observation::case(42);
     let _fixture = recorded_post_merge_layout_fixture(3);
 }
 
@@ -1805,6 +1820,7 @@ fn write_synthetic_layout_docs(root: &Path, id: &str, archive_digest: &Digest, p
 
 #[test]
 fn schema_v3_separate_projected_accepts_complete_lifecycle() {
+    let _fixture_case = crate::windows_fixture_observation::case(50);
     let (_fixture, root, _worktree, receipt, _runtime) =
         recorded_post_merge_layout_fixture_with_docs(3, true);
     let sync = receipt.post_merge_sync.as_ref().unwrap();
@@ -1818,6 +1834,7 @@ fn schema_v3_separate_projected_accepts_complete_lifecycle() {
 
 #[test]
 fn schema_v3_delegated_provider_base_mismatch_is_rejected_from_raw_bytes() {
+    let _fixture_case = crate::windows_fixture_observation::case(46);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let mut sync = receipt.post_merge_sync.as_ref().unwrap().clone();
     super::validate_post_merge_sync_delegated_evidence(&root, &receipt, &sync)
@@ -1839,6 +1856,7 @@ fn schema_v3_delegated_provider_base_mismatch_is_rejected_from_raw_bytes() {
 
 #[test]
 fn schema_v3_layout_rejects_wrong_m1_parent_bindings_and_tampered_tree() {
+    let _fixture_case = crate::windows_fixture_observation::case(48);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let root = root.as_path();
     let id = receipt.work_item_id.as_str();
@@ -1973,6 +1991,7 @@ fn schema_v3_layout_rejects_wrong_m1_parent_bindings_and_tampered_tree() {
 
 #[test]
 fn schema_v3_absent_docs_rejects_page_at_actual_m1_first_parent() {
+    let _fixture_case = crate::windows_fixture_observation::case(43);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let root = root.as_path();
     let id = receipt.work_item_id.as_str();
@@ -2033,6 +2052,7 @@ fn schema_v3_absent_docs_rejects_page_at_actual_m1_first_parent() {
 
 #[test]
 fn schema_v3_combined_absent_accepts_self_contained_lifecycle() {
+    let _fixture_case = crate::windows_fixture_observation::case(44);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let mut sync = receipt.post_merge_sync.as_ref().unwrap().clone();
     let finish_parent = git(&root, &["rev-parse", &format!("{}^", sync.finish_revision)]);
@@ -2078,6 +2098,7 @@ fn schema_v3_combined_absent_accepts_self_contained_lifecycle() {
 
 #[test]
 fn schema_v3_combined_finish_semantics_rejects_resealed_artifacts() {
+    let _fixture_case = crate::windows_fixture_observation::case(45);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let id = &receipt.work_item_id;
     let sync = receipt.post_merge_sync.as_ref().unwrap();
@@ -2165,6 +2186,7 @@ fn schema_v3_combined_finish_semantics_rejects_resealed_artifacts() {
 
 #[test]
 fn schema_v3_same_green_finish_requires_valid_material() {
+    let _fixture_case = crate::windows_fixture_observation::case(49);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let id = &receipt.work_item_id;
     let sync = receipt.post_merge_sync.as_ref().unwrap();
@@ -2256,6 +2278,7 @@ fn schema_v3_same_green_finish_requires_valid_material() {
 
 #[test]
 fn schema_v3_layout_rejects_resealed_archive_tamper_foreign_paths_and_attempt_loss() {
+    let _fixture_case = crate::windows_fixture_observation::case(47);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let root = root.as_path();
     let id = receipt.work_item_id.as_str();
@@ -2402,6 +2425,7 @@ fn schema_v3_layout_rejects_resealed_archive_tamper_foreign_paths_and_attempt_lo
 
 #[test]
 fn schema_v4_rejects_source_sync_observation_selector_role_swap() {
+    let _fixture_case = crate::windows_fixture_observation::case(52);
     let (_fixture, root, _worktree, mut receipt, _runtime) = recorded_post_merge_layout_fixture(4);
     let sync = receipt.post_merge_sync.as_mut().unwrap();
     let selectors = sync.observation_selectors.as_mut().unwrap();
@@ -2420,6 +2444,7 @@ fn schema_v4_rejects_source_sync_observation_selector_role_swap() {
 
 #[test]
 fn cleanup_recheck_binds_only_the_exact_current_retained_remote() {
+    let _fixture_case = crate::windows_fixture_observation::case(34);
     let (_fixture, root, _worktree, retained, runtime) = retained_remote_observation_fixture();
     let root = root.canonicalize().unwrap();
     let id = &retained.work_item_id;
@@ -2464,6 +2489,7 @@ fn cleanup_recheck_binds_only_the_exact_current_retained_remote() {
 
 #[test]
 fn cleanup_recheck_separates_missing_first_retained_receipt_from_blocked_local_binding() {
+    let _fixture_case = crate::windows_fixture_observation::case(36);
     use std::fs;
 
     for (case, expected) in [
@@ -2617,6 +2643,7 @@ fn cleanup_recheck_separates_missing_first_retained_receipt_from_blocked_local_b
 
 #[test]
 fn cleanup_recheck_checkpoint_reopens_the_bound_item_and_never_completes_from_advertisement() {
+    let _fixture_case = crate::windows_fixture_observation::case(35);
     use cockpit_git::{RemoteBranchObservation, RemoteBranchUnknown};
     let (_fixture, root, _worktree, retained, runtime) = retained_remote_observation_fixture();
     let root = root.canonicalize().unwrap();
@@ -2689,6 +2716,7 @@ fn cleanup_recheck_checkpoint_reopens_the_bound_item_and_never_completes_from_ad
 
 #[test]
 fn schema_v4_deleted_head_revalidates_retained_remote_observation() {
+    let _fixture_case = crate::windows_fixture_observation::case(51);
     let (fixture, root, worktree, retained, runtime) = recorded_post_merge_layout_fixture(4);
     let id = retained.work_item_id.clone();
     let old_remote = retained
@@ -2927,6 +2955,7 @@ fn finish_process_projection_rejects_an_unbound_reaped_pid() {
 
 #[test]
 fn synthetic_archive_manifest_rejects_identity_paths_and_close_boundary_tampering() {
+    let _fixture_case = crate::windows_fixture_observation::case(53);
     let (_fixture, root, _worktree, receipt, _runtime) = recorded_post_merge_layout_fixture(3);
     let id = &receipt.work_item_id;
     let revision = &receipt.post_merge_sync.as_ref().unwrap().archive_revision;

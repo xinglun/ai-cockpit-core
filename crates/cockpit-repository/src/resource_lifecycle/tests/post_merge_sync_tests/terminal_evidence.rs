@@ -739,6 +739,7 @@ fn finish_checkpoint_filename_digest(value: &serde_json::Value) -> String {
 
 #[test]
 fn signed_dispatch_stage_accepts_only_the_natively_attested_finish_artifact() {
+    let _fixture_case = crate::windows_fixture_observation::case(55);
     use crate::verification_admission::{test_host, with_verification_admission_host};
     let host = test_host(gitlab_fixture_caller());
     with_verification_admission_host(host, || {
@@ -776,6 +777,7 @@ fn signed_dispatch_stage_accepts_only_the_natively_attested_finish_artifact() {
 
 #[test]
 fn historical_first_projection_rejects_retry_or_non_admitted_preflight_without_writes() {
+    let _fixture_case = crate::windows_fixture_observation::case(54);
     use crate::verification_admission::{test_host, with_verification_admission_host};
     let host = test_host(gitlab_fixture_caller());
     with_verification_admission_host(host, || {

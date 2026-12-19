@@ -96,3 +96,33 @@ fn valid_coordinate(value: &str, max: usize) -> bool {
         && value.len() <= max
         && value.bytes().all(|b| b.is_ascii_digit())
 }
+
+pub(crate) fn fixture_hints(stderr: &[u8], authenticated_exit: Option<i32>) -> Vec<(u8, u8, u32)> {
+    let Some(101) = authenticated_exit else {
+        return Vec::new();
+    };
+    let mut seen = [None; 55];
+    for row in stderr.split(|b| *b == b'\n') {
+        let Some(row) = row.strip_prefix(b"windows_stock_fixture_summary_v1 11 ") else {
+            continue;
+        };
+        let Ok(row) = std::str::from_utf8(row) else {
+            return Vec::new();
+        };
+        let mut fields = row.split_ascii_whitespace();
+        let (Some(case), Some(step), Some(ms), Some("101"), None) = (fields.next(), fields.next(), fields.next(), fields.next(), fields.next()) else {
+            return Vec::new();
+        };
+        let (Ok(case), Ok(step), Ok(ms)) = (case.parse::<u8>(), step.parse::<u8>(), ms.parse::<u32>()) else {
+            return Vec::new();
+        };
+        let Some(slot) = case.checked_sub(1).and_then(|i| seen.get_mut(usize::from(i))) else {
+            return Vec::new();
+        };
+        if slot.is_some() || !matches!(step, 0..=4 | 13 | 15 | 25..=28 | 37..=46) || ms > 9_999_999 {
+            return Vec::new();
+        }
+        *slot = Some((case, step, ms));
+    }
+    seen.into_iter().flatten().collect()
+}
