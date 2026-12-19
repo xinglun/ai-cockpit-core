@@ -1,3 +1,4 @@
+pub(crate) mod private_prepolicy_trace;
 use crate::local_process_diagnostics::{PerformanceOperation, ProcessBudget};
 use crate::no_warnings::child_exit_code;
 use anyhow::{Context, Result, bail, ensure};
@@ -463,8 +464,7 @@ fn run_source_precheck_command(command: &mut Command, purpose: &str) -> i32 {
 }
 
 fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
-    let root = repository
-        .canonicalize()
+    let root = private_prepolicy_trace::simple(1, || repository.canonicalize())
         .context("prechecks require the source Git worktree root")?;
     let mut budget = ProcessBudget::new(PerformanceOperation::SourceWorktreeRootGitQueries);
     let is_worktree_root = is_source_worktree_root(&root, &mut budget);
@@ -473,7 +473,7 @@ fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
         bail!("prechecks require the source Git worktree root");
     }
     let path = root.join(SOURCE_WORKFLOW_INPUT);
-    let safe = fs::symlink_metadata(&path)
+    let safe = private_prepolicy_trace::simple(4, || fs::symlink_metadata(&path))
         .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink());
     if !safe {
         bail!("missing or unsafe canonical precheck: {SOURCE_WORKFLOW_INPUT}");
@@ -485,11 +485,20 @@ fn is_source_worktree_root(root: &Path, budget: &mut ProcessBudget) -> bool {
     let mut query = |arguments: &[&str]| {
         budget
             .run(|| {
-                Command::new("git")
-                    .arg("-C")
-                    .arg(root)
-                    .args(arguments)
-                    .output()
+                private_prepolicy_trace::status(
+                    if arguments.contains(&"--show-prefix") {
+                        2
+                    } else {
+                        3
+                    },
+                    || {
+                        Command::new("git")
+                            .arg("-C")
+                            .arg(root)
+                            .args(arguments)
+                            .output()
+                    },
+                )
             })
             .ok()
             .filter(|output| output.status.success())

@@ -1,3 +1,4 @@
+use crate::repository_precheck::private_prepolicy_trace as prepolicy;
 mod native_interpreter;
 mod source_budget;
 
@@ -101,8 +102,8 @@ fn check_source_policy(
     head: &str,
     require_green_file_sizes: bool,
 ) -> Result<()> {
-    let base_commit = resolve_commit(repository, base)?;
-    let head_commit = resolve_commit(repository, head)?;
+    let base_commit = prepolicy::simple(14, || resolve_commit(repository, base))?;
+    let head_commit = prepolicy::simple(15, || resolve_commit(repository, head))?;
     if !run_git(
         repository,
         &["merge-base", "--is-ancestor", &base_commit, &head_commit],
@@ -112,16 +113,19 @@ fn check_source_policy(
     {
         bail!("Rust-only source check requires an explicit ancestor base commit")
     }
-    let baseline = tree(repository, &base_commit)?;
-    let current = tree(repository, &head_commit)?;
+    let baseline = prepolicy::simple(16, || tree(repository, &base_commit))?;
+    let current = prepolicy::simple(17, || tree(repository, &head_commit))?;
     let retained_core_budget = cockpit_core::core_source_file_budget::requires_core_size_policy(
         is_core_source(&baseline),
         is_core_source(&current),
     );
     if retained_core_budget {
-        inspect_source_file_budgets(&current, require_green_file_sizes)?;
+        prepolicy::simple(18, || {
+            inspect_source_file_budgets(&current, require_green_file_sizes)
+        })?;
     }
-    let baseline_script_blobs = baseline_script_blobs(repository, &baseline)?;
+    let baseline_script_blobs =
+        prepolicy::simple(19, || baseline_script_blobs(repository, &baseline))?;
     let mut findings = BTreeSet::<Vec<u8>>::new();
     for (path, entry) in &current {
         let fixture = is_test_data_path(path);
@@ -151,7 +155,7 @@ fn check_source_policy(
             findings.insert(path.clone());
         }
     }
-    let renames = renamed_paths(repository, &base_commit, &head_commit)?;
+    let renames = prepolicy::simple(20, || renamed_paths(repository, &base_commit, &head_commit))?;
     for (old_path, new_path) in &renames {
         if is_script_path(old_path)
             && !is_test_data_path(new_path)
@@ -161,12 +165,16 @@ fn check_source_policy(
         }
     }
     if findings.is_empty() {
-        reject_core_manifest_script_commands(repository, &current)?;
-        inspect_yaml_source_comments(repository, &current)?;
+        prepolicy::simple(21, || {
+            reject_core_manifest_script_commands(repository, &current)
+        })?;
+        prepolicy::simple(22, || inspect_yaml_source_comments(repository, &current))?;
         if retained_core_budget {
-            inspect_toml_source_comments(repository, &current)?;
+            prepolicy::simple(23, || inspect_toml_source_comments(repository, &current))?;
         }
-        return inspect_rust_source(repository, &current, retained_core_budget);
+        return prepolicy::simple(24, || {
+            inspect_rust_source(repository, &current, retained_core_budget)
+        });
     }
     let paths = findings
         .iter()
@@ -514,13 +522,15 @@ fn inspect_core_rust_blobs(
         let first = paths
             .first()
             .context("Rust committed-source batch is empty")?;
-        let blobs = cockpit_git::read_exact_blobs_bounded(repository, &reads, remaining)
-            .with_context(|| {
-                format!(
-                    "Rust comment policy could not read committed batch starting at {}",
-                    escape_path(first)
-                )
-            })?;
+        let blobs = prepolicy::pair(25, prepolicy::git, || {
+            cockpit_git::read_exact_blobs_bounded(repository, &reads, remaining)
+        })
+        .with_context(|| {
+            format!(
+                "Rust comment policy could not read committed batch starting at {}",
+                escape_path(first)
+            )
+        })?;
         if blobs.len() != paths.len() {
             bail!("Rust committed-source batch did not return every requested blob");
         }
@@ -730,20 +740,35 @@ fn renamed_paths(repository: &Path, base: &str, head: &str) -> Result<Vec<(Vec<u
 }
 
 fn has_python_or_shell_shebang(repository: &Path, object_id: &str) -> Result<bool> {
-    let mut child = Command::new("git")
-        .arg("--no-replace-objects")
-        .args(["cat-file", "blob", object_id])
-        .current_dir(repository)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("start Git blob reader for Rust-only source check")?;
+    let mut child = prepolicy::simple(32, || {
+        Command::new("git")
+            .arg("--no-replace-objects")
+            .args(["cat-file", "blob", object_id])
+            .current_dir(repository)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    })
+    .context("start Git blob reader for Rust-only source check")?;
     let mut stdout = child.stdout.take().context("open Git blob reader output")?;
     let mut prefix = Vec::with_capacity(256);
-    stdout.by_ref().take(256).read_to_end(&mut prefix)?;
-    io::copy(&mut stdout, &mut io::sink()).context("drain Git blob reader")?;
-    if !child.wait().context("wait for Git blob reader")?.success() {
+    prepolicy::simple(33, || stdout.by_ref().take(256).read_to_end(&mut prefix))?;
+    prepolicy::simple(34, || io::copy(&mut stdout, &mut io::sink()))
+        .context("drain Git blob reader")?;
+    if !prepolicy::pair(
+        35,
+        |r| match r {
+            Ok(s) if s.success() => "ok",
+            Ok(s) if s.code().is_some() => "nonzero",
+            Ok(_) => "no_exit_code",
+            Err(_) => "io_error",
+        },
+        || child.wait(),
+    )
+    .context("wait for Git blob reader")?
+    .success()
+    {
         bail!("Git could not read a committed source blob")
     }
     Ok(is_python_or_shell_shebang(&prefix))
@@ -904,13 +929,23 @@ fn escape_path(path: &[u8]) -> String {
 }
 
 fn run_git(repository: &Path, arguments: &[&str]) -> Result<Output> {
-    Command::new("git")
-        .arg("--no-replace-objects")
-        .args(arguments)
-        .current_dir(repository)
-        .stdin(Stdio::null())
-        .output()
-        .context("run read-only Git source check")
+    let step = match arguments.first().copied() {
+        Some("rev-parse") => 26,
+        Some("merge-base") => 27,
+        Some("ls-tree") => 28,
+        Some("cat-file") => 29,
+        Some("diff") => 30,
+        _ => 31,
+    };
+    prepolicy::status(step, || {
+        Command::new("git")
+            .arg("--no-replace-objects")
+            .args(arguments)
+            .current_dir(repository)
+            .stdin(Stdio::null())
+            .output()
+    })
+    .context("run read-only Git source check")
 }
 
 #[cfg(test)]

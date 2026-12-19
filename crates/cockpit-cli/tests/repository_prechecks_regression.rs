@@ -1005,9 +1005,11 @@ fn candidate_diagnostic_binds_exact_cargo_evidence_without_authorizing_handoff()
             .arg(cargo)
             .args(["--diagnose-from", GATE])
             .env_remove("GITHUB_ACTIONS")
+            .env("COCKPIT_PRIVATE_CANDIDATE_PREPOLICY_TRACE", "1")
             .output()
             .unwrap();
         drop(step);
+        native_fixture::candidate_case_trace::prepolicy(&trace, &output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         trace.result(

@@ -289,6 +289,7 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
             .arg(&cargo)
             .args(["--diagnose-from", GATE])
             .env_remove("GITHUB_ACTIONS")
+            .env("COCKPIT_PRIVATE_CANDIDATE_PREPOLICY_TRACE", "1")
             .env("CARGO_TARGET_DIR", shared_target.path())
             .env("CARGO_TERM_COLOR", "never")
             .env("RUST_TEST_NOCAPTURE", "1")
@@ -296,6 +297,7 @@ fn committed_candidate_rule_publication_normalizes_ambient_capture_without_hando
             .output()
             .unwrap();
         drop(step);
+        native_fixture::candidate_case_trace::prepolicy(&trace, &output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         trace.result(

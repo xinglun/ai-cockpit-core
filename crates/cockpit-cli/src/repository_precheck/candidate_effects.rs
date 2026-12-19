@@ -36,7 +36,23 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .arg(root)
         .arg("--no-replace-objects")
         .args(args);
-    let output = cockpit_git::observation_output(command)?;
+    let step = match args.first().copied() {
+        Some("rev-parse") => 6,
+        Some("merge-base") => 7,
+        Some("status") => 8,
+        Some("cat-file") => 9,
+        Some("diff") => 10,
+        _ => 11,
+    };
+    let output = super::private_prepolicy_trace::pair(
+        step,
+        |r| match r {
+            Ok(out) if !out.success && out.exit_code.is_some() => "nonzero",
+            Ok(out) if !out.success => "no_exit_code",
+            _ => super::private_prepolicy_trace::git(r),
+        },
+        || cockpit_git::observation_output(command),
+    )?;
     ensure!(
         output.success,
         "candidate Git identity or impact is unavailable"
@@ -445,26 +461,39 @@ pub(super) fn verify(
         diagnose_from.is_none() || std::env::var_os("GITHUB_ACTIONS").is_none(),
         "candidate diagnostic continuation is local only"
     );
-    let root = source_precheck_root(repository)?;
-    let before = source(&root, base, head)?;
+    let root = super::private_prepolicy_trace::simple(0, || source_precheck_root(repository))?;
+    let before = super::private_prepolicy_trace::simple(5, || source(&root, base, head))?;
     if probe_plan.is_none()
-        && let Some(code) = super::candidate_warning_policy::reenter_if_needed(
-            &root,
-            base,
-            head,
-            cargo_path,
-            diagnose_from,
+        && let Some(code) = super::private_prepolicy_trace::pair(
+            12,
+            |r| match r {
+                Ok(None) => "not_needed",
+                Ok(Some(0)) => "ok",
+                Ok(Some(_)) => "nonzero",
+                Err(_) => "error",
+            },
+            || {
+                super::candidate_warning_policy::reenter_if_needed(
+                    &root,
+                    base,
+                    head,
+                    cargo_path,
+                    diagnose_from,
+                )
+            },
         )?
     {
         return Ok(code);
     }
 
     let committed_policy_observation = if probe_plan.is_none() {
-        crate::first_party_script_policy::enforce_committed_source_policy(
-            &root,
-            &before.base,
-            &before.head,
-        )
+        super::private_prepolicy_trace::simple(13, || {
+            crate::first_party_script_policy::enforce_committed_source_policy(
+                &root,
+                &before.base,
+                &before.head,
+            )
+        })
         .context("committed first-party source policy rejected or unavailable")?;
         println!(
             "candidate committed source policy passed: {}..{}",

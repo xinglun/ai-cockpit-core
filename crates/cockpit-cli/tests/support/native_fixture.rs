@@ -181,6 +181,114 @@ pub mod candidate_case_trace {
             );
         }
     }
+    pub fn prepolicy(trace: &Trace, stderr: &[u8]) {
+        let Ok(text) = std::str::from_utf8(stderr) else {
+            return;
+        };
+        let mut emitted = 0;
+        for line in text.lines() {
+            let mut f = line.split(' ');
+            if f.next() != Some("candidate_inner_prepolicy") {
+                continue;
+            }
+            let pass = f.next().and_then(|v| v.strip_prefix("pass="));
+            let seq = f
+                .next()
+                .and_then(|v| v.strip_prefix("seq="))
+                .and_then(|v| v.parse::<u32>().ok());
+            let step = f
+                .next()
+                .and_then(|v| v.strip_prefix("step="))
+                .and_then(|v| v.parse::<u8>().ok());
+            let edge = f.next().and_then(|v| v.strip_prefix("edge="));
+            let result = f.next().and_then(|v| v.strip_prefix("result="));
+            let ms = f
+                .next()
+                .and_then(|v| v.strip_prefix("elapsed_ms="))
+                .and_then(|v| v.parse::<u64>().ok());
+            if f.next().is_some()
+                || !matches!(pass, Some("initial" | "strict"))
+                || !seq.is_some_and(|v| v < 35000)
+                || !step.is_some_and(|v| v <= 35)
+                || !matches!(edge, Some("in" | "out" | "overflow"))
+                || !matches!(
+                    result,
+                    Some(
+                        "ok" | "unknown"
+                            | "error"
+                            | "other_git_error"
+                            | "git_error"
+                            | "nonzero"
+                            | "no_exit_code"
+                            | "io_error"
+                            | "not_needed"
+                            | "deadline_before_spawn"
+                            | "command_deadline"
+                            | "pipe_close_deadline"
+                            | "output_limit"
+                    )
+                )
+                || !ms.is_some_and(|v| v <= 900000)
+                || emitted >= 100
+            {
+                continue;
+            }
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "candidate_inner_prepolicy case={:?} role={:?} pass={} seq={} step={:02} edge={} result={} elapsed_ms={}",
+                trace.case,
+                trace.role,
+                pass.unwrap(),
+                seq.unwrap(),
+                step.unwrap(),
+                edge.unwrap(),
+                result.unwrap(),
+                ms.unwrap()
+            );
+            emitted += 1;
+        }
+        let saved = match text
+            .lines()
+            .find_map(|line| line.strip_prefix("candidate pre-CI blocked: "))
+        {
+            Some(line) if line.contains("git command exceeded its bounded deadline") => {
+                "git_deadline"
+            }
+            Some(line) if line.contains("git output pipes did not close within") => {
+                "pipe_close_deadline"
+            }
+            Some(line)
+                if line.contains("committed first-party source policy rejected or unavailable") =>
+            {
+                "committed_source_policy"
+            }
+            Some(line) if line.contains("prechecks require the source Git worktree root") => {
+                "source_root"
+            }
+            Some(line) if line.contains("missing or unsafe canonical precheck") => "workflow_input",
+            Some(line) if line.contains("candidate pre-CI requires a clean committed checkout") => {
+                "checkout_not_clean"
+            }
+            Some(line) if line.contains("candidate HEAD changed") => "head_changed",
+            Some(line) if line.contains("candidate Git identity or impact is unavailable") => {
+                "git_identity_or_impact"
+            }
+            Some(line)
+                if line.contains("candidate source checks apply only to AI Cockpit Core") =>
+            {
+                "core_identity"
+            }
+            Some(_) => "unclassified_blocked",
+            None => "none",
+        };
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "candidate_inner_prepolicy_terminal case={:?} role={:?} result={saved}",
+            trace.case,
+            trace.role
+        );
+    }
+
     pub struct Guard<'a> {
         trace: &'a Trace,
         operation: u8,
