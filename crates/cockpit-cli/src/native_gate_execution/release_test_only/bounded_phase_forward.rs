@@ -4,6 +4,7 @@ pub(crate) struct Hint {
     pub(crate) last_phase: &'static str,
     pub(crate) cargo_ms: u32,
     pub(crate) exit: i32,
+    pub(crate) first_site: Option<String>,
 }
 
 pub(crate) fn hints(stderr: &[u8], mut owner_exit: impl FnMut(u8) -> Option<i32>) -> Vec<Hint> {
@@ -12,14 +13,15 @@ pub(crate) fn hints(stderr: &[u8], mut owner_exit: impl FnMut(u8) -> Option<i32>
         let Some(raw) = row.strip_prefix(b"windows_stock_phase_summary_v1 ") else {
             continue;
         };
-        if raw.len() > 32 {
+        if raw.len() > 64 {
             return Vec::new();
         }
         let Ok(value) = std::str::from_utf8(raw) else {
             return Vec::new();
         };
         let mut value = value.split_ascii_whitespace();
-        let (Some(id), Some(stage), Some(ms), Some(code), None) = (
+        let (Some(id), Some(stage), Some(ms), Some(code), site, None) = (
+            value.next(),
             value.next(),
             value.next(),
             value.next(),
@@ -35,6 +37,7 @@ pub(crate) fn hints(stderr: &[u8], mut owner_exit: impl FnMut(u8) -> Option<i32>
             _ => return Vec::new(),
         };
         let phase = match (check, stage) {
+            (0, "0") => "unobserved",
             (0, "1") => "dependency_activity",
             (0, "2") => "compile_activity",
             (0, "3") => "numbered_error_shape",
@@ -46,7 +49,11 @@ pub(crate) fn hints(stderr: &[u8], mut owner_exit: impl FnMut(u8) -> Option<i32>
         let (Ok(cargo_ms), Ok(exit)) = (ms.parse::<u32>(), code.parse::<i32>()) else {
             return Vec::new();
         };
-        if seen[slot].is_some() || cargo_ms > 9_999_999 {
+        if seen[slot].is_some()
+            || cargo_ms > 9_999_999
+            || site.is_some_and(|s| check != 0 || exit == 0 || !valid_site(s))
+            || stage == "0" && site.is_none()
+        {
             return Vec::new();
         }
         seen[slot] = Some(Hint {
@@ -54,10 +61,38 @@ pub(crate) fn hints(stderr: &[u8], mut owner_exit: impl FnMut(u8) -> Option<i32>
             last_phase: phase,
             cargo_ms,
             exit,
+            first_site: site.map(str::to_owned),
         });
     }
     seen.into_iter()
         .flatten()
         .filter(|hint| owner_exit(hint.check) == Some(hint.exit))
         .collect()
+}
+
+fn valid_site(value: &str) -> bool {
+    let mut fields = value.split(':');
+    let Some(code) = fields.next() else {
+        return false;
+    };
+    let coordinates = match (fields.next(), fields.next(), fields.next()) {
+        (None, None, None) => return code == "unknown" || known_code(code),
+        (Some(line), Some(column), None) => (line, column),
+        _ => return false,
+    };
+    known_code(code) && valid_coordinate(coordinates.0, 6) && valid_coordinate(coordinates.1, 5)
+}
+
+fn known_code(code: &str) -> bool {
+    matches!(code, "link" | "clippy_eq_op")
+        || code
+            .strip_prefix('E')
+            .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn valid_coordinate(value: &str, max: usize) -> bool {
+    !value.starts_with('0')
+        && !value.is_empty()
+        && value.len() <= max
+        && value.bytes().all(|b| b.is_ascii_digit())
 }

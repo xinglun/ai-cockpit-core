@@ -1,6 +1,9 @@
 #[path = "ci_failure_record.rs"]
 pub(crate) mod ci_failure_record;
 
+#[path = "windows_clippy_first_site.rs"]
+mod windows_clippy_first_site;
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -210,6 +213,7 @@ struct StockPhaseTrace {
     check: u8,
     started: std::time::Instant,
     seen: std::sync::atomic::AtomicU8,
+    first_site: std::sync::Mutex<windows_clippy_first_site::FirstClippySite>,
 }
 impl StockPhaseTrace {
     fn from_current_command(command: &[OsString], require: bool) -> Option<Self> {
@@ -233,6 +237,7 @@ impl StockPhaseTrace {
             check,
             started: std::time::Instant::now(),
             seen: 0.into(),
+            first_site: Default::default(),
         })
     }
     fn starts(args: &[OsString], known: &[&str]) -> bool {
@@ -324,7 +329,13 @@ impl StockPhaseTrace {
         }
         None
     }
-    fn observe_line(&self, line: &str) {
+    fn observe_line(&self, line: &str, stderr: bool) {
+        if self.check == 0
+            && stderr
+            && let Ok(mut site) = self.first_site.lock()
+        {
+            site.observe(line);
+        }
         if let Some(stage) = Self::phase(self.check, line) {
             self.seen
                 .fetch_max(stage, std::sync::atomic::Ordering::Relaxed);
@@ -334,11 +345,21 @@ impl StockPhaseTrace {
     fn summary(&self, elapsed_ms: u128, status: std::process::ExitStatus) {
         let stage = self.seen.load(std::sync::atomic::Ordering::Relaxed);
         if let Some(code) = status.code()
-            && stage != 0
+            && (stage != 0 || self.check == 0 && code != 0)
         {
+            let site = if self.check == 0 && code != 0 {
+                let site = self
+                    .first_site
+                    .lock()
+                    .ok()
+                    .map_or_else(|| "unknown".to_owned(), |site| site.render());
+                format!(" {site}")
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 io::stderr().lock(),
-                "windows_stock_phase_summary_v1 {} {stage} {elapsed_ms} {code}",
+                "windows_stock_phase_summary_v1 {} {stage} {elapsed_ms} {code}{site}",
                 self.check
             );
         }
@@ -389,6 +410,7 @@ fn finish_spawned_command_observed_inner(
             check: trace.check,
             started: trace.started,
             seen: 0.into(),
+            first_site: Default::default(),
         })
     });
     let stdout_diagnostic = shared.clone();
@@ -399,7 +421,7 @@ fn finish_spawned_command_observed_inner(
             io::stdout(),
             require_test_result,
             exact_selectors,
-            stdout_diagnostic.as_deref(),
+            stdout_diagnostic.as_deref().map(|trace| (trace, false)),
         )
     });
     let stderr_thread = thread::spawn(move || {
@@ -408,7 +430,7 @@ fn finish_spawned_command_observed_inner(
             io::stderr(),
             false,
             None,
-            stderr_diagnostic.as_deref(),
+            stderr_diagnostic.as_deref().map(|trace| (trace, true)),
         )
     });
     if let Some(trace) = diagnostic {
@@ -541,7 +563,7 @@ fn relay_with_hint<R: Read, W: Write>(
     mut writer: W,
     require_test_result: bool,
     mut exact_selectors: Option<BTreeSet<String>>,
-    diagnostic: Option<&StockPhaseTrace>,
+    diagnostic: Option<(&StockPhaseTrace, bool)>,
 ) -> io::Result<(Vec<String>, bool, Vec<String>, bool)> {
     let mut diagnostics = Vec::new();
     let expected_count = exact_selectors.as_ref().map(BTreeSet::len);
@@ -559,8 +581,8 @@ fn relay_with_hint<R: Read, W: Write>(
         writer.flush()?;
         let line = std::str::from_utf8(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        if let Some(trace) = diagnostic {
-            trace.observe_line(line);
+        if let Some((trace, stderr)) = diagnostic {
+            trace.observe_line(line, stderr);
         }
         diagnostics.extend(warning_diagnostics(line));
         if let Some(name) = failed_case(line)

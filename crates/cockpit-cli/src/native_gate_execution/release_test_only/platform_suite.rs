@@ -231,8 +231,11 @@ pub(super) fn execute(
                 }
             });
             for hint in hints {
+                let site = hint
+                    .first_site
+                    .map_or_else(String::new, |value| format!(" first_site={value}"));
                 eprintln!(
-                    "windows_stock_bound_phase_hint_v1 candidate={} tree={} target=x86_64-pc-windows-msvc check={} phase={} elapsed_ms={} exit={} formal=false",
+                    "windows_stock_bound_phase_hint_v1 candidate={} tree={} target=x86_64-pc-windows-msvc check={} phase={} elapsed_ms={} exit={}{site} formal=false",
                     request.head,
                     request.tree,
                     hint.check,
