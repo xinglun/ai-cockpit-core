@@ -50,3 +50,44 @@ impl Drop for Scope {
         }
     }
 }
+
+fn fact(kind: char, id: u8, exit: Option<i32>) {
+    if let Some((case, _)) = CASE.get() {
+        let exit = exit.map_or_else(|| "n".to_owned(), |code| code.to_string());
+        eprintln!("windows_library_fixture_fact_v2 {case} {kind}{id}:{exit}");
+    }
+}
+
+pub(crate) fn git_kind(args: &[&str]) -> u8 {
+    let skip = args
+        .chunks_exact(2)
+        .take_while(|pair| pair[0] == "-c")
+        .count()
+        * 2;
+    match args.get(skip).copied() {
+        Some("init") => 1,
+        Some("config") => 2,
+        Some("add") => 3,
+        Some("commit") => 4,
+        Some("clone") => 5,
+        Some("rev-parse") => 6,
+        Some("checkout") => 7,
+        Some("status") => 8,
+        Some("show") => 9,
+        Some("diff") => 10,
+        Some("log") => 11,
+        _ => 0,
+    }
+}
+
+pub(crate) fn git_begin(kind: u8) {
+    fact('g', kind, None);
+}
+
+pub(crate) fn git_return(kind: u8, exit: Option<i32>) {
+    fact('G', kind, exit);
+}
+
+pub(crate) fn verification_return(spawned: bool, timed_out: bool, exit: Option<i32>) {
+    fact('v', if timed_out { 2 } else { u8::from(spawned) }, exit);
+}

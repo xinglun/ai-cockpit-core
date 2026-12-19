@@ -480,16 +480,36 @@ fn post_merge_layout_fixture_for_base(
     let _fixture_step = crate::windows_fixture_observation::step(43);
     use cockpit_protocol::PROTOCOL_VERSION;
 
+    let fixture_op_150 = crate::windows_fixture_observation::step(150);
     let fixture = tempfile::tempdir().expect("fixture directory");
+    drop(fixture_op_150);
+    let fixture_op_151 = crate::windows_fixture_observation::step(151);
     let root = fixture.path().join("repository");
+    drop(fixture_op_151);
+    let fixture_op_152 = crate::windows_fixture_observation::step(152);
     let worktree_path = fixture.path().join("synthetic-resource-worktree");
+    drop(fixture_op_152);
+    let fixture_op_153 = crate::windows_fixture_observation::step(153);
     std::fs::create_dir_all(&root).unwrap();
+    drop(fixture_op_153);
+    let fixture_op_154 = crate::windows_fixture_observation::step(154);
     git(&root, &["init", "--quiet", "-b", base_branch]);
+    drop(fixture_op_154);
+    let fixture_op_155 = crate::windows_fixture_observation::step(155);
     git(&root, &["config", "core.autocrlf", "false"]);
+    drop(fixture_op_155);
+    let fixture_op_156 = crate::windows_fixture_observation::step(156);
     git(&root, &["config", "user.name", "AI Cockpit Tests"]);
+    drop(fixture_op_156);
+    let fixture_op_157 = crate::windows_fixture_observation::step(157);
     git(&root, &["config", "user.email", "tests@example.invalid"]);
+    drop(fixture_op_157);
+    let fixture_op_158 = crate::windows_fixture_observation::step(158);
     std::fs::write(root.join("seed.txt"), "synthetic repository\n").unwrap();
+    drop(fixture_op_158);
+    let fixture_op_159 = crate::windows_fixture_observation::step(159);
     super::super::attach(&root).expect("attach synthetic repository");
+    drop(fixture_op_159);
     if projected {
         write_synthetic_layout_docs(
             &root,
@@ -498,15 +518,22 @@ fn post_merge_layout_fixture_for_base(
             false,
         );
     }
+    let fixture_op_160 = crate::windows_fixture_observation::step(160);
     git(&root, &["add", "--all"]);
+    drop(fixture_op_160);
+    let fixture_op_161 = crate::windows_fixture_observation::step(161);
     git(
         &root,
         &["commit", "--quiet", "-m", "synthetic repository baseline"],
     );
+    drop(fixture_op_161);
+    let fixture_op_162 = crate::windows_fixture_observation::step(162);
     let base = git(&root, &["rev-parse", "HEAD"]);
+    drop(fixture_op_162);
 
     let id = "WI-1080-resource-finalization-v3-tempdir";
     let branch = "codex/wi1080-resource-finalization-v3-tempdir";
+    let fixture_op_163 = crate::windows_fixture_observation::step(163);
     let (provider, source_pr_url, sync_pr_url) = if gitlab {
         (
             "gitlab",
@@ -520,7 +547,9 @@ fn post_merge_layout_fixture_for_base(
             "https://github.com/example/ai-cockpit-fixture/pull/9002",
         )
     };
+    drop(fixture_op_163);
     if schema_version == 4 || (base_remote, base_branch) != ("origin", "main") {
+        let fixture_op_164 = crate::windows_fixture_observation::step(164);
         let fetch_url = source_pr_url
             .split_once(if gitlab {
                 "/-/merge_requests/"
@@ -529,7 +558,11 @@ fn post_merge_layout_fixture_for_base(
             })
             .unwrap()
             .0;
+        drop(fixture_op_164);
+        let fixture_op_165 = crate::windows_fixture_observation::step(165);
         git(&root, &["remote", "add", base_remote, fetch_url]);
+        drop(fixture_op_165);
+        let fixture_op_166 = crate::windows_fixture_observation::step(166);
         git(
             &root,
             &[
@@ -538,6 +571,8 @@ fn post_merge_layout_fixture_for_base(
                 base_remote,
             ],
         );
+        drop(fixture_op_166);
+        let fixture_op_167 = crate::windows_fixture_observation::step(167);
         git(
             &root,
             &[
@@ -546,6 +581,8 @@ fn post_merge_layout_fixture_for_base(
                 &format!("refs/heads/{base_branch}"),
             ],
         );
+        drop(fixture_op_167);
+        let fixture_op_168 = crate::windows_fixture_observation::step(168);
         git(
             &root,
             &[
@@ -554,6 +591,7 @@ fn post_merge_layout_fixture_for_base(
                 &base,
             ],
         );
+        drop(fixture_op_168);
     }
     let context = ResourceFinalizationContext {
         branch: branch.into(),
@@ -563,7 +601,10 @@ fn post_merge_layout_fixture_for_base(
         provider: provider.into(),
         pull_request: source_pr_url.into(),
     };
+    let fixture_op_169 = crate::windows_fixture_observation::step(169);
     git(&root, &["checkout", "--quiet", "-b", branch]);
+    drop(fixture_op_169);
+    let fixture_op_170 = crate::windows_fixture_observation::step(170);
     start_work_item_with_options(
         &root,
         id,
@@ -583,22 +624,29 @@ fn post_merge_layout_fixture_for_base(
         },
     )
     .expect("start synthetic lifecycle");
+    drop(fixture_op_170);
     let uses_archived_binding = gitlab && (base_remote, base_branch) != ("origin", "main");
     if !uses_archived_binding {
+        let fixture_op_171 = crate::windows_fixture_observation::step(171);
         super::plan_resource_finalization(&root, id, &context)
             .expect("bind the TempDir-owned resource before verification");
+        drop(fixture_op_171);
     }
     let runtime = RuntimeContext {
         runtime_version: "test-runtime".into(),
         protocol_version: PROTOCOL_VERSION,
         runtime_digest: Digest::sha256_bytes(b"synthetic v3 test runtime"),
     };
+    let fixture_op_172 = crate::windows_fixture_observation::step(172);
     let contract_path = root
         .join(".ai/work-items/active")
         .join(format!("{id}.contract.json"));
+    drop(fixture_op_172);
     let caller = gitlab.then(gitlab_fixture_caller);
     if gitlab {
+        let fixture_op_173 = crate::windows_fixture_observation::step(173);
         let contract = super::read_json(&contract_path).unwrap();
+        drop(fixture_op_173);
         let mut policy = serde_json::json!({
             "schemaVersion":1, "agentActor":"agent:gitlab-fixture", "authoritySource":"conversation:gitlab-fixture-owner",
             "allowedActions":["checkpoint","run_preflight","run_verification","finish","archive_when_reviewed","record_finalization","finalize_verify"],
@@ -611,6 +659,7 @@ fn post_merge_layout_fixture_for_base(
                 .unwrap()
                 .push(serde_json::json!("finalize_resources"));
         }
+        let fixture_op_174 = crate::windows_fixture_observation::step(174);
         super::super::amend_work_item_contract_with_runtime(
             &root, id, &serde_json::json!({
                 "schemaVersion":1, "changeId":"gitlab-fixture-policy",
@@ -619,11 +668,19 @@ fn post_merge_layout_fixture_for_base(
                 "changes":[{"path":"/governanceProfile","operation":"set","value":{"taskAuthorization":policy}}]
             }), "isolated fixture owner policy", &runtime,
         ).unwrap();
+        drop(fixture_op_174);
+        let fixture_op_175 = crate::windows_fixture_observation::step(175);
         preflight_work_item_with_runtime(&root, &contract_path, &runtime).unwrap();
+        drop(fixture_op_175);
+        let fixture_op_176 = crate::windows_fixture_observation::step(176);
         let contract = super::read_json(&contract_path).unwrap();
+        drop(fixture_op_176);
+        let fixture_op_177 = crate::windows_fixture_observation::step(177);
         let summary =
             super::read_json(&root.join(format!(".ai/work-items/active/{id}.summary.json")))
                 .unwrap();
+        drop(fixture_op_177);
+        let fixture_op_179 = crate::windows_fixture_observation::step(179);
         let decision = serde_json::json!({"decisionEvidence":{
             "schemaVersion":1, "decisionId":"contract-preflight-review", "decision":"confirm_review",
             "workItemId":id, "repositoryId":super::super::repository_id(&root),
@@ -633,11 +690,15 @@ fn post_merge_layout_fixture_for_base(
             "recordedAt":chrono::Utc::now().to_rfc3339(), "recordedBy":"agent:fixture-authority",
             "reason":"synthetic owner confirmation in an isolated Work Item"
         }});
+        drop(fixture_op_179);
+        let fixture_op_180 = crate::windows_fixture_observation::step(180);
         super::super::record_work_item_governance_controls_with_runtime(
             &root, id, &decision, &runtime,
         )
         .unwrap();
+        drop(fixture_op_180);
     }
+    let fixture_op_181 = crate::windows_fixture_observation::step(181);
     let initial_preflight = if gitlab {
         super::super::preflight_work_item_with_caller(
             &root,
@@ -651,16 +712,23 @@ fn post_merge_layout_fixture_for_base(
         preflight_work_item_with_runtime(&root, &contract_path, &runtime)
             .expect("record initial preflight")
     };
+    drop(fixture_op_181);
+    let fixture_op_182 = crate::windows_fixture_observation::step(182);
     assert_ne!(
         initial_preflight.state,
         cockpit_core::DecisionState::Red,
         "initial fixture preflight: {initial_preflight:?}"
     );
+    drop(fixture_op_182);
     if gitlab {
+        let fixture_op_183 = crate::windows_fixture_observation::step(183);
         super::super::checkpoint_work_item_with_caller(&root, id, &runtime, caller.as_ref())
             .expect("checkpoint GitLab fixture source");
+        drop(fixture_op_183);
     } else {
+        let fixture_op_184 = crate::windows_fixture_observation::step(184);
         super::super::checkpoint_work_item(&root, id).expect("checkpoint synthetic source");
+        drop(fixture_op_184);
     }
     let record_fixture_verification = || {
         let request = RepositoryVerificationRequest {
@@ -681,6 +749,7 @@ fn post_merge_layout_fixture_for_base(
             timeout_seconds: None,
             policy: RepositoryVerificationPolicy::NeverReuse,
         };
+        let fixture_op_185 = crate::windows_fixture_observation::step(185);
         let execution = if gitlab {
             super::super::run_repository_verification_with_task_authorization(
                 &root,
@@ -693,8 +762,15 @@ fn post_merge_layout_fixture_for_base(
             super::super::run_repository_verification(&root, &request)
         }
         .expect("run synthetic verification");
+        drop(fixture_op_185);
+        if let [record] = execution.receipt.execution_records.as_slice() {
+            crate::windows_fixture_observation::verification_return(record.spawned, record.timed_out, record.exit_code);
+        }
+        let fixture_op_186 = crate::windows_fixture_observation::step(186);
         let verification_receipt =
             serde_json::to_value(&execution.receipt).expect("verification receipt serializes");
+        drop(fixture_op_186);
+        let fixture_op_188 = crate::windows_fixture_observation::step(188);
         let attempt = super::super::persist_verification_attempt(
             &root,
             id,
@@ -706,6 +782,8 @@ fn post_merge_layout_fixture_for_base(
             Some(&verification_receipt),
         )
         .expect("persist immutable successful verification attempt");
+        drop(fixture_op_188);
+        let fixture_op_234 = crate::windows_fixture_observation::step(234);
         if gitlab {
             super::super::record_verification_with_attempt(
                 &root,
@@ -726,15 +804,21 @@ fn post_merge_layout_fixture_for_base(
             )
         }
         .expect("record synthetic verification");
+        drop(fixture_op_234);
     };
     let verified_before_merge = verification_already_at_source
         || (gitlab && crate::verification_admission::verification_admission_host().is_none());
     if verified_before_merge {
+        let fixture_op_189 = crate::windows_fixture_observation::step(189);
         record_fixture_verification();
+        drop(fixture_op_189);
     }
     let h0 = commit(&root, "source PR head with resource Contract");
 
+    let fixture_op_190 = crate::windows_fixture_observation::step(190);
     git(&root, &["checkout", "--quiet", base_branch]);
+    drop(fixture_op_190);
+    let fixture_op_191 = crate::windows_fixture_observation::step(191);
     git(
         &root,
         &[
@@ -746,7 +830,11 @@ fn post_merge_layout_fixture_for_base(
             "synthetic source PR merge",
         ],
     );
+    drop(fixture_op_191);
+    let fixture_op_192 = crate::windows_fixture_observation::step(192);
     let m0 = git(&root, &["rev-parse", "HEAD"]);
+    drop(fixture_op_192);
+    let fixture_op_193 = crate::windows_fixture_observation::step(193);
     git(
         &root,
         &[
@@ -757,13 +845,25 @@ fn post_merge_layout_fixture_for_base(
             "synthetic provider-base advancement",
         ],
     );
+    drop(fixture_op_193);
     let provider_base = m0.clone();
+    let fixture_op_194 = crate::windows_fixture_observation::step(194);
     let actual_base = git(&root, &["rev-parse", "HEAD"]);
+    drop(fixture_op_194);
+    let fixture_op_195 = crate::windows_fixture_observation::step(195);
     assert_ne!(provider_base, actual_base);
+    drop(fixture_op_195);
+    let fixture_op_196 = crate::windows_fixture_observation::step(196);
     assert!(super::is_ancestor(&root, &provider_base, &actual_base).unwrap());
+    drop(fixture_op_196);
+    let fixture_op_197 = crate::windows_fixture_observation::step(197);
     git(&root, &["checkout", "--quiet", branch]);
+    drop(fixture_op_197);
     if !verified_before_merge {
+        let fixture_op_198 = crate::windows_fixture_observation::step(198);
         record_fixture_verification();
+        drop(fixture_op_198);
+        let fixture_op_199 = crate::windows_fixture_observation::step(199);
         git(
             &root,
             &[
@@ -773,6 +873,8 @@ fn post_merge_layout_fixture_for_base(
                 &format!(".ai/evidence/{id}.verification-attempt.*"),
             ],
         );
+        drop(fixture_op_199);
+        let fixture_op_200 = crate::windows_fixture_observation::step(200);
         git(
             &root,
             &[
@@ -782,31 +884,47 @@ fn post_merge_layout_fixture_for_base(
                 "append immutable verification attempt",
             ],
         );
+        drop(fixture_op_200);
     }
+    let fixture_op_230 = crate::windows_fixture_observation::step(230);
     if gitlab {
         super::super::finish_work_item_with_caller(&root, id, &runtime, caller.as_ref())
     } else {
         super::super::finish_work_item_with_runtime(&root, id, &runtime)
     }
     .expect("finish synthetic lifecycle");
+    drop(fixture_op_230);
     let finish = commit(&root, "finish verified synthetic Work Item");
+    let fixture_op_231 = crate::windows_fixture_observation::step(231);
     if gitlab {
         super::super::archive_work_item_with_caller(&root, id, &runtime, caller.as_ref())
     } else {
         super::super::archive_work_item_with_runtime(&root, id, &runtime)
     }
     .expect("archive synthetic lifecycle");
+    drop(fixture_op_231);
+    let fixture_op_232 = crate::windows_fixture_observation::step(232);
     let archive_revision = commit(&root, "archive synthetic Work Item");
+    drop(fixture_op_232);
+    let fixture_op_201 = crate::windows_fixture_observation::step(201);
     let h1 = if projected {
+        let fixture_op_202 = crate::windows_fixture_observation::step(202);
         let digest =
             super::archived_contract_digest_at_revision(&root, id, &archive_revision).unwrap();
+        drop(fixture_op_202);
+        let fixture_op_233 = crate::windows_fixture_observation::step(233);
         write_synthetic_layout_docs(&root, id, &digest, true);
+        drop(fixture_op_233);
         commit(&root, "project archived documents")
     } else {
         archive_revision.clone()
     };
+    drop(fixture_op_201);
 
+    let fixture_op_204 = crate::windows_fixture_observation::step(204);
     git(&root, &["checkout", "--quiet", base_branch]);
+    drop(fixture_op_204);
+    let fixture_op_205 = crate::windows_fixture_observation::step(205);
     git(
         &root,
         &[
@@ -818,7 +936,11 @@ fn post_merge_layout_fixture_for_base(
             "synthetic schema-v3 M1",
         ],
     );
+    drop(fixture_op_205);
+    let fixture_op_206 = crate::windows_fixture_observation::step(206);
     let m1 = git(&root, &["rev-parse", "HEAD"]);
+    drop(fixture_op_206);
+    let fixture_op_207 = crate::windows_fixture_observation::step(207);
     assert_eq!(
         git(&root, &["rev-list", "--parents", "-n", "1", &m1])
             .split_whitespace()
@@ -827,6 +949,8 @@ fn post_merge_layout_fixture_for_base(
         vec![actual_base.as_str(), h1.as_str()],
         "the fixture M1 must bind its actual first parent and declared H1"
     );
+    drop(fixture_op_207);
+    let fixture_op_208 = crate::windows_fixture_observation::step(208);
     git(
         &root,
         &[
@@ -835,6 +959,8 @@ fn post_merge_layout_fixture_for_base(
             &m1,
         ],
     );
+    drop(fixture_op_208);
+    let fixture_op_209 = crate::windows_fixture_observation::step(209);
     git(
         &root,
         &[
@@ -843,6 +969,8 @@ fn post_merge_layout_fixture_for_base(
             &h1,
         ],
     );
+    drop(fixture_op_209);
+    let fixture_op_210 = crate::windows_fixture_observation::step(210);
     git(
         &root,
         &[
@@ -853,9 +981,12 @@ fn post_merge_layout_fixture_for_base(
             branch,
         ],
     );
+    drop(fixture_op_210);
 
     let repository_id = super::super::repository_id(&root).to_string();
+    let fixture_op_211 = crate::windows_fixture_observation::step(211);
     let common_dir = super::git_common_dir(&root).expect("repository common dir");
+    drop(fixture_op_211);
     let mut receipt = deleted_receipt(branch, &worktree_path, Path::new("unused"), &common_dir);
     let source_identity = ResourceFinalizationPullRequestIdentity {
         number: 9001,
@@ -866,6 +997,7 @@ fn post_merge_layout_fixture_for_base(
         base_revision: base.clone(),
         merge_commit: Some(m0.clone()),
     };
+    let fixture_op_212 = crate::windows_fixture_observation::step(212);
     let sync_identity = ResourceFinalizationPullRequestIdentity {
         number: 9002,
         url: sync_pr_url.into(),
@@ -879,6 +1011,7 @@ fn post_merge_layout_fixture_for_base(
         },
         merge_commit: Some(m1.clone()),
     };
+    drop(fixture_op_212);
     receipt.schema_version = schema_version;
     receipt.provider = provider.into();
     receipt.work_item_id = id.into();
@@ -909,9 +1042,14 @@ fn post_merge_layout_fixture_for_base(
             .expect("archived Contract digest")
             .1,
     );
+    let fixture_op_213 = crate::windows_fixture_observation::step(213);
     let (contract, _) = super::archived_contract_digest(&root, id).unwrap();
+    drop(fixture_op_213);
     if uses_archived_binding {
+        let fixture_op_214 = crate::windows_fixture_observation::step(214);
         assert!(contract.resource_context.is_none());
+        drop(fixture_op_214);
+        let fixture_op_215 = crate::windows_fixture_observation::step(215);
         assert_eq!(
             super::plan_resource_finalization_with_caller(
                 &root,
@@ -923,12 +1061,15 @@ fn post_merge_layout_fixture_for_base(
             .expect("record the authorized archived target")["state"],
             "recorded"
         );
+        drop(fixture_op_215);
     }
     receipt.contract_base_revision = Some(contract.base_revision.clone());
     receipt.resource_context = Some(context.clone());
     receipt.timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
+    let fixture_op_216 = crate::windows_fixture_observation::step(216);
     let sync = receipt.post_merge_sync.as_mut().unwrap();
+    drop(fixture_op_216);
     sync.lifecycle_layout = Some(cockpit_protocol::PostMergeLifecycleLayout::Separate);
     sync.documentation = Some(if projected {
         cockpit_protocol::PostMergeDocumentation::Projected
@@ -977,8 +1118,10 @@ fn post_merge_layout_fixture_for_base(
             validity: EvidenceValidity::Valid,
             raw_evidence_ref: format!(".ai/evidence/external/{id}-{name}.json"),
         };
+        let fixture_op_217 = crate::windows_fixture_observation::step(217);
         super::super::import_delegated_evidence(&root, id, &evidence, &raw, &runtime)
             .expect("import exact synthetic provider bytes");
+        drop(fixture_op_217);
         if schema_version == 4 {
             observation_selectors.push(
                 super::super::import_delegated_evidence_observation(
@@ -1004,9 +1147,12 @@ fn post_merge_layout_fixture_for_base(
         validity: EvidenceValidity::Valid,
         raw_evidence_ref: format!(".ai/evidence/external/{id}-remote.json"),
     };
+    let fixture_op_218 = crate::windows_fixture_observation::step(218);
     super::super::import_delegated_evidence(&root, id, &remote_evidence, &remote_raw, &runtime)
         .expect("import exact synthetic remote-ref bytes");
+    drop(fixture_op_218);
     if schema_version == 4 {
+        let fixture_op_219 = crate::windows_fixture_observation::step(219);
         let remote = super::super::import_delegated_evidence_observation(
             &root,
             id,
@@ -1015,6 +1161,7 @@ fn post_merge_layout_fixture_for_base(
             &runtime,
         )
         .expect("append exact synthetic remote-ref observation");
+        drop(fixture_op_219);
         sync.observation_selectors = Some(PostMergeSyncEvidenceObservationSelectors {
             source: observation_selectors[0].clone(),
             sync: observation_selectors[1].clone(),
@@ -1031,7 +1178,10 @@ fn post_merge_layout_fixture_for_base(
     };
     receipt.timestamp = finalization_time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
 
+    let fixture_op_220 = crate::windows_fixture_observation::step(220);
     let (_, contract_digest) = super::archived_contract_digest(&root, id).unwrap();
+    drop(fixture_op_220);
+    let fixture_op_221 = crate::windows_fixture_observation::step(221);
     cockpit_protocol::validate_resource_finalization_receipt_for(
         &receipt,
         &repository_id,
@@ -1040,20 +1190,35 @@ fn post_merge_layout_fixture_for_base(
         Some(&context),
     )
     .expect("the exact synthetic v3 receipt passes protocol validation");
+    drop(fixture_op_221);
+    let fixture_op_222 = crate::windows_fixture_observation::step(222);
     let receipt_path = fixture.path().join("retained-v3-resource-receipt.json");
+    drop(fixture_op_222);
+    let fixture_op_223 = crate::windows_fixture_observation::step(223);
     std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+    drop(fixture_op_223);
     if record_retained {
+        let fixture_op_224 = crate::windows_fixture_observation::step(224);
         let result = super::record_resource_finalization(&root, id, &receipt_path, &runtime)
             .expect("the same v3 receipt passes the public repository recorder");
+        drop(fixture_op_224);
+        let fixture_op_225 = crate::windows_fixture_observation::step(225);
         assert_eq!(result["state"], "recorded");
+        drop(fixture_op_225);
+        let fixture_op_226 = crate::windows_fixture_observation::step(226);
         let recorded: serde_json::Value =
             super::read_json(&root.join(result["path"].as_str().unwrap()))
                 .expect("public recorder persists the accepted receipt");
+        drop(fixture_op_226);
+        let fixture_op_228 = crate::windows_fixture_observation::step(228);
         assert_eq!(recorded, serde_json::to_value(&receipt).unwrap());
+        drop(fixture_op_228);
+        let fixture_op_229 = crate::windows_fixture_observation::step(229);
         assert_eq!(
             recorded["postMergeSync"]["syncPullRequest"]["baseRevision"], provider_base,
             "provider raw base remains distinct from the actual M1 first parent"
         );
+        drop(fixture_op_229);
     }
     (fixture, root, worktree_path, receipt, runtime)
 }

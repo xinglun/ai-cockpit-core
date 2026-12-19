@@ -605,18 +605,28 @@ fn checkpoint_repository() -> tempfile::TempDir {
 
 fn git(root: &Path, args: &[&str]) -> String {
     let _fixture_step = crate::windows_fixture_observation::step(3);
+    let command_kind = crate::windows_fixture_observation::git_kind(args);
+    crate::windows_fixture_observation::git_begin(command_kind);
+    let fixture_op_60 = crate::windows_fixture_observation::step(60);
     let output = std::process::Command::new("git")
         .args(["-C"])
         .arg(root)
         .args(args)
         .output()
         .expect("run fixture git command");
+    drop(fixture_op_60);
+    crate::windows_fixture_observation::git_return(command_kind, output.status.code());
+    let fixture_op_61 = crate::windows_fixture_observation::step(61);
     assert!(
         output.status.success(),
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stdout).expect("fixture git output is UTF-8")
+    drop(fixture_op_61);
+    let fixture_op_62 = crate::windows_fixture_observation::step(62);
+    let result = String::from_utf8(output.stdout).expect("fixture git output is UTF-8");
+    drop(fixture_op_62);
+    result
 }
 
 fn assert_portable_fixture_clone(source: &Path, destination: &Path) {

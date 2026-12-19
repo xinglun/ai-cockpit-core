@@ -30,10 +30,76 @@ pub(super) fn case_name(name: &str) -> bool {
         })
 }
 
+#[derive(Clone, Copy)]
+enum RowFault {
+    Missing,
+    NonResult,
+    Delimiter,
+    NameCap,
+    NameShape,
+    Duplicate,
+    Status,
+}
+
+impl RowFault {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::NonResult => "non_result",
+            Self::Delimiter => "delimiter",
+            Self::NameCap => "name_cap",
+            Self::NameShape => "name_shape",
+            Self::Duplicate => "duplicate",
+            Self::Status => "status",
+        }
+    }
+}
+
+pub(super) struct Roster {
+    declared: usize,
+    consumed: usize,
+    first_bad: usize,
+    passed: usize,
+    failed: usize,
+    ignored: usize,
+    reason: Option<RowFault>,
+}
+
+impl Roster {
+    fn new(declared: usize) -> Self {
+        Self {
+            declared,
+            consumed: 0,
+            first_bad: 0,
+            passed: 0,
+            failed: 0,
+            ignored: 0,
+            reason: None,
+        }
+    }
+}
+
+impl std::fmt::Display for Roster {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "roster {} {} {} {} {} {} {}",
+            self.declared,
+            self.consumed,
+            self.first_bad,
+            self.passed,
+            self.failed,
+            self.ignored,
+            self.reason.map_or("complete", RowFault::code)
+        )
+    }
+}
+
 pub(super) fn verify(
     bytes: &[u8],
     exit: i32,
     mut edge: impl FnMut(u8, bool, bool),
+    mut report: impl FnMut(Roster),
 ) -> Option<Proven<'_>> {
     edge(61, true, true);
     let valid_size = !bytes.is_empty() && bytes.len() <= FRAME_CAP;
@@ -56,39 +122,57 @@ pub(super) fn verify(
     edge(63, false, declared.is_some());
     let declared = declared?;
     edge(64, true, true);
-    let roster = (|| {
-        let (mut passed, mut ignored) = (0, 0);
-        let mut all = BTreeSet::new();
-        let mut failed = BTreeSet::new();
-        let mut names = Vec::new();
-        for _ in 0..declared {
-            let (name, outcome) = lines.next()?.strip_prefix("test ")?.split_once(" ... ")?;
-            if !case_name(name) || !all.insert(name) {
-                return None;
+    let mut roster = Roster::new(declared);
+    let mut all = BTreeSet::new();
+    let mut failed = BTreeSet::new();
+    let mut names = Vec::new();
+    for index in 1..=declared {
+        let valid = (|| {
+            let row = lines.next().ok_or(RowFault::Missing)?;
+            let row = row.strip_prefix("test ").ok_or(RowFault::NonResult)?;
+            let (name, outcome) = row.split_once(" ... ").ok_or(RowFault::Delimiter)?;
+            if name.len() > 192 {
+                return Err(RowFault::NameCap);
+            }
+            if !case_name(name) {
+                return Err(RowFault::NameShape);
+            }
+            if !all.insert(name) {
+                return Err(RowFault::Duplicate);
             }
             match outcome {
-                "ok" => passed += 1,
-                "ignored" => ignored += 1,
+                "ok" => roster.passed += 1,
+                "ignored" => roster.ignored += 1,
                 other
                     if other
                         .strip_prefix("ignored, ")
                         .is_some_and(|reason| !reason.is_empty()) =>
                 {
-                    ignored += 1;
+                    roster.ignored += 1;
                 }
                 "FAILED" => {
                     failed.insert(name);
+                    roster.failed += 1;
                     if names.len() < CASE_CAP {
                         names.push(name);
                     }
                 }
-                _ => return None,
+                _ => return Err(RowFault::Status),
             }
+            Ok(())
+        })();
+        if let Err(reason) = valid {
+            roster.first_bad = index;
+            roster.reason = Some(reason);
+            report(roster);
+            edge(64, false, false);
+            return None;
         }
-        Some((passed, ignored, failed, names))
-    })();
-    edge(64, false, roster.is_some());
-    let (passed, ignored, failed, names) = roster?;
+        roster.consumed += 1;
+    }
+    let (passed, ignored) = (roster.passed, roster.ignored);
+    report(roster);
+    edge(64, false, true);
     edge(65, true, true);
     let footer = (|| {
         if !failed.is_empty() {
@@ -274,7 +358,7 @@ impl Capture {
         for hint in hints.take(56) {
             use std::fmt::Write;
             if writeln!(packet, "windows_stock_fixture_summary_v1 11 {hint} {exit}").is_err()
-                || packet.len() > 4096
+                || packet.len() > 6144
             {
                 return;
             }
@@ -306,9 +390,12 @@ impl Capture {
             if frame.1 {
                 self.phase(61, true, true, None);
                 self.phase(61, false, false, None);
-            } else if let Some(proof) = verify(&frame.0, exit, |s, enter, ok| {
-                self.phase(s, enter, ok, None)
-            }) {
+            } else if let Some(proof) = verify(
+                &frame.0,
+                exit,
+                |s, enter, ok| self.phase(s, enter, ok, None),
+                |roster| self.write(format!("{roster}\n")),
+            ) {
                 self.write(format!(
                     "proof {exit} {} {} {} {} {}\n",
                     proof.passed,

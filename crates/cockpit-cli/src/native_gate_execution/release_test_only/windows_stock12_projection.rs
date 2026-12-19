@@ -76,12 +76,13 @@ pub(super) fn project(
     let mut proof_seen = false;
     let mut cargo_exit = None;
     let mut fixtures = String::new();
+    let mut roster = None;
     for row in body.lines() {
         if proof_seen {
             return None;
         }
         if check == 11 && row.starts_with("windows_stock_fixture_summary_v1 ") {
-            if row.len() > 100 || fixtures.len() + row.len() + 1 > 4096 {
+            if row.len() > 100 || fixtures.len() + row.len() + 1 > 6144 {
                 return None;
             }
             fixtures.push_str(row);
@@ -134,10 +135,54 @@ pub(super) fn project(
                 result.extend(
                     hints
                         .into_iter()
-                        .map(|(case, step, ms)| format!("fixture {case} {step} {ms}")),
+                        .map(|(case, step, ms, detail)| format!("fixture {case} {step} {ms} {detail}")),
                 );
                 result.push(row.to_owned());
                 proof_seen = true;
+            }
+            ["roster", declared, consumed, index, pass, bad, skip, reason] if check == 12 => {
+                if roster.is_some() || !enters.contains_key(&64) || leaves.contains(&64) {
+                    return None;
+                }
+                let (declared, consumed, index, pass, bad, skip) = (
+                    decimal(declared)?,
+                    decimal(consumed)?,
+                    decimal(index)?,
+                    decimal(pass)?,
+                    decimal(bad)?,
+                    decimal(skip)?,
+                );
+                let complete = *reason == "complete";
+                if !(1..=4096).contains(&declared)
+                    || pass + bad + skip != consumed
+                    || if complete {
+                        consumed != declared || index != 0
+                    } else {
+                        index != consumed + 1
+                            || index > declared
+                            || !matches!(
+                                *reason,
+                                "missing"
+                                    | "non_result"
+                                    | "delimiter"
+                                    | "name_cap"
+                                    | "name_shape"
+                                    | "duplicate"
+                                    | "status"
+                            )
+                    }
+                {
+                    return None;
+                }
+                roster = Some((complete, pass, bad, skip));
+                if [52, 53, 54, 56, 61, 62, 63]
+                    .iter()
+                    .all(|id| good.contains(id))
+                    && cargo_exit.is_some()
+                    && cargo_exit == owner_exit
+                {
+                    result.push(row.to_owned());
+                }
             }
             ["proof", exit, pass, bad, skip, omitted, cases] if check == 12 => {
                 if !(61..=66).all(|id| good.contains(&id))
@@ -159,7 +204,8 @@ pub(super) fn project(
                 {
                     return None;
                 }
-                if names.len() != bad.min(CASE_CAP)
+                if roster != Some((true, pass, bad, skip))
+                    || names.len() != bad.min(CASE_CAP)
                     || omitted != bad - names.len()
                     || pass + bad + skip == 0
                     || exit.parse::<i32>().ok() != cargo_exit
@@ -173,6 +219,12 @@ pub(super) fn project(
             }
             _ => return None,
         }
+    }
+    if let Some((complete, _, _, _)) = roster
+        && leaves.contains(&64)
+        && good.contains(&64) != complete
+    {
+        return None;
     }
     Some(result)
 }

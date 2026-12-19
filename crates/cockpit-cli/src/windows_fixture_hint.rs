@@ -67,6 +67,12 @@ struct Case {
     stack: Vec<u8>,
     last_ms: u32,
     unmatched: Option<u8>,
+    last_closed: Option<u8>,
+    site: Option<(u8, u32, u16)>,
+    repeated_site: bool,
+    fact: Option<(char, u8, Option<i32>)>,
+    fact_record: Option<u16>,
+    git_began: Option<u8>,
     complete: bool,
 }
 
@@ -120,10 +126,31 @@ impl Observer {
                 case.invalid |= case.block || !case.failed;
                 case.block = true;
             }
-        } else if let Some(index) = self.current
-            && let Some(fields) = row.strip_prefix(PREFIX)
-        {
-            self.cases[index].record(index, fields);
+        } else if let Some(index) = self.current {
+            let case = &mut self.cases[index];
+            if let Some(fields) = row.strip_prefix(PREFIX) {
+                case.record(index, fields);
+            } else if let Some(fields) = row.strip_prefix("windows_library_fixture_fact_v2 ") {
+                let Some((id, value)) = fields.split_once(' ') else {
+                    case.invalid = true;
+                    return;
+                };
+                let Some(fact) = parse_fact(value) else {
+                    case.invalid = true;
+                    return;
+                };
+                if id.parse::<usize>() != Ok(index + 1)
+                    || case.complete
+                    || case.fact_record == Some(case.records)
+                    || !case.observe_fact(index, fact)
+                {
+                    case.invalid = true;
+                    return;
+                }
+                case.fact_record = Some(case.records);
+            } else if let Some(site) = panic_site(row, CASES[index]) {
+                case.repeated_site |= case.site.replace(site).is_some();
+            }
         }
     }
 
@@ -142,6 +169,9 @@ impl Observer {
                 case: u8::try_from(index + 1).ok()?,
                 step: case.unmatched?,
                 ms: case.last_ms,
+                last: case.last_closed,
+                site: if case.repeated_site { None } else { case.site },
+                fact: case.fact,
             })
         })
     }
@@ -152,10 +182,34 @@ fn index(name: &str) -> Option<usize> {
 }
 
 fn valid_step(value: u8) -> bool {
-    matches!(value, 0..=4 | 13 | 15 | 25..=28 | 37..=46)
+    matches!(value, 0..=4 | 13 | 15 | 25..=28 | 37..=46 | 60..=62 | 70..=91 | 110..=141 | 150..=177 | 179..=186 | 188..=202 | 204..=226 | 228..=234)
 }
 
 impl Case {
+    fn observe_fact(&mut self, index: usize, (kind, id, exit): (char, u8, Option<i32>)) -> bool {
+        match (index, kind) {
+            (0..=3, 'g')
+                if exit.is_none() && self.stack.last() == Some(&3) && self.git_began.is_none() =>
+            {
+                self.git_began = Some(id);
+                self.fact = Some(('g', id, None));
+            }
+            (0..=3, 'G')
+                if self.stack.last() == Some(&3)
+                    && self.last_closed == Some(60)
+                    && self.git_began == Some(id) =>
+            {
+                self.git_began = None;
+                self.fact = Some(('g', id, exit));
+            }
+            (4..=23, 'v') if self.last_closed == Some(82) => self.fact = Some(('v', id, exit)),
+            (24..=31, 'v') if self.last_closed == Some(135) => self.fact = Some(('v', id, exit)),
+            (32..=54, 'v') if self.last_closed == Some(185) => self.fact = Some(('v', id, exit)),
+            _ => return false,
+        }
+        true
+    }
+
     fn record(&mut self, index: usize, row: &str) {
         let mut fields = row.split_ascii_whitespace();
         let (Some(case), Some(step), Some(edge), Some(ms), None) = (
@@ -178,7 +232,7 @@ impl Case {
             || !valid_step(step)
             || ms > 9_999_999
             || ms < self.last_ms
-            || self.records == 256
+            || self.records == 512
             || self.complete
         {
             self.invalid = true;
@@ -199,6 +253,8 @@ impl Case {
                     self.unmatched.get_or_insert(step);
                 } else if self.unmatched.is_some() {
                     self.invalid = true;
+                } else {
+                    self.last_closed = Some(step);
                 }
                 self.complete = step == 0;
             }
@@ -212,10 +268,78 @@ pub(crate) struct Hint {
     pub(crate) case: u8,
     pub(crate) step: u8,
     pub(crate) ms: u32,
+    pub(crate) last: Option<u8>,
+    pub(crate) site: Option<(u8, u32, u16)>,
+    pub(crate) fact: Option<(char, u8, Option<i32>)>,
 }
 
 impl fmt::Display for Hint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {} {}", self.case, self.step, self.ms)
+        let last = self
+            .last
+            .map_or_else(|| "-".to_owned(), |id| id.to_string());
+        let site = self.site.map_or_else(
+            || "-".to_owned(),
+            |(file, line, col)| format!("{file}:{line}:{col}"),
+        );
+        let fact = self.fact.map_or_else(
+            || "-".to_owned(),
+            |(kind, id, rc)| {
+                let rc = rc.map_or_else(|| "n".to_owned(), |code| code.to_string());
+                format!("{kind}{id}:{rc}")
+            },
+        );
+        write!(
+            f,
+            "{} {} {} {last} {site} {fact}",
+            self.case, self.step, self.ms
+        )
     }
+}
+
+fn panic_site(row: &str, expected: &str) -> Option<(u8, u32, u16)> {
+    if row.len() > 512 {
+        return None;
+    }
+    let (thread, tail) = row.strip_prefix("thread '")?.split_once("' (")?;
+    if thread != expected {
+        return None;
+    }
+    let (tid, tail) = tail.split_once(") panicked at ")?;
+    if tid.parse::<u64>().is_err() {
+        return None;
+    }
+    let mut parts = tail.strip_suffix(':')?.rsplitn(3, ':');
+    let col: u16 = parts.next()?.parse().ok()?;
+    let line: u32 = parts.next()?.parse().ok()?;
+    let normalized = parts.next()?.replace('\\', "/");
+    let path = normalized.strip_prefix("crates/cockpit-repository/src/")?;
+    let file = match path {
+        "contract_amendment/tests.rs" => 1,
+        "lifecycle/cross_checkout_closeout_tests.rs" => 2,
+        "resource_lifecycle/input_capture_tests.rs" => 3,
+        "resource_lifecycle/tests/post_merge_sync_tests.rs" => 4,
+        "resource_lifecycle/tests/post_merge_sync_tests/archive_manifest_origin_tests.rs" => 5,
+        "resource_lifecycle/tests/post_merge_sync_tests/terminal_evidence.rs" => 6,
+        _ => return None,
+    };
+    (line > 0 && line <= 99_999 && col > 0 && col <= 1000).then_some((file, line, col))
+}
+
+fn parse_fact(value: &str) -> Option<(char, u8, Option<i32>)> {
+    let (command, exit) = value.split_once(':')?;
+    let (kind, id) = command.split_at_checked(1)?;
+    let id: u8 = id.parse().ok()?;
+    let kind = match kind {
+        "g" if id <= 11 => 'g',
+        "G" if id <= 11 => 'G',
+        "v" if id <= 2 => 'v',
+        _ => return None,
+    };
+    let exit = if exit == "n" {
+        None
+    } else {
+        Some(exit.parse().ok()?)
+    };
+    Some((kind, id, exit))
 }

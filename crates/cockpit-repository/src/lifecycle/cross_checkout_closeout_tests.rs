@@ -139,13 +139,22 @@ fn assert_independent_fixture_clone(source: &Path, destination: &Path) {
 
 fn fixture() -> Fixture {
     let _fixture_step = crate::windows_fixture_observation::step(13);
+    let fixture_op_70 = crate::windows_fixture_observation::step(70);
     let source = tempfile::tempdir().expect("source repository");
+    drop(fixture_op_70);
+    let fixture_op_71 = crate::windows_fixture_observation::step(71);
     git(source.path(), &["init", "--quiet"]);
+    drop(fixture_op_71);
+    let fixture_op_72 = crate::windows_fixture_observation::step(72);
     attach(source.path()).expect("attach fixture repository");
+    drop(fixture_op_72);
+    let fixture_op_73 = crate::windows_fixture_observation::step(73);
     git(
         source.path(),
         &["config", "user.name", "Closeout Recovery Test"],
     );
+    drop(fixture_op_73);
+    let fixture_op_74 = crate::windows_fixture_observation::step(74);
     git(
         source.path(),
         &[
@@ -154,14 +163,22 @@ fn fixture() -> Fixture {
             "closeout-recovery-test@example.invalid",
         ],
     );
+    drop(fixture_op_74);
+    let fixture_op_75 = crate::windows_fixture_observation::step(75);
     fs::write(source.path().join("seed.txt"), "baseline\n").expect("write seed");
+    drop(fixture_op_75);
+    let fixture_op_76 = crate::windows_fixture_observation::step(76);
     git(source.path(), &["add", "-A"]);
+    drop(fixture_op_76);
+    let fixture_op_77 = crate::windows_fixture_observation::step(77);
     git(
         source.path(),
         &["commit", "--quiet", "-m", "fixture baseline"],
     );
+    drop(fixture_op_77);
 
     let runtime = runtime();
+    let fixture_op_78 = crate::windows_fixture_observation::step(78);
     start_work_item_with_options(
         source.path(),
         WORK_ITEM_ID,
@@ -175,11 +192,19 @@ fn fixture() -> Fixture {
         },
     )
     .expect("start source Work Item");
+    drop(fixture_op_78);
+    let fixture_op_79 = crate::windows_fixture_observation::step(79);
     let contract = source.path().join(format!(
         ".ai/work-items/active/{WORK_ITEM_ID}.contract.json"
     ));
+    drop(fixture_op_79);
+    let fixture_op_80 = crate::windows_fixture_observation::step(80);
     preflight_work_item(source.path(), &contract).expect("preflight source");
+    drop(fixture_op_80);
+    let fixture_op_81 = crate::windows_fixture_observation::step(81);
     checkpoint_work_item(source.path(), WORK_ITEM_ID).expect("checkpoint source");
+    drop(fixture_op_81);
+    let fixture_op_82 = crate::windows_fixture_observation::step(82);
     let execution = run_repository_verification(
         source.path(),
         &RepositoryVerificationRequest {
@@ -198,6 +223,11 @@ fn fixture() -> Fixture {
         },
     )
     .expect("verify source");
+    drop(fixture_op_82);
+    if let [record] = execution.receipt.execution_records.as_slice() {
+        crate::windows_fixture_observation::verification_return(record.spawned, record.timed_out, record.exit_code);
+    }
+    let fixture_op_83 = crate::windows_fixture_observation::step(83);
     record_verification_with_runtime(
         source.path(),
         WORK_ITEM_ID,
@@ -206,16 +236,30 @@ fn fixture() -> Fixture {
         &execution.final_snapshot,
     )
     .expect("record source verification");
+    drop(fixture_op_83);
+    let fixture_op_84 = crate::windows_fixture_observation::step(84);
     finish_work_item_with_runtime(source.path(), WORK_ITEM_ID, &runtime).expect("finish source");
+    drop(fixture_op_84);
+    let fixture_op_85 = crate::windows_fixture_observation::step(85);
     archive_work_item_with_runtime(source.path(), WORK_ITEM_ID, &runtime).expect("archive source");
+    drop(fixture_op_85);
+    let fixture_op_86 = crate::windows_fixture_observation::step(86);
     git(source.path(), &["add", "-A"]);
+    drop(fixture_op_86);
+    let fixture_op_87 = crate::windows_fixture_observation::step(87);
     git(
         source.path(),
         &["commit", "--quiet", "-m", "archive verified Work Item"],
     );
+    drop(fixture_op_87);
 
+    let fixture_op_88 = crate::windows_fixture_observation::step(88);
     let destination = tempfile::tempdir().expect("destination parent");
+    drop(fixture_op_88);
+    let fixture_op_89 = crate::windows_fixture_observation::step(89);
     let destination_path = destination.path().join("clone");
+    drop(fixture_op_89);
+    let fixture_op_90 = crate::windows_fixture_observation::step(90);
     git(
         source.path(),
         &[
@@ -228,7 +272,10 @@ fn fixture() -> Fixture {
             destination_path.to_str().expect("destination path"),
         ],
     );
+    drop(fixture_op_90);
+    let fixture_op_91 = crate::windows_fixture_observation::step(91);
     assert_independent_fixture_clone(source.path(), &destination_path);
+    drop(fixture_op_91);
     close_work_item_with_structured_decision_and_runtime(
         source.path(),
         WORK_ITEM_ID,

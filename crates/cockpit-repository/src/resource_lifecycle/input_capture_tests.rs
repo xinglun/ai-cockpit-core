@@ -105,7 +105,10 @@ fn direct_merge_repository() -> (
     String,
 ) {
     let _fixture_step = crate::windows_fixture_observation::step(25);
+    let fixture_op_110 = crate::windows_fixture_observation::step(110);
     let directory = tempfile::tempdir().unwrap();
+    drop(fixture_op_110);
+    let fixture_op_111 = crate::windows_fixture_observation::step(111);
     assert!(
         Command::new("git")
             .args(["init", "-q"])
@@ -114,30 +117,58 @@ fn direct_merge_repository() -> (
             .unwrap()
             .success()
     );
+    drop(fixture_op_111);
+    let fixture_op_112 = crate::windows_fixture_observation::step(112);
     git(
         &directory,
         &["config", "user.email", "tests@example.invalid"],
     );
+    drop(fixture_op_112);
+    let fixture_op_113 = crate::windows_fixture_observation::step(113);
     git(&directory, &["config", "user.name", "AI Cockpit Tests"]);
+    drop(fixture_op_113);
+    let fixture_op_114 = crate::windows_fixture_observation::step(114);
     git(&directory, &["branch", "-M", "main"]);
+    drop(fixture_op_114);
+    let fixture_op_115 = crate::windows_fixture_observation::step(115);
     fs::write(directory.path().join("README.md"), "direct merge fixture\n").unwrap();
+    drop(fixture_op_115);
+    let fixture_op_116 = crate::windows_fixture_observation::step(116);
     git(&directory, &["add", "README.md"]);
+    drop(fixture_op_116);
+    let fixture_op_117 = crate::windows_fixture_observation::step(117);
     git(&directory, &["commit", "-q", "-m", "base"]);
+    drop(fixture_op_117);
+    let fixture_op_118 = crate::windows_fixture_observation::step(118);
     let base_revision = git(&directory, &["rev-parse", "HEAD"]);
+    drop(fixture_op_118);
 
+    let fixture_op_119 = crate::windows_fixture_observation::step(119);
     git(
         &directory,
         &["checkout", "-q", "-b", "feature/direct-merge"],
     );
+    drop(fixture_op_119);
+    let fixture_op_120 = crate::windows_fixture_observation::step(120);
     fs::write(
         directory.path().join("direct-merge.txt"),
         "merged history\n",
     )
     .unwrap();
+    drop(fixture_op_120);
+    let fixture_op_121 = crate::windows_fixture_observation::step(121);
     git(&directory, &["add", "direct-merge.txt"]);
+    drop(fixture_op_121);
+    let fixture_op_122 = crate::windows_fixture_observation::step(122);
     git(&directory, &["commit", "-q", "-m", "direct merge feature"]);
+    drop(fixture_op_122);
+    let fixture_op_123 = crate::windows_fixture_observation::step(123);
     let feature_head = git(&directory, &["rev-parse", "HEAD"]);
+    drop(fixture_op_123);
+    let fixture_op_124 = crate::windows_fixture_observation::step(124);
     git(&directory, &["checkout", "-q", "main"]);
+    drop(fixture_op_124);
+    let fixture_op_125 = crate::windows_fixture_observation::step(125);
     git(
         &directory,
         &[
@@ -149,11 +180,21 @@ fn direct_merge_repository() -> (
             "direct merge",
         ],
     );
+    drop(fixture_op_125);
+    let fixture_op_126 = crate::windows_fixture_observation::step(126);
     let merge_commit = git(&directory, &["rev-parse", "HEAD"]);
+    drop(fixture_op_126);
+    let fixture_op_127 = crate::windows_fixture_observation::step(127);
     git(&directory, &["reset", "--hard", "-q", &base_revision]);
+    drop(fixture_op_127);
+    let fixture_op_128 = crate::windows_fixture_observation::step(128);
     git(&directory, &["branch", "-D", "feature/direct-merge"]);
+    drop(fixture_op_128);
 
+    let fixture_op_129 = crate::windows_fixture_observation::step(129);
     attach(directory.path()).unwrap();
+    drop(fixture_op_129);
+    let fixture_op_130 = crate::windows_fixture_observation::step(130);
     start_work_item_with_options(
         directory.path(),
         ID,
@@ -167,6 +208,7 @@ fn direct_merge_repository() -> (
         },
     )
     .unwrap();
+    drop(fixture_op_130);
     let context = ResourceFinalizationContext {
         branch: "feature/direct-merge".into(),
         worktree: directory.path().to_string_lossy().to_string(),
@@ -175,13 +217,22 @@ fn direct_merge_repository() -> (
         provider: "local".into(),
         pull_request: "https://github.com/example/project/pull/191".into(),
     };
+    let fixture_op_131 = crate::windows_fixture_observation::step(131);
     plan_resource_finalization(directory.path(), ID, &context).unwrap();
+    drop(fixture_op_131);
     let current = runtime();
+    let fixture_op_132 = crate::windows_fixture_observation::step(132);
     let contract_path = directory
         .path()
         .join(format!(".ai/work-items/active/{ID}.contract.json"));
+    drop(fixture_op_132);
+    let fixture_op_133 = crate::windows_fixture_observation::step(133);
     preflight_work_item_with_runtime(directory.path(), &contract_path, &current).unwrap();
+    drop(fixture_op_133);
+    let fixture_op_134 = crate::windows_fixture_observation::step(134);
     checkpoint_work_item(directory.path(), ID).unwrap();
+    drop(fixture_op_134);
+    let fixture_op_135 = crate::windows_fixture_observation::step(135);
     let run = run_repository_verification(
         directory.path(),
         &RepositoryVerificationRequest {
@@ -200,9 +251,16 @@ fn direct_merge_repository() -> (
         },
     )
     .unwrap();
+    drop(fixture_op_135);
+    if let [record] = run.receipt.execution_records.as_slice() {
+        crate::windows_fixture_observation::verification_return(record.spawned, record.timed_out, record.exit_code);
+    }
+    let fixture_op_136 = crate::windows_fixture_observation::step(136);
     let mut evidence = serde_json::to_value(&run.receipt).unwrap();
+    drop(fixture_op_136);
     evidence["runtimeVersion"] = current.runtime_version.clone().into();
     evidence["runtimeDigest"] = current.runtime_digest.to_string().into();
+    let fixture_op_137 = crate::windows_fixture_observation::step(137);
     record_verification_with_runtime(
         directory.path(),
         ID,
@@ -211,12 +269,21 @@ fn direct_merge_repository() -> (
         &run.final_snapshot,
     )
     .unwrap();
+    drop(fixture_op_137);
+    let fixture_op_138 = crate::windows_fixture_observation::step(138);
     finish_work_item_with_runtime(directory.path(), ID, &current).unwrap();
+    drop(fixture_op_138);
+    let fixture_op_139 = crate::windows_fixture_observation::step(139);
     archive_work_item_with_runtime(directory.path(), ID, &current).unwrap();
+    drop(fixture_op_139);
+    let fixture_op_140 = crate::windows_fixture_observation::step(140);
     let contract_path = directory
         .path()
         .join(format!(".ai/work-items/archive/{ID}.contract.json"));
+    drop(fixture_op_140);
+    let fixture_op_141 = crate::windows_fixture_observation::step(141);
     let contract_digest = Digest::sha256_bytes(&fs::read(contract_path).unwrap());
+    drop(fixture_op_141);
     (
         directory,
         context,

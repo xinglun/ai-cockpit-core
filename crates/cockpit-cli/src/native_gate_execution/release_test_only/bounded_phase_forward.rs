@@ -97,11 +97,14 @@ fn valid_coordinate(value: &str, max: usize) -> bool {
         && value.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub(crate) fn fixture_hints(stderr: &[u8], authenticated_exit: Option<i32>) -> Vec<(u8, u8, u32)> {
+pub(crate) fn fixture_hints(
+    stderr: &[u8],
+    authenticated_exit: Option<i32>,
+) -> Vec<(u8, u8, u32, String)> {
     let Some(101) = authenticated_exit else {
         return Vec::new();
     };
-    let mut seen = [None; 55];
+    let mut seen: [Option<(u8, u8, u32, String)>; 55] = std::array::from_fn(|_| None);
     for row in stderr.split(|b| *b == b'\n') {
         let Some(row) = row.strip_prefix(b"windows_stock_fixture_summary_v1 11 ") else {
             continue;
@@ -110,19 +113,83 @@ pub(crate) fn fixture_hints(stderr: &[u8], authenticated_exit: Option<i32>) -> V
             return Vec::new();
         };
         let mut fields = row.split_ascii_whitespace();
-        let (Some(case), Some(step), Some(ms), Some("101"), None) = (fields.next(), fields.next(), fields.next(), fields.next(), fields.next()) else {
+        let (
+            Some(case),
+            Some(step),
+            Some(ms),
+            Some(last),
+            Some(site),
+            Some(fact),
+            Some("101"),
+            None,
+        ) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        )
+        else {
             return Vec::new();
         };
-        let (Ok(case), Ok(step), Ok(ms)) = (case.parse::<u8>(), step.parse::<u8>(), ms.parse::<u32>()) else {
+        let (Ok(case), Ok(step), Ok(ms)) =
+            (case.parse::<u8>(), step.parse::<u8>(), ms.parse::<u32>())
+        else {
             return Vec::new();
         };
-        let Some(slot) = case.checked_sub(1).and_then(|i| seen.get_mut(usize::from(i))) else {
+        let Some(slot) = case
+            .checked_sub(1)
+            .and_then(|i| seen.get_mut(usize::from(i)))
+        else {
             return Vec::new();
         };
-        if slot.is_some() || !matches!(step, 0..=4 | 13 | 15 | 25..=28 | 37..=46) || ms > 9_999_999 {
+        if slot.is_some() || !fixture_step(step) || ms > 9_999_999 {
             return Vec::new();
         }
-        *slot = Some((case, step, ms));
+        if (last != "-" && !last.parse::<u8>().is_ok_and(fixture_step))
+            || !fixture_site(site)
+            || !fixture_fact(case, fact)
+        {
+            return Vec::new();
+        }
+        *slot = Some((case, step, ms, format!("{last} {site} {fact}")));
     }
     seen.into_iter().flatten().collect()
+}
+
+fn fixture_step(value: u8) -> bool {
+    matches!(value, 0..=4 | 13 | 15 | 25..=28 | 37..=46 | 60..=62 | 70..=91 | 110..=141 | 150..=177 | 179..=186 | 188..=202 | 204..=226 | 228..=234)
+}
+
+fn fixture_site(value: &str) -> bool {
+    if value == "-" {
+        return true;
+    }
+    let mut fields = value.split(':');
+    let (Some(file), Some(line), Some(col), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    file.parse::<u8>().is_ok_and(|n| (1..=6).contains(&n))
+        && line.parse::<u32>().is_ok_and(|n| (1..=99_999).contains(&n))
+        && col.parse::<u16>().is_ok_and(|n| (1..=1000).contains(&n))
+}
+
+fn fixture_fact(case: u8, value: &str) -> bool {
+    if value == "-" {
+        return true;
+    }
+    let Some((command, exit)) = value.split_once(':') else {
+        return false;
+    };
+    let Some(id) = command.strip_prefix(if case <= 4 { 'g' } else { 'v' }) else {
+        return false;
+    };
+    id.parse::<u8>()
+        .is_ok_and(|n| n <= if case <= 4 { 11 } else { 2 })
+        && (exit == "n" || exit.parse::<i32>().is_ok())
 }
