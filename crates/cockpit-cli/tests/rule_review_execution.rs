@@ -1534,3 +1534,6 @@ grant = "{digest}"
         assert_eq!(git(&bare, ["rev-list", "--count", &count]).stdout, b"1\n");
     }
 }
+
+#[path = "rule_review_execution/rule_retention.rs"]
+mod rule_retention;

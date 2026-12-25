@@ -965,6 +965,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "60a0cd9bb41028f43043fb96ebeeda5b240562e5d18862a2fe68ce07802857ab",
     ),
     (
+        "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+        "governance::project_rule_draft::selector_rule",
+        "project_rule_retained",
+        "cba2d7eb0d76ecc5325a8d2ae8e5111ef9dde013816012017feb25a3de540102",
+    ),
+    (
         "crates/cockpit-core/src/governance/project_rule_draft.rs",
         "governance::project_rule_draft",
         "impl_identifier",

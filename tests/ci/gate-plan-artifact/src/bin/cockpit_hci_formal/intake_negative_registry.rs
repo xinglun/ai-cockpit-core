@@ -2853,4 +2853,24 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
             assertion: "assert(matches!(result, PublicationStartup::Hold))",
         },
     ),
+    (
+        "cockpit_verus_negative_retention_removed",
+        "negativeRetentionRemoved",
+        &ProofRegistration {
+            path: DRAFT.path,
+            positive: "project_rule_draft::retains_rule",
+            negative: "project_rule_draft::a_removed_rule_is_retained",
+            assertion: "assert(removed_kept)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_retention_weakened",
+        "negativeRetentionWeakened",
+        &ProofRegistration {
+            path: DRAFT.path,
+            positive: "project_rule_draft::retains_rule",
+            negative: "project_rule_draft::a_weakened_rule_is_retained",
+            assertion: "assert(weakened_kept)",
+        },
+    ),
 ];

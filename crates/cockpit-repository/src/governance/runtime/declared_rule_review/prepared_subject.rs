@@ -177,6 +177,7 @@ pub enum NativeObjectRuleReviewError {
     InvalidRuleCases(ReviewCaseFormatError),
     RuleCasesRejected(RuleAcceptanceError),
     PublicationBudgetRejected(ConfiguredPublicationBudgetReview),
+    RuleChangeRequiresAuthority,
 }
 
 impl PreparedRuleReviewSubject {
@@ -422,6 +423,11 @@ impl PreparedRuleReviewSubject {
                 && !retained_capacity
             {
                 return Err(PublicationBudgetRejected(budget));
+            }
+            if let ConfiguredRuleReviewBase::Current { rules, .. } = self.staged.effective_base()
+                && !rules.is_retained_by(cases.rules())
+            {
+                return Err(RuleChangeRequiresAuthority);
             }
             let acceptance = cases
                 .check_configured_publication()

@@ -31,7 +31,7 @@ const SOURCES: &[(&str, &str)] = &[
     ),
     (
         DRAFT,
-        "14fc056af6e9f4fc9643b0e1a3067d96aba65bc1826b8beafbf976ed675927a0",
+        "8e3baf217c4e7c1373855a2053fd51c2f57f1cb5282d7a442493bdb0b50ccb06",
     ),
     (
         CERTIFICATE,

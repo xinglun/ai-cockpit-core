@@ -9,7 +9,9 @@ use candidate_certificate_rule::protected_rule_effect;
 use configured_publication_selector_rule::{
     configured_publication_destination, configured_publication_target,
 };
-use selector_rule::{has_exact_destination_shape, project_rule_effect_uses_destination};
+use selector_rule::{
+    has_exact_destination_shape, project_rule_effect_uses_destination, project_rule_retained,
+};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ProjectRuleEffect {
@@ -209,6 +211,20 @@ impl ProjectRuleDraft {
         Ok(Self(rules))
     }
 
+    /// Whether every rule in `self` survives in `next`, unchanged or tightened.
+    pub fn is_retained_by(&self, next: &Self) -> bool {
+        use ProjectRuleRestriction::Deny;
+        self.0.iter().all(|old| {
+            next.0.iter().any(|new| {
+                project_rule_retained!(
+                    old.selector == new.selector,
+                    matches!(old.restriction, Deny),
+                    matches!(new.restriction, Deny)
+                )
+            })
+        })
+    }
+
     pub fn rules(&self) -> impl ExactSizeIterator<Item = &ProjectRule> {
         self.0.iter()
     }
@@ -245,6 +261,32 @@ pub enum ProjectRuleSetError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retention_allows_only_additions_and_tightening() {
+        use ProjectRuleRestriction::{Deny, RequireReview};
+        let rule = |id: &str, target: &str, restriction| {
+            let selector =
+                ProjectRuleSelector::new(ProjectRuleEffect::Delete, target.parse().unwrap(), None)
+                    .unwrap();
+            ProjectRule::new(id.parse().unwrap(), selector, restriction)
+        };
+        let set = |rules| ProjectRuleDraft::new(rules).unwrap();
+        let prior = set(vec![rule("keep", "data", RequireReview)]);
+        let denied = set(vec![rule("keep", "data", Deny)]);
+        let extended = set(vec![
+            rule("keep", "data", RequireReview),
+            rule("more", "logs", Deny),
+        ]);
+        assert!(prior.is_retained_by(&prior));
+        assert!(prior.is_retained_by(&denied));
+        assert!(prior.is_retained_by(&extended));
+        assert!(!denied.is_retained_by(&prior));
+        assert!(!prior.is_retained_by(&set(Vec::new())));
+        assert!(!prior.is_retained_by(&set(vec![rule("keep", "logs", RequireReview)])));
+        assert!(prior.is_retained_by(&set(vec![rule("renamed", "data", RequireReview)])));
+        assert!(!extended.is_retained_by(&prior));
+    }
 
     #[test]
     fn selector_destination_shape_matches_every_protected_effect() {
