@@ -65,6 +65,40 @@ pub(crate) fn observe_active_capacity(
     }))
 }
 
+/// The budget origin this clone already enrolled for `repository`, if any.
+/// The configured target only describes its current tip, so a rule file deleted
+/// outside review would otherwise read as "never enrolled". An unreadable record
+/// is `Err`, never "not enrolled".
+pub(crate) fn retained_enrollment_origin(
+    journal: &Dir,
+    journal_path: &Path,
+    repository: &Digest,
+) -> Result<Option<Digest>, ()> {
+    for (index, entry) in journal.entries().map_err(drop)?.enumerate() {
+        let name = entry.map_err(drop)?.file_name();
+        let name = name.to_str().ok_or(())?;
+        if index >= 4096 {
+            return Err(());
+        }
+        if !(name.starts_with("roster-") && name.ends_with(".json")) {
+            continue;
+        }
+        let bytes = crate::legacy_closeout_source::read_regular_cap_bounded(
+            journal,
+            name,
+            &journal_path.join(name),
+            4096,
+        )
+        .map_err(drop)?;
+        crate::reject_duplicate_json_keys(&bytes).map_err(drop)?;
+        let roster: BoundRoster = serde_json::from_slice(&bytes).map_err(drop)?;
+        if &roster.capacity.repository == repository {
+            return Ok(Some(roster.capacity.origin));
+        }
+    }
+    Ok(None)
+}
+
 impl EffectiveCapacityRoster {
     pub(crate) fn scope_digest(&self) -> Option<Digest> {
         let (repository, origin) = capacity_roster_subject!(&self.repository, &self.origin);
@@ -202,5 +236,22 @@ impl EffectiveCapacityRoster {
             return Err(unavailable());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod retained_enrollment_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_roster_record_is_never_read_as_not_enrolled() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let journal = Dir::open_ambient_dir(path, ambient_authority()).unwrap();
+        let repository = Digest::sha256_bytes(b"repository");
+        let observe = || retained_enrollment_origin(&journal, path, &repository);
+        assert_eq!(observe(), Ok(None));
+        std::fs::write(path.join("roster-damaged.json"), b"{}").unwrap();
+        assert_eq!(observe(), Err(()));
     }
 }

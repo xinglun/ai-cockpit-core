@@ -24,7 +24,12 @@ use crate::{
 };
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
-use cockpit_core::Digest;
+use cockpit_core::{
+    Digest,
+    governance::governance_rule_change::{
+        ConfiguredPublicationBudgetReview, review_optional_publication_budget,
+    },
+};
 use cockpit_git::{GitRepository, GitTopologyKind, LocalOrdinaryGitSend};
 use cockpit_protocol::{
     PUBLISH_CONFIGURED_PROJECT_RULES_ACTION, TaskAuthorizationRequest, TaskAuthorizationTarget,
@@ -352,6 +357,21 @@ fn submit_local_project_rule(
         return Refused(AttemptJournalUnavailable);
     };
     let journal_path = layout.common_dir.join(JOURNAL_DIR);
+    if lineage.is_none() {
+        let Ok(retained) = crate::task_authorization::capacity_roster::retained_enrollment_origin(
+            &directory,
+            &journal_path,
+            &target.opaque.repository,
+        ) else {
+            return Refused(AttemptJournalUnavailable);
+        };
+        // Same transition rule as review: an enrolled budget cannot disappear.
+        if review_optional_publication_budget(retained.as_ref(), None)
+            != ConfiguredPublicationBudgetReview::Unenrolled
+        {
+            return Refused(BudgetOriginUnverified);
+        }
+    }
     let journal = RuntimeRuleAttemptJournal::new(&directory, &journal_path);
     if journal.is_claimed(&operation) != Some(false) {
         return AwaitingObservation;
