@@ -229,6 +229,8 @@ fn current_prepush_registry_executes_exact_binary_and_integration_targets() {
             "incremental_impact",
             "--",
             "--exact",
+            "managed_object_effect_witness_is_selected_for_bound_rule_and_proof_inputs",
+            "ordinary_verification_witness_is_selected_for_bound_sources",
             "production_manifest_conservatively_omits_only_independent_gates",
             "production_readme_only_does_not_schedule_unrelated_workspace_checks"
         ]

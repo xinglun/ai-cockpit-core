@@ -1080,7 +1080,9 @@ fn legacy_archive_outcome_uses_the_same_fixed_report_bytes_after_path_replacemen
 #[test]
 fn close_projection_consumes_the_captured_final_report_after_path_replacement() {
     let (root, work_item_id) = closed_usage_fixture();
-    let validation = usage::validate_existing_frozen_usage_and_report(root.path(), &work_item_id)
+    // Internal readers require a canonical root; macOS temporary paths are symlinked.
+    let canonical = fs::canonicalize(root.path()).expect("canonical fixture root");
+    let validation = usage::validate_existing_frozen_usage_and_report(&canonical, &work_item_id)
         .expect("close report and usage validate together");
     let expected = validation
         .final_report
