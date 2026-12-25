@@ -74,7 +74,7 @@ fn synthetic_hosted_runner_uses_native_prepare_and_cleanup() {
                 let count = if path.exists() { fs::read_to_string(&path).unwrap().parse::<u32>().unwrap() } else { 0 } + 1;
                 fs::write(path, count.to_string()).unwrap();
                 let actions = if count < 3 { r#"["run_preflight"]"# } else { "[]" };
-                println!(r#"{{"workItemId":"WI-SYNTH","safeActions":{actions}}}"#);
+                println!(r#"{{"workItemId":"WI-SYNTH","safeActions":{actions},"blockers":[]}}"#);
             }
             (Some("work-item"), Some("validate")) => println!(r#"{{"state":"ready","unknowns":[],"findings":[]}}"#),
             (Some("preflight"), _) => {}

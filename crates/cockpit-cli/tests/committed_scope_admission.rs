@@ -775,7 +775,10 @@ fn assert_checklist_scope_amendments(surface: &str) {
     );
     assert_checklist(
         &[
+            "projection_reviewed_module_sources_pre_push",
+            "ordinary_verification_prepush_scope_pre_push",
             "collaboration_scenario_matrix_pre_push",
+            "formal_root_route_custody",
             "projection_lifecycle",
         ],
         true,
@@ -786,7 +789,16 @@ fn assert_checklist_scope_amendments(surface: &str) {
         &["owned.txt", CHECK, HELP_TREE],
         &[HELP_TREE],
     );
-    assert_checklist(&["projection_lifecycle"], false, "not_applicable");
+    assert_checklist(
+        &[
+            "projection_reviewed_module_sources_pre_push",
+            "ordinary_verification_prepush_scope_pre_push",
+            "formal_root_route_custody",
+            "projection_lifecycle",
+        ],
+        false,
+        "not_applicable",
+    );
     amend(
         "narrow-checklist-scope",
         &["owned.txt", HELP],
