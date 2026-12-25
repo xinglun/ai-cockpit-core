@@ -280,10 +280,10 @@ fn policies(id: &str) -> Option<(&'static str, &'static [Rule])> {
             }],
         ),
         "ci_hci_composition_target_observation_budget" => (
-            "56a893d394e2880f13d3d29db6360f0fa4028a939e32b6454a23d21074a05915",
+            "17499d551f628bd6770b789be05fac00ffbd3b6edabea3d95880f43f9049afe0",
             &[Rule {
                 hosts: WIN,
-                mode: Mode::Whole,
+                mode: Mode::Filter,
                 selectors: &[
                     "collaboration::outcome_publication_tests::stalled_composition_target_git_is_bounded_and_releases_shared_phase",
                 ],
@@ -332,7 +332,7 @@ fn policies(id: &str) -> Option<(&'static str, &'static [Rule])> {
             }],
         ),
         "ci_hci_hosted_proof_phase_completion" => (
-            "9749d92556fd4b73f4da7ba4e3040913b7d0c250f297b798fa962481ee09b8fc",
+            "2bd0bcf8d98cfd50da5f1656e98041cab4259f1e264837cf6f62d39495726c2d",
             &[Rule {
                 hosts: WIN,
                 mode: Mode::Filter,
@@ -366,12 +366,13 @@ fn policies(id: &str) -> Option<(&'static str, &'static [Rule])> {
             }],
         ),
         "ci_hci_managed_verification_prerequisite_deadline" => (
-            "9ee330dfb4f91fb33a974cc8cc452fbf8384db109ece59d7e64a9cc83ab40d0d",
+            "004831757385c3645010bf95a379c5dc9b1b58b2177bc8f34b8aa2c4ac0a1ade",
             &[Rule {
                 hosts: WIN,
                 mode: Mode::Filter,
                 selectors: &[
                     "hosted_verification_respects_prepared_hold_in_every_observed_checkout",
+                    "hosted_verification_refuses_incomplete_status_in_every_observed_checkout",
                 ],
             }],
         ),
@@ -408,7 +409,7 @@ fn policies(id: &str) -> Option<(&'static str, &'static [Rule])> {
             }],
         ),
         "ci_hci_windows_repository_shard_receipt" => (
-            "3b46f506a5a10be937fc1751cadd79f34a0b6eafd77495311f906450016fdcf0",
+            "2b578f53086f3f2126fd9eddb444447020b68bbe8ebc847433a0c2b816244b12",
             &[Rule {
                 hosts: WIN,
                 mode: Mode::Filter,
@@ -600,7 +601,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(counts, [22, 17, 1596]);
+        assert_eq!(counts, [21, 18, 1596]);
     }
 
     #[test]
