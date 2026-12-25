@@ -564,18 +564,31 @@ pub(super) fn build_repository_verification_command(
             policy,
         )
     };
+    with_identity_environment(
+        command
+            .with_current_dir(root)
+            .with_timeout_seconds(effective_verification_timeout_seconds(request)),
+        root,
+        request,
+        execution_identity,
+    )
+}
+
+pub(super) fn with_identity_environment(
+    command: cockpit_verification::VerificationCommand,
+    root: &Path,
+    request: &RepositoryVerificationRequest,
+    identity: Option<&ResolvedExecutableIdentity>,
+) -> cockpit_verification::VerificationCommand {
     let environment = merge_execution_environment(
         std::env::vars_os().collect(),
-        execution_identity.map_or_else(Vec::new, ResolvedExecutableIdentity::execution_environment),
+        identity.map_or_else(Vec::new, ResolvedExecutableIdentity::execution_environment),
     );
-    command
-        .with_current_dir(root)
-        .with_environment(effective_verification_environment(
-            root,
-            &request.program,
-            environment,
-        ))
-        .with_timeout_seconds(effective_verification_timeout_seconds(request))
+    command.with_environment(effective_verification_environment(
+        root,
+        &request.program,
+        environment,
+    ))
 }
 
 pub(super) fn effective_verification_timeout_seconds(

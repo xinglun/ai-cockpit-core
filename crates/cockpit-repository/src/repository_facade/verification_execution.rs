@@ -105,21 +105,26 @@ pub(crate) fn prepare_repository_verification_command_with_frozen(
         .as_ref()
         .map_or(0, |identity| identity.components.len());
     let mut executable_files_hashed = executable_files_read;
-    let base_command = build_repository_verification_command(
+    let base_command = execution_context::with_identity_environment(
+        build_repository_verification_command(
+            root,
+            request,
+            frozen_execution_identity.as_deref(),
+            match &request.policy {
+                RepositoryVerificationPolicy::ProfileAuthorized => {
+                    cockpit_verification::VerificationReusePolicy::Reusable
+                }
+                RepositoryVerificationPolicy::NeverReuse => {
+                    cockpit_verification::VerificationReusePolicy::NeverReuse
+                }
+                RepositoryVerificationPolicy::Protected(class) => {
+                    cockpit_verification::VerificationReusePolicy::Protected(class.clone())
+                }
+            },
+        ),
         root,
         request,
-        frozen_execution_identity.as_deref(),
-        match &request.policy {
-            RepositoryVerificationPolicy::ProfileAuthorized => {
-                cockpit_verification::VerificationReusePolicy::Reusable
-            }
-            RepositoryVerificationPolicy::NeverReuse => {
-                cockpit_verification::VerificationReusePolicy::NeverReuse
-            }
-            RepositoryVerificationPolicy::Protected(class) => {
-                cockpit_verification::VerificationReusePolicy::Protected(class.clone())
-            }
-        },
+        effective_execution_identity,
     );
     let context_input = VerificationContextInput {
         program: request.program.clone(),
@@ -207,20 +212,30 @@ pub(crate) fn prepare_repository_verification_command_with_frozen(
             }
             Ok(VerificationReuseAssessment::Denied { reason }) => {
                 reuse_authorization = format!("denied:{reason}");
-                build_repository_verification_command(
+                execution_context::with_identity_environment(
+                    build_repository_verification_command(
+                        root,
+                        request,
+                        frozen_execution_identity.as_deref(),
+                        cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    ),
                     root,
                     request,
-                    frozen_execution_identity.as_deref(),
-                    cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    effective_execution_identity,
                 )
             }
             Err(error) => {
                 reuse_authorization = format!("denied:identity_error:{error}");
-                build_repository_verification_command(
+                execution_context::with_identity_environment(
+                    build_repository_verification_command(
+                        root,
+                        request,
+                        frozen_execution_identity.as_deref(),
+                        cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    ),
                     root,
                     request,
-                    frozen_execution_identity.as_deref(),
-                    cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    effective_execution_identity,
                 )
             }
         }
@@ -1230,11 +1245,18 @@ where
             .with_reuse_candidate(None, context)
         } else {
             authorized_binding = None;
-            build_repository_verification_command(
+            execution_context::with_identity_environment(
+                build_repository_verification_command(
+                    &root,
+                    request,
+                    frozen_execution_identity.as_deref(),
+                    cockpit_verification::VerificationReusePolicy::NeverReuse,
+                ),
                 &root,
                 request,
-                frozen_execution_identity.as_deref(),
-                cockpit_verification::VerificationReusePolicy::NeverReuse,
+                frozen_execution_identity
+                    .as_deref()
+                    .or(post_execution_identity.as_ref()),
             )
         };
         let retry_checkpoint = match (request.work_item_id.as_ref(), task_context) {
