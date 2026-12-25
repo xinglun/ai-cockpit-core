@@ -1,0 +1,22 @@
+name: Audit Cargo dependencies
+description: Provision fixed RustSec tools and audit the selected source lockfile
+inputs:
+  source-directory:
+    description: Absolute path to the selected source checkout
+    required: true
+  runtime:
+    description: Absolute path to the source-bound AI Cockpit executable
+    required: true
+  operation:
+    description: Operation affected by the audit result
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Provision RustSec and scan the Cargo lockfile
+      shell: bash
+      env:
+        AUDIT_SOURCE: ${{ inputs.source-directory }}
+        AUDIT_RUNTIME: ${{ inputs.runtime }}
+        AI_COCKPIT_AUDIT_OPERATION: ${{ inputs.operation }}
+      run: 'exec "$AUDIT_RUNTIME" __provision-dependency-audit'

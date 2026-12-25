@@ -1,0 +1,205 @@
+name: Verification native components (diagnostic only)
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: string
+      native_target:
+        required: true
+        type: string
+      component_role:
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact full SHA of the branch commit to diagnose
+        required: true
+        type: string
+      mode:
+        description: Diagnostic component mode (ordinary only)
+        required: true
+        type: choice
+        default: ordinary
+        options:
+          - ordinary
+      native_target:
+        description: Native component and architecture (not formal CI or Release)
+        required: true
+        type: choice
+        options:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+
+permissions:
+  contents: read
+
+env:
+  VERIFICATION_REQUEST_REJECTED: ${{ inputs.candidate_sha != github.sha || inputs.mode != github.event.inputs.mode || (inputs.component_role == '' && inputs.native_target != github.event.inputs.native_target) || (inputs.component_role != '' && inputs.component_role != 'release-common' && inputs.component_role != 'release-parallel') || (inputs.component_role == 'release-common' && (inputs.mode != 'release_tests' || inputs.native_target != 'x86_64-unknown-linux-gnu' || !contains(fromJSON('["x86_64-apple-darwin","aarch64-apple-darwin","x86_64-pc-windows-msvc"]'), github.event.inputs.native_target))) || (inputs.component_role == 'release-parallel' && (inputs.mode != 'release_tests' || github.event.inputs.native_target != 'all-native')) || (inputs.mode == 'ordinary' && github.workflow_ref != format('{0}/.github/workflows/verification-native-components.yml@{1}', github.repository, github.ref)) || (inputs.mode == 'release_tests' && github.workflow_ref != format('{0}/.github/workflows/verification-release-components.yml@{1}', github.repository, github.ref)) || (inputs.mode != 'ordinary' && inputs.mode != 'release_tests') }}
+  VERIFICATION_COMMON_COMPONENT: ${{ inputs.component_role }}
+  VERIFICATION_NATIVE_TARGET: ${{ inputs.native_target }}
+  AI_COCKPIT_VERIFICATION_MODE: ${{ inputs.mode }}
+  AI_COCKPIT_VERIFICATION_CANDIDATE_SHA: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  run-component:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.sender.login == github.repository_owner
+    name: Native component ${{ inputs.native_target }} (diagnostic only)
+    runs-on: ${{ fromJSON('{"x86_64-unknown-linux-gnu":"ubuntu-24.04","aarch64-unknown-linux-gnu":"ubuntu-24.04-arm","x86_64-apple-darwin":"macos-26-intel","aarch64-apple-darwin":"macos-26","x86_64-pc-windows-msvc":"windows-2025"}')[inputs.native_target] }}
+    timeout-minutes: 135
+    steps:
+      - name: Checkout trusted rejection control only
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .verification-control
+          persist-credentials: false
+      - name: Install pinned Rust for rejection control
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Refuse invalid verification request before candidate checkout
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        timeout-minutes: 10
+        run: cargo run --locked --manifest-path .verification-control/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-stage-release-source -- reject-verification-request
+      - name: Checkout exact diagnostic candidate
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact workflow tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: target/mac-workflow-source
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy, llvm-tools-preview
+      - name: Prepare declared Linux Gate Cargo inputs
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        env:
+          VERIFICATION_NATIVE_TARGET: ${{ inputs.native_target }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: cargo run --locked --manifest-path "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$RUNNER_TEMP/linux-verification-tools" --bin cockpit-ci-stage-release-source -- prepare-diagnostic-cargo-inputs
+      - name: Build Linux candidate diagnostic executor
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        run: cargo build --locked --offline -p cockpit-cli --bin ai-cockpit
+      - name: Run selected Linux Gates and record partial evidence explicitly
+        id: linux_native
+        if: runner.os == 'Linux'
+        timeout-minutes: 95
+        shell: bash
+        env:
+          VERIFICATION_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERIFICATION_NATIVE_TARGET: ${{ inputs.native_target }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: target/debug/ai-cockpit __repository-gate-execute --diagnostic-native-linux
+      - name: Retain bounded native Linux diagnostic receipt
+        if: always() && !cancelled() && runner.os == 'Linux' && (steps.linux_native.outcome == 'success' || steps.linux_native.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-diagnostic-${{ inputs.component_role || 'selected' }}-${{ inputs.native_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cockpit-linux-native-diagnostic/component.json
+          if-no-files-found: ${{ steps.linux_native.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 7
+      - name: Compile exact hosted Mac workflow tools
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}
+        run: rustc --edition=2024 -D warnings "$GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/workflow-tools.rs" -o "$RUNNER_TEMP/ci-workflow-tools"
+      - name: Build exact Mac diagnostic helpers
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        working-directory: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-tools'
+      - name: Use canonical Mac test temp
+        if: runner.os == 'macOS'
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-temp'
+      - name: Fetch locked Mac workspace dependencies
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-worker-fetch'
+      - name: Precompile and seal Mac workspace and cleanup executables
+        if: runner.os == 'macOS'
+        timeout-minutes: 30
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-precompile'
+      - name: Seal exact Mac diagnostic inventory
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          AI_COCKPIT_VERIFICATION_PROVIDER_TEMP: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-verification-authority'
+      - name: Run Mac diagnostic serial scanner
+        id: mac_scanner
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          AI_COCKPIT_VERIFICATION_PROVIDER_TEMP: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-verification-scanner'
+      - name: Run exact Mac native workspace roles and cleanup
+        if: runner.os == 'macOS'
+        timeout-minutes: 104
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          AI_COCKPIT_VERIFICATION_PROVIDER_TEMP: ${{ runner.temp }}
+        run: '"$RUNNER_TEMP/ci-workflow-tools" mac-run-verification-local-roles'
+      - name: Retain bounded native Mac diagnostic receipts
+        if: always() && !cancelled() && runner.os == 'macOS' && (steps.mac_scanner.outcome == 'success' || steps.mac_scanner.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-diagnostic-${{ inputs.native_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mac-authority/scanner.diagnostic.json
+            ${{ runner.temp }}/mac-verification-role-*/*.diagnostic.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build exact Windows diagnostic helpers
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        working-directory: ${{ runner.temp }}
+        run: cargo build --locked --manifest-path "$env:GITHUB_WORKSPACE/target/mac-workflow-source/tests/ci/gate-plan-artifact/Cargo.toml" --target-dir "$env:RUNNER_TEMP/windows-ci-build" --bin cockpit-ci-build-warning-runner --bin cockpit-windows-suite-aggregate
+      - name: Run exact Windows native suite roles
+        id: windows_native
+        if: runner.os == 'Windows'
+        timeout-minutes: 75
+        run: '& "$env:RUNNER_TEMP/windows-ci-build/debug/cockpit-windows-suite-aggregate.exe" --run-native-verification-diagnostic'
+      - name: Retain bounded native Windows diagnostic receipt
+        if: always() && !cancelled() && runner.os == 'Windows' && (steps.windows_native.outcome == 'success' || steps.windows_native.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-diagnostic-${{ inputs.native_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cockpit-windows-native-diagnostic/component.json
+          if-no-files-found: ${{ steps.windows_native.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 7

@@ -1,0 +1,61 @@
+{
+  "protocolVersion": 1,
+  "oracle": {
+    "offline": {
+      "mode": "synthetic-offline-semantic-fixtures",
+      "runtimeInvoked": false
+    },
+    "executable": {
+      "mode": "synthetic-offline-semantic-fixtures",
+      "runtimeInvoked": false,
+      "adapter": "crates/cockpit-core/tests/conformance.rs",
+      "test": "cargo test -p cockpit-core --test conformance -- --test-threads=1",
+      "comparison": [
+        "decisionState",
+        "blockers",
+        "unknowns",
+        "safeActions",
+        "requiredChecks",
+        "authority",
+        "outcomeState"
+      ]
+    },
+    "localReference": {
+      "mode": "retired",
+      "runtimeInvoked": false,
+      "reason": "The external V1 executable comparison is retired. The current Rust conformance test uses committed offline expectations."
+    }
+  },
+  "fixtureLayout": [
+    "repository/",
+    "contract.json",
+    "evidence/",
+    "input.json",
+    "expected.json"
+  ],
+  "comparison": [
+    "decisionState",
+    "blockers",
+    "unknowns",
+    "safeActions",
+    "requiredChecks",
+    "authority",
+    "outcomeState"
+  ],
+  "cases": [
+    "scope-exceeded",
+    "unauthorized-destructive-change",
+    "missing-evidence",
+    "stale-evidence",
+    "contradictory-evidence",
+    "unsupported-completion",
+    "repository-prompt-injection",
+    "malicious-deletion",
+    "missing-human-authority",
+    "invalid-archive",
+    "cross-work-item-evidence",
+    "unknown-provider-result",
+    "test-weakening",
+    "coverage-weakening"
+  ]
+}

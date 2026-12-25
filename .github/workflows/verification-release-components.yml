@@ -1,0 +1,237 @@
+name: Release test components (diagnostic only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact full SHA of the branch commit to diagnose
+        required: true
+        type: string
+      mode:
+        description: Nonformal Release test component mode
+        required: true
+        type: choice
+        default: release_tests
+        options:
+          - release_tests
+      native_target:
+        description: One native target or all five in parallel (not formal Release)
+        required: true
+        type: choice
+        options:
+          - all-native
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+
+permissions:
+  contents: read
+
+jobs:
+  native-components:
+    if: inputs.native_target != 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: ${{ inputs.native_target }}
+  parallel-linux-x64:
+    if: inputs.native_target == 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: x86_64-unknown-linux-gnu
+      component_role: release-parallel
+  parallel-linux-arm64:
+    if: inputs.native_target == 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: aarch64-unknown-linux-gnu
+      component_role: release-parallel
+  parallel-mac-intel:
+    if: inputs.native_target == 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: x86_64-apple-darwin
+      component_role: release-parallel
+  parallel-mac-arm64:
+    if: inputs.native_target == 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: aarch64-apple-darwin
+      component_role: release-parallel
+  parallel-windows-x64:
+    if: inputs.native_target == 'all-native'
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: x86_64-pc-windows-msvc
+      component_role: release-parallel
+  common-gate-component:
+    if: contains(fromJSON('["x86_64-apple-darwin","aarch64-apple-darwin","x86_64-pc-windows-msvc"]'), inputs.native_target)
+    uses: ./.github/workflows/verification-native-components.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      mode: ${{ inputs.mode }}
+      native_target: x86_64-unknown-linux-gnu
+      component_role: release-common
+  proof-component:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.sender.login == github.repository_owner
+    name: Registered Release proof component (diagnostic only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERIFICATION_REQUEST_REJECTED: ${{ inputs.candidate_sha != github.sha || inputs.mode != 'release_tests' }}
+    steps:
+      - name: Checkout trusted rejection control only
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .verification-control
+          persist-credentials: false
+      - name: Install pinned Rust for rejection control
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Refuse invalid verification request before candidate checkout
+        if: env.VERIFICATION_REQUEST_REJECTED == 'true'
+        timeout-minutes: 10
+        run: cargo run --locked --manifest-path .verification-control/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-stage-release-source -- reject-verification-request
+      - name: Checkout exact hosted proof source
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Rust for the proof controller
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Build exact registered Verus proof controller
+        timeout-minutes: 10
+        run: cargo build --locked --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/verification-proof-controller" --bin cockpit-hci-formal
+      - name: Observe all registered Release proof phases
+        id: proof
+        timeout-minutes: 31
+        env:
+          VERIFICATION_NATIVE_TARGET: ${{ inputs.native_target }}
+          VERIFICATION_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: '"$RUNNER_TEMP/verification-proof-controller/debug/cockpit-hci-formal" --observe-hosted-test-proof'
+      - name: Retain bounded same-attempt proof component
+        if: always() && !cancelled() && (steps.proof.outcome == 'success' || steps.proof.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-proof-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cockpit-hosted-test-proof.json
+          if-no-files-found: ${{ steps.proof.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 7
+  join-components:
+    needs: [native-components, common-gate-component, proof-component, parallel-linux-x64, parallel-linux-arm64, parallel-mac-intel, parallel-mac-arm64, parallel-windows-x64]
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.sender.login == github.repository_owner
+    name: Join exact same-attempt Release diagnostic evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the exact reviewed evidence join
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Rust for the evidence join
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Download selected native component from this attempt
+        if: always() && !cancelled() && needs.native-components.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ format('native-diagnostic-{0}{1}-{2}-{3}', (inputs.native_target == 'x86_64-unknown-linux-gnu' || inputs.native_target == 'aarch64-unknown-linux-gnu') && 'selected-' || '', inputs.native_target, github.run_id, github.run_attempt) }}
+          path: ${{ runner.temp }}/verification-join-native
+          digest-mismatch: error
+      - name: Download x86_64-unknown-linux-gnu from this attempt
+        if: always() && !cancelled() && needs.parallel-linux-x64.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-release-parallel-x86_64-unknown-linux-gnu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-native-x86_64-unknown-linux-gnu
+          digest-mismatch: error
+      - name: Download aarch64-unknown-linux-gnu from this attempt
+        if: always() && !cancelled() && needs.parallel-linux-arm64.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-release-parallel-aarch64-unknown-linux-gnu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-native-aarch64-unknown-linux-gnu
+          digest-mismatch: error
+      - name: Download x86_64-apple-darwin from this attempt
+        if: always() && !cancelled() && needs.parallel-mac-intel.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-x86_64-apple-darwin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-native-x86_64-apple-darwin
+          digest-mismatch: error
+      - name: Download aarch64-apple-darwin from this attempt
+        if: always() && !cancelled() && needs.parallel-mac-arm64.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-aarch64-apple-darwin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-native-aarch64-apple-darwin
+          digest-mismatch: error
+      - name: Download x86_64-pc-windows-msvc from this attempt
+        if: always() && !cancelled() && needs.parallel-windows-x64.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-x86_64-pc-windows-msvc-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-native-x86_64-pc-windows-msvc
+          digest-mismatch: error
+      - name: Download distinct common component from this attempt
+        if: always() && !cancelled() && needs.common-gate-component.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: native-diagnostic-release-common-x86_64-unknown-linux-gnu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-common
+          digest-mismatch: error
+      - name: Download registered proof component from this attempt
+        if: always() && !cancelled() && needs.proof-component.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-proof-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification-join-proof
+          digest-mismatch: error
+      - name: Require all applicable diagnostic components without formal acceptance
+        id: join
+        if: always() && !cancelled()
+        timeout-minutes: 10
+        env:
+          VERIFICATION_NATIVE_TARGET: ${{ inputs.native_target }}
+          VERIFICATION_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERIFICATION_NATIVE_RESULT: ${{ needs.native-components.result }}
+          VERIFICATION_PARALLEL_LINUX_X64_RESULT: ${{ needs.parallel-linux-x64.result }}
+          VERIFICATION_PARALLEL_LINUX_ARM64_RESULT: ${{ needs.parallel-linux-arm64.result }}
+          VERIFICATION_PARALLEL_MAC_INTEL_RESULT: ${{ needs.parallel-mac-intel.result }}
+          VERIFICATION_PARALLEL_MAC_ARM64_RESULT: ${{ needs.parallel-mac-arm64.result }}
+          VERIFICATION_PARALLEL_WINDOWS_X64_RESULT: ${{ needs.parallel-windows-x64.result }}
+          VERIFICATION_COMMON_RESULT: ${{ needs.common-gate-component.result }}
+          VERIFICATION_PROOF_RESULT: ${{ needs.proof-component.result }}
+        run: cargo run --locked --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/verification-join-tools" --bin cockpit-hci-formal -- --join-hosted-release-components
+      - name: Retain the joined diagnostic verdict
+        if: always() && !cancelled() && (steps.join.outcome == 'success' || steps.join.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-diagnostic-join-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cockpit-verification-join.json
+          if-no-files-found: ${{ steps.join.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 7

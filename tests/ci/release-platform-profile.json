@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "current": [
+    {
+      "target": "aarch64-apple-darwin",
+      "os": "macos",
+      "architecture": "arm64",
+      "runnerImage": "macos-26",
+      "extension": "tar.gz",
+      "helperArtifact": "macos-arm64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "os": "linux",
+      "architecture": "arm64",
+      "runnerImage": "ubuntu-24.04-arm",
+      "extension": "tar.gz",
+      "helperArtifact": "ubuntu-arm64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "os": "macos",
+      "architecture": "x86_64",
+      "runnerImage": "macos-26-intel",
+      "extension": "tar.gz",
+      "helperArtifact": "macos-x86_64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "os": "windows",
+      "architecture": "x86_64",
+      "runnerImage": "windows-2025",
+      "extension": "zip",
+      "helperArtifact": "windows-x86_64",
+      "helperBinary": "cockpit-release.exe"
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "os": "linux",
+      "architecture": "x86_64",
+      "runnerImage": "ubuntu-24.04",
+      "extension": "tar.gz",
+      "helperArtifact": "ubuntu-x86_64",
+      "helperBinary": "cockpit-release"
+    }
+  ],
+  "historicalThrough": "2.0.0",
+  "historicalRunnerImages": [
+    {
+      "target": "aarch64-apple-darwin",
+      "os": "macos",
+      "architecture": "arm64",
+      "runnerImage": "macos-15",
+      "extension": "tar.gz",
+      "helperArtifact": "macos-arm64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "os": "linux",
+      "architecture": "arm64",
+      "runnerImage": "ubuntu-24.04-arm",
+      "extension": "tar.gz",
+      "helperArtifact": "ubuntu-arm64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "os": "macos",
+      "architecture": "x86_64",
+      "runnerImage": "macos-15-intel",
+      "extension": "tar.gz",
+      "helperArtifact": "macos-x86_64",
+      "helperBinary": "cockpit-release"
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "os": "windows",
+      "architecture": "x86_64",
+      "runnerImage": "windows-2025",
+      "extension": "zip",
+      "helperArtifact": "windows-x86_64",
+      "helperBinary": "cockpit-release.exe"
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "os": "linux",
+      "architecture": "x86_64",
+      "runnerImage": "ubuntu-24.04",
+      "extension": "tar.gz",
+      "helperArtifact": "ubuntu-x86_64",
+      "helperBinary": "cockpit-release"
+    }
+  ],
+  "evidenceNames": {
+    "nativePreflight": "release-native-preflight-${{ github.run_attempt }}",
+    "nativeResult": "release-native-${{ github.run_attempt }}-${{ matrix.target }}",
+    "nativeDiagnostics": "release-native-diagnostics-${{ github.run_attempt }}-${{ matrix.target }}"
+  },
+  "budgets": {
+    "buildMacMinutes": 145,
+    "buildLinuxMinutes": 100,
+    "buildWindowsMinutes": 85,
+    "nativeDefaultJobMinutes": 240,
+    "nativeDefaultStepMinutes": 210,
+    "nativeIntelJobMinutes": 310,
+    "nativeIntelStepMinutes": 270,
+    "homebrewSmokeMinutes": 75,
+    "workspaceDefaultOwnerSeconds": 7200,
+    "workspaceIntelOwnerSeconds": 9000,
+    "releaseWorkspaceWorkers": 3,
+    "ordinaryPublicWorkers": 3,
+    "ordinaryDefaultWorkers": 2
+  }
+}

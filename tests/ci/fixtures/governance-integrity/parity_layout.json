@@ -1,0 +1,62 @@
+{
+  "locales": [
+    {
+      "documentSuffix": "",
+      "currentStatus": "Implemented",
+      "historicalStatus": "Legacy",
+      "pendingStatus": "In progress",
+      "referenceSeparator": "; ",
+      "parityPath": "docs/reference/reference-parity.md"
+    },
+    {
+      "documentSuffix": ".zh-CN",
+      "currentStatus": "已实现",
+      "historicalStatus": "历史",
+      "pendingStatus": "进行中",
+      "referenceSeparator": "；",
+      "parityPath": "docs/reference/reference-parity.zh-CN.md"
+    },
+    {
+      "documentSuffix": ".ja",
+      "currentStatus": "Implemented",
+      "historicalStatus": "Legacy",
+      "pendingStatus": "In progress",
+      "referenceSeparator": "；",
+      "parityPath": "docs/reference/reference-parity.ja.md"
+    }
+  ],
+  "workItemDocument": [
+    "---",
+    "title: {workItemId}",
+    "workItemId: {workItemId}",
+    "status: {status}",
+    "lastVerifiedBy: {workItemId}",
+    "authority: canonical",
+    "---",
+    "",
+    "# {workItemId}",
+    "",
+    "Fixture Work Item documentation.",
+    ""
+  ],
+  "registrySeed": {
+    "entries": [],
+    "schemaVersion": 1
+  },
+  "currentClassifications": [
+    "current_release",
+    "current_archive_timestamp"
+  ],
+  "defaultClassification": "current_release",
+  "defaultTerminalDecision": "close",
+  "documentStatuses": {
+    "close": "implemented",
+    "finalize": "implemented",
+    "recovery": "recovered"
+  },
+  "evidenceReference": ".ai/evidence/{workItemId}.verification.json",
+  "decisionReference": ".ai/decisions/{workItemId}.{decision}.json",
+  "historicalEvidence": "historical evidence intentionally exempt",
+  "historicalDecision": "historical decision intentionally exempt",
+  "parityRow": "| {shortId} — fixture | {status} | `{evidence}`{separator}`{decision}` |"
+}

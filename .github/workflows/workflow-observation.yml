@@ -1,0 +1,39 @@
+name: Observed CI and Release timings
+
+on:
+  workflow_run:
+    workflows:
+      - ai-cockpit quality
+      - ai-cockpit release evidence
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  observe-workflow-attempt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.1
+      - name: Observe all jobs and steps in the completed attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OBSERVED_WORKFLOW_RUN: ${{ github.event.workflow_run.id }}
+          OBSERVED_WORKFLOW_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          OBSERVED_WORKFLOW_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-workflow-observation
+      - name: Retain the observation without affecting the monitored run
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workflow-observation-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: target/workflow-observation/attempt.json
+          if-no-files-found: error
+          retention-days: 7

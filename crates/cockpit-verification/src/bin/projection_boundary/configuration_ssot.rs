@@ -1,0 +1,467 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fs, path::Path};
+use syn::visit::Visit;
+
+pub(super) const INVENTORY: &str = "tests/ci/configuration-reference-inventory.json";
+const GUARD: &str = "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Reference {
+    pub path: String,
+    pub family: String,
+    pub occurrences: usize,
+    pub sha256: String,
+}
+
+fn token(line: &str, prefix: &str) -> bool {
+    line.split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.')))
+        .any(|part| {
+            part.strip_prefix(prefix).is_some_and(|tail| {
+                tail.starts_with(|ch: char| ch.is_ascii_digit()) || tail == "latest"
+            })
+        })
+}
+
+fn selected(line: &str) -> Vec<&'static str> {
+    let mut families = Vec::new();
+    if ["macos-", "ubuntu-", "windows-"]
+        .iter()
+        .any(|prefix| token(line, prefix))
+    {
+        families.push("runner configuration");
+    }
+    if [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+    ]
+    .iter()
+    .any(|value| line.contains(value))
+    {
+        families.push("platform target");
+    }
+    if line.contains("toolchain:")
+        || line.contains("rust-version")
+        || line.contains("RUSTUP_TOOLCHAIN")
+        || line.starts_with("channel = ")
+        || line.contains("1.100.1")
+    {
+        families.push("toolchain");
+    }
+    if line.contains("uses:")
+        || [
+            "actions/checkout@",
+            "actions/upload-artifact@",
+            "actions/download-artifact@",
+            "actions/attest-build-provenance@",
+            "anchore/sbom-action@",
+            "softprops/action-gh-release@",
+            "dtolnay/rust-toolchain@",
+        ]
+        .iter()
+        .any(|value| line.contains(value))
+    {
+        families.push("action pin");
+    }
+    if line.contains("timeout-minutes")
+        || (line.contains("900") && {
+            let lower = line.to_ascii_lowercase();
+            ["timeout", "budget", "deadline", "duration"]
+                .iter()
+                .any(|value| lower.contains(value))
+        })
+    {
+        families.push("time budget");
+    }
+    if [
+        "WORKSPACE_TEST_WORKERS",
+        "WORKSPACE_TEST_THREADS",
+        "CARGO_INCREMENTAL",
+    ]
+    .iter()
+    .any(|value| line.contains(value))
+    {
+        families.push("execution resources");
+    }
+    if [
+        "core.autocrlf",
+        "RUNNER_TEMP",
+        "TMPDIR",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_ALLOW_PROTOCOL",
+        "GIT_TERMINAL_PROMPT",
+        "GIT_NO_LAZY_FETCH",
+        "GIT_OPTIONAL_LOCKS",
+        "core.fsmonitor",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+    ]
+    .iter()
+    .any(|value| line.contains(value))
+    {
+        families.push("Git and temporary environment");
+    }
+    if [
+        "release-native-",
+        "helper_artifact",
+        "runnerImage",
+        "runner_image",
+        "helper_binary",
+        "cockpit-release-tool-",
+    ]
+    .iter()
+    .any(|value| line.contains(value))
+    {
+        families.push("artifact and evidence binding");
+    }
+    families
+}
+
+fn runner_literal(text: &str) -> bool {
+    ["macos-", "ubuntu-", "windows-"]
+        .iter()
+        .any(|prefix| token(text, prefix))
+}
+
+struct RunnerDeclarations {
+    found: Option<String>,
+    pin_owner: bool,
+}
+
+fn competing_literal(text: &str) -> bool {
+    if runner_literal(text) {
+        return true;
+    }
+    let known = [
+        "actions/checkout",
+        "actions/upload-artifact",
+        "actions/download-artifact",
+        "actions/attest-build-provenance",
+        "anchore/sbom-action",
+        "softprops/action-gh-release",
+        "dtolnay/rust-toolchain",
+    ];
+    known.iter().any(|action| {
+        cockpit_verification::action_runtime_policy::approved_action_reference(action).is_some_and(
+            |reference| {
+                let sha = reference.split_once('@').expect("registered pin").1;
+                text.contains(&reference) || text == sha
+            },
+        )
+    }) || text == cockpit_verification::workflow_structure::workflow_profile::rust_channel()
+}
+
+fn test_only(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("test")
+            || (attr.path().is_ident("cfg")
+                && attr
+                    .parse_args::<syn::Ident>()
+                    .is_ok_and(|name| name == "test"))
+    })
+}
+
+impl<'ast> Visit<'ast> for RunnerDeclarations {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = call.func.as_ref() {
+            let names = path
+                .path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>();
+            if names == ["Check", "Forbid"]
+                && call.args.len() == 2
+                && let Some(syn::Expr::Call(pattern)) = call.args.first()
+                && let syn::Expr::Path(path) = pattern.func.as_ref()
+            {
+                let names = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect::<Vec<_>>();
+                let retired = |expression: &syn::Expr| matches!(expression, syn::Expr::Lit(literal) if matches!(&literal.lit, syn::Lit::Str(text) if ["ubuntu-latest", "windows-latest", "macos-13", "macos-14"].contains(&text.value().as_str())));
+                let explicit_negative = if names == ["LinePattern", "Contains"] {
+                    pattern.args.len() == 1 && pattern.args.first().is_some_and(retired)
+                } else if names == ["LinePattern", "Any"] {
+                    matches!(pattern.args.first(), Some(syn::Expr::Reference(reference)) if matches!(reference.expr.as_ref(), syn::Expr::Array(array) if array.elems.iter().all(retired)))
+                } else {
+                    false
+                };
+                if explicit_negative {
+                    self.visit_expr(&call.args[1]);
+                    return;
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if !(self.pin_owner && item.ident == "ACTIONS") {
+            syn::visit::visit_item_const(self, item);
+        }
+    }
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if !test_only(&item.attrs) {
+            syn::visit::visit_item_mod(self, item);
+        }
+    }
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if !test_only(&item.attrs) {
+            syn::visit::visit_item_fn(self, item);
+        }
+    }
+    fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
+        if competing_literal(&lit.value()) {
+            self.found = Some(lit.value());
+        }
+    }
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        fn inspect(tokens: proc_macro2::TokenStream, found: &mut Option<String>) {
+            for token in tokens {
+                match token {
+                    proc_macro2::TokenTree::Group(group) => inspect(group.stream(), found),
+                    proc_macro2::TokenTree::Literal(literal) => {
+                        if let Ok(text) = syn::parse2::<syn::LitStr>(
+                            proc_macro2::TokenTree::Literal(literal).into(),
+                        ) && competing_literal(&text.value())
+                        {
+                            *found = Some(text.value());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        inspect(item.tokens.clone(), &mut self.found);
+    }
+}
+
+fn reject_competing_runner(root: &Path, path: &str) -> Result<(), String> {
+    if !path.ends_with(".rs") || (path.starts_with("crates/") && path.contains("/tests/")) {
+        return Ok(());
+    }
+    let source = super::read(root, path)?;
+    let file = syn::parse_file(&source).map_err(|e| format!("{path}: {e}"))?;
+    let mut visitor = RunnerDeclarations {
+        found: None,
+        pin_owner: path == "crates/cockpit-verification/src/action_runtime_policy.rs",
+    };
+    visitor.visit_file(&file);
+    if let Some(literal) = visitor.found {
+        return Err(format!(
+            "{path}: competing runner configuration literal {literal:?}; use the registered profile"
+        ));
+    }
+    Ok(())
+}
+
+fn collect(root: &Path, dir: &Path, output: &mut Vec<Reference>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|e| e.to_string())?
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if entry.file_name() == ".git"
+            || entry.file_name() == "target"
+            || entry.file_name() == "node_modules"
+        {
+            continue;
+        }
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            collect(root, &path, output)?;
+            continue;
+        }
+        if relative == INVENTORY
+            || relative == GUARD
+            || !matches!(
+                path.extension().and_then(|part| part.to_str()),
+                Some("rs" | "yml" | "yaml" | "toml" | "json" | "sh" | "ps1" | "py")
+            )
+        {
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(format!(
+                "{relative}: configuration source is not a regular file"
+            ));
+        }
+        let exact_review_evidence_file = relative
+            .strip_prefix("tests/ci/formal-proof-review/")
+            .is_some_and(|name| !name.contains('/') && name.ends_with(".json"));
+        if exact_review_evidence_file {
+            continue;
+        }
+        let exact_budget_owner = matches!(
+            relative.as_str(),
+            "crates/cockpit-protocol/src/verification_timeout_rule.rs"
+                | "tests/ci/hci_formal_budget.rs"
+        );
+        let source = fs::read_to_string(&path).map_err(|e| format!("{relative}: {e}"))?;
+        let mut lines = BTreeMap::<&str, Vec<&str>>::new();
+        for line in source.lines().map(str::trim) {
+            let mut families = selected(line);
+            if exact_budget_owner && !line.is_empty() && !families.contains(&"time budget") {
+                families.push("time budget");
+            }
+            for family in families {
+                lines.entry(family).or_default().push(line);
+            }
+        }
+        for (family, mut matches) in lines {
+            matches.sort_unstable();
+            let mut hasher = Sha256::new();
+            for line in &matches {
+                hasher.update(line.as_bytes());
+                hasher.update(b"\n");
+            }
+            output.push(Reference {
+                path: relative.clone(),
+                family: family.into(),
+                occurrences: matches.len(),
+                sha256: format!("{:x}", hasher.finalize()),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn snapshot(root: &Path) -> Result<Vec<Reference>, String> {
+    let mut observed = Vec::new();
+    collect(root, root, &mut observed)?;
+    observed.sort_by(|left, right| (&left.path, &left.family).cmp(&(&right.path, &right.family)));
+    Ok(observed)
+}
+
+pub(super) fn validate(root: &Path) -> Result<(), String> {
+    validate_except(root, &[])
+}
+
+pub(super) fn validate_except(root: &Path, ignored: &[&str]) -> Result<(), String> {
+    let registered: Vec<Reference> = serde_json::from_str(&super::read(root, INVENTORY)?)
+        .map_err(|error| format!("{INVENTORY}: {error}"))?;
+    let mut expected = BTreeMap::new();
+    for reference in registered {
+        if ignored.contains(&reference.path.as_str()) {
+            continue;
+        }
+        let key = (reference.path.clone(), reference.family.clone());
+        if reference.occurrences == 0 || expected.insert(key, reference).is_some() {
+            return Err(format!("{INVENTORY}: invalid or duplicate reference"));
+        }
+    }
+    let mut checked = std::collections::BTreeSet::new();
+    for reference in snapshot(root)? {
+        if ignored.contains(&reference.path.as_str()) {
+            continue;
+        }
+        if matches!(
+            reference.family.as_str(),
+            "runner configuration" | "action pin" | "toolchain"
+        ) && checked.insert(reference.path.clone())
+        {
+            reject_competing_runner(root, &reference.path)?;
+        }
+        let key = (reference.path.clone(), reference.family.clone());
+        if expected.remove(&key).as_ref() != Some(&reference) {
+            return Err(format!(
+                "{}: competing {} or unregistered projection drift",
+                reference.path, reference.family
+            ));
+        }
+    }
+    if let Some(((path, family), _)) = expected.first_key_value() {
+        return Err(format!("{path}: missing registered {family} projection"));
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_projections(root: &Path, paths: &[&str]) -> Result<(), String> {
+    validate_except(root, paths)?;
+    let mut entries = Vec::<Reference>::from_iter(
+        serde_json::from_str::<Vec<Reference>>(&super::read(root, INVENTORY)?)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|entry| !paths.contains(&entry.path.as_str())),
+    );
+    entries.extend(
+        snapshot(root)?
+            .into_iter()
+            .filter(|entry| paths.contains(&entry.path.as_str())),
+    );
+    entries.sort_by(|left, right| (&left.path, &left.family).cmp(&(&right.path, &right.family)));
+    let lines = entries
+        .iter()
+        .map(|entry| serde_json::to_string(entry).map(|line| format!("  {line}")))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    fs::write(
+        root.join(INVENTORY),
+        format!("[\n{}\n]\n", lines.join(",\n")),
+    )
+    .map_err(|error| error.to_string())?;
+    validate(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_ledger_is_not_configuration_and_budget_owners_are_exactly_bound() {
+        let repo = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "tests/ci/formal-proof-review/cockpit-core.json",
+                "{\"finding\":\"timeout 900 and toolchain: 1.100.1\"}",
+            ),
+            (
+                "tests/ci/formal-proof-review/example.rs",
+                "const TEST_TIMEOUT: u64 = 900;",
+            ),
+            (
+                "crates/cockpit-protocol/src/verification_timeout_rule.rs",
+                "macro_rules! limit { () => { 900_u64 }; }",
+            ),
+            (
+                "tests/ci/hci_formal_budget.rs",
+                "pub const fn formal_budget() -> u64 { 900 }",
+            ),
+        ];
+        for (path, source) in files {
+            let target = repo.path().join(path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, source).unwrap();
+        }
+        let actual = snapshot(repo.path()).unwrap();
+        assert!(
+            !actual
+                .iter()
+                .any(|entry| entry.path.ends_with("cockpit-core.json"))
+        );
+        for path in [files[1].0, files[2].0, files[3].0] {
+            assert!(
+                actual
+                    .iter()
+                    .any(|entry| entry.path == path && entry.family == "time budget"),
+                "{path}"
+            );
+        }
+        let path = repo.path().join(files[2].0);
+        fs::write(path, files[2].1.replace("900_u64", "901_u64")).unwrap();
+        assert_ne!(actual, snapshot(repo.path()).unwrap());
+    }
+}

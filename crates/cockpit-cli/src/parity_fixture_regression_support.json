@@ -1,0 +1,84 @@
+{
+  "files": {
+    ".ai/decisions/WI-900-release-v9-9-9.close.json": {
+      "decisionState": "confirmed",
+      "humanDecision": "approved",
+      "repositoryId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "closed",
+      "structuredDecision": {
+        "actor": "fixture-human",
+        "authoritySource": "fixture-policy",
+        "decidedAt": "2026-03-01T00:00:00Z",
+        "decision": "approved",
+        "evidenceRefs": [
+          ".ai/evidence/WI-900-release-v9-9-9.verification.json"
+        ],
+        "policyRefs": [
+          "fixture-policy"
+        ],
+        "reason": "Fixture close decision.",
+        "resumeCondition": "None."
+      },
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    ".ai/evidence/WI-900-release-v9-9-9.verification.json": {
+      "passed": true,
+      "repositoryId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "runtimeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "runtimeVersion": "0.2.23",
+      "state": "verified",
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    ".ai/project.json": {
+      "repositoryId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    ".ai/work-items/archive/WI-900-release-v9-9-9.archive.json": {
+      "createdAt": "2026-03-01T00:00:00Z",
+      "files": {
+        "contractDigest": "sha256:9cc3c95f1efb104753c8d0037267b16904744c6d73ce541ae981174d0e3ee6cf",
+        "outcomeDigest": "sha256:af34246cde0bbefbdcd2df7fc4f51423e697d84d5ba312068a55db56d5b58edf",
+        "summaryDigest": "sha256:8d59cc9d6e5542712a7da7c26b0619d088af38b879d4266b611acfa12a15ef67"
+      },
+      "state": "archived",
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    ".ai/work-items/archive/WI-900-release-v9-9-9.contract.json": {
+      "baseRevision": "2222222222222222222222222222222222222222",
+      "createdAt": "2026-02-01T00:00:00Z",
+      "repositoryId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    ".ai/work-items/archive/WI-900-release-v9-9-9.outcome.json": {
+      "decisionState": "green",
+      "state": "finish_ready",
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    ".ai/work-items/archive/WI-900-release-v9-9-9.summary.json": {
+      "workItemId": "WI-900-release-v9-9-9"
+    },
+    "cargo-metadata.json": {
+      "packages": [
+        {
+          "name": "fixture-package",
+          "source": null,
+          "version": "9.9.9"
+        }
+      ]
+    }
+  },
+  "purpose": "synthetic-test-only",
+  "spec": {
+    "currentRelease": "9.9.9",
+    "workItems": [
+      {
+        "classification": "current_release",
+        "id": "WI-900-release-v9-9-9"
+      },
+      {
+        "classification": "historical",
+        "id": "WI-100-release-v1-0-0"
+      }
+    ]
+  },
+  "withoutEvidence": ".ai/evidence/WI-900-release-v9-9-9.verification.json"
+}

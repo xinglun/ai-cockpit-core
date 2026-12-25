@@ -1,0 +1,36 @@
+name: Verify governance reachability
+description: Check the selected source with the pinned Verus toolchain and native test evidence
+inputs:
+  source-directory:
+    description: Path to the source checkout tested by the current gate job
+    required: true
+  tested-revision:
+    description: Full Git commit checked out by the current gate job
+    required: true
+  route:
+    description: Native gate route name, either quality or release
+    required: true
+  review-admission-sha256:
+    description: Exact successful independently pinned proof review receipt SHA-256
+    required: true
+  trust-manifest-sha256:
+    description: Independently supplied immutable trust package manifest SHA-256
+    required: true
+  transport-binding-sha256:
+    description: Exact independently pinned external artifact transport binding SHA-256
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify the same source and check mandatory proof and test coverage
+      shell: bash
+      env:
+        HCI_SOURCE: ${{ inputs.source-directory }}
+        HCI_REVISION: ${{ inputs.tested-revision }}
+        CARGO_PROFILE_DEV_DEBUG: '0'
+        CARGO_PROFILE_TEST_DEBUG: '0'
+        HCI_ROUTE: ${{ inputs.route }}
+        HCI_REVIEW_ADMISSION_SHA256: ${{ inputs.review-admission-sha256 }}
+        HCI_TRUST_MANIFEST_SHA256: ${{ inputs.trust-manifest-sha256 }}
+        HCI_EXPECTED_TRANSPORT_SHA256: ${{ inputs.transport-binding-sha256 }}
+      run: cargo run --locked --manifest-path "$GITHUB_ACTION_PATH/../../../tests/ci/gate-plan-artifact/Cargo.toml" --bin cockpit-hci-formal -- "$HCI_SOURCE" "$HCI_REVISION" "$HCI_ROUTE"
