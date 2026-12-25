@@ -839,6 +839,9 @@ pub fn plan_repository_verification(
             "1".into(),
         ]
     };
+    // Every partitioned request runs the source program, so one pinned identity
+    // gives the manifest the same command environment that execution uses.
+    let manifest_identity = resolved_executable_identity(&root, &request.program);
     let coverage_manifest = cockpit_verification::VerificationCoverageManifest {
         schema_version: cockpit_verification::VERIFICATION_COVERAGE_MANIFEST_SCHEMA_VERSION,
         source_program: request.program.clone(),
@@ -852,11 +855,16 @@ pub fn plan_repository_verification(
         command_digests: requests
             .iter()
             .map(|request| {
-                build_repository_verification_command(
+                execution_context::with_identity_environment(
+                    build_repository_verification_command(
+                        &root,
+                        request,
+                        None,
+                        cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    ),
                     &root,
                     request,
-                    None,
-                    cockpit_verification::VerificationReusePolicy::NeverReuse,
+                    manifest_identity.as_ref(),
                 )
                 .command_digest()
             })
