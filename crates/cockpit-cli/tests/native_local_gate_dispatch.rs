@@ -584,7 +584,9 @@ fn run_development_with_path(
     match mode {
         DevelopmentMode::Default => {}
         DevelopmentMode::Hosted => {
-            command.env("GITHUB_ACTIONS", "true");
+            command
+                .env("GITHUB_ACTIONS", "true")
+                .env("RUNNER_TEMP", runner_temp.path());
         }
         DevelopmentMode::HostedDraft => {
             command
