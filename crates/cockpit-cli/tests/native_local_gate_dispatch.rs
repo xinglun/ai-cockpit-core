@@ -579,20 +579,20 @@ fn run_development_with_path(
     }
     clear_governance_hosted_context(&mut command);
     local_test_environment::isolate(&mut command);
-    // Hosted runners always provide this directory.
-    let runner_temp = tempfile::tempdir().expect("hosted runner temporary directory");
+    // Hosted runners always provide RUNNER_TEMP, and their test fixtures live in it.
+    let runner_temp = std::env::temp_dir();
     match mode {
         DevelopmentMode::Default => {}
         DevelopmentMode::Hosted => {
             command
                 .env("GITHUB_ACTIONS", "true")
-                .env("RUNNER_TEMP", runner_temp.path());
+                .env("RUNNER_TEMP", &runner_temp);
         }
         DevelopmentMode::HostedDraft => {
             command
                 .env("GITHUB_ACTIONS", "true")
                 .env("GITHUB_EVENT_NAME", "pull_request")
-                .env("RUNNER_TEMP", runner_temp.path());
+                .env("RUNNER_TEMP", &runner_temp);
         }
     }
     let fixture_tools = root.path().join("target/local-tools");
