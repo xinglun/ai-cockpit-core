@@ -400,6 +400,8 @@ Agent は次の順序で capability を発見します。repository-bound の st
 - `verify --command <program> --args <comma-separated>` は explicit command を常に fresh に実行します。
   `--work-item <id>` は receipt を記録しますが、検出された Cargo/npm command は dynamic な
   profile-authorized path を使い、explicit custom command は常に fresh です。
+  Contract に検証コマンドが宣言されている場合は、宣言順の完全な一覧だけを受け付けます。
+  宣言がない場合は explicit command を実行し、receipt を記録します。
 - `verify --timeout-seconds <n>` は `1..=900` 秒の有限 timeout を使います。省略時は
   Cargo の `test` でパッケージを選択すると 600 秒です。Cargo の `--` より前の
   `-p name`、`-pname`、`-p=name`、`--package name`、`--package=name` は同じ扱いで、

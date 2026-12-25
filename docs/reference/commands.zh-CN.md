@@ -374,6 +374,7 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
 
 - `verify --command <program> --args <comma-separated>` 执行显式命令且总是 fresh；`--work-item <id>`
   记录该 Work Item 的 receipt，但检测到的 Cargo/npm 命令使用动态的 profile-authorized 路径，显式自定义命令仍总是 fresh。
+  Contract 声明了验证命令时，只接受按声明顺序给出的完整清单；未声明任何命令时，执行显式命令并记录 receipt。
 - `verify --timeout-seconds <n>` 使用 `1..=900` 秒的有限 timeout。省略该参数保持
   对 Cargo `test` 按包选择时，默认值为 600 秒。在 Cargo 的 `--` 分隔符之前，
   `-p name`、`-pname`、`-p=name`、`--package name` 和 `--package=name` 等价。

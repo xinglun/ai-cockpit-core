@@ -737,6 +737,9 @@ review when the returned state is yellow, red, unknown, or not ready.
   and is always fresh. `--work-item <id>` records the receipt for that Work Item;
   its detected Cargo/npm command uses the dynamic profile-authorized path, while
   an explicit custom command remains fresh.
+  A Contract with declared verification commands admits only that complete
+  inventory in its declared order. A Contract that declares none admits the
+  explicit command and records its receipt.
 - `verify --timeout-seconds <n>` uses a finite timeout in the inclusive range
   `1..=900` seconds. With no override, a Cargo test node with a package
   selector uses 600 seconds. Package selectors such as `-p name`, `-pname`,
