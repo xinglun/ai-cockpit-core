@@ -93,6 +93,10 @@ fn main() {
         "{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
+    // The first execution of a freshly built binary can outlast the provider
+    // observation budget on macOS; run it once with arguments it rejects.
+    let warmed = Command::new(&stub).output().unwrap();
+    assert_eq!(warmed.status.code(), Some(3));
     let fixture_path = std::env::join_paths(
         std::iter::once(stub_bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
