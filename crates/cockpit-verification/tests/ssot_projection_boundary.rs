@@ -169,7 +169,10 @@ fn copy_tree(fixture: &Path, directory: &Path) {
         let relative = directory.join(entry.file_name());
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
-            copy_tree(fixture, &relative);
+            // Build output is not source and can be hundreds of megabytes.
+            if entry.file_name() != "target" {
+                copy_tree(fixture, &relative);
+            }
         } else if kind.is_file() {
             copy(fixture, relative.to_str().unwrap());
         }
@@ -183,13 +186,16 @@ fn dependency_boundary_rejects_concrete_io_added_to_existing_protocol_rules() {
         copy(fixture.path(), file);
     }
     copy_tree(fixture.path(), Path::new("crates"));
+    copy_tree(fixture.path(), Path::new("tests/ci"));
+    // A child of the rules module keeps the source-bound parent file intact, so
+    // the dependency rule itself has to reject the concrete effect.
     let rules = fixture
         .path()
-        .join("crates/cockpit-protocol/src/superseded_review.rs");
-    let original = fs::read_to_string(&rules).unwrap();
+        .join("crates/cockpit-protocol/src/superseded_review");
+    fs::create_dir_all(&rules).unwrap();
     fs::write(
-        rules,
-        format!("{original}\nfn competing_adapter() {{ let _ = std::fs::read(\"receipt\"); }}\n"),
+        rules.join("competing_adapter.rs"),
+        "fn competing_adapter() { let _ = std::fs::read(\"receipt\"); }\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_cockpit-projection-boundary"))
