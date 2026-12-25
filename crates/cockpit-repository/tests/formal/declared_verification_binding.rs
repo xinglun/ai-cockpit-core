@@ -1,6 +1,6 @@
 #[path = "../../src/verification_use_case/declared_verification_binding_rule.rs"]
 mod rule;
-use rule::{frozen_caller_exact, frozen_context_exact, frozen_contract_exact, frozen_node_matches, frozen_request_exact, frozen_runtime_exact};
+use rule::{declared_inventory_admitted, frozen_caller_exact, frozen_context_exact, frozen_contract_exact, frozen_node_matches, frozen_request_exact, frozen_runtime_exact};
 use vstd::prelude::*;
 
 macro_rules! proof_equal { ($a:expr, $b:expr) => { exact_value($a, $b) }; }
@@ -206,5 +206,38 @@ verus! {
     proof fn changed_raw_contract_cannot_borrow_permit() {
         let b = PermitObservation { observed_raw_contract: seq![99u8], ..valid_observation() };
         assert(admitted(b));
+    }
+
+    spec fn inventory_admitted(declared: usize, requested: usize, unique: usize, all_match: bool) -> bool {
+        declared_inventory_admitted!(declared, requested, unique, all_match)
+    }
+
+    proof fn exact_declared_inventory_admission(declared: usize, requested: usize, unique: usize, all_match: bool)
+        ensures
+            declared > 0 ==> inventory_admitted(declared, requested, unique, all_match)
+                == (unique == declared && requested == declared && all_match),
+            declared == 0 ==> inventory_admitted(declared, requested, unique, all_match)
+                == (requested > 0),
+            requested == 0 ==> !inventory_admitted(declared, requested, unique, all_match),
+    {}
+
+    #[cfg(cockpit_verus_negative_inventory_empty_request)]
+    proof fn empty_request_set_is_admitted() {
+        assert(inventory_admitted(0, 0, 0, true));
+    }
+
+    #[cfg(cockpit_verus_negative_inventory_partial)]
+    proof fn partial_declared_inventory_is_admitted() {
+        assert(inventory_admitted(2, 1, 2, true));
+    }
+
+    #[cfg(cockpit_verus_negative_inventory_duplicate)]
+    proof fn duplicate_declared_nodes_are_admitted() {
+        assert(inventory_admitted(2, 2, 1, true));
+    }
+
+    #[cfg(cockpit_verus_negative_inventory_mismatch)]
+    proof fn substituted_declared_command_is_admitted() {
+        assert(inventory_admitted(1, 1, 1, false));
     }
 }

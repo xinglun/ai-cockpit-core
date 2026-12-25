@@ -29,5 +29,8 @@ const INPUTS: &[&str] = &[
     "crates/cockpit-cli/tests/verify.rs",
     "crates/cockpit-verification/tests/diagnostic_summary.rs",
 ];
-pub(super) const ENTRY: (&str, &ProofRegistration, &[&str]) =
-    ("declaredVerificationBinding", &DECLARED_VERIFICATION_BINDING, INPUTS);
+pub(super) const ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "declaredVerificationBinding",
+    &DECLARED_VERIFICATION_BINDING,
+    INPUTS,
+);

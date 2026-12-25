@@ -999,7 +999,11 @@ fn project_rule_candidate_certificate_binds_its_shared_kernel() {
         "crates/cockpit-core/src/governance/project_rule_draft/candidate_certificate_rule.rs";
     assert_eq!(
         keys(Route::Quality, Some(&[kernel])),
-        ["objectExecutionDecision", "objectScopePolicy", "projectRuleCandidateCertificate"]
+        [
+            "objectExecutionDecision",
+            "objectScopePolicy",
+            "projectRuleCandidateCertificate"
+        ]
     );
     assert!(BOUND_FILES.contains(&kernel));
 }

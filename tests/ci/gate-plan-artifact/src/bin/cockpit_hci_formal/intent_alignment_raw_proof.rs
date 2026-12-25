@@ -13,8 +13,5 @@ const INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/intent_alignment_raw.rs",
     "crates/cockpit-repository/tests/common/intent_alignment_scalar_model.rs",
 ];
-pub(super) const ENTRY: (&str, &ProofRegistration, &[&str]) = (
-    "intentAlignmentRaw",
-    &INTENT_ALIGNMENT_RAW,
-    INPUTS,
-);
+pub(super) const ENTRY: (&str, &ProofRegistration, &[&str]) =
+    ("intentAlignmentRaw", &INTENT_ALIGNMENT_RAW, INPUTS);

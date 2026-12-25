@@ -40,7 +40,16 @@ fn main() {
                 .unwrap();
         }
         "git" => {
-            assert_eq!(args, ["ls-remote", "origin", "refs/tags/v1.2.3^{}"]);
+            assert_eq!(
+                args,
+                [
+                    "ls-remote",
+                    "origin",
+                    "refs/tags/v1.2.3",
+                    "refs/tags/v1.2.3^{}"
+                ]
+            );
+            println!("{}\trefs/tags/v1.2.3", "b".repeat(40));
             println!("{commit}\trefs/tags/v1.2.3^{{}}");
         }
         "date" => println!("2026-01-01T00:00:00Z"),

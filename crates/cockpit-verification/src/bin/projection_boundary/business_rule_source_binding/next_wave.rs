@@ -143,17 +143,17 @@ pub(super) const BINDINGS: &[Binding] = &[
             "use:ordinary_execution_outcome",
             "mod:ordinary_route_metadata_rule",
         ],
-        digest: "83998306228b3030526ae06cceb8b74d0dc90e05e267f469f5871b7e180b5bee",
+        digest: "13a521ae7925524528d454eda9b354a06779802c4566d2b2e18b19d52698d8b7",
     },
     Binding {
         path: "crates/cockpit-repository/src/verification_use_case/frozen_declared_verification_plan.rs",
         anchors: &["rule"],
-        digest: "88a032a80d73220559bfde5e435d97fe2523cef060ab7e7156ed232391fb5097",
+        digest: "ea3a47d2b920157c878f990444803ad84e56bf18c576cf36988bde36ec81307b",
     },
     Binding {
         path: "crates/cockpit-repository/src/verification_use_case/declared_verification_binding_rule.rs",
         anchors: &["rule"],
-        digest: "54871591789937ae8ed0f2d1f695b379e4ced57eeafb53d806099a21d0b3c141",
+        digest: "591650179b5741bcf08524d4e003a430eded3aa07545142710731a9fec37ceab",
     },
     Binding {
         path: "crates/cockpit-repository/src/repository_facade/verification_execution.rs",
@@ -165,7 +165,7 @@ pub(super) const BINDINGS: &[Binding] = &[
             "fn:attach_ordinary_input_observation",
             "fn:prepare_repository_verification_command_with_frozen",
         ],
-        digest: "e1d073550dd1cc5e8fbd8f5e7581d4cc24b9b6820f00da49d7c71610737b89c6",
+        digest: "c52cbc16a20555ca6d9af0a54bcb27e18dc7ab227e7090edf02caf6368005c2c",
     },
     Binding {
         path: "crates/cockpit-cli/src/dispatch/verification.rs",
@@ -322,7 +322,7 @@ pub(super) const BINDINGS: &[Binding] = &[
             "struct:RepositoryVerificationRun",
             "struct:VerificationRoute",
         ],
-        digest: "7c2af27002ed69fd015241eb7da8ea6c01cddbd035546562fe641cca84557666",
+        digest: "bd1058791dcec1afbfdae31466afc7180543043868e7ffc439fff57468277f2b",
     },
     Binding {
         path: "crates/cockpit-repository/src/collaboration.rs",

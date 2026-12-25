@@ -40,28 +40,28 @@ pub(super) use intake_composition_scope_proofs::{
     COMPOSITION_SCOPE_HANDOFF_INPUTS,
 };
 
-#[path = "work_item_intake_proof.rs"]
-mod work_item_intake_proof;
-#[path = "lower_hex_proof.rs"]
-mod lower_hex_proof;
 #[path = "declared_verification_binding_proof.rs"]
 mod declared_verification_binding_proof;
-#[path = "verification_input_observation_proof.rs"]
-mod verification_input_observation_proof;
-#[path = "verification_relative_reference_lexical_proof.rs"]
-mod verification_relative_reference_lexical_proof;
-#[path = "verification_environment_prefix_proof.rs"]
-mod verification_environment_prefix_proof;
-#[path = "published_predecessor_version_grammar_proof.rs"]
-mod published_predecessor_version_grammar_proof;
 #[path = "intent_alignment_raw_proof.rs"]
 mod intent_alignment_raw_proof;
-#[path = "test_finding_plan_identity_proof.rs"]
-mod test_finding_plan_identity_proof;
+#[path = "lower_hex_proof.rs"]
+mod lower_hex_proof;
 #[path = "ordinary_execution_outcome_proof.rs"]
 mod ordinary_execution_outcome_proof;
 #[path = "ordinary_route_metadata_proof.rs"]
 mod ordinary_route_metadata_proof;
+#[path = "published_predecessor_version_grammar_proof.rs"]
+mod published_predecessor_version_grammar_proof;
+#[path = "test_finding_plan_identity_proof.rs"]
+mod test_finding_plan_identity_proof;
+#[path = "verification_environment_prefix_proof.rs"]
+mod verification_environment_prefix_proof;
+#[path = "verification_input_observation_proof.rs"]
+mod verification_input_observation_proof;
+#[path = "verification_relative_reference_lexical_proof.rs"]
+mod verification_relative_reference_lexical_proof;
+#[path = "work_item_intake_proof.rs"]
+mod work_item_intake_proof;
 
 #[path = "intake_ci_proofs.rs"]
 mod intake_ci_proofs;

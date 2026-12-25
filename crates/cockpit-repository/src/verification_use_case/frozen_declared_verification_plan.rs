@@ -17,6 +17,7 @@ use std::{
 
 #[path = "declared_verification_binding_rule.rs"]
 mod declared_verification_binding_rule;
+pub(super) use declared_verification_binding_rule::declared_inventory_admitted;
 use declared_verification_binding_rule::{
     frozen_caller_exact, frozen_context_exact, frozen_contract_exact, frozen_node_matches,
     frozen_request_exact, frozen_runtime_exact,

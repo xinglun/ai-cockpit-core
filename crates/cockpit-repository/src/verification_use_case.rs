@@ -157,20 +157,18 @@ fn require_complete_declared_command_inventory(
         .enumerate()
         .map(|(index, command)| declared_command_node_id(command, index))
         .collect::<HashSet<_>>();
-    if declared.commands.is_empty() && !requests.is_empty() {
-        return Ok(declared);
-    }
-    if !declared.commands.is_empty()
-        && unique_nodes.len() == declared.commands.len()
-        && requests.len() == declared.commands.len()
-        && requests
+    if frozen_declared_verification_plan::declared_inventory_admitted!(
+        declared.commands.len(),
+        requests.len(),
+        unique_nodes.len(),
+        requests
             .iter()
             .zip(&declared.commands)
             .enumerate()
             .all(|(index, (request, command))| {
                 request_matches_declaration(request, work_item_id, command, index)
             })
-    {
+    ) {
         return Ok(declared);
     }
     Err(state(

@@ -65,7 +65,16 @@ macro_rules! frozen_contract_exact {
     };
 }
 
+// With no declared inventory there is nothing to match, so any non-empty
+// explicit request set is admitted. A declared inventory must be matched whole.
+macro_rules! declared_inventory_admitted {
+    ($declared:expr, $requested:expr, $unique:expr, $all_match:expr) => {
+        ($declared == 0 && $requested > 0)
+            || ($declared > 0 && $unique == $declared && $requested == $declared && $all_match)
+    };
+}
+
 pub(crate) use {
-    frozen_caller_exact, frozen_context_exact, frozen_contract_exact, frozen_node_matches,
-    frozen_request_exact, frozen_runtime_exact,
+    declared_inventory_admitted, frozen_caller_exact, frozen_context_exact, frozen_contract_exact,
+    frozen_node_matches, frozen_request_exact, frozen_runtime_exact,
 };

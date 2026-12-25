@@ -894,6 +894,46 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_inventory_empty_request",
+        "negativeInventoryEmptyRequest",
+        &ProofRegistration {
+            path: declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+            positive: "declared_verification_binding::exact_declared_execution_binding",
+            negative: "declared_verification_binding::empty_request_set_is_admitted",
+            assertion: "assert(inventory_admitted(0, 0, 0, true))",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inventory_partial",
+        "negativeInventoryPartial",
+        &ProofRegistration {
+            path: declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+            positive: "declared_verification_binding::exact_declared_execution_binding",
+            negative: "declared_verification_binding::partial_declared_inventory_is_admitted",
+            assertion: "assert(inventory_admitted(2, 1, 2, true))",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inventory_duplicate",
+        "negativeInventoryDuplicate",
+        &ProofRegistration {
+            path: declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+            positive: "declared_verification_binding::exact_declared_execution_binding",
+            negative: "declared_verification_binding::duplicate_declared_nodes_are_admitted",
+            assertion: "assert(inventory_admitted(2, 2, 1, true))",
+        },
+    ),
+    (
+        "cockpit_verus_negative_inventory_mismatch",
+        "negativeInventoryMismatch",
+        &ProofRegistration {
+            path: declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+            positive: "declared_verification_binding::exact_declared_execution_binding",
+            negative: "declared_verification_binding::substituted_declared_command_is_admitted",
+            assertion: "assert(inventory_admitted(1, 1, 1, false))",
+        },
+    ),
+    (
         "cockpit_verus_negative_dependency_parent_missing_edge",
         "negativeDependencyParentMissingEdge",
         &ProofRegistration {

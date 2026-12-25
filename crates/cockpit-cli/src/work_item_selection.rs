@@ -63,6 +63,7 @@ struct Options {
 
 #[path = "work_item_selection/conflict_handoff.rs"]
 pub(crate) mod conflict_handoff;
+use conflict_handoff::is_work_item;
 
 struct Failure {
     code: String,
@@ -114,17 +115,6 @@ fn is_hex(value: &str, length: usize) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn is_work_item(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("WI-") else {
-        return false;
-    };
-    let mut bytes = rest.bytes();
-    bytes
-        .next()
-        .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 fn is_semver_tag(value: &str) -> bool {
