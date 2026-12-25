@@ -579,6 +579,8 @@ fn run_development_with_path(
     }
     clear_governance_hosted_context(&mut command);
     local_test_environment::isolate(&mut command);
+    // Hosted runners always provide this directory.
+    let runner_temp = tempfile::tempdir().expect("hosted runner temporary directory");
     match mode {
         DevelopmentMode::Default => {}
         DevelopmentMode::Hosted => {
@@ -587,7 +589,8 @@ fn run_development_with_path(
         DevelopmentMode::HostedDraft => {
             command
                 .env("GITHUB_ACTIONS", "true")
-                .env("GITHUB_EVENT_NAME", "pull_request");
+                .env("GITHUB_EVENT_NAME", "pull_request")
+                .env("RUNNER_TEMP", runner_temp.path());
         }
     }
     let fixture_tools = root.path().join("target/local-tools");
