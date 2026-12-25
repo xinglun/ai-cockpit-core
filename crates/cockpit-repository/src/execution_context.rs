@@ -767,11 +767,25 @@ pub(super) fn stage_pinned_executable(
     staging: &Path,
     index: usize,
 ) -> Option<(fs::File, String)> {
-    let original_parent = original.parent()?;
-    let prefix = original_parent.parent()?;
-    let logical_relative = original.strip_prefix(prefix).ok()?;
     let canonical_target = fs::canonicalize(original).ok()?;
+    let install_prefix = original.parent()?.parent()?;
+    let (prefix, logical_relative) = if canonical_target.starts_with(install_prefix) {
+        (
+            install_prefix,
+            original.strip_prefix(install_prefix).ok()?.to_path_buf(),
+        )
+    } else {
+        (
+            canonical_target.parent()?.parent()?,
+            Path::new("cockpit-alias").join(original.file_name()?),
+        )
+    };
     let target_relative = canonical_target.strip_prefix(prefix).ok()?;
+    let mirrored_parent = if prefix == install_prefix {
+        logical_relative.parent()?
+    } else {
+        target_relative.parent()?
+    };
     let component_root = staging.join(format!("component-{index}"));
     let staged_target = component_root.join(target_relative);
     fs::create_dir_all(staged_target.parent()?).ok()?;
@@ -787,7 +801,7 @@ pub(super) fn stage_pinned_executable(
     fs::set_permissions(&staged_target, source.metadata().ok()?.permissions()).ok()?;
     drop(destination);
     let pinned = fs::File::open(&staged_target).ok()?;
-    let staged_logical = component_root.join(logical_relative);
+    let staged_logical = component_root.join(&logical_relative);
     if staged_logical != staged_target {
         fs::create_dir_all(staged_logical.parent()?).ok()?;
         #[cfg(unix)]
@@ -801,7 +815,7 @@ pub(super) fn stage_pinned_executable(
     mirror_relative_runtime_layout(
         prefix,
         &component_root,
-        logical_relative.parent()?,
+        mirrored_parent,
         target_relative.parent()?,
     )?;
     let execution_path = staged_logical.to_string_lossy().into_owned();

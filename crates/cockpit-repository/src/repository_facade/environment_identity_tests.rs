@@ -351,3 +351,25 @@ fn windows_mixed_case_explicit_cargo_target_takes_precedence() {
     );
     assert_eq!(PathBuf::from(&targets[0].1), caller_target);
 }
+
+#[cfg(unix)]
+#[test]
+fn executable_linked_from_outside_its_install_prefix_keeps_a_pinned_identity() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let installed = tempfile::tempdir().expect("install prefix");
+    let linked = tempfile::tempdir().expect("link directory");
+    std::fs::create_dir(installed.path().join("bin")).expect("bin");
+    let target = installed.path().join("bin/real-tool");
+    std::fs::write(&target, b"#!/bin/sh\nexit 0\n").expect("tool");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let alias = linked.path().join("tool");
+    symlink(&target, &alias).expect("alias");
+
+    let identity = crate::execution_context::resolved_executable_identity(
+        linked.path(),
+        alias.to_str().expect("utf-8 alias"),
+    );
+
+    assert!(identity.is_some(), "external alias lost its identity");
+}

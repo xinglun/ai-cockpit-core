@@ -29,14 +29,25 @@ pub(super) fn require(
     let mut negative_matches = Vec::new();
     let scan = |input: ParseStream<'_>| -> syn::Result<Vec<(Ident, Vec<Attribute>, bool)>> {
         let mut functions = Vec::new();
+        let mut attrs = Vec::new();
         while !input.is_empty() {
-            let attrs = input.call(Attribute::parse_outer)?;
+            attrs.extend(input.call(Attribute::parse_outer)?);
             input.parse::<Visibility>()?;
             if input.peek(Ident) {
                 let marker = input.fork().parse::<Ident>()?;
                 if marker == "proof" || marker == "spec" || marker == "exec" {
                     input.parse::<Ident>()?;
+                    attrs.extend(input.call(Attribute::parse_outer)?);
                 }
+            }
+            if !input.peek(Token![fn]) {
+                if input.peek(syn::token::Brace) || input.peek(Token![;]) {
+                    attrs.clear();
+                }
+                if !input.is_empty() {
+                    consume_tree(input)?;
+                }
+                continue;
             }
             input.parse::<Token![fn]>()?;
             let name = input.parse::<Ident>()?;
@@ -54,7 +65,7 @@ pub(super) fn require(
             while !body.is_empty() {
                 consume_tree(&body)?;
             }
-            functions.push((name, attrs, has_body));
+            functions.push((name, std::mem::take(&mut attrs), has_body));
         }
         Ok(functions)
     };

@@ -360,8 +360,8 @@ fn workflow_static_policy_rejects_hosted_report_and_artifact_contract_mutations(
         ),
         (
             ".github/workflows/ci.yml",
-            "CARGO_PROFILE_TEST_DEBUG: '0'",
-            "CARGO_PROFILE_TEST_DEBUG: '0'\n      id-token: write",
+            "CARGO_INCREMENTAL: '0'",
+            "CARGO_INCREMENTAL: '0'\n      id-token: write",
             "quality workflow must not request an OIDC token",
         ),
         (
