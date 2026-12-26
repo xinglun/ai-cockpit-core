@@ -14,6 +14,7 @@ use rule::branch_publication_admission;
 pub enum BranchPublicationRefusal {
     Unauthorized,
     SubjectUnverified,
+    RulesRemoved,
     Rejected,
     RuleDenied,
     BuiltInConflict,
@@ -34,6 +35,9 @@ pub struct BranchPublicationFacts {
     pub subject: Digest,
     pub work_item_authorized: bool,
     pub subject_verified: bool,
+    /// False when the rules file is missing although the development base
+    /// carried it before.
+    pub rules_retained: bool,
     pub rule: ScopeRuleDecision,
     pub approved_exact_subject: bool,
     pub rejected_exact_subject: bool,
@@ -62,6 +66,7 @@ pub fn decide_branch_publication(facts: BranchPublicationFacts) -> BranchPublica
     let step = branch_publication_admission!(
         facts.work_item_authorized,
         facts.subject_verified,
+        facts.rules_retained,
         facts.rule,
         facts.approved_exact_subject,
         facts.rejected_exact_subject

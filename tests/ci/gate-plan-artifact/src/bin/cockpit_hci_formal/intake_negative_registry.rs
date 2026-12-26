@@ -2784,6 +2784,16 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_branch_publication_rules_removed",
+        "negativeBranchPublicationRulesRemoved",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/branch_publication.rs",
+            positive: "branch_publication::a_branch_publication_needs_every_current_condition",
+            negative: "branch_publication::removed_rules_are_not_an_unrestricted_repository",
+            assertion: "assert(step is Admit)",
+        },
+    ),
+    (
         "cockpit_verus_negative_rule_change_unapproved",
         "negativeRuleChangeUnapproved",
         &ProofRegistration {

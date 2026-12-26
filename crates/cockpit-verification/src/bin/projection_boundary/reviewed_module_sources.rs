@@ -662,7 +662,7 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "crates/cockpit-core/src/governance/branch_publication/rule.rs",
         "governance::branch_publication::rule",
         "branch_publication_admission",
-        "db93c4cba7ae71253e818ce7fedb8b7d7b95903a50bc5cc73065a1c2bc90be36",
+        "7e398687478baa37dadb0e169a13660344a06ef0a95f668f4bc5e448fc76f3f1",
     ),
     (
         "crates/cockpit-core/src/governance/protected_host_write/rule.rs",

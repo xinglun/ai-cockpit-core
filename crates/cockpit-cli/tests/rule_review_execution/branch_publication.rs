@@ -252,3 +252,20 @@ fn a_review_rule_waits_for_a_decision_on_the_exact_commit() {
     );
     assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
 }
+
+#[test]
+fn rules_removed_from_the_development_base_do_not_become_unrestricted() {
+    if run_without_fixture_git_config() {
+        return;
+    }
+    let case = Publication::new(SCHEMA_TWO);
+    let primary = case.remote.with_file_name("repo");
+    git(&primary, ["rm", "-q", "--", RULE]);
+    git(&primary, ["commit", "-qm", "remove rules"]);
+    git(&primary, ["push", "-q", "origin", "main"]);
+    git(&primary, ["fetch", "-q", "origin", "main"]);
+    case.checkpoint();
+    case.commit("notes.txt", "first");
+    case.refused_for("project_rules_removed_outside_approval");
+    assert_eq!(case.remote_tip(), None);
+}

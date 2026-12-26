@@ -207,6 +207,39 @@ impl GitRepository {
         Ok(name.starts_with("refs/heads/").then(|| name.to_owned()))
     }
 
+    /// Whether any commit reachable from `commit` changed `path`. A shallow
+    /// history that shows no such commit proves nothing and is an error.
+    pub fn path_in_history_bounded(
+        &self,
+        commit: &str,
+        path: &str,
+        max_output_bytes: usize,
+    ) -> Result<bool, GitError> {
+        if !valid_commit_oid(commit) {
+            return Err(GitError::InvalidRevision(commit.into()));
+        }
+        let history = self.output_bounded(
+            [
+                "--no-replace-objects",
+                "log",
+                "--full-history",
+                "--max-count=1",
+                "--format=%H",
+                commit,
+                "--",
+                path,
+            ],
+            max_output_bytes,
+        )?;
+        let shallow =
+            self.output_bounded(["rev-parse", "--is-shallow-repository"], max_output_bytes)?;
+        let found = !history.stdout.is_empty();
+        if !history.success || !shallow.success || (!found && shallow.stdout != b"false\n") {
+            return Err(GitError::InvalidRevision(commit.into()));
+        }
+        Ok(found)
+    }
+
     /// Every path that differs between two commits, deletions included.
     pub fn all_changed_paths_bounded(
         &self,

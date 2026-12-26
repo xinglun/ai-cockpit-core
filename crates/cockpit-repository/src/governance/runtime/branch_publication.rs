@@ -13,6 +13,7 @@ use super::rule_approval::{
     write_decision_record,
 };
 use crate::governance::assurance_projection::BRANCH_PUBLICATION_ENTRY;
+use crate::governance::project_rule_draft::PROJECT_RULE_DRAFT_PATH;
 use cockpit_core::{
     Digest,
     governance::{
@@ -130,6 +131,7 @@ struct Observed {
     url: String,
     authorized: bool,
     outside_scope: Vec<String>,
+    rules_retained: bool,
     on_rules_branch: bool,
     rule: ScopeRuleDecision,
 }
@@ -238,6 +240,10 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
         })
         .cloned()
         .collect();
+    let rules_retained = rules.is_some()
+        || !git
+            .path_in_history_bounded(base_oid, PROJECT_RULE_DRAFT_PATH, OUTPUT_LIMIT)
+            .map_err(|_| "rule_history_unavailable")?;
     // Asked as a preflight so that a review requirement is reported; the
     // execution-time form treats a required review as already done.
     let rule = evaluate_registered_scope_rule(
@@ -268,6 +274,7 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
         remote: transport.remote,
         url: transport.url,
         outside_scope,
+        rules_retained,
         rule,
         subject,
     })
@@ -286,6 +293,7 @@ fn decide(root: &Path, observed: &Observed) -> Result<BranchPublicationDecision,
         .as_ref()
         .is_some_and(|record| record.state == BranchPublicationState::Rejected);
     Ok(decide_branch_publication(BranchPublicationFacts {
+        rules_retained: observed.rules_retained,
         subject: observed.digest.clone(),
         work_item_authorized: observed.authorized,
         subject_verified: !observed.on_rules_branch && observed.outside_scope.is_empty(),
@@ -304,6 +312,7 @@ fn refusal_reason(refusal: BranchPublicationRefusal, observed: &Observed) -> &'s
         BranchPublicationRefusal::SubjectUnverified => "committed_changes_outside_contract_scope",
         BranchPublicationRefusal::Rejected => "publication_rejected_by_the_responsible_person",
         BranchPublicationRefusal::RuleDenied => "project_rule_denies_publication",
+        BranchPublicationRefusal::RulesRemoved => "project_rules_removed_outside_approval",
         BranchPublicationRefusal::BuiltInConflict => "destination_conflicts_with_built_in_rules",
         BranchPublicationRefusal::RulesUnavailable => "current_rules_unavailable",
     }

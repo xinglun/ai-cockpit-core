@@ -1,9 +1,11 @@
 macro_rules! branch_publication_admission {
-    ($authorized:expr, $subject:expr, $rule:expr, $approved:expr, $rejected:expr) => {
+    ($authorized:expr, $subject:expr, $retained:expr, $rule:expr, $approved:expr, $rejected:expr) => {
         if !$authorized {
             BranchPublicationStep::Refuse(BranchPublicationRefusal::Unauthorized)
         } else if !$subject {
             BranchPublicationStep::Refuse(BranchPublicationRefusal::SubjectUnverified)
+        } else if !$retained {
+            BranchPublicationStep::Refuse(BranchPublicationRefusal::RulesRemoved)
         } else if $rejected {
             BranchPublicationStep::Refuse(BranchPublicationRefusal::Rejected)
         } else {
