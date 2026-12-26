@@ -67,21 +67,27 @@ required jobs and receipts.
 No external service, repository variable or secret is needed. The guardrail
 (`cockpit-guardrail`) compares the tested commit with the last accepted
 baseline recorded under `tests/ci/guardrail/`. Every changed source must be
-named by a change decision whose exact plan a reviewer who did not implement it
-accepted; a changed pure rule needs a Verus proof that compiles that file; a new
-or changed repository gate must pass the admission rule. A release also refuses
-every gate that has not been migrated. The report binds the commit, its tree,
-the gate manifest, the formal specifications and the pinned toolchain, and the
-formal job records its digest.
+named by a change decision that was accepted and committed before the change,
+and that afterwards accepts the exact committed content, by a reviewer who did
+not implement it. The migration ledger is judged the same way, earlier decisions
+are append-only, and a baseline chain cannot be restarted. A changed or removed
+pure rule needs a registered Verus proof; a pure rule is recognised only by its
+file name (`rule.rs`, `*_rule.rs`) or by a proof already compiling it. A new or
+changed repository gate must pass the admission rule, and its declared input is
+checked only as far as the manifest shows something runs that could observe it.
+A release also refuses every gate that has not been migrated. The report binds
+the commit, its tree, the gate manifest, the formal specifications and the
+pinned toolchain, and the formal job records its digest.
 
 Verus runs each registered positive phase and every negative configuration; a
 counterexample is accepted only when it produces the intended assertion at the
 exact source location.
 
-Independence here is a process rule. The records live in the candidate, so
-nothing technically stops an author from writing their own acceptance, and the
-report states `process_only`. These checks do not authenticate a person or
-establish physical Git, filesystem, process or OS facts.
+Independence here is a process rule. The records, the judge and the CI step
+that runs it all come from the candidate, so an author can write their own
+acceptance or weaken the check, and the report states `process_only`. These
+checks do not authenticate a person or establish physical Git, filesystem,
+process or OS facts.
 
 ## Release evidence
 

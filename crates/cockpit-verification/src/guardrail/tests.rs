@@ -47,7 +47,8 @@ fn witness(id: &str, command: &str, obligation: &str) -> Value {
         "q4PhysicalFact":"yes","q5TrustedStructure":"no","q6Neither":"no",
         "obligationId":obligation,
         "inputEvidence":"observed_physical_environment",
-        "subject":"an observed file replacement"}})
+        "subject":"an observed file replacement"},
+        "nativeEvidence":[{"platform":"linux","reason":"real file system"}]})
 }
 
 impl Fixture {
@@ -133,7 +134,7 @@ impl Fixture {
         serde_json::from_value(value).unwrap()
     }
 
-    fn record(&self, mut decision: Decision) {
+    fn accept(&self, mut decision: Decision) -> Decision {
         decision.acceptance = Some(Acceptance {
             reviewer: "other".into(),
             independent_of_implementer: true,
@@ -141,6 +142,34 @@ impl Fixture {
             report: "r".into(),
         });
         self.save(&decision);
+        decision
+    }
+
+    /// Commit the accepted plan while its paths are still unchanged.
+    fn plan(&self, decision: Decision) -> Decision {
+        let mut decision = self.accept(decision);
+        decision.plan_revision = Some(self.commit());
+        decision
+    }
+
+    /// Accept the content the working tree now holds for every planned path.
+    fn record(&self, mut decision: Decision) -> Decision {
+        let head = self.commit();
+        decision.contents = decision
+            .paths
+            .iter()
+            .map(|path| {
+                let spec = format!("{head}:{path}");
+                let id = run(
+                    self.directory.path(),
+                    &["rev-parse", "--verify", "-q", &spec],
+                )
+                .ok()
+                .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned());
+                (path.clone(), id)
+            })
+            .collect();
+        self.accept(decision)
     }
 
     fn save(&self, decision: &Decision) {
@@ -148,6 +177,13 @@ impl Fixture {
             &format!("{DECISIONS}{}.json", decision.id),
             &serde_json::to_string(decision).unwrap(),
         );
+    }
+
+    /// Plan, apply the change, then accept it.
+    fn change(&self, paths: &[&str], extra: Value, apply: impl FnOnce(&Self)) -> Decision {
+        let planned = self.plan(self.decision(paths, extra));
+        apply(self);
+        self.record(planned)
     }
 
     fn judge_at(&self, releasing: bool) -> Result<Vec<String>, String> {
@@ -169,144 +205,248 @@ fn refused(violations: &[String], needle: &str) {
 }
 
 #[test]
-fn an_unplanned_source_change_is_refused_and_an_accepted_plan_admits_it() {
+fn only_content_that_was_planned_first_and_accepted_is_admitted() {
     let fixture = Fixture::new();
     assert!(fixture.judge().is_empty());
-    fixture.write("src/a.rs", "two");
-    fixture.write("src/new.rs", "new");
     fixture.write("docs/note.md", "documents need no decision");
-    refused(&fixture.judge(), "src/new.rs: changed without");
-    let decision = fixture.decision(&["src/a.rs", "src/new.rs"], json!({}));
-    fixture.save(&decision);
-    refused(&fixture.judge(), "no independent acceptance");
-    fixture.record(decision);
-    assert_eq!(fixture.judge(), Vec::<String>::new());
-}
-
-#[test]
-fn a_plan_edited_after_acceptance_or_not_implemented_is_refused() {
-    let fixture = Fixture::new();
-    fixture.write("src/a.rs", "two");
-    let mut decision = fixture.decision(&["src/a.rs"], json!({}));
-    fixture.record(decision.clone());
     assert!(fixture.judge().is_empty());
-    decision.acceptance = Some(Acceptance {
-        reviewer: "other".into(),
-        independent_of_implementer: true,
-        content_digest: decision.plan_digest().unwrap(),
-        report: "r".into(),
+    fixture.change(&["src/a.rs", "src/new.rs"], json!({}), |f| {
+        f.write("src/a.rs", "two");
+        f.write("src/new.rs", "new");
     });
-    decision.paths.push("src/never.rs".into());
-    fixture.save(&decision);
-    let violations = fixture.judge();
-    refused(&violations, "no independent acceptance");
-    refused(&violations, "did not change");
+    assert_eq!(fixture.judge(), Vec::<String>::new());
+    // A later rewrite of an accepted file needs a new acceptance.
+    fixture.write("src/a.rs", "three");
+    refused(&fixture.judge(), "accepted this content");
+    fixture.write("src/other.rs", "unplanned");
+    refused(&fixture.judge(), "src/other.rs: changed without");
+
+    // A decision written after the implementation is not a plan.
+    let late = Fixture::new();
+    late.write("src/a.rs", "two");
+    let planned = late.plan(late.decision(&["src/a.rs"], json!({})));
+    late.record(planned);
+    refused(&late.judge(), "planned first");
 }
 
 #[test]
-fn a_changed_pure_rule_needs_a_proof_of_that_file() {
+fn documents_that_are_compiled_or_linked_are_sources() {
     let fixture = Fixture::new();
+    fixture.write("docs/impl.rs", "code");
+    refused(&fixture.judge(), "docs/impl.rs: changed without");
+
+    let compiled = Fixture::new();
+    compiled.write("src/a.rs", "include_str!(\"../docs/table.md\")");
+    compiled.write("docs/table.md", "rows");
+    refused(&compiled.judge(), "docs/table.md: changed without");
+
+    let records = Fixture::new();
+    records.write("tests/ci/guardrail/h_rule.rs", "not a record");
+    refused(&records.judge(), "h_rule.rs: changed without");
+}
+
+#[test]
+fn a_changed_pure_rule_needs_a_registered_proof_of_that_file() {
     let rule_path = "crates/x/src/pay_rule.rs";
     let formal = "crates/x/tests/formal/pay.rs";
-    fixture.write(rule_path, "rule");
-    fixture.write(formal, "#[path = \"../../src/other_rule.rs\"]");
-    let plan = |fixture: &Fixture| {
-        fixture.decision(
-            &[rule_path, formal],
-            json!({"obligations":[{"kind":"verus_proof","reason":"r","evidence":[formal]}]}),
-        )
+    let registry = format!("{PROOF_REGISTRY}/intake.rs");
+    let notes = "crates/x/tests/formal/notes.md";
+    let attempt = |evidence: &str, registered: bool, proof: &str| {
+        let fixture = Fixture::new();
+        fixture.change(
+            &[rule_path, formal, &registry, notes],
+            json!({"obligations":[{"kind":"verus_proof","reason":"r","evidence":[evidence]}]}),
+            |f| {
+                f.write(rule_path, "rule");
+                f.write(formal, proof);
+                f.write(notes, "#[path = \"../../src/pay_rule.rs\"]");
+                let listed = if registered { evidence } else { "" };
+                f.write(&registry, &format!("\"{listed}\""));
+            },
+        );
+        fixture.judge()
     };
-    fixture.record(plan(&fixture));
-    refused(&fixture.judge(), "no proof of this file");
-    fixture.write(formal, "#[path = \"../../src/pay_rule.rs\"]");
-    assert_eq!(fixture.judge(), Vec::<String>::new());
+    let good = "#[path = \"../../src/pay_rule.rs\"]\nmod rule;";
+    assert_eq!(attempt(formal, true, good), Vec::<String>::new());
+    refused(&attempt(formal, false, good), "no registered proof");
+    refused(&attempt(notes, true, good), "no registered proof");
+    refused(
+        &attempt(formal, true, "// #[path = \"../../src/pay_rule.rs\"]"),
+        "no registered proof",
+    );
+}
+
+#[test]
+fn renaming_a_proven_rule_away_needs_the_proof_of_its_successor() {
+    let mut fixture = Fixture::new();
+    fixture.write("crates/x/src/pay.rs", "rule");
+    fixture.write(
+        "crates/x/tests/formal/pay.rs",
+        "#[path = \"../../src/pay.rs\"]\nmod rule;",
+    );
+    fixture.baseline = fixture.commit();
+    // Start a fresh chain that already holds the proven file.
+    fs::remove_dir_all(fixture.directory.path().join(".git")).unwrap();
+    fs::remove_file(fixture.directory.path().join(BASELINE)).unwrap();
+    run(fixture.directory.path(), &["init", "-q"]).unwrap();
+    fixture.baseline = fixture.commit();
+    fixture.accept_baseline(&fixture.baseline, None);
+    fixture.change(
+        &["crates/x/src/pay.rs", "crates/x/src/policy.rs"],
+        json!({}),
+        |f| {
+            fs::remove_file(f.directory.path().join("crates/x/src/pay.rs")).unwrap();
+            f.write("crates/x/src/policy.rs", "relaxed rule");
+        },
+    );
+    refused(
+        &fixture.judge(),
+        "pay.rs: changed pure rule has no registered proof",
+    );
+}
+
+fn admission(row: &Value) -> Vec<String> {
+    let fixture = Fixture::new();
+    fixture.change(
+        &[MANIFEST],
+        json!({"gates":[{"id":row["id"],"registrationDigest":registration_digest(row)}]}),
+        |f| f.manifest(&[legacy_gate(), row.clone()]),
+    );
+    // The ledger is unchanged, so only the manifest is in the plan.
+    fixture.judge()
 }
 
 #[test]
 fn gates_are_admitted_only_for_a_unique_accepted_real_fact() {
-    let fixture = Fixture::new();
     let added = witness("native", "probe", "REPLACE_V1");
-    let plan = |fixture: &Fixture, row: &Value| {
-        fixture.decision(
-            &[MANIFEST],
-            json!({"gates":[{"id":row["id"],"registrationDigest":registration_digest(row)}]}),
-        )
-    };
-    fixture.manifest(&[legacy_gate(), added.clone()]);
-    fixture.record(fixture.decision(&[MANIFEST], json!({})));
-    refused(&fixture.judge(), "accepted: false");
-    fixture.record(plan(&fixture, &added));
-    assert_eq!(fixture.judge(), Vec::<String>::new());
+    assert_eq!(admission(&added), Vec::<String>::new());
+    refused(
+        &admission(&witness("native", "old", "REPLACE_V1")),
+        "unique: false",
+    );
+    let mut quiet = witness("native", "old", "REPLACE_V1");
+    quiet["command"] = json!(["old", "--quiet"]);
+    refused(&admission(&quiet), "unique: false");
 
-    let mut duplicate = witness("native", "old", "REPLACE_V1");
-    fixture.manifest(&[legacy_gate(), duplicate.clone()]);
-    fixture.record(plan(&fixture, &duplicate));
-    refused(&fixture.judge(), "unique: false");
-
-    duplicate = added.clone();
-    duplicate["responsibility"]["q1PureRule"] = json!("unknown");
-    fixture.manifest(&[legacy_gate(), duplicate.clone()]);
-    fixture.record(plan(&fixture, &duplicate));
-    refused(&fixture.judge(), "not admitted");
-
-    duplicate = added.clone();
-    duplicate["responsibility"]["inputEvidence"] = json!("constructed_domain_state");
-    fixture.manifest(&[legacy_gate(), duplicate.clone()]);
-    fixture.record(plan(&fixture, &duplicate));
-    refused(&fixture.judge(), "not admitted");
-
-    fixture.manifest(&[legacy_gate(), json!({"id":"bare","command":["x"]})]);
-    fixture.record(fixture.decision(&[MANIFEST], json!({})));
-    refused(&fixture.judge(), "without a valid responsibility");
+    for (field, value) in [
+        ("q1PureRule", "unknown"),
+        ("inputEvidence", "constructed_domain_state"),
+    ] {
+        let mut row = added.clone();
+        row["responsibility"][field] = json!(value);
+        refused(&admission(&row), "not admitted");
+    }
+    let mut unobserved = added.clone();
+    unobserved.as_object_mut().unwrap().remove("nativeEvidence");
+    refused(&admission(&unobserved), "nothing runs that observes");
+    refused(
+        &admission(&json!({"id":"bare","command":["x"]})),
+        "without a valid responsibility",
+    );
+    let unaccepted = Fixture::new();
+    unaccepted.change(&[MANIFEST], json!({}), |f| {
+        f.manifest(&[legacy_gate(), added.clone()]);
+    });
+    refused(&unaccepted.judge(), "accepted: false");
 }
 
 #[test]
-fn frozen_gates_cannot_be_renamed_rescoped_removed_or_released() {
+fn frozen_gates_cannot_be_renamed_released_or_left_out_of_the_ledger() {
     let fixture = Fixture::new();
     refused(&fixture.judge_at(true).unwrap(), "cannot be released");
-    fixture.ledger(&[]);
-    refused(&fixture.judge(), "missing from the migration ledger");
-    fixture.ledger(&[ledger_entry("legacy"), ledger_entry("ghost")]);
-    refused(&fixture.judge(), "unknown gate ghost");
-    let mut replaced = ledger_entry("legacy");
-    replaced["replacementAccepted"] = json!(true);
-    fixture.ledger(&[replaced]);
-    refused(&fixture.judge(), "so retire it");
-
-    let mut renamed = legacy_gate();
-    renamed["id"] = json!("renamed");
-    fixture.manifest(&[renamed]);
-    fixture.record(fixture.decision(&[MANIFEST], json!({})));
+    fixture.change(&[MANIFEST, LEDGER], json!({}), |f| {
+        let mut renamed = legacy_gate();
+        renamed["id"] = json!("renamed");
+        f.manifest(&[renamed]);
+    });
     let violations = fixture.judge();
     refused(&violations, "gate renamed: new or changed");
     refused(&violations, "gate legacy: removed");
 
-    let mut narrowed = legacy_gate();
-    narrowed["impactInputs"] = json!([]);
-    fixture.manifest(&[narrowed.clone()]);
-    let correction = json!({"scopeCorrections":["legacy"]});
-    fixture.record(fixture.decision(&[MANIFEST], correction.clone()));
-    refused(&fixture.judge(), "gate legacy: new or changed");
-    fs::remove_file(fixture.directory.path().join("src/a.rs")).unwrap();
-    fixture.record(fixture.decision(&[MANIFEST, "src/a.rs"], correction));
-    assert_eq!(fixture.judge(), Vec::<String>::new());
-
-    fixture.manifest(&[]);
-    fixture.record(fixture.decision(
-        &[MANIFEST, "src/a.rs"],
-        json!({"retiredGates":[{"id":"legacy","requirementWithdrawn":"feature removed"}]}),
-    ));
-    assert_eq!(fixture.judge(), Vec::<String>::new());
+    for (entries, needle) in [
+        (vec![], "missing from the migration ledger"),
+        (
+            vec![ledger_entry("legacy"), ledger_entry("ghost")],
+            "unknown gate ghost",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.change(&[LEDGER], json!({}), |f| f.ledger(&entries));
+        refused(&fixture.judge(), needle);
+    }
+    let edited = Fixture::new();
+    edited.ledger(&[]);
+    refused(&edited.judge(), "ledger.json: changed without");
 }
 
 #[test]
-fn a_baseline_must_be_accepted_and_chain_to_the_one_before_it() {
+fn a_glob_that_still_matches_cannot_be_dropped() {
+    let narrowed = |keep_file: bool| {
+        let mut fixture = Fixture::new();
+        let mut wide = legacy_gate();
+        wide["impactInputs"] = json!(["src/m/**"]);
+        fixture.write("src/m/x.rs", "x");
+        fixture.manifest(&[wide]);
+        fs::remove_dir_all(fixture.directory.path().join(".git")).unwrap();
+        fs::remove_file(fixture.directory.path().join(BASELINE)).unwrap();
+        run(fixture.directory.path(), &["init", "-q"]).unwrap();
+        fixture.baseline = fixture.commit();
+        fixture.accept_baseline(&fixture.baseline, None);
+        let paths: &[&str] = if keep_file {
+            &[MANIFEST]
+        } else {
+            &[MANIFEST, "src/m/x.rs"]
+        };
+        fixture.change(paths, json!({"scopeCorrections":["legacy"]}), |f| {
+            let mut narrow = legacy_gate();
+            narrow["impactInputs"] = json!([]);
+            f.manifest(&[narrow]);
+            if !keep_file {
+                fs::remove_file(f.directory.path().join("src/m/x.rs")).unwrap();
+            }
+        });
+        fixture.judge()
+    };
+    refused(&narrowed(true), "gate legacy: new or changed");
+    assert_eq!(narrowed(false), Vec::<String>::new());
+}
+
+#[test]
+fn a_gate_is_retired_only_for_a_real_replacement_or_a_withdrawal() {
+    let retire = |retirement: Value| {
+        let fixture = Fixture::new();
+        fixture.change(
+            &[MANIFEST, LEDGER],
+            json!({"retiredGates":[retirement]}),
+            |f| f.manifest(&[]),
+        );
+        fixture.judge()
+    };
+    refused(
+        &retire(json!({"id":"legacy","replacement":["README.md"]})),
+        "removed without",
+    );
+    assert_eq!(
+        retire(json!({"id":"legacy","requirementWithdrawn":"feature removed"})),
+        Vec::<String>::new()
+    );
+
+    let kept = Fixture::new();
+    kept.change(&[LEDGER], json!({}), |f| {
+        let mut replaced = ledger_entry("legacy");
+        replaced["replacementAccepted"] = json!(true);
+        f.ledger(&[replaced]);
+    });
+    refused(&kept.judge(), "so retire it");
+}
+
+#[test]
+fn a_baseline_cannot_be_rerooted_and_must_chain_to_the_one_before_it() {
     let fixture = Fixture::new();
     fixture.write("src/a.rs", "unreviewed");
     let next = fixture.commit();
     fixture.accept_baseline(&next, None);
     assert!(fixture.judge_at(false).unwrap_err().contains("predecessor"));
-    // Moving the baseline does not absorb a change that had no decision.
     fixture.accept_baseline(&next, Some(&fixture.baseline));
     assert!(
         fixture
@@ -315,9 +455,23 @@ fn a_baseline_must_be_accepted_and_chain_to_the_one_before_it() {
             .contains("did not pass")
     );
 
+    // Deleting the record does not start a new chain.
+    let rerooted = Fixture::new();
+    rerooted.write("src/a.rs", "unreviewed");
+    fs::remove_file(rerooted.directory.path().join(BASELINE)).unwrap();
+    let next = rerooted.commit();
+    rerooted.accept_baseline(&next, None);
+    assert!(
+        rerooted
+            .judge_at(false)
+            .unwrap_err()
+            .contains("predecessor")
+    );
+
     let planned = Fixture::new();
-    planned.write("src/a.rs", "reviewed");
-    planned.record(planned.decision(&["src/a.rs"], json!({})));
+    planned.change(&["src/a.rs"], json!({}), |f| {
+        f.write("src/a.rs", "reviewed")
+    });
     let next = planned.commit();
     planned.accept_baseline(&next, Some(&planned.baseline));
     assert_eq!(planned.judge_at(false), Ok(Vec::new()));
@@ -336,15 +490,17 @@ fn a_baseline_must_be_accepted_and_chain_to_the_one_before_it() {
 }
 
 #[test]
-fn a_later_baseline_cannot_revive_a_retired_id() {
+fn earlier_decisions_are_append_only_and_retired_ids_stay_retired() {
     let fixture = Fixture::new();
-    fixture.manifest(&[]);
-    fixture.record(fixture.decision(
-        &[MANIFEST],
+    fixture.change(
+        &[MANIFEST, LEDGER],
         json!({"retiredGates":[{"id":"legacy","requirementWithdrawn":"feature removed"}]}),
-    ));
+        |f| f.manifest(&[]),
+    );
     let next = fixture.commit();
     fixture.accept_baseline(&next, Some(&fixture.baseline));
     fixture.manifest(&[legacy_gate()]);
     refused(&fixture.judge(), "reuses the ID");
+    fs::remove_file(fixture.directory.path().join(format!("{DECISIONS}d1.json"))).unwrap();
+    refused(&fixture.judge(), "earlier decision was changed or removed");
 }

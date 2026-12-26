@@ -33,8 +33,10 @@ verus! {
             allowed ==> unique && accepted,
             allowed ==> match territory {
                 Territory::PhysicalWitness => assessment.physical_fact == Answer::Yes
+                    && assessment.trusted_structure == Answer::No
                     && evidence == InputEvidence::ObservedPhysicalEnvironment,
                 Territory::TcbStructure => assessment.trusted_structure == Answer::Yes
+                    && assessment.physical_fact == Answer::No
                     && evidence == InputEvidence::ObservedTcbSourceStructure,
             },
             evidence == InputEvidence::ConstructedDomainState

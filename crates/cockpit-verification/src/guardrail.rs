@@ -1,11 +1,13 @@
 //! Reconciles a committed candidate with the last accepted baseline.
 //!
-//! Every changed source must be named by an accepted change decision, and every
-//! new or changed gate must pass the admission rule. The records live in the
-//! candidate itself, so this is a process constraint: whoever can write the
-//! candidate can write the records. Each report says so.
+//! Every changed source must be named by an accepted change decision that was
+//! planned before it was implemented and accepts the exact committed content.
+//! Every new or changed gate must pass the admission rule. The records, this
+//! judge and the CI step that calls it all come from the candidate itself, so
+//! this is a process constraint, not an enforced authority. Each report says so.
 
 use crate::gate_admission as rule;
+use crate::gate_scope_matching::wildcard_match;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -16,6 +18,8 @@ const BASELINE: &str = "tests/ci/guardrail/baseline.json";
 const DECISIONS: &str = "tests/ci/guardrail/decisions/";
 const LEDGER: &str = "tests/ci/guardrail/ledger.json";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
+/// A formal root is run by the hosted proof only when this registry names it.
+const PROOF_REGISTRY: &str = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal";
 /// A chain longer than this is refused rather than walked.
 const MAX_CHAIN: usize = 64;
 
@@ -125,6 +129,8 @@ pub enum ObligationKind {
     PermitType,
     PhysicalWitness,
     TcbStructure,
+    /// The rule and its requirement are removed, so no proof follows it.
+    RuleWithdrawn,
     NotRequired,
 }
 
@@ -169,6 +175,12 @@ pub struct Decision {
     pub retired_gates: Vec<Retirement>,
     #[serde(default)]
     pub scope_corrections: Vec<String>,
+    /// The commit that already held this accepted plan, before implementation.
+    #[serde(default)]
+    pub plan_revision: Option<String>,
+    /// The accepted result: each path's committed blob, or null once deleted.
+    #[serde(default)]
+    pub contents: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<Acceptance>,
 }
@@ -308,10 +320,23 @@ fn verified_baseline(git: &Git<'_>, head: &str) -> Result<Baseline, String> {
                 link.revision
             ));
         }
-        if !exists(git, &link.revision, BASELINE) {
-            return match link.previous {
-                None => Ok(current),
-                Some(_) => Err("the previous baseline is missing".into()),
+        if link.previous.is_none() {
+            // Deleting the record must not start a new chain.
+            let recorded = text(
+                git,
+                &[
+                    "rev-list",
+                    "--full-history",
+                    "-1",
+                    &link.revision,
+                    "--",
+                    BASELINE,
+                ],
+            )?;
+            return if recorded.is_empty() {
+                Ok(current)
+            } else {
+                Err("an earlier baseline exists, so this one must name its predecessor".into())
             };
         }
         let earlier = baseline_at(git, &link.revision)?;
@@ -351,27 +376,216 @@ fn changed_paths(git: &Git<'_>, base: &str, head: &str) -> Result<BTreeSet<Strin
         .collect()
 }
 
-/// Documents and the guardrail's own review records need no decision. The
-/// baseline pointer is judged by the chain above instead.
-fn is_source(path: &str) -> bool {
-    !(path.ends_with(".md") || path.starts_with("docs/") || path.starts_with(ROOT))
+/// The guardrail's own append-only review records. The ledger is not one: it
+/// changes only through a decision.
+fn is_record(path: &str) -> bool {
+    path.strip_prefix(ROOT).is_some_and(|name| {
+        name == "baseline.json"
+            || (name.starts_with("decisions/") && name.ends_with(".json"))
+            || (name.starts_with("reviews/") && name.ends_with(".md"))
+    })
+}
+
+/// Records and user documents need no decision. A document that Rust compiles
+/// in, or that a source symlink points at, is source.
+fn is_source(git: &Git<'_>, head: &str, path: &str, linked: &BTreeSet<String>) -> bool {
+    if is_record(path) {
+        return false;
+    }
+    let document = path.ends_with(".md") && (path.starts_with("docs/") || !path.contains('/'));
+    if !document || linked.contains(path) {
+        return true;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    git(&[
+        "grep",
+        "-q",
+        "-E",
+        &format!(
+            "(include|include_str|include_bytes|path =).*{}",
+            name.replace('.', "\\.")
+        ),
+        head,
+        "--",
+        "*.rs",
+    ])
+    .is_ok()
+}
+
+/// What the non-document symlinks of a commit point at.
+fn link_targets(git: &Git<'_>, head: &str) -> Result<BTreeSet<String>, String> {
+    let listing = git(&["ls-tree", "-r", "-z", head])?;
+    let mut targets = BTreeSet::new();
+    for entry in listing.split(|byte| *byte == 0) {
+        let entry = String::from_utf8_lossy(entry);
+        let Some((mode, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if !mode.starts_with("120000") {
+            continue;
+        }
+        let target = String::from_utf8_lossy(&blob(git, head, path)?).into_owned();
+        let mut parts: Vec<&str> = path.split('/').collect();
+        parts.pop();
+        for part in target.split('/') {
+            match part {
+                "." | "" => {}
+                ".." => {
+                    parts.pop();
+                }
+                name => parts.push(name),
+            }
+        }
+        targets.insert(parts.join("/"));
+    }
+    Ok(targets)
+}
+
+fn blob_id(git: &Git<'_>, revision: &str, path: &str) -> Option<String> {
+    text(
+        git,
+        &["rev-parse", "--verify", "-q", &format!("{revision}:{path}")],
+    )
+    .ok()
+}
+
+fn is_formal_root(path: &str) -> bool {
+    path.starts_with("crates/") && path.contains("/tests/formal/") && path.ends_with(".rs")
+}
+
+/// A committed formal root that the hosted proof registry names.
+fn registered_proof(git: &Git<'_>, head: &str, path: &str) -> bool {
+    is_formal_root(path)
+        && exists(git, head, path)
+        && git(&[
+            "grep",
+            "-q",
+            "-F",
+            &format!("\"{path}\""),
+            head,
+            "--",
+            PROOF_REGISTRY,
+        ])
+        .is_ok()
+}
+
+/// The production file a `#[path]` line of a formal root compiles.
+fn compiled_source(formal: &str, line: &str) -> Option<String> {
+    let relative = line
+        .trim()
+        .strip_prefix("#[path = \"../../src/")?
+        .strip_suffix("\"]")?;
+    let (krate, _) = formal.split_once("/tests/formal/")?;
+    Some(format!("{krate}/src/{relative}"))
+}
+
+/// A formal root proves a rule file only if it compiles that very file.
+fn proves(git: &Git<'_>, head: &str, formal: &str, rule_path: &str) -> bool {
+    registered_proof(git, head, formal)
+        && blob(git, head, formal).is_ok_and(|source| {
+            String::from_utf8_lossy(&source)
+                .lines()
+                .any(|line| compiled_source(formal, line).as_deref() == Some(rule_path))
+        })
+}
+
+/// Every production file some formal root of this commit compiles.
+fn proven_sources(git: &Git<'_>, revision: &str) -> BTreeSet<String> {
+    // Git reports no match as a failure.
+    let Ok(output) = git(&[
+        "grep",
+        "-F",
+        "#[path = \"../../src/",
+        revision,
+        "--",
+        "crates",
+    ]) else {
+        return BTreeSet::new();
+    };
+    String::from_utf8_lossy(&output)
+        .lines()
+        .filter_map(|hit| {
+            let mut parts = hit.splitn(3, ':').skip(1);
+            compiled_source(parts.next()?, parts.next()?)
+        })
+        .collect()
 }
 
 fn is_pure_rule(path: &str) -> bool {
     path.ends_with("_rule.rs") || path.ends_with("/rule.rs")
 }
 
-/// A formal root proves a rule file only if it compiles that very file.
-fn proves(formal: &str, source: &str, rule_path: &str) -> bool {
-    let Some(relative) = rule_path
-        .split_once("/src/")
-        .map(|(_, tail)| format!("../../src/{tail}"))
-    else {
+/// Whether the plan was accepted and committed while every path it names still
+/// had its baseline content.
+fn planned_first(git: &Git<'_>, base: &str, head: &str, decision: &Decision) -> bool {
+    let Some(revision) = decision.plan_revision.as_deref() else {
         return false;
     };
-    let same_crate = formal.split_once("/tests/formal/").map(|(krate, _)| krate)
-        == rule_path.split_once("/src/").map(|(krate, _)| krate);
-    same_crate && source.contains(&format!("#[path = \"{relative}\"]"))
+    let record = format!("{DECISIONS}{}.json", decision.id);
+    let Ok(bytes) = blob(git, revision, &record) else {
+        return false;
+    };
+    let Ok(plan) = serde_json::from_slice::<Decision>(&bytes) else {
+        return false;
+    };
+    let kinds = |decision: &Decision| -> Vec<ObligationKind> {
+        decision.obligations.iter().map(|item| item.kind).collect()
+    };
+    let retired = |decision: &Decision| -> Vec<String> {
+        decision
+            .retired_gates
+            .iter()
+            .map(|item| item.id.clone())
+            .collect()
+    };
+    full_revision(revision)
+        && git(&["merge-base", "--is-ancestor", revision, head]).is_ok()
+        && plan.accepted().unwrap_or(false)
+        && plan.id == decision.id
+        && plan.requirement == decision.requirement
+        && plan.paths == decision.paths
+        && kinds(&plan) == kinds(decision)
+        && retired(&plan) == retired(decision)
+        && plan.scope_corrections == decision.scope_corrections
+        && decision
+            .paths
+            .iter()
+            .all(|path| blob_id(git, revision, path) == blob_id(git, base, path))
+}
+
+/// A command with the flags that cannot change what it witnesses removed.
+fn witnessed(command: &Value) -> BTreeSet<String> {
+    command
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|argument| {
+            !matches!(
+                *argument,
+                "--quiet"
+                    | "-q"
+                    | "--verbose"
+                    | "-v"
+                    | "--locked"
+                    | "--offline"
+                    | "--nocapture"
+                    | "--"
+            )
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The declared input must be backed by something the manifest makes run: a
+/// native execution for a physical fact, watched sources for a structure.
+fn observes_input(row: &Value, claim: &Responsibility) -> bool {
+    let listed = |key: &str| row[key].as_array().is_some_and(|items| !items.is_empty());
+    !claim.subject.trim().is_empty()
+        && match claim.territory {
+            Territory::PhysicalWitness => listed("nativeEvidence"),
+            Territory::TcbStructure => listed("impactInputs"),
+        }
 }
 
 fn gate_rows(git: &Git<'_>, revision: &str) -> Result<BTreeMap<String, Value>, String> {
@@ -449,41 +663,84 @@ fn judge(
         accepted.push(current);
     }
 
+    // Review records of the baseline are append-only.
+    let recorded = git(&["ls-tree", "-r", "-z", "--name-only", base, "--", DECISIONS])?;
+    for path in recorded
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+    {
+        let path = std::str::from_utf8(path).map_err(|_| "a decision path is not UTF-8")?;
+        if blob_id(git, base, path) != blob_id(git, head, path) {
+            violations.push(format!(
+                "{path}: an earlier decision was changed or removed"
+            ));
+        }
+    }
+
     let changed = changed_paths(git, base, head)?;
-    for path in changed.iter().filter(|path| is_source(path)) {
+    let linked = link_targets(git, head)?;
+    let sources: Vec<_> = changed
+        .iter()
+        .filter(|path| is_source(git, head, path, &linked))
+        .collect();
+    let proven_before = proven_sources(git, base);
+    for &path in &sources {
+        let content = blob_id(git, head, path);
         let naming: Vec<_> = decisions
             .iter()
             .zip(&accepted)
             .filter(|(decision, _)| decision.paths.contains(path))
             .collect();
-        let pure = is_pure_rule(path) && exists(git, head, path);
-        let proven = naming.iter().any(|(decision, _)| {
+        // Only a decision that planned first and accepted this content counts.
+        let current: Vec<_> = naming
+            .iter()
+            .filter(|(decision, ok)| {
+                **ok && decision.contents.get(path) == Some(&content)
+                    && planned_first(git, base, head, decision)
+            })
+            .map(|(decision, _)| *decision)
+            .collect();
+        let pure = is_pure_rule(path) || proven_before.contains(path);
+        let proofs = |decision: &Decision, target: &str| {
             decision
                 .obligations
                 .iter()
                 .filter(|obligation| obligation.kind == ObligationKind::VerusProof)
                 .flat_map(|obligation| &obligation.evidence)
-                .any(|formal| {
-                    blob(git, head, formal)
-                        .is_ok_and(|source| proves(formal, &String::from_utf8_lossy(&source), path))
-                })
+                .any(|formal| proves(git, head, formal, target))
+        };
+        let proven = current.iter().any(|decision| {
+            if content.is_some() {
+                return proofs(decision, path);
+            }
+            // A removed rule is followed by the proof of its successor.
+            decision
+                .obligations
+                .iter()
+                .any(|item| item.kind == ObligationKind::RuleWithdrawn)
+                || decision
+                    .paths
+                    .iter()
+                    .any(|successor| successor != path && proofs(decision, successor))
         });
-        let obliged = naming
+        let obliged = current
             .iter()
-            .any(|(decision, _)| !decision.obligations.is_empty());
+            .any(|decision| !decision.obligations.is_empty());
         if !rule::change_reconciled(
             !naming.is_empty(),
-            naming.iter().any(|(_, current)| **current),
+            !current.is_empty(),
             obliged,
             pure,
             proven,
         ) {
             violations.push(if naming.is_empty() {
                 format!("{path}: changed without a change decision")
+            } else if current.is_empty() {
+                format!("{path}: no accepted decision planned first and accepted this content")
             } else if pure && !proven {
-                format!("{path}: changed pure rule has no proof of this file")
+                format!("{path}: changed pure rule has no registered proof of this file")
             } else {
-                format!("{path}: its decision is not accepted or states no obligation")
+                format!("{path}: its decision states no obligation")
             });
         }
     }
@@ -502,9 +759,16 @@ fn judge(
                 violations.push(format!("decision {} names no evidence", decision.id));
             }
             for evidence in &obligation.evidence {
-                if !exists(git, head, evidence) {
+                let fits = match obligation.kind {
+                    ObligationKind::VerusProof => registered_proof(git, head, evidence),
+                    ObligationKind::NotRequired | ObligationKind::RuleWithdrawn => {
+                        exists(git, head, evidence)
+                    }
+                    _ => evidence.ends_with(".rs") && exists(git, head, evidence),
+                };
+                if !fits {
                     violations.push(format!(
-                        "decision {} evidence {evidence} is not committed",
+                        "decision {} evidence {evidence} does not carry its obligation",
                         decision.id
                     ));
                 }
@@ -516,6 +780,24 @@ fn judge(
     let after = gate_rows(git, head)?;
     let mut frozen_gates = 0;
     let (entries, ledger) = ledger_of(git, head, &after, &history_retired, &mut violations)?;
+    // An accepted replacement cannot be withdrawn to keep the old gate.
+    let base_ledger: Entries = match blob(git, base, LEDGER) {
+        Ok(bytes) => serde_json::from_slice::<Ledger>(&bytes)
+            .map_err(|error| format!("invalid migration ledger at {base}: {error}"))?
+            .gates
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry))
+            .collect(),
+        Err(_) => Entries::new(),
+    };
+    for (id, entry) in &base_ledger {
+        if entry.replacement_accepted
+            && after.contains_key(id)
+            && !entries.get(id).is_some_and(|now| now.replacement_accepted)
+        {
+            violations.push(format!("gate {id}: its accepted replacement was withdrawn"));
+        }
+    }
     let mut admitted_gates = Vec::new();
     let accepted_decisions = || {
         decisions
@@ -524,6 +806,11 @@ fn judge(
             .filter(|(_, current)| **current)
             .map(|(decision, _)| decision)
     };
+    let files: Vec<String> =
+        String::from_utf8_lossy(&git(&["ls-tree", "-r", "-z", "--name-only", head])?)
+            .split('\0')
+            .map(str::to_owned)
+            .collect();
     for (id, row) in &after {
         let previous = before.get(id);
         if previous.is_none() && retired_before.contains(id) {
@@ -553,7 +840,7 @@ fn judge(
             continue;
         }
         if let Some(previous) = previous
-            && scope_corrected(git, head, previous, row)
+            && scope_corrected(&files, previous, row)
             && rule::scope_correction_kept(
                 true,
                 true,
@@ -570,9 +857,15 @@ fn judge(
             ));
             continue;
         };
+        if !observes_input(row, &claim) {
+            violations.push(format!(
+                "gate {id}: nothing runs that observes its declared input"
+            ));
+            continue;
+        }
         let unique = after.iter().all(|(other, candidate)| {
             other == id
-                || (candidate["command"] != row["command"]
+                || (witnessed(&candidate["command"]) != witnessed(&row["command"])
                     && candidate["responsibility"]["obligationId"].as_str()
                         != Some(claim.obligation_id.as_str()))
         });
@@ -594,16 +887,34 @@ fn judge(
 
     let mut retired_gates = Vec::new();
     for id in before.keys().filter(|id| !after.contains_key(*id)) {
-        let retirement = accepted_decisions()
-            .flat_map(|decision| &decision.retired_gates)
-            .find(|retirement| &retirement.id == id);
-        let replaced = retirement.is_some_and(|retirement| {
-            !retirement.replacement.is_empty()
-                && retirement
-                    .replacement
-                    .iter()
-                    .all(|path| exists(git, head, path))
+        let retiring = accepted_decisions().find_map(|decision| {
+            decision
+                .retired_gates
+                .iter()
+                .find(|retirement| &retirement.id == id)
+                .map(|retirement| (decision, retirement))
         });
+        // A real fact or trusted structure can only be carried by another gate.
+        let needs_gate = !before[id]["responsibility"].is_null()
+            || base_ledger.get(id).is_some_and(|entry| {
+                matches!(
+                    entry.class,
+                    LedgerClass::PhysicalWitness | LedgerClass::TcbStructure
+                )
+            });
+        let replaced = retiring.is_some_and(|(decision, retirement)| {
+            !retirement.replacement.is_empty()
+                && retirement.replacement.iter().all(|item| {
+                    after.contains_key(item)
+                        || (!needs_gate
+                            && (registered_proof(git, head, item)
+                                || (item.starts_with("crates/")
+                                    && item.ends_with(".rs")
+                                    && decision.paths.contains(item)
+                                    && exists(git, head, item))))
+                })
+        });
+        let retirement = retiring.map(|(_, retirement)| retirement);
         let withdrawn = retirement.is_some_and(|retirement| {
             retirement
                 .requirement_withdrawn
@@ -628,7 +939,7 @@ fn judge(
         toolchain_digest: blob(git, head, "rust-toolchain.toml")
             .ok()
             .map(|bytes| digest(&bytes)),
-        changed_sources: changed.iter().filter(|path| is_source(path)).count(),
+        changed_sources: sources.len(),
         frozen_gates,
         ledger,
         admitted_gates,
@@ -688,8 +999,8 @@ fn ledger_of(
     Ok((entries, counts))
 }
 
-/// Only the impact inputs differ, and every input dropped no longer exists.
-fn scope_corrected(git: &Git<'_>, head: &str, before: &Value, after: &Value) -> bool {
+/// Only the impact inputs differ, and every input dropped matches no file.
+fn scope_corrected(files: &[String], before: &Value, after: &Value) -> bool {
     let strip = |row: &Value| {
         let mut row = row.clone();
         if let Some(object) = row.as_object_mut() {
@@ -708,7 +1019,7 @@ fn scope_corrected(git: &Git<'_>, head: &str, before: &Value, after: &Value) -> 
     strip(before) == strip(after)
         && inputs(before)
             .difference(&inputs(after))
-            .all(|path| !exists(git, head, path))
+            .all(|pattern| !files.iter().any(|file| wildcard_match(pattern, file)))
 }
 
 #[cfg(test)]

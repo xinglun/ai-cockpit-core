@@ -48,18 +48,21 @@ CI selector は `selectionMethod` を記録し、quality は検証を始める�
 
 外部サービス、repository variable、secret は不要です。ガードレール
 (`cockpit-guardrail`) は、検証対象の commit を `tests/ci/guardrail/` に記録された直近の受入済み
-基準と比較します。変更されたすべての source は、実装に関与していないレビュー担当がその計画を
-そのまま受入れた変更決定で指名されていなければなりません。変更された純粋規則には、その file を
-実際にコンパイルする Verus 証明が必要で、新規・変更された repository Gate は登録規則に合格する
-必要があります。Release では未移行の Gate もすべて拒否します。報告は commit、tree、Gate
+基準と比較します。変更されたすべての source は変更決定で指名されていなければなりません。その決定は
+実装に関与していないレビュー担当が変更前に受入れて commit し、変更後に commit された内容そのものを
+受入れる必要があります。移行台帳も同じ扱いで、過去の決定は追記のみ、基準の連鎖は作り直せません。
+変更または削除された純粋規則には登録済みの Verus 証明が必要です。純粋規則は file 名（`rule.rs`、
+`*_rule.rs`）か、すでに証明が compile していることでのみ識別します。新規・変更の repository Gate は
+登録規則に合格する必要があり、宣言した入力は「それを観測しうる実行項目が manifest にある」範囲まで
+しか確認しません。Release では未移行の Gate もすべて拒否します。報告は commit、tree、Gate
 manifest、形式仕様、固定 toolchain を拘束し、正式 job は報告の digest を記録します。
 
 Verus は登録済みの正例 phase とすべての反例構成を実行し、反例は意図した assertion が正確な
 source 位置で発生した場合だけ受理します。
 
-ここでの独立性は手続き上の規則です。記録は候補の中にあるため、作者が自分で受入記録を書くことを
-技術的には防げず、報告は `process_only` と表示します。人の認証や、Git、filesystem、process、OS の
-物理的事実の証明は行いません。
+ここでの独立性は手続き上の規則です。記録、判定器、それを実行する CI step はすべて候補から来るため、
+作者は自分で受入記録を書くことも検査を弱めることもでき、報告は `process_only` と表示します。人の認証や、
+Git、filesystem、process、OS の物理的事実の証明は行いません。
 
 ## Release evidence
 
