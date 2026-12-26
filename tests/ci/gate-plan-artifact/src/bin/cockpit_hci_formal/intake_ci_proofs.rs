@@ -235,9 +235,6 @@ pub(super) const HOSTED_PROOF_PHASE_COMPLETION: ProofRegistration = ProofRegistr
 };
 
 pub(super) const HOSTED_PROOF_PHASE_COMPLETION_INPUTS: &[&str] = &[
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/review_admission.rs",
-    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/trust_transport.rs",
-    "crates/cockpit-verification/src/workflow_structure/hci_formal_artifact_transport.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_result.rs",
     "tests/ci/hci_formal_budget.rs",
     "crates/cockpit-verification/src/workflow_structure/hci_formal_wiring.rs",

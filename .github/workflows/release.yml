@@ -88,12 +88,6 @@ jobs:
       actions: read
     timeout-minutes: 60
     outputs:
-      proof_review_trust_sha256: ${{ steps.release_proof_review_trust_preflight.outputs.trust_manifest_sha256 }}
-      proof_review_authority_repository: ${{ steps.release_proof_review_trust_preflight.outputs.authority_repository }}
-      proof_review_authority_run_id: ${{ steps.release_proof_review_trust_preflight.outputs.authority_run_id }}
-      proof_review_authority_artifact_id: ${{ steps.release_proof_review_trust_preflight.outputs.authority_artifact_id }}
-      proof_review_authority_archive_sha256: ${{ steps.release_proof_review_trust_preflight.outputs.authority_archive_sha256 }}
-      proof_review_transport_sha256: ${{ steps.release_proof_review_trust_preflight.outputs.transport_binding_sha256 }}
       mode: ${{ steps.resolve.outputs.mode }}
       contract_path: ${{ steps.resolve.outputs.contract_path }}
       base_revision: ${{ steps.resolve.outputs.base_revision }}
@@ -208,50 +202,6 @@ jobs:
           INPUT_REUSE_RUN_ID: ${{ github.event.inputs.reuse_run_id }}
           INPUT_REUSE_ACCEPTANCE_RUN_ID: ${{ github.event.inputs.reuse_acceptance_run_id }}
         run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-ci-verify-release-helper -- resolve-release-plan
-      - name: Validate exact external proof review artifact transport
-        id: release_proof_review_transport_config
-        if: steps.resolve.outputs.plan_mode == 'normal_release' || steps.resolve.outputs.plan_mode == 'source_only_release'
-        timeout-minutes: 5
-        shell: bash
-        env:
-          HCI_SOURCE: ${{ github.workspace }}
-          HCI_AUTHORITY_REPOSITORY: ${{ vars.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_REPOSITORY }}
-          HCI_AUTHORITY_RUN_ID: ${{ vars.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_RUN_ID }}
-          HCI_AUTHORITY_ARTIFACT_ID: ${{ vars.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_ARTIFACT_ID }}
-          HCI_AUTHORITY_ARCHIVE_SHA256: ${{ vars.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_ARCHIVE_SHA256 }}
-          HCI_TRUST_MANIFEST_SHA256: ${{ vars.AI_COCKPIT_PROOF_REVIEW_TRUST_MANIFEST_SHA256 }}
-          HCI_AUTHORITY_TOKEN_PRESENT: ${{ secrets.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_READ_TOKEN != '' }}
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-hci-formal -- --proof-review-transport-config "$HCI_SOURCE" initial
-      - name: Download exact immutable external proof review ZIP
-        id: release_proof_review_transport_download
-        if: steps.resolve.outputs.plan_mode == 'normal_release' || steps.resolve.outputs.plan_mode == 'source_only_release'
-        timeout-minutes: 5
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          github-token: ${{ secrets.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_READ_TOKEN }}
-          repository: ${{ steps.release_proof_review_transport_config.outputs.authority_repository }}
-          run-id: ${{ steps.release_proof_review_transport_config.outputs.authority_run_id }}
-          artifact-ids: ${{ steps.release_proof_review_transport_config.outputs.authority_artifact_id }}
-          path: ${{ runner.temp }}/cockpit-proof-review-download
-          skip-decompress: true
-          digest-mismatch: error
-      - name: Require external proof review trust package before native fanout
-        id: release_proof_review_trust_preflight
-        if: steps.resolve.outputs.plan_mode == 'normal_release' || steps.resolve.outputs.plan_mode == 'source_only_release'
-        timeout-minutes: 5
-        shell: bash
-        env:
-          HCI_AUTHORITY_REPOSITORY: ${{ steps.release_proof_review_transport_config.outputs.authority_repository }}
-          HCI_AUTHORITY_RUN_ID: ${{ steps.release_proof_review_transport_config.outputs.authority_run_id }}
-          HCI_AUTHORITY_ARTIFACT_ID: ${{ steps.release_proof_review_transport_config.outputs.authority_artifact_id }}
-          HCI_AUTHORITY_ARCHIVE_SHA256: ${{ steps.release_proof_review_transport_config.outputs.authority_archive_sha256 }}
-          HCI_TRUST_MANIFEST_SHA256: ${{ steps.release_proof_review_transport_config.outputs.trust_manifest_sha256 }}
-          HCI_EXPECTED_TRANSPORT_SHA256: ${{ steps.release_proof_review_transport_config.outputs.transport_binding_sha256 }}
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/release-preflight-driver" --bin cockpit-hci-formal -- --proof-review-trust-preflight "$GITHUB_WORKSPACE"
       - name: Checkout immutable workflow source for the close evidence writer
         id: close_writer_source
         if: steps.resolve.outputs.allows_close == 'true'
@@ -744,7 +694,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 148
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -828,58 +778,6 @@ jobs:
           AI_COCKPIT_RELEASE_SOURCE_TREE: ${{ needs.release_preflight.outputs.source_tree }}
           AI_COCKPIT_RELEASE_NATIVE_TARGET: x86_64-unknown-linux-gnu
         run: target/release/ai-cockpit __repository-gate-execute --release-join --repo release-source
-      - name: Validate exact external proof review artifact transport
-        id: release_proof_review_final_transport_config
-        timeout-minutes: 5
-        shell: bash
-        env:
-          HCI_SOURCE: ${{ github.workspace }}/release-source
-          HCI_AUTHORITY_REPOSITORY: ${{ needs.release_input_preflight.outputs.proof_review_authority_repository }}
-          HCI_AUTHORITY_RUN_ID: ${{ needs.release_input_preflight.outputs.proof_review_authority_run_id }}
-          HCI_AUTHORITY_ARTIFACT_ID: ${{ needs.release_input_preflight.outputs.proof_review_authority_artifact_id }}
-          HCI_AUTHORITY_ARCHIVE_SHA256: ${{ needs.release_input_preflight.outputs.proof_review_authority_archive_sha256 }}
-          HCI_TRUST_MANIFEST_SHA256: ${{ needs.release_input_preflight.outputs.proof_review_trust_sha256 }}
-          HCI_EXPECTED_TRANSPORT_SHA256: ${{ needs.release_input_preflight.outputs.proof_review_transport_sha256 }}
-          HCI_AUTHORITY_TOKEN_PRESENT: ${{ secrets.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_READ_TOKEN != '' }}
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-hci-formal -- --proof-review-transport-config "$HCI_SOURCE" final
-      - name: Download exact immutable external proof review ZIP
-        id: release_proof_review_final_transport_download
-        timeout-minutes: 5
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          github-token: ${{ secrets.AI_COCKPIT_PROOF_REVIEW_AUTHORITY_READ_TOKEN }}
-          repository: ${{ steps.release_proof_review_final_transport_config.outputs.authority_repository }}
-          run-id: ${{ steps.release_proof_review_final_transport_config.outputs.authority_run_id }}
-          artifact-ids: ${{ steps.release_proof_review_final_transport_config.outputs.authority_artifact_id }}
-          path: ${{ runner.temp }}/cockpit-proof-review-download
-          skip-decompress: true
-          digest-mismatch: error
-      - name: Require independently approved proof review admission
-        id: release_proof_review_admission
-        timeout-minutes: 18
-        shell: bash
-        env:
-          HCI_SOURCE: ${{ github.workspace }}/release-source
-          HCI_REVISION: ${{ needs.release_preflight.outputs.source_revision }}
-          HCI_ROUTE: release
-          HCI_AUTHORITY_REPOSITORY: ${{ steps.release_proof_review_final_transport_config.outputs.authority_repository }}
-          HCI_AUTHORITY_RUN_ID: ${{ steps.release_proof_review_final_transport_config.outputs.authority_run_id }}
-          HCI_AUTHORITY_ARTIFACT_ID: ${{ steps.release_proof_review_final_transport_config.outputs.authority_artifact_id }}
-          HCI_AUTHORITY_ARCHIVE_SHA256: ${{ steps.release_proof_review_final_transport_config.outputs.authority_archive_sha256 }}
-          HCI_TRUST_MANIFEST_SHA256: ${{ steps.release_proof_review_final_transport_config.outputs.trust_manifest_sha256 }}
-          HCI_EXPECTED_TRANSPORT_SHA256: ${{ steps.release_proof_review_final_transport_config.outputs.transport_binding_sha256 }}
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo run --locked --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-hci-formal -- --proof-review-admission "$HCI_SOURCE" "$HCI_REVISION" "$HCI_ROUTE"
-      - name: Upload required proof review admission receipt
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: hci-proof-review-admission-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cockpit-proof-review-admission.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Verify HCI governance proof and native test coverage
         id: release_hci_proof
         timeout-minutes: 18
@@ -888,9 +786,6 @@ jobs:
           source-directory: ${{ github.workspace }}/release-source
           tested-revision: ${{ needs.release_preflight.outputs.source_revision }}
           route: release
-          review-admission-sha256: ${{ steps.release_proof_review_admission.outputs.receipt_sha256 }}
-          trust-manifest-sha256: ${{ needs.release_input_preflight.outputs.proof_review_trust_sha256 }}
-          transport-binding-sha256: ${{ needs.release_input_preflight.outputs.proof_review_transport_sha256 }}
       - name: Upload required HCI governance proof
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

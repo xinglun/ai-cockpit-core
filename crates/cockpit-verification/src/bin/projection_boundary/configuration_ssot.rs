@@ -299,12 +299,6 @@ fn collect(root: &Path, dir: &Path, output: &mut Vec<Reference>) -> Result<(), S
                 "{relative}: configuration source is not a regular file"
             ));
         }
-        let exact_review_evidence_file = relative
-            .strip_prefix("tests/ci/formal-proof-review/")
-            .is_some_and(|name| !name.contains('/') && name.ends_with(".json"));
-        if exact_review_evidence_file {
-            continue;
-        }
         let exact_budget_owner = matches!(
             relative.as_str(),
             "crates/cockpit-protocol/src/verification_timeout_rule.rs"
@@ -421,17 +415,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evidence_ledger_is_not_configuration_and_budget_owners_are_exactly_bound() {
+    fn budget_owners_are_exactly_bound() {
         let repo = tempfile::tempdir().unwrap();
         let files = [
-            (
-                "tests/ci/formal-proof-review/cockpit-core.json",
-                "{\"finding\":\"timeout 900 and toolchain: 1.100.1\"}",
-            ),
-            (
-                "tests/ci/formal-proof-review/example.rs",
-                "const TEST_TIMEOUT: u64 = 900;",
-            ),
             (
                 "crates/cockpit-protocol/src/verification_timeout_rule.rs",
                 "macro_rules! limit { () => { 900_u64 }; }",
@@ -447,12 +433,7 @@ mod tests {
             fs::write(target, source).unwrap();
         }
         let actual = snapshot(repo.path()).unwrap();
-        assert!(
-            !actual
-                .iter()
-                .any(|entry| entry.path.ends_with("cockpit-core.json"))
-        );
-        for path in [files[1].0, files[2].0, files[3].0] {
+        for (path, _) in files {
             assert!(
                 actual
                     .iter()
@@ -460,8 +441,8 @@ mod tests {
                 "{path}"
             );
         }
-        let path = repo.path().join(files[2].0);
-        fs::write(path, files[2].1.replace("900_u64", "901_u64")).unwrap();
+        let path = repo.path().join(files[0].0);
+        fs::write(path, files[0].1.replace("900_u64", "901_u64")).unwrap();
         assert_ne!(actual, snapshot(repo.path()).unwrap());
     }
 }

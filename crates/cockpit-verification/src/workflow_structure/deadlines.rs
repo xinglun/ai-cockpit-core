@@ -12,8 +12,8 @@ const TIMEOUT: &str = "timeout-minutes";
 const MAX_WORKFLOW_JOB_MINUTES: u16 = 90;
 const MIN_CLEANUP_MINUTES: u16 = 10;
 const LINUX_CI_SETUP_MINUTES: u16 = 10;
-const LINUX_CI_JOB_MINUTES: u16 = 193;
-const LINUX_RELEASE_SOURCE_JOB_MINUTES: u16 = 148;
+const LINUX_CI_JOB_MINUTES: u16 = 165;
+const LINUX_RELEASE_SOURCE_JOB_MINUTES: u16 = 120;
 pub const ORDINARY_LINUX_GATE_STEP_MINUTES: u16 = 90;
 pub const ORDINARY_LINUX_GATE_STEP_SECONDS: u64 = ORDINARY_LINUX_GATE_STEP_MINUTES as u64 * 60;
 pub const ORDINARY_LINUX_GATE_STEP_MILLIS: u64 = ORDINARY_LINUX_GATE_STEP_SECONDS * 1000;
@@ -777,14 +777,7 @@ mod tests {
         let step_minutes = ORDINARY_LINUX_GATE_STEP_MINUTES;
         assert!(
             LINUX_CI_JOB_MINUTES
-                >= step_minutes
-                    + 18
-                    + 18
-                    + 30
-                    + 5
-                    + 2
-                    + LINUX_CI_SETUP_MINUTES
-                    + MIN_CLEANUP_MINUTES
+                >= step_minutes + 18 + 30 + 5 + 2 + LINUX_CI_SETUP_MINUTES + MIN_CLEANUP_MINUTES
         );
         let exact_step =
             format!("id: quality_repository_gates\n        timeout-minutes: {step_minutes}");
@@ -832,7 +825,7 @@ mod tests {
             assert!(
                 check_release_timeouts(&changed(
                     workflow,
-                    "timeout-minutes: 148",
+                    "timeout-minutes: 120",
                     "timeout-minutes: 99",
                 ))
                 .is_err()
@@ -849,7 +842,7 @@ mod tests {
             label: "test",
             limit: 45,
         }];
-        let workflow = "jobs:\n  quality:\n    timeout-minutes: 193\n    steps:\n      - name: Run gates\n        timeout-minutes: 45\n        run: test\n  other-2:\n    timeout-minutes: 20\n";
+        let workflow = "jobs:\n  quality:\n    timeout-minutes: 165\n    steps:\n      - name: Run gates\n        timeout-minutes: 45\n        run: test\n  other-2:\n    timeout-minutes: 20\n";
         assert_eq!(
             check_workflow_timeouts(workflow, CRITICAL, RepositoryGateDispatch::Ci),
             Ok(())
@@ -860,8 +853,8 @@ mod tests {
                 "    timeout-minutes: 20\n",
                 "    runs-on: local\n",
             ),
-            changed(workflow, "timeout-minutes: 193", "timeout-minutes: 360"),
-            changed(workflow, "timeout-minutes: 193", "timeout-minutes: 54"),
+            changed(workflow, "timeout-minutes: 165", "timeout-minutes: 360"),
+            changed(workflow, "timeout-minutes: 165", "timeout-minutes: 54"),
             changed(workflow, "timeout-minutes: 45", "timeout-minutes: 46"),
             changed(workflow, "timeout-minutes: 45", "timeout-minutes: 0"),
             changed(
@@ -881,8 +874,8 @@ mod tests {
             ),
             changed(
                 workflow,
-                "timeout-minutes: 193",
-                "timeout-minutes: 193\n    continue-on-error: true",
+                "timeout-minutes: 165",
+                "timeout-minutes: 165\n    continue-on-error: true",
             ),
             changed(workflow, "run: test", "run: another-command"),
             changed(workflow, "run: test", "run: test\n        uses: action@pin"),

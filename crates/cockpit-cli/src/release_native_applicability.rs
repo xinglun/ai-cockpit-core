@@ -332,7 +332,7 @@ fn policies(id: &str) -> Option<(&'static str, &'static [Rule])> {
             }],
         ),
         "ci_hci_hosted_proof_phase_completion" => (
-            "2bd0bcf8d98cfd50da5f1656e98041cab4259f1e264837cf6f62d39495726c2d",
+            "9749d92556fd4b73f4da7ba4e3040913b7d0c250f297b798fa962481ee09b8fc",
             &[Rule {
                 hosts: WIN,
                 mode: Mode::Filter,

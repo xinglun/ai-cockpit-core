@@ -560,6 +560,21 @@ fn composition_rejects_duplicate_extra_and_unresolvable_check_identities() {
     );
 }
 
+// Composition reads Git under one fixed budget and refuses when a loaded host
+// exhausts it. Retry only that refusal so the asserted rule is still reached.
+fn refusal_within_git_budget<T, E: std::fmt::Display>(
+    mut run: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut result = run();
+    for _ in 0..4 {
+        match &result {
+            Err(error) if error.to_string().contains("bounded deadline") => result = run(),
+            _ => break,
+        }
+    }
+    result
+}
+
 #[test]
 fn composition_requires_the_dependency_closure_in_declared_order() {
     let root = repository();
@@ -584,8 +599,10 @@ fn composition_requires_the_dependency_closure_in_declared_order() {
 
     let mut input = composition_input(root.path(), &root.path().join("unused-marker"));
     input.identity.command_digest = composition_commands_digest(&input.commands);
-    let missing = run_admitted_composition(&store, "WI-CONSUMER", 1, input.clone())
-        .expect_err("provider dependency must be represented");
+    let missing = refusal_within_git_budget(|| {
+        run_admitted_composition(&store, "WI-CONSUMER", 1, input.clone())
+    })
+    .expect_err("provider dependency must be represented");
     assert!(
         missing
             .to_string()
@@ -596,8 +613,10 @@ fn composition_requires_the_dependency_closure_in_declared_order() {
     input.binding.participant_heads = vec![consumer.head, provider.head];
     input.binding.contract_digests = vec![consumer.contract_digest, provider.contract_digest];
     input.identity.command_digest = composition_commands_digest(&input.commands);
-    let wrong_order = run_admitted_composition(&store, "WI-CONSUMER", 1, input)
-        .expect_err("declared composition order must be honored");
+    let wrong_order = refusal_within_git_budget(|| {
+        run_admitted_composition(&store, "WI-CONSUMER", 1, input.clone())
+    })
+    .expect_err("declared composition order must be honored");
     assert!(
         wrong_order
             .to_string()

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const ROOT: &str = "tests/ci/guardrail/";
 const BASELINE: &str = "tests/ci/guardrail/baseline.json";
 const DECISIONS: &str = "tests/ci/guardrail/decisions/";
+const LEDGER: &str = "tests/ci/guardrail/ledger.json";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
 /// A chain longer than this is refused rather than walked.
 const MAX_CHAIN: usize = 64;
@@ -103,8 +104,6 @@ pub struct Baseline {
     pub tree: String,
     /// The baseline this one was verified against; absent only for the first.
     pub previous: Option<String>,
-    /// Frozen gates must be classified before this time.
-    pub classification_due_unix: u64,
     pub acceptance: Acceptance,
 }
 
@@ -193,13 +192,56 @@ impl Decision {
     }
 }
 
+/// What a frozen gate turned out to be. A record of the problem, never an
+/// admission.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerClass {
+    PhysicalWitness,
+    TcbStructure,
+    OutsideDomain,
+    Redundant,
+    Mixed,
+    Unclassified,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LedgerEntry {
+    pub id: String,
+    pub class: LedgerClass,
+    pub rule: String,
+    pub evidence: Vec<String>,
+    pub replacement: String,
+    pub retirement_condition: String,
+    pub questions: BTreeMap<String, Answer>,
+    /// An accepted replacement exists, so the gate must now be retired.
+    #[serde(default)]
+    pub replacement_accepted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Ledger {
+    schema_version: u32,
+    gates: Vec<LedgerEntry>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub baseline: String,
     pub head: String,
+    pub head_tree: String,
+    /// Digests of the gate manifest, the formal specifications and the pinned
+    /// toolchain of the judged commit.
+    pub manifest_digest: String,
+    pub specification_digest: String,
+    pub toolchain_digest: Option<String>,
     pub changed_sources: usize,
     pub frozen_gates: usize,
+    /// Frozen gates still present, by ledger class.
+    pub ledger: BTreeMap<LedgerClass, usize>,
     pub admitted_gates: Vec<String>,
     pub retired_gates: Vec<String>,
     /// Always `process_only`: nothing stops the implementer editing records.
@@ -276,10 +318,7 @@ fn verified_baseline(git: &Git<'_>, head: &str) -> Result<Baseline, String> {
         if link.previous.as_deref() != Some(earlier.revision.as_str()) {
             return Err("baseline chain does not name its predecessor".into());
         }
-        if link.classification_due_unix > earlier.classification_due_unix {
-            return Err("a later baseline postpones the classification of frozen gates".into());
-        }
-        let step = judge(git, &earlier, &link.revision, 0)?;
+        let step = judge(git, &earlier, &link.revision, false)?;
         if !step.violations.is_empty() {
             return Err(format!(
                 "baseline {} did not pass against its predecessor: {}",
@@ -364,19 +403,29 @@ fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<Decision>, String> {
     Ok(all)
 }
 
-/// Judge `head` against the accepted baseline it records. `now_unix` is
-/// observed by the caller.
-pub fn evaluate(git: &Git<'_>, head: &str, now_unix: u64) -> Result<Report, String> {
+/// Judge `head` against the accepted baseline it records. A release accepts no
+/// frozen gate at all.
+pub fn evaluate(git: &Git<'_>, head: &str, releasing: bool) -> Result<Report, String> {
     if !full_revision(head) {
         return Err("the judged revision must be a full commit ID".into());
     }
     let baseline = verified_baseline(git, head)?;
-    judge(git, &baseline, head, now_unix)
+    judge(git, &baseline, head, releasing)
 }
 
-fn judge(git: &Git<'_>, baseline: &Baseline, head: &str, now_unix: u64) -> Result<Report, String> {
+fn judge(
+    git: &Git<'_>,
+    baseline: &Baseline,
+    head: &str,
+    releasing: bool,
+) -> Result<Report, String> {
     let base = baseline.revision.as_str();
     let history = all_decisions(git, head)?;
+    let history_retired: BTreeSet<_> = history
+        .iter()
+        .flat_map(|decision| &decision.retired_gates)
+        .map(|retirement| retirement.id.clone())
+        .collect();
     let retired_before: BTreeSet<_> = history
         .iter()
         .filter(|decision| decision.baseline != base)
@@ -466,6 +515,7 @@ fn judge(git: &Git<'_>, baseline: &Baseline, head: &str, now_unix: u64) -> Resul
     let before = gate_rows(git, base)?;
     let after = gate_rows(git, head)?;
     let mut frozen_gates = 0;
+    let (entries, ledger) = ledger_of(git, head, &after, &history_retired, &mut violations)?;
     let mut admitted_gates = Vec::new();
     let accepted_decisions = || {
         decisions
@@ -481,10 +531,19 @@ fn judge(git: &Git<'_>, baseline: &Baseline, head: &str, now_unix: u64) -> Resul
             continue;
         }
         if previous == Some(row) && row["responsibility"].is_null() {
-            if rule::legacy_gate_kept(true, now_unix <= baseline.classification_due_unix, false) {
+            let replaced = entries
+                .get(id)
+                .is_some_and(|entry| entry.replacement_accepted);
+            if rule::legacy_gate_kept(true, releasing, replaced) {
                 frozen_gates += 1;
+            } else if replaced {
+                violations.push(format!(
+                    "gate {id}: its replacement is accepted, so retire it"
+                ));
             } else {
-                violations.push(format!("gate {id}: its classification is overdue"));
+                violations.push(format!(
+                    "gate {id}: not yet migrated, so it cannot be released"
+                ));
             }
             continue;
         }
@@ -563,13 +622,70 @@ fn judge(git: &Git<'_>, baseline: &Baseline, head: &str, now_unix: u64) -> Resul
     Ok(Report {
         baseline: baseline.revision.clone(),
         head: head.to_owned(),
+        head_tree: text(git, &["rev-parse", &format!("{head}^{{tree}}")])?,
+        manifest_digest: digest(&blob(git, head, MANIFEST)?),
+        specification_digest: specification_digest(git, head)?,
+        toolchain_digest: blob(git, head, "rust-toolchain.toml")
+            .ok()
+            .map(|bytes| digest(&bytes)),
         changed_sources: changed.iter().filter(|path| is_source(path)).count(),
         frozen_gates,
+        ledger,
         admitted_gates,
         retired_gates,
         enforcement: "process_only",
         violations,
     })
+}
+
+/// Every committed formal root with its content identity.
+fn specification_digest(git: &Git<'_>, head: &str) -> Result<String, String> {
+    let listing = git(&["ls-tree", "-r", "-z", head, "--", "crates"])?;
+    let formal: Vec<u8> = listing
+        .split_inclusive(|byte| *byte == 0)
+        .filter(|entry| String::from_utf8_lossy(entry).contains("/tests/formal/"))
+        .flatten()
+        .copied()
+        .collect();
+    Ok(digest(&formal))
+}
+
+type Entries = BTreeMap<String, LedgerEntry>;
+
+/// The migration ledger must account for every gate that carries no admitted
+/// responsibility, exactly once, and name no gate that never existed.
+fn ledger_of(
+    git: &Git<'_>,
+    head: &str,
+    gates: &BTreeMap<String, Value>,
+    retired: &BTreeSet<String>,
+    violations: &mut Vec<String>,
+) -> Result<(Entries, BTreeMap<LedgerClass, usize>), String> {
+    let ledger: Ledger = serde_json::from_slice(&blob(git, head, LEDGER)?)
+        .map_err(|error| format!("invalid migration ledger: {error}"))?;
+    if ledger.schema_version != 1 {
+        return Err("unsupported migration ledger".into());
+    }
+    let mut entries = BTreeMap::new();
+    for entry in ledger.gates {
+        let id = entry.id.clone();
+        if !gates.contains_key(&id) && !retired.contains(&id) {
+            violations.push(format!("ledger names unknown gate {id}"));
+        }
+        if entries.insert(id.clone(), entry).is_some() {
+            violations.push(format!("ledger lists gate {id} twice"));
+        }
+    }
+    let mut counts = BTreeMap::new();
+    for (id, row) in gates {
+        if row["responsibility"].is_null() {
+            match entries.get(id) {
+                Some(entry) => *counts.entry(entry.class).or_default() += 1,
+                None => violations.push(format!("gate {id}: missing from the migration ledger")),
+            }
+        }
+    }
+    Ok((entries, counts))
 }
 
 /// Only the impact inputs differ, and every input dropped no longer exists.

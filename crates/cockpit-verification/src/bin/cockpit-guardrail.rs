@@ -1,9 +1,9 @@
-//! `cockpit-guardrail <repository> [revision]` judges a committed candidate.
+//! `cockpit-guardrail <repository> [revision] [--release]` judges a committed
+//! candidate; `--release` also refuses every gate not yet migrated.
 //! `cockpit-guardrail plan-digest <decision.json>` prints what a reviewer accepts.
 
 use cockpit_verification::guardrail::{Decision, evaluate};
 use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 fn run(args: &[String]) -> Result<bool, String> {
     if let [command, path] = args
@@ -15,8 +15,13 @@ fn run(args: &[String]) -> Result<bool, String> {
         println!("{}", decision.plan_digest()?);
         return Ok(true);
     }
-    let [repository, rest @ ..] = args else {
-        return Err("usage: cockpit-guardrail <repository> [revision]".into());
+    let releasing = args.iter().any(|argument| argument == "--release");
+    let positional: Vec<_> = args
+        .iter()
+        .filter(|argument| *argument != "--release")
+        .collect();
+    let [repository, rest @ ..] = positional.as_slice() else {
+        return Err("usage: cockpit-guardrail <repository> [revision] [--release]".into());
     };
     let git = |arguments: &[&str]| {
         let output = Command::new("git")
@@ -36,14 +41,10 @@ fn run(args: &[String]) -> Result<bool, String> {
             ))
         }
     };
-    let revision = rest.first().map_or("HEAD", String::as_str);
+    let revision = rest.first().map_or("HEAD", |value| value.as_str());
     let head = String::from_utf8(git(&["rev-parse", "--verify", revision])?)
         .map_err(|error| error.to_string())?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_secs();
-    let report = evaluate(&git, head.trim(), now)?;
+    let report = evaluate(&git, head.trim(), releasing)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?

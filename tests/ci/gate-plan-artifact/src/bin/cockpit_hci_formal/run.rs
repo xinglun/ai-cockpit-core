@@ -56,7 +56,7 @@ pub(super) fn validate_bound_proof_registration_with_roots(
     Ok(())
 }
 
-pub(super) fn proof_review_inventory() -> Value {
+pub(super) fn proof_inventory() -> Value {
     Value::Array(
         PROOF_IMPACT
             .iter()
@@ -83,8 +83,8 @@ pub(super) fn proof_review_inventory() -> Value {
 
 #[cfg(test)]
 #[test]
-fn review_inventory_exports_the_canonical_proof_and_producer_registrations() {
-    let inventory = proof_review_inventory();
+fn proof_inventory_exports_the_canonical_proof_and_producer_registrations() {
+    let inventory = proof_inventory();
     let families = inventory.as_array().unwrap();
     assert_eq!(families.len(), PROOF_IMPACT.len());
     for ((key, proof, inputs), family) in PROOF_IMPACT.iter().zip(families) {
@@ -135,8 +135,6 @@ pub(super) fn run() -> Result<()> {
     );
     let runner_temp = PathBuf::from(env::var_os("RUNNER_TEMP").context("RUNNER_TEMP is required")?)
         .canonicalize()?;
-    let admission_sha256 =
-        review_admission::require(&source, revision, mode, &runner_temp, step_deadline)?;
     let raw_path = runner_temp.join("cockpit-hci-proof-evidence");
     let raw = EvidenceSink::open_hosted(&raw_path, &source)?;
     let run = env::var("GITHUB_RUN_ID").context("hosted proof run ID")?;
@@ -148,7 +146,7 @@ pub(super) fn run() -> Result<()> {
             && is_commit_id(&workflow),
         "invalid hosted proof run identity"
     );
-    let pending = json!({"schemaVersion":1,"kind":"hosted_proof_raw_binding","bindingState":"pending","testedRevision":revision,"workflowRevision":workflow,"run":run,"attempt":attempt,"route":mode,"proofReviewAdmissionSha256":admission_sha256});
+    let pending = json!({"schemaVersion":1,"kind":"hosted_proof_raw_binding","bindingState":"pending","testedRevision":revision,"workflowRevision":workflow,"run":run,"attempt":attempt,"route":mode});
     raw.json(&pending)?;
     let mut progress = Progress::start(
         &target,
@@ -199,7 +197,7 @@ pub(super) fn run() -> Result<()> {
         validate_bound_proof_registration(&source, revision, &files, &manifest, deadline)
     })?;
     // Changed sources and gates must match the accepted change decisions.
-    progress.phase("guardrail", revision, |deadline| {
+    let guardrail = progress.phase("guardrail", revision, |deadline| {
         let mut judge = Command::new("cargo");
         judge
             .current_dir(&source)
@@ -207,8 +205,13 @@ pub(super) fn run() -> Result<()> {
             .arg("--")
             .arg(&source)
             .arg(revision);
-        check_output_until(&mut judge, "guardrail", deadline).map(|_| ())
+        if matches!(route, Route::Release) {
+            judge.arg("--release");
+        }
+        let report = check_output_until(&mut judge, "guardrail", deadline)?.stdout;
+        Ok(format!("{:x}", Sha256::digest(&report)))
     })?;
+    raw.json(&json!({"schemaVersion":1,"kind":"hosted_guardrail_binding","sourceBindingSha256":raw_binding,"guardrailReportSha256":guardrail}))?;
     let native_impact = match (route, quality.as_ref()) {
         (Route::Quality, Some(quality)) => {
             progress.phase("native_impact_binding", revision, |deadline| {
@@ -338,11 +341,6 @@ pub(super) fn run() -> Result<()> {
     }
     progress.phase("final_source_binding", revision, |deadline| {
         ensure!(
-            review_admission::require(&source, revision, mode, &runner_temp, deadline)?
-                == admission_sha256,
-            "proof review admission changed during verification"
-        );
-        ensure!(
             bind_source_until(&source, revision, deadline)? == files,
             "source changed during verification"
         );
@@ -374,7 +372,7 @@ pub(super) fn run() -> Result<()> {
         "route": mode,
         "testedRevision": revision,
         "routeReceiptDigest": plan["receiptDigest"],
-        "proofReviewAdmissionSha256": admission_sha256,
+        "guardrailReportSha256": guardrail,
         "sourceFiles": files,
         "verifierAssetSha256": LINUX.archive_sha,
         "proofs": proofs,

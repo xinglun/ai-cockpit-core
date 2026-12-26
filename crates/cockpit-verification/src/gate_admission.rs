@@ -20,8 +20,8 @@ pub fn new_gate_admitted(
 
 /// Whether a gate frozen in the trusted baseline may keep running unchanged.
 #[must_use]
-pub fn legacy_gate_kept(frozen_identity: bool, unexpired: bool, replaced: bool) -> bool {
-    rule::legacy_gate_kept!(frozen_identity, unexpired, replaced)
+pub fn legacy_gate_kept(frozen_identity: bool, releasing: bool, replaced: bool) -> bool {
+    rule::legacy_gate_kept!(frozen_identity, releasing, replaced)
 }
 
 #[must_use]

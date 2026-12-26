@@ -34,6 +34,12 @@ fn legacy_gate() -> Value {
     json!({"id":"legacy","command":["old"],"impactInputs":["src/a.rs"]})
 }
 
+fn ledger_entry(id: &str) -> Value {
+    json!({"id":id,"class":"outside_domain","rule":"r","evidence":[],
+        "replacement":"new proof needed","retirementCondition":"after the proof",
+        "questions":{"q1":"yes"}})
+}
+
 fn witness(id: &str, command: &str, obligation: &str) -> Value {
     json!({"id":id,"command":[command],"responsibility":{
         "territory":"physical_witness",
@@ -53,6 +59,20 @@ impl Fixture {
 
     fn manifest(&self, gates: &[Value]) {
         self.write(MANIFEST, &json!({ "gates": gates }).to_string());
+        // Every frozen gate is in the ledger.
+        let entries: Vec<_> = gates
+            .iter()
+            .filter(|row| row["responsibility"].is_null())
+            .map(|row| ledger_entry(row["id"].as_str().unwrap()))
+            .collect();
+        self.ledger(&entries);
+    }
+
+    fn ledger(&self, gates: &[Value]) {
+        self.write(
+            LEDGER,
+            &json!({"schemaVersion":1,"gates":gates}).to_string(),
+        );
     }
 
     fn commit(&self) -> String {
@@ -80,7 +100,7 @@ impl Fixture {
         self.write(
             BASELINE,
             &json!({"schemaVersion":1,"revision":revision,"tree":self.tree(revision),
-                "previous":previous,"classificationDueUnix":100,
+                "previous":previous,
                 "acceptance":{"reviewer":"other","independentOfImplementer":true,
                     "contentDigest":self.tree(revision),
                     "report":"tests/ci/guardrail/reviews/baseline.md"}})
@@ -130,14 +150,14 @@ impl Fixture {
         );
     }
 
-    fn judge_at(&self, now: u64) -> Result<Vec<String>, String> {
+    fn judge_at(&self, releasing: bool) -> Result<Vec<String>, String> {
         let head = self.commit();
         let root = self.directory.path().to_path_buf();
-        evaluate(&move |args| run(&root, args), &head, now).map(|report| report.violations)
+        evaluate(&move |args| run(&root, args), &head, releasing).map(|report| report.violations)
     }
 
     fn judge(&self) -> Vec<String> {
-        self.judge_at(50).unwrap()
+        self.judge_at(false).unwrap()
     }
 }
 
@@ -241,9 +261,17 @@ fn gates_are_admitted_only_for_a_unique_accepted_real_fact() {
 }
 
 #[test]
-fn frozen_gates_cannot_be_renamed_rescoped_removed_or_left_unclassified_forever() {
+fn frozen_gates_cannot_be_renamed_rescoped_removed_or_released() {
     let fixture = Fixture::new();
-    refused(&fixture.judge_at(101).unwrap(), "classification is overdue");
+    refused(&fixture.judge_at(true).unwrap(), "cannot be released");
+    fixture.ledger(&[]);
+    refused(&fixture.judge(), "missing from the migration ledger");
+    fixture.ledger(&[ledger_entry("legacy"), ledger_entry("ghost")]);
+    refused(&fixture.judge(), "unknown gate ghost");
+    let mut replaced = ledger_entry("legacy");
+    replaced["replacementAccepted"] = json!(true);
+    fixture.ledger(&[replaced]);
+    refused(&fixture.judge(), "so retire it");
 
     let mut renamed = legacy_gate();
     renamed["id"] = json!("renamed");
@@ -277,33 +305,38 @@ fn a_baseline_must_be_accepted_and_chain_to_the_one_before_it() {
     fixture.write("src/a.rs", "unreviewed");
     let next = fixture.commit();
     fixture.accept_baseline(&next, None);
-    assert!(fixture.judge_at(50).unwrap_err().contains("predecessor"));
+    assert!(fixture.judge_at(false).unwrap_err().contains("predecessor"));
     // Moving the baseline does not absorb a change that had no decision.
     fixture.accept_baseline(&next, Some(&fixture.baseline));
-    assert!(fixture.judge_at(50).unwrap_err().contains("did not pass"));
+    assert!(
+        fixture
+            .judge_at(false)
+            .unwrap_err()
+            .contains("did not pass")
+    );
 
     let planned = Fixture::new();
     planned.write("src/a.rs", "reviewed");
     planned.record(planned.decision(&["src/a.rs"], json!({})));
     let next = planned.commit();
     planned.accept_baseline(&next, Some(&planned.baseline));
-    assert_eq!(planned.judge_at(50), Ok(Vec::new()));
+    assert_eq!(planned.judge_at(false), Ok(Vec::new()));
 
     let forged = Fixture::new();
     forged.write(
         BASELINE,
         &json!({"schemaVersion":1,"revision":forged.baseline,"tree":forged.tree(&forged.baseline),
-            "previous":null,"classificationDueUnix":100,
+            "previous":null,
             "acceptance":{"reviewer":"me","independentOfImplementer":false,
                 "contentDigest":forged.tree(&forged.baseline),
                 "report":"tests/ci/guardrail/reviews/baseline.md"}})
         .to_string(),
     );
-    assert!(forged.judge_at(50).is_err());
+    assert!(forged.judge_at(false).is_err());
 }
 
 #[test]
-fn a_new_baseline_cannot_postpone_classification_or_revive_a_retired_id() {
+fn a_later_baseline_cannot_revive_a_retired_id() {
     let fixture = Fixture::new();
     fixture.manifest(&[]);
     fixture.record(fixture.decision(
@@ -314,13 +347,4 @@ fn a_new_baseline_cannot_postpone_classification_or_revive_a_retired_id() {
     fixture.accept_baseline(&next, Some(&fixture.baseline));
     fixture.manifest(&[legacy_gate()]);
     refused(&fixture.judge(), "reuses the ID");
-
-    fixture.accept_baseline(&next, Some(&fixture.baseline));
-    let path = fixture.directory.path().join(BASELINE);
-    let postponed = fs::read_to_string(&path).unwrap().replace(
-        "\"classificationDueUnix\":100",
-        "\"classificationDueUnix\":200",
-    );
-    fs::write(path, postponed).unwrap();
-    assert!(fixture.judge_at(50).unwrap_err().contains("postpones"));
 }

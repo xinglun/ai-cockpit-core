@@ -781,9 +781,6 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "formal_proof_roots_are_invoked_as_libraries",
             "tests::prepared_start_receipt_keeps_every_executed_verus_result",
             "tests::native_gate_commands_accept_only_the_registered_test_shapes",
-            "review_admission::tests::trust_and_admission_receipt_reject_wrong_pins_stale_attempt_and_false_success",
-            "review_admission::trust_transport::tests::transport_refuses_missing_or_ambiguous_pins_and_candidate_repository",
-            "review_admission::trust_transport::tests::raw_zip_requires_exact_independent_digest_safe_paths_and_complete_file_roster",
         ],
     ),
     (

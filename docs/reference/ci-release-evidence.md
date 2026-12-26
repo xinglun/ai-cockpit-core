@@ -62,25 +62,26 @@ for a later archived-head commit. Keep both provider runs and their exact head
 identities, including failures, and decide merge readiness from the current
 required jobs and receipts.
 
-### Formal proof review evidence
+### Change and proof review evidence
 
-The maintainer proof-review tools bind each Verus object to its exact proof
-root, shared rule, registered production inputs and driver phases. The driver
-checks the complete expected positive symbol set and runs each registered
-negative configuration separately; a counterexample is accepted only when it
-produces the intended assertion diagnostic at the exact source location. A
-specification helper is recorded as a definition, not a proved theorem.
+No external service, repository variable or secret is needed. The guardrail
+(`cockpit-guardrail`) compares the tested commit with the last accepted
+baseline recorded under `tests/ci/guardrail/`. Every changed source must be
+named by a change decision whose exact plan a reviewer who did not implement it
+accepted; a changed pure rule needs a Verus proof that compiles that file; a new
+or changed repository gate must pass the admission rule. A release also refuses
+every gate that has not been migrated. The report binds the commit, its tree,
+the gate manifest, the formal specifications and the pinned toolchain, and the
+formal job records its digest.
 
-An initial or pending source review is not an accepted proof. The review ledger
-can reuse an independently accepted object only when its current input binding
-is unchanged, its proof kind matches, and the independently pinned ledger
-digest binds actual content-addressed solver and review receipts. Solver
-receipts bind the raw output and exact phase; the independent review binds
-the same object, input and solver receipt. A receipt-shaped digest alone is
-not evidence. Stale, missing, unresolved or unknown objects cannot be reused
-as accepted. These checks do not authenticate an external approver or establish
-physical Git, filesystem, process or OS facts; those still require native
-observations and their own evidence.
+Verus runs each registered positive phase and every negative configuration; a
+counterexample is accepted only when it produces the intended assertion at the
+exact source location.
+
+Independence here is a process rule. The records live in the candidate, so
+nothing technically stops an author from writing their own acceptance, and the
+report states `process_only`. These checks do not authenticate a person or
+establish physical Git, filesystem, process or OS facts.
 
 ## Release evidence
 

@@ -1,6 +1,6 @@
 // Which repository gates may exist. Only a physical fact or the structure of a
-// trusted boundary justifies one, and a frozen legacy gate lasts only until its
-// replacement is accepted.
+// trusted boundary justifies one. A frozen legacy gate may run while it is being
+// migrated, but never into a release or past an accepted replacement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Answer {
     Yes,
@@ -74,8 +74,8 @@ macro_rules! new_gate_admitted {
 }
 
 macro_rules! legacy_gate_kept {
-    ($frozen_identity:expr, $unexpired:expr, $replaced:expr $(,)?) => {
-        $frozen_identity && $unexpired && !$replaced
+    ($frozen_identity:expr, $releasing:expr, $replaced:expr $(,)?) => {
+        $frozen_identity && !$releasing && !$replaced
     };
 }
 

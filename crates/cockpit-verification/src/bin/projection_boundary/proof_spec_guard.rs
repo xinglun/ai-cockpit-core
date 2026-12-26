@@ -1,13 +1,8 @@
-#[path = "proof_spec_guard/acceptance_guard.rs"]
-pub(super) mod acceptance_guard;
+// Shared with the formal runner, which uses the rest of this file.
+#[allow(dead_code)]
 #[path = "../../formal_proof_inventory.rs"]
 mod formal_proof_inventory;
 use formal_proof_inventory::ProofKind;
-
-#[path = "proof_spec_guard/review_binding.rs"]
-pub(super) mod review_binding;
-#[path = "proof_spec_guard/review_ledger.rs"]
-pub(super) mod review_ledger;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

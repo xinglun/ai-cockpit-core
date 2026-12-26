@@ -57,11 +57,11 @@ verus! {
         new_gate_admitted!(assessment, territory, evidence, unique, accepted)
     }
 
-    fn kept(frozen_identity: bool, unexpired: bool, replaced: bool) -> (result: bool)
+    fn kept(frozen_identity: bool, releasing: bool, replaced: bool) -> (result: bool)
         ensures
-            result <==> frozen_identity && unexpired && !replaced,
+            result <==> frozen_identity && !releasing && !replaced,
     {
-        legacy_gate_kept!(frozen_identity, unexpired, replaced)
+        legacy_gate_kept!(frozen_identity, releasing, replaced)
     }
 
     fn removed(replacement_accepted: bool, requirement_withdrawn: bool) -> (result: bool)
@@ -105,7 +105,7 @@ verus! {
     fn only_an_accepted_unique_witness_of_a_real_fact_is_admitted() {
         let accepted = admitted(physical(), Territory::PhysicalWitness,
             InputEvidence::ObservedPhysicalEnvironment, true, true);
-        let kept_until_replaced = kept(true, true, false);
+        let kept_until_replaced = kept(true, false, false);
         let unreplaced = removed(false, false);
         proof {
             assert(accepted);

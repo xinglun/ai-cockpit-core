@@ -38,11 +38,20 @@ CI selector 记录 `selectionMethod`，quality 在开始验证前核对它与 ev
 
 先前 active head 的成功 run 不能转化为后来 archived head 的证据。保留两次 provider run、准确的 head identity 及失败记录，按当前必需的 job 和 receipt 判断 merge readiness。
 
-### 形式化验证的评审证据
+### 变更与证明的评审证据
 
-维护者的 proof-review 工具将每个 Verus object 绑定到精确的 proof root、共享规则、已登记的生产代码输入及 driver phase。driver 核对所有预期的正例 symbol，并分别执行每个已登记的反例配置；只有预期的断言诊断出现在精确的源码位置时，才接受反例。specification helper 记录为定义，不计为已证明的定理。
+不需要任何外部服务、仓库变量或密钥。护栏（`cockpit-guardrail`）把被测提交与
+`tests/ci/guardrail/` 记录的最近一次受入基准进行比较。每个改动的源文件都必须被某项变更决定
+点名，且该决定的确切计划已由未参与实装的评审方受入；改动的纯规则需要一个实际编译该文件的
+Verus 证明；新增或修改的仓库 Gate 必须通过准入规则。发布时还会拒绝任何尚未迁移的 Gate。
+报告绑定提交、tree、Gate 清单、形式规格与固定的工具链，正式作业记录报告摘要。
 
-初次源码评审或待验收的评审不是已验收的证明。只有当前 input binding 不变、proof kind 一致，且独立固定的台账 digest 绑定了实际存在的内容寻址 solver receipt 和 review receipt，才能复用已独立验收的 object。solver receipt 绑定原始输出和精确 phase，独立评审绑定同一 object、input 和 solver receipt。只有 digest 格式不算证据。过期、缺失、未解决或 unknown 的 object 不得作为已验收结果复用。这些检查不认证外部审批者，也不能证明 Git、filesystem、process 或 OS 的物理事实；这些事实仍需要原生观测和各自的证据。
+Verus 执行每个已登记的正例阶段和全部反例配置；只有预期的断言出现在精确的源码位置时，才接受
+反例。
+
+这里的独立性是流程规则。记录保存在候选提交中，技术上无法阻止作者自己写受入记录，因此报告
+标明 `process_only`。这些检查不认证任何人，也不能证明 Git、filesystem、process 或 OS 的
+物理事实。
 
 ## Release 证据
 

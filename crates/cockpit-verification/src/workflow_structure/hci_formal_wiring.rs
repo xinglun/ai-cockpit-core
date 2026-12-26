@@ -4,18 +4,12 @@ use std::{borrow::Cow, collections::BTreeMap};
 #[path = "../../../../tests/ci/hci_formal_budget.rs"]
 mod hci_formal_budget;
 
-#[path = "hci_formal_artifact_transport.rs"]
-mod artifact_transport;
 #[path = "independent_release_native.rs"]
 pub(super) mod independent_release_native;
 
 type Fields<'a> = BTreeMap<Cow<'a, str>, Node<'a>>;
 
 const ACTION: &str = "./.github/actions/hci-formal";
-const ADMISSION_COMMAND: &str = r#"cargo run --locked --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-hci-formal -- --proof-review-admission "$HCI_SOURCE" "$HCI_REVISION" "$HCI_ROUTE""#;
-const ADMISSION_REPORT: &str =
-    "hci-proof-review-admission-${{ github.run_id }}-${{ github.run_attempt }}";
-
 const UPLOAD: &str = "actions/upload-artifact@";
 const REPORT: &str = "hci-governance-proof";
 const RAW_REPORT: &str = "hci-governance-proof-raw-${{ github.run_attempt }}";
@@ -28,122 +22,6 @@ enum Route {
 }
 
 impl Route {
-    fn trust_output(self) -> &'static str {
-        match self {
-            Self::Quality => "${{ needs.route.outputs.proof_review_trust_sha256 }}",
-            Self::Release => {
-                "${{ needs.release_input_preflight.outputs.proof_review_trust_sha256 }}"
-            }
-        }
-    }
-
-    fn transport_output(self) -> &'static str {
-        match self {
-            Self::Quality => "${{ needs.route.outputs.proof_review_transport_sha256 }}",
-            Self::Release => {
-                "${{ needs.release_input_preflight.outputs.proof_review_transport_sha256 }}"
-            }
-        }
-    }
-
-    fn check_early(self, root: &Fields<'_>) -> Result<usize, String> {
-        let (job_name, id, target_dir, condition) = match self {
-            Self::Quality => (
-                "route",
-                "quality_proof_review_trust_preflight",
-                "ci-route-tools",
-                None,
-            ),
-            Self::Release => (
-                "release_input_preflight",
-                "release_proof_review_trust_preflight",
-                "release-preflight-driver",
-                Some(
-                    "steps.resolve.outputs.plan_mode == 'normal_release' || steps.resolve.outputs.plan_mode == 'source_only_release'",
-                ),
-            ),
-        };
-        let job = child_map(child_map(root, "jobs")?, job_name)?;
-        validate_defaults(job)?;
-        absent(job, "continue-on-error")?;
-        required_scalar(job, "timeout-minutes", "60")?;
-        let outputs = child_map(job, "outputs")?;
-        artifact_transport::early_outputs(outputs, id)?;
-        let steps = child(job, "steps")?.seq()?;
-        let prefix = match self {
-            Self::Quality => "quality_proof_review_transport",
-            Self::Release => "release_proof_review_transport",
-        };
-        let (config_index, download_index) = artifact_transport::check(
-            steps,
-            artifact_transport::Stage {
-                prefix,
-                source_path: "${{ github.workspace }}",
-                target_dir: Some(target_dir),
-                condition,
-                early_job: None,
-            },
-        )?;
-        let (index, step) = unique_step(steps, "early proof review trust availability", |step| {
-            Ok(scalar(step, "id")? == Some(id))
-        })?;
-        exact_keys(
-            step,
-            &["name", "id", "timeout-minutes", "shell", "env", "run"],
-            &["if"],
-        )?;
-        exact_optional_scalar(step, "if", condition)?;
-        required_scalar(step, "shell", "bash")?;
-        required_scalar(
-            step,
-            "timeout-minutes",
-            &hci_formal_budget::proof_review_trust_preflight_budget()
-                .1
-                .to_string(),
-        )?;
-        required_scalar(
-            step,
-            "run",
-            &format!(
-                r#"cargo run --locked --quiet --manifest-path tests/ci/gate-plan-artifact/Cargo.toml --target-dir "$RUNNER_TEMP/{target_dir}" --bin cockpit-hci-formal -- --proof-review-trust-preflight "$GITHUB_WORKSPACE""#
-            ),
-        )?;
-        artifact_transport::package_env(step, prefix, &[])?;
-        if download_index + 1 != index {
-            return Err("early proof review package validation must immediately consume the pinned authority ZIP".into());
-        }
-        match self {
-            Self::Quality => {
-                let (source_precheck, _) = unique_step(
-                    steps,
-                    "candidate source precheck",
-                    |step| {
-                        Ok(scalar(step, "run")?
-                            == Some(
-                                r#"cargo run --locked --offline --quiet --manifest-path tests/ci/repository-prechecks/Cargo.toml -- source-only --repo "$GITHUB_WORKSPACE""#,
-                            ))
-                    },
-                )?;
-                let (runtime, _) =
-                    unique_step(steps, "native route runtime compilation", |step| {
-                        Ok(scalar(step, "id")? == Some("route_runtime"))
-                    })?;
-                if !(source_precheck < config_index && index < runtime) {
-                    return Err("early proof review trust availability must precede route runtime and native fanout".into());
-                }
-            }
-            Self::Release => {
-                let (resolve, _) = unique_step(steps, "typed release plan resolution", |step| {
-                    Ok(scalar(step, "id")? == Some("resolve"))
-                })?;
-                if resolve + 1 != config_index {
-                    return Err("early proof review trust availability must follow typed ReleasePlan before native fanout".into());
-                }
-            }
-        }
-        Ok(index)
-    }
-
     fn check(self, source: &str) -> Result<(), String> {
         let (dispatch, job_if, source_path, revision, route, report, step_if) = match self {
             Self::Quality => (
@@ -169,7 +47,6 @@ impl Route {
         let parsed = parse(source)?;
         let root = parsed.map()?;
         validate_defaults(root)?;
-        self.check_early(root)?;
         let job = child_map(child_map(root, "jobs")?, job_name)?;
         validate_defaults(job)?;
         let needs = child(job, "needs")?;
@@ -224,80 +101,6 @@ impl Route {
             },
         )?;
         absent(gate, "continue-on-error")?;
-        let admission_id = match self {
-            Self::Quality => "quality_proof_review_admission",
-            Self::Release => "release_proof_review_admission",
-        };
-        let prefix = format!("{route}_proof_review_final_transport");
-        let early_job = match self {
-            Self::Quality => "route",
-            Self::Release => "release_input_preflight",
-        };
-        let (config_index, download_index) = artifact_transport::check(
-            steps,
-            artifact_transport::Stage {
-                prefix: &prefix,
-                source_path,
-                target_dir: None,
-                condition: None,
-                early_job: Some(early_job),
-            },
-        )?;
-        let (admission_index, admission) = unique_step(
-            steps,
-            "mandatory independent proof review admission",
-            |step| Ok(scalar(step, "id")? == Some(admission_id)),
-        )?;
-        exact_keys(
-            admission,
-            &["name", "id", "timeout-minutes", "shell", "env", "run"],
-            &[],
-        )?;
-        required_scalar(admission, "shell", "bash")?;
-        required_scalar(
-            admission,
-            "timeout-minutes",
-            &hci_formal_budget::proof_review_admission_budget()
-                .1
-                .to_string(),
-        )?;
-        required_scalar(admission, "run", ADMISSION_COMMAND)?;
-        artifact_transport::package_env(
-            admission,
-            &prefix,
-            &[
-                ("HCI_SOURCE", source_path),
-                ("HCI_REVISION", revision),
-                ("HCI_ROUTE", route),
-            ],
-        )?;
-        let (admission_upload_index, upload) =
-            unique_step(steps, "mandatory proof review admission receipt", |step| {
-                step.get("with")
-                    .map(|with| Ok(scalar(with.map()?, "name")? == Some(ADMISSION_REPORT)))
-                    .transpose()
-                    .map(|matched| matched.unwrap_or(false))
-            })?;
-        exact_keys(upload, &["name", "uses", "with"], &[])?;
-        let uses = scalar(upload, "uses")?.unwrap_or("");
-        if !uses.starts_with(UPLOAD) || !crate::action_runtime_policy::has_approved_action_pin(uses)
-        {
-            return Err(
-                "proof review admission receipt must use the approved artifact uploader".into(),
-            );
-        }
-        exact_inputs(
-            upload,
-            &[
-                ("name", ADMISSION_REPORT),
-                (
-                    "path",
-                    "${{ runner.temp }}/cockpit-proof-review-admission.json",
-                ),
-                ("if-no-files-found", "error"),
-                ("retention-days", "7"),
-            ],
-        )?;
         let (proof_index, proof) = unique_step(steps, "formal HCI action", |step| {
             Ok(scalar(step, "uses")? == Some(ACTION))
         })?;
@@ -326,12 +129,6 @@ impl Route {
                 ("source-directory", source_path),
                 ("tested-revision", revision),
                 ("route", route),
-                (
-                    "review-admission-sha256",
-                    &format!("${{{{ steps.{admission_id}.outputs.receipt_sha256 }}}}"),
-                ),
-                ("trust-manifest-sha256", self.trust_output()),
-                ("transport-binding-sha256", self.transport_output()),
             ],
         )?;
         let (report_index, artifact) = unique_step(steps, "mandatory HCI proof report", |step| {
@@ -391,10 +188,7 @@ impl Route {
             Self::Release => independent_release_native::validate(root)?,
         };
         if !(gate_index <= release_join
-            && release_join < config_index
-            && download_index + 1 == admission_index
-            && admission_index + 1 == admission_upload_index
-            && admission_upload_index + 1 == proof_index
+            && release_join < proof_index
             && proof_index + 1 == report_index
             && report_index + 1 == raw_index)
         {
@@ -495,14 +289,7 @@ fn check_action(source: &str) -> Result<(), String> {
     let inputs = child_map(root, "inputs")?;
     exact_keys(
         inputs,
-        &[
-            "source-directory",
-            "tested-revision",
-            "route",
-            "review-admission-sha256",
-            "trust-manifest-sha256",
-            "transport-binding-sha256",
-        ],
+        &["source-directory", "tested-revision", "route"],
         &[],
     )?;
     for input in inputs.values() {
@@ -530,26 +317,10 @@ fn check_action(source: &str) -> Result<(), String> {
             ("HCI_SOURCE", "${{ inputs.source-directory }}"),
             ("HCI_REVISION", "${{ inputs.tested-revision }}"),
             ("HCI_ROUTE", "${{ inputs.route }}"),
-            (
-                "HCI_REVIEW_ADMISSION_SHA256",
-                "${{ inputs.review-admission-sha256 }}",
-            ),
-            (
-                "HCI_TRUST_MANIFEST_SHA256",
-                "${{ inputs.trust-manifest-sha256 }}",
-            ),
-            (
-                "HCI_EXPECTED_TRANSPORT_SHA256",
-                "${{ inputs.transport-binding-sha256 }}",
-            ),
             ("CARGO_PROFILE_DEV_DEBUG", "0"),
             ("CARGO_PROFILE_TEST_DEBUG", "0"),
         ],
     )
-}
-
-pub(super) fn validated_release_early_end(root: &Fields<'_>) -> Result<usize, String> {
-    Route::Release.check_early(root)
 }
 
 pub fn validate_required_hci_formal_wiring(
@@ -601,105 +372,19 @@ mod tests {
 
     #[test]
     fn actual_ci_release_and_composite_keep_exact_proof_wiring() {
-        assert!(
-            Route::Quality
-                .check(&CI.replace(
-                    "id: quality_proof_review_transport_download",
-                    "id: absent_transport"
-                ))
-                .is_err(),
-            "formal CI must reject missing immutable external trust artifact transport"
-        );
-        assert!(
-            Route::Quality
-                .check(&CI.replace(
-                    "id: quality_proof_review_trust_preflight",
-                    "id: absent_trust_preflight"
-                ))
-                .is_err(),
-            "formal route must refuse missing early trust availability guard"
-        );
         assert_eq!(
             validate_required_hci_formal_wiring(CI, RELEASE, COMPOSITE),
             Ok(())
         );
-        assert!(
-            Route::Quality
-                .check(&CI.replace(
-                    "id: quality_proof_review_admission",
-                    "id: absent_proof_review_admission"
-                ))
-                .is_err(),
-            "formal CI must reject absent independent proof review admission"
-        );
-        let admission_step =
-            "      - name: Require independently approved proof review admission\n";
-        let upload_step = "      - name: Upload required proof review admission receipt\n";
-        let early_step =
-            "      - name: Require external proof review trust package before native fanout\n";
         for (source, route) in [(CI, Route::Quality), (RELEASE, Route::Release)] {
-            let base = match route {
-                Route::Quality => "quality",
-                Route::Release => "release",
-            };
-            let early_config = format!("{base}_proof_review_transport_config");
-            let final_config = format!("{base}_proof_review_final_transport_config");
-            artifact_transport::check_mutations(source, route, base);
-            for mutation in [
-                change_step(source, early_step, |_| String::new()),
-                change_step(source, early_step, |step| {
-                    replace(
-                        step,
-                        &artifact_transport::output(&early_config, "trust_manifest_sha256"),
-                        "forged",
-                    )
-                }),
-                change_step(source, early_step, |step| {
-                    replace(step, "timeout-minutes: 5", "timeout-minutes: 18")
-                }),
-                change_step(source, early_step, |step| {
-                    replace(
-                        step,
-                        "shell: bash",
-                        "shell: bash\n        continue-on-error: true",
-                    )
-                }),
-                change_step(source, admission_step, |_| String::new()),
-                change_step(source, admission_step, |step| {
-                    replace(step, "timeout-minutes: 18", "timeout-minutes: 1")
-                }),
-                change_step(source, admission_step, |step| {
-                    replace(
-                        step,
-                        "shell: bash",
-                        "shell: bash\n        continue-on-error: true",
-                    )
-                }),
-                change_step(source, admission_step, |step| {
-                    replace(step, "shell: bash", "shell: bash\n        if: false")
-                }),
-                change_step(source, admission_step, |step| {
-                    replace(
-                        step,
-                        &artifact_transport::output(&final_config, "trust_manifest_sha256"),
-                        "forged",
-                    )
-                }),
-                change_step(source, upload_step, |_| String::new()),
-                change_step(source, upload_step, |step| {
-                    replace(step, "if-no-files-found: error", "if-no-files-found: warn")
-                }),
-                change_step(source, PROOF_STEP, |step| {
-                    let line = step
-                        .lines()
-                        .map(str::trim)
-                        .find(|line| line.starts_with("review-admission-sha256:"))
-                        .unwrap();
-                    replace(step, line, "review-admission-sha256: forged")
-                }),
-            ] {
-                assert!(route.check(&mutation).is_err());
-            }
+            let skipped = change_step(source, PROOF_STEP, |step| {
+                replace(
+                    step,
+                    PROOF_STEP,
+                    &format!("{PROOF_STEP}        if: false\n"),
+                )
+            });
+            assert!(route.check(&skipped).is_err());
         }
     }
 

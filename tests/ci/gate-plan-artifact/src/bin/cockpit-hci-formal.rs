@@ -53,8 +53,6 @@ mod proof_phase_diagnostic;
 mod proof_rustup;
 #[path = "cockpit_hci_formal/proof_schedule.rs"]
 mod proof_schedule;
-#[path = "cockpit_hci_formal/review_admission.rs"]
-mod review_admission;
 #[path = "cockpit_hci_formal/run.rs"]
 mod run;
 #[cfg(test)]
@@ -405,39 +403,13 @@ mod native_verification_dispatch;
 mod hosted_component_join;
 
 fn main() {
-    if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--proof-review-transport-config"))
-    {
-        if let Err(error) = review_admission::run_transport_config(env::args_os().skip(2)) {
-            eprintln!("HCI proof review artifact transport: {error:#}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--proof-review-trust-preflight"))
-    {
-        if let Err(error) = review_admission::run_trust_preflight(env::args_os().skip(2)) {
-            eprintln!("HCI proof review trust preflight: {error:#}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--proof-review-admission")) {
-        if let Err(error) = review_admission::run_manual(env::args_os().skip(2)) {
-            eprintln!("HCI proof review admission: {error:#}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--describe-proof-review-inventory"))
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--describe-proof-inventory"))
     {
         if env::args_os().len() != 2 {
             eprintln!("unexpected proof review inventory argument");
             std::process::exit(2);
         }
-        println!("{}", run::proof_review_inventory());
+        println!("{}", run::proof_inventory());
         return;
     }
     if env::args_os().nth(1).as_deref()

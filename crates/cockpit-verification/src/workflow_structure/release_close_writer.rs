@@ -93,7 +93,7 @@ fn mentions_writer(node: &Node<'_>) -> bool {
     }
 }
 
-fn producer<'a>(job: &'a Fields<'_>, verified_early_end: usize) -> Result<&'a str, String> {
+fn producer<'a>(job: &'a Fields<'_>) -> Result<&'a str, String> {
     let outputs = field(job, "outputs")?.map()?;
     for (key, value) in [
         (
@@ -177,10 +177,7 @@ fn producer<'a>(job: &'a Fields<'_>, verified_early_end: usize) -> Result<&'a st
     }
     let expected = parse(PRODUCER_STEPS)?;
     let expected = expected.seq()?;
-    if verified_early_end <= resolve {
-        return Err("verified early review must follow release plan resolution".into());
-    }
-    let start = verified_early_end + 1;
+    let start = resolve + 1;
     let end = start + expected.len();
     let actual = steps
         .get(start..end)
@@ -237,12 +234,8 @@ pub fn validate_release_close_writer(source: &str) -> Result<(), String> {
     matches(field(root, "env")?, &parse("CARGO_TERM_COLOR: never")?, "")?;
     let jobs = field(root, "jobs")?.map()?;
     reserve_pending_outside_close(jobs)?;
-    let verified_early_end = super::hci_formal_wiring::validated_release_early_end(root)?;
-    let toolchain = producer(
-        field(jobs, "release_input_preflight")?.map()?,
-        verified_early_end,
-    )
-    .map_err(|error| format!("release_input_preflight: {error}"))?;
+    let toolchain = producer(field(jobs, "release_input_preflight")?.map()?)
+        .map_err(|error| format!("release_input_preflight: {error}"))?;
     validate_publish(field(jobs, "publish")?.map()?, toolchain)?;
     matches(field(jobs, "release_close")?, &parse(CLOSE_JOB)?, toolchain)
         .map_err(|error| format!("release_close: {error}"))
@@ -578,13 +571,9 @@ mod static_sequence_tests {
     use super::*;
 
     #[test]
-    fn current_release_composes_exact_early_review_and_close_writer() {
+    fn current_release_composes_exact_plan_and_close_writer() {
         let source = include_str!("../../../../.github/workflows/release.yml");
         assert!(validate_release_close_writer(source).is_ok());
-        let expected_id = "id: release_proof_review_trust_preflight";
-        assert_eq!(source.matches(expected_id).count(), 1);
-        let missing_review = source.replace(expected_id, "id: unrelated_review");
-        assert!(validate_release_close_writer(&missing_review).is_err());
         let writer =
             "      - name: Checkout immutable workflow source for the close evidence writer";
         assert_eq!(source.matches(writer).count(), 1);

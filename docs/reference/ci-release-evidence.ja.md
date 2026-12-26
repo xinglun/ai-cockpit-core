@@ -44,11 +44,22 @@ CI selector は `selectionMethod` を記録し、quality は検証を始める�
 
 以前の active head で成功した run は、後の archived head の証拠にはなりません。失敗も含め両 provider run と正確な head identity を保持し、現在の必須 job と receipt に基づいて merge readiness を判断します。
 
-### 形式検証のレビュー証拠
+### 変更と証明のレビュー証拠
 
-Maintainer 向けの proof-review ツールは、Verus の各 object を正確な proof root、共有ルール、登録済み production input、driver phase に束縛します。driver は全ての期待する positive symbol を確認し、登録済みの negative configuration をそれぞれ独立して実行します。反例は意図した assertion diagnostic が正確な source location に発生した場合だけ受理します。specification helper は証明済み定理ではなく定義として記録します。
+外部サービス、repository variable、secret は不要です。ガードレール
+(`cockpit-guardrail`) は、検証対象の commit を `tests/ci/guardrail/` に記録された直近の受入済み
+基準と比較します。変更されたすべての source は、実装に関与していないレビュー担当がその計画を
+そのまま受入れた変更決定で指名されていなければなりません。変更された純粋規則には、その file を
+実際にコンパイルする Verus 証明が必要で、新規・変更された repository Gate は登録規則に合格する
+必要があります。Release では未移行の Gate もすべて拒否します。報告は commit、tree、Gate
+manifest、形式仕様、固定 toolchain を拘束し、正式 job は報告の digest を記録します。
 
-初期レビューや保留中の source review は受理済みの証明ではありません。独立して受理された object をレビュー台帳で再利用できるのは、現在の input binding が不変で、proof kind が一致し、独立に固定された台帳 digest が実在する content-addressed solver receipt と review receipt を束縛する場合だけです。solver receipt は生の出力と正確な phase を、独立 review は同じ object、input、solver receipt を束縛します。digest の形式だけでは証拠になりません。stale、欠落、未解決、unknown は受理済みとして再利用できません。これらは外部承認者の認証や、Git、filesystem、process、OS の物理的事実の証明ではありません。それらには native observation と固有の証拠が必要です。
+Verus は登録済みの正例 phase とすべての反例構成を実行し、反例は意図した assertion が正確な
+source 位置で発生した場合だけ受理します。
+
+ここでの独立性は手続き上の規則です。記録は候補の中にあるため、作者が自分で受入記録を書くことを
+技術的には防げず、報告は `process_only` と表示します。人の認証や、Git、filesystem、process、OS の
+物理的事実の証明は行いません。
 
 ## Release evidence
 
