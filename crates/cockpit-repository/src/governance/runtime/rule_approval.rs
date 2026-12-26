@@ -32,7 +32,19 @@ pub struct RuleChangeRequest {
     pub current_rules: Vec<DisplayedRule>,
     pub proposed_rules: Vec<DisplayedRule>,
     pub removes_or_weakens: bool,
+    /// The development base lost the rules file outside this entry, so
+    /// `current_rules` shows its last recorded version.
+    pub rules_removed_outside_approval: bool,
     pub publication_budget: BudgetChange,
+}
+
+impl RuleChangeRequest {
+    fn relaxes_budget(&self) -> bool {
+        !matches!(
+            self.publication_budget,
+            BudgetChange::Unchanged | BudgetChange::Added
+        )
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -227,16 +239,19 @@ pub(crate) fn permit_for(
     change: &RuleChangeRequest,
 ) -> Result<Option<RuleChangePermit>, RuleApprovalError> {
     let request = request_digest(change)?;
-    let Some(record) = rule_change_record(root, &change.work_item)? else {
-        return Ok(None);
-    };
-    let approved = record.request == request.as_str() && approves(&record);
-    let rejected = record.state == RuleChangeState::Rejected;
-    Ok(
-        rule_change_permitted(approved, rejected).then(|| RuleChangePermit {
-            change: change.clone(),
-        }),
+    let record = rule_change_record(root, &change.work_item)?
+        .filter(|record| record.request == request.as_str());
+    let approved = record.as_ref().is_some_and(approves);
+    let rejected = record.is_some_and(|record| record.state == RuleChangeState::Rejected);
+    Ok(rule_change_permitted(
+        change.removes_or_weakens,
+        change.relaxes_budget(),
+        approved,
+        rejected,
     )
+    .then(|| RuleChangePermit {
+        change: change.clone(),
+    }))
 }
 
 /// Puts the Work Item into the waiting state for this change. A decision

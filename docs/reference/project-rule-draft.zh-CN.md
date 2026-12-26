@@ -50,7 +50,7 @@ restriction = "deny"
 
 保存、暂存或只在本地提交，都不会激活规则。此提交路径可以在配置的 Git 目标写入并读取精确审核的候选，但不能证明托管方排他公开控制、项目规则登记状态或激活。结果中的 `hostAccessControl:false` 和 `projectRuleActivation:false` 表明候选已发布只代表 Git 事实，不代表法律规则生效。远端文件不存在也不能证明仓库从未启用规则。受保护的 Scope 和实际执行需有独立可信的当前登记状态与规则权限，精确绑定仓库、端点、引用及同步内容。权限无法验证、已启用规则缺失、变更或无法观察，都不等于获得许可。独立确认从未启用规则的项目可以仅使用产品规则；未登记保护操作的普通工作不增加审批并可继续。参见[受保护的宿主集成](hosted-object-effect.zh-CN.md)。项目规则只能增加限制，不能授权操作或覆盖 Core 规则。
 
-这条路径要发布的任何规则变更都先等待决定，包括第一条规则、新增和收紧。提交时把当前规则和拟议规则记录到 `.ai/decisions/<work-item>.rule-change.json`，返回 `awaiting_approval`，不发布任何内容，WI 状态显示需要人类决定。Agent 到此停止。项目规则负责人用 `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>`（或 `reject_rule_change`）记录指示；批准后再次提交未改动的规则。一个决定只对应针对某个分支顶端的一次确切变更，被拒绝的请求不会复活。
+新增规则或收紧规则直接发布，不需要决定。删除规则、改变适用对象、放宽限制，或删除、改变发布预算，要先等待决定。规则文件在本入口之外被删除时，候选内容与最后一次记录的版本比较，因此重新加入更弱的规则同样需要等待。提交会把现行规则和拟议规则记录在 `.ai/decisions/<work-item>.rule-change.json`，返回 `awaiting_approval`，不发布任何内容，Work Item 状态显示需要人类决定。Agent 到此停止。项目规则负责人用 `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>` 记录指示，或记录 `reject_rule_change`；批准后重新提交未改动的规则。一个决定只覆盖一个分支末端上的一项精确变更，被拒绝的请求不会恢复。
 
 保证范围分两层。在 AI Cockpit 自身的提交入口内，没有针对该确切变更的批准记录，就不会生成或发送规则提交。入口之外没有保证：决定是自行声明的（`independentApprovalVerified:false`），持有 Git 凭据的任何人（包括 Agent）都可以记录它或直接推送远端。Agent 不得凭自己的判断记录决定。
 

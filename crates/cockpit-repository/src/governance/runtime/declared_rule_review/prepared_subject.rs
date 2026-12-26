@@ -113,13 +113,34 @@ impl QualifiedConfiguredRuleCandidate<'_> {
         enrolled_origin: Option<&Digest>,
     ) -> Result<RuleChangeRequest, NativeObjectRuleReviewError> {
         let subject = self.subject;
+        // A file that vanished from the base is compared with its last version,
+        // so removing it elsewhere cannot turn a weaker rule set into an addition.
+        let mut removed = false;
+        let mut history_unreadable = false;
+        let mut previous = None;
         let (current, current_budget) = match subject.staged.effective_base() {
             ConfiguredRuleReviewBase::Current {
                 rules,
                 publication_budget,
                 ..
             } => (Some(rules), publication_budget.as_ref()),
-            ConfiguredRuleReviewBase::NoProjectRules { .. } => (None, None),
+            ConfiguredRuleReviewBase::NoProjectRules { oid } => {
+                match GitRepository::discover(root).ok().and_then(|git| {
+                    git.last_file_version_bounded(oid, PROJECT_RULE_DRAFT_PATH, MAX_DRAFT_BYTES)
+                        .ok()
+                }) {
+                    Some(None) => {}
+                    Some(Some(bytes)) => {
+                        removed = true;
+                        previous = ProjectRuleReviewCases::parse_exact_candidate(&bytes).ok();
+                        history_unreadable = previous.is_none();
+                    }
+                    None => history_unreadable = true,
+                }
+                previous.as_ref().map_or((None, None), |previous| {
+                    (Some(previous.rules()), previous.publication_budget())
+                })
+            }
         };
         let proposed = &subject.staged.candidate_review;
         let publication_budget = match (current_budget, proposed.publication_budget()) {
@@ -143,8 +164,9 @@ impl QualifiedConfiguredRuleCandidate<'_> {
             candidate: self.candidate_bytes().to_string(),
             current_rules: current.map(displayed_rules).unwrap_or_default(),
             proposed_rules: displayed_rules(proposed.rules()),
-            removes_or_weakens: current
-                .is_some_and(|rules| !rules.is_retained_by(proposed.rules())),
+            removes_or_weakens: history_unreadable
+                || current.is_some_and(|rules| !rules.is_retained_by(proposed.rules())),
+            rules_removed_outside_approval: removed,
             publication_budget,
         })
     }

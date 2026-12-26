@@ -69,11 +69,21 @@ impl RuleChangeBinding {
     }
 }
 
-/// Only a recorded approval of this exact change admits it, and a rejection
-/// of the same change always wins. The submitting Agent's own assessment is
-/// not an input.
-pub fn rule_change_permitted(approved_exact_change: bool, rejected: bool) -> bool {
-    rule_change_permit!(approved_exact_change, rejected)
+/// Removing or relaxing a rule or its budget needs a recorded approval of
+/// that exact change. Adding or tightening does not. A rejection always wins.
+/// The submitting Agent's own assessment is not an input.
+pub fn rule_change_permitted(
+    removes_or_weakens: bool,
+    relaxes_budget: bool,
+    approved_exact_change: bool,
+    rejected: bool,
+) -> bool {
+    rule_change_permit!(
+        removes_or_weakens,
+        relaxes_budget,
+        approved_exact_change,
+        rejected
+    )
 }
 
 mod publication_budget;

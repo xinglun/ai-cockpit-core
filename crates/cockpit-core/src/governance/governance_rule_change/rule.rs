@@ -31,8 +31,8 @@ macro_rules! same_rule_authority {
 }
 
 macro_rules! rule_change_permit {
-    ($approved_exact_change:expr, $rejected:expr) => {
-        $approved_exact_change && !$rejected
+    ($removes_or_weakens:expr, $relaxes_budget:expr, $approved_exact_change:expr, $rejected:expr) => {
+        !$rejected && ((!$removes_or_weakens && !$relaxes_budget) || $approved_exact_change)
     };
 }
 

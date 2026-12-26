@@ -23,6 +23,19 @@ fn budgeted_rules_can_be_maintained_after_an_exact_human_decision() {
     ));
 }
 
+/// Tightening adds protection, so it is published without a decision.
+#[test]
+fn tightening_an_effective_rule_is_published_without_a_decision() {
+    if run_without_fixture_git_config() {
+        return;
+    }
+    exercise_rule_change(
+        &SCHEMA_TWO
+            .replace("restriction = \"deny\"", "restriction = \"require_review\"")
+            .replace("expect = \"denied\"", "expect = \"review_required\""),
+    );
+}
+
 fn exercise_rule_change(baseline: &str) {
     let base = tempfile::tempdir().unwrap();
     let root = base.path().canonicalize().unwrap();
@@ -149,6 +162,15 @@ fn exercise_rule_change(baseline: &str) {
         let output = success(&linked, &["work-item", "status", "--id", WI, "--json"]);
         serde_json::from_slice(&output.stdout).unwrap()
     };
+
+    if baseline.contains("require_review") {
+        let (published, tightened) = submit(SCHEMA_TWO);
+        assert!(published, "{tightened}");
+        assert_eq!(tightened["state"], "published", "{tightened}");
+        assert_eq!(status()["humanDecisionRequired"], false);
+        assert_ne!(remote_tip(), prior);
+        return;
+    }
 
     let (published, first) = submit(removal);
     assert!(!published, "{first}");

@@ -240,6 +240,46 @@ impl GitRepository {
         Ok(found)
     }
 
+    /// The content `path` had the last time a commit reachable from `commit`
+    /// added or changed it.
+    pub fn last_file_version_bounded(
+        &self,
+        commit: &str,
+        path: &str,
+        max_output_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, GitError> {
+        if !self.path_in_history_bounded(commit, path, max_output_bytes)? {
+            return Ok(None);
+        }
+        let found = self.output_bounded(
+            [
+                "--no-replace-objects",
+                "log",
+                "--full-history",
+                "--diff-filter=AMT",
+                "--max-count=1",
+                "--format=%H",
+                commit,
+                "--",
+                path,
+            ],
+            max_output_bytes,
+        )?;
+        let changed = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+        if !found.success || !valid_commit_oid(&changed) {
+            return Err(GitError::InvalidRevision(commit.into()));
+        }
+        let object = format!("{changed}:{path}");
+        let content = self.output_bounded(
+            ["--no-replace-objects", "cat-file", "blob", object.as_str()],
+            max_output_bytes,
+        )?;
+        if !content.success {
+            return Err(GitError::InvalidRevision(object));
+        }
+        Ok(Some(content.stdout))
+    }
+
     /// Every path that differs between two commits, deletions included.
     pub fn all_changed_paths_bounded(
         &self,

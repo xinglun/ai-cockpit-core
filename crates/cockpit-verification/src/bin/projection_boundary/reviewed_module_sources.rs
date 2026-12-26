@@ -656,7 +656,7 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "crates/cockpit-core/src/governance/governance_rule_change/rule.rs",
         "governance::governance_rule_change::rule",
         "rule_change_permit",
-        "d0cfbf92f8c30d8116adf58296e3a2839c35a61e6d7800e1cc9d072b5f4d9d7d",
+        "1e4bfd5841ba2b8406cf109cdd8ccf22eb6e7d3ecee439ecd5b2883a98cae66d",
     ),
     (
         "crates/cockpit-core/src/governance/branch_publication/rule.rs",

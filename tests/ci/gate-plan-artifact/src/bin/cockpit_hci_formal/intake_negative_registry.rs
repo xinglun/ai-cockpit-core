@@ -2804,6 +2804,16 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_rule_change_budget",
+        "negativeRuleChangeBudget",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+            positive: "governance_rule_change::a_rule_change_requires_its_own_approval",
+            negative: "governance_rule_change::a_relaxed_budget_cannot_be_permitted_unapproved",
+            assertion: "assert(permitted)",
+        },
+    ),
+    (
         "cockpit_verus_negative_rule_change_rejected",
         "negativeRuleChangeRejected",
         &ProofRegistration {

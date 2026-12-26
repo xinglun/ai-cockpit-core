@@ -14,6 +14,10 @@ impl Publication {
     /// A checkpointed Work Item on branch `agent`, scoped to `notes.txt`, in a
     /// repository whose development base publishes `rules`.
     fn new(rules: &str) -> Self {
+        Self::with_rules(Some(rules))
+    }
+
+    fn with_rules(rules: Option<&str>) -> Self {
         let base = tempfile::tempdir().unwrap();
         let root = base.path().canonicalize().unwrap();
         let primary = root.join("repo");
@@ -27,9 +31,14 @@ impl Publication {
             ["config", "user.email", "fixture@example.invalid"],
         );
         git(&primary, ["config", "commit.gpgsign", "false"]);
-        fs::create_dir_all(primary.join(".ai/governance")).unwrap();
-        fs::write(primary.join(RULE), rules).unwrap();
-        git(&primary, ["add", "--", RULE]);
+        if let Some(rules) = rules {
+            fs::create_dir_all(primary.join(".ai/governance")).unwrap();
+            fs::write(primary.join(RULE), rules).unwrap();
+            git(&primary, ["add", "--", RULE]);
+        } else {
+            fs::write(primary.join("README.md"), "fixture\n").unwrap();
+            git(&primary, ["add", "--", "README.md"]);
+        }
         git(&primary, ["commit", "-qm", "baseline"]);
         git(
             &primary,
@@ -268,4 +277,17 @@ fn rules_removed_from_the_development_base_do_not_become_unrestricted() {
     case.commit("notes.txt", "first");
     case.refused_for("project_rules_removed_outside_approval");
     assert_eq!(case.remote_tip(), None);
+}
+
+#[test]
+fn a_repository_that_never_had_rules_publishes_without_any_configuration() {
+    if run_without_fixture_git_config() {
+        return;
+    }
+    let case = Publication::with_rules(None);
+    case.checkpoint();
+    let first = case.commit("notes.txt", "first");
+    let (ok, report) = case.publish();
+    assert!(ok, "{report}");
+    assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
 }

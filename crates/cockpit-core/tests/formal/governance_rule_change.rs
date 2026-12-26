@@ -147,22 +147,29 @@ verus! {
         }
     }
 
-    fn a_rule_change_requires_its_own_approval(approved_exact_change: bool, rejected: bool)
-        -> (permitted: bool)
-        ensures permitted <==> approved_exact_change && !rejected,
+    fn a_rule_change_requires_its_own_approval(
+        weakens: bool, relaxes_budget: bool, approved_exact_change: bool, rejected: bool,
+    ) -> (permitted: bool)
+        ensures permitted <==> !rejected && ((!weakens && !relaxes_budget) || approved_exact_change),
     {
-        rule_change_permit!(approved_exact_change, rejected)
+        rule_change_permit!(weakens, relaxes_budget, approved_exact_change, rejected)
     }
 
     #[cfg(cockpit_verus_negative_rule_change_unapproved)]
     fn an_unapproved_rule_change_cannot_be_permitted() {
-        let permitted = a_rule_change_requires_its_own_approval(false, false);
+        let permitted = a_rule_change_requires_its_own_approval(true, false, false, false);
+        proof { assert(permitted); }
+    }
+
+    #[cfg(cockpit_verus_negative_rule_change_budget)]
+    fn a_relaxed_budget_cannot_be_permitted_unapproved() {
+        let permitted = a_rule_change_requires_its_own_approval(false, true, false, false);
         proof { assert(permitted); }
     }
 
     #[cfg(cockpit_verus_negative_rule_change_rejected)]
     fn a_rejected_rule_change_cannot_be_permitted() {
-        let permitted = a_rule_change_requires_its_own_approval(true, true);
+        let permitted = a_rule_change_requires_its_own_approval(false, false, true, true);
         proof { assert(permitted); }
     }
 
