@@ -137,6 +137,7 @@ mod tests {
                 impact_always: false,
                 native_evidence: Vec::new(),
                 candidate_preflight: None,
+                responsibility: None,
             },
             deferral: None,
         }

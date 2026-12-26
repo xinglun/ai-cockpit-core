@@ -2814,6 +2814,26 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_gate_admission_unproven_rule",
+        "negativeGateAdmissionUnprovenRule",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/gate_admission.rs",
+            positive: "gate_admission::only_an_accepted_unique_witness_of_a_real_fact_is_admitted",
+            negative: "gate_admission::an_unproven_pure_rule_is_refused",
+            assertion: "assert(result)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_gate_admission_unplanned",
+        "negativeGateAdmissionUnplanned",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/gate_admission.rs",
+            positive: "gate_admission::only_an_accepted_unique_witness_of_a_real_fact_is_admitted",
+            negative: "gate_admission::an_unnamed_change_is_refused",
+            assertion: "assert(result)",
+        },
+    ),
+    (
         "cockpit_verus_negative_executable_link_outward",
         "negativeExecutableLinkOutward",
         &ProofRegistration {

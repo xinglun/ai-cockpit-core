@@ -85,7 +85,25 @@ macro_rules! gate_removal_admitted {
     };
 }
 
+// A changed source belongs to an accepted decision that states what proves it.
+// A pure rule additionally needs a proof of that exact file.
+macro_rules! change_reconciled {
+    ($named:expr, $accepted:expr, $obliged:expr, $pure_rule:expr, $proven:expr $(,)?) => {
+        $named && $accepted && $obliged && (!$pure_rule || $proven)
+    };
+}
+
+// A frozen gate may follow moved sources: nothing else changes, every dropped
+// input is gone, and the correction is accepted.
+macro_rules! scope_correction_kept {
+    ($only_inputs:expr, $dropped_are_gone:expr, $accepted:expr $(,)?) => {
+        $only_inputs && $dropped_are_gone && $accepted
+    };
+}
+
+pub(crate) use change_reconciled;
 pub(crate) use gate_removal_admitted;
 pub(crate) use is_no;
 pub(crate) use legacy_gate_kept;
 pub(crate) use new_gate_admitted;
+pub(crate) use scope_correction_kept;

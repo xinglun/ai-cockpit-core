@@ -4,6 +4,16 @@ use proof_phase_diagnostic::EvidenceSink;
 use std::cell::RefCell;
 use std::time::Duration;
 
+pub(super) const GUARDRAIL_ARGUMENTS: [&str; 7] = [
+    "run",
+    "--quiet",
+    "--locked",
+    "-p",
+    "cockpit-verification",
+    "--bin",
+    "cockpit-guardrail",
+];
+
 pub(super) fn require_verifier_host(os: &str, arch: &str) -> Result<()> {
     ensure!(
         os == LINUX.os && arch == "x86_64",
@@ -187,6 +197,17 @@ pub(super) fn run() -> Result<()> {
     let raw_binding = raw.json(&binding)?;
     progress.phase("registration", MANIFEST, |deadline| {
         validate_bound_proof_registration(&source, revision, &files, &manifest, deadline)
+    })?;
+    // Changed sources and gates must match the accepted change decisions.
+    progress.phase("guardrail", revision, |deadline| {
+        let mut judge = Command::new("cargo");
+        judge
+            .current_dir(&source)
+            .args(GUARDRAIL_ARGUMENTS)
+            .arg("--")
+            .arg(&source)
+            .arg(revision);
+        check_output_until(&mut judge, "guardrail", deadline).map(|_| ())
     })?;
     let native_impact = match (route, quality.as_ref()) {
         (Route::Quality, Some(quality)) => {

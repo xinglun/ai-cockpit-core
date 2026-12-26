@@ -10,6 +10,7 @@ pub mod gate_admission;
 pub mod gate_plan;
 mod gate_scope_matching;
 mod gate_wire_schema;
+pub mod guardrail;
 pub mod historical_parity;
 pub mod incremental_impact;
 pub mod onboarding;

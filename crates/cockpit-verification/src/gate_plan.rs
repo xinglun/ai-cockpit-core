@@ -330,6 +330,8 @@ pub struct GateDefinition {
     pub native_evidence: Vec<NativeEvidenceRequirement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_preflight: Option<CandidatePreflightKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responsibility: Option<crate::guardrail::Responsibility>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -2139,6 +2141,7 @@ mod tests {
                     impact_always: false,
                     native_evidence: Vec::new(),
                     candidate_preflight: None,
+                    responsibility: None,
                 },
                 GateDefinition {
                     category: "workspace".into(),
@@ -2151,6 +2154,7 @@ mod tests {
                     impact_always: false,
                     native_evidence: Vec::new(),
                     candidate_preflight: None,
+                    responsibility: None,
                 },
             ],
             pre_push_regressions: Vec::new(),

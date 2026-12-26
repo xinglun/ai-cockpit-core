@@ -28,3 +28,20 @@ pub fn legacy_gate_kept(frozen_identity: bool, unexpired: bool, replaced: bool) 
 pub fn gate_removal_admitted(replacement_accepted: bool, requirement_withdrawn: bool) -> bool {
     rule::gate_removal_admitted!(replacement_accepted, requirement_withdrawn)
 }
+
+/// Whether one changed source is covered by the accepted change decisions.
+#[must_use]
+pub fn change_reconciled(
+    named: bool,
+    accepted: bool,
+    obliged: bool,
+    pure_rule: bool,
+    proven: bool,
+) -> bool {
+    rule::change_reconciled!(named, accepted, obliged, pure_rule, proven)
+}
+
+#[must_use]
+pub fn scope_correction_kept(only_inputs: bool, dropped_are_gone: bool, accepted: bool) -> bool {
+    rule::scope_correction_kept!(only_inputs, dropped_are_gone, accepted)
+}

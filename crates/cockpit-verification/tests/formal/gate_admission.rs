@@ -3,8 +3,8 @@ use vstd::prelude::*;
 #[path = "../../src/gate_admission/rule.rs"]
 mod rule;
 use rule::{
-    Answer, Assessment, InputEvidence, Territory, gate_removal_admitted, is_no, legacy_gate_kept,
-    new_gate_admitted,
+    Answer, Assessment, InputEvidence, Territory, change_reconciled, gate_removal_admitted, is_no,
+    legacy_gate_kept, new_gate_admitted, scope_correction_kept,
 };
 
 verus! {
@@ -71,6 +71,20 @@ verus! {
         gate_removal_admitted!(replacement_accepted, requirement_withdrawn)
     }
 
+    fn reconciled(named: bool, accepted: bool, obliged: bool, pure_rule: bool, proven: bool) -> (result: bool)
+        ensures
+            result <==> named && accepted && obliged && (pure_rule ==> proven),
+    {
+        change_reconciled!(named, accepted, obliged, pure_rule, proven)
+    }
+
+    fn corrected(only_inputs: bool, dropped_are_gone: bool, accepted: bool) -> (result: bool)
+        ensures
+            result <==> only_inputs && dropped_are_gone && accepted,
+    {
+        scope_correction_kept!(only_inputs, dropped_are_gone, accepted)
+    }
+
     fn physical() -> (assessment: Assessment)
         ensures
             assessment.pure_rule == Answer::No && assessment.call_route == Answer::No
@@ -123,6 +137,22 @@ verus! {
         let allowed = removed(false, false);
         proof {
             assert(allowed);
+        }
+    }
+
+    #[cfg(cockpit_verus_negative_gate_admission_unproven_rule)]
+    fn an_unproven_pure_rule_is_refused() {
+        let result = reconciled(true, true, true, true, false);
+        proof {
+            assert(result);
+        }
+    }
+
+    #[cfg(cockpit_verus_negative_gate_admission_unplanned)]
+    fn an_unnamed_change_is_refused() {
+        let result = reconciled(false, true, true, false, false);
+        proof {
+            assert(result);
         }
     }
 }
