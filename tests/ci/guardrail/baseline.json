@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "revision": "e27109b9762ac564fd598d7f1db5b7fe27bd26e2",
+  "tree": "af7cfdc18497d3aa64a94eda322552a40450238e",
+  "previous": null,
+  "acceptance": {
+    "reviewer": "independent AI agent that did not implement the guardrail",
+    "independentOfImplementer": true,
+    "contentDigest": "af7cfdc18497d3aa64a94eda322552a40450238e",
+    "report": "tests/ci/guardrail/reviews/baseline-e27109b.md"
+  }
+}
