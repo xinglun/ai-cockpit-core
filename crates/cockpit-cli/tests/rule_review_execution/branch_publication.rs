@@ -49,12 +49,7 @@ impl Publication {
             ["remote", "add", "origin", remote.to_str().unwrap()],
         );
         git(&primary, ["fetch", "-q", "origin", "main"]);
-        // A repository without rules needs no setup choice at all.
-        if rules.is_some() {
-            success(&primary, &["attach", "--development-base", "origin:main"]);
-        } else {
-            success(&primary, &["attach"]);
-        }
+        success(&primary, &["attach", "--development-base", "origin:main"]);
         git(
             &primary,
             ["worktree", "add", "-qb", "agent", "../worktree", "HEAD"],
