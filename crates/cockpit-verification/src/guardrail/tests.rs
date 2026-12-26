@@ -594,3 +594,58 @@ fn a_conditional_or_commented_proof_does_not_count_and_an_unrelated_gate_replace
     // The legacy entry is outside the legal domain: its rule needs a proof.
     refused(&fixture.judge(), "removed without");
 }
+
+#[test]
+fn a_gate_covers_only_what_it_really_runs() {
+    let covers =
+        |new: &[&str], old: &[&str]| Selection::of(&json!(new)).covers(&Selection::of(&json!(old)));
+    let suite = ["cargo", "test", "-p", "x", "--test", "s"];
+    let case = [
+        "cargo", "test", "-p", "x", "--test", "s", "--", "one", "--exact",
+    ];
+    assert!(covers(&suite, &case));
+    assert!(covers(
+        &[
+            "cargo", "test", "--quiet", "-p", "x", "--test", "s", "--", "one", "two", "--exact"
+        ],
+        &case
+    ));
+    // One case, a skipping run or another harness mode is not the suite.
+    assert!(!covers(&case, &suite));
+    assert!(!covers(
+        &[
+            "cargo", "test", "-p", "x", "--test", "s", "--", "--skip", "one"
+        ],
+        &case
+    ));
+    assert!(!covers(
+        &[
+            "cargo",
+            "test",
+            "-p",
+            "x",
+            "--test",
+            "s",
+            "--",
+            "--parity-regression"
+        ],
+        &[
+            "cargo",
+            "test",
+            "-p",
+            "x",
+            "--test",
+            "s",
+            "--",
+            "--lifecycle-regression"
+        ]
+    ));
+    // Harness modes keep gates apart; reporting flags do not.
+    let mode = |name: &str| Selection::of(&json!(["cargo", "test", "-p", "x", "--", name]));
+    assert!(mode("--first") != mode("--second"));
+    assert!(mode("--color=never") == Selection::of(&json!(["cargo", "test", "-p", "x"])));
+    assert!(!covers(
+        &["cargo", "run", "--", "a"],
+        &["cargo", "run", "--", "b"]
+    ));
+}

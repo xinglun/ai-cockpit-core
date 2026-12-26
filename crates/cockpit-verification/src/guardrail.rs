@@ -633,27 +633,132 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     touching.lines().all(|commit| after.contains(commit))
 }
 
-/// What a test command selects; reporting flags do not change that.
-fn witnessed(command: &Value) -> BTreeSet<String> {
-    let mut selected = BTreeSet::new();
-    let mut arguments = command
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
-    while let Some(argument) = arguments.next() {
-        if matches!(
-            argument,
-            "--color" | "--format" | "--test-threads" | "--message-format"
-        ) {
-            arguments.next();
-        } else if !argument.starts_with('-')
-            || matches!(argument, "--lib" | "--ignored" | "--include-ignored")
-        {
-            selected.insert(argument.to_owned());
+/// What a gate command runs, with reporting flags left out.
+#[derive(Default, Eq, PartialEq)]
+struct Selection {
+    /// Program, package, target and features; for any other command, everything.
+    target: BTreeSet<Vec<String>>,
+    filters: BTreeSet<String>,
+    skips: BTreeSet<String>,
+    /// Harness switches such as `--exact` or a mode of a custom harness.
+    modes: BTreeSet<String>,
+}
+
+impl Selection {
+    fn of(command: &Value) -> Self {
+        let mut arguments = command
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .peekable();
+        let mut selection = Self::default();
+        let mut harness = false;
+        let mut test = false;
+        while let Some(argument) = arguments.next() {
+            if matches!(
+                argument,
+                "--quiet" | "-q" | "--verbose" | "-v" | "--locked" | "--offline" | "--nocapture"
+            ) || argument.starts_with("--color=")
+                || argument.starts_with("--format=")
+                || argument.starts_with("--test-threads=")
+                || argument.starts_with("--message-format=")
+            {
+            } else if matches!(
+                argument,
+                "--color" | "--format" | "--test-threads" | "--message-format"
+            ) {
+                arguments.next();
+            } else if argument == "--" && !harness {
+                harness = true;
+            } else if !test {
+                test = argument == "test";
+                selection.target.insert(vec![argument.to_owned()]);
+            } else if argument == "--skip" {
+                selection.skips.extend(arguments.next().map(str::to_owned));
+            } else if let Some(skip) = argument.strip_prefix("--skip=") {
+                selection.skips.insert(skip.to_owned());
+            } else if !harness
+                && matches!(
+                    argument,
+                    "-p" | "--package"
+                        | "--test"
+                        | "--bin"
+                        | "--example"
+                        | "--bench"
+                        | "--features"
+                        | "--manifest-path"
+                        | "--target"
+                        | "--profile"
+                )
+            {
+                let value = arguments.next().unwrap_or_default();
+                let name = if argument == "--package" {
+                    "-p"
+                } else {
+                    argument
+                };
+                selection
+                    .target
+                    .insert(vec![name.to_owned(), value.to_owned()]);
+            } else if !argument.starts_with('-') {
+                selection.filters.insert(argument.to_owned());
+            } else if harness {
+                selection.modes.insert(argument.to_owned());
+            } else {
+                selection.target.insert(vec![argument.to_owned()]);
+            }
         }
+        // Only `cargo test` has filters; elsewhere every argument is identity.
+        if !test {
+            let whole: Vec<String> = command
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .filter(|argument| {
+                    !matches!(
+                        argument.as_str(),
+                        "--quiet" | "-q" | "--locked" | "--offline"
+                    )
+                })
+                .collect();
+            return Self {
+                target: BTreeSet::from([whole]),
+                ..Self::default()
+            };
+        }
+        selection
     }
-    selected
+
+    /// Whether everything `old` runs, this runs too.
+    fn covers(&self, old: &Self) -> bool {
+        if self == old {
+            return true;
+        }
+        let exact = |selection: &Self| selection.modes.contains("--exact");
+        let ignored = |selection: &Self| selection.modes.contains("--ignored");
+        let other = |selection: &Self| -> BTreeSet<String> {
+            selection
+                .modes
+                .iter()
+                .filter(|mode| {
+                    !matches!(mode.as_str(), "--exact" | "--ignored" | "--include-ignored")
+                })
+                .cloned()
+                .collect()
+        };
+        let everything = self.modes.contains("--include-ignored");
+        self.target == old.target
+            && other(self) == other(old)
+            && (everything
+                || (ignored(self) == ignored(old) && !old.modes.contains("--include-ignored")))
+            && self.skips.is_subset(&old.skips)
+            && (self.filters.is_empty()
+                || (!old.filters.is_empty()
+                    && old.filters.is_subset(&self.filters)
+                    && (!exact(self) || exact(old))))
+    }
 }
 
 fn dense(bytes: &[u8]) -> Vec<u8> {
@@ -710,7 +815,7 @@ fn carried(
         after.get(item).is_some_and(|row| {
             (!row["responsibility"].is_null()
                 && decision.gates.iter().any(|entry| &entry.id == item))
-                || witnessed(&before["command"]).is_subset(&witnessed(&row["command"]))
+                || Selection::of(&row["command"]).covers(&Selection::of(&before["command"]))
         })
     };
     let proof = |item: &String| {
@@ -1031,7 +1136,7 @@ fn judge(
         }
         let unique = after.iter().all(|(other, candidate)| {
             other == id
-                || (witnessed(&candidate["command"]) != witnessed(&row["command"])
+                || (Selection::of(&candidate["command"]) != Selection::of(&row["command"])
                     && candidate["responsibility"]["obligationId"].as_str()
                         != Some(claim.obligation_id.as_str()))
         });
