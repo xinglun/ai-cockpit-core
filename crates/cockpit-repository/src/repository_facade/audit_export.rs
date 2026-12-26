@@ -211,7 +211,13 @@ pub fn export_audit_events(
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(work_item_id) = name.strip_suffix(".close.json") else {
+            let Some(work_item_id) = [
+                ".close.json",
+                ".branch-publication.json",
+                ".rule-change.json",
+            ]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix)) else {
                 continue;
             };
             let path = entry.path();
@@ -224,6 +230,10 @@ pub fn export_audit_events(
                     path: path.clone(),
                     message: error.to_string(),
                 })?;
+            // A request nobody has decided yet is not a decision.
+            if !name.ends_with(".close.json") && value["structuredDecision"].is_null() {
+                continue;
+            }
             let timestamp = value["structuredDecision"]["decidedAt"]
                 .as_str()
                 .unwrap_or("unknown");
@@ -246,6 +256,7 @@ pub fn export_audit_events(
             )?);
         }
     }
+    append_publication_events(&root, &repository_id, runtime, &mut events)?;
     events.sort_by(|left, right| left.event_id.cmp(&right.event_id));
     let export_digest = cockpit_protocol::digest_json(&serde_json::json!({
         "repositoryId": repository_id,
@@ -266,6 +277,60 @@ pub fn export_audit_events(
         external_retention_required: true,
         events,
     })
+}
+
+fn append_publication_events(
+    root: &Path,
+    repository_id: &str,
+    runtime: &RuntimeContext,
+    events: &mut Vec<AuditEvent>,
+) -> Result<(), ObserverError> {
+    use crate::governance::branch_publication::{PUBLICATION_RECEIPTS, PublicationReceipt};
+    let directory = root.join(PUBLICATION_RECEIPTS);
+    let read_error = |source| ObserverError::Read {
+        path: directory.clone(),
+        source,
+    };
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(read_error(source)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(read_error)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".json") || !entry.file_type().map_err(read_error)?.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let bytes = read_governance_bytes(&path).map_err(|source| ObserverError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        let receipt: PublicationReceipt =
+            serde_json::from_slice(&bytes).map_err(|error| ObserverError::State {
+                path: path.clone(),
+                message: error.to_string(),
+            })?;
+        for attempt in &receipt.attempts {
+            events.push(stable_audit_event(
+                repository_id,
+                runtime,
+                Some(&receipt.work_item_id),
+                &format!(
+                    "branch_publication_{}",
+                    attempt.outcome.as_deref().unwrap_or("intended")
+                ),
+                attempt
+                    .settled_at
+                    .as_deref()
+                    .unwrap_or(&attempt.intended_at),
+                Digest::sha256_bytes(&bytes),
+                vec![format!("{PUBLICATION_RECEIPTS}/{name}")],
+            )?);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn stable_audit_event(

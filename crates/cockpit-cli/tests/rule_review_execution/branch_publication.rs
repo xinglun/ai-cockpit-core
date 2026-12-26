@@ -49,7 +49,12 @@ impl Publication {
             ["remote", "add", "origin", remote.to_str().unwrap()],
         );
         git(&primary, ["fetch", "-q", "origin", "main"]);
-        success(&primary, &["attach", "--development-base", "origin:main"]);
+        // A repository without rules needs no setup choice at all.
+        if rules.is_some() {
+            success(&primary, &["attach", "--development-base", "origin:main"]);
+        } else {
+            success(&primary, &["attach"]);
+        }
         git(
             &primary,
             ["worktree", "add", "-qb", "agent", "../worktree", "HEAD"],
@@ -180,6 +185,13 @@ fn a_checkpointed_work_item_publishes_its_exact_commit_within_scope() {
     assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
     let (ok, report) = case.publish();
     assert!(ok && report["alreadyPresent"] == true, "{report}");
+    let audit = success(&case.linked, &["audit", "query"]);
+    let audit = String::from_utf8_lossy(&audit.stdout);
+    assert!(audit.contains("branch_publication_confirmed"), "{audit}");
+    assert!(
+        audit.contains("branch_publication_already_present"),
+        "{audit}"
+    );
 
     case.commit("elsewhere.txt", "outside");
     let report = case.refused_for("committed_changes_outside_contract_scope");

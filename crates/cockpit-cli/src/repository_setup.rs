@@ -107,8 +107,10 @@ fn choose_during_new_setup(
     messages: &SetupMessages,
 ) -> Result<Option<DevelopmentBaseSelection>> {
     let choices = cockpit_repository::development_base_choices(root).context(messages.list)?;
+    // A single candidate leaves nothing to ask. Without a recorded base the
+    // managed publication entries cannot find the project rules.
     if choices.len() < 2 {
-        return Ok(None);
+        return Ok(choices.into_iter().next());
     }
     let mut stderr = std::io::stderr().lock();
     writeln!(stderr, "{}", messages.choices)?;

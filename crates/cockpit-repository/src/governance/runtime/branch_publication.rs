@@ -6,7 +6,7 @@
 //! reports say so.
 
 use super::effective_project_rule::{
-    ConfiguredRuleReviewBase, observe_configured_ordinary_rule_transport,
+    ConfiguredRuleReviewBase, ConfiguredRuleReviewError, observe_configured_ordinary_rule_transport,
 };
 use super::rule_approval::{
     RuleApprovalError, complete_decision, read_decision_record, rule_change_awaiting,
@@ -203,8 +203,11 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
     crate::reject_duplicate_json_keys(&source).map_err(|_| "work_item_contract_unavailable")?;
     let contract: crate::Contract =
         serde_json::from_slice(&source).map_err(|_| "work_item_contract_unavailable")?;
-    let (base, transport) = observe_configured_ordinary_rule_transport(root)
-        .map_err(|_| "current_rules_unavailable")?;
+    let (base, transport) =
+        observe_configured_ordinary_rule_transport(root).map_err(|error| match error {
+            ConfiguredRuleReviewError::Unconfigured => "development_base_not_configured",
+            _ => "current_rules_unavailable",
+        })?;
     if contract.repository_id != transport.repository_id {
         return Err("work_item_repository_mismatch");
     }
@@ -352,6 +355,73 @@ fn await_decision(
     Ok(record)
 }
 
+pub(crate) const PUBLICATION_RECEIPTS: &str = ".ai/evidence/publications";
+
+/// What was about to be sent, written before sending, and what came of each
+/// attempt. An attempt without an outcome may or may not have reached the remote.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PublicationReceipt {
+    pub(crate) schema_version: u32,
+    pub(crate) repository_id: String,
+    pub(crate) work_item_id: String,
+    pub(crate) subject: BranchPublicationSubject,
+    pub(crate) attempts: Vec<PublicationAttempt>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PublicationAttempt {
+    pub(crate) intended_at: String,
+    pub(crate) outcome: Option<String>,
+    pub(crate) settled_at: Option<String>,
+}
+
+fn receipt_path(work_item: &str, operation: &Digest) -> PathBuf {
+    let operation = operation.as_str().trim_start_matches("sha256:");
+    PathBuf::from(format!(
+        "{PUBLICATION_RECEIPTS}/{work_item}.{operation}.json"
+    ))
+}
+
+impl PublicationReceipt {
+    fn intend(
+        root: &Path,
+        subject: &BranchPublicationSubject,
+        operation: &Digest,
+    ) -> Result<(Self, PathBuf), &'static str> {
+        const UNAVAILABLE: &str = "publication_record_unavailable";
+        let path = receipt_path(&subject.work_item, operation);
+        let mut receipt = match std::fs::read(root.join(&path)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self {
+                schema_version: 1,
+                repository_id: subject.repository.clone(),
+                work_item_id: subject.work_item.clone(),
+                subject: subject.clone(),
+                attempts: Vec::new(),
+            },
+            Err(_) => return Err(UNAVAILABLE),
+        };
+        receipt.attempts.push(PublicationAttempt {
+            intended_at: crate::now(),
+            outcome: None,
+            settled_at: None,
+        });
+        write_decision_record(root, &path, &receipt).map_err(|_| UNAVAILABLE)?;
+        Ok((receipt, path))
+    }
+
+    /// A failure here leaves the attempt open, which reads as unsettled.
+    fn settle(mut self, root: &Path, path: &Path, outcome: &str) {
+        if let Some(attempt) = self.attempts.last_mut() {
+            attempt.outcome = Some(outcome.to_owned());
+            attempt.settled_at = Some(crate::now());
+            let _ = write_decision_record(root, path, &self);
+        }
+    }
+}
+
 /// Publishes the current branch of this checkout for the Work Item.
 pub fn publish_work_item_branch(root: &Path, work_item: &str) -> BranchPublicationOutcome {
     let Ok(root) = root.canonicalize() else {
@@ -390,12 +460,27 @@ pub fn publish_work_item_branch(root: &Path, work_item: &str) -> BranchPublicati
             )
         })
     };
+    let (receipt, receipt_path) =
+        match PublicationReceipt::intend(&root, &observed.subject, permit.subject()) {
+            Ok(intent) => intent,
+            Err(reason) => return refused(reason),
+        };
     let sent = git.publish_committed_branch_once(
         &observed.remote,
         &observed.url,
         &observed.subject.branch,
         &observed.subject.commit,
         still_permitted,
+    );
+    receipt.settle(
+        &root,
+        &receipt_path,
+        match sent {
+            BranchPublish::Confirmed => "confirmed",
+            BranchPublish::AlreadyAtCommit => "already_present",
+            BranchPublish::Unconfirmed => "unconfirmed",
+            BranchPublish::Refused(_) => "not_sent",
+        },
     );
     let subject = Box::new(observed.subject);
     match sent {

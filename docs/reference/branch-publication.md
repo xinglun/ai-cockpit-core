@@ -18,10 +18,12 @@ verificationGate: docs_acceptance
 
 - The Work Item is an ordinary (not delegated), active Work Item whose Contract is authorized and checkpointed, and no rule change is waiting for a decision.
 - The current branch is not the development base, and every path changed since the merge base is inside the Contract scope.
-- The current project rules at the development base allow publication to the configured destination. A repository whose development base never carried a rules file adds no restriction. If the file existed before and is gone, nothing is sent: turn rules off by publishing an empty rules file through the approved submission. A shallow history that cannot settle this also sends nothing. This does not detect rewritten remote history or a changed development base or remote.
+- The current project rules at the development base allow publication to the configured destination. A repository whose development base never carried a rules file adds no restriction. If the file existed before and is gone, nothing is sent: turn rules off by publishing an empty rules file through the approved submission. The entry needs a recorded development base: first setup records it when the repository has exactly one candidate, asks when there are several, and `attach --development-base <remote>:<branch>` sets it otherwise. The remote must be a local path or canonical SSH; HTTPS is not supported by this entry. A shallow history that cannot settle this also sends nothing. This does not detect rewritten remote history or a changed development base or remote.
 - The exact commit, rules and destination are observed again immediately before sending. The push is a lease-protected fast-forward to a local or canonical SSH remote, using no repository hooks or configuration.
 
 The result is `refused` (nothing sent), `awaiting_approval`, `published`, or `unconfirmed`. After `unconfirmed`, run the same command again to read the remote back.
+
+Before sending, the entry records the intended publication under `.ai/evidence/publications/`; if it cannot, nothing is sent. The outcome of each attempt is added afterwards, and `ai-cockpit audit query` lists the attempts and recorded decisions. An attempt without an outcome may or may not have reached the remote. These are local records, not proof from the remote.
 
 ## When a rule requires review
 
