@@ -73,3 +73,39 @@
 - 新增锁测试未做删除 unlock 的变异运行, 只用独立小程序 (macOS) 证明了语义。
 - ws-linux.log 中的其他失败 (cli、gate 等) 不在本次范围, 未分析。
 - 守卫的既有局限不变: "先计划后改动"可被伪造, 本例原型确实早于计划 (requirement 已如实写明); 验收块为自我声明。
+
+# 第二轮: 内容验收
+
+计划提交 827673b (接受的计划摘要 f0c57f34…), 实现提交 643ca30。
+
+## 结论
+
+**接受**。决定摘要 `b1248e10edc44034a4e7c15a53319f068939dc3f3d6bc46a594103896bf3a019` (重新计算, 一致)。审查者: `independent AI agent that did not implement the change`。
+
+## 核对
+
+- `contents` 中 9 项的模式与对象 ID 与 643ca30 的树一致; `collaboration_admission.rs` 相对 e27109b 未改动。
+- 与原型 ae5423f 相比, 上述 9 个路径中只有 `recovery_retry_consumption_tests.rs` 不同, 差异即比较条件。
+- 比较位于 `exit_record_process`: 子进程启动前读取五个记录, 与子进程在验证之后、发布之前拍下的副本比较; 除 Summary 外要求存在性和字节一致, Summary 只忽略 `processCleanup` 与 `updatedAt`。所有调用者使用同一个 `WI-PUBLICATION-EXIT`, 与比较中写死的标识一致。
+- 非空洞性 (Linux 变异运行): 在子进程验证之后、拍副本之前向 Summary 加一个字段, `recovery_retry_consumption_tests` 为 24 过 6 败; 其中 5 个失败于新断言, 包括点名的三个测试 (`process_exit_selects_only_committed_verification_outcomes`, `interrupted_first_verification_recovers_at_the_normal_entry`, `interrupted_report_set_selects_one_complete_generation`) 以及 `registered_provider_requires_committed_verification`, `unfenced_verification_records_stay_out_of_git_inventory`。
+- 守卫判定 (在仓库外克隆上模拟提交): 仅加决定的工作副本内容时拒绝 (缺接受); 加接受块后通过, 9 个变更源, 无违规, `enforcement: process_only`; 再把基线推进到该提交后仍通过, 0 个变更源。
+
+## 缺口
+
+- 第 6 个失败 `fresh_receipt_with_unchanged_summary_recovers_after_process_exit` 不经过新比较, 未改动; 在未变异的 643ca30 上单独运行同样失败 ("no single-file publication observed in three real clock windows"), 当时机器负载约 30。它依赖同一时钟秒内完成, 判断为既有的负载敏感测试; 未在基线上对照运行。实现者报告的 Linux 全量 lib 结果 (657 过, 0 败, 5 忽略) 中它通过, 该结果和 macOS clippy 是实现者提供的, 我没有复跑。
+- 实现者的 macOS lib 与 status_projection 运行在本结论时尚未完成, 不计为通过。
+- 变异只覆盖 Summary 分支, 未对其他四个记录分支做变异。
+- 忽略整个 `processCleanup` 字段, 因此验证阶段若丢失既有进程记录, 此比较发现不了。符合所定条件, 作为局限记录。
+- Windows 未运行; 未在托管 CI 上运行。第一轮列出的其他缺口仍然有效。
+
+## 基线推进的接受条件
+
+无需再审一轮, 当且仅当提交 X 满足下列全部条件时, 接受基线 `revision = X`, `tree = X^{tree}`, `previous = e27109b9762ac564fd598d7f1db5b7fe27bd26e2`:
+
+1. X 只有一个父提交 643ca30。
+2. `git diff --name-only 643ca30 X` 恰为 `tests/ci/guardrail/decisions/linux-test-fixes.json` 和本报告。
+3. 决定内容等于审查时的工作副本 (摘要 b1248e10…) 加接受块: reviewer 如上, `independentOfImplementer: true`, `contentDigest` 为该摘要, `report` 为本报告路径。
+4. 本报告在本节之后没有再改动。
+5. 守卫对 X 的判定无违规, 且尚在进行的 macOS 运行没有出现归因于本变更的失败。
+
+`baseline.json` 的 `acceptance.contentDigest` 填 `X^{tree}`, `report` 可指向本报告。任何源文件或决定内容的变化都使本接受失效。

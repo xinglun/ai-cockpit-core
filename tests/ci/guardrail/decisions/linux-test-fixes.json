@@ -26,10 +26,22 @@
       "reason": "The remaining edits correct test assumptions and register the new test helper; no product rule, permit or gate changes."
     }
   ],
+  "planRevision": "827673bb1c2b415348c8b7e0b0889e0678b0dbf9",
+  "contents": {
+    "crates/cockpit-repository/src/evidence_store.rs": "100644 085daef458ecbd5aa896f85683f99f8e63301d20",
+    "crates/cockpit-repository/src/lib.rs": "100644 c814416d5233990fb3e305fae068dc07d47ca64b",
+    "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs": "100644 7b60dd16c6bc0608158ea0a02aea9e3549d98d85",
+    "crates/cockpit-repository/src/promotion_selection/hosted_archive.rs": "100644 179762893df437aa8587789c94bf9f761edf47e5",
+    "crates/cockpit-repository/src/repository_facade/post_prepare_identity_tests.rs": "100644 61c181bb50370de831b4dd492a3fff463bff4d05",
+    "crates/cockpit-repository/tests/status_projection.rs": "100644 d8728b5bb6090fad0c2bb46a442364bb4ba9864d",
+    "crates/cockpit-repository/tests/status_projection/archive_and_lineage.rs": "100644 4620377c3470f3d4b5c8ad5adf467a7cf4eae89b",
+    "crates/cockpit-repository/tests/support/host_git_config.rs": "100644 e571d76788f971e6dae6d1ba01ed1be14643e00a",
+    "tests/ci/configuration-reference-inventory.json": "100644 85a1b10560522025f02c75e267a76ff494018419"
+  },
   "acceptance": {
     "reviewer": "independent AI agent that did not implement the change",
     "independentOfImplementer": true,
-    "contentDigest": "f0c57f349c85391803c09ffe680d498ad5347bb28dd2b673584e3fa93790ce9d",
+    "contentDigest": "b1248e10edc44034a4e7c15a53319f068939dc3f3d6bc46a594103896bf3a019",
     "report": "tests/ci/guardrail/reviews/linux-test-fixes.md"
   }
 }
