@@ -161,6 +161,16 @@ fn finish_work_item_internal(
         path: root.into(),
         source,
     })?;
+    // A Work Item waiting on a rule change decision has not finished its work.
+    if crate::governance::rule_approval::rule_change_awaiting(&canonical_root, work_item_id) {
+        return Err(ObserverError::State {
+            path: canonical_root.join(".ai/decisions"),
+            message: format!(
+                "{}: record the responsible person's decision before finishing",
+                crate::governance::rule_approval::AWAITING_BLOCKER
+            ),
+        });
+    }
     use super::super::lifecycle_lock_guard::ordinary_finish;
     let lifecycle_lock =
         super::super::acquire_lifecycle_lock_for_existing_finish(&canonical_root, work_item_id)?;

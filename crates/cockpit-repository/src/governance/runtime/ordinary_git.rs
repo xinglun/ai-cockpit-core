@@ -73,8 +73,14 @@ impl<'a> OrdinaryRulePush<'a> {
         >,
         target: &'a OrdinaryRuleTarget,
         final_commit: &'a str,
+        permit: &crate::governance::rule_approval::RuleChangePermit,
     ) -> Option<Self> {
-        (qualified.endpoint_digest() == &target.endpoint
+        (permit.covers(
+            qualified.endpoint_digest(),
+            qualified.reference_digest(),
+            qualified.prior_tip(),
+            qualified.candidate_bytes(),
+        ) && qualified.endpoint_digest() == &target.endpoint
             && qualified.reference_digest() == &target.reference
             && valid_oid(final_commit))
         .then_some(Self {

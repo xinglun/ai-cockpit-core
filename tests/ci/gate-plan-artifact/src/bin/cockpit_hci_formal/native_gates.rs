@@ -156,6 +156,8 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
             "configured_budget_with_no_original_receipt_cannot_mint_or_send",
             "confirmed_rule_receipt_write_failure_never_resends",
             "capacity_bootstrap_is_published_but_unbound_effect_stays_closed",
+            "rule_retention::removing_or_weakening_an_effective_rule_waits_for_an_exact_human_decision",
+            "rule_retention::budgeted_rules_can_be_maintained_after_an_exact_human_decision",
         ],
     ),
     (RULE_PUBLICATION_GATE, RULE_PUBLICATION_NATIVE),

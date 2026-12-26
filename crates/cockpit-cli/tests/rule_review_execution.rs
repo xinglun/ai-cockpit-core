@@ -709,6 +709,38 @@ fn call_submission_mcp(repo: &Path, arguments: serde_json::Value) -> serde_json:
         .clone()
 }
 
+/// Plays the responsible person: the submission must first wait, then their
+/// decision is recorded for that exact request.
+fn record_approval(repo: &Path, request: &str) {
+    success(
+        repo,
+        &[
+            "work-item",
+            "rule-change-decision",
+            "--id",
+            WI,
+            "--request",
+            request,
+            "--human-decision",
+            "approve_rule_change",
+            "--actor",
+            "fixture-owner",
+            "--authority-source",
+            "fixture-instruction",
+            "--reason",
+            "synthetic owner approval",
+        ],
+    );
+}
+
+fn approve_waiting_change(repo: &Path) {
+    let waiting = run(repo, &["submit-project-rule", "--work-item", WI]);
+    assert!(!waiting.status.success(), "{waiting:?}");
+    let report: serde_json::Value = serde_json::from_slice(&waiting.stdout).unwrap();
+    assert_eq!(report["state"], "awaiting_approval", "{report}");
+    record_approval(repo, report["request"].as_str().unwrap());
+}
+
 fn exercise_exact_configured_rule_submission(cli: bool, mcp: bool, ssh: Option<&Path>) {
     exercise_configured_rule_submission_fixture(cli, mcp, ssh, FixturePublication::Standard);
 }
@@ -1213,6 +1245,7 @@ grant = "{digest}"
             operation.as_str().strip_prefix("sha256:").unwrap()
         )))
         .unwrap();
+        approve_waiting_change(&linked);
         let args = ["submit-project-rule", "--work-item", WI];
         let first = run(&linked, &args);
         assert!(!first.status.success());
@@ -1288,6 +1321,7 @@ grant = "{digest}"
             ],
         );
         git(&bare, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+        approve_waiting_change(&linked);
         if mcp {
             let result = call_submission_mcp(&linked, json!({"workItemId":WI,"apply":true}));
             assert_eq!(result["isError"], false, "{result}");
@@ -1323,6 +1357,11 @@ grant = "{digest}"
             assert_eq!(git(&linked, ["rev-parse", "HEAD"]).stdout, prior);
             assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
         }
+        let waiting = call_submission_mcp(&linked, json!({"workItemId":WI,"apply":true}));
+        assert_eq!(waiting["isError"], true, "{waiting}");
+        let pending = &waiting["structuredContent"];
+        assert_eq!(pending["state"], "awaiting_approval", "{pending}");
+        record_approval(&linked, pending["request"].as_str().unwrap());
         let result = call_submission_mcp(&linked, json!({"workItemId":WI,"apply":true}));
         assert_eq!(result["isError"], false, "{result}");
         let report = &result["structuredContent"];
@@ -1357,6 +1396,7 @@ grant = "{digest}"
         assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
         assert_eq!(git(&alternate, ["rev-parse", "HEAD"]).stdout, prior);
         git(&linked, ["config", "--unset-all", "remote.origin.pushurl"]);
+        approve_waiting_change(&linked);
         let global = base.join("unexpected-global-config");
         fs::write(&global, "").unwrap();
         let overridden = run_command(&linked, &["submit-project-rule", "--work-item", WI])
@@ -1397,6 +1437,11 @@ grant = "{digest}"
         assert_eq!(mcp_denied["structuredContent"]["reason"], report["reason"]);
         assert_eq!(git(&linked, ["rev-parse", "HEAD"]).stdout, prior);
         assert_eq!(git(&bare, ["rev-parse", "HEAD"]).stdout, prior);
+        let waiting = invoke(Some(&caller));
+        let QualifiedLocalRuleSubmission::AwaitingApproval(pending) = waiting else {
+            panic!("the delegated change did not wait for a decision: {waiting:?}");
+        };
+        record_approval(&linked, &pending.request);
         let actual = invoke(Some(&caller));
         let QualifiedLocalRuleSubmission::Published(revision) = actual else {
             panic!(
@@ -1529,7 +1574,8 @@ grant = "{digest}"
         let outcome = run(&linked, &["submit-project-rule", "--work-item", WI]);
         assert!(!outcome.status.success());
         let report: Value = serde_json::from_slice(&outcome.stdout).unwrap();
-        assert_eq!(report["reason"], "publication_budget_origin_unverified");
+        // This Work Item is bound to the tip it already replaced.
+        assert_eq!(report["reason"], "candidate_check_unavailable");
         let count = format!("{}..HEAD", std::str::from_utf8(&prior).unwrap().trim());
         assert_eq!(git(&bare, ["rev-list", "--count", &count]).stdout, b"1\n");
     }

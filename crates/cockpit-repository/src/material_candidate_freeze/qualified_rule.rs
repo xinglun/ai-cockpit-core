@@ -3,6 +3,7 @@ use super::{
     validate_staged_candidate_holding,
 };
 use crate::governance::declared_rule_review::QualifiedConfiguredRuleCandidate;
+use crate::governance::rule_approval::RuleChangePermit;
 use crate::{ObserverError, contract_digest, read_contract, read_json};
 use cockpit_core::Digest;
 use cockpit_git::{
@@ -17,11 +18,20 @@ pub(crate) fn freeze_qualified_project_rule(
     work_item: &str,
     runtime: &RuntimeContext,
     qualified: &QualifiedConfiguredRuleCandidate<'_>,
+    permit: &RuleChangePermit,
     exact_scope_current: impl Fn() -> bool,
 ) -> Result<LocalCandidateCommit, ObserverError> {
     crate::validate_work_item_id(work_item)?;
     let root = std::fs::canonicalize(root).map_err(|error| refusal(root, error.to_string()))?;
     let _lock = crate::lifecycle_lock_guard::acquire(&root, work_item)?;
+    if !permit.covers(
+        qualified.endpoint_digest(),
+        qualified.reference_digest(),
+        qualified.prior_tip(),
+        qualified.candidate_bytes(),
+    ) {
+        return Err(refusal(&root, "rule change approval covers another change"));
+    }
     if !exact_scope_current() {
         return Err(refusal(
             &root,

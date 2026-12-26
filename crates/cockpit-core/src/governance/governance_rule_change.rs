@@ -2,7 +2,7 @@ use crate::Digest;
 
 mod rule;
 
-use rule::{current_rule_write_block, first_rule_write_block};
+use rule::{current_rule_write_block, first_rule_write_block, rule_change_permit};
 pub(crate) use rule::{exact_rule_authority_lineage, same_rule_authority};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,6 +67,13 @@ impl RuleChangeBinding {
         let blocked = current_rule_write_block!(self, facts);
         blocked.map_or(Ok(()), Err)
     }
+}
+
+/// Only a recorded approval of this exact change admits it, and a rejection
+/// of the same change always wins. The submitting Agent's own assessment is
+/// not an input.
+pub fn rule_change_permitted(approved_exact_change: bool, rejected: bool) -> bool {
+    rule_change_permit!(approved_exact_change, rejected)
 }
 
 mod publication_budget;

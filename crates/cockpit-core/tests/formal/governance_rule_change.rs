@@ -2,7 +2,7 @@ use vstd::prelude::*;
 
 #[path = "../../src/governance/governance_rule_change/rule.rs"]
 mod rule;
-use rule::{current_rule_write_block, exact_rule_authority_lineage, first_rule_write_block, same_rule_authority};
+use rule::{current_rule_write_block, exact_rule_authority_lineage, first_rule_write_block, rule_change_permit, same_rule_authority};
 
 #[path = "../../src/governance/governance_rule_change/publication_budget.rs"]
 mod publication_budget;
@@ -145,6 +145,25 @@ verus! {
             assert(!admitted);
             assert(admitted);
         }
+    }
+
+    fn a_rule_change_requires_its_own_approval(approved_exact_change: bool, rejected: bool)
+        -> (permitted: bool)
+        ensures permitted <==> approved_exact_change && !rejected,
+    {
+        rule_change_permit!(approved_exact_change, rejected)
+    }
+
+    #[cfg(cockpit_verus_negative_rule_change_unapproved)]
+    fn an_unapproved_rule_change_cannot_be_permitted() {
+        let permitted = a_rule_change_requires_its_own_approval(false, false);
+        proof { assert(permitted); }
+    }
+
+    #[cfg(cockpit_verus_negative_rule_change_rejected)]
+    fn a_rejected_rule_change_cannot_be_permitted() {
+        let permitted = a_rule_change_requires_its_own_approval(true, true);
+        proof { assert(permitted); }
     }
 
 }

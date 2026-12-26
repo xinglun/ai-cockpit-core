@@ -30,7 +30,13 @@ macro_rules! same_rule_authority {
     };
 }
 
-pub(crate) use {first_rule_write_block, same_rule_authority};
+macro_rules! rule_change_permit {
+    ($approved_exact_change:expr, $rejected:expr) => {
+        $approved_exact_change && !$rejected
+    };
+}
+
+pub(crate) use {first_rule_write_block, rule_change_permit, same_rule_authority};
 
 macro_rules! exact_rule_authority_lineage {
     ($reviewed:expr, $current:expr) => {

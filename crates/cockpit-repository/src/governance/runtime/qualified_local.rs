@@ -1,3 +1,6 @@
+use crate::governance::rule_approval::{
+    RuleChangeRecord, RuleChangeState, await_approval, permit_for,
+};
 use crate::governance::rule_publication::{
     AttemptClaim, AttemptRoute,
     ordinary_git::{
@@ -62,6 +65,8 @@ pub enum QualifiedLocalRuleRefusal {
     FinalCommitUnverified,
     AttemptJournalUnavailable,
     DestinationChanged,
+    ApprovalRecordUnavailable,
+    RuleChangeRejected,
     CurrentAuthority(FinalEffectAuthorityRefusal),
 }
 
@@ -69,6 +74,8 @@ pub enum QualifiedLocalRuleRefusal {
 pub enum QualifiedLocalRuleSubmission {
     Refused(QualifiedLocalRuleRefusal),
     AwaitingObservation,
+    /// The submitter must stop here and wait for the responsible person.
+    AwaitingApproval(Box<RuleChangeRecord>),
     Published(String),
 }
 
@@ -258,7 +265,7 @@ fn submit_local_project_rule(
     boundary: SubmissionBoundary,
 ) -> QualifiedLocalRuleSubmission {
     use QualifiedLocalRuleRefusal::*;
-    use QualifiedLocalRuleSubmission::{AwaitingObservation, Published, Refused};
+    use QualifiedLocalRuleSubmission::{AwaitingApproval, AwaitingObservation, Published, Refused};
 
     if input.purpose != DeclaredVerificationPurpose::Execute
         || crate::validate_work_item_id(input.work_item_id).is_err()
@@ -277,9 +284,11 @@ fn submit_local_project_rule(
     let Some(grant) = boundary.scope(&input, Some(&target)) else {
         return Refused(MissingSubmissionScope);
     };
-    let lineage = match target.publication_budget.as_ref() {
-        None => None,
-        Some(budget) if budget.is_capacity_only() => {
+    // A delegated submission spends the publication budget it was enrolled in.
+    // An ordinary one publishes only what the responsible person approved.
+    let lineage = match (&boundary, target.publication_budget.as_ref()) {
+        (SubmissionBoundary::Ordinary, _) | (SubmissionBoundary::Delegated, None) => None,
+        (SubmissionBoundary::Delegated, Some(budget)) if budget.is_capacity_only() => {
             let Some(lineage) = publication_budget_receipt::verifies_active_capacity_member(
                 &input, &target, &grant,
             ) else {
@@ -287,7 +296,7 @@ fn submit_local_project_rule(
             };
             Some(lineage)
         }
-        Some(_) => {
+        (SubmissionBoundary::Delegated, Some(_)) => {
             let linked = publication_budget_receipt::verifies_original_budget_member(
                 &input, &target, &grant,
             );
@@ -312,13 +321,7 @@ fn submit_local_project_rule(
         }
         _ => return Refused(CandidateGateUnavailable),
     };
-    let inspected = match boundary {
-        SubmissionBoundary::Ordinary => prepared.review_managed_capacity_bootstrap(&input),
-        SubmissionBoundary::Delegated if lineage.is_some() => {
-            prepared.review_enrolled_capacity_publication(&input)
-        }
-        SubmissionBoundary::Delegated => prepared.review_configured_publication_candidates(&input),
-    };
+    let inspected = prepared.review_configured_publication_candidates(&input);
     let Ok(qualified) = inspected else {
         return Refused(CandidateGateUnavailable);
     };
@@ -357,6 +360,7 @@ fn submit_local_project_rule(
         return Refused(AttemptJournalUnavailable);
     };
     let journal_path = layout.common_dir.join(JOURNAL_DIR);
+    let mut disappeared_origin = None;
     if lineage.is_none() {
         let Ok(retained) = crate::task_authorization::capacity_roster::retained_enrollment_origin(
             &directory,
@@ -369,7 +373,10 @@ fn submit_local_project_rule(
         if review_optional_publication_budget(retained.as_ref(), None)
             != ConfiguredPublicationBudgetReview::Unenrolled
         {
-            return Refused(BudgetOriginUnverified);
+            if matches!(boundary, SubmissionBoundary::Delegated) {
+                return Refused(BudgetOriginUnverified);
+            }
+            disappeared_origin = retained;
         }
     }
     let journal = RuntimeRuleAttemptJournal::new(&directory, &journal_path);
@@ -377,11 +384,31 @@ fn submit_local_project_rule(
         return AwaitingObservation;
     }
 
+    let Ok(change) = qualified.change_request(input.root, disappeared_origin.as_ref()) else {
+        return Refused(CandidateGateUnavailable);
+    };
+    let permit = match permit_for(input.root, &change) {
+        Ok(Some(permit)) => permit,
+        Ok(None) => {
+            return match await_approval(input.root, &change) {
+                Ok(record) if record.state == RuleChangeState::AwaitingApproval => {
+                    AwaitingApproval(Box::new(record))
+                }
+                Ok(record) if record.state == RuleChangeState::Rejected => {
+                    Refused(RuleChangeRejected)
+                }
+                _ => Refused(ApprovalRecordUnavailable),
+            };
+        }
+        Err(_) => return Refused(ApprovalRecordUnavailable),
+    };
+
     let receipt = match freeze_qualified_project_rule(
         input.root,
         input.work_item_id,
         input.runtime,
         &qualified,
+        &permit,
         || {
             grant
                 .require_current(boundary.scope(&input, Some(&target)))
@@ -410,7 +437,7 @@ fn submit_local_project_rule(
         return Refused(CurrentAuthority(refusal));
     }
     let Some(push) =
-        OrdinaryRulePush::from_qualified_v2(&qualified, &fresh.opaque, &receipt.revision)
+        OrdinaryRulePush::from_qualified_v2(&qualified, &fresh.opaque, &receipt.revision, &permit)
     else {
         return Refused(FinalCommitUnverified);
     };
@@ -454,6 +481,7 @@ fn submit_local_project_rule(
         grant
             .require_current(boundary.scope(&input, Some(&fresh)))
             .is_ok()
+            && permit.is_current(input.root)
             && lineage.as_ref().is_none_or(|expected| {
                 publication_budget_receipt::verifies_active_capacity_member(&input, &fresh, &grant)
                     .as_ref()

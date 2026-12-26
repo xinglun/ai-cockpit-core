@@ -862,6 +862,38 @@ pub(super) fn run_with_hosts(
             }
         },
         CommandKind::WorkItem { command } => match command {
+            WorkItemCommand::RuleChangeDecision {
+                repo,
+                id,
+                request,
+                human_decision,
+                actor,
+                authority_source,
+                reason,
+            } => {
+                require_compatible(&repo, &runtime_context)?;
+                anyhow::ensure!(
+                    task_caller.is_none(),
+                    "a delegated caller cannot record the responsible person's decision"
+                );
+                let record = cockpit_repository::governance::rule_approval::decide_rule_change(
+                    &repo,
+                    &id,
+                    &request,
+                    HumanDecision {
+                        decision: human_decision,
+                        actor,
+                        authority_source,
+                        reason,
+                        evidence_refs: Vec::new(),
+                        policy_refs: Vec::new(),
+                        decided_at: String::new(),
+                        resume_condition: None,
+                    },
+                )
+                .context("record rule change decision")?;
+                println!("{}", serde_json::to_string_pretty(&record)?);
+            }
             WorkItemCommand::New { repo, id, mode } => {
                 require_compatible(&repo, &runtime_context)?;
                 let receipt =

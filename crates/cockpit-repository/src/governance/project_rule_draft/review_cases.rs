@@ -18,7 +18,6 @@ use thiserror::Error;
 
 mod publication_budget;
 use publication_budget::BudgetConfig;
-pub(crate) use publication_budget::review_budget_transition;
 pub use publication_budget::{ConfiguredPublicationBudget, ConfiguredPublicationBudgetReview};
 
 const REVIEW_SCHEMA: u32 = 2;

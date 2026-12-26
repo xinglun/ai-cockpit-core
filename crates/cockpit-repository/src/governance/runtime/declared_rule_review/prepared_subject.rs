@@ -3,11 +3,9 @@ use super::{
     observe_managed_rule_pre_push_destination, prepare_declared_project_rule_review,
 };
 use crate::governance::project_rule_draft::review_cases::{
-    ConfiguredPublicationBudgetReview, review_budget_transition,
-};
-use crate::governance::project_rule_draft::review_cases::{
     ExactProjectRuleAcceptance, ProjectRuleReviewCases, ReviewCaseFormatError,
 };
+use crate::governance::rule_approval::{BudgetChange, DisplayedRule, RuleChangeRequest};
 use crate::{
     CanonicalContractDocument, DeclaredVerificationPreflightInput, DeclaredVerificationPurpose,
     ObserverError, read_contract_document, repository_id, require_policy_for_verification,
@@ -23,6 +21,7 @@ use cockpit_core::{
                 CheckedRuleAcceptance, RULE_MAINTENANCE_EFFECT, RuleAcceptanceError,
             },
         },
+        project_rule_draft::{ProjectRuleDraft, ProjectRuleEffect, ProjectRuleRestriction},
     },
 };
 use cockpit_git::{GitRepository, PrivateTestedRevision, with_observation_deadline};
@@ -106,6 +105,67 @@ impl QualifiedConfiguredRuleCandidate<'_> {
     pub(crate) fn private_revision(&self) -> &PrivateTestedRevision {
         &self.subject.revision
     }
+
+    /// Exactly what the responsible person is asked to approve.
+    pub(crate) fn change_request(
+        &self,
+        root: &Path,
+        enrolled_origin: Option<&Digest>,
+    ) -> Result<RuleChangeRequest, NativeObjectRuleReviewError> {
+        let subject = self.subject;
+        let (current, current_budget) = match subject.staged.effective_base() {
+            ConfiguredRuleReviewBase::Current {
+                rules,
+                publication_budget,
+                ..
+            } => (Some(rules), publication_budget.as_ref()),
+            ConfiguredRuleReviewBase::NoProjectRules { .. } => (None, None),
+        };
+        let proposed = &subject.staged.candidate_review;
+        let publication_budget = match (current_budget, proposed.publication_budget()) {
+            (None, _) if enrolled_origin.is_some() => BudgetChange::EnrollmentDisappeared,
+            (None, None) => BudgetChange::Unchanged,
+            (None, Some(_)) => BudgetChange::Added,
+            (Some(_), None) => BudgetChange::Removed,
+            (Some(old), Some(new)) if old == new => BudgetChange::Unchanged,
+            (Some(_), Some(_)) => BudgetChange::Changed,
+        };
+        let canonical = root
+            .canonicalize()
+            .map_err(|_| NativeObjectRuleReviewError::CurrentSubjectUnavailable)?;
+        Ok(RuleChangeRequest {
+            schema_version: 1,
+            repository: repository_id(&canonical).to_string(),
+            work_item: subject.work_item.clone(),
+            endpoint: self.endpoint_digest().to_string(),
+            reference: self.reference.to_string(),
+            prior_tip: self.prior_tip().to_owned(),
+            candidate: self.candidate_bytes().to_string(),
+            current_rules: current.map(displayed_rules).unwrap_or_default(),
+            proposed_rules: displayed_rules(proposed.rules()),
+            removes_or_weakens: current
+                .is_some_and(|rules| !rules.is_retained_by(proposed.rules())),
+            publication_budget,
+        })
+    }
+}
+
+fn displayed_rules(rules: &ProjectRuleDraft) -> Vec<DisplayedRule> {
+    rules
+        .rules()
+        .map(|rule| {
+            let selector = rule.selector();
+            DisplayedRule {
+                id: rule.id().as_str().to_owned(),
+                effect: effect_label(selector.effect()).to_owned(),
+                target: selector.target().as_str().to_owned(),
+                destination: selector
+                    .destination()
+                    .map(|value| value.as_str().to_owned()),
+                restriction: restriction_label(rule.restriction()).to_owned(),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -176,8 +236,6 @@ pub enum NativeObjectRuleReviewError {
     CurrentSubjectUnavailable,
     InvalidRuleCases(ReviewCaseFormatError),
     RuleCasesRejected(RuleAcceptanceError),
-    PublicationBudgetRejected(ConfiguredPublicationBudgetReview),
-    RuleChangeRequiresAuthority,
 }
 
 impl PreparedRuleReviewSubject {
@@ -340,40 +398,6 @@ impl PreparedRuleReviewSubject {
         input: &DeclaredVerificationPreflightInput<'_>,
         cutoff: Instant,
     ) -> Result<QualifiedConfiguredRuleCandidate<'_>, NativeObjectRuleReviewError> {
-        self.review_configured_publication_with_bootstrap(input, cutoff, false, false)
-    }
-
-    pub(crate) fn review_managed_capacity_bootstrap(
-        &self,
-        input: &DeclaredVerificationPreflightInput<'_>,
-    ) -> Result<QualifiedConfiguredRuleCandidate<'_>, NativeObjectRuleReviewError> {
-        self.review_configured_publication_with_bootstrap(
-            input,
-            Instant::now() + CONFIGURED_RULE_CANDIDATE_BUDGET,
-            true,
-            false,
-        )
-    }
-
-    pub(crate) fn review_enrolled_capacity_publication(
-        &self,
-        input: &DeclaredVerificationPreflightInput<'_>,
-    ) -> Result<QualifiedConfiguredRuleCandidate<'_>, NativeObjectRuleReviewError> {
-        self.review_configured_publication_with_bootstrap(
-            input,
-            Instant::now() + CONFIGURED_RULE_CANDIDATE_BUDGET,
-            false,
-            true,
-        )
-    }
-
-    fn review_configured_publication_with_bootstrap(
-        &self,
-        input: &DeclaredVerificationPreflightInput<'_>,
-        cutoff: Instant,
-        authorized_bootstrap: bool,
-        exact_live_enrollment: bool,
-    ) -> Result<QualifiedConfiguredRuleCandidate<'_>, NativeObjectRuleReviewError> {
         use NativeObjectRuleReviewError::*;
         let deadline = cutoff.min(Instant::now() + CONFIGURED_RULE_CANDIDATE_BUDGET);
         if Instant::now() >= deadline {
@@ -400,34 +424,6 @@ impl PreparedRuleReviewSubject {
                 Instant::now() < deadline
             ) {
                 return Err(CurrentSubjectUnavailable);
-            }
-            let prior_budget = match self.staged.effective_base() {
-                ConfiguredRuleReviewBase::Current {
-                    publication_budget, ..
-                } => publication_budget.as_ref(),
-                ConfiguredRuleReviewBase::NoProjectRules { .. } => None,
-            };
-            let budget = review_budget_transition(prior_budget, cases.publication_budget());
-            let new_capacity = authorized_bootstrap
-                && input.caller.is_none()
-                && prior_budget.is_none()
-                && cases
-                    .publication_budget()
-                    .is_some_and(|value| value.is_capacity_only());
-            let retained_capacity = exact_live_enrollment
-                && input.caller.is_some()
-                && prior_budget.is_some_and(|budget| budget.is_capacity_only())
-                && prior_budget == cases.publication_budget();
-            if budget != ConfiguredPublicationBudgetReview::Unenrolled
-                && !new_capacity
-                && !retained_capacity
-            {
-                return Err(PublicationBudgetRejected(budget));
-            }
-            if let ConfiguredRuleReviewBase::Current { rules, .. } = self.staged.effective_base()
-                && !rules.is_retained_by(cases.rules())
-            {
-                return Err(RuleChangeRequiresAuthority);
             }
             let acceptance = cases
                 .check_configured_publication()
@@ -695,3 +691,21 @@ fn prepare_subject(
 
 mod prepared_rule;
 use prepared_rule::{same_configured_review_gate, same_prepared_subject};
+
+/// Display labels for the exact change shown to the person deciding.
+const fn effect_label(effect: ProjectRuleEffect) -> &'static str {
+    match effect {
+        ProjectRuleEffect::ReadProtected => "read_protected",
+        ProjectRuleEffect::Write => "write",
+        ProjectRuleEffect::Export => "export",
+        ProjectRuleEffect::Publish => "publish",
+        ProjectRuleEffect::Delete => "delete",
+    }
+}
+
+const fn restriction_label(restriction: ProjectRuleRestriction) -> &'static str {
+    match restriction {
+        ProjectRuleRestriction::Deny => "deny",
+        ProjectRuleRestriction::RequireReview => "require_review",
+    }
+}

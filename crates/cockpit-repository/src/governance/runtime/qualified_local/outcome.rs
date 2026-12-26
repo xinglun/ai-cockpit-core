@@ -46,11 +46,23 @@ pub fn submit_configured_ordinary_project_rule_report(
                 "ordinaryPublishAuthorityGranted":false,
                 "revision":revision,
                 "assurance":"managed_candidate_check_and_git_readback",
+                "approvalAssurance":"self_declared",
+                "independentApprovalVerified":false,
                 "hostAccessControl":false,
                 "projectRuleActivation":false,
                 "projectRuleActivationStatus":"not_verified_by_this_route"
             })
         }
+        Outcome::AwaitingApproval(pending) => serde_json::json!({
+            "state":"awaiting_approval",
+            "effect":RULE_MAINTENANCE_EFFECT,
+            "reason":"rule_change_awaits_approval",
+            "request":pending.request,
+            "change":pending.change,
+            "approvalAssurance":"self_declared",
+            "independentApprovalVerified":false,
+            "next":"Stop. Show this change to the person responsible for the project rules and wait for their instruction. Do not approve it yourself. They record their decision for this request with `work-item rule-change-decision`; after approval, submit the unchanged rule again.",
+        }),
         Outcome::AwaitingObservation => report_refusal(
             "submission_outcome_unconfirmed",
             "Inspect the configured branch before taking further action. Do not resubmit while the outcome is unknown.",
@@ -95,6 +107,14 @@ pub fn submit_configured_ordinary_project_rule_report(
                 Reason::FinalCommitUnverified => (
                     "final_commit_unverified",
                     "Inspect the local commit before attempting any further change.",
+                ),
+                Reason::ApprovalRecordUnavailable => (
+                    "rule_approval_records_unavailable",
+                    "Inspect the repository's rule approval records; do not publish without them.",
+                ),
+                Reason::RuleChangeRejected => (
+                    "rule_change_rejected",
+                    "This exact change was rejected. Do not retry it; change the rule only as the responsible person asks.",
                 ),
                 Reason::AttemptJournalUnavailable => (
                     "submission_journal_unavailable",

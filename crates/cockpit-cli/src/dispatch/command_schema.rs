@@ -944,6 +944,32 @@ pub(super) enum KnowledgeCommand {
 #[derive(Debug, Subcommand)]
 pub(super) enum WorkItemCommand {
     #[command(
+        about = "Record the responsible person's self-declared decision on the project rule change this Work Item is waiting on; an Agent must not decide it"
+    )]
+    RuleChangeDecision {
+        #[arg(help = "Linked Work Item checkout that is waiting on the change")]
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(help = "Work Item identifier")]
+        #[arg(long)]
+        id: String,
+        #[arg(help = "Exact request identifier shown with the waiting change")]
+        #[arg(long)]
+        request: String,
+        #[arg(help = "approve_rule_change or reject_rule_change")]
+        #[arg(long)]
+        human_decision: String,
+        #[arg(help = "Actor identity explicitly supplied for the decision or observation")]
+        #[arg(long)]
+        actor: String,
+        #[arg(help = "Concrete source of the actual decision authority")]
+        #[arg(long)]
+        authority_source: String,
+        #[arg(help = "Reason supporting the explicit decision or recovery")]
+        #[arg(long)]
+        reason: String,
+    },
+    #[command(
         about = "Inspect an eligible historical activation gap or explicitly record a newly supplied present-baseline decision; never approves Contract C"
     )]
     ActivationRecovery {
@@ -1632,7 +1658,8 @@ impl WorkItemCommand {
             | Self::Boundary { .. }
             | Self::Slot { .. }
             | Self::Coordination { .. }
-            | Self::Composition { .. } => WorkItemWorkflowIntake::Unreviewed,
+            | Self::Composition { .. }
+            | Self::RuleChangeDecision { .. } => WorkItemWorkflowIntake::Unreviewed,
         }
     }
 }

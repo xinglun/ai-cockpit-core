@@ -2764,6 +2764,26 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_rule_change_unapproved",
+        "negativeRuleChangeUnapproved",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+            positive: "governance_rule_change::a_rule_change_requires_its_own_approval",
+            negative: "governance_rule_change::an_unapproved_rule_change_cannot_be_permitted",
+            assertion: "assert(permitted)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_rule_change_rejected",
+        "negativeRuleChangeRejected",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+            positive: "governance_rule_change::a_rule_change_requires_its_own_approval",
+            negative: "governance_rule_change::a_rejected_rule_change_cannot_be_permitted",
+            assertion: "assert(permitted)",
+        },
+    ),
+    (
         "cockpit_verus_negative_governance_rule_digest_suffix",
         "negativeGovernanceRuleDigestSuffix",
         &ProofRegistration {

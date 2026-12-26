@@ -246,7 +246,7 @@ fn stage(
     }), runtime, caller).unwrap();
 }
 
-fn submit(
+fn submit_once(
     root: &Path,
     wi: &str,
     runtime: &RuntimeContext,
@@ -266,6 +266,37 @@ fn submit(
     } else {
         submit_configured_ordinary_project_rule(input)
     }
+}
+
+/// Submits, and when the change waits for a decision, records the synthetic
+/// owner's approval of that exact request and submits the unchanged rule again.
+fn submit(
+    root: &Path,
+    wi: &str,
+    runtime: &RuntimeContext,
+    caller: Option<&TaskAuthorizationCaller>,
+) -> QualifiedLocalRuleSubmission {
+    let first = submit_once(root, wi, runtime, caller);
+    let QualifiedLocalRuleSubmission::AwaitingApproval(pending) = first else {
+        return first;
+    };
+    crate::governance::rule_approval::decide_rule_change(
+        root,
+        wi,
+        &pending.request,
+        cockpit_protocol::HumanDecision {
+            decision: "approve_rule_change".into(),
+            actor: "fixture-owner".into(),
+            authority_source: "fixture-instruction".into(),
+            reason: "synthetic owner approval".into(),
+            evidence_refs: Vec::new(),
+            policy_refs: Vec::new(),
+            decided_at: String::new(),
+            resume_condition: None,
+        },
+    )
+    .unwrap();
+    submit_once(root, wi, runtime, caller)
 }
 
 fn initialize_receiver(primary: &Path, receiver: &Path) {

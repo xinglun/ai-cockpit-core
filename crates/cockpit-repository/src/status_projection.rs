@@ -2762,6 +2762,18 @@ fn work_item_status_in_view(
             }
         }
     }
+    let rule_change_waiting =
+        crate::governance::rule_approval::rule_change_awaiting(&root, work_item_id);
+    if rule_change_waiting {
+        if governance_state != "red" {
+            governance_state = "yellow".into();
+        }
+        activity_health = "waiting".into();
+        blocking = true;
+        blockers.push(crate::governance::rule_approval::AWAITING_BLOCKER.into());
+        diagnostics.push("A project rule change is waiting for the responsible person's decision. Stop this Work Item's publication and wait for their instruction; independent work may continue.".into());
+        safe_actions.insert(0, "resolve_blockers".into());
+    }
     if summary["activationRecovery"]["historicalTransitionAuthentication"] == "unknown" {
         unknowns.push("historical_transition_authentication_unknown".into());
     }
@@ -2776,16 +2788,17 @@ fn work_item_status_in_view(
     safe_actions.push("refresh_status".into());
     safe_actions.sort();
     safe_actions.dedup();
-    let human_decision_required = !withdrawn_archive_cleanup_held
-        && (activation_recovery_request.is_some()
-            || (!recovery_material_diagnosis_required
-                && (recovery_fresh_review.is_some()
-                    || human_decision_required(
-                        preflight_human_decision_required,
-                        preflight_recovery_available,
-                        amendment_review_required,
-                        &safe_actions,
-                    ))));
+    let human_decision_required = rule_change_waiting
+        || !withdrawn_archive_cleanup_held
+            && (activation_recovery_request.is_some()
+                || (!recovery_material_diagnosis_required
+                    && (recovery_fresh_review.is_some()
+                        || human_decision_required(
+                            preflight_human_decision_required,
+                            preflight_recovery_available,
+                            amendment_review_required,
+                            &safe_actions,
+                        ))));
     let mut action_explanation = work_item_action_explanation(
         &contract.repository_id,
         work_item_id,

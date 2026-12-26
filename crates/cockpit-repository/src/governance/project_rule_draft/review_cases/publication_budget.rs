@@ -111,20 +111,20 @@ impl ConfiguredPublicationBudget {
     }
 }
 
-pub(crate) fn review_budget_transition(
-    previous: Option<&ConfiguredPublicationBudget>,
-    candidate: Option<&ConfiguredPublicationBudget>,
-) -> ConfiguredPublicationBudgetReview {
-    cockpit_core::governance::governance_rule_change::review_optional_publication_budget(
-        previous.map(|value| &value.parent_origin),
-        candidate.map(|value| &value.parent_origin),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::governance::project_rule_draft::review_cases::ProjectRuleReviewCases;
+
+    fn review_budget_transition(
+        previous: Option<&ConfiguredPublicationBudget>,
+        candidate: Option<&ConfiguredPublicationBudget>,
+    ) -> ConfiguredPublicationBudgetReview {
+        cockpit_core::governance::governance_rule_change::review_optional_publication_budget(
+            previous.map(ConfiguredPublicationBudget::origin),
+            candidate.map(ConfiguredPublicationBudget::origin),
+        )
+    }
 
     fn rules(parent: &str, member: &str, capacity: u32) -> Vec<u8> {
         format!(

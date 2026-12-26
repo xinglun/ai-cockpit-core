@@ -65,6 +65,7 @@ Agent 可用 `ai-cockpit help --format json` 获取公开 CLI 目录；在末尾
 | `ai-cockpit audit export` | `--actor`, `--cursor`, `--display-timezone`, `--event-type`, `--from`, `--limit`, `--output`, `--repo`, `--reported-model`, `--task-caller`, `--to`, `--work-item-id`, `-h / --help` |  |
 | `ai-cockpit audit query` | `--actor`, `--cursor`, `--display-timezone`, `--event-type`, `--from`, `--limit`, `--repo`, `--reported-model`, `--task-caller`, `--to`, `--work-item-id`, `-h / --help` |  |
 | `ai-cockpit work-item` | `--task-caller`, `-h / --help` |  |
+| `ai-cockpit work-item rule-change-decision` | `--actor`, `--authority-source`, `--human-decision`, `--id`, `--reason`, `--repo`, `--request`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item activation-recovery` | `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item activation-recovery plan` | `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item activation-recovery record` | `--id`, `--input`, `--repo`, `--task-caller`, `-h / --help` |  |
