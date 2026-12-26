@@ -1,0 +1,35 @@
+{
+  "id": "linux-test-fixes",
+  "baseline": "e27109b9762ac564fd598d7f1db5b7fe27bd26e2",
+  "requirement": "Release the receipt index lock when its owner finishes, even while a forked child still holds a duplicate handle, and make the repository tests that failed on hosted Linux independent of record content written by the preceding verification and of host Git configuration, without weakening what they prove. A prototype (commit ae5423f on a side branch) was written in an isolated worktree before this plan.",
+  "paths": [
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs",
+    "crates/cockpit-repository/src/promotion_selection/hosted_archive.rs",
+    "crates/cockpit-repository/src/repository_facade/post_prepare_identity_tests.rs",
+    "crates/cockpit-repository/tests/status_projection.rs",
+    "crates/cockpit-repository/tests/status_projection/archive_and_lineage.rs",
+    "crates/cockpit-repository/tests/support/host_git_config.rs",
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Whether closing a handle releases an advisory lock while a duplicate survives is operating system behavior; a test observes it on the real file system.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "not_required",
+      "reason": "The remaining edits correct test assumptions and register the new test helper; no product rule, permit or gate changes."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "independent AI agent that did not implement the change",
+    "independentOfImplementer": true,
+    "contentDigest": "f0c57f349c85391803c09ffe680d498ad5347bb28dd2b673584e3fa93790ce9d",
+    "report": "tests/ci/guardrail/reviews/linux-test-fixes.md"
+  }
+}
