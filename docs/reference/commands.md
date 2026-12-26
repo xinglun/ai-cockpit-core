@@ -65,6 +65,8 @@ Generated from the current Clap command tree, including inherited global argumen
 | `ai-cockpit audit export` | `--actor`, `--cursor`, `--display-timezone`, `--event-type`, `--from`, `--limit`, `--output`, `--repo`, `--reported-model`, `--task-caller`, `--to`, `--work-item-id`, `-h / --help` |  |
 | `ai-cockpit audit query` | `--actor`, `--cursor`, `--display-timezone`, `--event-type`, `--from`, `--limit`, `--repo`, `--reported-model`, `--task-caller`, `--to`, `--work-item-id`, `-h / --help` |  |
 | `ai-cockpit work-item` | `--task-caller`, `-h / --help` |  |
+| `ai-cockpit work-item publish-branch` | `--id`, `--repo`, `--task-caller`, `-h / --help` |  |
+| `ai-cockpit work-item branch-publication-decision` | `--actor`, `--authority-source`, `--human-decision`, `--id`, `--reason`, `--repo`, `--request`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item rule-change-decision` | `--actor`, `--authority-source`, `--human-decision`, `--id`, `--reason`, `--repo`, `--request`, `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item activation-recovery` | `--task-caller`, `-h / --help` |  |
 | `ai-cockpit work-item activation-recovery plan` | `--id`, `--repo`, `--task-caller`, `-h / --help` |  |

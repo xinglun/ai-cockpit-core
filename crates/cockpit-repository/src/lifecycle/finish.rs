@@ -161,13 +161,22 @@ fn finish_work_item_internal(
         path: root.into(),
         source,
     })?;
-    // A Work Item waiting on a rule change decision has not finished its work.
-    if crate::governance::rule_approval::rule_change_awaiting(&canonical_root, work_item_id) {
+    // A Work Item waiting on a publication decision has not finished its work.
+    let pending_decision =
+        if crate::governance::rule_approval::rule_change_awaiting(&canonical_root, work_item_id) {
+            Some(crate::governance::rule_approval::AWAITING_BLOCKER)
+        } else {
+            crate::governance::branch_publication::branch_publication_awaiting(
+                &canonical_root,
+                work_item_id,
+            )
+            .then_some("branch_publication_awaits_approval")
+        };
+    if let Some(blocker) = pending_decision {
         return Err(ObserverError::State {
             path: canonical_root.join(".ai/decisions"),
             message: format!(
-                "{}: record the responsible person's decision before finishing",
-                crate::governance::rule_approval::AWAITING_BLOCKER
+                "{blocker}: record the responsible person's decision before finishing"
             ),
         });
     }

@@ -350,6 +350,25 @@ pub(super) const RULE_WRITE: ProofRegistration = ProofRegistration {
     assertion: "assert(blocked.is_none())",
 };
 
+const BRANCH_PUBLICATION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/branch_publication.rs",
+    positive: "branch_publication::a_branch_publication_needs_every_current_condition",
+    negative: "branch_publication::an_unauthorized_work_item_cannot_publish",
+    assertion: "assert(step is Admit)",
+};
+pub(super) const BRANCH_PUBLICATION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "branchPublication",
+    &BRANCH_PUBLICATION,
+    &[
+        "crates/cockpit-core/src/governance/branch_publication.rs",
+        "crates/cockpit-core/src/governance/branch_publication/rule.rs",
+        "crates/cockpit-core/src/governance.rs",
+        "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+        "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+        "crates/cockpit-git/tests/committed_branch_publish.rs",
+    ],
+);
+
 pub(super) const RULE_AUTHORITY_LINEAGE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-core/tests/formal/governance_rule_authority_lineage.rs",
     positive: "governance_rule_authority_lineage::exact_authority_lineage_is_required",

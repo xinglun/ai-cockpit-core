@@ -2762,16 +2762,27 @@ fn work_item_status_in_view(
             }
         }
     }
-    let rule_change_waiting =
-        crate::governance::rule_approval::rule_change_awaiting(&root, work_item_id);
-    if rule_change_waiting {
+    let waiting = [
+        (
+            crate::governance::rule_approval::rule_change_awaiting(&root, work_item_id),
+            crate::governance::rule_approval::AWAITING_BLOCKER,
+            "A project rule change is waiting for the responsible person's decision. Stop this Work Item's publication and wait for their instruction; independent work may continue.",
+        ),
+        (
+            crate::governance::branch_publication::branch_publication_awaiting(&root, work_item_id),
+            "branch_publication_awaits_approval",
+            "A branch publication is waiting for the responsible person's decision. Stop this Work Item's publication and wait for their instruction; independent work may continue.",
+        ),
+    ];
+    let approval_waiting = waiting.iter().any(|(pending, ..)| *pending);
+    for (_, blocker, diagnostic) in waiting.iter().filter(|(pending, ..)| *pending) {
         if governance_state != "red" {
             governance_state = "yellow".into();
         }
         activity_health = "waiting".into();
         blocking = true;
-        blockers.push(crate::governance::rule_approval::AWAITING_BLOCKER.into());
-        diagnostics.push("A project rule change is waiting for the responsible person's decision. Stop this Work Item's publication and wait for their instruction; independent work may continue.".into());
+        blockers.push((*blocker).into());
+        diagnostics.push((*diagnostic).into());
         safe_actions.insert(0, "resolve_blockers".into());
     }
     if summary["activationRecovery"]["historicalTransitionAuthentication"] == "unknown" {
@@ -2788,7 +2799,7 @@ fn work_item_status_in_view(
     safe_actions.push("refresh_status".into());
     safe_actions.sort();
     safe_actions.dedup();
-    let human_decision_required = rule_change_waiting
+    let human_decision_required = approval_waiting
         || !withdrawn_archive_cleanup_held
             && (activation_recovery_request.is_some()
                 || (!recovery_material_diagnosis_required

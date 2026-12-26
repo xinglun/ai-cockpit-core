@@ -862,6 +862,56 @@ pub(super) fn run_with_hosts(
             }
         },
         CommandKind::WorkItem { command } => match command {
+            WorkItemCommand::PublishBranch { repo, id } => {
+                require_compatible(&repo, &runtime_context)?;
+                anyhow::ensure!(
+                    task_caller.is_none(),
+                    "delegated branch publication is not offered by this command"
+                );
+                let outcome =
+                    cockpit_repository::governance::branch_publication::publish_work_item_branch(
+                        &repo, &id,
+                    );
+                let report = outcome.report();
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                anyhow::ensure!(
+                    report["state"] == "published",
+                    "branch publication stopped: {}",
+                    report["reason"].as_str().unwrap_or("see the report")
+                );
+            }
+            WorkItemCommand::BranchPublicationDecision {
+                repo,
+                id,
+                request,
+                human_decision,
+                actor,
+                authority_source,
+                reason,
+            } => {
+                require_compatible(&repo, &runtime_context)?;
+                anyhow::ensure!(
+                    task_caller.is_none(),
+                    "a delegated caller cannot record the responsible person's decision"
+                );
+                let record = cockpit_repository::governance::branch_publication::record_branch_publication_decision(
+                    &repo,
+                    &id,
+                    &request,
+                    HumanDecision {
+                        decision: human_decision,
+                        actor,
+                        authority_source,
+                        reason,
+                        evidence_refs: Vec::new(),
+                        policy_refs: Vec::new(),
+                        decided_at: String::new(),
+                        resume_condition: None,
+                    },
+                )
+                .context("record branch publication decision")?;
+                println!("{}", serde_json::to_string_pretty(&record)?);
+            }
             WorkItemCommand::RuleChangeDecision {
                 repo,
                 id,

@@ -22,7 +22,8 @@ mod isolated_tree_snapshot;
 pub use isolated_tree_snapshot::IsolatedExecutionSnapshot;
 mod private_tested_revision;
 pub use private_tested_revision::{
-    ImportedFinalCommit, LocalOrdinaryGitSend, PrivateTestedRevision,
+    BranchPublish, BranchPublishRefusal, ImportedFinalCommit, LocalOrdinaryGitSend,
+    PrivateTestedRevision,
 };
 
 mod bounded_process;

@@ -1,3 +1,4 @@
+pub mod branch_publication;
 pub mod declared_rule_review;
 pub mod effective_project_rule;
 pub mod evidence_observation;

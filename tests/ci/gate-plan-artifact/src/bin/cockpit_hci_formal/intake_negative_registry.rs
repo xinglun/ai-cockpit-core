@@ -2764,6 +2764,26 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_branch_publication_review",
+        "negativeBranchPublicationReview",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/branch_publication.rs",
+            positive: "branch_publication::a_branch_publication_needs_every_current_condition",
+            negative: "branch_publication::a_required_review_cannot_be_skipped",
+            assertion: "assert(step is Admit)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_branch_publication_denied",
+        "negativeBranchPublicationDenied",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/branch_publication.rs",
+            positive: "branch_publication::a_branch_publication_needs_every_current_condition",
+            negative: "branch_publication::an_approval_cannot_override_a_denying_rule",
+            assertion: "assert(step is Admit)",
+        },
+    ),
+    (
         "cockpit_verus_negative_rule_change_unapproved",
         "negativeRuleChangeUnapproved",
         &ProofRegistration {

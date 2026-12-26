@@ -1,3 +1,4 @@
+pub mod branch_publication;
 pub mod git_effect_authority;
 pub mod governance_assurance;
 pub mod governance_rule_change;

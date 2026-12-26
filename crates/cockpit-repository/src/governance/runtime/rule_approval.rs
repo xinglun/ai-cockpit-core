@@ -138,15 +138,9 @@ pub fn rule_change_record(
     use RuleApprovalError::Unavailable;
     crate::validate_work_item_id(work_item).map_err(|_| Unavailable)?;
     let root = root.canonicalize().map_err(|_| Unavailable)?;
-    let relative = record_path(work_item);
-    match std::fs::symlink_metadata(root.join(&relative)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(Unavailable),
-        Ok(_) => {}
-    }
-    let bytes = crate::task_authorization::native_record_bytes(&root, &relative)
-        .map_err(|_| Unavailable)?;
-    crate::reject_duplicate_json_keys(&bytes).map_err(|_| Unavailable)?;
+    let Some(bytes) = read_decision_record(&root, &record_path(work_item))? else {
+        return Ok(None);
+    };
     let record: RuleChangeRecord = serde_json::from_slice(&bytes).map_err(|_| Unavailable)?;
     let repository = crate::repository_id(&root).to_string();
     if record.schema_version != 1
@@ -169,13 +163,56 @@ pub(crate) fn rule_change_awaiting(root: &Path, work_item: &str) -> bool {
 }
 
 fn write_record(root: &Path, record: &RuleChangeRecord) -> Result<(), RuleApprovalError> {
+    write_decision_record(root, &record_path(&record.work_item_id), record)
+}
+
+/// Reads one decision record; `None` when it was never written. `root` must be
+/// canonical.
+pub(super) fn read_decision_record(
+    root: &Path,
+    relative: &Path,
+) -> Result<Option<Vec<u8>>, RuleApprovalError> {
     use RuleApprovalError::Unavailable;
-    let root = root.canonicalize().map_err(|_| Unavailable)?;
-    let path = root.join(record_path(&record.work_item_id));
+    match std::fs::symlink_metadata(root.join(relative)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Unavailable),
+        Ok(_) => {}
+    }
+    let bytes =
+        crate::task_authorization::native_record_bytes(root, relative).map_err(|_| Unavailable)?;
+    crate::reject_duplicate_json_keys(&bytes).map_err(|_| Unavailable)?;
+    Ok(Some(bytes))
+}
+
+pub(super) fn write_decision_record(
+    root: &Path,
+    relative: &Path,
+    record: &impl Serialize,
+) -> Result<(), RuleApprovalError> {
+    use RuleApprovalError::Unavailable;
+    let path = root.canonicalize().map_err(|_| Unavailable)?.join(relative);
     let bytes = serde_json::to_vec_pretty(record).map_err(|_| Unavailable)?;
     let directory = path.parent().ok_or(Unavailable)?;
     std::fs::create_dir_all(directory).map_err(|_| Unavailable)?;
     crate::atomic_write(&path, &bytes).map_err(|_| Unavailable)
+}
+
+/// Fills the decision time and rejects a decision nobody is named for.
+pub(super) fn complete_decision(decision: &mut HumanDecision) -> Result<(), RuleApprovalError> {
+    if [
+        &decision.actor,
+        &decision.authority_source,
+        &decision.reason,
+    ]
+    .iter()
+    .any(|value| value.trim().is_empty())
+    {
+        return Err(RuleApprovalError::IncompleteDecision);
+    }
+    if decision.decided_at.trim().is_empty() {
+        decision.decided_at = crate::now();
+    }
+    Ok(())
 }
 
 fn approves(record: &RuleChangeRecord) -> bool {
@@ -247,19 +284,7 @@ pub fn decide_rule_change(
         REJECT => RuleChangeState::Rejected,
         _ => return Err(RuleApprovalError::IncompleteDecision),
     };
-    if [
-        &decision.actor,
-        &decision.authority_source,
-        &decision.reason,
-    ]
-    .iter()
-    .any(|value| value.trim().is_empty())
-    {
-        return Err(RuleApprovalError::IncompleteDecision);
-    }
-    if decision.decided_at.trim().is_empty() {
-        decision.decided_at = crate::now();
-    }
+    complete_decision(&mut decision)?;
     crate::validate_work_item_id(work_item).map_err(|_| RuleApprovalError::Unavailable)?;
     let root = &root
         .canonicalize()

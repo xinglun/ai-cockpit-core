@@ -1587,6 +1587,7 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     ("governanceAssurance", &ASSURANCE, ASSURANCE_INPUTS),
     ("governanceRuleEnable", &RULE_ENABLE, ASSURANCE_INPUTS),
     ("governanceRuleWrite", &RULE_WRITE, RULE_WRITE_INPUTS),
+    intake_ci_proofs::BRANCH_PUBLICATION_ENTRY,
     (
         "ruleAuthorityLineage",
         &RULE_AUTHORITY_LINEAGE,

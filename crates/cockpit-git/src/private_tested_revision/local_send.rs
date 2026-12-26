@@ -235,7 +235,7 @@ impl ImportedFinalCommit<'_> {
     }
 }
 
-fn private_send_config(root: &Path, timeout: Duration) -> bool {
+pub(super) fn private_send_config(root: &Path, timeout: Duration) -> bool {
     let git = root.join(".git");
     let owned_directory = fs::symlink_metadata(&git).is_ok_and(|s| s.file_type().is_dir());
     let plain_config =

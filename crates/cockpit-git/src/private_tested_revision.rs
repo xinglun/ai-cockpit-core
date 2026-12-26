@@ -219,3 +219,5 @@ pub use final_commit::ImportedFinalCommit;
 
 mod local_send;
 pub use local_send::LocalOrdinaryGitSend;
+mod committed_branch;
+pub use committed_branch::{BranchPublish, BranchPublishRefusal};

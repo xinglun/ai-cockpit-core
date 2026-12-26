@@ -1581,5 +1581,7 @@ grant = "{digest}"
     }
 }
 
+#[path = "rule_review_execution/branch_publication.rs"]
+mod branch_publication;
 #[path = "rule_review_execution/rule_retention.rs"]
 mod rule_retention;

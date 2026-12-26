@@ -260,7 +260,7 @@ const BINDINGS: &[Binding] = &[
             "method:ImportedFinalCommit::send_bound_branch_once",
             "fn:private_send_config",
         ],
-        digest: "778637c9cee660ca0f61ee3f48a150ea5bc2b41add8902ca36cb1da6bab2110c",
+        digest: "9d3b15d472ff302a86b2488ad25718a3c503425e88bfc0f604b4d831d757b058",
     },
     Binding {
         path: "crates/cockpit-git/src/configured_ssh_target.rs",

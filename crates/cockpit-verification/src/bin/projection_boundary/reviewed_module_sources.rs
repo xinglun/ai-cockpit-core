@@ -659,6 +659,12 @@ const REVIEWED_MACROS: &[(&str, &str, &str, &str)] = &[
         "d0cfbf92f8c30d8116adf58296e3a2839c35a61e6d7800e1cc9d072b5f4d9d7d",
     ),
     (
+        "crates/cockpit-core/src/governance/branch_publication/rule.rs",
+        "governance::branch_publication::rule",
+        "branch_publication_admission",
+        "db93c4cba7ae71253e818ce7fedb8b7d7b95903a50bc5cc73065a1c2bc90be36",
+    ),
+    (
         "crates/cockpit-core/src/governance/protected_host_write/rule.rs",
         "governance::protected_host_write::rule",
         "protected_host_write_exact_inputs",
